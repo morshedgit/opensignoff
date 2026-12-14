@@ -6,8 +6,8 @@
 //
 // Keyboard and screen readers: a modal dialog holding a combobox (the text
 // box) that controls a listbox; the active option is the box's
-// aria-activedescendant. Up and Down move (and wrap), Home and End jump,
-// Enter opens, Escape closes and gives focus back. The page behind it is
+// aria-activedescendant. Up and Down move (and wrap), Home and End stay
+// the text box's, Enter opens, Escape closes and gives focus back. The page behind it is
 // inert while it is open.
 //
 // The search, the keys and the drawing are plain functions over a state, so
@@ -60,10 +60,6 @@ export function paletteKey(s: PaletteState, key: string): { state: PaletteState;
       return { state: { ...s, active: n ? (s.active + 1) % n : 0 } };
     case "ArrowUp":
       return { state: { ...s, active: n ? (s.active - 1 + n) % n : 0 } };
-    case "Home":
-      return { state: { ...s, active: 0 } };
-    case "End":
-      return { state: { ...s, active: Math.max(0, n - 1) } };
     case "Enter": {
       const chosen = s.results[s.active];
       return chosen ? { state: CLOSED, go: chosen.href } : { state: s };

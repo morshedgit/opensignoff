@@ -79,9 +79,13 @@ const HOW_STOPPED: Record<string, string> = {
 };
 
 // Who a record names: the workspace user, else the plugin, else the kernel.
+// A plugin picks its own name freely (it may call itself "opensignoff"), so
+// it is always said to be a plugin, with its id (issue #280 review).
 function recorder(by: ConsentRecorder | undefined, source: string): string {
   if (by) return by.name ? one(by.name) : "A workspace user";
-  return source === "core" ? "opensignoff" : (pluginLabel(source) ?? "A plugin");
+  if (source === "core") return "opensignoff";
+  const label = pluginLabel(source);
+  return label === null ? `The plugin ${one(source)}` : `The plugin ${label} (${one(source)})`;
 }
 
 const stopped = (c: ChannelConsent) => !c.consent.valid && c.consent.status === "withdrawn";

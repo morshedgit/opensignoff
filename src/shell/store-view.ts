@@ -37,8 +37,13 @@ const one = (s: string) => reveal(s, { newlines: false });
 const shown = (v: unknown) => one(typeof plain(v) === "string" ? (plain(v) as string) : JSON.stringify(plain(v) ?? ""));
 const mayWrite = (me: WorkspaceUser) => me.role === "owner" || me.role === "marketer";
 // Who made a thing: the person ("You" for the kernel's own form) or the
-// plugin by the name it shows, never its id (issue #280).
-const madeBy = (owner: string) => (owner === "core" ? "You" : (pluginLabel(owner) ?? "A plugin"));
+// plugin by the name it shows, never its id (issue #280), always said to be
+// a plugin, so one that calls itself "You" cannot pass as the person.
+const madeBy = (owner: string) => {
+  if (owner === "core") return "You";
+  const label = pluginLabel(owner);
+  return label === null ? "A plugin" : `The plugin ${label}`;
+};
 // A field's value in a list cell, as text.
 export function cellText(f: KindFieldInfo, v: unknown): string {
   const x = plain(v);
@@ -350,7 +355,7 @@ export class StoreView {
       this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null),
       this.#statusBox(),
       t && k.detail?.summary?.length ? this.#stats(k, saved) : null,
-      this.#laidOut(k, input, nameField, t ? empty : null),
+      this.#laidOut(k, input, nameField, t ? empty : null, nameValue.trim() === ""),
       writable && t ? h("div", { class: "actions" }, hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete")) : null,
     );
     return h(
@@ -374,7 +379,7 @@ export class StoreView {
   // of facts above (#detail-stats), and its inputs, with the name, fold into
   // the first panel (#detail-summary), closed unless one of them is
   // required and empty. A new thing shows them open, first.
-  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode, nameField: VNode, empty: ((f: KindFieldInfo) => boolean) | null): Child[] {
+  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode, nameField: VNode, empty: ((f: KindFieldInfo) => boolean) | null, nameEmpty = false): Child[] {
     const d = k.detail;
     if (!d) return [nameField, k.fields.map(input)];
     const byName = new Map(k.fields.map((f) => [f.name, f]));
@@ -392,7 +397,8 @@ export class StoreView {
       : empty
         ? hOn(
             "details",
-            { class: "group", id: "detail-summary", open: summary.some((f) => f.required === true && empty(f)) || (this.#folds.get(sid) ?? false) },
+            // The name is required too: an empty one keeps the panel open.
+            { class: "group", id: "detail-summary", open: nameEmpty || summary.some((f) => f.required === true && empty(f)) || (this.#folds.get(sid) ?? false) },
             { toggle: (o) => void this.#folds.set(sid, o) },
             h("summary", {}, "Edit the summary", h("small", { class: "muted" }, ` ${summary.length + 1} fields`)),
             nameField,

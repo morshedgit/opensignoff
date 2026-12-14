@@ -618,7 +618,9 @@ time { white-space: nowrap; }
 .store-form .actions { margin-top: var(--os-space-md); }
 .stat-value, .count, .stats, .card-grid { font-variant-numeric: tabular-nums; }
 /* A plugin's card on Home: its icon in the corner, named in a tooltip. */
-.plugin-card { position: relative; padding-right: 48px; }
+/* The same quiet hatch as plugin text, so a card whose icon looks like the
+   kernel's still reads as a plugin's (issue #280 review). */
+.plugin-card { position: relative; padding-right: 48px; background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--fg) 5%, transparent) 7px 8px), var(--card); border-color: var(--edge); }
 .card-plugin { position: absolute; top: 14px; right: 14px; display: inline-flex; }
 .plugin-icon.mini { width: 22px; height: 22px; font-size: 0.62rem; border-radius: 6px; }
 .card-grid .card, .plugin-tile { transition: transform 0.15s; }

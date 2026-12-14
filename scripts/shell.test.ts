@@ -3660,7 +3660,7 @@ describe("activity: every tap answers at once, background work has a status (iss
     assert.equal(byId(page, "nav-activity").attrs["aria-current"], "page");
     const rows = findAll(byId(page, "activity-list"), (e) => e.tag === "tr" && /^work-/.test(e.attrs.id ?? ""));
     assert.deepEqual(rows.map((r) => r.attrs.id), ["work-send-ap-1", "work-approval-ap-9"]);
-    assert.match(textContent(rows[0]), /Emails: Spring Campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
+    assert.match(textContent(rows[0]), /Emails: Spring plugin Campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
     assert.equal(byTag(rows[0], "a")[0].attrs.href, "#/approvals/all");
     assert.match(textContent(rows[1]), /Waiting for approval/);
     // Plugin text stays text.
@@ -3983,7 +3983,7 @@ describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue 
   ];
   const labels = (s: PaletteState) => s.results.map((i) => i.label);
 
-  test("the palette searches and is driven by the keyboard: arrows wrap, Home, End, Enter opens, Escape closes", () => {
+  test("the palette searches and is driven by the keyboard: arrows wrap, Enter opens, Escape closes", () => {
     let s = openPalette(items);
     // Nothing typed: everything but the store's things, groups in order.
     assert.deepEqual(labels(s), ["Home", "Campaigns", "Check in", "New campaign"]);
@@ -4003,10 +4003,9 @@ describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue 
     assert.equal(s.active, 0, "Down wraps to the first");
     key("ArrowUp");
     assert.equal(s.active, 2, "Up wraps to the last");
-    key("Home");
-    assert.equal(s.active, 0);
-    key("End");
-    assert.equal(s.active, 2);
+    // Home and End stay the text box's: they move its caret.
+    assert.equal(paletteKey(s, "Home"), null);
+    assert.equal(paletteKey(s, "End"), null);
     assert.equal(paletteKey(s, "a"), null, "a letter is the text box's");
     const chosen = key("Enter");
     assert.equal(chosen.go, "#/store/campaigns.campaign/c-1");
@@ -4091,6 +4090,36 @@ describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue 
     assert.deepEqual(byTag(byId(item, "crumbs"), "li").map(textContent), ["Marketing", "Notes", "First"]);
     assert.equal(byTag(byId(item, "crumbs"), "a")[0].attrs.href, `#/store/${ID}.note`);
     assert.equal(findAll(byId(item, "crumbs"), (e) => e.attrs["aria-current"] === "page").map(textContent).join(), "First");
+  });
+
+  test("a plugin that calls itself \"opensignoff\" or \"You\" is still marked as a plugin: Made by, Activity, a consent record (#280 review)", async () => {
+    const ID = "zq-spoof";
+    for (const displayName of ["opensignoff", "You"]) {
+      const kernel = await createFakeKernel({ seed: false });
+      kernel.kinds.push({ name: `${ID}.note`, title: "Note", plural: "Notes", owner: ID, fields: [] } as never);
+      kernel.things.push({ id: "n-1", kind: `${ID}.note`, owner: ID, name: "First", data: {}, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+      kernel.activity.push({ id: "plugin:z1", kind: "plugin", plugin: ID, title: "Import", state: "running", done: 1, total: 4, message: "Importing", item: "n-1", startedBy: "u1", startedAt: "2026-12-13T10:00:00.000Z", updatedAt: "2026-12-13T10:00:00.000Z", finishedAt: null, link: null } as never);
+      kernel.contacts.push({ id: "c-1", name: { kind: "untrusted_text", text: "Pat", source: "plugin" }, email: "pat@example.com", phone: null, updatedAt: "2026-12-11T10:00:00.000Z" } as never);
+      kernel.consents.set("c-1:email", { consent: { valid: true, basis: "express", consentId: "k1", givenAt: "2026-12-01T10:00:00.000Z", source: ID, how: "form" }, withdrawal: null } as never);
+      const base = httpClient("http://kernel.test/api", kernel.fetch);
+      const client: KernelClient = { ...base, listPlugins: async () => [{ name: ID, displayName, version: "1.0.0", icon: null }] as never };
+      const shell = new Shell(client, () => {}, FORMAT);
+      const list = await shell.render(parseHash(`#/store/${ID}.note`));
+      assert.equal(textContent(findAll(byId(list, "row-n-1"), (e) => e.tag === "td")[1]), `The plugin ${displayName}`, displayName);
+      const work = await shell.render(parseHash("#/activity"));
+      assert.match(textContent(byId(work, "activity-list")), new RegExp(`Import plugin ${displayName}`), displayName);
+      const contact = await shell.render(parseHash("#/contacts/c-1"));
+      assert.match(textContent(byId(contact, "contact")), new RegExp(`Recorded byThe plugin ${displayName} \\(${ID}\\)`), displayName);
+    }
+  });
+
+  test("the summary panel stays open while the name is empty (#280 review)", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    kernel.kinds.push({ name: "event-checkin.campaign", title: "Campaign", plural: "Campaigns", owner: "event-checkin", detail: { summary: ["subject"] }, fields: [{ name: "subject", title: "Subject", type: "text" }] });
+    kernel.things.push({ id: "c-1", kind: "event-checkin.campaign", owner: "core", name: "", data: { subject: "Hi" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const view = await shell.render(parseHash("#/store/event-checkin.campaign/c-1"));
+    assert.equal(byId(view, "detail-summary").attrs.open, "");
   });
 
   test("a saved thing's detail screen: the title and Save in a header, the summary as read-only facts, then the panels", async () => {
