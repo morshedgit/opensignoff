@@ -9,6 +9,7 @@ import { KernelApiError, type KernelClient, type KindInfo, type QueryOutcome, ty
 import { installDialog, trapTab, type DialogHost } from "../src/shell/dialog.ts";
 import { StoreView } from "../src/shell/store-view.ts";
 import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
 
@@ -118,6 +119,17 @@ describe("the validator (issue #289)", () => {
     assert.deepEqual(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "choice", options: ["a"] }]) })), ["manifest.action-input /actions/0/input/0/required"], "the schema requires stage");
     assert.deepEqual(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "choice", required: true }]) })), ["manifest.action-input /actions/0/input/0"]);
     assert.deepEqual(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "text", required: true, options: ["a"] }]) })), ["manifest.action-input /actions/0/input/0"]);
+    // A link input's to follows the rule of a kind's link field.
+    const relate = (to: string) => {
+      const b = deals();
+      const m = JSON.parse(b["manifest.json"]);
+      m.actions[1].input[0].to = to;
+      return { ...b, "manifest.json": JSON.stringify(m) };
+    };
+    assert.deepEqual(codes(relate("deal")), []);
+    assert.deepEqual(codes(relate("crm.contact")), []);
+    assert.deepEqual(codes(relate("nope")), ["manifest.action-input /actions/1/input/0/to"]);
+    assert.deepEqual(codes(relate("Bad.Kind")), ["manifest.action-input /actions/1/input/0/to"]);
     // Input types are their own list: image is not one yet.
     assert.ok(codes(deals({ move: input([{ name: "stage", title: "Stage", type: "image", required: true }]) })).some((c) => c.startsWith("schema.")));
   });
@@ -193,7 +205,41 @@ describe("the kernel (issue #289)", () => {
     const after = (await A.get(`/store/deals.deal/${dealId}`, owner)).body.thing.data;
     assert.equal(after.stage, "won");
     assert.equal(after.amount, 1200);
+    // An empty optional input is left out before the plugin (and the
+    // inputSchema, where amount is a number) sees it, from any caller.
+    for (const amount of ["", null]) {
+      const blank = await run({ id: dealId, stage: "lost", amount });
+      assert.equal(blank.status, 200, JSON.stringify(blank.body));
+      assert.equal((await A.get(`/store/deals.deal/${dealId}`, owner)).body.thing.data.amount, 1200, "the plugin got no amount");
+    }
     await run({ id: dealId, stage: "new" });
+  });
+
+  test("in a preview a link input takes only an id the preview made, and reads no real thing", async () => {
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "ai" }, owner);
+    assert.equal(t.status, 201, JSON.stringify(t.body));
+    const mcp = new Client({ name: "opensignoff-test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } } as never);
+    await mcp.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      const tool = async (name: string, args: Record<string, unknown>) => {
+        const r = (await mcp.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+        return { isError: r.isError === true, value: JSON.parse(r.content.map((c) => c.text).join("")) };
+      };
+      const pv = await tool("preview_plugin", { bundle: deals() });
+      assert.equal(pv.isError, false, JSON.stringify(pv.value));
+      const made = `preview-${crypto.randomUUID()}`;
+      const ok = await tool("preview_call_action", { previewId: pv.value.previewId, action: "relate", input: { id: made, other: made } });
+      assert.equal(ok.isError, false, JSON.stringify(ok.value));
+      const result = ok.value.result;
+      assert.equal(result.value ?? result.data, `Follows ${made}.`);
+      // A real deal's id is not one in a preview.
+      const real = await tool("preview_call_action", { previewId: pv.value.previewId, action: "relate", input: { id: made, other: dealId } });
+      assert.equal(real.isError, true);
+      assert.equal(real.value.error.code, "input.invalid");
+      assert.match(JSON.stringify(real.value.error), /made in this preview/);
+    } finally {
+      await mcp.close().catch(() => {});
+    }
   });
 
   test("a link input must name a thing of its kind that exists", async () => {
@@ -433,6 +479,8 @@ describe("the dialog (issue #289)", () => {
     const doc = new Doc();
     const app = doc.make("div", "app");
     doc.body.append(app);
+    const palette = doc.make("div", "palette-host");
+    doc.body.append(palette);
     const opener = doc.make("button", "act-move-d1");
     app.append(opener);
     opener.focus();
@@ -454,12 +502,23 @@ describe("the dialog (issue #289)", () => {
     assert.equal(doc.activeElement, tabbable.at(-1));
     assert.equal(doc.key("Tab"), true);
     assert.equal(doc.key("Tab"), false, "in the middle the browser moves on");
+    // The palette may not open over it: its host is inert and its shortcut
+    // stops here.
+    assert.equal(palette.inert, true);
+    assert.deepEqual(doc.press("k", { ctrlKey: true }), { taken: true, stopped: true });
+    assert.deepEqual(doc.press("k", { metaKey: true }), { taken: true, stopped: true });
+    // After a failed submit, focus is on the first field with a problem.
+    await view.submitDialog({ "f:stage": "won", "f:amount": "lots", "f:note": "" });
+    assert.equal((doc.activeElement as El).attrs.get("name"), "f:amount");
+    assert.equal((doc.activeElement as El).attrs.get("aria-invalid"), "true");
     // The page's row was drawn again meanwhile: focus finds the new button.
     const again = doc.make("button", "act-move-d1");
     app.children.splice(0, 1, again);
     assert.equal(doc.key("Escape"), true);
     assert.equal(view.dialogNode(), null, "the view forgets it");
     assert.equal(app.inert, false);
+    assert.equal(palette.inert, false);
+    assert.deepEqual(doc.press("k", { ctrlKey: true }), { taken: false, stopped: false }, "closed, the palette's shortcut works again");
     assert.equal(doc.byId("dialog-host")!.children.length, 0);
     assert.equal(doc.activeElement, again);
   });
@@ -511,6 +570,7 @@ class El {
     return this.children.flatMap((c) => (c instanceof El ? [c, ...c.all()] : []));
   }
   querySelectorAll(selector: string): El[] {
+    if (selector === '[aria-invalid="true"]') return this.all().filter((e) => e.attrs.get("aria-invalid") === "true");
     const tags = selector.split(",").map((s) => s.trim().replace(/\[.*$/, "").toUpperCase());
     return this.all().filter((e) => tags.includes(e.tag) || (selector.includes("[tabindex]") && e.attrs.has("tabindex")));
   }
@@ -547,8 +607,15 @@ class Doc {
   }
   // Presses a key; true when the dialog took it (preventDefault).
   key(key: string, shiftKey = false): boolean {
+    return this.press(key, { shiftKey }).taken;
+  }
+  press(key: string, mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): { taken: boolean; stopped: boolean } {
     let taken = false;
-    for (const fn of this.#keys) fn({ key, shiftKey, preventDefault: () => void (taken = true) });
-    return taken;
+    let stopped = false;
+    for (const fn of this.#keys) {
+      if (stopped) break;
+      fn({ key, shiftKey: false, ctrlKey: false, metaKey: false, ...mods, preventDefault: () => void (taken = true), stopImmediatePropagation: () => void (stopped = true) });
+    }
+    return { taken, stopped };
   }
 }

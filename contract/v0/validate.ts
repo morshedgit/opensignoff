@@ -494,6 +494,8 @@ function checkManifest(m: Manifest, add: Add): void {
       if ((a.input ?? []).findIndex((x) => x.name === f.name) !== j) add("manifest.action-input", F, `${at}/name`, `input ${f.name} is declared twice`);
       if ((f.type === "choice") !== (f.options !== undefined)) add("manifest.action-input", F, at, "options belong to a choice input, and a choice input needs them");
       if ((f.type === "link") !== (f.to !== undefined)) add("manifest.action-input", F, at, "to belongs to a link input, and a link input needs it");
+      // The rule of a kind's link field (checkStore).
+      if (f.to !== undefined && !(m.store?.kinds ?? []).some((k) => k.name === f.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f.to)) add("manifest.action-input", F, `${at}/to`, `${f.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     }),
   );
 

@@ -40,7 +40,12 @@ export function installDialog(doc: Document, win: Window): DialogHost {
   host.id = "dialog-host";
   doc.body.appendChild(host);
   let state: { back: string; onClose: () => void } | null = null;
-  const app = () => doc.getElementById("app");
+  // What sits behind it: the page, and the command palette's host
+  // (palette.ts), which may not open over it.
+  const behind = () => [doc.getElementById("app"), doc.getElementById("palette-host")];
+  const setInert = (on: boolean) => {
+    for (const e of behind()) if (e) e.inert = on;
+  };
   const controls = () => (Array.from(host.querySelectorAll(FOCUSABLE)) as unknown as Focusable[]).filter((e) => !e.disabled && e.getAttribute("tabindex") !== "-1");
 
   function close(): void {
@@ -48,8 +53,7 @@ export function installDialog(doc: Document, win: Window): DialogHost {
     const back = state.back;
     state = null;
     while (host.firstChild) host.removeChild(host.firstChild);
-    const a = app();
-    if (a) a.inert = false;
+    setInert(false);
     doc.getElementById(back)?.focus();
   }
 
@@ -63,15 +67,22 @@ export function installDialog(doc: Document, win: Window): DialogHost {
     // Drawn again (a problem to show): it keeps where focus goes back to.
     if (!state) state = o;
     mount(host, node, doc as DocLike);
-    const a = app();
-    if (a) a.inert = true;
-    // The first field, else the first control.
-    const first = (host.querySelector("input, select, textarea") as unknown as Focusable | null) ?? controls()[0];
+    setInert(true);
+    // The first field with a problem, else the first field, else the first
+    // control.
+    const first = (host.querySelector('[aria-invalid="true"]') as unknown as Focusable | null) ?? (host.querySelector("input, select, textarea") as unknown as Focusable | null) ?? controls()[0];
     first?.focus();
   }
 
+  // Installed before the palette (app.ts), so its shortcut is stopped here
+  // while the dialog is open.
   doc.addEventListener("keydown", (event) => {
     if (!state) return;
+    if ((event.key === "k" || event.key === "K") && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       return dismiss();

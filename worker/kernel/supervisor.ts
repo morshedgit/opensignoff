@@ -17,7 +17,7 @@ import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { activateOnInstall } from "./appearance.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
 import { deletePluginThings, getThings } from "./store.ts";
-import { actionInputProblems } from "./kinds.ts";
+import { actionInputProblems, withoutEmptyInputs } from "./kinds.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -631,17 +631,29 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if ((meta.origin === "ui" || meta.origin === "mcp") && def.roles !== undefined && !(meta.actor && roleMayRun(def, meta.actor.role))) {
       return { ok: false, status: 403, error: `action ${action} of plugin ${manifest.name} may be run only by: ${def.roles.join(", ")}` };
     }
-    const errors = validateSchema(def.inputSchema as JsonSchema, input);
-    if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
-    // Issue #289: inputs declared as fields are checked by their field type
-    // too, and a link must name a thing of its kind that exists.
+    // Issue #289: inputs declared as fields are checked by their field type,
+    // and an empty optional one ("" or null) is left out, from every caller,
+    // before the inputSchema sees the input.
     if (def.input) {
       const fields = def.input.map((f) => ({ ...f, ...(f.to ? { to: f.to.includes(".") ? f.to : `${manifest.name}.${f.to}` } : {}) }));
       const problems = actionInputProblems(fields, input);
-      const links = problems.length ? [] : fields.filter((f) => f.type === "link" && typeof (input as Record<string, unknown>)[f.name] === "string" && (input as Record<string, unknown>)[f.name] !== "");
-      if (links.length) {
-        const found = new Map((await getThings(this.env, links.map((f) => (input as Record<string, string>)[f.name]))).map((t) => [t.id, t.kind]));
-        for (const f of links) if (found.get((input as Record<string, string>)[f.name]) !== f.to) problems.push({ path: `/${f.name}`, message: `${f.name} must be the id of a ${f.to} that exists` });
+      if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+      input = withoutEmptyInputs(fields, input);
+    }
+    const errors = validateSchema(def.inputSchema as JsonSchema, input);
+    if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
+    // A link input names a thing of its kind that exists. A preview reads
+    // nothing real: there only an id the preview's store gave
+    // ("preview-<uuid>") is one.
+    if (def.input) {
+      const values = input as Record<string, unknown>;
+      const links = def.input.filter((f) => f.type === "link" && typeof values[f.name] === "string").map((f) => ({ name: f.name, id: values[f.name] as string, to: f.to!.includes(".") ? f.to! : `${manifest.name}.${f.to}` }));
+      const problems: { path: string; message: string }[] = [];
+      if (links.length && this.#preview()) {
+        for (const l of links) if (!/^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
+      } else if (links.length) {
+        const found = new Map((await getThings(this.env, links.map((l) => l.id))).map((t) => [t.id, t.kind]));
+        for (const l of links) if (found.get(l.id) !== l.to) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} that exists` });
       }
       if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
     }

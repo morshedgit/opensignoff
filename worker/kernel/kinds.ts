@@ -147,6 +147,16 @@ export function actionInputProblems(fields: readonly FieldDecl[], input: unknown
   return out;
 }
 
+// The input without its empty optional fields ("" or null), so every
+// caller hands the plugin what the app's dialog does. Call it after
+// actionInputProblems, which refuses an empty required one.
+export function withoutEmptyInputs(fields: readonly FieldDecl[], input: unknown): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const out = { ...(input as Record<string, unknown>) };
+  for (const f of fields) if (out[f.name] === "" || out[f.name] === null) delete out[f.name];
+  return out;
+}
+
 // The link fields of a thing and the ids they hold.
 export function linksOf(kind: Kind, data: Record<string, unknown>): { field: string; to: string; kind: string }[] {
   const out: { field: string; to: string; kind: string }[] = [];

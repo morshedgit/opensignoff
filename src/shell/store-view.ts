@@ -4,7 +4,7 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, KindRelated, QueryOutcome, RelatedOutcome, SenderIdentity, ThingInfo, ThingRead, WorkspaceUser } from "./client.ts";
+import { KernelApiError, type ActivityInfo, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
@@ -37,7 +37,7 @@ export type StoreOptions = {
 };
 // An action's dialog (issue #289): which thing, from a row or the detail
 // screen, and what the form held with its problems when it is drawn again.
-type Dialog = { kind: KindInfo; action: KindListAction; id: string; where: "row" | "detail"; problems: string[]; values: FormValues | null };
+type Dialog = { kind: KindInfo; action: KindListAction; id: string; where: "row" | "detail"; problems: string[]; values: FormValues | null; invalid: string[] };
 // The rows a related table shows at a time.
 const RELATED_PAGE = 10;
 type Status = { kind: "ok" | "error"; messages: string[] };
@@ -374,7 +374,7 @@ export class StoreView {
   // Opens the dialog of an action with input, for one thing. Public so
   // tests can drive it the same way the DOM applier does.
   openDialog(kind: KindInfo, action: KindListAction, id: string, where: "row" | "detail"): void {
-    this.#dialog = { kind, action, id, where, problems: [], values: null };
+    this.#dialog = { kind, action, id, where, problems: [], values: null, invalid: [] };
     this.#showDialog();
   }
 
@@ -407,7 +407,7 @@ export class StoreView {
           { submit: (v) => this.submitDialog(v), busy: "Working…" },
           h("h2", {}, title),
           d.problems.length ? h("div", { class: "notice error", role: "alert", id: "dialog-problems" }, d.problems.length === 1 ? d.problems[0] : h("ul", {}, d.problems.map((m) => h("li", {}, m)))) : null,
-          (d.action.input ?? []).map((f) => this.#field(f, valueOf(f), true)),
+          (d.action.input ?? []).map((f) => this.#field(f, valueOf(f), true, d.invalid.includes(f.name))),
           h(
             "div",
             { class: "actions" },
@@ -434,16 +434,22 @@ export class StoreView {
     if (!d) return;
     const input: Record<string, unknown> = {};
     const problems: string[] = [];
+    // The fields with a problem: focus goes to the first (dialog.ts).
+    const invalid: string[] = [];
+    const bad = (f: KindFieldInfo, message: string) => {
+      problems.push(message);
+      invalid.push(f.name);
+    };
     for (const f of d.action.input ?? []) {
       const r = fieldValue(f, values[`f:${f.name}`]);
-      if (r.problem) problems.push(r.problem);
+      if (r.problem) bad(f, r.problem);
       else if (r.value === null) {
-        if (f.required) problems.push(`${f.title}: required`);
-      } else if (f.type === "choice" && !(f.options ?? []).includes(r.value as string)) problems.push(`${f.title}: choose one of the listed options`);
+        if (f.required) bad(f, `${f.title}: required`);
+      } else if (f.type === "choice" && !(f.options ?? []).includes(r.value as string)) bad(f, `${f.title}: choose one of the listed options`);
       else input[f.name] = r.value;
     }
     if (problems.length) {
-      this.#dialog = { ...d, problems, values };
+      this.#dialog = { ...d, problems, values, invalid };
       return this.#showDialog();
     }
     let result: unknown;
@@ -451,7 +457,9 @@ export class StoreView {
       result = await this.#o.client.runAction(d.kind.owner, d.action.name, { id: d.id, ...input });
     } catch (err) {
       if (this.#dialog !== d) return;
-      this.#dialog = { ...d, problems: errorMessages(err), values };
+      // The kernel names each field by its path ("/stage").
+      const paths = err instanceof KernelApiError ? err.issues.map((i) => i.path.replace(/^\//, "")) : [];
+      this.#dialog = { ...d, problems: errorMessages(err), values, invalid: (d.action.input ?? []).filter((f) => paths.includes(f.name)).map((f) => f.name) };
       return this.#showDialog();
     }
     if (this.#dialog !== d) return;
@@ -770,22 +778,23 @@ export class StoreView {
     );
   }
 
-  #field(f: KindFieldInfo, value: unknown, writable: boolean): VNode {
+  #field(f: KindFieldInfo, value: unknown, writable: boolean, invalid = false): VNode {
+    const bad = invalid ? "true" : null;
     const label = [one(f.title), f.required ? " *" : null];
     const name = `f:${f.name}`;
     const text = value === undefined || value === null ? "" : typeof value === "string" ? value : f.type === "json" ? JSON.stringify(value, null, 2) : String(value);
     switch (f.type) {
       case "boolean":
-        return h("label", { class: "check" }, h("input", { type: "checkbox", name, checked: value === true, disabled: !writable }), label);
+        return h("label", { class: "check" }, h("input", { type: "checkbox", name, checked: value === true, disabled: !writable, "aria-invalid": bad }), label);
       case "choice":
-        return h("label", {}, label, h("select", { name, disabled: !writable }, h("option", { value: "" }, "(none)"), (f.options ?? []).map((o) => h("option", { value: o, selected: o === text }, one(o)))));
+        return h("label", {}, label, h("select", { name, disabled: !writable, "aria-invalid": bad }, h("option", { value: "" }, "(none)"), (f.options ?? []).map((o) => h("option", { value: o, selected: o === text }, one(o)))));
       case "html":
-        return h("label", {}, label, h("textarea", { name, rows: 20, class: "code", disabled: !writable }, text));
+        return h("label", {}, label, h("textarea", { name, rows: 20, class: "code", disabled: !writable, "aria-invalid": bad }, text));
       case "longtext":
       case "json":
-        return h("label", {}, label, h("textarea", { name, rows: f.type === "longtext" ? 6 : 10, disabled: !writable }, text));
+        return h("label", {}, label, h("textarea", { name, rows: f.type === "longtext" ? 6 : 10, disabled: !writable, "aria-invalid": bad }, text));
       default:
-        return h("label", {}, label, h("input", { name, type: f.type === "number" ? "number" : f.type === "date" ? "date" : "text", value: text, disabled: !writable, placeholder: f.type === "link" ? `the id of a ${f.to ?? "thing"}` : null }));
+        return h("label", {}, label, h("input", { name, type: f.type === "number" ? "number" : f.type === "date" ? "date" : "text", value: text, disabled: !writable, "aria-invalid": bad, placeholder: f.type === "link" ? `the id of a ${f.to ?? "thing"}` : null }));
     }
   }
 
