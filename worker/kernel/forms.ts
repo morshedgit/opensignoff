@@ -427,7 +427,8 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
     }
   }
   await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query);
-  // To the page's plugin only (events.ts: caused_by names it).
+  // To every subscriber holding forms.read and crm.contacts.read, and to the
+  // page's plugin with gate.publish alone (events.ts: caused_by names it).
   await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
   return thanks(page.form.thanksPath);
 }

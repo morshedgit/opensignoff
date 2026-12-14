@@ -57,8 +57,9 @@ export type BundleOpts = {
   // "<name>.notice" (transactional), and the store.write scope they need.
   // Needs gate.send in scopes. See askMail and sendMail.
   mail?: boolean;
-  // An automation kind "<name>.thanks" (transactional, on form.sent); needs
-  // events.subscribes to list form.sent.
+  // An automation kind "<name>.thanks" (transactional, on form.sent with
+  // its filter in the json field "trigger"); needs events.subscribes to
+  // list form.sent.
   automation?: boolean;
 };
 
@@ -77,7 +78,7 @@ function mailKinds(o: BundleOpts): unknown[] {
   });
   const kinds: unknown[] = [];
   if (o.mail) kinds.push(kind("mail", "marketing", { audience: "to" }, true), kind("notice", "transactional", { audience: "to" }, true));
-  if (o.automation) kinds.push(kind("thanks", "transactional", { on: "form.sent" }, false));
+  if (o.automation) kinds.push({ ...(kind("thanks", "transactional", { on: { event: "form.sent", filter: "trigger" } }, false) as object), fields: [...MAIL_FIELDS, { name: "trigger", title: "Trigger", type: "json", required: true }] });
   return kinds;
 }
 

@@ -1084,7 +1084,7 @@ function error(status: number, code: string, message: string, issues?: { path: s
 // shellPayload, kind email_item), made up for tests: an item of an
 // approvable kind with its card fields and one recipient. `on` makes it an
 // automation (no recipients; the contact of each later form post).
-export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"; subject?: string; text?: string; on?: string; samples?: boolean } = {}): Record<string, unknown> {
+export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"; subject?: string; text?: string; on?: unknown; samples?: boolean } = {}): Record<string, unknown> {
   const subject = o.subject ?? "Our spring promo ends soon";
   return {
     kind: "email_item",

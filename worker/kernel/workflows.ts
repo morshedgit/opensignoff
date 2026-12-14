@@ -324,8 +324,9 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     // and that is written to their log as a routine line, with no
     // notification (issue #23).
     const subs = await step.do("find subscribers", async () => {
-      // form.sent goes only to the plugin whose page the form is on.
-      const all = (await subscribersOf(this.env, ev.event.type)).filter((n) => ev.event.type !== "form.sent" || n === ev.causedBy);
+      // form.sent goes to plugins holding forms.read, and to the plugin
+      // whose page the form is on (issue #276).
+      const all = await subscribersOf(this.env, ev.event.type, [], ev.causedBy);
       await noticeWithheld(this.env, ev.event.type);
       const echo = all.filter((n) => ev.chain.includes(n));
       for (const n of echo) await recordEcho(this.env, n, { type: ev.event.type, eventId: ev.event.eventId, rootId: ev.rootId, chain: ev.chain });

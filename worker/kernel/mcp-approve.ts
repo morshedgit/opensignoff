@@ -29,7 +29,8 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes } from "../../contract/v0/validate.ts";
+import { effectiveScopes, triggerText } from "../../contract/v0/validate.ts";
+import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
@@ -149,6 +150,14 @@ function filesLines(files: unknown): string[] {
   return ["", "Files it uses, public on your site once approved:", ...list.map((f) => `- ${String(f.name)} (${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes)`)];
 }
 
+// Issue #276: a frozen trigger as the kernel makes it (the shell's isTrigger).
+function isFrozenTrigger(t: unknown): t is FrozenTrigger {
+  const o = t as { event?: unknown; filter?: unknown; plugin?: unknown } | null;
+  if (!o || typeof o !== "object" || o.event !== "form.sent" || (o.plugin !== undefined && typeof o.plugin !== "string")) return false;
+  const f = o.filter;
+  return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => !!x && typeof x === "object" && typeof x.path === "string" && typeof x.plugin === "string"));
+}
+
 export function cardSummary(a: Approval, payload: Record<string, unknown>): string | null {
   const p = payload as Record<string, unknown> & { kind?: string };
   const lines = [`Sign-off asked by ${a.plugin}: ${a.title}`];
@@ -156,8 +165,11 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
     case "email_item": {
       const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
       const sample = Array.isArray(p.sample) ? (p.sample as { name?: unknown; email?: unknown }[]).map((s) => (typeof s.name === "string" && s.name ? `${s.name} <${String(s.email)}>` : String(s.email))) : [];
+      // An automation whose trigger is not in a known shape: no summary, as the
+      // shell offers no Approve on it.
+      if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
-      if (p.on) lines.push(`An automation: once approved, the plugin may email the contact of each later ${String(p.on)} on its pages, once per post, with no further sign-off.`);
+      if (p.on) lines.push(`An automation: once approved, when someone sends ${triggerText(p.on as FrozenTrigger)}, the plugin may email that person, once per post, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);

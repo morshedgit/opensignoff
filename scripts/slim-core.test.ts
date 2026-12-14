@@ -171,8 +171,10 @@ const CAMPAIGNS = plugin(
 const PAGE_HTML = `<main class="hero"><h1>Join the list</h1><form method="post" action="/_os/f/join"><input name="email" type="email"><input name="name"><label><input type="checkbox" name="consent" value="yes"> Email me news</label><button>Join</button></form></main>`;
 const THANKS_HTML = `<!DOCTYPE html><html><head><style>p { color: #0a7; font-family: Georgia, serif; }</style></head><body><p>Thanks for joining, {{name}}.</p></body></html>`;
 
-// The thank-you automation is an approvable kind with on: "form.sent". The
-// form.sent handler sends it to the post's contact once it is approved.
+// The thank-you automation is an approvable kind whose trigger is the form
+// on /join. The form.sent handler sends it to the post's contact once it is
+// approved. The plugin publishes the page itself, so it receives the posts
+// with gate.publish alone (issue #276).
 const SITE = plugin(
   {
     name: "site",
@@ -184,7 +186,7 @@ const SITE = plugin(
       { name: "campaign", title: "Latest campaign", type: "text" },
     ],
     events: { subscribes: ["form.sent"] },
-    store: { kinds: [{ name: "thanks", title: "Thank-you", plural: "Thank-yous", fields: EMAIL_FIELDS, approval: { purpose: "transactional", card: { fields: ["subject", "text"] }, on: "form.sent" } }] },
+    store: { kinds: [{ name: "thanks", title: "Thank-you", plural: "Thank-yous", fields: [...EMAIL_FIELDS, { name: "trigger", title: "Trigger", type: "json", required: true }], approval: { purpose: "transactional", card: { fields: ["subject", "text"] }, on: { event: "form.sent", filter: "trigger" } } }] },
     actions: [
       { name: "publish", kind: "command", description: "Ask to publish the sign-up page.", roles: ["owner"], inputSchema: input() },
       { name: "thanks", kind: "command", description: "Make the thank-you automation and ask for its sign-off.", roles: ["owner"], inputSchema: input() },
@@ -197,7 +199,7 @@ const SITE = plugin(
         return ctx.env.GATE.publish({ path: "/join", title: "Join", html: ${JSON.stringify(PAGE_HTML)}, css: ".hero { background: #fde; font-family: 'Inter', sans-serif; }", form: { consentText: "Email me news", tags: ["joined"], keep: [{ param: "utm_source", field: "source", keep: "first" }, { param: "utm_campaign", field: "campaign", keep: "latest" }] } });
       },
       async thanks(_i: unknown, ctx: any) {
-        const t = await ctx.env.STORE.save("site.thanks", { name: "Thanks for joining", data: { subject: "Thanks for joining", html: ${JSON.stringify(THANKS_HTML)}, text: "Thanks for joining, {{name}}." } });
+        const t = await ctx.env.STORE.save("site.thanks", { name: "Thanks for joining", data: { subject: "Thanks for joining", html: ${JSON.stringify(THANKS_HTML)}, text: "Thanks for joining, {{name}}.", trigger: "/join" } });
         return { item: t.id, ...(await ctx.env.GATE.ask({ item: t.id })) };
       },
       posts(_i: unknown, ctx: any) {
@@ -438,9 +440,11 @@ describe("the slim core over MCP", () => {
     // The thank-you automation, approved once.
     const auto = await act("site", "thanks");
     const card = (await ok(ai, "get_approval", { approvalId: auto.approvalId })).approval;
-    assert.equal(card.request.value.on, "form.sent");
+    assert.deepEqual(card.request.value.on, { event: "form.sent", filter: [{ path: "/join", plugin: "site" }] });
     assert.equal(card.request.value.purpose, "transactional");
+    asked.length = 0;
     await approve(auto.approvalId);
+    assert.match(asked[0], /when someone sends the form on \/join, published by plugin site, the plugin may email that person/, "the MCP approver sees the trigger");
     const before = (await ok(ai, "list_approvals", { state: "all" })).approvals.length;
     assert.equal((await post("new2@example.com", "Ann Two")).status, 200);
     assert.equal((await post("new3@example.com", "Bob Three")).status, 200);

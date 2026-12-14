@@ -78,11 +78,11 @@ test("mayReceiveNow rechecks the emitter's read scopes at delivery", async () =>
   const now = new Date().toISOString();
   await register(env, formEmitter(), now);
   const old = manifest("old", ["events.subscribe"], ["pg.lead"]);
-  assert.equal(await mayReceiveNow(env, old, "pg.lead"), false);
-  assert.equal(await mayReceiveNow(env, manifest("reader", ["events.subscribe", "crm.contacts.write"], ["pg.lead"]), "pg.lead"), true);
+  assert.equal(await mayReceiveNow(env, old, "pg.lead", "pg"), false);
+  assert.equal(await mayReceiveNow(env, manifest("reader", ["events.subscribe", "crm.contacts.write"], ["pg.lead"]), "pg.lead", "pg"), true);
   // An emitter upgrade between the find step and delivery decides at delivery.
   await register(env, formEmitter([]), now);
-  assert.equal(await mayReceiveNow(env, old, "pg.lead"), true, "nothing declared: open");
+  assert.equal(await mayReceiveNow(env, old, "pg.lead", "pg"), true, "nothing declared: open");
 });
 
 test("noticeWithheld: one Owner notice and one log line per affected plugin, once", async () => {
@@ -107,6 +107,32 @@ test("noticeWithheld: one Owner notice and one log line per affected plugin, onc
   assert.equal(second.length, 2, "a plugin not yet named gets its own notice");
   const lateNote = second.find((n) => /late/.test(n.body))!;
   assert.doesNotMatch(lateNote.body, /old/);
+});
+
+// Issue #276: form.sent reaches every subscriber holding forms.read and
+// crm.contacts.read, and the plugin whose page it is (causedBy) with
+// gate.publish alone; a gate.publish-only subscriber is not told it is
+// withheld, since it still gets its own pages' posts.
+test("form.sent: forms.read with crm.contacts.read, or the page's own plugin with gate.publish", async () => {
+  const env = { DB: fakeD1() } as any;
+  const now = new Date().toISOString();
+  const db = await database(env);
+  await db.prepare("INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at) VALUES ('u1', 'o@example.com', 'O', 'owner', 'x', 'y', 1, ?)").bind(now).run();
+  await register(env, manifest("pages", ["events.subscribe", "gate.publish"], ["form.sent"]), now);
+  await register(env, manifest("other-pages", ["events.subscribe", "gate.publish"], ["form.sent"]), now);
+  await register(env, manifest("auto", ["events.subscribe", "forms.read", "crm.contacts.read"], ["form.sent"]), now);
+  await register(env, manifest("half", ["events.subscribe", "forms.read"], ["form.sent"]), now);
+  await register(env, manifest("deaf", ["forms.read", "crm.contacts.read"], ["form.sent"]), now);
+  assert.deepEqual(await subscribersOf(env, "form.sent", [], "pages"), ["auto", "pages"], "another plugin's page reaches only forms.read holders");
+  assert.deepEqual(await subscribersOf(env, "form.sent", [], "other-pages"), ["auto", "other-pages"]);
+  assert.deepEqual(await subscribersOf(env, "form.sent", [], null), ["auto"]);
+  const pages = manifest("pages", ["events.subscribe", "gate.publish"], ["form.sent"]);
+  assert.equal(await mayReceiveNow(env, pages, "form.sent", "pages"), true);
+  assert.equal(await mayReceiveNow(env, pages, "form.sent", "other-pages"), false, "the recheck at delivery keeps the same rule");
+  await noticeWithheld(env, "form.sent");
+  const body = (await db.prepare("SELECT body FROM notifications").all<{ body: string }>()).results.map((n) => n.body).join("\n");
+  assert.match(body, /half \(lacks crm\.contacts\.read\)/);
+  assert.doesNotMatch(body, /pages/, "a publisher is not withheld");
 });
 
 // Issue #270: the Plugins grid's "Failing" badge, and the icon's content
