@@ -31,7 +31,8 @@ export function toneOf(name: string): number {
 // Only the kernel's own icon addresses: never another site or a data: URL.
 export const ICON_URL = /^\/api\/(plugins|approvals)\/[A-Za-z0-9_-]{1,64}\/icon(\?v=[\w.+%-]{1,80})?$/;
 
-export function pluginIcon(p: { name: string; displayName: string; icon?: string | null }, size: "tile" | "head" | "card"): VNode {
+// mini: a Home card's corner and the plugin-text label (issue #280).
+export function pluginIcon(p: { name: string; displayName: string; icon?: string | null }, size: "tile" | "head" | "card" | "mini"): VNode {
   if (p.icon && ICON_URL.test(p.icon)) return h("img", { class: `plugin-icon ${size}`, src: p.icon, alt: "" });
   return h("span", { class: `plugin-icon ${size} initials tone-${toneOf(p.name)}`, "aria-hidden": "true" }, initials(p.displayName, p.name));
 }

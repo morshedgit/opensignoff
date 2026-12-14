@@ -40,13 +40,15 @@ import { SuppressionsView } from "./suppressions-view.ts";
 import { pageHref, PluginView } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
-import { EMPTY_NAV, loadNavData, runningCount, settingsTabs, sidebar, topBar, type MenuFrame, type NavData } from "./nav.ts";
+import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, type Crumb, type MenuFrame, type NavData } from "./nav.ts";
+import { setPluginNames } from "./names.ts";
+import type { PaletteItem } from "./palette.ts";
 import { reveal } from "./visible.ts";
 import { StoreView, storeHref } from "./store-view.ts";
 import { SendingView } from "./sending-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
-import { h, type VElement, type VNode } from "./vdom.ts";
+import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
 
 export type Route =
   | { kind: "home" }
@@ -140,36 +142,53 @@ function hashOf(route: Route): string {
   }
 }
 
-// The name of the open page, for the phone's top bar.
-function labelOf(route: Route, nav: NavData): string {
+const one = (s: string) => reveal(s, { newlines: false });
+
+// The breadcrumb of the open page (issue #280): where it sits in the menu,
+// then the page. A detail page (a thing, a contact, a plugin's page) ends
+// with its own heading. It takes the place of the links back that sat
+// above page titles.
+export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly { href: string; label: string }[]): Crumb[] {
+  const heading = () => {
+    const h1 = findAll(page, (e) => e.tag === "h1")[0];
+    return h1 ? textContent(h1) : "";
+  };
+  const tail = (c: Crumb[]) => (c.length && c[c.length - 1].label ? c : c.slice(0, -1));
   switch (route.kind) {
     case "home":
-      return "Home";
+      return [{ label: "Home" }];
     case "approvals":
-      return "Approvals";
+      return [{ label: "Approvals" }];
     case "activity":
-      return "Activity";
+      return [{ label: "Activity" }];
     case "plugins":
-      return "Plugins";
+      return [{ label: "Plugins" }];
     case "plugin": {
+      const placed = route.page ? nav.pages.find((e) => e.href === `#/plugins/${route.plugin}/${route.page}`) : undefined;
+      if (placed) return [{ label: one(placed.section) }, { label: one(placed.label) }];
       const p = nav.plugins?.find((x) => x.name === route.plugin);
-      return reveal(p?.displayName ?? route.plugin, { newlines: false });
+      return [{ label: "Plugins", href: "#/plugins" }, { label: p ? one(p.displayName) : heading() }];
     }
     case "team":
     case "tokens":
     case "business":
     case "sending":
-    case "appearance":
-      return "Settings";
+    case "appearance": {
+      const at = tabs.find((t) => t.href === hashOf(route));
+      return [{ label: "Settings", href: tabs[0]?.href }, { label: at?.label ?? "Settings" }];
+    }
     case "contacts":
+      return [{ label: "Contacts" }];
     case "contact":
-      return "Contacts";
+      return tail([{ label: "Contacts", href: "#/contacts" }, { label: heading() }]);
     case "store": {
       const k = nav.kinds.find((x) => x.name === route.thingKind);
-      return reveal(k?.plural ?? route.thingKind, { newlines: false });
+      const area = menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(route.thingKind)));
+      const list: Crumb = { label: k ? one(k.plural) : "List", href: route.id ? storeHref(route.thingKind) : undefined };
+      return [...(area ? [{ label: one(area.label) }] : []), list, ...(route.id ? tail([{ label: heading() }]) : [])];
     }
     default:
-      return "Page not found";
+      return [{ label: "Page not found" }];
   }
 }
 
@@ -216,6 +235,8 @@ export type ShellOptions = {
   themeChanged?: () => void;
   // Issue #277: light or dark, the person's choice in this browser.
   mode?: ModeStore;
+  // Issue #280: a Mac's keyboard, so hints name ⌘ rather than Ctrl.
+  mac?: boolean;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -232,6 +253,9 @@ export class Shell {
   readonly #areas?: AreaStore;
   readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
+  readonly #mac: boolean;
+  // Who is signed in, for the command palette; null when nobody is.
+  #me: WorkspaceUser | null = null;
   // The active theme as last read ("" for none), so a theme an Owner approved
   // elsewhere (an install) reloads the stylesheet when the menu is read again.
   #themeKey: string | undefined;
@@ -269,6 +293,7 @@ export class Shell {
     this.#areas = opts.areas;
     this.#mode = opts.mode;
     this.#themeChanged = opts.themeChanged ?? (() => {});
+    this.#mac = opts.mac ?? false;
     this.#polls = !!opts.timer;
     this.#poller = new ActivityPoller({
       client,
@@ -331,6 +356,7 @@ export class Shell {
   // Drops every cached view when the signed-in user changes, so the next
   // user never sees the last one's pages, messages or one-time codes.
   #forget(userId: string | null): void {
+    if (userId === null) this.#me = null;
     if (userId === this.#userId) return;
     this.#userId = userId;
     this.#view = null;
@@ -389,6 +415,7 @@ export class Shell {
       return h("section", {}, h("h1", {}, "opensignoff"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
     }
     this.#forget(me.id);
+    this.#me = me;
     // The menu's kinds and Home's cards are read again on Home and Plugins,
     // and otherwise at most every 15 seconds, so a form's re-render does not
     // ask every plugin for its pages again.
@@ -400,6 +427,7 @@ export class Shell {
       this.#themeKey = key;
     }
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
+    setPluginNames(nav.plugins);
     const [page, waiting, summary] = await Promise.all([this.#page(route, me), this.#waiting(), this.#summary()]);
     if (summary) {
       this.#notices = summary.notices;
@@ -416,13 +444,16 @@ export class Shell {
     const settings = tabs.some((t) => t.href === current)
       ? h("nav", { class: "tabs", id: "settings-tabs", "aria-label": "Settings" }, tabs.map((t) => h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null }, t.label)))
       : null;
+    const framed = frameTables(page);
     return h(
       "div",
       { class: "frame", id: "frame" },
       sidebar(me, nav, current, frame),
       // Shown by menu.ts while the phone's menu is open; a press closes it.
       h("button", { type: "button", class: "scrim", id: "menu-scrim", "aria-label": "Close the menu", hidden: true }),
-      h("div", { class: "col", id: "page" }, topBar(labelOf(route, nav), frame), h("div", { class: "content" }, this.#noticesNode(), settings ? h("p", { class: "crumb muted small" }, "Settings") : null, settings, frameTables(page))),
+      // Issue #280: the page is an inset panel that scrolls on its own, the
+      // top bar sticky at its top.
+      h("div", { class: "col", id: "page" }, topBar(crumbsOf(route, nav, framed, tabs), frame, this.#mac), h("main", { class: "content", id: "content" }, this.#noticesNode(), settings, framed)),
     );
   }
 
@@ -522,6 +553,43 @@ export class Shell {
       case "not-found":
         return h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to Home")));
     }
+  }
+
+  // What the command palette lists for the person signed in (issue #280):
+  // the menu's entries, settings pages and plugin pages they may open, the
+  // forms on plugin pages, "New <kind>" for those who may write, and each
+  // kind's things by name (the first page of each, read now). Null when
+  // nobody is signed in. A list that cannot be read is left out.
+  async paletteItems(): Promise<PaletteItem[] | null> {
+    const me = this.#me;
+    if (!me) return null;
+    const nav = this.#nav?.data ?? EMPTY_NAV;
+    const writer = me.role === "owner" || me.role === "marketer";
+    const items: PaletteItem[] = [
+      { group: "Go to", label: "Home", href: "#/" },
+      { group: "Go to", label: "Contacts", href: "#/contacts" },
+      { group: "Go to", label: "Approvals", href: "#/approvals" },
+      { group: "Go to", label: "Activity", href: "#/activity" },
+    ];
+    for (const area of menuSections(nav, layoutOf(nav))) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: one(area.label), href: e.href });
+    for (const k of nav.kinds.filter((x) => !x.menu)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
+    items.push({ group: "Go to", label: "Plugins", href: "#/plugins" });
+    for (const p of nav.plugins ?? []) items.push({ group: "Go to", label: one(p.displayName), hint: "Plugin", href: `#/plugins/${p.name}` });
+    if (settingsHref(me)) for (const t of settingsTabs(me)) items.push({ group: "Go to", label: t.label, hint: "Settings", href: t.href });
+    for (const f of nav.forms ?? []) items.push({ group: "Actions", label: one(f.label), hint: `${one(f.page)}, ${one(f.pluginName)}`, href: f.href });
+    if (writer) {
+      items.push({ group: "Create", label: "New contact", href: "#/contacts" });
+      for (const k of nav.kinds) items.push({ group: "Create", label: `New ${one(k.title).toLowerCase()}`, href: storeHref(k.name, "new") });
+    }
+    const lists = await Promise.all(nav.kinds.map((k) => this.#client.listThings(k.name).then((r) => ({ k, things: r.things }), () => null)));
+    for (const l of lists) {
+      if (!l) continue;
+      for (const t of l.things) {
+        const name = t.name && typeof t.name === "object" && (t.name as { kind?: unknown }).kind === "untrusted_text" ? String((t.name as { text: unknown }).text) : String(t.name ?? "");
+        items.push({ group: "Items", label: one(name), hint: one(l.k.title), href: storeHref(l.k.name, t.id) });
+      }
+    }
+    return items;
   }
 
   // The view for a plugin, kept while the route stays on that plugin.

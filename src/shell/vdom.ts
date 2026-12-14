@@ -47,7 +47,7 @@ export type VNode = VElement | VText;
 // built only by previewFrame below, never by h().
 const TAGS = new Set([
   "a", "article", "aside", "button", "caption", "code", "dd", "del", "details", "div", "dl", "dt", "em", "fieldset",
-  "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "header", "img", "input", "ins", "label", "legend",
+  "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "header", "img", "input", "ins", "kbd", "label", "legend",
   "li", "main", "nav", "ol", "option", "p", "pre", "section", "select", "small", "span", "strong", "summary", "table",
   "tbody", "td", "textarea", "th", "thead", "time", "tr", "ul",
 ]);
@@ -55,9 +55,9 @@ const TAGS = new Set([
 // Attributes the shell may set. No event handler attributes (on*), no style,
 // no iframe source documents, no formaction. href and src are filtered again by `safeUrl`.
 const ATTRS = new Set([
-  "accept", "alt", "aria-busy", "aria-controls", "aria-current", "aria-expanded", "aria-hidden", "aria-label", "aria-live", "aria-pressed", "autocomplete", "checked", "class", "colspan", "datetime", "disabled",
+  "accept", "alt", "aria-activedescendant", "aria-autocomplete", "aria-busy", "aria-controls", "aria-current", "aria-expanded", "aria-haspopup", "aria-hidden", "aria-keyshortcuts", "aria-label", "aria-live", "aria-modal", "aria-pressed", "aria-selected", "autocomplete", "checked", "class", "colspan", "datetime", "disabled",
   "for", "formnovalidate", "hidden", "href", "id", "max", "min", "name", "open", "placeholder", "referrerpolicy", "rel", "required", "role",
-  "rows", "scope", "selected", "src", "step", "target", "title", "type", "value",
+  "rows", "scope", "selected", "src", "step", "tabindex", "target", "title", "type", "value",
 ]);
 
 export type Attrs = Record<string, string | number | boolean | null | undefined>;

@@ -5,6 +5,7 @@ import { errorBox, errorMessage } from "./common.ts";
 import { mount, replaceById, showOpenTabs } from "./dom.ts";
 import { modeStore } from "./appearance-view.ts";
 import { areaStore, installMenu } from "./menu.ts";
+import { installPalette } from "./palette.ts";
 import { Shell, parseHash } from "./routes.ts";
 import type { VNode } from "./vdom.ts";
 
@@ -23,6 +24,27 @@ let selectNext: string | null = null;
 // Issue #266: plugin components whose data arrived while the page was being
 // drawn, put in once it is shown.
 let fills: VNode[] = [];
+// Issue #280: the route last drawn. The content panel scrolls on its own; a
+// page drawn again for the same route (a form, a tab) keeps its place, a new
+// route starts at the top, with a short cross-fade where the browser has
+// view transitions and the person has not asked for less motion.
+let drawnHash: string | null = null;
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+type Transitions = { startViewTransition?: (update: () => void) => unknown };
+
+function draw(node: VNode, hash: string): void {
+  const scroller = document.getElementById("page");
+  const keep = hash === drawnHash && scroller ? scroller.scrollTop : 0;
+  const put = () => {
+    mount(app, node, document);
+    const next = document.getElementById("page");
+    if (next) next.scrollTop = keep;
+  };
+  const doc = document as Document & Transitions;
+  if (hash !== drawnHash && drawnHash !== null && doc.startViewTransition && !reduced.matches) doc.startViewTransition(put);
+  else put();
+  drawnHash = hash;
+}
 
 async function render(): Promise<void> {
   if (running) {
@@ -37,7 +59,8 @@ async function render(): Promise<void> {
       fills = [];
       app.setAttribute("aria-busy", "true");
       try {
-        mount(app, await shell.render(parseHash(location.hash)), document);
+        const hash = location.hash;
+        draw(await shell.render(parseHash(hash)), hash);
       } catch (err) {
         mount(app, errorBox("This page could not be shown.", [errorMessage(err)]), document);
       } finally {
@@ -73,7 +96,11 @@ const mode = modeStore(storage, document.documentElement);
 // The menu areas a person closed, per browser (issue #259).
 const areas = areaStore(storage);
 
+// A Mac's keyboard: hints name ⌘ rather than Ctrl.
+const mac = /Mac|iPhone|iPad/.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? "");
+
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
+  mac,
   areas,
   mode,
   // Issue #259: after the Owner chooses a theme, the stylesheet is asked
@@ -116,5 +143,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") shell.pageShown();
 });
 installMenu(document, window, areas);
+installPalette(document, window, {
+  load: () => shell.paletteItems(),
+  navigate: (hash) => {
+    if (location.hash === hash) void render();
+    else location.hash = hash;
+  },
+  mac,
+});
 window.addEventListener("hashchange", () => void render());
 void render();

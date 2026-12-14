@@ -25,6 +25,7 @@ import { errorBox, errorMessages } from "./common.ts";
 import { CONTACT_INPUTS, contactInputs, fieldValue, typedContact } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { pluginLabel } from "./names.ts";
 import { reveal } from "./visible.ts";
 
 export type ContactOptions = {
@@ -80,7 +81,7 @@ const HOW_STOPPED: Record<string, string> = {
 // Who a record names: the workspace user, else the plugin, else the kernel.
 function recorder(by: ConsentRecorder | undefined, source: string): string {
   if (by) return by.name ? one(by.name) : "A workspace user";
-  return source === "core" ? "opensignoff" : `Plugin ${one(source)}`;
+  return source === "core" ? "opensignoff" : (pluginLabel(source) ?? "A plugin");
 }
 
 const stopped = (c: ChannelConsent) => !c.consent.valid && c.consent.status === "withdrawn";
@@ -166,14 +167,12 @@ export class ContactView {
       (fn) =>
       (...args) =>
         this.#gone(epoch) ? undefined : fn(...args);
-    const back = h("p", {}, h("a", { href: "#/contacts" }, "All contacts"));
     // Deleted here a moment ago: nothing about the person is shown again.
     if (this.#deleted) {
       return h(
         "section",
         { class: "contacts", id: "contact" },
         h("h1", {}, "Contact deleted"),
-        back,
         h("div", { class: "notice ok", role: "status", id: "contact-status" }, this.#deleted.join(" ")),
         h("p", {}, h("a", { class: "button", href: "#/contacts/deletions", id: "contact-deleted-log" }, "Open Deletions on request")),
       );
@@ -182,7 +181,7 @@ export class ContactView {
     try {
       contact = await this.#o.client.getContact(id);
     } catch (err) {
-      return h("section", { class: "contacts", id: "contact" }, h("h1", {}, "Contact"), back, errorBox("Could not load the contact.", errorMessages(err)));
+      return h("section", { class: "contacts", id: "contact" }, h("h1", {}, "Contact"), errorBox("Could not load the contact.", errorMessages(err)));
     }
     // Save compares what was typed with this, so it is kept only while this
     // is the page the view is on.
@@ -199,7 +198,6 @@ export class ContactView {
       "section",
       { class: "contacts", id: "contact" },
       h("h1", {}, contact.name && contact.name.text.trim() !== "" ? one(contact.name.text) : "Contact without a name"),
-      back,
       // A channel's answer goes here too when its card cannot be shown.
       st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
       this.#details(contact, live),

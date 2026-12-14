@@ -20,11 +20,15 @@ import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
 import { storeHref } from "./store-view.ts";
 import { pageHref } from "./plugin-view.ts";
 
-export type HomeCardDef = { readonly plugin: string; readonly pluginName: string; readonly def: StatCardDef };
+export type HomeCardDef = { readonly plugin: string; readonly pluginName: string; readonly icon?: string | null; readonly def: StatCardDef };
 
 // An entry a plugin placed in a menu section: a store kind's list or one of
 // its ui.json pages. Every string is the plugin's text.
 export type PlacedEntry = { readonly section: string; readonly order?: number; readonly label: string; readonly href: string; readonly plugin: string };
+
+// A form on a plugin page, for the command palette (issue #280). Every
+// string is the plugin's text.
+export type PaletteForm = { readonly label: string; readonly page: string; readonly href: string; readonly pluginName: string };
 
 export type NavData = {
   // null when the plugin list could not be read.
@@ -34,6 +38,9 @@ export type NavData = {
   readonly cards: readonly HomeCardDef[];
   // The ui.json pages that name a menu section.
   readonly pages: readonly PlacedEntry[];
+  // The forms on plugin pages, for the command palette (issue #280): what
+  // a person can run, by the form's title, opening its page.
+  readonly forms?: readonly PaletteForm[];
   // The business name for the menu's header, null when none is set or it
   // could not be read.
   readonly business: string | null;
@@ -75,12 +82,16 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
   const uis = await Promise.all(plugins.map((p) => quietly(client.getPluginUi(p.name).then((ui) => ({ p, ui })), null)));
   const cards: HomeCardDef[] = [];
   const pages: PlacedEntry[] = [];
+  const forms: PaletteForm[] = [];
   for (const entry of uis) {
     if (!entry) continue;
     const checked = checkUi(entry.ui.ui);
     if (!checked.ok) continue;
     for (const page of checked.pages) {
       if (page.menu) pages.push({ section: page.menu.section, order: page.menu.order, label: page.title, href: pageHref(entry.p.name, page.id), plugin: entry.p.name });
+      for (const c of flatComponents(page.components)) {
+        if (c.ok && c.def.type === "Form") forms.push({ label: c.def.title ?? c.def.submitLabel ?? page.title, page: page.title, href: pageHref(entry.p.name, page.id), pluginName: entry.p.displayName });
+      }
     }
     let fromThisPlugin = 0;
     for (const page of checked.pages) {
@@ -88,7 +99,7 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
         if (!c.ok || c.def.type !== "StatCard" || c.def.home !== true) continue;
         if (fromThisPlugin >= MAX_HOME_CARDS_PER_PLUGIN || cards.length >= MAX_HOME_CARDS) continue;
         fromThisPlugin++;
-        cards.push({ plugin: entry.p.name, pluginName: entry.p.displayName, def: c.def });
+        cards.push({ plugin: entry.p.name, pluginName: entry.p.displayName, icon: entry.p.icon ?? null, def: c.def });
       }
     }
   }
@@ -97,7 +108,7 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
   const a = await appearance;
   const home = a?.layout?.home;
   const ordered = home ? home.flatMap((ref) => cards.filter((c) => `${c.plugin}.${c.def.id}` === ref)) : cards;
-  return { plugins, kinds: await kinds, cards: ordered, pages, business: await name, appearance: a };
+  return { plugins, kinds: await kinds, cards: ordered, pages, forms, business: await name, appearance: a };
 }
 
 const one = (s: string) => reveal(s, { newlines: false });
@@ -138,16 +149,14 @@ function item(href: string, label: string, current: string, iconName: string, n:
   return h("li", {}, h("a", { class: "ni", href, id: id ?? null, ...here(href, current) }, icon(iconName), h("span", { class: "lab" }, label), badge ?? count(n)));
 }
 
-// A kind a plugin keeps: its title and the plugin's name, both as text, the
-// name on a line of its own outside the link.
+// A kind a plugin keeps: its title as text. The plugin is named only in the
+// link's tooltip (issue #280); the Plugins screen shows it.
 function kindItem(k: KindInfo, current: string): VNode {
   const href = storeHref(k.name);
   return h(
     "li",
     { class: "from-plugin" },
     h("a", { class: "ni", href, title: `Kept by the plugin ${one(k.owner)}`, ...here(href, current) }, one(k.plural)),
-    " ",
-    h("small", { class: "plugin-mark" }, `plugin: ${one(k.owner)}`),
   );
 }
 
@@ -193,14 +202,13 @@ function areaNode(s: MenuArea, i: number, current: string, closed: ReadonlySet<s
   );
 }
 
-// An entry in a plugin's section: its name and the plugin's, both as text.
+// An entry in a plugin's section: its name as text, the plugin's in the
+// tooltip.
 function placedItem(e: PlacedEntry, current: string): VNode {
   return h(
     "li",
     { class: "from-plugin" },
     h("a", { class: "ni", href: e.href, title: `From the plugin ${one(e.plugin)}`, ...here(e.href, current) }, one(e.label)),
-    " ",
-    h("small", { class: "plugin-mark" }, `plugin: ${one(e.plugin)}`),
   );
 }
 
@@ -255,15 +263,27 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
   );
 }
 
-// The phone's top bar: the menu button, the open page's name over the
-// business name, and a way to the approvals with how many wait.
-export function topBar(label: string, frame: MenuFrame): VNode {
+// One step of the breadcrumb: a label (text; plugin text already revealed)
+// and, for a step above the open page that has one, its address.
+export type Crumb = { readonly label: string; readonly href?: string };
+
+// The top bar over the page (issue #280), sticky in the content panel: the
+// menu button (on a phone), the breadcrumb, the search button that opens
+// the command palette, and on a phone the approvals and activity, which the
+// menu shows otherwise. `mac` names the ⌘ key instead of Ctrl.
+export function topBar(crumbs: readonly Crumb[], frame: MenuFrame, mac = false): VNode {
+  const last = crumbs.length - 1;
   return h(
     "header",
-    { class: "mbar" },
-    h("button", { type: "button", class: "icon-button", id: "menu-button", "aria-label": "Open the menu", "aria-expanded": "false", "aria-controls": "sidebar" }, icon("menu")),
-    h("div", { class: "mbar-title" }, h("strong", {}, label), h("span", {}, frame.business ? one(frame.business) : "opensignoff")),
-    h("a", { class: "button small", href: "#/approvals" }, "Approvals", count(frame.waiting)),
-    h("a", { class: "button small", href: "#/activity", "aria-label": "Activity" }, icon("flow"), runningCount(frame.running, "activity-count-bar")),
+    { class: "mbar", id: "topbar" },
+    h("button", { type: "button", class: "icon-button phone-only", id: "menu-button", "aria-label": "Open the menu", "aria-expanded": "false", "aria-controls": "sidebar" }, icon("menu")),
+    h(
+      "nav",
+      { class: "crumbs", id: "crumbs", "aria-label": "Breadcrumb" },
+      h("ol", {}, crumbs.map((c, i) => h("li", {}, c.href && i < last ? h("a", { href: c.href }, c.label) : h("span", i === last ? { "aria-current": "page" } : {}, c.label)))),
+    ),
+    h("button", { type: "button", class: "search-button", id: "search-button", "aria-haspopup": "dialog", "aria-keyshortcuts": mac ? "Meta+K" : "Control+K" }, icon("search"), h("span", { class: "lab" }, "Search"), h("kbd", {}, mac ? "⌘K" : "Ctrl K")),
+    h("a", { class: "button small phone-only", href: "#/approvals" }, "Approvals", count(frame.waiting)),
+    h("a", { class: "button small phone-only", href: "#/activity", "aria-label": "Activity" }, icon("flow"), runningCount(frame.running, "activity-count-bar")),
   );
 }

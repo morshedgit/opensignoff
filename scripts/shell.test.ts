@@ -1292,8 +1292,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     for (const hash of ["#/contacts", "#/contacts/c-1", "#/contacts/deletions", "#/contacts/do-not-contact", "#/contacts/suppressions"]) {
       const view = await page(hash);
       assert.equal(findAll(byId(view, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts", hash);
-      // The phone's top bar names the screen.
-      assert.equal(textContent(byTag(findAll(view, (e) => e.attrs.class === "mbar-title")[0], "strong")[0]), "Contacts", hash);
+      // Issue #280: the top bar's breadcrumb starts at Contacts.
+      assert.equal(textContent(byTag(byId(view, "crumbs"), "li")[0]), "Contacts", hash);
     }
   });
 
@@ -1720,7 +1720,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.ok(kernel.doNotContact.has("pat@example.com"));
     // The same address now says what happened, with nothing about the person, and leads to the log.
     view = await open();
-    assert.equal(textContent(byId(view, "contact")), "Contact deletedAll contactsThe contact was deleted. 2 plugins were asked to delete what they keep; Deletions on request shows who confirmed.Open Deletions on request");
+    assert.equal(textContent(byId(view, "contact")), "Contact deletedThe contact was deleted. 2 plugins were asked to delete what they keep; Deletions on request shows who confirmed.Open Deletions on request");
     assert.equal(byId(view, "contact-deleted-log").attrs.href, "#/contacts/deletions");
     assert.ok(!has(view, "contact-delete-card") && !has(view, "contact-details"));
     log = await page("#/contacts/deletions");
@@ -1925,7 +1925,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
     const none = await page("#/contacts/nobody");
     assert.equal(alert(none), "Could not load the contact.No such contact.");
-    assert.equal(findAll(byId(none, "contact"), (e) => e.tag === "a")[0].attrs.href, "#/contacts");
+    // The way back is the breadcrumb (issue #280).
+    assert.equal(findAll(byId(none, "crumbs"), (e) => e.tag === "a")[0].attrs.href, "#/contacts");
   });
 
   test("a contact's page words every state, and says when nothing can be recorded", async () => {
@@ -2651,10 +2652,11 @@ describe("sidebar and Home (issue #154)", () => {
     assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens"]);
     assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
-    // The kind's name and its plugin are text, with a marker that they come from the plugin.
+    // The kind's name is text; its plugin is named only in the tooltip (issue #280).
     const kinds = byId(bar, "nav-kinds");
     assert.equal(textContent(byTag(kinds, "a")[0]), "<b>Sessions</b>");
-    assert.match(textContent(kinds), /plugin: event-checkin/);
+    assert.doesNotMatch(textContent(kinds), /event-checkin/);
+    assert.equal(byTag(kinds, "a")[0].attrs.title, "Kept by the plugin event-checkin");
     assert.equal(findAll(kinds, (e) => e.tag === "b").length, 0);
     // No kinds: no section for them.
     const none = byId(await new Shell(clientFor("owner", { listKinds: async () => [] }), () => {}).render(parseHash("#/")), "sidebar");
@@ -2691,7 +2693,8 @@ describe("sidebar and Home (issue #154)", () => {
     assert.deepEqual(parseHash("#/store/event-checkin.session"), { kind: "store", thingKind: "event-checkin.session" });
     assert.equal(parseHash("#/store/not a kind").kind, "not-found");
     let view = await shell.render(parseHash("#/store/event-checkin.session"));
-    assert.match(textContent(view), /Kept by the plugin event-checkin\./);
+    // Issue #280: no plugin id in the page's text.
+    assert.doesNotMatch(textContent(view), /event-checkin/);
     assert.match(textContent(view), /Nothing here yet\./);
     view = await shell.render(parseHash("#/store/event-checkin.session/new"));
     const names = findAll(byId(view, "store-form"), (e) => e.tag === "input" || e.tag === "textarea").map((e) => e.attrs.name);
@@ -2726,7 +2729,7 @@ describe("sidebar and Home (issue #154)", () => {
     const el = toDom(frame, new FakeDocument() as unknown as Document) as unknown as FakeElement;
     assert.equal(el.getAttribute("sandbox"), "");
     assert.equal(el.getAttribute("srcdoc"), null);
-    assert.match(textContent(byId(view, "thing-preview")), /Shown by the plugin event-checkin, for this thing as saved/);
+    assert.match(textContent(byId(view, "thing-preview")), /Preview from Event check-in, as saved/);
     assert.equal(findAll(byId(view, "store-form"), (e) => e.tag === "iframe").length, 0, "the frame is below the form, not in it");
 
     // No core toggles, modes or sizes: one Save button, and the html field is
@@ -2800,8 +2803,9 @@ describe("sidebar and Home (issue #154)", () => {
         ],
       ],
     ]);
-    // Each entry names its plugin.
-    assert.match(textContent(byId(bar, "nav-section-0")), /Campaigns plugin: campaigns.*Segments plugin: audiences/);
+    // Each entry names its plugin in its tooltip only (issue #280).
+    assert.equal(textContent(byId(bar, "nav-section-0")), "MarketingCampaignsSegmentsTemplatesCampaign report");
+    assert.deepEqual(byTag(byId(bar, "nav-section-0"), "a").map((a) => a.attrs.title).slice(0, 2), ["From the plugin campaigns", "From the plugin audiences"]);
     // Notes declares no menu: under "From your plugins".
     assert.deepEqual(links(byId(bar, "nav-kinds")), ["#/store/campaigns.note"]);
     // The section sits after the kernel's Approvals and before Plugins.
@@ -2913,13 +2917,18 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(bar, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts");
   });
 
-  test("Home: kernel cards, then the plugin's card inside the plugin frame", async () => {
+  test("Home: kernel cards, then the plugin's card with the plugin's icon in its corner", async () => {
     const home = await new Shell(clientFor("owner"), () => {}, FORMAT).render(parseHash("#/"));
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision1Open the approval inbox");
     assert.match(textContent(byId(home, "home-sends")), /Messages sent today3 of 1,000/);
     assert.match(textContent(byId(home, "home-failures")), /Approved, but failed1.*The partner said no\./);
     const card = byId(home, "home-card-event-checkin-booked");
-    assert.match(textContent(card), /Written by the plugin: <u>Studio<\/u>, a card on Home/);
+    // Issue #280: the plugin's icon, named for screen readers and in a tooltip.
+    const mark = findAll(card, (e) => e.attrs.class === "card-plugin")[0];
+    assert.equal(mark.attrs.role, "img");
+    assert.equal(mark.attrs["aria-label"], "From <u>Studio</u>");
+    assert.equal(mark.attrs.title, "From <u>Studio</u>");
+    assert.equal(findAll(card, (e) => e.tag === "u").length, 0);
     assert.match(textContent(card), /<i>Booked<\/i> today7/);
     assert.equal(findAll(card, (e) => e.tag === "i").length, 0);
     assert.equal(findAll(home, (e) => /^home-card-/.test(e.attrs.id ?? "")).length, 1, "only the card marked home, only from a valid ui.json");
@@ -2995,7 +3004,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(byId(down, "sidebar")), /^opensignoff/, "no business name: the wordmark alone");
   });
 
-  test("the phone's top bar: a menu button with aria-expanded and aria-controls, the page's name, a closed dimmed area (issue #210)", async () => {
+  test("the top bar: a menu button with aria-expanded and aria-controls, the breadcrumb, search, a closed dimmed area (issues #210, #280)", async () => {
     const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/contacts"));
     const button = byId(page, "menu-button");
     assert.equal(button.tag, "button");
@@ -3007,7 +3016,12 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(scrim.attrs.hidden, "");
     assert.equal(scrim.attrs["aria-label"], "Close the menu");
     const bar = findAll(page, (e) => e.tag === "header" && e.attrs.class === "mbar")[0];
-    assert.match(textContent(bar), /^Contactsopensignoff/);
+    assert.match(textContent(bar), /^ContactsSearchCtrl K/);
+    assert.equal(findAll(byId(bar, "crumbs"), (e) => e.attrs["aria-current"] === "page").map(textContent).join(), "Contacts");
+    const search = byId(bar, "search-button");
+    assert.equal(search.attrs["aria-haspopup"], "dialog");
+    assert.equal(search.attrs["aria-keyshortcuts"], "Control+K");
+    assert.equal(byTag(search, "kbd").length, 1);
     assert.ok(links(bar).includes("#/approvals"));
     // Icons are empty spans the stylesheet paints; there is no svg in the tree.
     assert.equal(findAll(page, (e) => e.tag === "svg").length, 0);
@@ -3621,7 +3635,7 @@ describe("activity: every tap answers at once, background work has a status (iss
     assert.equal(byId(page, "nav-activity").attrs["aria-current"], "page");
     const rows = findAll(byId(page, "activity-list"), (e) => e.tag === "tr" && /^work-/.test(e.attrs.id ?? ""));
     assert.deepEqual(rows.map((r) => r.attrs.id), ["work-send-ap-1", "work-approval-ap-9"]);
-    assert.match(textContent(rows[0]), /Emails: Spring.*plugin: campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
+    assert.match(textContent(rows[0]), /Emails: Spring Campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
     assert.equal(byTag(rows[0], "a")[0].attrs.href, "#/approvals/all");
     assert.match(textContent(rows[1]), /Waiting for approval/);
     // Plugin text stays text.

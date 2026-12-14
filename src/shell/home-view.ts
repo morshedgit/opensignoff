@@ -1,13 +1,14 @@
 // Home (#/): a page of cards (issue #154). Three come from the kernel and say
 // so by their wording: approvals waiting, messages sent today against the
 // daily limit, and approved sends that failed. Then the cards installed
-// plugins declared (a StatCard with `home: true`, contract 0.4), each inside
-// the dashed "Written by the plugin" frame, so a plugin's label cannot pass
-// as the kernel's.
+// plugins declared (a StatCard with `home: true`, contract 0.4), each with
+// the plugin's icon in its corner and its name in the icon's label and
+// tooltip (issue #280), so a plugin's card does not pass as the kernel's.
 //
 // Each card loads on its own: one that fails shows its error and the others
 // still show.
-import { failureView, byPlugin, headlineNode } from "./approvals.ts";
+import { failureView, headlineNode } from "./approvals.ts";
+import { pluginIcon } from "./icon.ts";
 import type { KernelClient, ShellApproval, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -110,7 +111,10 @@ export class HomeView {
 
   async #pluginCard(c: HomeCardDef): Promise<VNode> {
     const id = `home-card-${c.plugin}-${c.def.id}`;
-    const what = `${reveal(c.pluginName, { newlines: false })}, a card on Home`;
+    const name = reveal(c.pluginName, { newlines: false });
+    // The plugin's mark: its icon, named for screen readers and in a tooltip.
+    const mark = h("span", { class: "card-plugin", role: "img", "aria-label": `From ${name}`, title: `From ${name}` }, pluginIcon({ name: c.plugin, displayName: c.pluginName, icon: c.icon ?? null }, "mini"));
+    const card = (...body: VNode[]) => h("div", { id, class: "card stat plugin-card" }, mark, body);
     try {
       // One slow plugin must not hold Home back: give up on its card after
       // the limit and show the same error box as any other failure.
@@ -121,9 +125,9 @@ export class HomeView {
       });
       const result = await Promise.race([this.#o.client.runAction(c.plugin, c.def.source, {}), late]).finally(() => clearTimeout(timer));
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
-      return h("div", { id }, byPlugin(what, h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false }))));
+      return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false })));
     } catch (err) {
-      return h("div", { id }, byPlugin(what, h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)])));
+      return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)]));
     }
   }
 }
