@@ -17,8 +17,8 @@ Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin
 ## 1. In short
 
 - A plugin with `gate.publish` calls `GATE.publish({ path, title, html, css?, form? })`. The card shows the whole page in a sandboxed frame. After an Owner's yes the page is live at `path` on the business site.
-- A form on the page posts to `/_os/f<path>`. The kernel checks it, finds or makes the contact, records consent if the box was ticked, applies the page's keep rules, keeps the raw visit on the contact's timeline, and sends `form.sent` to the plugin that published the page.
-- The plugin reacts in its `form.sent` handler. To email the visitor, it sends an item of an automation kind (`approval: { on: "form.sent" }`, docs/store.md section 9), approved once, to the contact of that post.
+- A form on the page posts to `/_os/f<path>`. The kernel checks it, finds or makes the contact, records consent if the box was ticked, applies the page's keep rules, keeps the raw visit on the contact's timeline, and sends `form.sent` to the plugin that published the page and to every plugin holding `forms.read` (issue #276).
+- A plugin reacts in its `form.sent` handler. To email the visitor, it sends an item of an automation kind (`approval: { on: { event: "form.sent", filter } }`, docs/store.md section 9), approved once with its trigger (this page's path), to the contact of that post. Keep pages and automations in separate plugins: a pages plugin publishes, an automations plugin subscribes and names its trigger, and either can be replaced without the other.
 
 ## 2. The shape
 
@@ -150,7 +150,7 @@ Each value is cut to 2,000 characters.
 
 **Keep rules.** `form.keep` lists up to 20 rules `{ input | param, field, keep }`: a form input or a query parameter of the page's address, written into one of the plugin's contact fields (docs/contract.md section 3). `keep: "first"` writes only when the field has no value yet (where a person first came from); `"latest"` overwrites (where they came from most recently). A value the field's type refuses is left on the timeline entry only. Anything a rule does not name stays only on the timeline entry.
 
-**The `form.sent` event.** `{ contactId, path, answers, context }`, as untrusted data, to the plugin that published the page. It needs `events.subscribe`; subscribing to it needs `gate.publish`.
+**The `form.sent` event.** `{ contactId, path, answers, context }`, as untrusted data, to every subscriber holding `forms.read` and `crm.contacts.read` (the install card says the plugin "reads what visitors type into your forms"), and to the plugin that published the page, which needs only `gate.publish` for the posts on its own pages (issue #276). It needs `events.subscribe`. A plugin with neither scope never receives a post from another plugin's page; the kernel checks again at delivery.
 
 `get_contract` (`beforeYouBuild`) tells an AI client to ask the owner what a page is for, where visitors come from, which details they want later and what happens next, and then to design the fields, the URL parameters to keep and the names of the sources in its links.
 

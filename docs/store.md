@@ -170,7 +170,7 @@ What goes out is a one-time email, a campaign or an automation, and whichever it
   "approval": { "purpose": "marketing", "card": { "fields": ["subject", "text"], "samples": "samples" }, "audience": "audience" } }
 ```
 
-The audience field holds a list of contact ids or a contact search (`{ "tags": ["news"] }`, the `searchContacts` shape). An automation has `"on": "form.sent"` in place of `audience`.
+The audience field holds a list of contact ids or a contact search (`{ "tags": ["news"] }`, the `searchContacts` shape). An automation has `"on": { "event": "form.sent", "filter": "trigger" }` in place of `audience` (issue #276): the name of one of its json fields, holding the trigger's filter.
 
 **The sender** (issue #258). The kind may name the field that holds who it is sent from, the same way it names the audience: `"approval": { ..., "sender": "from" }`, one of its `text` fields. The field holds the address of a sender identity (docs/kernel.md section 23): the app's form offers the ones the person may use, and an AI client reads them with `list_senders`. Empty, or with no sender field, the channel's default is used. Kinds without approval (templates, pages) have no sender, and publishing has none.
 
@@ -200,7 +200,24 @@ Then every check for one person applies, as for any email: consent and stops for
 
 `GATE.status(item)` gives the latest approval's state and `unsent`, the contacts approved for and not yet sent it, so a plugin's send action loops over `unsent`.
 
-**Automations.** A kind with `"on": "form.sent"` (a thank-you) has no audience. Once an item is approved, the plugin's `form.sent` handler (or a workflow it starts) may send it to the contact of that post: the kernel reads the post from the call's causation chain, so only a `form.sent` on the plugin's own page, posted after the approval, counts, and only its contact. Once per post. A transactional automation needs no consent. `on` takes only `form.sent`, the one event a person outside causes, so nothing the plugin or the kernel raises can set it off again and again.
+**Automations** (issue #276). A kind with `"on": { "event": "form.sent", "filter": "<a json field>" }` (a thank-you) has no audience; it names its trigger. The trigger is data, not code: the core event, plus a filter, which for `form.sent` is a page path (`"/spring-sale"`), a list of up to 20 paths, or `"*"` for any form on the site. An empty field never means any form: the ask is refused.
+
+```json
+{ "name": "thanks", "title": "Thank-you", "plural": "Thank-yous",
+  "fields": [
+    { "name": "subject", "title": "Subject", "type": "text", "required": true },
+    { "name": "html", "title": "HTML", "type": "html", "required": true },
+    { "name": "text", "title": "Plain text", "type": "longtext", "required": true },
+    { "name": "trigger", "title": "Trigger", "type": "json", "required": true }
+  ],
+  "approval": { "purpose": "transactional", "card": { "fields": ["subject", "text"] }, "on": { "event": "form.sent", "filter": "trigger" } } }
+```
+
+- **Ask.** The kernel freezes the trigger into the approval: `"*"`, or each path with the plugin that has a page live there now (a path with no live page is refused: publish the page first). The card shows it: "when someone sends the form on /spring-sale, published by plugin pages", or "when someone sends any form on your site". A plugin without `forms.read` and `crm.contacts.read` receives only the posts on its own pages, so the card says only that: a path whose page another plugin published is refused, and `"*"` is frozen with the plugin's own name ("any form on a page plugin X publishes") and matches only its own pages. The card's digest covers it, and the filter field is part of the item, so changing the trigger ends the approval like any other change: ask again.
+- **Send.** Once an item is approved, a `form.sent` handler (or a workflow it starts) may send it to the contact of that post: the kernel reads the post from the call's causation chain, so only a `form.sent` posted after the approval counts, only its contact, and only when the post matches the frozen trigger: a path it names, on the page the plugin it was frozen with still has live (a page taken down stops matching; republished by another plugin, it does not match), or for `"*"` any page still live from the plugin that published it. The plugin must also still receive the post: its own page, or it holds `forms.read` and `crm.contacts.read`. Once per post. A transactional automation needs no consent.
+- **An email already queued goes after a takedown.** Delivery (the daily limit can hold an automation's email for a day) does not check the trigger again. The post matched when it was handled, which is what the person approved; delivery still checks the approval, the item, the sender, the business, consent and the suppression list for every email, and withdrawing the approval or uninstalling the plugin cancels what is queued.
+- **Who receives the post.** `form.sent` reaches every subscriber holding `forms.read` and `crm.contacts.read`, and the plugin that published the page with `gate.publish` alone. So keep pages and automations in separate plugins: a pages plugin publishes, and an automations plugin subscribes and names its trigger; either can be replaced without the other.
+- **More triggers later.** The shape is `{ event, filter }`. Adding `contact.tagged`, `contact.created` or a schedule means one kernel event and its filter schema, with no change to automations. `on.event` takes only `form.sent` now, the one event a person outside causes, so nothing the plugin or the kernel raises can set it off again and again.
 
 **Withdraw.** An Owner or a Marketer withdraws an active approval: Withdraw on the card in the approval list, `POST /api/approvals/:id/withdraw`, or MCP `withdraw_approval`. Sending stops at once, queued emails included (they end `cancelled`). Uninstalling the plugin withdraws its approvals and cancels its queued emails, and so does an upgrade that drops `gate.send`, the kind, or the kind's `approval`. The approval list is where approvals are seen and withdrawn: each send card shows where its approval stands (`active`, `changed`, `withdrawn`, `replaced`) and how many emails went out under it.
 

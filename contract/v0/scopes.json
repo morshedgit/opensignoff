@@ -16,28 +16,40 @@
   "coreEvents": [
     {
       "type": "crm.contact.created",
-      "requires": "crm.contacts.read",
+      "requires": [
+        "crm.contacts.read"
+      ],
       "description": "A contact was added."
     },
     {
       "type": "crm.contact.updated",
-      "requires": "crm.contacts.read",
+      "requires": [
+        "crm.contacts.read"
+      ],
       "description": "A contact's details changed."
     },
     {
       "type": "crm.contact.deleted",
-      "requires": "crm.contacts.read",
+      "requires": [
+        "crm.contacts.read"
+      ],
       "description": "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion."
     },
     {
       "type": "crm.timeline.appended",
-      "requires": "crm.timeline.read",
+      "requires": [
+        "crm.timeline.read"
+      ],
       "description": "An entry was added to a contact's history."
     },
     {
       "type": "form.sent",
-      "requires": "gate.publish",
-      "description": "A visitor sent a form on a page this plugin published. Only the plugin that published the page gets it. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
+      "requires": [
+        "forms.read",
+        "crm.contacts.read"
+      ],
+      "own": "gate.publish",
+      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
     }
   ],
   "scopes": [
@@ -127,6 +139,16 @@
       "requiresApproval": false,
       "title": "React to events",
       "consent": "Be told when the events listed in its manifest happen, and receive the details that come with each event. An event that its plugin marks as carrying contact or timeline details reaches it only if it may also read those. Other events from other plugins can include anything those plugins hold, such as contact names and phone numbers."
+    },
+    {
+      "name": "forms.read",
+      "binding": null,
+      "methods": [],
+      "implies": [],
+      "effect": "read",
+      "requiresApproval": false,
+      "title": "Read what visitors type into your forms",
+      "consent": "Reads what visitors type into your forms, on any page of your site, whichever plugin published it: each post's answers, the visit it came from and the contact it made. With it, the plugin can react to a form, for example with an automated email you approve."
     },
     {
       "name": "workflows.run",

@@ -3,6 +3,7 @@
 // is a description: its fields, each with a type the store knows how to
 // check. Pure: the kernel, the preview and the tests load it without a
 // runtime.
+import type { TriggerDecl } from "../../contract/v0/validate.ts";
 
 export type FieldType = "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json";
 export const FIELD_TYPES: readonly FieldType[] = ["text", "longtext", "html", "number", "boolean", "choice", "date", "link", "json"];
@@ -40,7 +41,7 @@ export type Kind = {
   detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
   fields: FieldDecl[];
 };
-export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent"; sender?: string };
+export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
 export type KindAction = { name: string; title: string; roles?: string[] };
 
 export const NAME_MAX = 120;

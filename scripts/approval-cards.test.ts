@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
+import { api, askMail, bundle, probeWorker, setBusiness, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -21,9 +21,12 @@ const plugin = (name: string, version = "1.0.0") =>
   bundle({
     name,
     version,
-    scopes: ["approvals.request", "http.write", "gate.publish", "gate.send", "crm.contacts.write"],
+    scopes: ["approvals.request", "http.write", "gate.publish", "gate.send", "crm.contacts.write", "events.subscribe"],
     http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Partner key.", hosts: ["api.partner.test"] }] },
+    events: { subscribes: ["form.sent"] },
+    worker: probeWorker().replace("export default {\n  actions: {", `export default {\n  events: { "form.sent"() {} },\n  actions: {`),
     mail: true,
+    automation: true,
   });
 
 before(async () => {
@@ -94,6 +97,18 @@ describe("every card the kernel makes passes the shell's checks", () => {
     const t = await stub("GATE", "publish", [{ path, title: "Hello", html: "<p>Hello</p>" }]);
     await assertApprovable(t.approvalId, "page_publish");
     await approve(t.approvalId);
+  });
+
+  // Issue #276: an automation's card shows its trigger, frozen with the
+  // plugin that published the page.
+  test("an automation with its trigger", async () => {
+    const item = await stub("STORE", "save", [`${P}.thanks`, { name: "Hello thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: path } }]);
+    const t = await stub("GATE", "ask", [{ item: item.id }]);
+    const c = await assertApprovable(t.approvalId, "email_item");
+    assert.deepEqual(c.payload.on, { event: "form.sent", filter: [{ path, plugin: P }] });
+    const any = await stub("STORE", "save", [`${P}.thanks`, { name: "Any thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: "*" } }]);
+    const c2 = await assertApprovable((await stub("GATE", "ask", [{ item: any.id }])).approvalId, "email_item");
+    assert.deepEqual(c2.payload.on, { event: "form.sent", filter: "*", plugin: P }, "without forms.read, \"*\" is its own pages");
   });
 
   let sendItem = "";

@@ -37,7 +37,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -503,7 +503,7 @@ function headlineOf(a: ShellApproval): HeadPart[] | string {
       const email = p.purpose === "marketing" || p.purpose === "transactional" ? `${p.purpose} email` : "email";
       const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
       return [...what, p.on
-        ? `: a ${email} to the contact of each ${one(p.on)}${from}, which the plugin may send each time one comes in, requested by ${who}`
+        ? `: a ${email} to each person who sends ${one(triggerText(p.on))}${from}, which the plugin may send each time one comes in, requested by ${who}`
         : `: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`];
     }
     case "page_publish":
@@ -562,6 +562,13 @@ export function approvalProblems(a: ShellApproval): string[] {
   return out;
 }
 
+// Issue #276: a frozen trigger as the kernel makes it.
+function isTrigger(t: unknown): boolean {
+  if (!isObj(t) || t.event !== "form.sent" || (t.plugin !== undefined && !isStr(t.plugin))) return false;
+  const f = t.filter as unknown;
+  return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => isObj(x) && isStr(x.path) && isStr(x.plugin)));
+}
+
 export function payloadProblems(p: ApprovalPayload): string[] {
   if (!isObj(p)) return ["The request is missing."];
   switch (p.kind) {
@@ -573,7 +580,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.purpose !== "marketing" && p.purpose !== "transactional") out.push("The purpose of the email is missing.");
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
-      if (p.on !== null && !isStr(p.on)) out.push("The event the automation answers is not known.");
+      if (p.on !== null && !isTrigger(p.on)) out.push("The trigger the automation answers is not known.");
       const sn = p.sender as unknown;
       if (sn !== undefined && sn !== null && (!isObj(sn) || !isStr(sn.address) || !strOrNull(sn.name) || !strOrNull(sn.replyTo))) out.push("Who the email is sent from is not known.");
       if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
@@ -802,9 +809,9 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       ? h(
           "p",
           { class: "notice", id: `automation-${approvalId}` },
-          "If you approve, this is an automation: each time the event ",
-          h("code", {}, one(p.on)),
-          " happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off.",
+          "If you approve, this is an automation: ",
+          h("strong", { id: `trigger-${approvalId}` }, "when someone sends ", one(triggerText(p.on))),
+          ", the plugin may email that person, once per post, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.",
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
     h(

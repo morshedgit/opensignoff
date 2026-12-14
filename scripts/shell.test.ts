@@ -396,12 +396,21 @@ describe("approval inbox", () => {
     assert.equal(stored.state, "approved");
   });
 
-  test("an automation names the event and says the plugin may email the contact of each post once, with no further sign-off", async () => {
+  test("an automation shows its frozen trigger and says the plugin may email each person who sends it once per post, with no further sign-off", async () => {
     const { kernel, shell } = await setup();
-    const id = kernel.queueGate(exampleEmailPayload({ on: "form.sent", purpose: "transactional", subject: "Welcome" }));
+    const id = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: [{ path: "/spring-sale", plugin: "pages" }] }, purpose: "transactional", subject: "Welcome" }));
     const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to the contact of each form.sent, which the plugin may send each time one comes in, requested by plugin event-checkin');
-    assert.match(textContent(byId(card, `automation-${id}`)), /each time the event form\.sent happens on this plugin's pages, the plugin may email the contact it names, once per post, with no further sign-off/);
+    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to each person who sends the form on /spring-sale, published by plugin pages, which the plugin may send each time one comes in, requested by plugin event-checkin');
+    assert.equal(textContent(byId(card, `trigger-${id}`)), "when someone sends the form on /spring-sale, published by plugin pages");
+    assert.match(textContent(byId(card, `automation-${id}`)), /the plugin may email that person, once per post, with no further sign-off/);
+    const anyId = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: "*" }, purpose: "transactional", subject: "Any" }));
+    const anyCard = byId(await shell.render(parseHash("#/approvals")), `approval-${anyId}`);
+    assert.equal(textContent(byId(anyCard, `trigger-${anyId}`)), "when someone sends any form on your site");
+    // A ticket of the old shape (on: "form.sent") renders, without Approve.
+    const oldId = kernel.queueGate(exampleEmailPayload({ on: "form.sent", purpose: "transactional", subject: "Old" }));
+    const oldCard = byId(await shell.render(parseHash("#/approvals")), `approval-${oldId}`);
+    assert.match(textContent(byId(oldCard, `trigger-${oldId}`)), /an unknown trigger/);
+    assert.equal(approveButtons(oldCard).length, 0);
     assert.match(textContent(card), /Transactional, as the plugin labels it/);
     assert.equal(approveButtons(card).length, 1);
   });
@@ -525,12 +534,17 @@ describe("approval inbox", () => {
       { ...email, item: null },
       { ...email, fields: [{ name: 1 }] },
       { ...exampleEmailPayload({ on: "x" }), on: 1 },
+      exampleEmailPayload({ on: "form.sent" }),
+      exampleEmailPayload({ on: { event: "form.sent", filter: [] } }),
+      exampleEmailPayload({ on: { event: "form.sent", filter: [{ path: "/a" }] } }),
+      exampleEmailPayload({ on: { event: "other", filter: "*" } }),
       { ...page, form: null },
       { ...page, form: { ...(page.form as object), keep: [{ field: 1 }] } },
       { ...page, replaces: { approvalId: 1 } },
     ]) assert.notDeepEqual(payloadProblems(bad as never), [], JSON.stringify(bad).slice(0, 120));
     assert.deepEqual(payloadProblems(email as never), []);
-    assert.deepEqual(payloadProblems(exampleEmailPayload({ on: "form.sent" }) as never), []);
+    assert.deepEqual(payloadProblems(exampleEmailPayload({ on: { event: "form.sent", filter: "*" } }) as never), []);
+    assert.deepEqual(payloadProblems(exampleEmailPayload({ on: { event: "form.sent", filter: [{ path: "/a", plugin: "pages" }] } }) as never), []);
     assert.deepEqual(payloadProblems(page as never), []);
     const { document: _d, ...summary } = page;
     assert.deepEqual(payloadProblems(summary as never), ["Open it to review it before deciding."]);
@@ -2451,6 +2465,16 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
 describe("uninstall and kept data (issue #166)", () => {
   const uninstall = { kind: "plugin_uninstall", fromVersion: "1.0.0", deleteData: false, keepDays: 30, installedVersion: "1.0.0", sameVersion: true, livePages: ["/offers"], pendingTickets: 2, runningWorkflows: 1, activeSendApprovals: 3, credentials: ["API_KEY"] } as const;
+
+  // Issue #276: forms.read is shown plainly on the install card.
+  test("the install card of a plugin holding forms.read says it reads what visitors type into your forms", () => {
+    const next = withIconBundle("listener", "Listener");
+    const m = JSON.parse(next["manifest.json"]);
+    m.scopes = [...m.scopes, "forms.read"];
+    const text = textContent(payloadView({ kind: "plugin_install", next: { ...next, "manifest.json": JSON.stringify(m) } } as never));
+    assert.match(text, /Read what visitors type into your forms/);
+    assert.match(text, /Reads what visitors type into your forms, on any page of your site/);
+  });
 
   test("the uninstall card lists what stops and offers Approve; a changed version or missing facts withdraw it", () => {
     assert.deepEqual(payloadProblems(uninstall), []);
