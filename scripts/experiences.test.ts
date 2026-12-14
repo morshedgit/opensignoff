@@ -1,4 +1,4 @@
-// Issue #296 (docs/kernel.md section 27): experience frames. A test plugin
+// Issue #296 (docs/kernel.md section 28): experience frames. A test plugin
 // adds a Gallery view mode to Media and a Notes panel to contacts. The
 // kernel serves each frame's code under a CSP with `sandbox allow-scripts`
 // and no network, and answers the frame's calls only as the plugin's scopes

@@ -17,8 +17,10 @@
 // - Delete (issue #288, media-use.ts): an Owner or a Marketer, refused while
 //   a live page or an active email approval uses the file.
 //
-// Folders, tags, search screens and sources (a CMS, a drive, a design tool)
-// are plugins over media.read and media.import.
+// Sources (a CMS, a drive, a design tool) are plugins over media.read and
+// media.import. Details such as alt text, tags or a folder are fields a
+// plugin declares (media.fields, file-fields.ts), which the kernel keeps and
+// Media shows, searches and filters by.
 import type { HttpConfig } from "./gateway.ts";
 import { gatewayResponse } from "./gateway.ts";
 import type { KernelEnv } from "./env.ts";
@@ -487,7 +489,12 @@ const TYPE_GROUPS: Record<string, string[]> = { image: FILE_TYPES.filter((t) => 
 
 // MEDIA.list: newest first. `text` matches the name; `type` is image, pdf,
 // text or one content type; `after` is the last id of the page before.
-export async function listFiles(env: Pick<KernelEnv, "DB">, options: unknown): Promise<{ files: FileInfo[]; next: string | null }> {
+// `fields` (the app's Media screen only, issue #295, file-fields.ts
+// fileFieldConditions): `text` also matches plugins' file fields, and each
+// filter keeps the files a field holds a value for. A plugin's MEDIA.list
+// never passes it.
+type Condition = { sql: string; binds: unknown[] };
+export async function listFiles(env: Pick<KernelEnv, "DB">, options: unknown, fields: { text: Condition | null; filters: Condition[] } | null = null): Promise<{ files: FileInfo[]; next: string | null }> {
   const o = (options ?? {}) as Record<string, unknown>;
   if (typeof o !== "object" || Array.isArray(o)) bad("MEDIA.list takes { text?, type?, after?, limit? }");
   for (const k of Object.keys(o)) if (!["text", "type", "after", "limit"].includes(k)) bad(`unknown field ${k}`);
@@ -495,8 +502,12 @@ export async function listFiles(env: Pick<KernelEnv, "DB">, options: unknown): P
   const args: unknown[] = [];
   if (o.text !== undefined) {
     if (typeof o.text !== "string" || o.text.length > 100) bad("text must be at most 100 characters");
-    where.push("instr(lower(f.name), lower(?)) > 0");
-    args.push(o.text);
+    where.push(fields?.text ? `(instr(lower(f.name), lower(?)) > 0 OR ${fields.text.sql})` : "instr(lower(f.name), lower(?)) > 0");
+    args.push(o.text, ...(fields?.text?.binds ?? []));
+  }
+  for (const c of fields?.filters ?? []) {
+    where.push(c.sql);
+    args.push(...c.binds);
   }
   if (o.type !== undefined) {
     const types = typeof o.type === "string" ? (TYPE_GROUPS[o.type] ?? ((FILE_TYPES as readonly string[]).includes(o.type) ? [o.type] : null)) : null;

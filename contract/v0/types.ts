@@ -542,6 +542,21 @@ export interface MediaImport {
   // approval.
   import(request: { url: string; name?: string }): Promise<MediaFile>;
 }
+// media.fields (added since 0.7, issue #295): the plugin's own details on
+// files, declared in manifest.media.fields. Values by field name: text,
+// longtext, choice and date (YYYY-MM-DD) are strings, number a finite
+// number, boolean true or false, tags a list of strings. A plugin reads and
+// writes only the fields it declares.
+export type FileFieldValue = string | number | boolean | readonly string[];
+export interface MediaFields {
+  // The plugin's own values on the file (fields without a value are
+  // absent), or null when there is no such file.
+  getFileFields(fileId: string): Promise<Readonly<Record<string, FileFieldValue>> | null>;
+  // Sets each named field; null clears it. All or nothing: an undeclared
+  // field or a value that does not fit its type refuses the whole call.
+  // Returns the values after the write.
+  setFileFields(fileId: string, values: Readonly<Record<string, FileFieldValue | null>>): Promise<Readonly<Record<string, FileFieldValue>>>;
+}
 
 // The store (docs/store.md). A thing of a kind a plugin declares under
 // manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.
@@ -593,6 +608,7 @@ export interface ScopeBindings {
   "activity.report": { ACTIVITY: ActivityReport };
   "media.read": { MEDIA: MediaRead };
   "media.import": { MEDIA: MediaImport };
+  "media.fields": { MEDIA: MediaFields };
 }
 
 export type ScopeName = keyof ScopeBindings;

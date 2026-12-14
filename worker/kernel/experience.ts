@@ -1,4 +1,4 @@
-// Experience frames (issue #296, docs/kernel.md section 27): a plugin's own
+// Experience frames (issue #296, docs/kernel.md section 28): a plugin's own
 // script on a core screen, as a view mode of Media, Contacts or a kind's
 // list, or as a panel on a file, a contact or a thing.
 //

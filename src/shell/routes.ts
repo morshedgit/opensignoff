@@ -386,10 +386,12 @@ export class Shell {
     const o = { client: this.#client, onChange: this.#rerender, format: this.#format };
     this.#business = new BusinessView(o);
     this.#contacts = this.#contactsView();
-    this.#contact = new ContactView(o);
+    // Issue #295: plugin actions open the same dialog as the store's.
+    const mounted = { dialog: this.#dialog, focus: this.#focus, started: () => this.#poller.kick() };
+    this.#contact = new ContactView({ ...o, ...mounted });
     this.#sending = new SendingView(o);
     this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind) });
-    this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace });
+    this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace, ...mounted });
     this.#activity = new ActivityView(this.#client);
     this.#experiences = new Experiences({ client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
     this.#plugins = new PluginsHome(o);
@@ -424,7 +426,7 @@ export class Shell {
     // Only the view in use changes the page. One that was dropped when the
     // signed-in user changed (#forget) may still get an answer to a search;
     // that answer is not shown to the next user.
-    const view: ContactsView = new ContactsView({ ...o, after: this.#after, replace: replace ? (node) => void (view === this.#contacts && replace(node)) : undefined }, new SuppressionsView(o));
+    const view: ContactsView = new ContactsView({ ...o, dialog: this.#dialog, focus: this.#focus, started: () => this.#poller.kick(), after: this.#after, replace: replace ? (node) => void (view === this.#contacts && replace(node)) : undefined }, new SuppressionsView(o));
     return view;
   }
 

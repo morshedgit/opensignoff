@@ -26,13 +26,24 @@ import { CONTACT_INPUTS, contactInputs, fieldValue, typedContact } from "./conta
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
 import { pluginLabel } from "./names.ts";
+import type { DialogHost } from "./dialog.ts";
+import { MountActions, mayRun, type Target } from "./mount-actions.ts";
+import type { MountAction } from "./client.ts";
 import { reveal } from "./visible.ts";
 
 export type ContactOptions = {
   client: KernelClient;
   onChange: () => void;
   format?: FormatOptions;
+  // Issue #295: the dialog a plugin action with input opens, focus by id,
+  // and a nudge to ask for activity after an action ran.
+  dialog?: DialogHost;
+  focus?: (id: string) => void;
+  started?: () => void;
 };
+
+// A contact a plugin action runs on, from its page (issue #295).
+export const contactPageTarget = (id: string): Target => ({ key: `page:${id}`, base: { contactId: id }, ids: "contact-plugin" });
 
 export type ConsentChannel = "email";
 const CHANNELS: readonly ConsentChannel[] = ["email"];
@@ -126,9 +137,18 @@ export class ContactView {
   // person presses, and what the kernel answers, belongs to the page as it
   // was then (see `#gone`).
   #epoch = 0;
+  // Issue #295: the plugins' actions on a contact.
+  readonly #actions: MountActions;
+  #mountActions: readonly MountAction[] | null = null;
 
   constructor(o: ContactOptions) {
     this.#o = o;
+    this.#actions = new MountActions({ client: o.client, dialog: o.dialog, focus: o.focus, started: o.started, shown: () => this.#o.onChange() });
+  }
+
+  // The plugin actions, for tests (they drive them as the DOM would).
+  get actions(): MountActions {
+    return this.#actions;
   }
 
   // True once the page with this count is no longer the one this view is on.
@@ -159,6 +179,8 @@ export class ContactView {
     this.#confirm = null;
     this.#status = undefined;
     this.#deleted = null;
+    this.#actions.reset();
+    this.#mountActions = null;
   }
 
   async render(me: WorkspaceUser, id: string): Promise<VNode> {
@@ -196,6 +218,15 @@ export class ContactView {
     } catch (err) {
       consent = err instanceof Error ? err : new Error(String(err));
     }
+    // Issue #295: without them the page is the app's own.
+    if (this.#mountActions === null) {
+      try {
+        this.#mountActions = (await this.#o.client.contactMounts()).actions;
+      } catch {
+        this.#mountActions = [];
+      }
+    }
+    const actions = this.#mountActions.filter((a) => mayRun(a, me));
     const st = this.#status;
     const loaded = consent;
     return h(
@@ -205,6 +236,7 @@ export class ContactView {
       // A channel's answer goes here too when its card cannot be shown.
       st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
       this.#details(contact, live),
+      actions.length ? h("div", { class: "card", id: "contact-plugin-actions" }, h("h2", {}, "Plugin actions"), this.#actions.groups(actions, me, contactPageTarget(contact.id)), this.#actions.result(contactPageTarget(contact.id))) : null,
       h("h2", {}, "Marketing consent"),
       h("p", { class: "muted" }, "What a marketing email to this person relies on. Record only what the person told you: each record is kept with your name and the time."),
       loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel], live)),

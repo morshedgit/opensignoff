@@ -100,11 +100,13 @@ export async function getContacts(env: KernelEnv, ids: readonly string[]): Promi
 
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-export async function findContacts(env: KernelEnv, query: ContactQuery | undefined): Promise<Contact[]> {
+// `extra`: conditions on `c` the app's list adds (issue #295,
+// contact-search.ts contactListConditions); a plugin's call never has them.
+export async function findContacts(env: KernelEnv, query: ContactQuery | undefined, extra: readonly { sql: string; binds: unknown[] }[] = []): Promise<Contact[]> {
   const q = (query ?? {}) as Record<string, unknown>;
   if (!isPlainObject(q)) return bad("query must be an object");
-  const where: string[] = [];
-  const args: unknown[] = [];
+  const where: string[] = extra.map((e) => e.sql);
+  const args: unknown[] = extra.flatMap((e) => e.binds);
   if (q.email !== undefined) {
     const e = normalizeEmail(q.email);
     if (!e) return [];
@@ -121,7 +123,7 @@ export async function findContacts(env: KernelEnv, query: ContactQuery | undefin
   }
   const limit = checkLimit(q.limit);
   const db = await database(env);
-  const sql = `SELECT * FROM contacts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
+  const sql = `SELECT c.* FROM contacts c ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY c.updated_at DESC, c.id LIMIT ${limit}`;
   return (await db.prepare(sql).bind(...args).all<ContactRow>()).results.map(toContact);
 }
 
