@@ -55,6 +55,8 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
             ...(k.list.cover ? { cover: k.list.cover } : {}),
             ...(k.list.meta ? { meta: k.list.meta } : {}),
             ...(k.list.people ? { people: k.list.people } : {}),
+            ...(k.list.card ? { card: k.list.card } : {}),
+            ...(k.list.empty ? { empty: k.list.empty } : {}),
             actions: resolve(k.list.actions ?? []),
           }
         : undefined;
@@ -66,7 +68,7 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         plural: k.plural,
         owner: p.name,
         description: k.description ?? "",
-        ...(k.preview ? { preview: k.preview } : {}),
+        build: `${p.version} ${p.installedAt}`,
         ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}) } } : {}),
         ...(list ? { list } : {}),
         ...(detail ? { detail } : {}),
@@ -229,5 +231,5 @@ export async function listThingViews(env: KernelEnv, kindName: string, o: ListOp
 }
 
 export function kindView(k: Kind) {
-  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, ...(k.preview ? { preview: k.preview } : {}), ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), ...(k.detail ? { detail: k.detail } : {}), ...(k.stats ? { stats: k.stats } : {}), fields: k.fields };
+  return { name: k.name, title: k.title, plural: k.plural, owner: k.owner, description: k.description, build: k.build, ...(k.menu ? { menu: k.menu } : {}), ...(k.list ? { list: k.list } : {}), ...(k.approval ? { approval: k.approval } : {}), ...(k.detail ? { detail: k.detail } : {}), ...(k.stats ? { stats: k.stats } : {}), fields: k.fields };
 }

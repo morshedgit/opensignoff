@@ -9,7 +9,7 @@ The kernel has one store for things people and plugins make (a template, a list,
 | `worker/kernel/store.ts` | The store's tables; only this module reads or writes them |
 | `worker/kernel/sends.ts`, `pages.ts`, `forms.ts` | The gate (section 4); approvable items and sending under them (section 9) |
 
-Tests: `scripts/kind-extras.test.ts` (a kind's stats, related records, detail actions and actions with input, issue #289), `scripts/slim-core.test.ts` (plugins for templates, campaigns, a page and a thank-you automation, written as an AI client would, use the store and the gate), `scripts/approvable-kinds.test.ts` (section 9), `scripts/thing-preview.test.ts` (section 8, and a kind's `menu` and `list`), `scripts/shell.test.ts` (the menu sections and the list screen), `scripts/kernel.test.ts`, `scripts/contract.test.ts`.
+Tests: `scripts/display-slots.test.ts`, `scripts/card-sanitizer.unit.test.ts` and `scripts/shell-slots.test.ts` (display slots: cards, the main view, code fields and the empty state, issue #301, section 10), `scripts/kind-extras.test.ts` (a kind's stats, related records, detail actions and actions with input, issue #289), `scripts/slim-core.test.ts` (plugins for templates, campaigns, a page and a thank-you automation, written as an AI client would, use the store and the gate), `scripts/approvable-kinds.test.ts` (section 9), `scripts/thing-preview.test.ts` (section 8, and a kind's `menu` and `list`), `scripts/shell.test.ts` (the menu sections and the list screen), `scripts/kernel.test.ts`, `scripts/contract.test.ts`.
 
 ## 1. Kinds
 
@@ -39,9 +39,11 @@ Three optional declarations on a kind, all for the app; none changes what the st
   - The validator refuses a column or a status that is not one of the kind's fields, a board without a status, and an action the manifest does not declare (`manifest.store`), a `cover` that is not an image field, a `meta` field of another type, a `people` field that is neither json nor number, and a bad label (`manifest.menu`). An action's `inputSchema` is a closed object, so an action used on a row needs an `id` property.
 - **Menu areas** (issue #259). A section is an area of the menu with an icon, and it folds. The app suggests Marketing, Sales, Ads, Analytics, SEO, Content and Operations (`MENU_AREAS` in `contract/v0/theme.ts`, each with its icon); pick one of those before naming a new one, which becomes an area of its own with a generic icon. The active layout may order the areas and give them icons.
 
-- **`detail: { summary?, groups? }`** (issue #260) is how one thing's screen is laid out: `summary`, up to 5 of the kind's field names, shown first; `groups`, up to 8 of `{ title, fields, open? }`, each a panel that folds, closed unless `open`; the fields named nowhere come last, under More, closed. A panel holding a required field is shown open, so nothing a save needs is hidden. The layout is for the app only: a change to `detail` alone needs no consent again. Lead with what a person looks at first and fold the rest. A name that is not a field of the kind, or a field named twice, is `manifest.store`. A kind with more than 6 fields and no `detail` gets a warning on the install card and from `validate_plugin` (`layoutWarnings`), never a refusal.
+- **Display slots** (added since 0.7, issue #301, section 10): `list.card`, a query action that draws each thing's card; `list.empty`, a View shown while the list has no things; `detail.view`, a View that is the main content of a saved thing's screen (the form moves behind Edit); `detail.code`, fields edited only behind the `</> Code` button.
 
-- **Stats, related records and actions with input** (added since 0.7, issue #289). Display only: none gives the plugin new access, and a change to `stats` or `detail` alone needs no consent again.
+- **`detail: { summary?, groups? }`** (issue #260) is how one thing's screen is laid out: `summary`, up to 5 of the kind's field names, shown first; `groups`, up to 8 of `{ title, fields, open? }`, each a panel that folds, closed unless `open`; the fields named nowhere come last, under More, closed. A panel holding a required field is shown open, so nothing a save needs is hidden. The layout is for the app only: a change to `detail` alone needs no consent again, except adding or changing `detail.view` (section 10). Lead with what a person looks at first and fold the rest. A name that is not a field of the kind, or a field named twice, is `manifest.store`. A kind with more than 6 fields and no `detail` gets a warning on the install card and from `validate_plugin` (`layoutWarnings`), never a refusal.
+
+- **Stats, related records and actions with input** (added since 0.7, issue #289). Display only: none gives the plugin new access, and a change to `stats` or `detail` alone needs no consent again (`detail.view` aside, section 10).
   - **`stats: ["<StatCard id>", ...]`**, up to 4 ids of the plugin's StatCards in `ui.json`, shown as stat cards above the kind's list. They run their `source` queries in one request (`POST /api/plugins/<plugin>/queries`) as the signed-in person, as Home does; a StatCard with `home: true` still shows on Home too. An id that is not a StatCard of the plugin is `manifest.store`.
   - **`detail.related: [{ title, source, columns, empty? }]`**, up to 4 tables under a saved thing's groups. `source` is one of the plugin's query actions whose `inputSchema` has an `id` property (else `manifest.store`); the app calls them in one request with `{ "input": { "id": "<the thing's id>" } }` on the same route, as the signed-in person with the plugin's own scopes, and shows each one's `{ rows }` as a table of `columns` (`{ field, label, format? }`, as a DataTable's), 10 rows a page, or `empty` when there are none. A row may carry `contactId`: the kernel answers `contacts`, the ids among them that are real contacts, and only those rows link to `#/contacts/<id>` from their first cell. Nothing about the contact is added to the rows or given to the plugin. With an input, the route takes only `{ id }`.
   - **`detail.actions: ["<action>", ...]`**, up to 4 of the plugin's actions, buttons on a saved thing's screen under its facts, called with `{ id }` like a row's, shown only to the roles the action allows.
@@ -129,7 +131,7 @@ A manifest field `store` (docs/contract.md section 3):
 - Needs `store.write` (stub `STORE`: `list`, `get`, `save`, `delete`). Neither store scope needs approval: nothing in the store leaves the system.
 - The install and update cards show the declaration. `validateUpgrade` reports a kind added, changed or removed, which needs consent again.
 - The app gives every kind an entry in the sidebar, under its `menu` section or else under "From your plugins", a list and an edit screen built from its fields (section 1, docs/shell.md section 3b).
-- A kind may add `"preview": "<View id>"`, one of the plugin's Views, shown below a saved thing's form (section 8).
+- A kind may add `"detail": { "view": "<View id>" }`, one of the plugin's Views, shown as a saved thing's main content (section 8), and the other display slots (section 10).
 
 ## 6. Email as HTML with a plain-text version
 
@@ -151,20 +153,20 @@ A component in `ui.json`, `View`, for something the other components cannot show
 - `source` is a query action that returns `{ html }` (at most 200 KiB). The kernel runs it as the signed-in user and answers `GET /api/plugins/:name/views/:id` with the HTML as the plugin wrote it, under `content-security-policy: sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'` and `referrer-policy: no-referrer`. So a view runs no script, has no same-origin access and sends no form; images, styles and fonts load from any address.
 - A view only shows. Editing goes through a `Form`.
 
-## 8. A thing's preview
+## 8. A thing's main view
 
-The core renders no HTML of its own: a preview is the plugin's job. A kind that names `"preview": "<View id>"` (docs/contract.md section 3) gets that View on a saved thing's screen, below the form (docs/shell.md section 3b). A kind without one gets no preview, `html` fields included: the field is a text area like any other.
+The core renders no HTML of its own: showing a thing is the plugin's job. A kind that names `"detail": { "view": "<View id>" }` (docs/contract.md section 3; issue #301, which replaced the kind's `preview` with no alias) gets that View as the main content of a saved thing's screen, right under its title and actions, and the edit form moves behind an Edit button (docs/shell.md section 3b). A kind without one gets no view, `html` fields included: the field is a text area like any other.
 
 - **One sealed frame**, the same as a View's (section 7): `sandbox` with no flags, so no script and no same-origin access, under the View's CSP, so images, styles and fonts load from any address, as they would in the email or page. `GET /api/store/:kind/:id/view` runs the View's source action with `{ id }`, the thing's id, as the signed-in user, any role.
 - **The plugin decides how it looks.** The frame fills the content width (the window minus the menu column) and is as tall as the window under the header, at least 420 px; the document scrolls inside it. With no script in the frame it cannot tell the app its height, so this fixed height is the simplest honest choice. The core has no toggles, modes or sizes of its own. Any modes the plugin offers (a phone width, dark mode, the plain-text version) are its own: CSS such as `:target` links to anchors in its document, `details`, or media queries. Links that leave the document are not a way to switch modes: the frame's requests come from an opaque origin, so the app's `SameSite=Strict` session cookie may not go with them.
-- **The thing as saved.** Unsaved text is not previewed: the person saves, and the frame shows what was saved. A new thing shows "Save it to see the preview."
-- **Over MCP**, `get_thing` adds `preview`, the address of the thing's screen in the app (`<origin>/#/store/<kind>/<id>`), for a kind with a `preview`.
+- **The thing as saved.** Unsaved text is not shown: the person saves, and the frame shows what was saved. A new thing has no view: its form is the screen.
+- **Over MCP**, `get_thing` adds `view`, the address of the thing's screen in the app (`<origin>/#/store/<kind>/<id>`), for a kind with a `detail.view`.
 
 | Route | Access | |
 |-------|--------|---|
-| `GET /api/store/:kind/:id/view` | any role | the kind's preview View for this thing, for a frame |
+| `GET /api/store/:kind/:id/view` | any role | the kind's `detail.view` for this thing, for a frame |
 
-A srcdoc frame would inherit the app's own CSP (`img-src 'self'; style-src 'self'`) and show the email without its images and styles, so every preview is a kernel document.
+A srcdoc frame would inherit the app's own CSP (`img-src 'self'; style-src 'self'`) and show the email without its images and styles, so every view is a kernel document.
 
 ## 9. Approvable kinds
 
@@ -238,3 +240,36 @@ Then every check for one person applies, as for any email: consent and stops for
 |-------|--------|---|
 | `GET /api/approvals/:id/samples` | any role that may read the ticket | the kind's samples View for this item, for a frame |
 | `POST /api/approvals/:id/withdraw` | Owner, Marketer | withdraws an active send approval; `409 approval.not_active` otherwise |
+
+## 10. Display slots (issue #301)
+
+The app owns the frame; a plugin may draw the content. Fields stay the source of truth, and nothing a plugin draws runs script. Four optional slots on a kind (docs/contract.md section 3, added since 0.7):
+
+- **`list.card`**: a query action called with `{ "ids": [...] }`, up to 50 a call, answering `{ "cards": { "<id>": { "html" } } }`. The app asks once per page of the list (a list of 100 things is 2 calls), only in the cards and board views, and keeps each card by the thing's revision and the plugin's install (`build`, its version and install time) in a cache of 500 cards, the least recently used going first. A refused card is kept as refused; a failed call keeps nothing. Each card sits in the app's own frame: the name links to the thing, the row's buttons, status and who made it stay the app's, outside the card. A card that cannot be shown is the app's text card.
+- **`detail.view`**: a View, the main content of a saved thing's screen (section 8). Adding or changing it needs the Owner's consent again. The form is folded behind Edit (open while the name or a required field is empty, or when the person left it open).
+- **`detail.code`**: up to 10 fields, out of the summary, the groups and More, edited behind `</> Code` in a monospace text area, with the thing's id and the ids it links to, each with a Copy button. The panel opens when one of them is required and empty. The inputs stay in the form, so Save keeps them.
+- **`list.empty`**: a View, in a sealed frame in place of the list while the kind has no things.
+
+Every slot runs read-only: the card action, and a `detail.view` or `list.empty` View wherever it is drawn (its own frame or the plugin's page). A write to the store from one is refused.
+
+### The card route
+
+| Route | Access | |
+|-------|--------|---|
+| `POST /api/kinds/:kind/cards` | any role | `{ ids }`, 1 to 50 different thing ids; `{ build, cards: { <id>: { nodes, css } }, refused: { <id>: reason }, error? }` |
+
+The kernel calls the action as the signed-in person, read-only (a write to the store is refused), and answers only for the ids asked for. `404 card.none` for a kind without `list.card`; a failed call is `error`, and the app shows text cards.
+
+### The card sanitizer
+
+`worker/kernel/card-sanitizer.ts` is the security boundary. It is built from the #75 page sanitizer: a strict tokenizer that refuses a card rather than repairing it, allow-lists only, and output that is the kernel's own serialization. The app never gets the plugin's HTML: it gets a tree (`[tag, [[name, value]], children]`, text as strings) and the card's CSS, builds it with `createElement` and `setAttribute` in a closed shadow root and adopts the CSS as a constructed stylesheet (so the app's CSP, `style-src 'self'; img-src 'self'`, stays as it is). The app checks the tree again against the same lists (`src/shell/card-host.ts`).
+
+- **Size**: at most 20 KB, 500 elements, 32 deep. The check is linear in the card's size.
+- **Text**: no control characters and no bidi embeddings, overrides or isolates (U+202A to U+202E, U+2066 to U+2069), written or as references.
+- **Elements**: text, lists, tables, headings, `a`, `img`, `figure`, `details`, `time` and the like. No `script`, `style` (except one at the top level with no attributes, the card's CSS), `iframe`, `object`, `embed`, `form` or inputs, `base`, `meta`, `link`, `svg`, `math`, `template`.
+- **Attributes**: `class`, `id`, `lang`, `dir`, `title`; `href` on `a`; `src`, `alt`, `width`, `height` on `img`; table spans; `datetime`; `open`. No `on*` and no `style`.
+- **Links**: an `https://` address (no credentials, reserialized; opened in a new tab with `rel="noopener noreferrer"`) or an app route `#/store/...`. Values are never resolved against a base, so `//host`, `javascript:` (entity- or unicode-encoded too) and `data:` are refused.
+- **Images**: only workspace files, `/api/files/<id>`. Outside hosts and `data:` are refused (the app's CSP has `img-src 'self'`).
+- **CSS**: only `@media`, `@supports` and `@container`; selectors scoped to the card (no `*`, attribute selectors, `:has`, `::part` or `:host-context`); properties and functions from allow-lists; `position` only `static`, `relative` or `absolute`; a rule on `:host` sets only how the box looks (colours, backgrounds, fonts, text, border colour and radius), never its margin, padding, border width, offsets, size, display, stacking, overflow or shadow (`css.host`); the app also pins those and wraps the host in its own frame that clips it (`overflow: clip; contain: paint`); `var()` only of the theme's `--os-*` variables, and no custom properties set; `url()` only to `/api/files/<id>`; no `!important`, `expression(`, `@import`, `\`, `</` or comments in markup form.
+
+Tests: `scripts/card-sanitizer.unit.test.ts` (the attacks), `scripts/display-slots.test.ts` (the validator, the route, 100 things in 2 calls), `scripts/shell-slots.test.ts` (the app).

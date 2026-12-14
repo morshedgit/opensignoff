@@ -325,7 +325,10 @@ export type KindListAction = { name: string; title: string; roles?: readonly str
 // resolves the active layout's choice into it.
 // Issue #288: `cover` (an image field at the top of each card), `meta` (up
 // to 3 fields as chips) and `people` (contact ids as avatars, or a count).
-export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[]; view?: "table" | "board" | "cards"; cover?: string; meta?: readonly string[]; people?: string };
+// Issue #301: `card`, the plugin's query action that draws each card (the
+// kernel sanitizes it, POST /api/kinds/:kind/cards); `empty`, a View shown
+// in place of an empty list.
+export type KindList = { columns: readonly string[]; status?: string; actions: readonly KindListAction[]; view?: "table" | "board" | "cards"; cover?: string; meta?: readonly string[]; people?: string; card?: string; empty?: string };
 // GET /api/appearance (issue #259): the active theme and layout (null: the
 // app's own), and the installed plugins that declare one, for the Owner.
 export type AppearanceInfo = {
@@ -336,10 +339,22 @@ export type AppearanceInfo = {
 };
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.
-export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; detail?: KindDetail; stats?: readonly string[]; fields: readonly KindFieldInfo[] };
+// `build` (issue #301): the plugin's version and install, which its cards
+// are kept by.
+export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; build?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; detail?: KindDetail; stats?: readonly string[]; fields: readonly KindFieldInfo[] };
 // Issue #260 (docs/store.md section 1): how a thing's screen is laid out.
 // Issue #289: related records and the screen's action buttons.
-export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[]; readonly related?: readonly KindRelated[]; readonly actions?: readonly KindListAction[] };
+// Issue #301: `view`, the plugin's View that is a saved thing's main
+// content (the form behind Edit); `code`, the fields behind the Code button.
+export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[]; readonly related?: readonly KindRelated[]; readonly actions?: readonly KindListAction[]; readonly view?: string; readonly code?: readonly string[] };
+// Issue #301: a kind's cards as the kernel checked them: each card that
+// passed (the kernel's own markup and its CSS apart), why the others are
+// not shown, and the plugin install they are from.
+// A card is a tree: text, or [tag, attributes, children] (card-host.ts
+// builds it with createElement and checks it again).
+export type CardNode = string | readonly [string, readonly (readonly [string, string])[], readonly CardNode[]];
+export type CardContent = { readonly nodes: readonly CardNode[]; readonly css: string };
+export type CardsAnswer = { readonly build: string; readonly cards: Readonly<Record<string, CardContent>>; readonly refused: Readonly<Record<string, string>>; readonly error?: string };
 export type KindRelated = { readonly title: string; readonly source: string; readonly columns: readonly { readonly field: string; readonly label: string; readonly format?: Format }[]; readonly empty?: string };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[]; refs?: ThingRefs };
@@ -498,6 +513,8 @@ export interface KernelClient {
   getThing(kind: string, id: string): Promise<ThingRead>;
   saveThing(kind: string, input: { id?: string; name?: string; data?: Record<string, unknown>; revision?: number }): Promise<ThingRead>;
   deleteThing(kind: string, id: string): Promise<void>;
+  // Issue #301: the plugin's cards for up to 50 things of a kind.
+  getCards(kind: string, ids: readonly string[]): Promise<CardsAnswer>;
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
@@ -825,6 +842,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async deleteThing(kind, id) {
       await call("POST", `/store/${seg(kind)}/${seg(id)}/delete`, {});
+    },
+    async getCards(kind, ids) {
+      return call<CardsAnswer>("POST", `/kinds/${seg(kind)}/cards`, { ids });
     },
     async getSendingLimits() {
       return call<SendingLimits>("GET", "/settings/sending");

@@ -2739,15 +2739,16 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(kernel.things.length, 0);
   });
 
-  test("a thing's screen: the form, then the kind's preview View for the thing as saved in one sealed frame, full width, with no core toggles (issue #248)", async () => {
+  test("a thing's screen: the kind's main View (detail.view) for the thing as saved in one sealed frame under its title, full width, the form behind Edit, with no core toggles (issues #248, #301)", async () => {
     const kernel = await createFakeKernel({ seed: false });
-    kernel.kinds.push({ name: "event-checkin.invite", title: "Invite", plural: "Invites", owner: "event-checkin", preview: "card", fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "body", title: "Body", type: "html", required: true }] });
+    kernel.kinds.push({ name: "event-checkin.invite", title: "Invite", plural: "Invites", owner: "event-checkin", detail: { view: "card" }, fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "body", title: "Body", type: "html", required: true }] });
     kernel.things.push({ id: "t-1", kind: "event-checkin.invite", owner: "core", name: "Spring", data: { subject: "Hi", body: "<p style='color:red'>Saved</p>" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
     const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
     const frames = (n: VNode) => findAll(n, (e) => e.tag === "iframe");
     let view = await shell.render(parseHash("#/store/event-checkin.invite/t-1"));
 
-    // One frame: the kind's View for this thing, sealed, after the form.
+    // One frame: the kind's View for this thing, sealed, right under the
+    // title, before the fields, which fold behind Edit.
     assert.deepEqual(frames(view).map((f) => [f.attrs.src, f.attrs.class]), [["/api/store/event-checkin.invite/t-1/view", "preview-frame"]]);
     const [frame] = frames(view);
     assert.equal(frame.attrs.sandbox, "", "an empty sandbox: no scripts, no same origin");
@@ -2755,8 +2756,15 @@ describe("sidebar and Home (issue #154)", () => {
     const el = toDom(frame, new FakeDocument() as unknown as Document) as unknown as FakeElement;
     assert.equal(el.getAttribute("sandbox"), "");
     assert.equal(el.getAttribute("srcdoc"), null);
-    assert.match(textContent(byId(view, "thing-preview")), /Preview from Event check-in, as saved/);
-    assert.equal(findAll(byId(view, "store-form"), (e) => e.tag === "iframe").length, 0, "the frame is below the form, not in it");
+    assert.match(textContent(byId(view, "thing-view")), /Shown by the plugin Event check-in, as saved/);
+    const form = byId(view, "store-form");
+    const order = findAll(form, (e) => e.attrs.id === "thing-view" || e.attrs.id === "detail-edit" || e.tag === "h1").map((e) => e.attrs.id ?? e.tag);
+    assert.deepEqual(order, ["h1", "thing-view", "detail-edit"], "title, then the view, then Edit");
+    const edit = byId(view, "detail-edit");
+    assert.equal(edit.tag, "details");
+    assert.equal(edit.attrs.open, undefined, "the form starts folded behind Edit");
+    assert.equal(textContent(findAll(edit, (e) => e.tag === "summary")[0]), "Edit");
+    assert.deepEqual(findAll(edit, (e) => e.tag === "textarea" || e.tag === "input").map((e) => e.attrs.name), ["name", "f:subject", "f:body"], "every field is still in the form, so Save keeps it");
 
     // No core toggles, modes or sizes: one Save button, and the html field is
     // a text area as any other.
@@ -2770,10 +2778,11 @@ describe("sidebar and Home (issue #154)", () => {
     view = await shell.render(parseHash("#/store/event-checkin.invite/t-1"));
     assert.equal(frames(view).length, 1);
 
-    // A new thing: no frame until it is saved.
+    // A new thing: no frame until it is saved, and the form is the screen.
     const fresh = await shell.render(parseHash("#/store/event-checkin.invite/new"));
     assert.equal(frames(fresh).length, 0);
-    assert.match(textContent(byId(fresh, "thing-preview")), /Save it to see the preview\./);
+    assert.equal(findAll(fresh, (e) => e.attrs.id === "detail-edit" || e.attrs.id === "thing-view").length, 0);
+    assert.deepEqual(findAll(fresh, (e) => e.tag === "textarea").map((a) => a.attrs.name), ["f:body"]);
 
     // Staff read it too.
     const staff = await createFakeKernel({ seed: false, role: "staff" });
@@ -4123,7 +4132,7 @@ describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue 
   test("no everyday screen shows a plugin's id in its text", async () => {
     const ID = "zq-hidden-id";
     const kernel = await createFakeKernel({ seed: false });
-    kernel.kinds.push({ name: `${ID}.note`, title: "Note", plural: "Notes", owner: ID, description: "Notes you keep.", menu: { section: "Marketing" }, preview: "look", detail: { summary: ["topic"] }, fields: [{ name: "topic", title: "Topic", type: "text" }] } as never);
+    kernel.kinds.push({ name: `${ID}.note`, title: "Note", plural: "Notes", owner: ID, description: "Notes you keep.", menu: { section: "Marketing" }, detail: { summary: ["topic"], view: "look" }, fields: [{ name: "topic", title: "Topic", type: "text" }] } as never);
     kernel.things.push({ id: "n-1", kind: `${ID}.note`, owner: ID, name: "First", data: { topic: "Hello" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
     kernel.activity.push({ id: "plugin:z1", kind: "plugin", plugin: ID, title: "Import", state: "running", done: 1, total: 4, message: "Importing", item: "n-1", startedBy: "u1", startedAt: "2026-12-13T10:00:00.000Z", updatedAt: "2026-12-13T10:00:00.000Z", finishedAt: null, link: null } as never);
     const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);

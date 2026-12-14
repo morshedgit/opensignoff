@@ -1,7 +1,8 @@
-// Issues #242 and #248 (docs/store.md section 8): a kind's preview View,
-// served for one thing in a sandboxed frame under the View's CSP; the core
-// renders no html field and keeps no drafts; get_thing gives a link to the
-// screen.
+// Issues #242 and #248 (docs/store.md section 8): a kind's main View
+// (detail.view since issue #301, which replaced the kind's preview with no
+// alias), served for one thing in a sandboxed frame under the View's CSP;
+// the core renders no html field and keeps no drafts; get_thing gives a
+// link to the screen.
 // Issue #245 (docs/store.md section 1): a kind's menu section and list, as
 // the validator checks them and GET /api/kinds gives them, and a row action
 // that runs the plugin's action with the thing's id.
@@ -25,7 +26,7 @@ let staff: Session;
 let mcp: Client;
 
 const input = { type: "object", additionalProperties: false, properties: { id: { type: "string" } } };
-function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
+function letters(o: { view?: string; views?: boolean; preview?: string } = {}): Bundle {
   return {
     "manifest.json": JSON.stringify({
       contractVersion: "0.7",
@@ -37,7 +38,7 @@ function letters(o: { preview?: string; views?: boolean } = {}): Bundle {
       scopes: ["store.write"],
       store: {
         kinds: [
-          { name: "letter", title: "Letter", plural: "Letters", ...(o.preview ? { preview: o.preview } : {}), fields: [{ name: "body", title: "Body", type: "html", required: true }] },
+          { name: "letter", title: "Letter", plural: "Letters", ...(o.view ? { detail: { view: o.view } } : {}), ...(o.preview ? { preview: o.preview } : {}), fields: [{ name: "body", title: "Body", type: "html", required: true }] },
           { name: "tag", title: "Tag", plural: "Tags", detail: { summary: ["label"] }, fields: [{ name: "label", title: "Label", type: "text", required: true }] },
           { name: "draft", title: "Draft", plural: "Drafts", fields: [{ name: "body", title: "Body", type: "html", required: true }] },
         ],
@@ -60,7 +61,7 @@ before(async () => {
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   staff = await A.addUser(owner, "staff", "staff@example.test");
-  const res = await k.post("/test/plugins/install", { bundle: letters({ preview: "sample" }) });
+  const res = await k.post("/test/plugins/install", { bundle: letters({ view: "sample" }) });
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -89,21 +90,26 @@ const frame = (r: { status: number; headers: Headers }) => {
   assert.equal(r.headers.get("referrer-policy"), "no-referrer");
 };
 
-describe("previews beside a thing's editor", () => {
+describe("a thing's main view on its screen", () => {
   let letterId: string;
   let tagId: string;
 
-  test("a kind's preview must name a View of the same plugin", () => {
-    assert.equal(validateBundle(letters({ preview: "sample" })).ok, true);
-    const r = validateBundle(letters({ preview: "missing" }));
-    assert.ok(r.errors.some((e) => e.file === "manifest.json" && e.path === "/store/kinds/0/preview" && /no View with id "missing"/.test(e.message)), JSON.stringify(r.errors));
-    assert.equal(validateBundle(letters({ preview: "sample", views: false })).ok, false);
+  test("a kind's detail.view must name a View of the same plugin, and preview is gone with no alias (issue #301)", () => {
+    assert.equal(validateBundle(letters({ view: "sample" })).ok, true);
+    const r = validateBundle(letters({ view: "missing" }));
+    assert.ok(r.errors.some((e) => e.file === "manifest.json" && e.path === "/store/kinds/0/detail/view" && /no View with id "missing"/.test(e.message)), JSON.stringify(r.errors));
+    assert.equal(validateBundle(letters({ view: "sample", views: false })).ok, false);
+    // The old name is not a field of a kind any more.
+    const old = validateBundle(letters({ preview: "sample" }));
+    assert.equal(old.ok, false);
+    assert.ok(old.errors.some((e) => e.code === "schema.additionalProperties" && e.path === "/store/kinds/0/preview"), JSON.stringify(old.errors));
   });
 
-  test("GET /api/kinds carries the preview", async () => {
-    const kinds = (await A.get("/kinds", staff)).body.kinds as { name: string; preview?: string }[];
-    assert.equal(kinds.find((x) => x.name === "letters.letter")?.preview, "sample");
-    assert.equal(kinds.find((x) => x.name === "letters.tag")?.preview, undefined);
+  test("GET /api/kinds carries detail.view", async () => {
+    const kinds = (await A.get("/kinds", staff)).body.kinds as { name: string; preview?: string; detail?: { view?: string } }[];
+    assert.equal(kinds.find((x) => x.name === "letters.letter")?.detail?.view, "sample");
+    assert.equal(kinds.find((x) => x.name === "letters.letter")?.preview, undefined);
+    assert.equal(kinds.find((x) => x.name === "letters.tag")?.detail?.view, undefined);
     // Issue #260: and a kind's detail layout.
     assert.deepEqual((kinds.find((x) => x.name === "letters.tag") as { detail?: unknown })?.detail, { summary: ["label"] });
   });
@@ -129,7 +135,7 @@ describe("previews beside a thing's editor", () => {
     assert.ok(!tables.includes("thing_drafts"), tables.join());
   });
 
-  test("the kind's preview View runs for this thing, sealed", async () => {
+  test("the kind's detail.view runs for this thing, sealed", async () => {
     const r = await A.get(`/store/letters.letter/${letterId}/view`, staff);
     frame(r);
     assert.match(r.body, new RegExp(`<section>Sample for ${letterId}: `));
@@ -140,14 +146,15 @@ describe("previews beside a thing's editor", () => {
     assert.equal((await A.get(`/store/letters.letter/no-such-id/view`, owner)).status, 404);
   });
 
-  test("get_thing links to the thing's screen when its kind has a preview View", async () => {
+  test("get_thing links to the thing's screen when its kind has a detail.view", async () => {
     const r = await getThing("letters.letter", letterId);
-    assert.equal(r.preview, `${k.url.origin}/#/store/letters.letter/${letterId}`);
-    assert.equal((await getThing("letters.tag", tagId)).preview, undefined);
+    assert.equal(r.view, `${k.url.origin}/#/store/letters.letter/${letterId}`);
+    assert.equal(r.preview, undefined);
+    assert.equal((await getThing("letters.tag", tagId)).view, undefined);
     // An html field alone gives no link: the core renders no html (issue #248).
     const draft = await A.post("/store/letters.draft", { name: "Plain", data: { body: "<p>Hi</p>" } }, owner);
     assert.equal(draft.status, 201, JSON.stringify(draft.body));
-    assert.equal((await getThing("letters.draft", draft.body.thing.id)).preview, undefined);
+    assert.equal((await getThing("letters.draft", draft.body.thing.id)).view, undefined);
   });
 });
 

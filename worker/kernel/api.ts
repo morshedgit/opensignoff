@@ -55,6 +55,7 @@ import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusin
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, setMediaSettings, signViewImages, uploadRequest } from "./media.ts";
 import { deleteUnusedFile, fileUses } from "./media-use.ts";
+import { sanitizeCard, type CardNode } from "./card-sanitizer.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
@@ -486,7 +487,15 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
 }
 
-route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name")!, c.req.param("id")!, {}));
+// A View that is one of the plugin's display slots (a kind's list.empty or
+// detail.view, issue #301) runs read-only, as a card does, wherever it is
+// shown: drawing it changes nothing.
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  const slot = (await allKinds(c.env)).some((k) => k.owner === name && (k.list?.empty === id || k.detail?.view === id));
+  return viewFrame(c, name, id, {}, slot);
+});
 
 // ---------------------------------------------------------------------------
 // Experience frames (issue #296, docs/kernel.md section 28): the plugin's
@@ -1086,6 +1095,53 @@ route("GET", "/kinds", ANY_ROLE, async (c) => {
   return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView(k), a.layout?.layout ?? null)) });
 });
 
+// A kind's cards (list.card, issue #301, docs/store.md section 10): the
+// plugin's card action run once for up to 50 things with { ids }, as the
+// signed-in person and read-only (it cannot send, ask, emit or write to the
+// store), and each card it returns checked by the kernel's card sanitizer.
+// The answer is built from the ids asked for, never from the plugin's keys:
+// `cards` holds each card that passed ({ nodes, css }: the kernel's own
+// tree of the markup, which the app builds without parsing HTML, and the
+// CSS apart), `refused` why the others are not shown; the app draws its
+// own text card for every id without a card, and for all of them when the
+// call fails (`error`). `build` is the plugin install the cards are from,
+// which the app keeps them by with each thing's revision.
+export const CARD_IDS_MAX = 50;
+const THING_ID = /^[A-Za-z0-9_-]{1,100}$/;
+route("POST", "/kinds/:kind/cards", ANY_ROLE, async (c) => {
+  let kind;
+  try {
+    kind = await kindNamed(c.env, c.req.param("kind")!);
+  } catch (err) {
+    return thingError(err);
+  }
+  if (!kind.list?.card) return apiError(404, "card.none", `${kind.name} draws no cards.`);
+  const ids = c.get("body").ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > CARD_IDS_MAX || !ids.every((id) => typeof id === "string" && THING_ID.test(id)) || new Set(ids).size !== ids.length) {
+    return apiError(400, "input.invalid", `Send ids: 1 to ${CARD_IDS_MAX} different thing ids.`);
+  }
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, kind.owner).callAction(kind.list.card, { ids }, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, true);
+  } catch (err) {
+    return c.json({ build: kind.build, cards: {}, refused: {}, error: `The cards could not be drawn: ${err instanceof Error ? err.message : String(err)}` });
+  }
+  if (!r.ok) return c.json({ build: kind.build, cards: {}, refused: {}, error: actionRefusal(r).message });
+  const given = r.result && typeof r.result === "object" ? (r.result as { cards?: unknown }).cards : undefined;
+  const byId = given && typeof given === "object" && !Array.isArray(given) ? (given as Record<string, unknown>) : {};
+  const cards: Record<string, { nodes: CardNode[]; css: string }> = {};
+  const refused: Record<string, string> = {};
+  for (const id of ids as string[]) {
+    const card = Object.hasOwn(byId, id) ? byId[id] : undefined;
+    if (card === undefined || card === null) continue;
+    const checked = sanitizeCard(card && typeof card === "object" ? (card as { html?: unknown }).html : undefined);
+    if (checked.ok) cards[id] = { nodes: checked.nodes, css: checked.css };
+    else refused[id] = checked.problems.slice(0, 3).map((p) => `${p.where}: ${p.message}`).join(" ");
+  }
+  return c.json({ build: kind.build, cards, refused });
+});
+
 route("GET", "/store/:kind", ANY_ROLE, async (c) => {
   const limit = Number(c.req.query("limit") ?? 50);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return apiError(400, "input.invalid", "limit must be a whole number from 1 to 100.");
@@ -1124,15 +1180,15 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   }
 });
 
-// The kind's preview View for one thing, for a sealed frame below its
-// editor (docs/store.md section 8): the View's source action run for this
-// thing with { id }, as the signed-in user.
+// The kind's main View for one thing (detail.view, issue #301), for a
+// sealed frame on its screen (docs/store.md section 8): the View's source
+// action run for this thing with { id }, as the signed-in user, read-only.
 route("GET", "/store/:kind/:id/view", ANY_ROLE, async (c) => {
   try {
     const kind = await kindNamed(c.env, c.req.param("kind")!);
-    if (!kind.preview) return apiError(404, "view.unknown", `${kind.name} names no preview.`);
+    if (!kind.detail?.view) return apiError(404, "view.unknown", `${kind.name} names no detail.view.`);
     const t = await readThing(c.env, kind.name, c.req.param("id")!);
-    return await viewFrame(c, kind.owner, kind.preview, { id: t.thing.id });
+    return await viewFrame(c, kind.owner, kind.detail.view, { id: t.thing.id }, true);
   } catch (err) {
     return thingError(err);
   }

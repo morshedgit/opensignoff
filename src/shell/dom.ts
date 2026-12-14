@@ -1,7 +1,8 @@
 // Turns a shell node tree (vdom.ts) into DOM nodes. It uses createElement,
 // createTextNode, setAttribute, appendChild and addEventListener only and
 // never parses HTML, so text stays text.
-import { EXPERIENCE_SANDBOX, isExperiencePath, isPreviewPath, safeUrl, withMode, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { cardContent, EXPERIENCE_SANDBOX, isExperiencePath, isPreviewPath, safeUrl, withMode, type FormFiles, type FormValues, type VElement, type VNode } from "./vdom.ts";
+import { cardHost } from "./card-host.ts";
 
 // The attributes a preview frame keeps (vdom.ts previewFrame).
 const FRAME_ATTRS = new Set(["title", "class", "referrerpolicy", "loading"]);
@@ -18,6 +19,7 @@ export type DocLike = Pick<Document, "createElement" | "createTextNode">;
 export function toDom(node: VNode, doc: DocLike): Node {
   if (node.kind === "text") return doc.createTextNode(node.text);
   if (node.tag === "iframe") return previewFrameDom(node.attrs, doc);
+  if (node.tag === "os-card") return cardDom(node, doc);
   const el = doc.createElement(node.tag);
   for (const [name, value] of Object.entries(node.attrs)) {
     if ((name === "href" || name === "src") && !safeUrl(value)) continue;
@@ -113,6 +115,20 @@ function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike):
   for (const [name, value] of Object.entries(attrs)) if (FRAME_ATTRS.has(name)) el.setAttribute(name, value);
   el.setAttribute("src", src);
   return el;
+}
+
+// Issue #301: a plugin's card in its shadow root, or the shell's own text
+// card (the node's children) when it cannot be drawn.
+function cardDom(node: VElement, doc: DocLike): Node {
+  const content = cardContent(node);
+  const href = node.attrs.href ?? "";
+  const view = (doc as { defaultView?: { location: { hash: string } } | null }).defaultView;
+  const host = content && href.startsWith("#/store/") ? cardHost(content, () => void (view ? (view.location.hash = href) : undefined), doc as Document) : null;
+  if (host) return host;
+  const box = doc.createElement("div");
+  box.setAttribute("class", "slot-card-fallback");
+  for (const child of node.children) box.appendChild(toDom(child, doc));
+  return box;
 }
 
 // Replaces the children of `target` with the rendered node.
