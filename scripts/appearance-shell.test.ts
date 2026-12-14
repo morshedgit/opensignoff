@@ -342,7 +342,7 @@ describe("the app's stylesheet", () => {
     assert.match(css, /button, a\.button \{[^}]*min-height: var\(--os-row-button\)/);
     assert.match(css, /input, select, textarea \{[^}]*min-height: var\(--os-row-input\)/);
     assert.match(css, /\.table-card th, \.table-card td \{[^}]*padding: var\(--os-cell-pad\) var\(--pad\)/);
-    assert.match(css, /\.col \{[^}]*background: var\(--os-canvas\)/);
+    assert.match(css, /\.col \{[^}]*background: var\(--canvas-bg, transparent\)/);
     assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, normal\); font-variant-numeric: var\(--os-numbers, normal\);/);
     assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 4px\)/);
   });

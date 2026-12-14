@@ -304,6 +304,8 @@ describe("the rest of the skin (issue #277)", () => {
     // A View frame is dark by default too.
     const view = String((await A.get("/plugins/deals/views/look", staff)).body);
     assert.match(view, /:root\[data-mode="dark"\], :root:not\(\[data-mode\]\) \{[^}]*--os-bg: #07131f;/);
+    // A frame keeps the browser's own canvas: an email or a View with fixed colours stays readable.
+    assert.doesNotMatch(view, /color-scheme/);
     assert.equal((await A.get("/appearance", staff)).body.theme.mode, "dark");
     assert.equal((await A.post("/appearance", { slot: "theme", plugin: null }, owner)).status, 200);
   });
@@ -317,7 +319,7 @@ describe("the rest of the skin (issue #277)", () => {
     assert.match(themeCss({ ...OCEAN, mode: "dark" }), /^:root\[data-mode="dark"\], :root:not\(\[data-mode\]\) \{/m);
   });
 
-  test("existing themes validate unchanged and keep their look: text on a soft amber for waiting, the muted border, the background as canvas", () => {
+  test("existing themes validate unchanged and keep their look: text on a soft amber for waiting, the muted border, no canvas panel", () => {
     assert.deepEqual(validateBundle(themeBundle("ocean", OCEAN)).errors, []);
     for (const mode of ["light", "dark"] as const) {
       const v = themeVars(OCEAN, mode);
@@ -325,12 +327,12 @@ describe("the rest of the skin (issue #277)", () => {
       assert.equal(v["--os-warning"], p.text);
       assert.equal(v["--os-warning-soft"], softTint("#d99a00", p.surface, 0.18, [p.text]));
       assert.equal(v["--os-border-strong"], p.muted);
-      assert.equal(v["--os-canvas"], p.background);
+      assert.equal(v["--os-canvas"], p.surface);
       assert.equal(v["--os-primary"], p.accent);
       assert.equal(v["--os-row-menu"], "44px");
       for (const k of ["--os-tracking-heading", "--os-tracking-body", "--os-numbers", "--os-radius-small"]) assert.equal(v[k], undefined, k);
     }
-    assert.doesNotMatch(appStylesheet(OCEAN), /--field-line/);
+    assert.doesNotMatch(appStylesheet(OCEAN), /--field-line|--canvas-bg|--primary-mix/);
     // The app's own values pass the new checks too.
     assert.deepEqual(themeProblems(DEFAULT_THEME as unknown as ThemeDecl), []);
   });

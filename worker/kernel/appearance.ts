@@ -99,10 +99,17 @@ export function appStylesheet(theme: ThemeDecl | null): string {
   if (!theme) return "/* The app's own look: no theme is active. */\n";
   const legacy = (mode: "light" | "dark"): Record<string, string> => {
     const v = themeVars(theme, mode);
-    // A theme's strong border is the inputs' and buttons' border; without
-    // one they keep the plain border.
-    const strong: Record<string, string> = theme.colors[mode].borderStrong ? { "--field-line": v["--os-border-strong"] } : {};
-    return { "--accent-soft": v["--os-accent-soft"], "--fill": v["--os-fill"], "--ok-bg": v["--os-success-soft"], "--bad-bg": v["--os-danger-soft"], "--add": v["--os-success-soft"], "--del": v["--os-danger-soft"], ...strong };
+    const own: Record<string, string> = {};
+    // A theme's strong border is the inputs' and buttons' border, and its
+    // canvas paints the content column; without them the app is as before.
+    if (theme.colors[mode].borderStrong) own["--field-line"] = v["--os-border-strong"];
+    if (theme.colors[mode].canvas) own["--canvas-bg"] = v["--os-canvas"];
+    // An ink button lightens or darkens toward the page on hover, not toward
+    // its own colour.
+    if (theme.buttons?.primary === "ink") own["--primary-mix"] = v["--os-bg"];
+    // The browser's own controls follow the mode. Only in the app's sheet: a
+    // View frame or an email sample keeps the browser's default canvas.
+    return { "--accent-soft": v["--os-accent-soft"], "--fill": v["--os-fill"], "--ok-bg": v["--os-success-soft"], "--bad-bg": v["--os-danger-soft"], "--add": v["--os-success-soft"], "--del": v["--os-danger-soft"], ...own, "color-scheme": mode };
   };
   return themeCss(theme, ":root:root:root", legacy);
 }

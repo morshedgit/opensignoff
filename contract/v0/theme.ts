@@ -257,11 +257,11 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   vars["--os-success-soft"] = softTint(p.success, p.surface, 0.14, [p.text, p.success]);
   // Issue #277. A theme without a waiting colour keeps what the app showed
   // before it had one: text on a soft amber; without a strong border, the
-  // muted colour; without a canvas, the background.
+  // muted colour; without a canvas, the surface.
   const warning = p.warning ?? p.text;
   vars["--os-warning"] = full(warning);
   vars["--os-warning-soft"] = softTint(p.warning ?? "#d99a00", p.surface, 0.18, [p.text, warning]);
-  vars["--os-canvas"] = full(p.canvas ?? p.background);
+  vars["--os-canvas"] = full(p.canvas ?? p.surface);
   vars["--os-border-strong"] = full(p.borderStrong ?? p.muted);
   const ink = t?.buttons?.primary === "ink";
   vars["--os-primary"] = ink ? vars["--os-text"] : vars["--os-accent"];
@@ -304,7 +304,7 @@ export const MODE_ATTR = "data-mode";
 // was checked above and is written again from its type, never copied as
 // CSS. `extra` adds names of the app's own for each mode.
 export function themeCss(t: ThemeDecl | null, selector = ":root", extra?: (mode: "light" | "dark") => Record<string, string>): string {
-  const block = (mode: "light" | "dark") => `${Object.entries({ ...themeVars(t, mode), ...(extra?.(mode) ?? {}) }).map(([k, v]) => `${k}: ${v};`).join(" ")} color-scheme: ${mode};`;
+  const block = (mode: "light" | "dark") => Object.entries({ ...themeVars(t, mode), ...(extra?.(mode) ?? {}) }).map(([k, v]) => `${k}: ${v};`).join(" ");
   const href = googleFontsHref(t);
   const s = selector;
   const dark = block("dark");

@@ -54,7 +54,7 @@
   --os-warning: #7a4a00;
   --os-warning-soft: #faefd6;
   --os-border-strong: #8a7f93;
-  --os-canvas: var(--os-bg);
+  --os-canvas: var(--os-surface);
   --os-primary: var(--os-accent);
   --os-on-primary: var(--os-on-accent);
   --os-row-menu: 44px;
@@ -146,7 +146,7 @@
 /* A sentence may repeat typed text (what was searched for, a name): a word
    longer than its line breaks, so it never widens the page. A word that
    fits stays whole. */
-body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--os-size-base); line-height: 1.5; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; letter-spacing: var(--os-tracking-body, normal); font-variant-numeric: var(--os-numbers, normal); }
+body { margin: 0; background: var(--bg); color: var(--fg); font-size: var(--os-size-base); line-height: 1.5; -webkit-font-smoothing: antialiased; letter-spacing: var(--os-tracking-body, normal); font-variant-numeric: var(--os-numbers, normal); overflow-wrap: break-word; }
 a { color: var(--accent); text-underline-offset: 0.15em; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
@@ -215,7 +215,7 @@ button:focus-visible { border-radius: var(--radius-m); }
 button:hover, a.button:hover { background: var(--fill); border-color: var(--edge); }
 button:active { transform: translateY(1px); }
 button.primary { background: var(--os-primary); border-color: var(--os-primary); color: var(--os-on-primary); font-weight: 600; }
-button.primary:hover { background: color-mix(in srgb, var(--os-primary) 86%, var(--fg)); border-color: var(--fg); }
+button.primary:hover { background: color-mix(in srgb, var(--os-primary) 86%, var(--primary-mix, var(--fg))); border-color: var(--fg); }
 button.danger { color: var(--bad); border-color: var(--bad); }
 button.danger:hover { background: var(--bad-bg); border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
 button:disabled, button.primary:disabled, button.danger:disabled { background: var(--fill); border-color: var(--line); border-style: dashed; color: var(--muted); cursor: not-allowed; transform: none; box-shadow: none; }
@@ -407,7 +407,7 @@ pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; fon
    menu is off screen and slides in over the page from the top bar's button
    (menu.ts). */
 .frame { display: flex; align-items: flex-start; min-height: 100vh; }
-.col { flex: 1; min-width: 0; background: var(--os-canvas); min-height: 100vh; }
+.col { flex: 1; min-width: 0; background: var(--canvas-bg, transparent); min-height: 100vh; }
 .content { max-width: calc(1120px + var(--pad) * 4.4); padding: calc(var(--pad) * 1.6) calc(var(--pad) * 2.2) 120px; }
 .side { width: 248px; flex: none; position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--bg); border-right: 1px solid var(--line); padding: var(--pad) 10px; display: flex; flex-direction: column; gap: 14px; }
 .side-brand { display: flex; flex-direction: column; padding: 0 10px; color: var(--fg); text-decoration: none; border-radius: 8px; }
@@ -491,7 +491,7 @@ button[aria-busy="true"] { cursor: progress; }
 .home-wait > #home-waiting { display: contents; }
 .home-wait #home-waiting > small { grid-column: 1; grid-row: 1; padding: var(--pad); font-size: 1.07rem; color: var(--fg); }
 .home-wait #home-waiting > .stat-value { grid-column: 2; grid-row: 1; margin: 0 var(--pad); min-width: 28px; padding: 1px 10px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-size: 0.87rem; line-height: 22px; text-align: center; letter-spacing: 0; }
-.home-wait #home-waiting > a { grid-column: 1 / -1; grid-row: 3; justify-self: end; margin: 16px var(--pad); display: inline-flex; align-items: center; min-height: var(--row); padding: 0 16px; border-radius: var(--radius-m); background: var(--os-primary); color: var(--os-on-primary); font-weight: 600; text-decoration: none; }
+.home-wait #home-waiting > a { grid-column: 1 / -1; grid-row: 3; justify-self: end; margin: 16px var(--pad); display: inline-flex; align-items: center; min-height: var(--os-row-button); padding: 0 16px; border-radius: var(--radius-m); background: var(--os-primary); color: var(--os-on-primary); font-weight: 600; text-decoration: none; }
 .home-wait #home-waiting > a:hover { background: color-mix(in srgb, var(--accent) 86%, var(--fg)); }
 .home-wait #home-waiting > .notice { grid-column: 1 / -1; margin: var(--pad); }
 .queue { grid-column: 1 / -1; grid-row: 2; list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--line); }

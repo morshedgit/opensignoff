@@ -85,8 +85,8 @@ Also optional, added since 0.7 (issue #277):
 |-----|--------|---------------------|
 | `mode` | `system` (the default), `light`, `dark` | The appearance a person sees until they choose one in Settings, Appearance (remembered per browser) |
 | `colors.<mode>.warning` | hex; must reach AA on `background`, `surface` (and `canvas`) | Waiting and pending badges and counts. Without it: the text colour on a soft amber, as before |
-| `colors.<mode>.canvas` | hex; the text colours and `warning` must reach AA on it | The content panel beside the menu. Without it: the background |
-| `colors.<mode>.borderStrong` | hex | Input and button borders, and button hover borders. Without it: the plain border, and `muted` for hover |
+| `colors.<mode>.canvas` | hex; the text colours and `warning` must reach AA on it | The content panel beside the menu (`--os-canvas`). Without it: no panel is painted, and `--os-canvas` is the surface |
+| `colors.<mode>.borderStrong` | hex | Input and button borders, and button hover borders. Without it: the plain border, and `muted` for hover (`--os-border-strong`) |
 | `buttons.primary` | `accent` (the default) or `ink` | `ink` fills primary buttons with the text colour, labelled in the background colour; that pair must reach AA |
 | `density` | `comfortable` (the default) or `compact` | Compact: 32 px menu rows, 34 px buttons, 38 px inputs, 6 px table row padding (comfortable: 44, 44, 40, 10) |
 | `tracking` | `{ heading?, body? }`, em from -0.05 to 0.05 (`-0.02em`) | Letter-spacing of headings and body text |
