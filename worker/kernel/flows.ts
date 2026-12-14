@@ -23,7 +23,7 @@
 // - send (sendFlowStep in sends.ts): the step's email as the card showed it.
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
-import { effectiveScopes, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, eventReadScopes, triggerText } from "../../contract/v0/validate.ts";
 import type { FlowCondition, FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { consentFor, standingStop } from "./consent.ts";
 import { contactEventSince } from "./contact-events.ts";
@@ -33,7 +33,9 @@ import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { pluginLog, type StoredEvent } from "./events.ts";
 import { walkFlow, type FlowOutcome } from "./flow-walk.ts";
 import { database } from "./schema.ts";
-import { approvalHolds, sendFlowStep, triggerMatches, type FlowRunRef, type FrozenFlow } from "./sends.ts";
+import { installedPlugins } from "./registry.ts";
+import { approvalHolds, sendFlowStep, type FlowRunRef, type FrozenFlow } from "./sends.ts";
+import { triggerContact } from "./triggers.ts";
 import { activeSuppression } from "./suppression.ts";
 import { testSleepMs } from "./time.ts";
 
@@ -51,34 +53,39 @@ const STALE_MARGIN_MS = 2 * 86_400_000;
 // Start
 // ---------------------------------------------------------------------------
 
-// Whether an event matches a frozen trigger. form.sent: a path the trigger
-// names, on a page still live from the plugin it was frozen with.
-async function eventMatches(env: KernelEnv, t: FrozenTrigger, ev: StoredEvent): Promise<boolean> {
-  if (t.event !== ev.event.type) return false;
-  const payload = ev.event.payload.value as { path?: unknown };
-  return triggerMatches(env, t, payload.path, ev.causedBy);
-}
-
 // The runs this event starts, one per active flow approval it fires: the
-// trigger matches, the event came after the approval, the plugin still holds
-// gate.send, and the event names a contact. The plugin need not subscribe:
-// the kernel runs the flow. As at the ask, a post on another plugin's page
-// counts only while the plugin holds forms.read and crm.contacts.read.
+// event came after the approval, the plugin still holds gate.send, the
+// frozen trigger matches (triggers.ts, triggerContact: for form.sent a path
+// it names on a page still live from its plugin; otherwise its filter) and
+// gives the contact. The plugin need not subscribe: the kernel runs the
+// flow. It must still be one that could receive the event: for form.sent,
+// the page's own plugin or one holding forms.read and crm.contacts.read;
+// otherwise the event's read scopes. And the loop guard (issue #308): an
+// event the plugin caused itself, or one on a chain its own handler is on,
+// never fires its flows (form.sent excepted: the post is a visitor's).
 export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<string[]> {
   const db = await database(env);
   const rows = (await db.prepare("SELECT id, item_id, plugin, on_trigger, flow, approved_at FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND on_trigger IS NOT NULL").all<{ id: string; item_id: string; plugin: string; on_trigger: string; flow: string; approved_at: string }>()).results;
   const started: string[] = [];
-  const contactId = (ev.event.payload.value as { contactId?: unknown }).contactId;
-  if (typeof contactId !== "string" || contactId === "") return started;
+  if (rows.length === 0) return started;
+  const payload = ev.event.payload.value as Record<string, unknown>;
+  const installed = await installedPlugins(env);
   for (const r of rows) {
+    let contactId: string | null = null;
     try {
       const trigger = JSON.parse(r.on_trigger) as FrozenTrigger;
       if (trigger.event !== ev.event.type || ev.event.occurredAt < r.approved_at) continue;
       const m = await plugins(env, r.plugin).manifest();
       const scopes = m ? effectiveScopes(m.scopes) : [];
       if (!scopes.includes("gate.send")) continue;
-      if (ev.causedBy !== r.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
-      if (!(await eventMatches(env, trigger, ev))) continue;
+      if (ev.event.type === "form.sent") {
+        if (ev.causedBy !== r.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
+      } else {
+        if (ev.causedBy === r.plugin || ev.chain.includes(r.plugin)) continue;
+        if (!eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s) => scopes.includes(s))) continue;
+      }
+      contactId = await triggerContact(env, trigger, payload, ev.causedBy);
+      if (!contactId) continue;
       const maxDays = (JSON.parse(r.flow) as FrozenFlow).maxDays;
       const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId }, trigger, maxDays);
       if (id) started.push(id);

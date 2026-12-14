@@ -56,8 +56,10 @@ const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
 // data it carries, so events are not a way around crm.*.read. `own`: the
 // scope that alone lets a plugin receive the events it caused itself
 // (form.sent on its own pages: gate.publish, issue #276).
-export type CoreEvent = { type: string; requires: string[]; own?: string; description: string };
-export const CORE_EVENTS: readonly CoreEvent[] = scopeList.coreEvents;
+// `trigger` (issue #308): the event can fire an item's trigger; see the
+// trigger catalogue (triggerEntry, below).
+export type CoreEvent = { type: string; requires: string[]; own?: string; description: string; trigger?: CoreTrigger };
+export const CORE_EVENTS: readonly CoreEvent[] = scopeList.coreEvents as CoreEvent[];
 // Plugin names that would let a plugin's events look like the kernel's.
 export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 
@@ -120,7 +122,7 @@ export type Manifest = {
   version: string;
   scopes: string[];
   http?: { allowedHosts: string[]; credentials?: Credential[] };
-  events?: { emits?: { type: string; payloadSchema?: Record<string, unknown>; readScopes?: string[] }[]; subscribes?: string[] };
+  events?: { emits?: EmittedEventDecl[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
@@ -185,7 +187,12 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
-export type TriggerDecl = { event: "form.sent"; filter: string };
+// Issue #308: any event of the trigger catalogue (triggerEntry, below).
+export type TriggerDecl = { event: string; filter: string };
+// An event a plugin declares. `contact` (issue #308): the payload property
+// holding the id of the contact the event is about; with it the event is in
+// the trigger catalogue, so it can fire an automation.
+export type EmittedEventDecl = { type: string; description?: string; payloadSchema?: Record<string, unknown>; readScopes?: string[]; contact?: string };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
@@ -853,6 +860,17 @@ function checkManifest(m: Manifest, add: Add): void {
   for (const [i, e] of (m.events?.emits ?? []).entries()) {
     if (!e.type.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `/events/emits/${i}/type`, `emitted event types start with "${m.name}."`);
     if (e.payloadSchema) checkPluginSchema(e.payloadSchema, `/events/emits/${i}/payloadSchema`, add);
+    // Issue #308: an event about a contact names the payload property that
+    // holds the contact's id, a required string, and needs
+    // crm.contacts.read of its subscribers, as it tells them about a person.
+    if (e.contact !== undefined) {
+      const at = `/events/emits/${i}/contact`;
+      const ps = e.payloadSchema as { properties?: Record<string, { type?: unknown }>; required?: unknown } | undefined;
+      if (!ps || ps.properties?.[e.contact]?.type !== "string" || !Array.isArray(ps.required) || !ps.required.includes(e.contact)) {
+        add("manifest.event-contact", F, at, `contact must name a required string property of the event's payloadSchema, holding the contact's id`);
+      }
+      if (!(e.readScopes ?? []).includes("crm.contacts.read")) add("manifest.event-contact", F, `/events/emits/${i}/readScopes`, `an event about a contact needs "crm.contacts.read" in readScopes`);
+    }
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -1070,13 +1088,26 @@ function checkStore(m: Manifest, add: Add): void {
       if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
-      // Only form.sent: the one event a person outside causes, so nothing the
-      // plugin or the kernel raises can fire a trigger again and again.
-      // The filter (issue #276) is a json field: a path, a list, or "*".
-      // A flow's runs are started by the kernel, not by the plugin's handler,
-      // so a flow kind needs no subscription (issue #307).
-      if (ap.on !== undefined && ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
-      if (ap.on !== undefined && k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
+      // Issue #308: the event is one of the trigger catalogue: a core event
+      // with a trigger row, or another plugin's event about a contact (checked
+      // when the item is asked for, against the emitter installed then); never
+      // the plugin's own, as what it causes itself never fires its own items
+      // (the loop guard, sends.ts). The plugin must subscribe to it, which also checks
+      // the core event's read scopes here and a plugin event's at install.
+      // The filter (issue #276) is a json field.
+      if (ap.on !== undefined) {
+        const ev = ap.on.event;
+        const area = ev.split(".")[0];
+        if (RESERVED_NAMES.includes(area)) {
+          if (!CORE_EVENTS.find((e) => e.type === ev)?.trigger) bad(`${at}/on/event`, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
+        } else if (area === m.name) {
+          bad(`${at}/on/event`, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+        }
+        // A flow's runs are started by the kernel, not by the plugin's
+        // handler, so a flow kind needs no subscription (issue #307).
+        if (ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ev)) bad(`${at}/on/event`, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+        if (k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`);
+      }
       // Issue #307: a flow runs for each person its trigger fires for, so it
       // needs a trigger; the flow itself is data in a json field, checked
       // when approval is asked for (contract/v0/flow.ts).
@@ -1130,20 +1161,101 @@ export function eventReadScopes(type: string, emitters: readonly Manifest[]): st
   return emitter.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
 }
 
-// Issue #276: the most pages an item's trigger may name, and what a
-// frozen trigger says on its card: "the form on /spring-sale, published by
-// plugin pages" or "any form on your site". Paths are checked page paths and
-// plugin names identifiers, so this is plain text.
-export const TRIGGER_PATHS_MAX = 20;
-// Total: anything else (a ticket of another shape) reads as unknown, and the
-// shell refuses Approve on it.
-export function triggerText(t: unknown): string {
-  const f = t && typeof t === "object" ? (t as { filter?: unknown }).filter : undefined;
-  const own = t && typeof t === "object" ? (t as { plugin?: unknown }).plugin : undefined;
-  if (f === "*") return typeof own === "string" ? `any form on a page plugin ${own} publishes` : "any form on your site";
-  if (!Array.isArray(f) || f.length === 0 || !f.every((p) => p && typeof p === "object" && typeof p.path === "string" && typeof p.plugin === "string")) return "a form the approval does not name (an unknown trigger)";
-  return `the form ${(f as { path: string; plugin: string }[]).map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
+// ---------------------------------------------------------------------------
+// The trigger catalogue (issue #308)
+// ---------------------------------------------------------------------------
+//
+// The events that can fire an item's trigger (`approval.on`). One table: the
+// core's rows are the `coreEvents` in scopes.json that have `trigger`; a
+// plugin's rows are the events it declares in `events.emits` with `contact`.
+// Each row says:
+// - `requires`: the read scopes a plugin needs to receive it, so to use it
+//   as a trigger (a core event's `requires`, a plugin event's `readScopes`,
+//   which then include crm.contacts.read);
+// - `fields`: what a filter may name. A core row lists them; a plugin row
+//   has the top-level string, number, integer and boolean properties of its
+//   payloadSchema, the contact property left out. A `list` field holds a
+//   list in the payload and matches when any of its values does;
+// - `contact`: the payload property holding the id of the contact the event
+//   is about. Every trigger resolves to one person, the one the item may
+//   then email;
+// - `emitter`: "core", or the plugin that declares it.
+// docs/store.md section 9 has the table in words.
+export type TriggerField = { name: string; type: "string" | "number" | "boolean"; list?: boolean };
+// A core row's words: `any` for the filter "*", `some` with {} standing for
+// the filter's values ("the tag "vip" is added to a contact").
+export type CoreTrigger = { contact: string; fields: TriggerField[]; any: string; some?: string; emittedBy: string };
+export type TriggerEntry = { type: string; requires: string[]; own?: string; contact: string; fields: TriggerField[]; emitter: string };
+
+// The catalogue row of `type`, or null when it cannot fire a trigger.
+// `emitters`: the installed manifests (a plugin row comes from its emitter).
+export function triggerEntry(type: string, emitters: readonly Manifest[]): TriggerEntry | null {
+  const core = CORE_EVENTS.find((e) => e.type === type);
+  if (core) return core.trigger ? { type, requires: core.requires, ...(core.own ? { own: core.own } : {}), contact: core.trigger.contact, fields: core.trigger.fields, emitter: "core" } : null;
+  const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
+  const decl = emitter?.events?.emits?.find((e) => e.type === type);
+  if (!emitter || !decl || decl.contact === undefined) return null;
+  const props = ((decl.payloadSchema as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties ?? {}) as Record<string, { type?: unknown }>;
+  const fields: TriggerField[] = [];
+  for (const [name, p] of Object.entries(props)) {
+    if (name === decl.contact) continue;
+    const t = p?.type === "integer" ? "number" : p?.type;
+    if (t === "string" || t === "number" || t === "boolean") fields.push({ name, type: t });
+  }
+  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name };
 }
+
+// Issue #276: the most pages a form.sent trigger may name. Issue #308: the
+// most values one filter field may list.
+export const TRIGGER_PATHS_MAX = 20;
+export const TRIGGER_VALUES_MAX = 20;
+// The loop guard's cap: the most events one item with a trigger sends one
+// person under in 24 hours, whatever the events. Working assumption: a
+// person who sends a form or is tagged more often than that in a day is a
+// loop or a mistake, not a reason to email them again.
+export const TRIGGER_FIRINGS_PER_DAY = 3;
+export type TriggerValue = string | number | boolean;
+
+// What a frozen trigger says on its card, after "when": "someone sends the
+// form on /spring-sale, published by plugin pages", "the tag "vip" is added
+// to a contact". Paths are checked page paths and plugin names and event
+// types identifiers; filter values are quoted, and one with a hidden
+// character makes the whole trigger unknown. Total: anything else (a
+// ticket of another shape) reads as unknown (knownTrigger false), and the
+// shell refuses Approve on it.
+export const UNKNOWN_TRIGGER = "something the approval does not name (an unknown trigger)";
+const EVENT_TYPE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9_]*)+$/;
+const isScalar = (v: unknown): v is TriggerValue => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+const words = (v: TriggerValue) => (typeof v === "string" ? JSON.stringify(v) : String(v));
+export function triggerText(t: unknown): string {
+  if (!t || typeof t !== "object" || Array.isArray(t)) return UNKNOWN_TRIGGER;
+  const { event, filter: f, plugin: own } = t as { event?: unknown; filter?: unknown; plugin?: unknown };
+  if (event === "form.sent") {
+    if (own !== undefined && (typeof own !== "string" || !EVENT_TYPE.test(`${own}.x`))) return UNKNOWN_TRIGGER;
+    if (f === "*") return typeof own === "string" ? `someone sends any form on a page plugin ${own} publishes` : "someone sends any form on your site";
+    if (own !== undefined || !Array.isArray(f) || f.length === 0 || !f.every((p) => p && typeof p === "object" && typeof p.path === "string" && pagePathProblem(p.path) === null && typeof p.plugin === "string" && EVENT_TYPE.test(`${p.plugin}.x`))) return UNKNOWN_TRIGGER;
+    return `someone sends the form ${(f as { path: string; plugin: string }[]).map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
+  }
+  if (typeof event !== "string" || !EVENT_TYPE.test(event) || own !== undefined) return UNKNOWN_TRIGGER;
+  const core = CORE_EVENTS.find((e) => e.type === event);
+  const area = event.split(".")[0];
+  if (core ? !core.trigger : RESERVED_NAMES.includes(area)) return UNKNOWN_TRIGGER;
+  if (f === "*") return core ? core.trigger!.any : `plugin ${area} reports ${event} about a contact`;
+  if (!f || typeof f !== "object" || Array.isArray(f)) return UNKNOWN_TRIGGER;
+  const entries = Object.entries(f as Record<string, unknown>);
+  if (entries.length === 0) return UNKNOWN_TRIGGER;
+  for (const [k, vs] of entries) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) || !Array.isArray(vs) || vs.length === 0 || vs.length > TRIGGER_VALUES_MAX || !vs.every(isScalar) || vs.some((v) => typeof v === "string" && hasHidden(v))) return UNKNOWN_TRIGGER;
+  }
+  const listed = (vs: TriggerValue[]) => vs.map(words).join(" or ");
+  if (core) {
+    const field = core.trigger!.fields[0];
+    if (!core.trigger!.some || !field || entries.length !== 1 || entries[0][0] !== field.name) return UNKNOWN_TRIGGER;
+    return core.trigger!.some.replace("{}", listed(entries[0][1] as TriggerValue[]));
+  }
+  return `plugin ${area} reports ${event} about a contact, where ${entries.map(([k, vs]) => `${k} is ${listed(vs as TriggerValue[])}`).join(" and ")}`;
+}
+export const knownTrigger = (t: unknown): boolean => triggerText(t) !== UNKNOWN_TRIGGER;
 
 // Whether `held` includes the core event's `own` scope (issue #276).
 export function holdsOwnScope(held: readonly string[], type: string): boolean {

@@ -146,7 +146,7 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         const found =
           (email ? sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : undefined) ??
           (phone ? sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : undefined);
-        const tags = [...new Set([...(found ? (JSON.parse(found.tags) as string[]) : []), ...(input.tags ?? [])])];
+        const tags = [...new Set([...(found ? (JSON.parse(found.tags) as string[]) : []), ...(input.tags ?? [])])].filter((t) => !(input.removeTags ?? []).includes(t));
         if (found) {
           sql.exec(
             "UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?",

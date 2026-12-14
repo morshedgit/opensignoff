@@ -19,7 +19,13 @@
       "requires": [
         "crm.contacts.read"
       ],
-      "description": "A contact was added."
+      "description": "A contact was added. The payload is { contactId, by }.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [],
+        "any": "a contact is added",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
     },
     {
       "type": "crm.contact.updated",
@@ -27,6 +33,66 @@
         "crm.contacts.read"
       ],
       "description": "A contact's details changed."
+    },
+    {
+      "type": "crm.contact.tagged",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "Tags were added to a contact, a new contact's tags included. The payload is { contactId, tags, by }: the tags one write added.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "tags",
+            "type": "string",
+            "list": true
+          }
+        ],
+        "any": "a tag is added to a contact",
+        "some": "the tag {} is added to a contact",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
+    },
+    {
+      "type": "crm.contact.untagged",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "Tags were removed from a contact. The payload is { contactId, tags, by }: the tags one write removed.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "tags",
+            "type": "string",
+            "list": true
+          }
+        ],
+        "any": "a tag is removed from a contact",
+        "some": "the tag {} is removed from a contact",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
+    },
+    {
+      "type": "crm.contact.field_changed",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "Fields of an existing contact changed: name, email, phone, notes, or a plugin's contact field as <plugin>.<name>. The payload is { contactId, fields, by }: the names of the fields one write changed, never their values.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "fields",
+            "type": "string",
+            "list": true
+          }
+        ],
+        "any": "a field of a contact changes",
+        "some": "the field {} of a contact changes",
+        "emittedBy": "the core, on every contact write: the app, MCP, plugin stubs, form posts, form keep rules and merges"
+      }
     },
     {
       "type": "crm.contact.deleted",
@@ -49,7 +115,19 @@
         "crm.contacts.read"
       ],
       "own": "gate.publish",
-      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
+      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend).",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "path",
+            "type": "string"
+          }
+        ],
+        "any": "someone sends any form on your site",
+        "some": "someone sends the form on {}",
+        "emittedBy": "the core, when a visitor sends a form on a published page"
+      }
     }
   ],
   "scopes": [

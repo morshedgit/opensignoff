@@ -99,6 +99,8 @@ describe("an automation flow (issue #307)", () => {
     // No subscription and no handler: the kernel runs the flow. forms.read
     // and crm.contacts.read because the page is another plugin's.
     await install(bundle({ name: "flow-b", scopes: ["gate.send", "forms.read", "crm.contacts.read"], flow: true }));
+    // Tags contacts, as any plugin with crm.contacts.write may.
+    await install(bundle({ name: "tagger-c", scopes: ["crm.contacts.write"] }));
     for (const [name, copy] of Object.entries(COPY)) templates[name] = (await stubOk("flow-b", "STORE", "save", ["flow-b.template", { name, data: copy }])).id;
     flow = exampleFlow(templates as { welcome: string; again: string; offer: string });
     const html = `<form method="post" action="/_os/f${JOIN}"><input name="email" type="email"><button>Join</button></form>`;
@@ -139,7 +141,7 @@ describe("an automation flow (issue #307)", () => {
     assert.equal(c.payload.flow.maxDays, 5);
     assert.deepEqual(c.payload.flow.flow, freeze(flow, { [templates.welcome]: COPY.welcome, [templates.again]: COPY.again, [templates.offer]: COPY.offer }), "the whole flow, every email in full as its template was");
     assert.deepEqual(approvalProblems(c), [], "the app offers Approve");
-    assert.match(headline(c), /a flow of at most 4 marketing emails to each person per run \(each time the trigger fires\), started when someone sends the form on \/join-\d+, published by plugin pages-a/);
+    assert.match(headline(c), /a flow of at most 4 marketing emails to each person per run \(each time the trigger fires\), started each time someone sends the form on \/join-\d+, published by plugin pages-a/);
     const frame = await A.get(`/approvals/${approvalId}/flow/offer`, owner);
     assert.equal(frame.status, 200);
     const csp = frame.headers.get("content-security-policy") ?? "";
@@ -212,6 +214,46 @@ describe("an automation flow (issue #307)", () => {
     const sends = (await k.get(`/test/sends/${approvalId}`)).body.sends as { contact_id: string; step: string; once_key: string; status: string }[];
     assert.deepEqual(sends.filter((s) => s.contact_id === ids.quiet).map((s) => s.step).sort(), ["again#1", "again#2", "offer#1", "welcome#1"]);
     assert.ok(sends.every((s) => s.once_key === `${item}|f|${quietRun.event_id}|${ids.quiet}|${s.step}` || s.contact_id !== ids.quiet));
+  });
+
+  test("a flow started by a tag, with an event condition and a tag condition, on real contact writes", async () => {
+    // Started when a contact is given "join"; after a day, if they were
+    // given another tag since the first email and have "vip", the offer.
+    const tagFlow: Flow = {
+      steps: [
+        { id: "hello", send: { template: templates.welcome }, next: "pause" },
+        { id: "pause", wait: "1 day", next: "tagged" },
+        { id: "tagged", if: { event: "crm.contact.tagged", since: "hello" }, then: "vip", else: "done" },
+        { id: "vip", if: { tag: "vip" }, then: "offer", else: "done" },
+        { id: "offer", send: { template: templates.offer }, next: "done" },
+        { id: "done", end: true },
+      ],
+    };
+    const tagItem = (await stubOk("flow-b", "STORE", "save", ["flow-b.tagflow", { name: "Joiners", data: { trigger: "join", flow: tagFlow } }])).id;
+    const ask = await stubOk("flow-b", "GATE", "ask", [{ item: tagItem }]);
+    assert.match(headline(await card(ask.approvalId)), /at most 2 marketing emails to each person per run \(each time the trigger fires\), started each time the tag "join" is added to a contact/);
+    await approve(ask.approvalId);
+    await sleep(1100);
+    const who = { vip: `vip${tag}@example.com`, plain: `plain${tag}@example.com` };
+    const cid: Record<string, string> = {};
+    for (const [name, email] of Object.entries(who)) {
+      cid[name] = (await A.post("/contacts", { name: `${name} Example`, email }, owner)).body.contact.id;
+      await k.post("/test/consent/seed", { contactId: cid[name] });
+      // Another plugin's contact write: tagging "join" raises
+      // crm.contact.tagged, which starts the run (flow-b does not subscribe).
+      await stubOk("tagger-c", "CRM", "upsertContact", [{ email, tags: ["join"] }]);
+    }
+    await until("the first email to the vip", async () => ((await mails(who.vip)).length >= 1 ? true : null));
+    // Given "vip" before the wait ends: recorded against the contact by the
+    // kernel's own contact write (crm.ts contactEvents), no test route.
+    await stubOk("tagger-c", "CRM", "upsertContact", [{ email: who.vip, tags: ["vip"] }]);
+    const ended = await until("both tag runs ended", async () => {
+      const rs = await runs(tagItem);
+      return rs.length === 2 && rs.every((r) => r.state === "done" || r.state === "exited") ? rs : null;
+    }, 30_000);
+    assert.ok(ended.every((r) => r.state === "done"), JSON.stringify(ended));
+    assert.deepEqual((await mails(who.vip)).map((m) => m.message.subject), ["Edited later", "the offer"], "the template as it was at this ask");
+    assert.deepEqual((await mails(who.plain)).map((m) => m.message.subject), ["Edited later"]);
   });
 
   test("changing the flow ends the approval; it needs a new sign-off", async () => {

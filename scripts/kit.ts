@@ -92,6 +92,17 @@ function mailKinds(o: BundleOpts): unknown[] {
       ],
       approval: { purpose: "marketing", card: { fields: ["trigger"] }, on: { event: "form.sent", filter: "trigger" }, flow: "flow" },
     });
+    // A flow started when a contact is given a tag (the trigger's value).
+    kinds.push({
+      name: "tagflow",
+      title: "Tag flow",
+      plural: "Tag flows",
+      fields: [
+        { name: "trigger", title: "Trigger", type: "json", required: true },
+        { name: "flow", title: "Flow", type: "json", required: true },
+      ],
+      approval: { purpose: "marketing", card: { fields: ["trigger"] }, on: { event: "crm.contact.tagged", filter: "trigger" }, flow: "flow" },
+    });
     // The templates a flow's send steps name: "<name>.template" items.
     kinds.push({ name: "template", title: "Template", plural: "Templates", fields: MAIL_FIELDS });
   }
