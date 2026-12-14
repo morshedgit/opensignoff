@@ -1,5 +1,5 @@
 // Issue #307: automation flows end to end on a kernel, with real form posts
-// and the test time scale (a day is one second):
+// and the test time scale (a day is two seconds):
 // - the example flow (sign-up, email; after 2 days, if they did not engage,
 //   again; day 4, again; day 5, the offer) is asked for; the card shows every
 //   email, each step and at most 4 emails per person; the app offers Approve;
@@ -14,7 +14,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { approvalProblems, headline } from "../src/shell/approvals.ts";
+import { approvalProblems, headline, itemSendParts } from "../src/shell/approvals.ts";
+import { findAll, textContent } from "../src/shell/vdom.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, probeWorker, setBusiness, type Session } from "./kit.ts";
 import { EXAMPLE } from "./fixtures/example-flow.ts";
@@ -27,7 +28,7 @@ let owner: Session;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 before(async () => {
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_TIME_SCALE: "86400" } });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_TIME_SCALE: "43200" } });
   A = api(k);
   owner = await A.setup();
   await setBusiness(A, owner);
@@ -129,21 +130,38 @@ describe("an automation flow (issue #307)", () => {
     assert.match(frame.headers.get("content-security-policy") ?? "", /^sandbox;/);
     // A card whose maximum does not match its flow is not offered Approve.
     assert.deepEqual(approvalProblems({ ...c, payload: { ...c.payload, flow: { ...c.payload.flow, maxEmails: 3 } } }), ["The most emails one person can get does not match the flow."]);
+    // The card as the app draws it: the maximum, every step in words, every
+    // email's subject and text, and one sealed frame per email.
+    const parts = itemSendParts(approvalId, c.payload);
+    const lead = textContent(parts.lead);
+    assert.match(lead, /at most 4 emails per person/);
+    assert.match(lead, /over at most 5 days/);
+    assert.match(lead, /If the person clicked a link in an email \(an email of this flow\) since step welcome last ran \[event email\.clicked\], go to step done; otherwise go to step again\./);
+    assert.match(lead, /Go back to step two-days, at most 1 time in one person's run; after that, go to step one-day\./);
+    assert.match(lead, /Wait 2 days, then go to step engaged\./);
+    for (const s of ["welcome", "a reminder", "the offer"]) assert.ok(lead.includes(`Hi {{first_name|there}}, ${s}`), s);
+    assert.match(lead, /stops for good, before its next step, when they unsubscribe or withdraw consent/);
+    assert.deepEqual(findAll(parts.lead, (el) => el.tag === "iframe").map((f) => f.attrs.src), ["welcome", "again", "offer"].map((s) => `/api/approvals/${approvalId}/flow/${s}`));
     await approve(approvalId);
     const r = await stub("flow-b", "GATE", "send", [{ under: item, to: ids.quiet, subject: "Extra", html: "<p>Extra</p>", text: "Extra" }]);
     assert.equal(r.ok, false);
     assert.match(r.error!, /this item is a flow/);
   });
 
-  test("one who clicks gets one email; one who does not gets 4; an event delivered twice sends once; an unsubscribe stops the run", async () => {
+  test("one who clicks gets one email; one who does not gets 4; an event delivered twice sends once; a second post while in the flow starts nothing; an unsubscribe stops the run", async () => {
     await sleep(3100);
     const post = (email: string) => pub(`/_os/f${JOIN}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: token, email }).toString() });
     for (const email of Object.values(people)) assert.ok([200, 303].includes((await post(email)).status));
-    // The first email reaches each of them.
-    await until("the first emails", async () => ((await Promise.all(Object.values(people).map(mails))).every((m) => m.length >= 1) ? true : null));
-    // One clicks a link in it; one unsubscribes.
-    await k.post("/test/contact-events", { contactId: ids.clicks, type: "email.clicked", itemId: item, step: "welcome#1" });
-    await k.post("/test/consent", { contactId: ids.stops, channel: "email", basis: "withdrawn" });
+    // As soon as each gets the first email, one clicks a link in it and one
+    // unsubscribes (well before the 2-day wait ends).
+    const first = (email: string) => until(`the first email to ${email}`, async () => ((await mails(email)).length >= 1 ? true : null));
+    await Promise.all([
+      first(people.clicks).then(() => k.post("/test/contact-events", { contactId: ids.clicks, type: "email.clicked", itemId: item, step: "welcome#1" })),
+      first(people.stops).then(() => k.post("/test/consent", { contactId: ids.stops, channel: "email", basis: "withdrawn" })),
+      first(people.quiet),
+    ]);
+    // The quiet one sends the form again while in the flow: no second run.
+    assert.ok([200, 303].includes((await post(people.quiet)).status));
     // The same form post delivered again starts no second run.
     const quietRun = (await runs(item)).find((r) => r.contact_id === ids.quiet)!;
     assert.deepEqual((await k.post("/test/flows/redeliver", { eventId: quietRun.event_id })).body.started, []);

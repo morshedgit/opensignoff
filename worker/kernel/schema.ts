@@ -680,7 +680,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   a contact writes here (recordContactEvent).
     // - flow_runs: one row per person a flow runs for, unique on the item,
     //   the triggering event and the contact, so a second delivery of the
-    //   same event starts no second run.
+    //   same event starts no second run; and at most one running per item
+    //   and person.
     // - item_approvals.flow: the flow the ask froze, as JSON; NULL for an
     //   item without one.
     // - sends.step: the flow step an email was sent at, with its pass
@@ -712,6 +713,10 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         updated_at TEXT NOT NULL,
         UNIQUE (item_id, event_id, contact_id)
       )`,
+      // One running run per item and person: a person already in a flow is
+      // not started in it again until that run ends, so the card's "at most
+      // N emails per person" holds while they are in it.
+      `CREATE UNIQUE INDEX flow_runs_one ON flow_runs (item_id, contact_id) WHERE state IN ('running', 'waiting')`,
       `CREATE INDEX flow_runs_contact ON flow_runs (contact_id)`,
       `CREATE INDEX flow_runs_approval ON flow_runs (approval_id, state)`,
       `ALTER TABLE item_approvals ADD COLUMN flow TEXT`,

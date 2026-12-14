@@ -800,6 +800,17 @@
     "sql": "CREATE INDEX flow_runs_contact ON flow_runs(contact_id)"
    },
    {
+    "name": "flow_runs_one",
+    "unique": 1,
+    "origin": "c",
+    "partial": 1,
+    "columns": [
+     ["item_id", 0],
+     ["contact_id", 0]
+    ],
+    "sql": "CREATE UNIQUE INDEX flow_runs_one ON flow_runs(item_id,contact_id)WHERE state IN('running','waiting')"
+   },
+   {
     "name": "sqlite_autoindex_flow_runs_1",
     "unique": 1,
     "origin": "pk",

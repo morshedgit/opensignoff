@@ -175,7 +175,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       if (flow) {
         if (flowProblems(flow.flow).length || !p.on || flowLimits(flow.flow as Flow)?.maxEmails !== flow.maxEmails) return null;
         const f = flow.flow as Flow;
-        lines.push(`A flow: once approved, opensignoff runs it for each person who sends ${triggerText(p.on as FrozenTrigger)}, once per post, and sends at most ${String(flow.maxEmails)} email(s) per person over at most ${String(flow.maxDays)} day(s), exactly as below. The plugin sends nothing else under it.`);
+        lines.push(`A flow: once approved, opensignoff runs it for each person who sends ${triggerText(p.on as FrozenTrigger)}, once per post, and sends at most ${String(flow.maxEmails)} email(s) per person over at most ${String(flow.maxDays)} day(s), exactly as below; a person already in the flow is not started again until their run ends. The plugin sends nothing else under it.`);
         for (const s of f.steps) {
           lines.push("", `Step ${s.id}: ${stepWords(s)}`);
           if ("send" in s) lines.push(`Subject: ${s.send.subject}`, "Text:", s.send.text, "HTML:", s.send.html);

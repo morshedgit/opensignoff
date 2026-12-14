@@ -80,8 +80,9 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
   return started;
 }
 
-// One run: the row first (unique on item, event and person), then the
-// Workflow instance. An existing row means the run exists: null.
+// One run: the row first (unique on item, event and person, and one running
+// per item and person), then the Workflow instance. A conflict means the run
+// exists, or the person is already in this flow: null.
 export async function startFlowRun(env: KernelEnv, ref: FlowRunRef, trigger: FrozenTrigger): Promise<string | null> {
   const id = `f-${await sha256(`${ref.itemId}\n${ref.eventId}\n${ref.contactId}`)}`;
   const db = await database(env);
@@ -170,8 +171,22 @@ export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams
   if (!loaded) return { outcome: "exited", step: "", reason: "the run or its approval is gone", sent: 0 };
   const { run, flow } = JSON.parse(loaded) as { run: RunRow; flow: Flow };
   const ref: FlowRunRef = { approvalId: run.approval_id, itemId: run.item_id, plugin: run.plugin, contactId: run.contact_id, eventId: run.event_id };
-  const out = await walkFlow(flow, {
-    once: <T>(name: string, fn: () => Promise<T>) => step.do(name, ONCE, fn as () => Promise<never>) as Promise<T>,
+  // A send is never retried (a retry could send twice); a check or a
+  // condition is, as plugin workflows retry their own checks. A run that
+  // fails anyway is recorded as stopped, with a line that needs attention.
+  let out: FlowOutcome;
+  try {
+    out = await walk();
+  } catch (err) {
+    out = { outcome: "exited", step: "", reason: "the run failed before it finished", sent: 0 };
+    await step.do("record failure", async () => {
+      await log(env, run.plugin, "flow.failed", "A flow failed for a contact before it finished, so it stopped. The error is in the details.", { run: id, item: run.item_id, error: errorMessage(err).slice(0, 500) });
+      return true;
+    });
+  }
+  async function walk(): Promise<FlowOutcome> {
+  return walkFlow(flow, {
+    once: <T>(name: string, fn: () => Promise<T>) => (name.startsWith("send ") ? step.do(name, ONCE, fn as () => Promise<never>) : step.do(name, fn as () => Promise<never>)) as Promise<T>,
     sleep: async (name, ms) => {
       await step.do(`${name} waiting`, async () => setRun(env, id, "waiting", null));
       await step.sleep(name, testSleepMs(ms, env));
@@ -179,7 +194,9 @@ export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams
     now: () => new Date().toISOString(),
     stopReason: (s, since) => stopReason(env, run, flow, s, since),
     send: async (s, pass) => {
-      const r = await sendFlowStep(env, ref, s.send, pass);
+      // A send that throws is logged and counted as not sent; the run goes
+      // on (its row, if one was made, is settled by delivery).
+      const r = await sendFlowStep(env, ref, s.send, pass).catch((err) => ({ status: "failed" as const, reason: errorMessage(err) }));
       if (r.status !== "sent" && r.status !== "queued" && r.status !== "duplicate") {
         await log(env, run.plugin, "flow.step", `A flow email at step ${pass} was not sent (${r.status}).`, { run: id, step: pass, status: r.status, reason: r.reason ?? null });
       }
@@ -187,6 +204,7 @@ export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams
     },
     holds: (c, since) => conditionHolds(env, run, c, since),
   });
+  }
   await step.do("finish", async () => {
     if (out.outcome === "done") {
       await setRun(env, id, "done", null);

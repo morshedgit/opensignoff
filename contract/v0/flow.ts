@@ -32,7 +32,8 @@ export const FLOW_STEPS_MAX = 50;
 export const FLOW_LOOP_MAX = 10;
 export const FLOW_EXITS_MAX = 10;
 // The most steps one person's run may take, counting each pass of a loop.
-export const FLOW_RUN_STEPS_MAX = 500;
+// Each costs up to 3 durable steps, within a Workflow instance's 1,024.
+export const FLOW_RUN_STEPS_MAX = 300;
 const STATES_MAX = 20_000;
 const SUBJECT_MAX = 200;
 const HTML_MAX = 500_000;

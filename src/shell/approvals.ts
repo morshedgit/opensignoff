@@ -867,7 +867,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           h("strong", { id: `trigger-${approvalId}` }, one(triggerText(p.on))),
           ", once per post: ",
           h("strong", { id: `max-emails-${approvalId}` }, `at most ${count(flow.maxEmails, "email")} per person`),
-          `, over at most ${count(flow.maxDays, "day")}. It sends exactly the emails shown below, with no further sign-off; the plugin sends nothing else under it. Changing the flow needs a new approval.`,
+          `, over at most ${count(flow.maxDays, "day")}. A person already in the flow is not started again until their run ends. It sends exactly the emails shown below, with no further sign-off; the plugin sends nothing else under it. Changing the flow needs a new approval.`,
         )
       : p.on
       ? h(
