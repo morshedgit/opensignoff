@@ -15,7 +15,8 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { credentialPlaceholder, credentialWire, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, experienceKind, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
+import { experienceResponse, FAILURE_REASONS, MOUNT_WORDS, parseChannelCall, type FailureReason } from "./experience.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
@@ -23,7 +24,7 @@ import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/them
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { plugins, type KernelEnv, type Refusal } from "./env.ts";
+import { errorMessage, plugins, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -43,7 +44,10 @@ import {
   type Role,
   type User,
 } from "./identity.ts";
-import { installedPlugins, keptPluginData } from "./registry.ts";
+import { installedPlugins, keptPluginData, registryEntry } from "./registry.ts";
+import { contactFilters, contactListConditions, SearchInputError } from "./contact-search.ts";
+import { declaredFileFields, fileFieldConditions, fileFieldsView, fileFilters, setFileFields } from "./file-fields.ts";
+import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
@@ -59,7 +63,7 @@ import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
-import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
+import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
@@ -494,6 +498,84 @@ route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Experience frames (issue #296, docs/kernel.md section 28): the plugin's
+// own script on a core screen, in a frame the kernel seals (experience.ts).
+// ---------------------------------------------------------------------------
+
+// Every installed plugin's experiences, for the app's switchers and tabs.
+// Titles and names are plugin text.
+route("GET", "/experiences", ANY_ROLE, async (c) => {
+  const list = await installedPlugins(c.env);
+  return c.json({
+    experiences: list.flatMap((p) =>
+      (p.manifest.experiences ?? []).map((e) => ({ plugin: p.name, displayName: p.displayName, id: e.id, title: e.title, mount: e.mount, ...(e.kind ? { kind: experienceKind(p.name, e.kind) } : {}) })),
+    ),
+  });
+});
+
+// The frame's document. No plugin code runs on the server to make it: it is
+// the bundle's experiences/<id>.js as approved, under the frame's CSP.
+const EXPERIENCE_ID = /^[a-z][a-zA-Z0-9]{0,47}$/;
+route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
+  if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  const mode = c.req.query("mode");
+  const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
+  const res = await experienceResponse({ origin: new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
+});
+
+// One call from a frame, forwarded by the app: { op, args } for a read or
+// { action, input } for one of the plugin's actions. The supervisor checks
+// it (scopes, role, the experience's allow-list, the call budget); each
+// call is written to the plugin log, refused or not.
+route("POST", "/plugins/:name/experiences/:id/call", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  if (!PLUGIN_NAME.test(name) || !EXPERIENCE_ID.test(id)) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const call = parseChannelCall(c.get("body"));
+  if (typeof call === "string") return apiError(400, "input.invalid", call);
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, name).experienceCall(id, call, { userId: user.id, role: user.role });
+  } catch (err) {
+    r = { ok: false as const, status: 500, code: "experience.failed", error: errorMessage(err) };
+  }
+  const what = call.kind === "action" ? `the action ${call.name}` : call.op;
+  // A plugin that is not installed has no log to write to; a call over the
+  // budget is not logged one by one (a frame in a loop would flood it).
+  if (r.ok || (r.code !== "plugin.unknown" && r.code !== "experience.rate")) {
+    await pluginLog(c.env, name, r.ok ? "experience.call" : "experience.refused", `The experience ${id} called ${what} for a ${user.role}${r.ok ? "." : `, refused: ${r.error}`}`, { experience: id, call: call.kind === "action" ? { action: call.name } : { op: call.op }, userId: user.id, ok: r.ok }).catch(() => {});
+  }
+  if (!r.ok) return apiError(r.status, r.code, r.error);
+  // A file's preview address, signed for a short time, so an <img> in the
+  // frame (which sends no cookie) can load it (issue #278).
+  const result = call.kind === "read" && call.op.startsWith("MEDIA.") && r.result !== undefined ? JSON.parse(await signViewImages(c.env, JSON.stringify(r.result))) : (r.result ?? null);
+  return c.json({ result });
+});
+
+// The app gave up on a frame and showed its own screen: why, in the
+// plugin's log. The message is the plugin's text (its error), kept short.
+route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
+  if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const body = c.get("body");
+  const reason = typeof body.reason === "string" && Object.hasOwn(FAILURE_REASONS, body.reason) ? (body.reason as FailureReason) : null;
+  if (!reason) return apiError(400, "input.invalid", `reason must be one of ${Object.keys(FAILURE_REASONS).join(", ")}.`);
+  const message = typeof body.message === "string" ? body.message.slice(0, 500) : "";
+  const user = c.get("user");
+  if (!(await plugins(c.env, name).experienceFailureAdmit(user.id, id))) return c.json({ logged: false });
+  await pluginLog(c.env, name, "experience.failed", `The experience ${id} (${MOUNT_WORDS[x.decl.mount]}) ${FAILURE_REASONS[reason]}, so the app showed its own screen.`, { experience: id, reason, ...(message ? { message } : {}), userId: user.id });
+  return c.json({ logged: true });
+});
+
+// ---------------------------------------------------------------------------
 // Appearance (issue #259, docs/kernel.md section 26): the active theme and
 // layout, the Owner's choice of them, the app's stylesheet and a theme's
 // sample for the install card.
@@ -653,21 +735,45 @@ route("POST", "/kept-data/:name/delete", OWNER, async (c) => {
 // contact (issue #218). Everything else is written by plugins.
 // ---------------------------------------------------------------------------
 
+// Issue #295: ?tag= and ?f.<plugin>.<field>=<value> (a choice contact
+// field) filter the list.
 route("GET", "/contacts", ANY_ROLE, async (c) => {
   const text = c.req.query("text");
+  const tag = c.req.query("tag");
   const limitText = c.req.query("limit");
   const limit = limitText === undefined ? undefined : Number(limitText);
   try {
-    const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) });
+    const extra = await contactListConditions(c.env, { ...(tag ? { tag } : {}), fields: fieldFilters(c.req.query()) });
+    const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) }, extra);
     const ids = contacts.map((x) => x.id);
     // Plugin-declared details (issue #168), wrapped as plugin text.
     const fields = await contactFieldsViews(c.env, ids);
     return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
   } catch (err) {
-    if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
+    if (err instanceof crm.CrmInputError || err instanceof SearchInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });
+
+// Issue #295: what plugins add to the app's own screens, for the app. Media:
+// the filters (choice and tags file fields) and the actions on a file;
+// Contacts: the filters (tags, choice contact fields) and the actions on a
+// contact. Each action with its title, the roles that may run it and its
+// input fields; the kernel checks the roles and the input when it runs.
+// Plugin text (names, titles, options, tags) is shown by the app as text.
+route("GET", "/mounts/media", ANY_ROLE, async (c) => {
+  const installed = await installedPlugins(c.env);
+  return c.json({ filters: await fileFilters(c.env, installed), actions: mountActions(installed, "media") });
+});
+route("GET", "/mounts/contacts", ANY_ROLE, async (c) => {
+  const installed = await installedPlugins(c.env);
+  return c.json({ filters: await contactFilters(c.env), actions: mountActions(installed, "contacts") });
+});
+
+// ?f.<plugin>.<field>=<value> query parameters, by "<plugin>.<field>".
+function fieldFilters(q: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(q).flatMap(([k, v]) => (k.startsWith("f.") && v !== "" ? [[k.slice(2), v]] : [])));
+}
 
 route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
@@ -863,20 +969,41 @@ async function serveFile(c: C, id: string): Promise<Response> {
 route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")!), false, signedFile);
 
 // Issue #288: with where it is used (media-use.ts), for the Media screen.
+// Issue #295: `fields`, each installed plugin's file fields with the
+// values this file holds.
 route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
   const f = await getFile(c.env, c.req.param("id")!);
-  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id), fields: await fileFieldsView(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+});
+
+// Issue #295: a person saves one plugin's fields on a file, with the
+// upload's roles. The values are checked as the plugin's own write is; null
+// clears a field.
+route("POST", "/files/:id/fields", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  const entry = typeof body.plugin === "string" ? await registryEntry(c.env, body.plugin) : null;
+  if (!entry || declaredFileFields(entry.manifest).length === 0) return apiError(400, "input.invalid", "plugin must name an installed plugin that keeps file fields.");
+  try {
+    await setFileFields(c.env, entry.manifest, c.req.param("id")!, body.values, c.get("user").id);
+    return c.json({ fields: await fileFieldsView(c.env, c.req.param("id")!) });
+  } catch (err) {
+    return mediaError(err);
+  }
 });
 
 // Issue #288: the workspace's files for the Media screen and an image
 // field's picker, as MEDIA.list gives them to a plugin with media.read:
 // newest first, ?text= (the name), ?type= (image, pdf, text or one content
 // type), ?after= (the last id of the page before), ?limit= (1 to 100).
+// Issue #295: in the app, ?text= also matches plugins' file fields, and
+// ?f.<plugin>.<field>=<value> keeps the files whose choice field holds the
+// value or whose tags field holds the tag.
 route("GET", "/files", ANY_ROLE, async (c) => {
   const q = c.req.query();
   const limit = q.limit === undefined ? undefined : Number(q.limit);
   try {
-    return c.json(await listFiles(c.env, { ...(q.text ? { text: q.text } : {}), ...(q.type ? { type: q.type } : {}), ...(q.after ? { after: q.after } : {}), ...(limit !== undefined ? { limit } : {}) }));
+    const fields = await fileFieldConditions(c.env, { ...(q.text ? { text: q.text } : {}), filters: fieldFilters(q) });
+    return c.json(await listFiles(c.env, { ...(q.text ? { text: q.text } : {}), ...(q.type ? { type: q.type } : {}), ...(q.after ? { after: q.after } : {}), ...(limit !== undefined ? { limit } : {}) }, fields));
   } catch (err) {
     return mediaError(err);
   }

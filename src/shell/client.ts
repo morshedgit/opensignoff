@@ -378,6 +378,26 @@ export type FileUses = {
   readonly things: readonly { readonly id: string; readonly kind: string; readonly owner: string; readonly name: unknown; readonly approval: "pending" | "active" | null }[];
   readonly inUse: string | null;
 };
+// Issue #295: the details installed plugins keep on a file (GET
+// /api/files/:id/info `fields`), each plugin with every field it declares
+// and the value it holds (null: none). Names, titles, options and values
+// are plugin text.
+export type FileFieldType = "text" | "longtext" | "number" | "boolean" | "date" | "choice" | "tags";
+export type FileFieldInfo = { readonly name: string; readonly title: string; readonly description?: string; readonly type: FileFieldType; readonly options?: readonly string[]; readonly min?: number; readonly max?: number; readonly value: string | number | boolean | readonly string[] | null };
+export type PluginFileFields = { readonly plugin: string; readonly displayName: string; readonly fields: readonly FileFieldInfo[] };
+// Issue #295: an action a plugin puts on a file or a contact (GET
+// /api/mounts/media and /api/mounts/contacts), with its input fields.
+export type MountAction = { readonly plugin: string; readonly displayName: string; readonly name: string; readonly title: string; readonly roles?: readonly string[]; readonly input?: readonly KindFieldInfo[] };
+// A filter the list's bar offers: a plugin's field (`<plugin>.<field>`) and
+// the values to choose from.
+export type FieldFilter = { readonly plugin: string; readonly displayName: string; readonly field: string; readonly title: string; readonly values: readonly string[]; readonly type?: "choice" | "tags" };
+export type MediaMounts = { readonly filters: readonly FieldFilter[]; readonly actions: readonly MountAction[] };
+export type ContactMounts = { readonly filters: { readonly tags: readonly string[]; readonly fields: readonly FieldFilter[] }; readonly actions: readonly MountAction[] };
+
+// Issue #296: an experience frame of an installed plugin (GET
+// /api/experiences). Titles and names are plugin text.
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+export type ExperienceInfo = { readonly plugin: string; readonly displayName: string; readonly id: string; readonly title: string; readonly mount: ExperienceMount; readonly kind?: string };
 
 export interface KernelClient {
   // The signed-in user. Rejects with status 401 when nobody is signed in.
@@ -420,9 +440,24 @@ export interface KernelClient {
   // Issue #288: the workspace's files, newest first (any role); one file
   // with where it is used; and deleting one (Owner or Marketer), refused
   // while a live page or an approved email uses it.
-  listFiles(o?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: readonly MediaFile[]; next: string | null }>;
-  fileInfo(id: string): Promise<{ file: MediaFile; uses: FileUses }>;
+  // Issue #295: `fields` filters by plugins' file fields
+  // ("<plugin>.<field>": a choice value or a tag), and the text also
+  // matches their values.
+  listFiles(o?: { text?: string; type?: string; after?: string; limit?: number; fields?: Readonly<Record<string, string>> }): Promise<{ files: readonly MediaFile[]; next: string | null }>;
+  fileInfo(id: string): Promise<{ file: MediaFile; uses: FileUses; fields?: readonly PluginFileFields[] }>;
   deleteFile(id: string): Promise<void>;
+  // Issue #296: every installed plugin's experience frames; one call from a
+  // frame, forwarded ({ op, args } or { action, input }); and a frame the app
+  // gave up on, for the plugin's log.
+  experiences(): Promise<readonly ExperienceInfo[]>;
+  experienceCall(plugin: string, id: string, body: Record<string, unknown>): Promise<unknown>;
+  experienceFailed(plugin: string, id: string, reason: string, message: string): Promise<void>;
+  // Issue #295: a person saves one plugin's fields on a file (Owner or
+  // Marketer); null clears one. Resolves with every plugin's fields.
+  setFileFields(id: string, plugin: string, values: Readonly<Record<string, unknown>>): Promise<readonly PluginFileFields[]>;
+  // Issue #295: what plugins add to Media and Contacts.
+  mediaMounts(): Promise<MediaMounts>;
+  contactMounts(): Promise<ContactMounts>;
   // Query and command actions alike. Resolves with the action's result.
   runAction(plugin: string, action: string, input: Record<string, unknown>): Promise<unknown>;
   // Issue #266: a page's query actions in one request, each run with `{}`.
@@ -446,7 +481,9 @@ export interface KernelClient {
   setEmailSender(input: { fromAddress: string; fromName: string; replyTo: string }): Promise<EmailSettings>;
   // Contacts (issue #163). Any role lists them; only an Owner deletes one on
   // request, and only an Owner reads the deletions.
-  findContacts(text?: string): Promise<readonly ContactSummary[]>;
+  // Issue #295: `filters` keeps the contacts with a tag, or a value of a
+  // plugin's choice field ("<plugin>.<field>").
+  findContacts(text?: string, filters?: { tag?: string; fields?: Readonly<Record<string, string>> }): Promise<readonly ContactSummary[]>;
   // Contacts in the app (issue #218). Any role adds a contact and corrects
   // one by its id. Adding never changes a contact: when the email or the
   // phone finds one, `created` is false, `contact` is the one that is
@@ -677,14 +714,30 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       if (o.type) q.set("type", o.type);
       if (o.after) q.set("after", o.after);
       if (o.limit !== undefined) q.set("limit", String(o.limit));
+      for (const [k, v] of Object.entries(o.fields ?? {})) if (v) q.set(`f.${k}`, v);
       const qs = q.toString();
       return call<{ files: MediaFile[]; next: string | null }>("GET", `/files${qs ? `?${qs}` : ""}`);
     },
     async fileInfo(id) {
-      return call<{ file: MediaFile; uses: FileUses }>("GET", `/files/${seg(id)}/info`);
+      return call<{ file: MediaFile; uses: FileUses; fields?: PluginFileFields[] }>("GET", `/files/${seg(id)}/info`);
     },
     async deleteFile(id) {
       await call("POST", `/files/${seg(id)}/delete`, {});
+    },
+    async experiences() {
+      return (await call<{ experiences: ExperienceInfo[] }>("GET", "/experiences")).experiences;
+    },
+    async experienceCall(plugin, id, body) {
+      return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/call`, body)).result;
+    },
+    async experienceFailed(plugin, id, reason, message) {
+      await call("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/failed`, { reason, message });
+    },
+    async setFileFields(id, plugin, values) {
+      return (await call<{ fields: PluginFileFields[] }>("POST", `/files/${seg(id)}/fields`, { plugin, values })).fields;
+    },
+    async mediaMounts() {
+      return call<MediaMounts>("GET", "/mounts/media");
     },
     async runAction(plugin, action, input) {
       return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/actions/${seg(action)}`, { input })).result;
@@ -708,9 +761,16 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async getApproval(approvalId) {
       return (await call<{ approval: ShellApproval }>("GET", `/approvals/${seg(approvalId)}`)).approval;
     },
-    async findContacts(text) {
-      const q = text !== undefined && text !== "" ? `?text=${seg(text)}&limit=${CONTACT_LIST_MAX}` : `?limit=${CONTACT_LIST_MAX}`;
-      return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts${q}`)).contacts;
+    async findContacts(text, filters = {}) {
+      const q = new URLSearchParams();
+      if (text !== undefined && text !== "") q.set("text", text);
+      if (filters.tag) q.set("tag", filters.tag);
+      for (const [k, v] of Object.entries(filters.fields ?? {})) if (v) q.set(`f.${k}`, v);
+      q.set("limit", String(CONTACT_LIST_MAX));
+      return (await call<{ contacts: ContactSummary[] }>("GET", `/contacts?${q.toString()}`)).contacts;
+    },
+    async contactMounts() {
+      return call<ContactMounts>("GET", "/mounts/contacts");
     },
     async addContact(input) {
       return call<{ contact: ContactSummary; created: boolean; matched: ("email" | "phone")[] }>("POST", "/contacts", input);

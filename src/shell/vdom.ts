@@ -123,7 +123,7 @@ const VIEW_PATH = new RegExp(String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}
 // A View's address with the person's light or dark choice in this browser
 // added, so the View follows it; any other address as it is.
 export function withMode(src: string, mode: string | null | undefined): string {
-  return VIEW_PATH.test(src) && (mode === "light" || mode === "dark" || mode === "system") ? `${src}?mode=${mode}` : src;
+  return (VIEW_PATH.test(src) || /^\/api\/plugins\/[a-z][a-z0-9-]{1,39}\/experiences\/[a-z][a-zA-Z0-9]{0,47}\/frame$/.test(src)) &&(mode === "light" || mode === "dark" || mode === "system") ? `${src}?mode=${mode}` : src;
 }
 const PREVIEW_PATH = new RegExp(
   String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples${MODE})|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}${MODE}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view${MODE}|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
@@ -139,6 +139,23 @@ export function isPreviewPath(value: string): boolean {
 export function previewFrame(src: string, title: string, cls: string): VElement {
   if (!isPreviewPath(src)) throw new Error("shell: a frame may only show an approval's content or a plugin's View");
   return { kind: "el", tag: "iframe", attrs: { src, sandbox: "", title, class: cls, referrerpolicy: "no-referrer", loading: "lazy" }, on: {}, children: [] };
+}
+
+// Issue #296: an experience frame, the one frame that runs script. Its
+// address is the kernel's frame document for one experience (served under
+// a CSP with `sandbox allow-scripts` and no network); its `sandbox` is fixed
+// to exactly `allow-scripts` (no same origin, forms, popups, top navigation
+// or downloads). `key` names the frame's channel (experience.ts); dom.ts
+// checks the address and the sandbox again and hands the element to it.
+const EXPERIENCE_PATH = new RegExp(String.raw`^\/api\/plugins\/[a-z][a-z0-9-]{1,39}\/experiences\/[a-z][a-zA-Z0-9]{0,47}\/frame${MODE}$`);
+export function isExperiencePath(value: string): boolean {
+  return EXPERIENCE_PATH.test(value);
+}
+export const EXPERIENCE_SANDBOX = "allow-scripts";
+export function experienceFrame(plugin: string, id: string, key: string, title: string, cls: string): VElement {
+  const src = `/api/plugins/${plugin}/experiences/${id}/frame`;
+  if (!isExperiencePath(src) || !/^[A-Za-z0-9_-]{1,64}$/.test(key)) throw new Error("shell: not an experience frame");
+  return { kind: "el", tag: "iframe", attrs: { src, sandbox: EXPERIENCE_SANDBOX, title, class: cls, referrerpolicy: "no-referrer", "data-experience": key }, on: {}, children: [] };
 }
 
 

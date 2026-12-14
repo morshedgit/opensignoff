@@ -21,7 +21,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ContactInput, ContactQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { contactFieldProblem, type ContactFieldDecl } from "../../contract/v0/validate.ts";
+import { contactFieldProblem, fileFieldProblem, type ContactFieldDecl, type FileFieldDecl } from "../../contract/v0/validate.ts";
 import type { KernelEnv, Remote } from "./env.ts";
 import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
@@ -56,6 +56,21 @@ export const PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver
 
 export type PreviewEffect = { seq: number; binding: string; method: string; args: unknown; result: unknown; at: string };
 
+// The id of a thing a preview's store made. A preview reads no real
+// table, so a real id is never one.
+export const PREVIEW_MADE_ID = /^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// A contact or a file of the preview's own store (CRM.upsertContact or
+// MEDIA.import there), never a real one (issue #295).
+export function previewContactExists(sql: SqlStorage, id: string): boolean {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length > 0;
+}
+export function previewFileExists(sql: SqlStorage, id: string): boolean {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_files WHERE id = ?", id).toArray().length > 0;
+}
+
 // ---------------------------------------------------------------------------
 // The throwaway store, kept in the preview supervisor's own SQLite.
 // ---------------------------------------------------------------------------
@@ -65,6 +80,7 @@ export function previewTables(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS _os_pv_contacts (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, notes TEXT, tags TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
+    CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
@@ -94,8 +110,9 @@ const previewTicket = () => ({ status: "pending_approval" as const, approvalId: 
 // One stub call in a preview. `plugin` is the previewed plugin's name. The
 // rules are a simplified copy of the real CRM's (crm.ts): enough to exercise
 // a plugin, not a second business graph.
-// `fields`: the previewed manifest's contactFields (contract 0.4).
-export function previewOp(sql: SqlStorage, plugin: string, binding: string, method: string, args: unknown[], fields: readonly ContactFieldDecl[] = [], scopes: readonly string[] = []): unknown {
+// `fields`: the previewed manifest's contactFields (contract 0.4);
+// `fileFields`: its media.fields (issue #295).
+export function previewOp(sql: SqlStorage, plugin: string, binding: string, method: string, args: unknown[], fields: readonly ContactFieldDecl[] = [], scopes: readonly string[] = [], fileFields: readonly FileFieldDecl[] = []): unknown {
   const now = new Date().toISOString();
   const result = run();
   sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
@@ -242,10 +259,31 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return { files: [], next: null };
       case "MEDIA.get":
         return null;
+      // Issue #295: no real file is read, so a file has no values ({}); a write
+      // is checked against the previewed declarations (fileFieldProblem)
+      // and stores nothing.
+      case "MEDIA.getFileFields":
+        return {};
+      case "MEDIA.setFileFields": {
+        const values = obj(args[1], "values");
+        if (Object.keys(values).length === 0) throw new Error("values names no field");
+        const out: Record<string, unknown> = {};
+        for (const [name, v] of Object.entries(values)) {
+          const decl = fileFields.find((f) => f.name === name);
+          if (!decl) throw new Error(`${name} is not one of the file fields ${plugin} declares (${fileFields.map((f) => f.name).join(", ") || "none"})`);
+          const problem = v === null ? null : fileFieldProblem(decl, v);
+          if (problem) throw new Error(problem);
+          if (v !== null) out[name] = v;
+        }
+        return out;
+      }
       case "MEDIA.import": {
         const r = (args[0] ?? {}) as { url: string; name?: string };
         const name = (r.name ?? new URL(r.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
-        const id = `preview-${crypto.randomUUID()}`;
+        // Recorded (name only) so an action of this preview can take it as
+        // a fileId or an image input; no bytes are fetched or kept.
+        const id = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_files (id, name) VALUES (?, ?)", id, name);
         return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r.url, addedBy: null, addedAt: now, previewUrl: "", publicPath: `/_os/m/${id}/${name}`, public: false, preview: "A preview fetches and stores nothing." };
       }
       default:
@@ -428,6 +466,12 @@ export class PreviewMediaStub extends PreviewStub {
   }
   get(id: unknown) {
     return this.op("MEDIA", "get", [id]);
+  }
+  getFileFields(fileId: unknown) {
+    return this.op("MEDIA", "getFileFields", [fileId]);
+  }
+  setFileFields(fileId: unknown, values: unknown) {
+    return this.op("MEDIA", "setFileFields", [fileId, values]);
   }
   import(request: { url: string; name?: string }) {
     allow(this.ctx.props, "MEDIA", "import");

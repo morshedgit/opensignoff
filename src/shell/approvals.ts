@@ -1152,6 +1152,9 @@ export type BundleChanges = {
   // an upgrade the new or changed ones; removedFields are names only.
   changedFields: string[];
   removedFields: string[];
+  // Issue #295: the same for file fields (manifest media.fields).
+  changedFileFields: string[];
+  removedFileFields: string[];
   needsConsent: boolean;
 };
 
@@ -1179,20 +1182,22 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     loosenedEvents: [],
     changedFields: fieldsOf(manifest).map((f) => f.name),
     removedFields: [],
+    changedFileFields: fileFieldsOf(manifest).map((f) => f.name),
+    removedFileFields: [],
     needsConsent: true,
   };
 }
 
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], needsConsent };
+  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], changedFileFields: r.changedFileFields ?? [], removedFileFields: r.removedFileFields ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.widenedRoles.length + c.changedFields.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.widenedRoles.length + c.changedFields.length + c.changedFileFields.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -1282,8 +1287,8 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       h("h3", {}, installed ? "New permissions this update asks for" : "Permissions this plugin asks for"),
       newLines.length
         ? h("ul", { class: "scopes" }, newLines.map((s) => scopeItem(s, m)))
-        : c.changedFields.length
-          ? h("p", { class: "muted" }, "No new permission scopes, but contact details changed. They need your consent: see below.")
+        : c.changedFields.length + c.changedFileFields.length
+          ? h("p", { class: "muted" }, "No new permission scopes, but contact or file details changed. They need your consent: see below.")
           : c.widenedRoles.length
             ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
             : c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length
@@ -1351,8 +1356,10 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   }
 
   sections.push(...contactFieldSections(c, m, installed !== null));
+  sections.push(...fileFieldSections(c, m, installed !== null));
   sections.push(...storeSections(c, m, installed !== null));
   sections.push(...pagePlacements(next));
+  sections.push(...experienceMounts(next));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
   // update that lets more roles run an action needs consent again.
@@ -1497,6 +1504,55 @@ export function pagePlacements(next: BundleFiles): VNode[] {
   ];
 }
 
+// Issue #296: each experience frame and where it mounts, in plain words,
+// and the tier: the plugin's own code runs in the person's browser.
+const MOUNT_PLACES: Record<string, string> = {
+  "media.view": "a view of Media",
+  "contacts.view": "a view of Contacts",
+  "kind.view": "a view of the list of",
+  "file.panel": "a panel on each file in Media",
+  "contact.panel": "a panel on each contact",
+  "thing.panel": "a panel on each item of",
+};
+export function experienceMounts(next: BundleFiles): VNode[] {
+  let list: unknown;
+  try {
+    list = (JSON.parse(next["manifest.json"] ?? "") as { experiences?: unknown }).experiences;
+  } catch {
+    return [];
+  }
+  const items = Array.isArray(list) ? list.filter((e): e is Record<string, unknown> => isObj(e) && isStr(e.mount)) : [];
+  if (!items.length) return [];
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  return [
+    h(
+      "section",
+      { class: "consent experience-decl", id: "experience-mounts" },
+      h("h3", {}, "Its own screens inside the app's screens"),
+      h(
+        "p",
+        {},
+        "Each runs the plugin's own code in your browser, in a sealed frame marked as the plugin's. It reads only what this plugin may read and the person using it may see, each read checked by the server and written to the plugin's log. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads. The app's own screen is always one press away, and comes back if the frame fails.",
+      ),
+      h(
+        "ul",
+        {},
+        items.map((e) =>
+          h(
+            "li",
+            {},
+            `Adds ${MOUNT_PLACES[String(e.mount)] ?? one(e.mount)}`,
+            isStr(e.kind) ? [" ", h("code", {}, one(e.kind))] : null,
+            ": ",
+            byPlugin("the title and description", h("strong", {}, one(e.title)), isStr(e.description) ? [". ", one(e.description)] : null),
+            Array.isArray(e.actions) && e.actions.length ? [" It may run the actions ", e.actions.map((a, i) => [i ? ", " : "", h("code", {}, one(a))]), " as the person using it."] : null,
+          ),
+        ),
+      ),
+    ),
+  ];
+}
+
 type FieldDecl = { name: string; title?: unknown; description?: unknown; type?: unknown; options?: unknown };
 function fieldsOf(m: Manifest | undefined): FieldDecl[] {
   const f = (m as { contactFields?: unknown } | undefined)?.contactFields;
@@ -1556,6 +1612,77 @@ function contactFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade
         h("h3", {}, "Contact details this update removes"),
         h("p", { class: "muted" }, "Their values are kept but no longer shown or used. They are deleted with the plugin's data, or come back if a later version declares the detail again."),
         h("ul", {}, c.removedFields.map((n) => h("li", {}, h("code", {}, one(n)), " ", byPlugin("the detail's title", one(before.find((b) => b.name === n)?.title))))),
+      ),
+    );
+  }
+  return out;
+}
+
+function fileFieldsOf(m: Manifest | undefined): FieldDecl[] {
+  const f = (m as { media?: { fields?: unknown } } | undefined)?.media?.fields;
+  return Array.isArray(f) ? f.filter((x): x is FieldDecl => isObj(x) && isStr(x.name)) : [];
+}
+const FILE_FIELD_TYPE_WORDS: Record<string, string> = { ...FIELD_TYPE_WORDS, longtext: "longer text", tags: "a list of tags" };
+
+// Issue #295: the details the plugin keeps on files, as for contacts: a new
+// or changed one needs consent; removed ones are names only. And where its
+// actions appear on the app's own screens. Plugin text, shown as text.
+function fileFieldSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  const shown = fileFieldsOf(m).filter((x) => c.changedFileFields.includes(x.name));
+  const before = fileFieldsOf(c.before);
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  const out: VNode[] = [];
+  if (shown.length) {
+    out.push(
+      h(
+        "section",
+        { class: "consent file-fields", id: "consent-file-fields" },
+        h("h3", {}, upgrade ? "File details this update adds or changes (you consent to these again)" : "Details it keeps on your files"),
+        h("p", { class: "muted" }, "Shown on each file in Media under this plugin's name; your team can edit them there, and search and filter files by them. The plugin can read and change only these details."),
+        h(
+          "ul",
+          {},
+          shown.map((x) =>
+            h(
+              "li",
+              {},
+              h("code", {}, one(x.name)),
+              " ",
+              byPlugin("the detail's title, description and options", h("strong", {}, one(x.title)), `: ${FILE_FIELD_TYPE_WORDS[String(x.type)] ?? String(x.type)}`, Array.isArray(x.options) ? [" ", x.options.map((o, i) => [i ? ", " : "", h("code", {}, one(o))])] : null, x.description !== undefined ? [". ", reveal(String(x.description))] : null),
+              upgrade && !before.some((b) => b.name === x.name) ? h("span", { class: "badge state-pending" }, " new") : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  if (c.removedFileFields.length) {
+    out.push(
+      h(
+        "section",
+        { class: "consent file-fields" },
+        h("h3", {}, "File details this update removes"),
+        h("p", { class: "muted" }, "Their values are kept but no longer shown or used. They are deleted with the plugin's data, or come back if a later version declares the detail again."),
+        h("ul", {}, c.removedFileFields.map((n) => h("li", {}, h("code", {}, one(n)), " ", byPlugin("the detail's title", one(before.find((b) => b.name === n)?.title))))),
+      ),
+    );
+  }
+  const media = (m as { media?: { actions?: unknown } } | undefined)?.media?.actions;
+  const contacts = (m as { contacts?: { actions?: unknown } } | undefined)?.contacts?.actions;
+  const names = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
+  if (names(media).length + names(contacts).length) {
+    out.push(
+      h(
+        "section",
+        { class: "consent mounts", id: "consent-mounts" },
+        h("h3", {}, "Where it adds actions to your screens"),
+        h(
+          "ul",
+          {},
+          names(media).length ? h("li", {}, "On each file in Media: ", names(media).map((n, i) => [i ? ", " : "", h("code", {}, one(n))])) : null,
+          names(contacts).length ? h("li", {}, "On each contact: ", names(contacts).map((n, i) => [i ? ", " : "", h("code", {}, one(n))])) : null,
+        ),
+        h("p", { class: "muted" }, "Each is marked as this plugin's, and runs only for the roles the action allows."),
       ),
     );
   }

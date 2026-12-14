@@ -293,7 +293,9 @@ describe("builder: contract, validate, preview, request install", () => {
     // Issue #287: what a page is for, early in the rules, with the refusal and the warnings.
     const page = r.rules.findIndex((x: string) => /^What a page is for/.test(x));
     assert.ok(page >= 0 && page < 3, "the page rule comes before the details");
-    assert.match(r.rules[page], /manages the plugin itself[\s\S]*is a store kind[\s\S]*settings: true is also a tab under Settings[\s\S]*ui\.page-menu: "Pages manage the plugin itself and appear on its own screen\. Put user data in a kind\."[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
+    // Issue #295: user data appears only inside the app's own screens,
+    // through the mounts the contract declares; no menu page for it.
+    assert.match(r.rules[page], /manages the plugin itself[\s\S]*User data appears only inside the app's own screens, through the mounts the contract declares[\s\S]*is a store kind[\s\S]*media\.fields, contactFields[\s\S]*cannot add a menu page for user data[\s\S]*settings: true is also a tab under Settings[\s\S]*ui\.page-menu: "Pages manage the plugin itself and appear on its own screen\. User data appears only in the app's own screens: put it in a kind, or in file or contact fields\."[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
   });
 
   test("the embedded contract text is up to date (run node scripts/gen-contract-text.ts)", () => {

@@ -327,6 +327,29 @@ describe("a card in its shadow root (issue #301)", () => {
   });
 });
 
+describe("display slots beside a plugin's experiences (issues #296, #301)", () => {
+  test("the Standard view mode of a kind's list shows the plugin's cards; a saved thing's Details tab shows its main view beside the plugin's panels", async () => {
+    const { kernel } = await setup(3);
+    const mode = { plugin: "shelf", displayName: "Shelf", id: "wall", title: "Wall", mount: "kind.view", kind: "shelf.note" };
+    const panel = { plugin: "shelf", displayName: "Shelf", id: "near", title: "Nearby", mount: "thing.panel", kind: "shelf.note" };
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/api/experiences")) return Response.json({ experiences: [mode, panel] });
+      return kernel.fetch(input as Request, init);
+    };
+    const shell = new Shell(httpClient("http://kernel.test/api", fetcher as typeof fetch), () => {}, FORMAT);
+    const list = await shell.render(parseHash("#/store/shelf.note"));
+    assert.ok(at(list, "experience-mode-shelf-wall"), "the plugin's view mode is offered");
+    assert.equal(cardsOf(list).length, 3, "Standard: the kind's list with the plugin's cards");
+    assert.equal(kernel.cardCalls.length, 1);
+    const item = await shell.render(parseHash("#/store/shelf.note/n-0"));
+    assert.ok(at(item, "experience-tab-shelf-near"), "the plugin's panel is a tab");
+    assert.ok(at(item, "thing-view"), "Details: the main view");
+    assert.ok(at(item, "detail-edit"));
+    assert.ok(at(item, "detail-code"));
+  });
+});
+
 describe("a thing's main view, the form behind Edit, and the Code panel (issue #301)", () => {
   test("the Code panel holds the code fields, out of the layout, with the ids to copy; Save keeps them", async () => {
     const { kernel, shell } = await setup(2);
