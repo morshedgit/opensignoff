@@ -7,8 +7,9 @@
 //   plain words; an event outside the filter does not;
 // - a missing read scope is refused at install, at the ask, and at
 //   delivery (an emitter upgraded to need a scope the automation lacks);
-// - the automation's own tag writes, made from its handler through a
-//   workflow, never fire it again; a person is sent one item at most
+// - nothing the automation causes itself fires it: its own action's tag,
+//   and the tag writes made from its handler through a workflow; the same
+//   event sent twice goes once (#194); a person is sent one item at most
 //   TRIGGER_FIRINGS_PER_DAY times a day.
 // Each negative is checked after a later positive arrived, so it cannot pass
 // only because delivery had not happened yet.
@@ -114,6 +115,11 @@ async function on(e: any, ctx: any) {
       if (s?.state !== "active") continue;
       const out = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: t.name, html: "<p>Hi</p>", text: "Hi" }).then((r: any) => r.status, (err: any) => "refused: " + err.message);
       ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", e.type + "|" + t.name + "|" + out);
+      // The same event's send again, as a second delivery of it would (#194).
+      if (t.name === "twice") {
+        const again = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: t.name, html: "<p>Hi</p>", text: "Hi" }).then((r: any) => r.status, (err: any) => "refused: " + err.message);
+        ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", e.type + "|" + t.name + "|again|" + again);
+      }
       if (t.name === "loop" && out === "sent") {
         const c = await ctx.env.CRM.getContact(p.contactId);
         await ctx.env.WORKFLOWS.start("again", { s: c.email });
@@ -283,6 +289,40 @@ describe("the loop guard", () => {
     await sleep(1500);
     assert.deepEqual((await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|loop|")), ["crm.contact.tagged|loop|sent", "crm.contact.tagged|loop|sent"], `only the two outside tags fired it: ${n.join(", ")}`);
     assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "loop").length, 2);
+  });
+
+  test("what the plugin causes itself, from an action outside any handler, never fires its own items", async () => {
+    const t = await ask(AU, "tagged", "self", "self");
+    await approve(t.approvalId);
+    const email = `self${tag}@example.com`;
+    // The automation's own action tags the contact: delivered to it (no chain),
+    // and its send is refused.
+    await stubOk(AU, "CRM", "upsertContact", [{ email, tags: ["self"] }]);
+    await until("the own tag at the automation", async () => (await notes(AU)).some((s) => s.startsWith("crm.contact.tagged|self|")));
+    // An outside tag still fires it (and shows delivery has caught up).
+    await stubOk(AU, "CRM", "upsertContact", [{ email, removeTags: ["self"] }]);
+    await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["self"] }]);
+    const n = await until("the outside tag", async () => {
+      const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|self|"));
+      return x.length >= 2 ? x : null;
+    });
+    assert.match(n[0], new RegExp(`^crm\\.contact\\.tagged\\|self\\|refused: .*caused by plugin ${AU} itself, so it does not fire its items`));
+    assert.equal(n[1], "crm.contact.tagged|self|sent");
+    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "self").length, 1);
+  });
+
+  test("a crm.contact.tagged event delivered twice sends once (#194)", async () => {
+    const t = await ask(AU, "tagged", "twice", "twice");
+    await approve(t.approvalId);
+    const email = `twice${tag}@example.com`;
+    await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["twice"] }]);
+    const n = await until("both sends", async () => {
+      const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|twice|"));
+      return x.length >= 2 ? x : null;
+    });
+    assert.equal(n[0], "crm.contact.tagged|twice|sent");
+    assert.match(n[1], /^crm\.contact\.tagged\|twice\|again\|refused: .*this item was already sent for this crm\.contact\.tagged event/);
+    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "twice").length, 1);
   });
 
   test(`one item goes to one person for at most ${TRIGGER_FIRINGS_PER_DAY} events a day`, async () => {

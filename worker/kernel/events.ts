@@ -19,7 +19,12 @@
 //      minute (its own emits, and the core events of its CRM writes inside a
 //      chain). The core events of its CRM writes outside any chain (an
 //      import a person runs, a cron, a workflow) have their own, larger
-//      budget, WRITE_EVENT_LIMIT_PER_MINUTE (issue #23).
+//      budget, WRITE_EVENT_LIMIT_PER_MINUTE (issue #23). One contact write
+//      counts once, however many events it raises (issue #308: the tagged,
+//      untagged and field_changed events follow the write's own event).
+// An event no installed plugin subscribes to is stored but starts no
+// EventWorkflow (issue #308), except crm.contact.deleted, whose run records
+// who confirmed the deletion.
 // A cut event (rules 1 and 3) is stored with status "cut", written to the
 // plugin's log, and the Owners are told (at most once per plugin every 10
 // minutes). An echo (rule 2) is an expected part of a normal handler, so it
@@ -54,15 +59,24 @@ export const MAX_HOPS = 5;
 // room for bursts of a plugin's own emits and its handlers' writes, and stops
 // a runaway plugin within a minute. Imports have their own budget (below).
 export const EMIT_LIMIT_PER_MINUTE = 60;
-// The core events of a plugin's CRM writes outside any event chain (depth 0):
+// The CRM writes of a plugin outside any event chain (depth 0), each counted
+// once by its own event (crm.contact.created, updated, deleted,
+// timeline.appended), not by the events that follow it (FOLLOW_ON_EVENTS):
 // a person running an import action, a cron, a workflow not started by a
 // handler. A loop needs a handler, whose writes are on a chain, so these
 // rarely loop and get their own budget. (One exception: a stub kept from a
 // call that is still running, see docs/kernel.md section 12, "Limit".) Working assumption (issue #23): an
 // import of a few hundred contacts in a minute is normal for a small
-// business; 1000 events a minute, each one EventWorkflow instance, still
-// bounds the cost of a plugin that writes far more than that.
+// business; 1000 writes a minute still bounds the cost of a plugin that
+// writes far more than that, and an event nobody subscribes to starts no
+// EventWorkflow.
 export const WRITE_EVENT_LIMIT_PER_MINUTE = 1000;
+
+// Issue #308: the events that follow a contact write's own event
+// (crm.ts contactEvents). They never count against a budget on their own,
+// and are cut when the event they follow is.
+export const FOLLOW_ON_EVENTS = ["crm.contact.tagged", "crm.contact.untagged", "crm.contact.field_changed"] as const;
+const FOLLOW_ON_SQL = FOLLOW_ON_EVENTS.map((t) => `'${t}'`).join(", ");
 
 const MAX_PAYLOAD = 64 * 1024;
 
@@ -211,8 +225,10 @@ export async function recordCut(env: KernelEnv, plugin: string, reason: string, 
 // Stores and delivers one event. `causedBy` is the plugin whose call
 // produced it (the emitter, or the plugin whose CRM write raised a core
 // event); `cause` is set when that call ran inside a handler or in a workflow
-// started from one. A cut event is stored but not delivered.
-export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null): Promise<EmitResult> {
+// started from one. A cut event is stored but not delivered. `follows`: the
+// result of the event this one follows (FOLLOW_ON_EVENTS), which settled the
+// budget for both.
+export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult): Promise<EmitResult> {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new EventInputError("payload must be an object");
   const text = JSON.stringify(payload);
   if (text.length > MAX_PAYLOAD) throw new EventInputError(`payload must be at most ${MAX_PAYLOAD} characters as JSON`);
@@ -223,16 +239,18 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   const chain = cause?.chain ?? [];
   let cut: string | undefined;
   if (depth >= MAX_HOPS) cut = `The event ${type} was ${depth} handler steps away from the event that started the chain; the limit is ${MAX_HOPS}. It was not delivered.`;
-  if (!cut && causedBy) {
+  if (!cut && follows?.cut) cut = `The event ${type} followed ${follows.eventId}, which was not delivered: ${follows.cut}`;
+  if (!cut && causedBy && !follows) {
     const since = new Date(now - 60_000).toISOString();
     // Two budgets per plugin: core events of writes outside any chain, and
     // everything else (its emits, and its writes inside a chain).
+    // An event that follows another is not counted (FOLLOW_ON_EVENTS).
     const writes = source === "core" && depth === 0;
     const sql = writes
-      ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0"
-      : "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0)";
+      ? `SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0 AND type NOT IN (${FOLLOW_ON_SQL})`
+      : `SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0) AND type NOT IN (${FOLLOW_ON_SQL})`;
     const { n } = (await db.prepare(sql).bind(causedBy, since).first<{ n: number }>())!;
-    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
+    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `Plugin ${causedBy} made more than ${WRITE_EVENT_LIMIT_PER_MINUTE} CRM writes in a minute. The event ${type} was not delivered; the write itself was saved.`;
     if (!writes && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
   await db
@@ -240,19 +258,32 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
     .bind(eventId, type, source, text, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut ? "cut" : "delivering")
     .run();
   if (cut) {
-    await recordCut(env, causedBy ?? source, cut, { eventId, type, depth, chain, rootId: cause?.rootId ?? eventId });
+    // The event a follower follows was already recorded and told.
+    if (!follows?.cut) await recordCut(env, causedBy ?? source, cut, { eventId, type, depth, chain, rootId: cause?.rootId ?? eventId });
     return { eventId, delivered: false, cut };
   }
+  // Nobody to deliver to: no EventWorkflow (its cost is per instance). A
+  // plugin that lists the type but lacks its read scopes still counts, so
+  // the run tells the Owners it is withheld (noticeWithheld).
+  if (type !== "crm.contact.deleted" && !(await anySubscriber(env, type))) return { eventId, delivered: true };
   await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
   return { eventId, delivered: true };
 }
 
-// Core events never fail the write that caused them; a failure is logged.
-export async function emitCoreEvent(env: KernelEnv, type: string, payload: Record<string, unknown>, causedBy: string | null, cause: Cause | null): Promise<void> {
+// Whether any installed plugin holding events.subscribe lists `type` in
+// events.subscribes.
+async function anySubscriber(env: KernelEnv, type: string): Promise<boolean> {
+  return (await installedPlugins(env)).some((p) => (p.manifest.events?.subscribes ?? []).includes(type) && effectiveScopes(p.manifest.scopes).includes("events.subscribe"));
+}
+
+// Core events never fail the write that caused them; a failure is logged,
+// and the answer is null.
+export async function emitCoreEvent(env: KernelEnv, type: string, payload: Record<string, unknown>, causedBy: string | null, cause: Cause | null, follows?: EmitResult): Promise<EmitResult | null> {
   try {
-    await emitEvent(env, "core", type, payload, causedBy, cause);
+    return await emitEvent(env, "core", type, payload, causedBy, cause, follows);
   } catch (err) {
     console.error(`core event ${type} was not emitted: ${errorMessage(err)}`);
+    return null;
   }
 }
 

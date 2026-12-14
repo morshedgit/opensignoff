@@ -31,7 +31,7 @@
 import { contactFieldProblem, type ContactFieldDecl, type ContactFieldValue, type Manifest } from "../../contract/v0/validate.ts";
 import { contactEvents, CrmInputError, isPlainObject } from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { emitCoreEvent, type Cause } from "./events.ts";
+import type { Cause } from "./events.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 
@@ -119,8 +119,7 @@ export async function setOwnFields(env: KernelEnv, manifest: Manifest, contactId
   // A contact deleted since the check: the insert fails on its foreign key
   // and nothing is written.
   await db.batch([...stmts, db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").bind(now, contactId)]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId, by: manifest.name, fields: changed.map((n) => `${manifest.name}.${n}`) }, manifest.name, cause);
-  await contactEvents(env, contactId, manifest.name, { fields: changed.map((n) => `${manifest.name}.${n}`) }, manifest.name, cause);
+  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId, by: manifest.name, fields: changed.map((n) => `${manifest.name}.${n}`) } }, contactId, manifest.name, { fields: changed.map((n) => `${manifest.name}.${n}`) }, manifest.name, cause);
   return ownValues(env, manifest, contactId);
 }
 

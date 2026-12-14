@@ -529,10 +529,13 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     // plugin or one holding forms.read).
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at, chain FROM events WHERE id = ?").bind(cause.eventId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string; chain: string }>() : null;
     if (!ev || ev.type !== trigger.event) bad(`this item sends only when its trigger fires: while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
-    // The loop guard (issue #308): an event that this plugin's own handler
-    // caused, or a workflow that handler started, never fires its items. The
-    // no-echo rule (events.ts) already keeps it from being delivered; this
-    // holds the send to it too.
+    // The loop guard (issue #308): an event the plugin caused itself never
+    // fires its items: its own write or emit, from an action, a cron, a
+    // workflow or a handler, and anything on a chain its handler is on (the
+    // no-echo rule, events.ts, already keeps those from being delivered).
+    // form.sent is the exception: its caused_by is the page's plugin, and
+    // the post is a visitor's.
+    if (ev && ev.type !== "form.sent" && ev.caused_by === plugin) bad(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
     if ((JSON.parse(ev!.chain) as string[]).includes(plugin)) bad(`this ${ev!.type} event was caused by plugin ${plugin}'s own handling of an earlier event, so it does not fire its items`);
     const payload = JSON.parse(ev!.payload) as Record<string, unknown>;
     const m = await plugins(env, plugin).manifest();
@@ -543,13 +546,6 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     if (about !== to) bad(`to must be the contact of the ${ev!.type} event being handled`);
     const contact = await crm.getContact(env, to);
     if (!contact?.email) bad("this contact has no email address");
-    // At most TRIGGER_FIRINGS_PER_DAY events per person per item in 24 hours.
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const fired = (await db
-      .prepare(`SELECT DISTINCT event_id AS e FROM sends WHERE item_id = ? AND contact_id = ? AND event_id IS NOT NULL AND created_at > ? AND status IN (${ONCE_STATUSES})`)
-      .bind(item.id, to, since)
-      .all<{ e: string }>()).results.map((r) => r.e);
-    if (!fired.includes(ev!.id) && fired.length >= TRIGGER_FIRINGS_PER_DAY) bad(`this item already went to this contact for ${fired.length} events in the last 24 hours, the most one item with a trigger sends one person in a day`);
     address = contact!.email!;
     eventId = ev!.id;
     onceKey = `${item.id}|e|${ev!.id}`;
@@ -570,11 +566,24 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   const sendText = stampFiles(text as string, pins);
   const sendId = crypto.randomUUID();
   const now = new Date().toISOString();
+  // An item with a trigger (issue #308): at most TRIGGER_FIRINGS_PER_DAY
+  // other events per person per item in 24 hours. The count is part of the
+  // insert, one statement, so sends at the same moment cannot pass it
+  // together.
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
   const ins = await db
-    .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
-    .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, sendHtml, sendText, now)
+    .prepare(
+      `INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?
+       WHERE ? IS NULL OR (SELECT COUNT(DISTINCT event_id) FROM sends WHERE item_id = ? AND contact_id = ? AND event_id IS NOT NULL AND event_id <> ? AND created_at > ? AND status IN (${ONCE_STATUSES})) < ?`,
+    )
+    .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, sendHtml, sendText, now, eventId, item.id, to, eventId ?? "", since, TRIGGER_FIRINGS_PER_DAY)
     .run();
-  if ((ins.meta.changes ?? 0) === 0) bad(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
+  if ((ins.meta.changes ?? 0) === 0) {
+    const once = await db.prepare(`SELECT 1 FROM sends WHERE once_key = ? AND status IN (${ONCE_STATUSES})`).bind(onceKey!).first();
+    if (once || !trigger) bad(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
+    bad(`this item already went to this contact for ${TRIGGER_FIRINGS_PER_DAY} events in the last 24 hours, the most one item with a trigger sends one person in a day`);
+  }
   await deliverSends(env, { only: sendId });
   const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
   const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);

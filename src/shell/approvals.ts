@@ -809,8 +809,8 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           "If you approve, this item sends each time its trigger fires: ",
           h("strong", { id: `trigger-${approvalId}` }, "when ", one(triggerText(p.on))),
           isObj(p.on) && p.on.event === "form.sent"
-            ? `, the plugin may email that person, once per post and on at most ${TRIGGER_FIRINGS_PER_DAY} posts a day, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.`
-            : `, the plugin may email that person, once each time and on at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
+            ? `, the plugin may email that person, once per post and at most ${TRIGGER_FIRINGS_PER_DAY} posts a day, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.`
+            : `, the plugin may email that person, once each time and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
     h(

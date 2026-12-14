@@ -30,7 +30,6 @@ import { standingStop } from "./consent.ts";
 import type { Contact } from "../../contract/v0/types.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { emitCoreEvent } from "./events.ts";
 import { database } from "./schema.ts";
 
 export class MergeInputError extends Error {
@@ -101,7 +100,6 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
     summary: `A workspace user merged another contact into this one${by.plugin ? `, asked for by the editor of plugin ${by.plugin}` : ""}`,
     data: { by: by.userId, ...(by.plugin ? { plugin: by.plugin, experience: by.experience ?? null } : {}), merged, timelineEntries: timeline, stops },
   });
-  await emitCoreEvent(env, "crm.contact.updated", { contactId: keep.id, by: CORE_REQUESTER }, CORE_REQUESTER, null);
-  await crm.contactEvents(env, keep.id, CORE_REQUESTER, { tagsAdded: tags.filter((t) => !keepTags.includes(t)), fields: gainedFields }, CORE_REQUESTER, null);
+  await crm.contactEvents(env, { type: "crm.contact.updated", payload: { contactId: keep.id, by: CORE_REQUESTER } }, keep.id, CORE_REQUESTER, { tagsAdded: tags.filter((t) => !keepTags.includes(t)), fields: gainedFields }, CORE_REQUESTER, null);
   return { contact: (await crm.getContact(env, keep.id))!, merged, moved: { timeline, stops } };
 }

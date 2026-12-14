@@ -72,15 +72,20 @@ export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeo
 // app, MCP, a plugin's stub, a form post and its keep rules, a merge): the
 // tags it added and removed, and the fields of an existing contact it
 // changed (name, email, phone, notes, or "<plugin>.<field>"), by name, never
-// a value. Every contact write in the kernel calls this after it is saved;
-// crm.contact.created and crm.contact.updated are raised beside it, as
-// before. Like every core event, a failure is logged and never fails the
-// write. `by`: the plugin that wrote, or "core".
+// a value. Every contact write in the kernel calls this after it is saved,
+// with the write's own event, crm.contact.created or crm.contact.updated,
+// which is raised first. The others follow it: they count with it as one
+// write against the plugin's budget, and are cut when it is (events.ts).
+// Like every core event, a failure is logged and never fails the write.
+// `by`: the plugin that wrote, or "core".
 export type ContactChange = { tagsAdded?: readonly string[]; tagsRemoved?: readonly string[]; fields?: readonly string[] };
-export async function contactEvents(env: KernelEnv, contactId: string, by: string, change: ContactChange, causedBy: string | null, cause: Cause | null): Promise<void> {
-  if (change.tagsAdded?.length) await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause);
-  if (change.tagsRemoved?.length) await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause);
-  if (change.fields?.length) await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause);
+export type ContactWriteEvent = { type: "crm.contact.created" | "crm.contact.updated"; payload: Record<string, unknown> };
+export async function contactEvents(env: KernelEnv, write: ContactWriteEvent, contactId: string, by: string, change: ContactChange, causedBy: string | null, cause: Cause | null): Promise<void> {
+  const follows = await emitCoreEvent(env, write.type, write.payload, causedBy, cause);
+  if (!follows) return;
+  if (change.tagsAdded?.length) await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause, follows);
+  if (change.tagsRemoved?.length) await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause, follows);
+  if (change.fields?.length) await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause, follows);
 }
 const minus = (a: readonly string[], b: readonly string[]) => a.filter((x) => !b.includes(x));
 
@@ -273,8 +278,7 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
       ...tagStatements(db, id, tags ?? []),
     ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: source }, causedBy, cause);
-    await contactEvents(env, id, source, { tagsAdded: tags ?? [] }, causedBy, cause);
+    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: source } }, id, source, { tagsAdded: tags ?? [] }, causedBy, cause);
     const given ={ email: email !== undefined, name: name !== undefined, notes: notes !== undefined, phone: phone !== undefined, tags: (tags ?? []).length > 0 };
     return { contact: (await getContact(env, id))!, created: true, changed: true, fields: CONTACT_FIELDS.filter((k) => given[k]), before: null, matched };
   }
@@ -291,8 +295,7 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id),
     ...(next.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []),
   ]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: source }, causedBy, cause);
-  await contactEvents(env, existing.id, source, { tagsAdded: minus(mergedTags, oldTags), tagsRemoved: minus(oldTags, mergedTags), fields: fields.filter((f) => f !== "tags") }, causedBy, cause);
+  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: source } }, existing.id, source, { tagsAdded: minus(mergedTags, oldTags), tagsRemoved: minus(oldTags, mergedTags), fields: fields.filter((f) => f !== "tags") }, causedBy, cause);
   // The contact as this write left it, so `before`, `fields` and `contact`
   // describe one write even when another follows at once.
   return { contact: toContact({ ...existing, ...next, updated_at: now }), created: false, changed: true, fields, before, matched };
@@ -340,8 +343,7 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now),
       ...tagStatements(db, id, tags),
     ]);
-    await emitCoreEvent(env, "crm.contact.created", { contactId: id, by: plugin }, plugin, null);
-    await contactEvents(env, id, plugin, { tagsAdded: tags }, plugin, null);
+    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: plugin } }, id, plugin, { tagsAdded: tags }, plugin, null);
     return { contactId: id, created: true, differences: [] };
   }
   const differences: PublicContactResult["differences"] = [];
@@ -363,9 +365,8 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
       db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id),
       ...(mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []),
     ]);
-    await emitCoreEvent(env, "crm.contact.updated", { contactId: existing.id, by: plugin }, plugin, null);
     const oldTags = JSON.parse(existing.tags) as string[];
-    await contactEvents(env, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, null);
+    await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: plugin } }, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, null);
   }
   return { contactId: existing.id, created: false, differences };
 }

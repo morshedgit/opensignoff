@@ -8,7 +8,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AddressKept, saveContact, upsertContact, type AddressChange, type AddressGuard } from "../worker/kernel/crm.ts";
-import { fakeD1 } from "./fake-d1.ts";
+import { WRITE_EVENT_LIMIT_PER_MINUTE } from "../worker/kernel/events.ts";
+import { database } from "../worker/kernel/schema.ts";
+import { fakeD1, type D1Like } from "./fake-d1.ts";
+
+// An installed plugin that subscribes to the contact events, so they start
+// an EventWorkflow (an event nobody subscribes to starts none, issue #308).
+async function subscriber(env: any): Promise<void> {
+  const db = await database(env);
+  const manifest = { name: "w", scopes: ["events.subscribe", "crm.contacts.read"], events: { subscribes: ["crm.contact.created", "crm.contact.updated", "crm.contact.tagged", "crm.contact.field_changed"] } };
+  await db.prepare("INSERT INTO plugins (name, display_name, version, manifest, installed_at) VALUES ('w', 'W', '1.0.0', ?, ?)").bind(JSON.stringify(manifest), new Date().toISOString()).run();
+}
+const statuses = async (db: D1Like) => (await db.prepare("SELECT status, COUNT(*) AS n FROM events GROUP BY status ORDER BY status").all()).results.map((r: any) => `${r.status}:${r.n}`);
 
 test("an upsert that loses the race to create a contact updates the winner's row instead of failing", async () => {
   const db = fakeD1();
@@ -43,6 +54,7 @@ test("a contact the kernel saves for a workspace user names no plugin as the cau
   const db = fakeD1();
   const delivered: string[] = [];
   const env = { DB: db, EVENT_DELIVERY: { create: async (o: { id: string }) => void delivered.push(o.id) } } as any;
+  await subscriber(env);
   const made = await saveContact(env, "core", { email: "core@example.com" });
   assert.equal(made.created, true);
   const changed = await saveContact(env, "core", { email: "core@example.com", name: "Changed" });
@@ -90,4 +102,39 @@ test("a guarded write refuses another email address and writes nothing; the guar
   // A guard that answers no: the email changes.
   const free = await saveContact(env, "core", { phone: "+12025550129", email: "new@example.com" }, null, async () => false);
   assert.equal(free.contact.email, "new@example.com");
+});
+
+// Issue #308: one contact write counts once against a plugin's write budget
+// however many events it raises (updated, tagged, field_changed), so an
+// import of 500 contacts in a minute, each changing a tag and a name, is not
+// cut; and an event nobody subscribes to starts no EventWorkflow.
+test("an import of 500 contact changes in a minute is not cut, though it raises 1,500 events", async () => {
+  const db = fakeD1();
+  const delivered: string[] = [];
+  const env = { DB: db, EVENT_DELIVERY: { create: async (o: { id: string }) => void delivered.push(o.id) } } as any;
+  // The contacts exist already, saved by a person (no plugin's budget).
+  for (let i = 0; i < 500; i++) await saveContact(env, "core", { email: `p${i}@example.com` });
+  assert.equal(delivered.length, 0, "no subscriber: no EventWorkflow");
+  await subscriber(env);
+  await db.prepare("DELETE FROM events").run();
+  for (let i = 0; i < 500; i++) await upsertContact(env, "a", { email: `p${i}@example.com`, name: `P ${i}`, tags: ["imported"] });
+  assert.ok(500 < WRITE_EVENT_LIMIT_PER_MINUTE && 1500 > WRITE_EVENT_LIMIT_PER_MINUTE, "more events than the budget, fewer writes");
+  assert.deepEqual(await statuses(db), ["delivering:1500"]);
+  assert.equal(delivered.length, 1500);
+});
+
+test("past the write budget, a write's event is cut and so are the events that follow it, with one log line", async () => {
+  const db = fakeD1();
+  const env = { DB: db, EVENT_DELIVERY: { create: async () => {} }, TEAM: undefined } as any;
+  await subscriber(env);
+  const at = new Date().toISOString();
+  // A full budget of writes already this minute.
+  const sql = "INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status) VALUES (?, 'crm.contact.updated', 'core', '{}', ?, ?, 0, '[]', 'a', 'delivering')";
+  await db.batch(Array.from({ length: WRITE_EVENT_LIMIT_PER_MINUTE }, (_, i) => db.prepare(sql).bind(`old${i}`, at, `old${i}`)));
+  await upsertContact(env, "a", { email: "over@example.com", tags: ["x"] });
+  const rows = (await db.prepare("SELECT type, status FROM events WHERE id NOT LIKE 'old%' ORDER BY rowid").all()).results.map((r: any) => `${r.type}:${r.status}`);
+  assert.deepEqual(rows, ["crm.contact.created:cut", "crm.contact.tagged:cut"]);
+  const cuts = (await db.prepare("SELECT message FROM plugin_log WHERE plugin = 'a' AND kind = 'event.cut'").all()).results as { message: string }[];
+  assert.equal(cuts.length, 1, "the follower is not logged again");
+  assert.match(cuts[0].message, /made more than 1000 CRM writes in a minute/);
 });

@@ -37,13 +37,11 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
     assert.deepEqual(codes(auto("shop.visit", [])), []);
   });
 
-  test("the plugin's own event needs a contact in events.emits", () => {
-    const own = (contact: boolean) =>
-      auto("auto.visit", ["events.emit", "crm.contacts.read"], (m) => {
-        m.events.emits = [{ ...VISIT, type: "auto.visit", ...(contact ? {} : { contact: undefined }) }];
-      });
-    assert.deepEqual(codes(own(true)), []);
-    assert.ok(codes(own(false)).some((c) => /declare it in events\.emits with a contact/.test(c)));
+  test("the plugin's own event is refused: what it causes never fires its own items", () => {
+    const own = auto("auto.visit", ["events.emit", "crm.contacts.read"], (m) => {
+      m.events.emits = [{ ...VISIT, type: "auto.visit" }];
+    });
+    assert.ok(codes(own).some((c) => /is this plugin's own event/.test(c)), codes(own).join("\n"));
   });
 
   test("an event with a contact needs a required string property and crm.contacts.read in readScopes", () => {

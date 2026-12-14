@@ -1089,9 +1089,10 @@ function checkStore(m: Manifest, add: Add): void {
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
       // Issue #308: the event is one of the trigger catalogue: a core event
-      // with a trigger row, or a plugin's event about a contact (another
-      // plugin's is checked when the item is asked for, against the emitter
-      // installed then). The plugin must subscribe to it, which also checks
+      // with a trigger row, or another plugin's event about a contact (checked
+      // when the item is asked for, against the emitter installed then); never
+      // the plugin's own, as what it causes itself never fires its own items
+      // (the loop guard, sends.ts). The plugin must subscribe to it, which also checks
       // the core event's read scopes here and a plugin event's at install.
       // The filter (issue #276) is a json field.
       if (ap.on !== undefined) {
@@ -1099,8 +1100,8 @@ function checkStore(m: Manifest, add: Add): void {
         const area = ev.split(".")[0];
         if (RESERVED_NAMES.includes(area)) {
           if (!CORE_EVENTS.find((e) => e.type === ev)?.trigger) bad(`${at}/on/event`, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
-        } else if (area === m.name && (m.events?.emits ?? []).find((e) => e.type === ev)?.contact === undefined) {
-          bad(`${at}/on/event`, `${ev} is this plugin's own event: declare it in events.emits with a contact (the payload property holding the contact's id) to use it as a trigger`);
+        } else if (area === m.name) {
+          bad(`${at}/on/event`, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
         }
         if (!(m.events?.subscribes ?? []).includes(ev)) bad(`${at}/on/event`, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
         if (k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`);
