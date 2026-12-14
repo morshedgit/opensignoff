@@ -8,7 +8,7 @@
 //   limits (one file, the whole workspace).
 // - Read: MEDIA.list and MEDIA.get (scope media.read) give details, never
 //   bytes; the app shows a file at /api/files/<id>.
-// - Out: a file becomes public at /_os/m/<id>/<name> only when an approved
+// - Out: a file version becomes public at /_os/m/<id>/v<n>/<name> only when an approved
 //   page or approved item uses it. The ticket lists the files it uses when it
 //   is asked for, the card shows them, and the yes makes exactly those
 //   public. They stay public: an email is read long after it is sent.

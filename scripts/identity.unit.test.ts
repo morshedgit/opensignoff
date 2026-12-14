@@ -67,9 +67,14 @@ describe("schema (issue #294)", () => {
     await database(env);
     await migrate(db as any);
     // 0043_schema did not run: everything it made is as it was; only the
-    // later steps added tables, indexes and triggers of their own.
+    // later steps added tables, indexes and triggers of their own, and
+    // changed the two tables 0045_file_versions changes (issue #297).
     const after = new Set((JSON.parse(master(db)) as unknown[]).map((r) => JSON.stringify(r)));
-    for (const r of JSON.parse(before.master) as unknown[]) assert.ok(after.has(JSON.stringify(r)), `0043_schema did not run: ${JSON.stringify(r)}`);
+    const changedLater = new Set(["files", "public_files"]);
+    for (const r of JSON.parse(before.master) as { name: string }[]) {
+      if (changedLater.has(r.name)) continue;
+      assert.ok(after.has(JSON.stringify(r)), `0043_schema did not run: ${JSON.stringify(r)}`);
+    }
     assert.deepEqual(schemaOf(db), JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8")), "the later steps ran");
     assert.equal(rows(), before.rows);
     assert.deepEqual(recorded(db), [...FOLDED, ...KERNEL_MIGRATIONS.map((m) => m.name)].sort());

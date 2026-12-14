@@ -504,9 +504,10 @@ export interface ActivityReport {
 // #262): the workspace's files, stored by the kernel. A plugin sees details,
 // never bytes, and refers to a file by its id or its publicPath. A page or
 // an email uses a file by linking its publicPath on the business site
-// (`<public origin>/_os/m/<id>/<name>`); the card shows every file it uses,
-// and the yes makes exactly those public. A raster image is shown in place;
-// any other file (SVG and PDF included) is a download.
+// (`<public origin>/_os/m/<id>/v<n>/<name>`); the card shows every file it
+// uses, the ask pins each to its current version, and the yes makes exactly
+// those versions public. A raster image is shown in place; any other file
+// (SVG and PDF included) is a download.
 export type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";
 export interface MediaFile {
   readonly id: string;
@@ -523,7 +524,11 @@ export interface MediaFile {
   readonly addedAt: string;
   // Same origin, for the app's screens (a signed-in person).
   readonly previewUrl: string;
-  // The path on the business site; answered once the file is public.
+  // The current version, from 1 (added since 0.7, issue #297: an editor with
+  // media.write saves new versions).
+  readonly version: number;
+  // The path on the business site, naming the current version
+  // (/_os/m/<id>/v<n>/<name>); answered once that version is public.
   readonly publicPath: string;
   readonly public: boolean;
 }
@@ -611,7 +616,7 @@ export interface ScopeBindings {
   "media.fields": { MEDIA: MediaFields };
   // Added since 0.7 (issue #297): no stub; editors (file.editor) save through
   // the experience channel, as the signed-in person.
-  "media.write": { MEDIA: MediaRead };
+  "media.write": {};
 }
 
 export type ScopeName = keyof ScopeBindings;

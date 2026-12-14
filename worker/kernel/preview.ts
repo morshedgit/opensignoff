@@ -284,7 +284,7 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         // a fileId or an image input; no bytes are fetched or kept.
         const id = crypto.randomUUID();
         sql.exec("INSERT INTO _os_pv_files (id, name) VALUES (?, ?)", id, name);
-        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r.url, addedBy: null, addedAt: now, previewUrl: "", publicPath: `/_os/m/${id}/${name}`, public: false, preview: "A preview fetches and stores nothing." };
+        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r.url, addedBy: null, addedAt: now, previewUrl: "", version: 1, publicPath: `/_os/m/${id}/v1/${name}`, public: false, preview: "A preview fetches and stores nothing." };
       }
       default:
         throw new Error(`${key} is not available in a preview`);

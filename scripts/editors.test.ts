@@ -1,0 +1,395 @@
+// Issue #297 (docs/kernel.md sections 25 and 29, docs/contract.md 6b):
+// editors, media.write and file versions. A test plugin has a file editor
+// ("Open with Crop") and a contact editor ("Open with Dedupe") in #296
+// frames. A save of a file nothing uses replaces it in place; a save of a
+// file a live page or an approved email uses makes a new version, and the
+// page and the email keep the version they were approved with until a
+// person asks for a new sign-off ("Use the new version"). Old versions go
+// once nothing pins them. A contact merge goes through the core route the
+// app's own dialog calls.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
+import { bundleView } from "../src/shell/approvals.ts";
+import { payloadDigest } from "../src/shell/digest.ts";
+import { textContent } from "../src/shell/vdom.ts";
+import { parseChannelCall } from "../worker/kernel/experience.ts";
+import { stampFiles, versionTypeProblem } from "../worker/kernel/media.ts";
+import { publicTarget } from "../worker/kernel/public-site.ts";
+import { startKernel, type Started } from "./harness.ts";
+import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
+
+const PNG_A = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000141", "hex");
+const PNG_B = Buffer.from("89504e470d0a1a0a0000000d49484452000000020000000242", "hex");
+const PNG_C = Buffer.from("89504e470d0a1a0a0000000d49484452000000030000000343", "hex");
+const JPEG = Buffer.from("ffd8ffe000104a46494600010100000100010000", "hex");
+const PDF = Buffer.from("%PDF-1.4\n%test\n");
+
+const EDIT = "pix-editor";
+const VIEW = "pix-viewer";
+const MAIL = "pix-mail";
+
+function editorBundle(name: string, o: { scopes?: string[]; experiences?: unknown[] } = {}): Bundle {
+  const b = bundle({ name, scopes: o.scopes ?? ["media.write", "crm.contacts.write"] });
+  const m = JSON.parse(b["manifest.json"]);
+  m.experiences = o.experiences ?? [
+    { id: "crop", title: "Crop", description: "Crops and resizes an image.", mount: "file.editor" },
+    { id: "dedupe", title: "Dedupe", description: "Finds and merges duplicates.", mount: "contact.editor" },
+  ];
+  b["manifest.json"] = JSON.stringify(m);
+  for (const e of m.experiences as { id: string }[]) b[`experiences/${e.id}.js`] = "opensignoff.ready();";
+  return b;
+}
+
+let k: Started;
+let A: ReturnType<typeof api>;
+let owner: Session;
+let marketer: Session;
+let staff: Session;
+
+before(async () => {
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: "https://example.com" } });
+  A = api(k);
+  owner = await A.setup();
+  await setBusiness(A, owner);
+  marketer = await A.addUser(owner, "marketer", "m@example.test");
+  staff = await A.addUser(owner, "staff", "s@example.test");
+  await install(editorBundle(EDIT));
+  await install(editorBundle(VIEW, { scopes: ["media.read", "crm.contacts.read"], experiences: [{ id: "crop", title: "Peek", mount: "file.panel" }, { id: "dedupe", title: "Card", mount: "contact.panel" }] }));
+  await install(bundle({ name: MAIL, scopes: ["gate.send", "gate.publish", "crm.contacts.write", "media.read"], mail: true }));
+});
+after(async () => {
+  await k?.stop();
+});
+
+async function install(b: Bundle) {
+  const res = await k.post("/test/plugins/install", { bundle: b });
+  assert.equal(res.status, 202, JSON.stringify(res.body));
+  const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+  assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+}
+async function stubOk(plugin: string, binding: string, method: string, args: unknown[] = []) {
+  const res = await k.post(`/test/plugins/${plugin}/actions/call`, { input: { o: { binding, method, args } } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.result.ok, true, JSON.stringify(res.body.result));
+  return res.body.result.value;
+}
+const mailCall = (binding: string, method: string, args: unknown[]) => stubOk(MAIL, binding, method, args);
+async function card(id: string) {
+  const r = await A.get(`/approvals/${id}`, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.approval;
+}
+async function approve(id: string, who = owner) {
+  const c = await card(id);
+  const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(c.payload) }, who);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.approval.state, "approved");
+  return r.body.approval;
+}
+async function uploaded(bytes: Buffer, name: string) {
+  const r = await A.upload(owner, bytes, name);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.file as { id: string; name: string; version: number; publicPath: string };
+}
+// An editor's save, as the app sends it: the bytes as the body.
+async function save(who: Session, plugin: string, experience: string, fileId: string, bytes: Buffer, type = "") {
+  const headers: Record<string, string> = { "content-type": "application/octet-stream", origin: k.url.origin, cookie: who.cookie };
+  if (type) headers["x-file-type"] = type;
+  const res = await fetch(`${k.url.origin}/api/plugins/${plugin}/experiences/${experience}/files/${fileId}`, { method: "POST", headers, body: new Blob([new Uint8Array(bytes)]) });
+  return { status: res.status, body: (await res.json()) as any };
+}
+async function bytesOf(path: string, who: Session = owner) {
+  const r = await fetch(`${k.url.origin}/api${path}`, { headers: { cookie: who.cookie } });
+  return { status: r.status, bytes: Buffer.from(await r.arrayBuffer()) };
+}
+async function pub(path: string) {
+  const e = (await k.post("/test/public-loopback", { path })).body as { status: number; headers: [string, string][]; body: string };
+  return { status: e.status, bytes: Buffer.from(e.body, "base64") };
+}
+async function info(id: string) {
+  const r = await A.get(`/files/${id}/info`, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
+}
+const log = async (plugin: string) => (await A.get(`/plugins/${plugin}/log`, owner)).body;
+
+describe("the contract", () => {
+  test("an editor needs the write scope of what it edits; the bundle with them validates", () => {
+    assert.deepEqual(validateBundle(editorBundle("ok-editor")).errors, []);
+    const noWrite = validateBundle(editorBundle("no-write", { scopes: ["media.read", "crm.contacts.read"] }));
+    assert.deepEqual(
+      noWrite.errors.filter((e) => e.code === "manifest.scope-missing").map((e) => e.path),
+      ["/experiences/0/mount", "/experiences/1/mount"],
+    );
+  });
+  test("the channel has no merge and no write from the frame's own ids; a write names the app's target", () => {
+    assert.equal(typeof parseChannelCall({ op: "CRM.updateContact", args: [] }), "string");
+    assert.equal(typeof parseChannelCall({ write: "merge", target: "x" }), "string");
+    assert.equal(typeof parseChannelCall({ write: "CRM.updateContact" }), "string");
+    assert.deepEqual(parseChannelCall({ write: "CRM.updateContact", target: "c-1", input: { name: "A" } }), { kind: "write", op: "CRM.updateContact", target: "c-1", input: { name: "A" } });
+  });
+  test("a raster image stays a raster image; other files keep their type", () => {
+    assert.equal(versionTypeProblem("image/png", "image/jpeg"), null);
+    assert.match(versionTypeProblem("image/png", "application/pdf")!, /image/);
+    assert.match(versionTypeProblem("image/png", "image/svg+xml")!, /image/);
+    assert.match(versionTypeProblem("application/pdf", "text/plain")!, /application\/pdf/);
+  });
+  test("public addresses carry the version; a text's addresses are set to the pinned one", () => {
+    const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    assert.deepEqual(publicTarget(`/_os/m/${id}/v3/a.png`), { kind: "file", fileId: id, version: 3, name: "a.png" });
+    assert.equal(publicTarget(`/_os/m/${id}/a.png`), null, "no address without a version");
+    assert.equal(publicTarget(`/_os/m/${id}/v0/a.png`), null);
+    const pins = [{ id, name: "b.png", version: 2 }];
+    assert.equal(stampFiles(`<img src="https://example.com/_os/m/${id}/v7/a.png"> <a href="/_os/m/${id}">x</a>`, pins), `<img src="https://example.com/_os/m/${id}/v2/b.png"> <a href="/_os/m/${id}/v2/b.png">x</a>`);
+    assert.equal(stampFiles(`/_os/m/${id}/v2.png`, pins), `/_os/m/${id}/v2/b.png`, "a name that starts with v is a name");
+  });
+});
+
+describe("saving from a file editor", () => {
+  test("a test image editor saves an unused file in place: one version, the old bytes gone", async () => {
+    const f = await uploaded(PNG_A, "logo.png");
+    assert.equal(f.version, 1);
+    const r = await save(marketer, EDIT, "crop", f.id, PNG_B);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.file.version, 2);
+    const i = await info(f.id);
+    assert.deepEqual(i.uses.versions.map((v: { version: number }) => v.version), [2], "nothing used version 1, so it is gone");
+    assert.ok((await bytesOf(`/files/${f.id}`)).bytes.equals(PNG_B));
+    assert.equal((await bytesOf(`/files/${f.id}?v=1`)).status, 404);
+    // A raster image may change format; its name follows the bytes.
+    const j = await save(owner, EDIT, "crop", f.id, JPEG);
+    assert.equal(j.status, 200, JSON.stringify(j.body));
+    assert.equal(j.body.file.contentType, "image/jpeg");
+    assert.equal(j.body.file.name, "logo.jpg");
+    const lines = JSON.stringify(await log(EDIT));
+    assert.match(lines, /saved version 2 of file/);
+  });
+
+  test("only an Owner or a Marketer saves, only from a file editor of a plugin with media.write; each refusal is logged", async () => {
+    const f = await uploaded(PNG_A, "staff.png");
+    const s = await save(staff, EDIT, "crop", f.id, PNG_B);
+    assert.equal(s.status, 403);
+    assert.equal(s.body.error.code, "experience.role");
+    // The viewer plugin has only media.read and a panel: no saving.
+    const v = await save(owner, VIEW, "crop", f.id, PNG_B);
+    assert.equal(v.status, 403);
+    assert.equal(v.body.error.code, "experience.write");
+    // The contact editor is not a file editor.
+    assert.equal((await save(owner, EDIT, "dedupe", f.id, PNG_B)).body.error.code, "experience.write");
+    // An image's new version must be an image, checked from the bytes.
+    const pdf = await save(owner, EDIT, "crop", f.id, PDF, "image/png");
+    assert.equal(pdf.status, 415, JSON.stringify(pdf.body));
+    assert.equal(pdf.body.error.code, "file.type");
+    // JSON is not a body for it, and another site cannot send one.
+    const csrf = await fetch(`${k.url.origin}/api/plugins/${EDIT}/experiences/crop/files/${f.id}`, { method: "POST", headers: { "content-type": "application/octet-stream", origin: "https://evil.example.com", cookie: owner.cookie }, body: new Uint8Array(PNG_B) });
+    assert.equal(csrf.status, 403);
+    assert.equal((await info(f.id)).file.version, 1, "nothing was saved");
+    assert.ok((await bytesOf(`/files/${f.id}`)).bytes.equals(PNG_A));
+    assert.match(JSON.stringify(await log(EDIT)), /refused: Only an Owner or a Marketer/);
+    assert.match(JSON.stringify(await log(VIEW)), /refused: The experience crop is not a file editor/);
+  });
+});
+
+describe("a file in use", () => {
+  let f: { id: string; name: string; version: number; publicPath: string };
+  let item: string;
+  let itemApproval: string;
+  let contact: string;
+
+  test("saving a used file creates a version, while the approved page and email keep the old one", async () => {
+    f = await uploaded(PNG_A, "hero.png");
+    assert.equal(f.publicPath, `/_os/m/${f.id}/v1/hero.png`);
+    // A page names the file without a version; the ask pins version 1 in
+    // the document the card shows and the page serves.
+    const t = await mailCall("GATE", "publish", [{ path: "/spring", title: "Spring", html: `<img src="/_os/m/${f.id}/hero.png" alt="x">` }]);
+    const c = await card(t.approvalId);
+    assert.deepEqual(c.payload.files.map((x: { id: string; version: number }) => [x.id, x.version]), [[f.id, 1]]);
+    assert.match(c.payload.document, new RegExp(`/_os/m/${f.id}/v1/hero.png`));
+    await approve(t.approvalId);
+    contact = (await mailCall("CRM", "upsertContact", [{ email: "hero@example.com" }])).contact.id;
+    const m = await askMail(mailCall, MAIL, { to: [contact], purpose: "transactional", subject: "Hello", html: `<img src="https://example.com${f.publicPath}">`, text: "Hi" });
+    item = m.item;
+    itemApproval = m.approvalId;
+    await approve(itemApproval, marketer);
+    const before = await pub(`/_os/m/${f.id}/v1/hero.png`);
+    assert.equal(before.status, 200);
+    assert.ok(before.bytes.equals(PNG_A));
+
+    const r = await save(owner, EDIT, "crop", f.id, PNG_B);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.file.version, 2);
+    assert.equal(r.body.file.public, false, "the new version is not public until a sign-off");
+    const i = await info(f.id);
+    assert.deepEqual(i.uses.versions.map((v: { version: number; current: boolean }) => [v.version, v.current]), [[2, true], [1, false]]);
+    // The approved page's address is unchanged and serves the same bytes;
+    // the new version is not public.
+    const still = await pub(`/_os/m/${f.id}/v1/hero.png`);
+    assert.equal(still.status, 200);
+    assert.ok(still.bytes.equals(PNG_A));
+    assert.equal((await pub(`/_os/m/${f.id}/v2/hero.png`)).status, 404);
+    // The app's Media shows the latest; the card's ?v=1 still the approved.
+    assert.ok((await bytesOf(`/files/${f.id}`)).bytes.equals(PNG_B));
+    assert.ok((await bytesOf(`/files/${f.id}?v=1`)).bytes.equals(PNG_A));
+    assert.deepEqual(i.uses.older.pages.map((p: { path: string; version: number }) => [p.path, p.version]), [["/spring", 1]]);
+    assert.deepEqual(i.uses.older.items.map((x: { itemId: string; state: string; version: number }) => [x.itemId, x.state, x.version]), [[item, "active", 1]]);
+
+    // An email sent under the approval names the approved version, whatever
+    // version the plugin wrote (MEDIA.get now gives version 2's address).
+    const now = await mailCall("MEDIA", "get", [f.id]);
+    assert.equal(now.publicPath, `/_os/m/${f.id}/v2/hero.png`);
+    const sent = await mailCall("GATE", "send", [{ under: item, to: contact, subject: "Hello", html: `<img src="https://example.com${now.publicPath}">`, text: `See https://example.com${now.publicPath}` }]);
+    assert.equal(sent.status, "sent", JSON.stringify(sent));
+    const out = ((await k.get(`/test/fake-core/log?plugin=${MAIL}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
+    const last = out[out.length - 1];
+    assert.ok(last.html.includes(`/_os/m/${f.id}/v1/hero.png`), last.html);
+    assert.ok(!last.html.includes("/v2/"), last.html);
+    assert.ok(String(last.text ?? last.message?.body ?? "").includes("/v1/hero.png") || JSON.stringify(last).includes("/v1/hero.png"));
+  });
+
+  test("a used version is never deleted: neither the guard nor the sweep removes it, nor the current one", async () => {
+    assert.equal((await k.post(`/test/files/${f.id}/versions/1/remove`, {})).body.ok, false, "a live page and an active approval pin it");
+    assert.equal((await k.post(`/test/files/${f.id}/versions/2/remove`, {})).body.ok, false, "the current version");
+    await k.post("/test/files/sweep", {});
+    assert.equal((await info(f.id)).uses.versions.length, 2);
+    // Deleting the whole file is refused while it is used, as before.
+    assert.equal((await A.post(`/files/${f.id}/delete`, {}, owner)).status, 409);
+  });
+
+  test("\"Use the new version\" asks for a new sign-off; nothing changes until the yes", async () => {
+    assert.equal((await A.post(`/files/${f.id}/use-latest`, {}, staff)).status, 403, "Owner or Marketer");
+    const r = await A.post(`/files/${f.id}/use-latest`, {}, marketer);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.refused, []);
+    assert.equal(r.body.asked.length, 2);
+    // Still the old version everywhere until each is approved.
+    assert.ok((await pub(`/_os/m/${f.id}/v1/hero.png`)).bytes.equals(PNG_A));
+    assert.equal((await pub(`/_os/m/${f.id}/v2/hero.png`)).status, 404);
+    const page = r.body.asked.find((a: { what: string }) => a.what === "the page /spring");
+    const pc = await card(page.approvalId);
+    assert.equal(pc.scope, "gate.publish");
+    assert.deepEqual(pc.payload.files.map((x: { version: number }) => x.version), [2]);
+    assert.match(pc.payload.document, new RegExp(`/_os/m/${f.id}/v2/hero.png`));
+    // A Marketer cannot approve a page; an Owner can.
+    const no = await A.post(`/approvals/${page.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(pc.payload) }, marketer);
+    assert.notEqual(no.status, 200);
+    await approve(page.approvalId);
+    const v2 = await pub(`/_os/m/${f.id}/v2/hero.png`);
+    assert.equal(v2.status, 200);
+    assert.ok(v2.bytes.equals(PNG_B));
+    const again = r.body.asked.find((a: { what: string }) => a.what !== "the page /spring");
+    assert.deepEqual((await card(again.approvalId)).payload.files.map((x: { version: number }) => x.version), [2]);
+    await approve(again.approvalId, marketer);
+  });
+
+  test("old versions are cleaned up once nothing points at them", async () => {
+    // The page now holds v2 and the item's v1 approval was replaced.
+    const swept = await k.post("/test/files/sweep", {});
+    assert.ok(swept.body.removed >= 1, JSON.stringify(swept.body));
+    const i = await info(f.id);
+    assert.deepEqual(i.uses.versions.map((v: { version: number }) => v.version), [2]);
+    assert.deepEqual(i.uses.older.pages, []);
+    assert.equal((await pub(`/_os/m/${f.id}/v1/hero.png`)).status, 404, "its public address is gone with it");
+    assert.equal((await bytesOf(`/files/${f.id}?v=1`)).status, 404);
+    // Usage counts the versions kept, so the quota is not fooled.
+    const usage = (await A.get("/settings/files", owner)).body.usage;
+    assert.ok(usage.bytes >= PNG_B.length);
+  });
+
+  test("a version pinned only by a page waiting for sign-off is kept by the sweep", async () => {
+    const g = await uploaded(PNG_A, "waiting.png");
+    await mailCall("GATE", "publish", [{ path: "/waiting", title: "Waiting", html: `<img src="${g.publicPath}" alt="x">` }]);
+    assert.equal((await save(owner, EDIT, "crop", g.id, PNG_C)).status, 200);
+    await k.post("/test/files/sweep", {});
+    const i = await info(g.id);
+    assert.deepEqual(i.uses.versions.map((v: { version: number }) => v.version), [2, 1]);
+    assert.deepEqual(i.uses.older.waitingPages.map((p: { path: string; version: number }) => [p.path, p.version]), [["/waiting", 1]]);
+  });
+});
+
+describe("contact editors", () => {
+  test("an edit goes through crm.contacts.write as the person and is logged on the timeline", async () => {
+    const c = await A.post("/contacts", { name: "Ann", email: "ann.e@example.com" }, owner);
+    const id = c.body.contact.id;
+    const r = await A.post(`/plugins/${EDIT}/experiences/dedupe/call`, { write: "CRM.updateContact", target: id, input: { name: "Ann Example" } }, staff);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.result.contact.name.text, "Ann Example");
+    const tl = await A.get(`/contacts/${id}`, owner);
+    assert.match(JSON.stringify(tl.body), /in the editor of plugin pix-editor/);
+    // A plugin with only a contact panel (crm.contacts.read) cannot write.
+    const v = await A.post(`/plugins/${VIEW}/experiences/dedupe/call`, { write: "CRM.updateContact", target: id, input: { name: "X" } }, owner);
+    assert.equal(v.status, 403);
+    // The file editor is not a contact editor.
+    assert.equal((await A.post(`/plugins/${EDIT}/experiences/crop/call`, { write: "CRM.updateContact", target: id, input: { name: "X" } }, owner)).status, 403);
+    // A field the editor may not set.
+    assert.equal((await A.post(`/plugins/${EDIT}/experiences/dedupe/call`, { write: "CRM.updateContact", target: id, input: { notes: "x" } }, owner)).status, 400);
+  });
+
+  test("a contact merge goes through the core route the app's dialog calls, never through the channel", async () => {
+    const keep = (await A.post("/contacts", { name: "Bo", email: "bo@example.com" }, owner)).body.contact.id;
+    const other = (await A.post("/contacts", { name: "Bo Dup", phone: "+15145550123", email: "bo.dup@example.com" }, owner)).body.contact.id;
+    // The duplicate's express consent is not carried over: a merge never
+    // makes consent the person did not give for the kept contact.
+    assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    const consentOf = async (id: string) => (await A.get(`/contacts/${id}/consent`, owner)).body;
+    const before = await consentOf(keep);
+    assert.equal((await A.post(`/plugins/${EDIT}/experiences/dedupe/call`, { write: "merge", target: keep, input: { other } }, owner)).status, 400);
+    const asker = { plugin: EDIT, experience: "dedupe" };
+    assert.equal((await A.post(`/contacts/${keep}/merge`, { other, ...asker }, staff)).status, 403, "Owner or Marketer");
+    assert.equal((await A.post(`/contacts/${keep}/merge`, { other, plugin: VIEW, experience: "dedupe" }, owner)).status, 403, "not a contact editor");
+    const r = await A.post(`/contacts/${keep}/merge`, { other, ...asker }, marketer);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.contact.phone, "+15145550123", "an empty detail filled from the other");
+    assert.equal(r.body.contact.email, "bo@example.com");
+    assert.equal((await A.get(`/contacts/${other}`, owner)).status, 404);
+    const kept = await A.get(`/contacts/${keep}`, owner);
+    assert.match(JSON.stringify(kept.body), /merged another contact into this one, asked for by the editor of plugin pix-editor/);
+    assert.match(JSON.stringify(await log(EDIT)), /asked for a contact merge, which a marketer confirmed/);
+    assert.equal((await A.post(`/contacts/${keep}/merge`, { other: keep }, owner)).status, 400);
+    const after = await consentOf(keep);
+    assert.deepEqual(after.consent, before.consent, "no consent made by the merge");
+    assert.equal(after.stops.email.withdrawal, null);
+    // A withdrawal is carried over: the person said stop.
+    const old = (await A.post("/contacts", { name: "Bo Old", email: "bo.old@example.com" }, owner)).body.contact.id;
+    assert.equal((await A.post(`/contacts/${old}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    assert.equal((await A.post(`/contacts/${keep}/merge`, { other: old }, owner)).status, 200);
+    assert.notEqual((await consentOf(keep)).stops.email.withdrawal, null, "the withdrawal moved to the kept contact");
+  });
+});
+
+describe("a preview", () => {
+  test("stays isolated: its frame cannot save, and its MEDIA sees no real file", async () => {
+    const real = await uploaded(PNG_A, "real.png");
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "preview" }, owner);
+    const mcp = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await mcp.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      const r = (await mcp.callTool({ name: "preview_plugin", arguments: { bundle: editorBundle("pix-draft") } })) as { isError?: boolean; content: { text: string }[] };
+      assert.notEqual(r.isError, true, r.content.map((c) => c.text).join(""));
+      const previewId = JSON.parse(r.content.map((c) => c.text).join("")).previewId;
+      const listed = await k.post(`/test/previews/${previewId}/actions/call`, { input: { o: { binding: "MEDIA", method: "list", args: [{}] } } });
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.ok(!JSON.stringify(listed.body).includes(real.id), "no real file in a preview");
+      // The editor exists only in the preview: the app's routes do not know it.
+      const s = await save(owner, "pix-draft", "crop", real.id, PNG_B);
+      assert.equal(s.status, 404, JSON.stringify(s.body));
+      assert.ok((await bytesOf(`/files/${real.id}`)).bytes.equals(PNG_A));
+    } finally {
+      await mcp.close().catch(() => {});
+    }
+  });
+});
+
+describe("the install card", () => {
+  test("lists editors and media.write in plain words", () => {
+    const text = textContent(bundleView(null, editorBundle("pix-card")));
+    assert.match(text, /Adds an editor for files, "Open with" on each file in Media: .*Crop/);
+    assert.match(text, /It may save new versions of the file it is opened on, when an Owner or a Marketer saves \(media\.write\)/);
+    assert.match(text, /It never publishes or sends/);
+    assert.match(text, /Adds an editor for contacts, "Open with" on each contact: .*Dedupe/);
+    assert.match(text, /ask to merge another contact into it, which happens only if the person confirms/);
+    assert.match(text, /Edit your files/, "the scope's title");
+    assert.match(text, /a file that a page or an email uses keeps the version that was approved/, "the scope's consent text");
+  });
+});
