@@ -541,7 +541,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     // chain. The plugin must still be one that receives that post: the
     // page's own plugin, or one holding forms.read.
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at FROM events WHERE id = ?").bind(cause.rootId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string }>() : null;
-    if (!ev || ev.type !== trigger.event) bad(`this item sends each time its trigger fires: only while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
+    if (!ev || ev.type !== trigger.event) bad(`this item sends only when its trigger fires: while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
     const payload = JSON.parse(ev!.payload) as { contactId?: unknown; path?: unknown };
     const m = await plugins(env, plugin).manifest();
     if (!m || !(await mayReceiveNow(env, m, ev!.type, ev!.caused_by))) bad(`plugin ${plugin} does not receive this ${ev!.type} event`);
