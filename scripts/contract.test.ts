@@ -374,6 +374,9 @@ describe("worker.ts imports", () => {
     ["value import from the contract", 'import { Plugin as P } from "@opensignoff/contract/v0";', "worker.value-import"],
     ["dynamic import", 'const m = await import("lodash");', "worker.dynamic-import"],
     ["dynamic import of a computed name", "const name = 'lo' + 'dash'; const m = import(name);", "worker.dynamic-import"],
+    ["dynamic import with a space", 'const m = await import ("lodash");', "worker.dynamic-import"],
+    ["dynamic import in a spread", 'const m = { ...import("lodash") };', "worker.dynamic-import"],
+    ["dynamic import as a spread argument", 'f(...import("lodash"));', "worker.dynamic-import"],
     ["require", 'const fs = require("fs");', "worker.require"],
     ["import with no spaces", 'import{chunk}from"lodash";', "worker.import"],
     ["namespace import with no spaces", 'import*as _ from"lodash";', "worker.import"],
@@ -386,6 +389,13 @@ describe("worker.ts imports", () => {
   for (const [name, code, expected] of cases) {
     test(name, () => expectOnly(mutate((p) => worker(p, code)), expected, { file: "worker.ts", path: "line 1" }));
   }
+  test("a dynamic import on a later line is refused there", () =>
+    expectOnly(mutate((p) => worker(p, 'const x = 1;\nconst m = await import(\n  "lodash");')), "worker.dynamic-import", { file: "worker.ts", path: "line 2" }));
+  test("MEDIA.import(...) is a method call, not a dynamic import (issue #279)", () => {
+    for (const code of ['const f = (ctx: any) => ctx.env.MEDIA.import({ url: "https://files.example.com/a.png" });', 'const g = (m: any) => m?.import({ url: "x" });']) {
+      assert.deepEqual(validateBundle(mutate((p) => worker(p, code))).errors, [], code);
+    }
+  });
   test("no default export", () =>
     expectOnly(mutate((p) => (p.files["worker.ts"] = p.files["worker.ts"].replace("export default {", "const plugin = {"))), "worker.default-export"));
 });
