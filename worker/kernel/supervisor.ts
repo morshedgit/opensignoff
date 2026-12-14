@@ -538,7 +538,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         await clearLeftoverFileFields(this.env, manifest.name);
         await deletePluginThings(this.env, manifest.name);
       } catch (err) {
-        return { ok: false, status: 409, error: `could not delete the contact or file field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+        return { ok: false, status: 409, error: `could not delete the contact field values, file field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
       }
     }
     if (kept && opts.keptData === "clean") {

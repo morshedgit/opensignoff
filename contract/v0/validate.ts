@@ -843,8 +843,6 @@ function checkManifest(m: Manifest, add: Add): void {
       if (f.max !== undefined && !["text", "longtext", "number"].includes(f.type)) add("manifest.file-field", F, `${at}/max`, "max is only for text, longtext and number fields");
       if (f.max !== undefined && (f.type === "text" || f.type === "longtext") && !(Number.isInteger(f.max) && f.max >= 1 && f.max <= FILE_FIELD_TEXT_CEILING)) add("manifest.file-field", F, `${at}/max`, `the most characters is a whole number from 1 to ${FILE_FIELD_TEXT_CEILING}`);
     });
-  } else if (scopes.has("media.fields")) {
-    add("manifest.file-field", F, "/scopes", "media.fields is declared but the manifest lists no media.fields");
   }
   // Issue #295: actions on a file or a contact are the plugin's own, take
   // the id under fileId or contactId (the app sends it), and ask for

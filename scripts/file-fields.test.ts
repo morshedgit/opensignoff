@@ -107,9 +107,8 @@ describe("the validator (issue #295)", () => {
     assert.deepEqual(codes(other()), []);
   });
 
-  test("file fields and media.fields come together", () => {
+  test("file fields need media.fields", () => {
     assert.ok(codes(tagger({ scopes: ["crm.fields.write", "crm.contacts.read"] })).includes("manifest.scope-missing /media/fields"));
-    assert.ok(codes(tagger({ media: { actions: ["caption"] } })).includes("manifest.file-field /scopes"));
   });
 
   test("a field's options, min and max fit its type", () => {
