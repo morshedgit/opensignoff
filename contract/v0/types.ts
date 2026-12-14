@@ -670,3 +670,65 @@ export interface Plugin<S extends ScopeName = never> {
   // Called when an approval this plugin caused is decided. No scope needed.
   approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;
 }
+
+// ---------------------------------------------------------------------------
+// Experience frames (added since 0.7, issue #296; docs/contract.md section 6b)
+//
+// A manifest experience runs experiences/<id>.js: plain JavaScript (no
+// TypeScript, no imports, no modules), run as a classic script in a frame
+// with `sandbox="allow-scripts"` and an opaque origin. Its CSP allows no
+// network at all (no fetch, XHR, WebSocket, beacon, remote script, style,
+// font or image), no forms, no popups, no nested frames and no workers, and
+// the opaque origin has no cookies or storage. Images load only from data:
+// and blob: URLs and from the signed file addresses MEDIA results carry.
+// The only way to data is `window.opensignoff` below: every call goes to
+// the kernel, which checks it against this plugin's scopes and the
+// signed-in person's role, limits how many calls a person makes, and writes
+// each to the plugin log. Text in the results that a person or another
+// system wrote is wrapped as untrusted (UntrustedText): put it in the page
+// with textContent, never innerHTML.
+//
+// The app draws "From the plugin <name> (<id>)" above the frame, outside it.
+// A frame may not ask for passwords, keys or payment details (the validator
+// warns on password and card fields). If the code throws, never connects,
+// or stops answering, the app shows its own screen instead and logs the
+// failure in the plugin log.
+// ---------------------------------------------------------------------------
+
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+
+// Where the frame is. `kind` for kind.view and thing.panel; `id` for a
+// panel: the file's, contact's or thing's id.
+export type ExperienceContext = {
+  readonly plugin: string;
+  readonly experience: string;
+  readonly mount: ExperienceMount;
+  readonly kind?: string;
+  readonly id?: string;
+  // The person's role, to show or hide controls (the kernel checks every
+  // call itself).
+  readonly role: "owner" | "marketer" | "staff";
+};
+
+// The calls a frame may make: the read methods of this plugin's own stubs,
+// with the same arguments and results. Each needs the scope it needs in
+// worker.ts (MEDIA: media.read; CRM: crm.contacts.read; STORE: store.read).
+// In MEDIA results a raster image's previewUrl is signed for 10 minutes so
+// an <img> in the frame can load it.
+export type ExperienceOp = "MEDIA.list" | "MEDIA.get" | "CRM.getContact" | "CRM.findContacts" | "CRM.searchContacts" | "STORE.list" | "STORE.get";
+
+export interface ExperienceApi {
+  // Resolves once the app has connected the frame, with where it is.
+  ready(): Promise<ExperienceContext>;
+  // One read, for example call("MEDIA.list", [{ type: "image", limit: 50 }]).
+  call(op: ExperienceOp, args: JsonValue[]): Promise<JsonValue>;
+  // Runs one of the actions the manifest lists for this experience as the
+  // signed-in person (its roles apply) and returns what it returns.
+  action(name: string, input: JsonObject): Promise<JsonValue>;
+  // Opens a core screen in the app: a file, a contact or a thing.
+  open(target: { readonly file: string } | { readonly contact: string } | { readonly kind: string; readonly id: string }): void;
+  // Asks the app for a frame this tall, in CSS pixels (120 to 4000).
+  resize(height: number): void;
+  // Gives up: the app shows its own screen and logs the message.
+  fail(message: string): void;
+}

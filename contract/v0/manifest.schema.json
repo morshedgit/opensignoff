@@ -1082,6 +1082,66 @@
           }
         }
       }
+    },
+    "experiences": {
+      "description": "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin and no network: it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "mount"
+        ],
+        "properties": {
+          "id": {
+            "description": "Names the code file experiences/<id>.js.",
+            "$ref": "#/$defs/identifier"
+          },
+          "title": {
+            "description": "The switcher's or the tab's label, for example \"Gallery\".",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "description": "What it shows, in plain words, for the install card.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "mount": {
+            "description": "media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read).",
+            "enum": [
+              "media.view",
+              "contacts.view",
+              "kind.view",
+              "file.panel",
+              "contact.panel",
+              "thing.panel"
+            ]
+          },
+          "kind": {
+            "description": "For kind.view and thing.panel only: one of this plugin's kinds by its short name, or any kind by its full name \"<plugin>.<name>\".",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90
+          },
+          "actions": {
+            "description": "This plugin's actions the frame may call (opensignoff.action). Each runs as the signed-in person, so its roles apply; a send or publish it asks for still waits for sign-off.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

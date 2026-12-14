@@ -1,0 +1,240 @@
+// Experience frames (issue #296, docs/kernel.md section 27): a plugin's own
+// script on a core screen, as a view mode of Media, Contacts or a kind's
+// list, or as a panel on a file, a contact or a thing.
+//
+// The frame is the one place plugin code runs in the person's browser, so
+// every part of it is the kernel's:
+//   - the document: the kernel's bootstrap and the plugin's code, both
+//     inline and both named by their SHA-256 in the CSP, so nothing else runs;
+//   - the CSP: `sandbox allow-scripts` (an opaque origin even when the
+//     address is opened on its own, so the session cookie and the app's
+//     storage are out of reach), no network at all (`connect-src 'none'` and
+//     `default-src 'none'`), images only from data:, blob: and the kernel's
+//     own signed file addresses, no forms, no nested frames, no workers;
+//   - the channel: `window.opensignoff`, which posts each call to the app;
+//     the app forwards it to POST .../call, where the supervisor checks it
+//     against the allow-list below, the plugin's scopes and the person's
+//     role, limits how many calls a person makes, and the route writes it to
+//     the plugin log.
+// The app draws the "From the plugin" strip outside the frame and falls back
+// to its own screen when the frame fails (src/shell/experience.ts).
+import { bindingsFor, effectiveScopes, EXPERIENCE_SCRIPT_BREAK, type ExperienceDecl, type Manifest } from "../../contract/v0/validate.ts";
+import type { ExperienceOp } from "../../contract/v0/types.ts";
+import type { Role } from "./identity.ts";
+
+const ANY: readonly Role[] = ["owner", "marketer", "staff"];
+
+// The reads a frame may make: the read methods of the plugin's own stubs.
+// Each also names the roles that may make it, the same as the app's own
+// routes for that data (every role reads contacts, files and the store).
+export const EXPERIENCE_OPS: Record<ExperienceOp, { binding: string; method: string; roles: readonly Role[] }> = {
+  "MEDIA.list": { binding: "MEDIA", method: "list", roles: ANY },
+  "MEDIA.get": { binding: "MEDIA", method: "get", roles: ANY },
+  "CRM.getContact": { binding: "CRM", method: "getContact", roles: ANY },
+  "CRM.findContacts": { binding: "CRM", method: "findContacts", roles: ANY },
+  "CRM.searchContacts": { binding: "CRM", method: "searchContacts", roles: ANY },
+  "STORE.list": { binding: "STORE", method: "list", roles: ANY },
+  "STORE.get": { binding: "STORE", method: "get", roles: ANY },
+};
+export const isExperienceOp = (op: unknown): op is ExperienceOp => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
+
+// One call from a frame: a read, or one of the plugin's own actions.
+export type ChannelCall = { kind: "read"; op: ExperienceOp; args: unknown[] } | { kind: "action"; name: string; input: Record<string, unknown> };
+export const MAX_CHANNEL_ARGS = 4;
+export const MAX_CHANNEL_BODY = 16 * 1024;
+
+// What the request body asked for, or why it is not a call.
+export function parseChannelCall(body: Record<string, unknown>): ChannelCall | string {
+  if (JSON.stringify(body).length > MAX_CHANNEL_BODY) return `A call is at most ${MAX_CHANNEL_BODY} bytes.`;
+  if (typeof body.action === "string") {
+    const input = body.input ?? {};
+    if (!input || typeof input !== "object" || Array.isArray(input)) return "input must be an object.";
+    return { kind: "action", name: body.action, input: input as Record<string, unknown> };
+  }
+  if (!isExperienceOp(body.op)) return `op must be one of ${Object.keys(EXPERIENCE_OPS).join(", ")}.`;
+  const args = body.args ?? [];
+  if (!Array.isArray(args) || args.length > MAX_CHANNEL_ARGS) return `args must be a list of at most ${MAX_CHANNEL_ARGS} values.`;
+  return { kind: "read", op: body.op, args };
+}
+
+// Why this call may not run, in the order the kernel checks: the
+// experience exists, the call is on its allow-list, the plugin holds the
+// scope, and the person's role may make it. Null when it may. An action's
+// own roles are checked again by callAction, as for every action.
+export type ChannelRefusal = { status: 403 | 404; code: string; message: string };
+export function channelRefusal(m: Manifest, experience: string, call: ChannelCall, role: Role): ChannelRefusal | null {
+  const e = (m.experiences ?? []).find((x) => x.id === experience);
+  if (!e) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
+  if (call.kind === "action") {
+    if (!(e.actions ?? []).includes(call.name)) return { status: 403, code: "experience.action", message: `The experience ${experience} may not run the action ${call.name}: the manifest does not list it for this experience.` };
+    const def = m.actions.find((a) => a.name === call.name);
+    if (def?.roles !== undefined && !def.roles.includes(role)) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
+    return null;
+  }
+  const op = EXPERIENCE_OPS[call.op];
+  const granted = bindingsFor(effectiveScopes(m.scopes).filter((s) => READS.has(s)));
+  if (!granted[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
+  if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
+  return null;
+}
+// The read scopes a frame's reads may use; never a write, a send or the
+// network, whatever else the plugin holds.
+const READS = new Set(["media.read", "crm.contacts.read", "store.read"]);
+
+// How many calls one person's frames of one plugin may make: a frame that
+// loops is cut off and the rest of the app keeps working. Counted by the
+// plugin's supervisor, in memory.
+export const CHANNEL_LIMIT = { calls: 120, windowMs: 60_000 };
+export class CallWindow {
+  readonly #hits = new Map<string, number[]>();
+  readonly limit: number;
+  readonly windowMs: number;
+  constructor(limit = CHANNEL_LIMIT.calls, windowMs = CHANNEL_LIMIT.windowMs) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+  }
+  // True and counted when `key` has room; false when it is over the limit.
+  admit(key: string, now = Date.now()): boolean {
+    const since = now - this.windowMs;
+    const kept = (this.#hits.get(key) ?? []).filter((t) => t > since);
+    if (kept.length >= this.limit) {
+      this.#hits.set(key, kept);
+      return false;
+    }
+    kept.push(now);
+    this.#hits.set(key, kept);
+    if (this.#hits.size > 1000) for (const [k, v] of this.#hits) if (!v.some((t) => t > since)) this.#hits.delete(k);
+    return true;
+  }
+}
+
+// The kernel's part of every frame, run before the plugin's code: removes
+// WebRTC (it can reach the network around a CSP), then offers
+// `window.opensignoff` and says hello to the app. The app answers with a
+// token for this frame and where it is; every later message carries the
+// token. A throw, a rejected promise nobody caught, or `fail()` reports a
+// crash, held until the app has connected. Fixed text: its hash is in the
+// CSP.
+export const EXPERIENCE_BOOTSTRAP = `(function () {
+  "use strict";
+  var w = window;
+  ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "RTCIceTransport", "RTCDtlsTransport", "RTCSctpTransport", "RTCSessionDescription", "RTCIceCandidate"].forEach(function (k) {
+    try { delete w[k]; } catch (e) {}
+    try { Object.defineProperty(w, k, { value: undefined, writable: false, configurable: false }); } catch (e) {}
+  });
+  var parent = w.parent, token = null, context = null, seq = 0, waits = {}, readyQ = [], held = null;
+  function post(m) { parent.postMessage(m, "*"); }
+  function send(m) { m.token = token; post(m); }
+  function fail(message) {
+    var text = String(message == null ? "" : message).slice(0, 500);
+    if (token === null) { if (held === null) held = text; } else send({ type: "fail", message: text });
+  }
+  w.addEventListener("message", function (e) {
+    if (e.source !== parent) return;
+    var m = e.data;
+    if (!m || typeof m !== "object") return;
+    if (m.type === "init") {
+      if (token !== null || typeof m.token !== "string") return;
+      token = m.token;
+      context = Object.freeze(m.context && typeof m.context === "object" ? m.context : {});
+      if (held !== null) { send({ type: "fail", message: held }); return; }
+      readyQ.splice(0).forEach(function (r) { r(context); });
+      return;
+    }
+    if (token === null || m.token !== token) return;
+    if (m.type === "ping") { send({ type: "pong" }); return; }
+    if (m.type === "result" && typeof m.seq === "number" && waits[m.seq]) {
+      var cb = waits[m.seq];
+      delete waits[m.seq];
+      if (m.ok) cb[0](m.value); else cb[1](new Error(String(m.error || "The call was refused.")));
+    }
+  });
+  w.addEventListener("error", function (e) { fail(e && e.message ? e.message : "The script failed."); });
+  w.addEventListener("unhandledrejection", function (e) { var r = e && e.reason; fail(r && r.message ? r.message : String(r)); });
+  function request(m) {
+    return new Promise(function (resolve, reject) {
+      if (token === null) { reject(new Error("Wait for opensignoff.ready() first.")); return; }
+      m.seq = ++seq;
+      waits[m.seq] = [resolve, reject];
+      send(m);
+    });
+  }
+  var api = Object.freeze({
+    ready: function () { return new Promise(function (r) { if (context) r(context); else readyQ.push(r); }); },
+    call: function (op, args) { return request({ type: "call", op: String(op), args: Array.isArray(args) ? args : [] }); },
+    action: function (name, input) { return request({ type: "action", name: String(name), input: input && typeof input === "object" ? input : {} }); },
+    open: function (target) { if (token !== null) send({ type: "open", target: target }); },
+    resize: function (height) { if (token !== null) send({ type: "resize", height: Number(height) }); },
+    fail: function (message) { fail(message); }
+  });
+  Object.defineProperty(w, "opensignoff", { value: api, writable: false, configurable: false, enumerable: true });
+  post({ type: "hello" });
+})();`;
+
+export async function scriptHash(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  let bin = "";
+  for (const b of digest) bin += String.fromCharCode(b);
+  return `'sha256-${btoa(bin)}'`;
+}
+
+// The frame's CSP. `origin` is the kernel's own origin (the address the
+// frame was asked at): signed file addresses are the only images from the
+// network, and only under /api/files/.
+export function experienceCsp(origin: string, hashes: readonly string[]): string {
+  return [
+    "sandbox allow-scripts",
+    "default-src 'none'",
+    `script-src ${hashes.join(" ")}`,
+    "style-src 'unsafe-inline'",
+    `img-src data: blob: ${origin}/api/files/`,
+    "font-src data:",
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "object-src 'none'",
+    "manifest-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
+
+// Features the frame never gets, whatever its code asks for.
+export const EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), publickey-credentials-get=(), clipboard-read=(), clipboard-write=()";
+
+// The whole frame: the theme's variables, the bootstrap, then the plugin's
+// code. Null when the code could end its <script> element (the validator
+// refuses such a bundle; this is the kernel's own check).
+export async function experienceResponse(o: { origin: string; code: string; style: string; root: string }): Promise<Response | null> {
+  if (EXPERIENCE_SCRIPT_BREAK.test(o.code)) return null;
+  const hashes = [await scriptHash(EXPERIENCE_BOOTSTRAP), await scriptHash(o.code)];
+  const html = `<!DOCTYPE html>${o.root}<head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${o.style}<script>${EXPERIENCE_BOOTSTRAP}</script></head><body><script>${o.code}</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": experienceCsp(o.origin, hashes),
+      "permissions-policy": EXPERIENCE_PERMISSIONS,
+      "cross-origin-resource-policy": "same-origin",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
+
+// Why a frame was given up, as the app reports it.
+export const FAILURE_REASONS = { timeout: "did not start in time", crash: "stopped with an error", unresponsive: "stopped answering", navigated: "tried to leave its frame" } as const;
+export type FailureReason = keyof typeof FAILURE_REASONS;
+
+// Mounts in plain words, for the install card and the log.
+export const MOUNT_WORDS: Record<ExperienceDecl["mount"], string> = {
+  "media.view": "a view of Media",
+  "contacts.view": "a view of Contacts",
+  "kind.view": "a view of a list",
+  "file.panel": "a panel on each file",
+  "contact.panel": "a panel on each contact",
+  "thing.panel": "a panel on each item",
+};
