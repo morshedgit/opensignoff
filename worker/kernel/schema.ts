@@ -8,8 +8,8 @@
 // and migrate() finds the migration recorded.
 //
 // Append only: never edit a migration that has shipped, add a new one.
-// Nothing had shipped when the earlier steps were folded into 0043_schema
-// (issue #294); migrate() below says how a database that has them starts.
+// The earlier steps were folded into 0043_schema (issue #294), before any
+// release counted on them; migrate() below says how a database that has them starts.
 // scripts/fixtures/kernel-schema.json is the schema a new database ends with
 // (scripts/kernel-schema.ts).
 import type { KernelEnv } from "./env.ts";
@@ -573,12 +573,13 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
   },
 ];
 
-// Issue #294: the steps before 0043_schema were folded into it before
-// anything shipped. Their names sort before it, so a database that recorded
-// them is not "ahead". A database that recorded the last of them (0042) has
+// Issue #294: the steps before 0043_schema were folded into it. Their names
+// sort before it, so a database that recorded them is not "ahead". A database
+// that recorded the last of them (0042, in every release from 0.11.0) has
 // exactly the tables 0043_schema makes, so migrate() records 0043_schema there
-// without running it. A database that stopped part way through them is not
-// marked: 0043_schema then fails on its first CREATE TABLE and nothing starts.
+// without running it. A database that stopped part way through them is
+// refused before anything is written (SchemaBehindError), with a 503 like a
+// database that is ahead.
 const BASELINE = "0043_schema";
 const LAST_FOLDED = "0042_";
 
@@ -589,6 +590,15 @@ export class SchemaAheadError extends Error {
     super(`the database has kernel migrations this version does not know (${unknown.join(", ")}); was opensignoff rolled back?`);
     this.name = "SchemaAheadError";
     this.unknown = unknown;
+  }
+}
+
+// The database recorded some of the folded steps but not the last one: it
+// is from a release before 0.11.0.
+export class SchemaBehindError extends Error {
+  constructor() {
+    super("the database is from before opensignoff 0.11.0 (it has some of the kernel migrations folded into 0043_schema, but not 0042); update to 0.12.0 first, or start a new database");
+    this.name = "SchemaBehindError";
   }
 }
 
@@ -607,7 +617,9 @@ export async function migrate(db: D1Database, migrations = KERNEL_MIGRATIONS): P
   const known = new Set(migrations.map((m) => m.name));
   const unknown = [...done].filter((n) => !known.has(n) && n > BASELINE).sort();
   if (unknown.length > 0) throw new SchemaAheadError(unknown);
-  if (known.has(BASELINE) && !done.has(BASELINE) && [...done].some((n) => n.startsWith(LAST_FOLDED))) {
+  const folded = [...done].filter((n) => n < BASELINE);
+  if (known.has(BASELINE) && !done.has(BASELINE) && folded.length > 0 && !folded.some((n) => n.startsWith(LAST_FOLDED))) throw new SchemaBehindError();
+  if (known.has(BASELINE) && !done.has(BASELINE) && folded.some((n) => n.startsWith(LAST_FOLDED))) {
     await db.prepare("INSERT OR IGNORE INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").bind(BASELINE, new Date().toISOString()).run();
     done.add(BASELINE);
   }
@@ -644,20 +656,22 @@ export async function database(env: Pick<KernelEnv, "DB">): Promise<D1Database> 
 }
 
 export const SCHEMA_AHEAD_TEXT = "opensignoff is unavailable: its database is newer than this version. Please try again later.\n";
+export const SCHEMA_BEHIND_TEXT = "This database is from before 0.11.0. Update to 0.12.0 first, or start a new database.\n";
 
 // The schema guard at the kernel's three doors: the kernel API, /mcp and the
 // public router (api.ts, mcp.ts, public-site.ts), in both modes. When the
-// database is ahead of this code it answers a plain 503 and logs why, before
-// any handler runs, so nothing is written; null otherwise. Other database
+// database is ahead of this code, or from before 0.11.0 (SchemaBehindError),
+// it answers a plain 503 and logs why, before any handler runs, so nothing is
+// written; null otherwise. Other database
 // errors are not answered here: the handler meets them as before.
 export async function schemaRefusal(env: Pick<KernelEnv, "DB">): Promise<Response | null> {
   try {
     await database(env);
     return null;
   } catch (err) {
-    if (!(err instanceof SchemaAheadError)) return null;
+    if (!(err instanceof SchemaAheadError) && !(err instanceof SchemaBehindError)) return null;
     console.error(`opensignoff: refusing /api, /mcp and the public routes: ${err.message}`);
-    return new Response(SCHEMA_AHEAD_TEXT, {
+    return new Response(err instanceof SchemaAheadError ? SCHEMA_AHEAD_TEXT : SCHEMA_BEHIND_TEXT, {
       status: 503,
       headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" },
     });

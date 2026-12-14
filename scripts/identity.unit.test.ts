@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { b64, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
-import { database, KERNEL_MIGRATIONS, migrate, SchemaAheadError, schemaRefusal, SCHEMA_AHEAD_TEXT } from "../worker/kernel/schema.ts";
+import { database, KERNEL_MIGRATIONS, migrate, SchemaAheadError, SchemaBehindError, schemaRefusal, SCHEMA_AHEAD_TEXT, SCHEMA_BEHIND_TEXT } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { createMcpToken, mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
 import { fakeD1, type D1Like } from "./fake-d1.ts";
@@ -71,15 +71,20 @@ describe("schema (issue #294)", () => {
     assert.equal((await checkLogin(env, { email: "old@example.test", password: "old-password-123" })).ok, true);
   });
 
-  test("negative: a database stopped part way through the folded steps is not marked, and does not start", async () => {
+  test("negative: a database stopped part way through the folded steps is refused before anything is written, with a 503", async () => {
     const db = fakeD1();
     await migrate(db as any);
     db.raw.prepare("DELETE FROM _kernel_migrations").run();
     for (const n of FOLDED.slice(0, 20)) db.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").run(n, now());
     const before = master(db);
-    await assert.rejects(migrate(db as any), (err: unknown) => !(err instanceof SchemaAheadError) && /already exists/.test(String(err)));
+    await assert.rejects(migrate(db as any), (err: unknown) => err instanceof SchemaBehindError);
     assert.deepEqual(recorded(db), FOLDED.slice(0, 20));
     assert.equal(master(db), before);
+    const r = await schemaRefusal({ DB: db } as any);
+    assert.equal(r?.status, 503);
+    assert.equal(await r?.text(), SCHEMA_BEHIND_TEXT);
+    assert.equal(SCHEMA_BEHIND_TEXT, "This database is from before 0.11.0. Update to 0.12.0 first, or start a new database.\n");
+    assert.match(r?.headers.get("content-type") ?? "", /^text\/plain/);
   });
 
   test("two isolates racing: the one that loses finds the migration recorded and carries on", async () => {
