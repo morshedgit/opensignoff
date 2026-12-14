@@ -33,6 +33,7 @@ ui.json                  required
 worker.ts                required
 migrations/NNNN_name.sql zero or more, numbered from 0001 with no gaps
 icon.svg or icon.png     optional, the plugin's icon (added since 0.7)
+experiences/<id>.js      one per manifest experience (added since 0.7, section 6b)
 ```
 
 - No other file. At most 1 MiB in all (`bundle.too-large`).
@@ -242,6 +243,22 @@ A keep rule is `{ input | param, field, keep: "first" | "latest" }`: a form inpu
 | `ApprovalCard` | The approval tickets this plugin created and their state. Needs a scope that creates tickets. |
 | `View` | The plugin's own HTML, from a query action that returns `{ html }` (at most 200 KiB), in a sandboxed frame with no scripts and no access to the app. Styles, images and fonts load from any address. The frame carries the `--os-*` variables of the active theme (section 3; the app's own values when none is active): use them, never fixed colours or fonts, so the screen follows the theme in light and dark. |
 
+### 6b. Experience frames (added since 0.7, issue #296)
+
+What declarative UI and Views cannot do (zoom, a lightbox, keyboard and gesture browsing, drag and drop, maps, timelines) a plugin does in an experience frame: its own script, on a core screen.
+
+- **Declared** in the manifest: `experiences: [{ id, title, description?, mount, kind?, actions? }]`, up to 8. `mount` is one of:
+  - `media.view`, `contacts.view`, `kind.view` (with `kind`): a view mode, an alternative to the core list, chosen with a switcher above it and remembered for the person in this browser;
+  - `file.panel`, `contact.panel`, `thing.panel` (with `kind`): a panel, a tab beside Details on one file, contact or thing.
+
+  Each needs the read scope of what it shows (`media.read`, `crm.contacts.read`, `store.read`; `manifest.scope-missing`). `kind` is one of the plugin's kinds or a full name `<plugin>.<name>` (`manifest.experience`). `actions` names the plugin's own actions the frame may run.
+- **The code** is `experiences/<id>.js`: plain JavaScript, no imports, run as a classic script. One file per experience and none other (`experience.file`), at most 256 KiB (`experience.too-large`), and never `</script` or `<!--` (`experience.script-break`): the kernel puts it inside a `<script>` element.
+- **The frame.** `sandbox="allow-scripts"` and nothing more: an opaque origin, no same-origin access, forms, popups, top navigation or downloads. The kernel serves it (`GET /api/plugins/<name>/experiences/<id>/frame`) with its own bootstrap and the code, both inline, under `sandbox allow-scripts; default-src 'none'; script-src` (the SHA-256 of those two scripts only)`; style-src 'unsafe-inline'; img-src data: blob: <origin>/api/files/; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`, and a `Permissions-Policy` that turns off camera, microphone, location, payment and the like. So: no `fetch`, XHR, WebSocket or beacon, no remote script, style, font or image, no `eval`, no cookies or storage (the origin is opaque). The bootstrap removes WebRTC, which can reach the network around a CSP. The frame carries the theme's `--os-*` variables.
+- **The channel** is the only way to data: `window.opensignoff` (`ExperienceApi` in `types.ts`). `await opensignoff.ready()` gives `{ plugin, experience, mount, kind?, id?, role }`. `call(op, args)` runs one of `MEDIA.list`, `MEDIA.get`, `CRM.getContact`, `CRM.findContacts`, `CRM.searchContacts`, `STORE.list`, `STORE.get`, with the arguments and results they have in `worker.ts` (a raster image's `previewUrl` comes signed for 10 minutes, so an `<img>` loads it). `action(name, input)` runs one of the experience's `actions` as the signed-in person. `open({ file } | { contact } | { kind, id })` opens a core screen; `resize(height)` asks for a height (120 to 4000 px); `fail(message)` gives up. The kernel checks every call against the plugin's scopes and the person's role, allows at most 120 calls a minute per person and experience, and writes each to the plugin log. Results hold untrusted text: set it with `textContent`.
+- **Marking.** The app draws "From the plugin <name> (<id>)" above the frame, outside it. A frame may not ask for passwords, keys or payment details; the validator warns on obvious password and card fields (`experience.sensitive-input`).
+- **Fallback.** A frame that does not connect within about 10 seconds, throws (a rejected promise nobody caught counts), stops answering, or loads another document is removed; the core screen shows with a notice and "Try again", and the plugin log says why.
+- **The install card** lists each mount in plain words ("Adds a view of Media: Gallery") and the actions each may run.
+
 ## 7. worker.ts
 
 ```ts
@@ -304,6 +321,7 @@ Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle tha
 - Issue #262: the scopes `media.read` and `media.import` and their stub `MEDIA` (`list`, `get`, `import`; section 5); `media.import` needs `http.allowedHosts`, like `http.read`. The Form field input `file` (section 6). A kernel of v0.7.0 or earlier refuses a bundle that uses them.
 - Issue #270, optional, so every valid bundle stays valid: the bundle's icon, `icon.svg` or `icon.png` (section 2). A kernel of v0.8.0 or earlier refuses a bundle that has one (`bundle.unknown-file`).
 - Issue #260, optional, so every valid bundle stays valid: the `ui.json` components `Summary` and `Section`, a `Form`'s `groups` (section 6), and a store kind's `detail` (section 3). A kernel or app without this addition refuses a bundle that uses them. `get_contract`'s guidance (`beforeYouBuild.layout`): lead with what matters, group the rest, fold technical details, and never show more than about 6 fields without grouping.
+- Issue #296, optional, so every valid bundle stays valid: the manifest field `experiences` and the bundle files `experiences/<id>.js` (sections 2 and 6b), the `ExperienceApi` types, and the warning `experience.sensitive-input`. A kernel without this addition refuses a bundle that uses them.
 - Issue #277, optional, so every valid bundle and theme stays valid: the theme's `mode`, `warning`, `canvas` and `borderStrong` colours, `buttons.primary`, `density`, `tracking`, `numbers` and `radiusSmall` (section 3), and the `--os-*` variables they set in every View frame. A kernel of v0.10.0 or earlier refuses a theme that uses them (an unknown theme field).
 
 ### What 0.7 adds
@@ -357,6 +375,6 @@ What differs:
 
 - **Approval is part of the scope.** Sending, spending, publishing and installing return a ticket and wait for a person.
 - **Storage is SQL with migrations** in the plugin's own database, plus the kernel's store for things people edit.
-- **No trusted tier.** Every plugin, first-party included, runs sandboxed. Rich content (email HTML, pages, views) is the plugin's own HTML, shown in sealed frames in the app and served as approved on the public site.
+- **A guarded tier, not a trusted one** (issue #296). Every plugin, first-party included, runs sandboxed. Rich content (email HTML, pages, views) is the plugin's own HTML, shown in sealed frames in the app and served as approved on the public site. Rich browsing runs the plugin's own script in an experience frame (section 6b): an opaque origin with no network, data only through a channel the kernel checks, marked as the plugin's and replaced by the core screen when it fails.
 - **No npm dependencies** and **no unrestricted network**.
 - **Actions, events and workflows are declared in the manifest**, so the MCP server, the UI checks and the consent screen read them without running plugin code.
