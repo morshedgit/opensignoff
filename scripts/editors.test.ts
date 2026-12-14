@@ -13,7 +13,10 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
 import { bundleView } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { textContent } from "../src/shell/vdom.ts";
+import type { ExperienceInfo } from "../src/shell/client.ts";
+import { ExperienceHost, mergeDialog, type FrameElement } from "../src/shell/experience.ts";
+import { findAll, textContent, type VElement } from "../src/shell/vdom.ts";
+import type { Contact } from "../contract/v0/types.ts";
 import { parseChannelCall } from "../worker/kernel/experience.ts";
 import { stampFiles, versionTypeProblem } from "../worker/kernel/media.ts";
 import { publicTarget } from "../worker/kernel/public-site.ts";
@@ -391,5 +394,98 @@ describe("the install card", () => {
     assert.match(text, /ask to merge another contact into it, which happens only if the person confirms/);
     assert.match(text, /Edit your files/, "the scope's title");
     assert.match(text, /a file that a page or an email uses keeps the version that was approved/, "the scope's consent text");
+  });
+});
+
+// The app's side (src/shell/experience.ts): an editor's writes go to the
+// item the tab is on, never an id the frame names; a merge waits for the
+// app's own dialog.
+describe("in the app", () => {
+  const FILE_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  function editorHost(info: ExperienceInfo, target: string, o: { confirm?: boolean } = {}) {
+    const posted: Record<string, unknown>[] = [];
+    const win = { postMessage: (m: Record<string, unknown>) => void posted.push(m) };
+    const el: FrameElement = { contentWindow: win, isConnected: true, style: { height: "" }, addEventListener: () => {} };
+    const saved: [string, string, string, number][] = [];
+    const calls: Record<string, unknown>[] = [];
+    const merged: [string, string, unknown][] = [];
+    const asked: [string, string][] = [];
+    const contact = (id: string) => ({ id, name: { kind: "untrusted_text", text: id }, email: null, phone: null }) as unknown as Contact;
+    const host = new ExperienceHost({
+      client: {
+        experienceCall: async (_p, _i, b) => (calls.push(b), { ok: true }),
+        experienceFailed: async () => {},
+        experienceSaveFile: async (p, i, fileId, blob) => (saved.push([p, i, fileId, blob.size]), { file: { id: fileId, version: 2 } }) as never,
+        getContact: async (id) => contact(id) as never,
+        mergeContacts: async (keep, other, asker) => (merged.push([keep, other, asker]), { contact: contact(keep) }) as never,
+      },
+      navigate: () => {},
+      changed: () => {},
+      timers: { set: () => 0, clear: () => {}, now: () => 0 },
+      token: () => "tok",
+      confirmMerge: async (a, b) => (asked.push([a.id, b.id]), o.confirm ?? true),
+    });
+    const key = host.register({ info, role: "owner", target });
+    host.attach(el, key);
+    const from = (data: Record<string, unknown>) => host.onMessage({ source: win, origin: "null", data: { ...data, token: "tok" } });
+    host.onMessage({ source: win, origin: "null", data: { type: "hello" } });
+    return { posted, saved, calls, merged, asked, from };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const CROP: ExperienceInfo = { plugin: EDIT, displayName: "Editor", id: "crop", title: "Crop", mount: "file.editor" };
+  const DEDUPE: ExperienceInfo = { plugin: EDIT, displayName: "Editor", id: "dedupe", title: "Dedupe", mount: "contact.editor" };
+  const NOTES: ExperienceInfo = { plugin: VIEW, displayName: "Viewer", id: "dedupe", title: "Card", mount: "contact.panel" };
+
+  test("a save goes to the file the tab is on, whatever the frame names", async () => {
+    const s = editorHost(CROP, FILE_ID);
+    s.from({ type: "save", seq: 1, bytes: new Uint8Array(PNG_B), contentType: "image/png", fileId: "11111111-1111-4111-8111-111111111111" });
+    await settle();
+    assert.deepEqual(s.saved, [[EDIT, "crop", FILE_ID, PNG_B.length]]);
+    assert.equal(s.posted.at(-1)?.ok, true);
+    // A file editor cannot update a contact or merge.
+    s.from({ type: "update", seq: 2, input: { name: "X" } });
+    s.from({ type: "merge", seq: 3, other: "c-2" });
+    await settle();
+    assert.deepEqual(s.calls, []);
+    assert.deepEqual(s.posted.slice(-2).map((m) => m.ok), [false, false]);
+  });
+
+  test("a panel cannot write; a contact editor updates its own contact", async () => {
+    const p = editorHost(NOTES, "c-1");
+    p.from({ type: "update", seq: 1, input: { name: "X" } });
+    p.from({ type: "save", seq: 2, bytes: new Uint8Array(PNG_B) });
+    await settle();
+    assert.deepEqual([p.calls, p.saved], [[], []]);
+    const e = editorHost(DEDUPE, "c-1");
+    e.from({ type: "update", seq: 1, input: { name: "Ann" }, target: "c-9" });
+    await settle();
+    assert.deepEqual(e.calls, [{ write: "CRM.updateContact", target: "c-1", input: { name: "Ann" } }]);
+  });
+
+  test("a merge only after the person's yes in the app's dialog", async () => {
+    const no = editorHost(DEDUPE, "c-1", { confirm: false });
+    no.from({ type: "merge", seq: 1, other: "c-2" });
+    await settle();
+    await settle();
+    assert.deepEqual(no.asked, [["c-1", "c-2"]]);
+    assert.deepEqual(no.merged, []);
+    assert.deepEqual(no.posted.at(-1)?.value, { merged: false });
+    const yes = editorHost(DEDUPE, "c-1");
+    yes.from({ type: "merge", seq: 1, other: "c-2" });
+    await settle();
+    await settle();
+    assert.deepEqual(yes.merged, [["c-1", "c-2", { plugin: EDIT, experience: "dedupe" }]]);
+    assert.equal((yes.posted.at(-1)?.value as { merged: boolean }).merged, true);
+    // The dialog names both and offers both choices.
+    let chose: boolean | null = null;
+    const d = mergeDialog({ id: "c-1", name: { text: "Ann" }, email: "a@example.com", phone: null } as never, { id: "c-2", name: null, email: null, phone: "+15145550123" } as never, (y) => (chose = y));
+    const text = textContent(d);
+    assert.match(text, /Merge these contacts\?/);
+    assert.match(text, /Ann a@example\.com, no phone/);
+    assert.match(text, /\(no name\) no email, \+15145550123/);
+    assert.match(text, /A stop on marketing email moves too; an agreement does not/);
+    const confirm = findAll(d, (n) => (n as VElement).attrs?.id === "merge-confirm")[0] as VElement;
+    (confirm.on.click as (e: unknown) => void)({});
+    assert.equal(chose, true);
   });
 });

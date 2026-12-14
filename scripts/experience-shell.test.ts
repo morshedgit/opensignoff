@@ -292,6 +292,19 @@ describe("view modes and panels", () => {
     assert.ok(byId(await s.x.detail(ME, "file", undefined, "f-1", core), "core"));
   });
 
+  // Issue #297: editors are tabs "Open with <title>"; a file editor only
+  // for an Owner or a Marketer, who alone may save.
+  test("editors: Open with, and a file editor never offered to Staff", async () => {
+    const crop: ExperienceInfo = { plugin: "pix", displayName: "Pix", id: "crop", title: "Crop", mount: "file.editor" };
+    const dedupe: ExperienceInfo = { plugin: "pix", displayName: "Pix", id: "dedupe", title: "Dedupe", mount: "contact.editor" };
+    const s = screens([NOTES, crop, dedupe]);
+    const tabs = async (who: WorkspaceUser, screen: "file" | "contact") => findAll(byId(await s.x.detail(who, screen, undefined, "x-1", core), "experience-tabs") ?? (core as never), (e) => e.tag === "button").map(textContent);
+    assert.deepEqual(await tabs(ME, "contact"), ["Details", "Notes", "Open with Dedupe"]);
+    assert.ok(byId(await s.x.detail(ME, "file", undefined, "f-1", core), "core"), "Staff: no file editor, the core screen as it is");
+    const owner = { ...ME, role: "owner" } as WorkspaceUser;
+    assert.deepEqual(await tabs(owner, "file"), ["Details", "Open with Crop"]);
+  });
+
   test("a kind's view modes and panels are only that kind's", async () => {
     const board: ExperienceInfo = { plugin: "maps", displayName: "Maps", id: "map", title: "Map", mount: "kind.view", kind: "maps.place" };
     const info: ExperienceInfo = { plugin: "maps", displayName: "Maps", id: "near", title: "Nearby", mount: "thing.panel", kind: "maps.place" };

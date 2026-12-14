@@ -340,15 +340,20 @@ export function mergeDialog(keep: ContactSummary, other: ContactSummary, choose:
   const who = (c: ContactSummary) => h("li", {}, h("strong", {}, one(c.name?.text ?? "(no name)")), ` ${c.email ?? "no email"}, ${c.phone ?? "no phone"}`);
   return h(
     "div",
-    { class: "dialog-body", id: "merge-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "merge-title" },
-    h("h2", { id: "merge-title" }, "Merge these contacts?"),
-    h("p", {}, "A plugin's editor asks to merge the second contact into the first. The first stays; the second goes. Its history, tags and plugin details move to the first; its name, email, phone and notes fill only what the first has empty. A stop on marketing email moves too; an agreement does not. This cannot be undone."),
-    h("ul", { id: "merge-contacts" }, who(keep), who(other)),
+    { class: "modal-wrap", id: "merge-dialog" },
+    h("button", { type: "button", class: "modal-scrim", id: "dialog-scrim", tabindex: "-1", "aria-label": "Close" }),
     h(
       "div",
-      { class: "actions" },
-      hOn("button", { type: "button", class: "primary", id: "merge-confirm" }, { click: () => choose(true) }, "Merge them"),
-      hOn("button", { type: "button", id: "merge-cancel" }, { click: () => choose(false) }, "Keep both"),
+      { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Merge these contacts?" },
+      h("h2", {}, "Merge these contacts?"),
+      h("p", {}, "A plugin's editor asks to merge the second contact into the first. The first stays; the second goes. Its history, tags and plugin details move to the first; its name, email, phone and notes fill only what the first has empty. A stop on marketing email moves too; an agreement does not. This cannot be undone."),
+      h("ul", { id: "merge-contacts" }, who(keep), who(other)),
+      h(
+        "div",
+        { class: "actions" },
+        hOn("button", { type: "button", class: "primary", id: "merge-confirm" }, { click: () => choose(true) }, "Merge them"),
+        hOn("button", { type: "button", id: "merge-cancel" }, { click: () => choose(false) }, "Keep both"),
+      ),
     ),
   );
 }

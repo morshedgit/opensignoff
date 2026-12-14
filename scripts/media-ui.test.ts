@@ -638,6 +638,34 @@ describe("the shell: the Media screen", () => {
     const staffPage = await new MediaView({ client: fakeClient().client, onChange() {}, navigate() {} }).render(STAFF, IMG);
     assert.equal(findAll(staffPage, (e) => e.attrs.id === "media-upload" || e.attrs.id === "media-delete").length, 0);
   });
+
+  // Issue #297: a file an editor saved while a page and an email use it.
+  test("versions: each listed, the older uses named, and Use the new version for an Owner or a Marketer only", async () => {
+    const v = (version: number, current: boolean, pub: boolean) => ({ version, name: "hero.png", contentType: "image/png", size: 1000, addedBy: "u1", plugin: version > 1 ? "pix" : null, addedAt: "2026-12-12T00:00:00Z", current, public: pub, previewUrl: `/api/files/${IMG}?v=${version}`, publicPath: `/_os/m/${IMG}/v${version}/hero.png` });
+    const info = async (id: string) => ({
+      file: { ...file(id, "hero.png"), version: 2 },
+      uses: {
+        pages: [],
+        things: [],
+        inUse: null,
+        versions: [v(2, true, false), v(1, false, true)],
+        older: { pages: [{ path: "/spring", title: "Spring", plugin: "pages", version: 1 }], items: [{ approvalId: "a1", itemId: "t1", kind: "gallery.promo", name: { kind: "untrusted_text", text: "Winter" }, state: "active", version: 1 }], waitingPages: [] },
+      },
+    });
+    const { client, calls } = fakeClient({ fileInfo: info, useLatestVersion: async () => (calls.push({ name: "useLatestVersion", args: [] }), { asked: [{ what: "the page /spring", approvalId: "p1" }, { what: "Winter", approvalId: "a2" }], refused: [] }) });
+    const view = new MediaView({ client, onChange() {}, navigate() {} });
+    const details = byId(await view.render(OWNER, IMG), "media-details");
+    assert.match(textContent(byId(details, "media-version-2")), /Version 2 \(shown in Media\)/);
+    assert.match(textContent(byId(details, "media-version-1")), new RegExp(`Version 1, public at /_os/m/${IMG}/v1/hero.png`));
+    assert.equal(findAll(byId(details, "media-version-1"), (e) => e.tag === "a")[0].attrs.href, `/api/files/${IMG}?v=1`);
+    assert.match(textContent(byId(details, "media-older-uses")), /The published page \/spring shows version 1.*Winter was approved with version 1/);
+    assert.equal(textContent(byId(details, "media-use-latest")), "Use the new version in 2 places");
+    await view.useLatest(IMG);
+    assert.ok(calls.some((c) => c.name === "useLatestVersion"));
+    const staff = await new MediaView({ client, onChange() {}, navigate() {} }).render(STAFF, IMG);
+    assert.equal(findAll(staff, (e) => e.attrs.id === "media-use-latest").length, 0);
+    assert.ok(findAll(staff, (e) => e.attrs.id === "media-versions").length, "Staff still sees the versions");
+  });
 });
 
 describe("the new screen parts use theme variables and pass AA in light and dark", () => {
