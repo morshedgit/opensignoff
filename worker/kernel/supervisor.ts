@@ -744,9 +744,13 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   async experienceCall(experience: string, call: ChannelCall, actor: { userId: string; role: Role }): Promise<{ ok: true; result: unknown } | { ok: false; status: number; code: string; error: string }> {
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
+    // Counted first, so refused calls use up the budget too and cannot
+    // flood the plugin log.
+    // Calls naming an experience the plugin does not have share one budget.
+    const known = (manifest.experiences ?? []).some((e) => e.id === experience);
+    if (!this.#frameCalls.admit(`${actor.userId}/${known ? experience : "?"}`)) return { ok: false, status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
     const refused = channelRefusal(manifest, experience, call, actor.role);
     if (refused) return { ok: false, status: refused.status, code: refused.code, error: refused.message };
-    if (!this.#frameCalls.admit(`${actor.userId}/${experience}`)) return { ok: false, status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
     if (call.kind === "action") {
       const r = await this.callAction(call.name, call.input, { origin: "ui", actor });
       return r.ok ? { ok: true, result: r.result } : { ok: false, status: r.status, code: r.status === 403 ? "action.forbidden" : r.status === 400 ? "input.invalid" : "action.refused", error: r.error };

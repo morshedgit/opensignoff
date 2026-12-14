@@ -676,9 +676,10 @@ export interface Plugin<S extends ScopeName = never> {
 //
 // A manifest experience runs experiences/<id>.js: plain JavaScript (no
 // TypeScript, no imports, no modules), run as a classic script in a frame
-// with `sandbox="allow-scripts"` and an opaque origin. Its CSP allows no
-// network at all (no fetch, XHR, WebSocket, beacon, remote script, style,
-// font or image), no forms, no popups, no nested frames and no workers, and
+// with `sandbox="allow-scripts"` and an opaque origin. Its CSP blocks
+// every request (no fetch, XHR, WebSocket, beacon, remote script, style,
+// font or image; the browser may still look up web addresses the code
+// names, which can leak small amounts of what it reads), no forms, no popups, no nested frames and no workers, and
 // the opaque origin has no cookies or storage. Images load only from data:
 // and blob: URLs and from the signed file addresses MEDIA results carry.
 // The only way to data is `window.opensignoff` below: every call goes to

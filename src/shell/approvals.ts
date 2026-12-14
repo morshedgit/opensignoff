@@ -1523,7 +1523,7 @@ export function experienceMounts(next: BundleFiles): VNode[] {
       h(
         "p",
         {},
-        "Each runs the plugin's own code in your browser, in a sealed frame marked as the plugin's: it has no network and reads only what this plugin may read and the person using it may see, each read checked by the server and written to the plugin's log. The app's own screen is always one press away, and comes back if the frame fails.",
+        "Each runs the plugin's own code in your browser, in a sealed frame marked as the plugin's. It reads only what this plugin may read and the person using it may see, each read checked by the server and written to the plugin's log. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads. The app's own screen is always one press away, and comes back if the frame fails.",
       ),
       h(
         "ul",

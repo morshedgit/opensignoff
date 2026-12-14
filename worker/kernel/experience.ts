@@ -123,6 +123,36 @@ export const EXPERIENCE_BOOTSTRAP = `(function () {
     try { delete w[k]; } catch (e) {}
     try { Object.defineProperty(w, k, { value: undefined, writable: false, configurable: false }); } catch (e) {}
   });
+  // A CSP blocks a request, not the name lookup a hint or a refresh starts:
+  // links that ask the browser to reach an address early, and every
+  // <meta http-equiv>, are taken out as they appear, and the setters that
+  // would make one are refused. location itself cannot be frozen (browsers
+  // make it unforgeable); the app's frame-src and its second-load check
+  // stop the navigation.
+  var BAD_REL = /(^|\\s)(preconnect|prefetch|preload|modulepreload|dns-prefetch|prerender)(\\s|$)/i;
+  function bad(n) {
+    if (!n || n.nodeType !== 1) return false;
+    if (n.tagName === "LINK") return BAD_REL.test(n.getAttribute("rel") || "");
+    return n.tagName === "META" && n.hasAttribute("http-equiv");
+  }
+  function scrub(n) {
+    if (!n || n.nodeType !== 1) return;
+    if (bad(n)) { n.remove(); return; }
+    if (n.querySelectorAll) { var list = n.querySelectorAll("link, meta[http-equiv]"); for (var i = 0; i < list.length; i++) if (bad(list[i])) list[i].remove(); }
+  }
+  new MutationObserver(function (records) {
+    records.forEach(function (r) { if (r.type === "attributes") scrub(r.target); else r.addedNodes.forEach(scrub); });
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["rel", "http-equiv"] });
+  var setAttr = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    var n = String(name).toLowerCase();
+    if ((this.tagName === "LINK" && n === "rel" && BAD_REL.test(String(value))) || (this.tagName === "META" && n === "http-equiv")) return;
+    return setAttr.call(this, name, value);
+  };
+  try { Object.defineProperty(HTMLLinkElement.prototype, "rel", { get: function () { return this.getAttribute("rel") || ""; }, set: function (v) { this.setAttribute("rel", v); }, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(HTMLLinkElement.prototype, "relList", { get: function () { return { add: function () {}, remove: function () {}, toggle: function () { return false; }, contains: function () { return false; }, value: "" }; }, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(HTMLMetaElement.prototype, "httpEquiv", { get: function () { return ""; }, set: function () {}, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(w, "open", { value: function () { return null; }, writable: false, configurable: false }); } catch (e) {}
   var parent = w.parent, token = null, context = null, seq = 0, waits = {}, readyQ = [], held = null;
   function post(m) { parent.postMessage(m, "*"); }
   function send(m) { m.token = token; post(m); }
@@ -204,7 +234,7 @@ export function experienceCsp(origin: string, hashes: readonly string[]): string
 }
 
 // Features the frame never gets, whatever its code asks for.
-export const EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), publickey-credentials-get=(), clipboard-read=(), clipboard-write=()";
+export const EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), publickey-credentials-get=(), clipboard-read=(), clipboard-write=(), picture-in-picture=(), fullscreen=(), autoplay=(), web-share=(), screen-wake-lock=(), idle-detection=(), storage-access=(), local-fonts=(), window-management=(), publickey-credentials-create=(), otp-credentials=()";
 
 // The whole frame: the theme's variables, the bootstrap, then the plugin's
 // code. Null when the code could end its <script> element (the validator
@@ -222,6 +252,8 @@ export async function experienceResponse(o: { origin: string; code: string; styl
       "x-content-type-options": "nosniff",
       "content-security-policy": experienceCsp(o.origin, hashes),
       "permissions-policy": EXPERIENCE_PERMISSIONS,
+      // The browser looks up no address ahead of time for this document.
+      "x-dns-prefetch-control": "off",
       "cross-origin-resource-policy": "same-origin",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",

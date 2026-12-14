@@ -568,7 +568,9 @@ export async function fileUrlSignatureValid(env: Pick<KernelEnv, "VAULT_KEY">, i
   const at = Number(exp);
   if (at <= nowSeconds || at > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
   const bytes = unb64url(sig);
-  if (!bytes) return false;
+  // Only the one spelling the kernel writes: a last character that differs
+  // only in its unused bits is another address for the same bytes.
+  if (!bytes || b64url(bytes) !== sig) return false;
   return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at));
 }
 

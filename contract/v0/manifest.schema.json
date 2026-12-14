@@ -1084,7 +1084,7 @@
       }
     },
     "experiences": {
-      "description": "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin and no network: it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
+      "description": "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin that can't fetch or send data (the browser may still look up web addresses its code names): it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
       "type": "array",
       "minItems": 1,
       "maxItems": 8,

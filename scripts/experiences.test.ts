@@ -203,7 +203,13 @@ describe("on a kernel", () => {
     const hash = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
     assert.equal(parts.get("script-src"), `${hash(EXPERIENCE_BOOTSTRAP)} ${hash(GALLERY_JS)}`);
     assert.equal(r.headers.get("x-content-type-options"), "nosniff");
-    assert.match(r.headers.get("permissions-policy") ?? "", /camera=\(\).*payment=\(\)/);
+    const pp = r.headers.get("permissions-policy") ?? "";
+    for (const f of ["camera", "payment", "fullscreen", "autoplay", "web-share", "storage-access", "local-fonts", "window-management", "publickey-credentials-create", "otp-credentials"]) assert.ok(pp.includes(`${f}=()`), f);
+    // A CSP blocks requests, not name lookups: none ahead of time, and the
+    // bootstrap takes out hints and refreshes.
+    assert.equal(r.headers.get("x-dns-prefetch-control"), "off");
+    assert.match(EXPERIENCE_BOOTSTRAP, /MutationObserver/);
+    assert.match(EXPERIENCE_BOOTSTRAP, /preconnect\|prefetch\|preload\|modulepreload\|dns-prefetch\|prerender/);
     assert.equal(r.headers.get("set-cookie"), null);
     const html = String(r.body);
     assert.ok(html.includes(`<script>${GALLERY_JS}</script>`));
@@ -260,6 +266,15 @@ describe("on a kernel", () => {
     assert.equal((await call(owner, "gallery", "nope", { op: "MEDIA.list", args: [] })).status, 404);
     // No session: nothing.
     assert.equal((await k.request("POST", "/api/plugins/gallery/experiences/gallery/call", { body: { op: "MEDIA.list", args: [] }, headers: { "content-type": "application/json", origin: k.url.origin } })).status, 401);
+  });
+
+  test("refused calls use up the budget too, so they cannot flood the log", async () => {
+    // nomedia's card: every MEDIA.list is refused for scope.
+    let last = 0;
+    for (let i = 0; i < 121; i++) last = (await call(staff, "nomedia", "card", { op: "MEDIA.list", args: [] })).status;
+    assert.equal(last, 429);
+    // Unknown experiences share one budget: a new name is no way around it.
+    assert.equal((await call(staff, "nomedia", "made-up", { op: "MEDIA.list", args: [] })).status, 404);
   });
 
   test("every call is in the plugin log, and so is a frame the app gave up on", async () => {
