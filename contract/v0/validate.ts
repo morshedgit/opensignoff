@@ -173,7 +173,7 @@ export const experienceKind = (plugin: string, kind: string): string => (kind.in
 // workspace's files.
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -191,14 +191,20 @@ export type MenuDecl = { section: string; order?: number };
 // each card; `meta`, up to 3 fields (choice, date, number, link) shown as
 // chips; `people`, a json field holding contact ids (avatars) or a number
 // field (a count).
-export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView; cover?: string; meta?: string[]; people?: string };
+// Issue #301 (added since 0.7): `card`, a query action called with { ids }
+// that draws each thing's card as sanitized HTML; `empty`, a View shown when
+// the list has no things.
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView; cover?: string; meta?: string[]; people?: string; card?: string; empty?: string };
 // The field types a card's meta chips show.
 export const META_FIELD_TYPES: readonly StoreFieldType[] = ["choice", "date", "number", "link"];
 // How the app lays out one thing's screen (issue #260, docs/store.md section 1):
 // summary fields first, then groups that fold, then the rest under "More".
 // Issue #289: `related`, tables of records a query action gives for the
 // thing ({ id }); `actions`, buttons on the thing's screen.
-export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[] };
+// Issue #301 (added since 0.7): `view`, a View that is the main content of a
+// saved thing's screen (the form moves behind Edit); `code`, fields in no
+// group and not in the summary, edited only behind the Code button.
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[]; view?: string; code?: string[] };
 export type RelatedDecl = { title: string; source: string; columns: { field: string; label: string; format?: "text" | "number" | "currency" | "date" | "datetime" | "badge" }[]; empty?: string };
 
 // Why a menu section label cannot be used, or null. A label may hold no
@@ -528,9 +534,9 @@ export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this pl
 // name in the same file, with the kind written as a literal "<plugin>.<kind>"
 // for a read (a save or delete can only reach the plugin's own kinds, so
 // any is counted). A kind held in a variable, or a call through anything
-// else, is not seen. A View that a kind names as its preview or its approval
-// card's samples, and a Home StatCard, are the kind's own screens and are
-// not counted.
+// else, is not seen. A View that a kind names as its detail.view, its
+// list.empty or its approval card's samples, and a Home StatCard, are the
+// kind's own screens and are not counted.
 function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   let m: unknown;
@@ -544,7 +550,7 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   if (!obj(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
   const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
   if (!kinds.length) return [];
-  const exempt = new Set<unknown>(kinds.flatMap((k) => [k.preview, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
+  const exempt = new Set<unknown>(kinds.flatMap((k) => [obj(k.detail) ? k.detail.view : undefined, obj(k.list) ? k.list.empty : undefined, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
   const out: BundleWarning[] = [];
   try {
     const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
@@ -1037,6 +1043,15 @@ function checkStore(m: Manifest, add: Add): void {
         if (!t || !META_FIELD_TYPES.includes(t)) bad(`/kinds/${i}/list/meta/${j}`, `meta must name ${k.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n}" is not one`);
       });
       if (l.people !== undefined && typeOf(l.people) !== "json" && typeOf(l.people) !== "number") bad(`/kinds/${i}/list/people`, `people must name one of ${k.name}'s json fields (a list of contact ids) or number fields (a count)`);
+      // Issue #301: cards come from one of the plugin's own query actions,
+      // called with { ids }.
+      if (l.card !== undefined) {
+        const a = m.actions.find((x) => x.name === l.card);
+        const at = `/kinds/${i}/list/card`;
+        if (!a) bad(at, `no action named "${l.card}" in manifest.json`);
+        else if (a.kind !== "query") bad(at, `"${l.card}" is a command; cards come from a query action`);
+        else if (!Object.hasOwn((a.inputSchema.properties ?? {}) as Record<string, unknown>, "ids")) bad(at, `"${l.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
+      }
     }
     // An approvable kind: its card lists its own fields, and it names either
     // its audience (a json field) or its trigger (each time it fires, the item
@@ -1079,6 +1094,13 @@ function checkStore(m: Manifest, add: Add): void {
       });
       (d.actions ?? []).forEach((a, j) => {
         if (!actionNames.has(a)) bad(`/kinds/${i}/detail/actions/${j}`, `no action named "${a}" in manifest.json`);
+      });
+      // Issue #301: code fields are the kind's own, in no group and not in
+      // the summary: they leave the form for the Code panel.
+      (d.code ?? []).forEach((f, j) => {
+        const at = `/kinds/${i}/detail/code/${j}`;
+        if (!names.has(f)) bad(at, `${k.name} has no field "${f}"`);
+        else if (named.has(f)) bad(at, `field "${f}" is in the detail summary or a group; a code field is in neither`);
       });
     }
   });
@@ -1254,11 +1276,14 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
       }
     });
   });
-  // A kind's preview names one of this plugin's Views (docs/store.md).
+  // A kind's detail.view and list.empty name this plugin's Views (docs/store.md).
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
   const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "StatCard").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
-    if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
+    // Issue #301: a kind's main view and its list's empty state are Views
+    // of this plugin's ui.json.
+    if (k.detail?.view !== undefined && !views.has(k.detail.view)) add("manifest.store", "manifest.json", `/store/kinds/${i}/detail/view`, `no View with id "${k.detail.view}" in ui.json`);
+    if (k.list?.empty !== undefined && !views.has(k.list.empty)) add("manifest.store", "manifest.json", `/store/kinds/${i}/list/empty`, `no View with id "${k.list.empty}" in ui.json`);
     // Issue #289: a kind's stats are StatCards of this plugin's ui.json.
     (k.stats ?? []).forEach((id, j) => {
       if (!statCards.has(id)) add("manifest.store", "manifest.json", `/store/kinds/${i}/stats/${j}`, `no StatCard with id "${id}" in ui.json`);
@@ -1613,7 +1638,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // A kind's detail is layout only (issue #260): a change to it alone needs
   // no consent.
   // Nor is a kind's stats (issue #289): cards from queries it already has.
-  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, stats: _s, ...k }) => k) } : null);
+  // Layout only: a kind's stats and detail, except detail.view, which shows
+  // the plugin's own View as the thing's main screen (as the kind's preview
+  // did) and needs consent again when it is added or changed (issue #301).
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail, stats: _s, ...k }) => (detail?.view === undefined ? k : { ...k, detailView: detail.view })) } : null);
   const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {

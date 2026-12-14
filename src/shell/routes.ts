@@ -304,6 +304,7 @@ export class Shell {
   readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
   readonly #mac: boolean;
+  readonly #copy?: Copy;
   readonly #viewMemory?: ViewMemory;
   readonly #experienceTimers?: Timers;
   readonly #experienceToken?: () => string;
@@ -351,6 +352,7 @@ export class Shell {
     this.#mode = opts.mode;
     this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#mac = opts.mac ?? false;
+    this.#copy = opts.copy;
     this.#viewMemory = opts.views;
     this.#experienceTimers = opts.experienceTimers;
     this.#experienceToken = opts.experienceToken;
@@ -390,7 +392,7 @@ export class Shell {
     const mounted = { dialog: this.#dialog, focus: this.#focus, started: () => this.#poller.kick() };
     this.#contact = new ContactView({ ...o, ...mounted });
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind) });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind), copy: this.#copy });
     this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace, ...mounted });
     this.#activity = new ActivityView(this.#client);
     this.#experiences = new Experiences({ client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
