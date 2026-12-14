@@ -632,6 +632,18 @@ export async function filesUsed(env: Pick<KernelEnv, "DB">, texts: unknown[]): P
   return ids.flatMap((id) => (byId.has(id) ? [fileCard(info(byId.get(id)!))] : []));
 }
 
+// The files a card showed that are no longer in the workspace (issue #288:
+// deleted after the card was drawn). A yes then publishes nothing: the
+// performers (pages.ts, sends.ts) check before and after their write.
+export async function missingFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string; name?: string }[] | undefined): Promise<string[]> {
+  const list = files ?? [];
+  if (list.length === 0) return [];
+  const have = new Set((await getFiles(env, list.map((f) => f.id))).map((f) => f.id));
+  return list.filter((f) => !have.has(f.id)).map((f) => f.name ?? f.id);
+}
+export const missingFilesMessage = (names: readonly string[], what: string) =>
+  `${names.length === 1 ? `The file ${names[0]} on the card is` : `The files ${names.join(", ")} on the card are`} no longer in Media, so ${what}. Ask for a new sign-off.`;
+
 // At an approval's yes: exactly the files its card showed become public.
 export async function publishFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string }[] | undefined): Promise<number> {
   const ids = [...new Set((files ?? []).map((f) => f.id).filter((id) => FILE_ID.test(id)))];

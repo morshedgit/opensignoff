@@ -227,11 +227,12 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // whose send their action queued (run_by).
   // `decider` keeps tickets that name this user as approver or have one of
   // these scopes (a Marketer's sends, issue #165).
-  list(filter: { plugin?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; requester?: string; decider?: { userId: string; scopes: string[] }; newestFirst?: boolean } = {}): Approval[] {
+  list(filter: { plugin?: string; scope?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; requester?: string; decider?: { userId: string; scopes: string[] }; newestFirst?: boolean } = {}): Approval[] {
     const where: string[] = [];
     const args: string[] = [];
     if (filter.plugin !== undefined) (where.push("plugin = ?"), args.push(filter.plugin));
     if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
+    if (filter.scope !== undefined) (where.push("scope = ?"), args.push(filter.scope));
     if (filter.state !== undefined) (where.push("state = ?"), args.push(filter.state));
     if (filter.approver !== undefined) (where.push("approver = ?"), args.push(filter.approver));
     if (filter.requester !== undefined) (where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester));

@@ -290,6 +290,31 @@ describe("an action's image input (issue #289's input list)", () => {
   });
 });
 
+describe("a file gone before the yes", () => {
+  const resultOf = async (id: string) => JSON.stringify((await k.get(`/test/approvals/${id}`)).body);
+
+  test("a page whose card listed it is not published, with a notice naming it", async () => {
+    const f = await uploaded(owner, PNG, "vanished-page.png");
+    const t = await stub(GALLERY, "GATE", "publish", [{ path: "/media-gone", title: "Gone", html: `<img src="${f.publicPath}" alt="x">` }]);
+    assert.equal((await k.post(`/test/files/${f.id}/vanish`, {})).body.ok, true);
+    await approve(t.approvalId);
+    assert.match(await resultOf(t.approvalId), /vanished-page\.png on the card is no longer in Media, so nothing was published/);
+    assert.equal((await k.get("/test/pages/live?path=/media-gone")).body.page, null, "not published");
+  });
+
+  test("an email item whose card listed it is not made active, with a notice naming it", async () => {
+    const f = await uploaded(owner, PNG, "vanished-mail.png");
+    const to = (await stub(GALLERY, "CRM", "upsertContact", [{ email: "vanished@example.com" }])).contact.id;
+    const item = await stub(GALLERY, "STORE", "save", [`${GALLERY}.promo`, { name: "Vanished", data: { subject: "V", html: `<img src="https://example.com${f.publicPath}" alt="v">`, text: "V", to: [to] } }]);
+    const ticket = await stub(GALLERY, "GATE", "ask", [{ item: item.id }]);
+    assert.equal((await k.post(`/test/files/${f.id}/vanish`, {})).body.ok, true);
+    await approve(ticket.approvalId);
+    assert.match(await resultOf(ticket.approvalId), /vanished-mail\.png on the card is no longer in Media, so nothing will be sent/);
+    const status = await stub(GALLERY, "GATE", "status", [{ item: item.id }]);
+    assert.notEqual(status?.state, "active", JSON.stringify(status));
+  });
+});
+
 describe("every use counts, not the 20 shown", () => {
   test("an approved email still holds the file when 21 newer things hold it too", async () => {
     const f = await uploaded(owner, PNG, "many.png");

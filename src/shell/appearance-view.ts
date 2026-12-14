@@ -144,7 +144,14 @@ function sampleSrc(theme: ThemeDecl): string {
 // upgrade or a rollback changes the values of whichever is active, nothing more.
 export function bundleAppearance(m: Manifest | undefined, warnings: readonly BundleWarning[], first = true): VNode[] {
   const out: VNode[] = [];
-  for (const w of warnings) out.push(h("div", { class: "notice warn", role: "note", id: `warning-${w.code}` }, h("strong", {}, "Warning: "), one(w.message)));
+  // A code can come more than once (issue #287: one per page component);
+  // the first keeps the plain id.
+  const seen = new Map<string, number>();
+  for (const w of warnings) {
+    const n = seen.get(w.code) ?? 0;
+    seen.set(w.code, n + 1);
+    out.push(h("div", { class: "notice warn", role: "note", id: n ? `warning-${w.code}-${n + 1}` : `warning-${w.code}` }, h("strong", {}, "Warning: "), one(w.message)));
+  }
   const t = m?.theme;
   if (t) {
     // A bundle the validator refused may hold anything here.

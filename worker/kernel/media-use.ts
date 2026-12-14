@@ -68,10 +68,11 @@ async function heldBy(env: Pick<KernelEnv, "DB">, id: string): Promise<string | 
 }
 
 // Pages waiting for sign-off whose ticket froze the file (the approval
-// queue's Durable Object; the newest 500 pending tickets).
+// queue's Durable Object; its pending gate.publish tickets, at most 10 a
+// plugin, MAX_PENDING_PUBLISH).
 async function pendingPage(env: KernelEnv, id: string): Promise<string | null> {
-  const pending = await approvalQueue(env).list({ state: "pending", limit: 500 });
-  const hit = pending.find((a) => a.scope === PUBLISH_SCOPE && ((a.request as { files?: { id: string }[] }).files ?? []).some((f) => f.id === id));
+  const pending = await approvalQueue(env).list({ scope: PUBLISH_SCOPE, state: "pending", limit: 500 });
+  const hit = pending.find((a) => ((a.request as { files?: { id: string }[] }).files ?? []).some((f) => f.id === id));
   return hit ? `the page ${(hit.request as { path?: string }).path ?? ""} waiting for sign-off uses it; decide it first` : null;
 }
 

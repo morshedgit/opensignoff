@@ -71,7 +71,7 @@ describe("menu areas", () => {
     ]);
     // Campaigns and Audiences both under Marketing.
     // Issue #280: entries name their plugin only in the tooltip.
-    assert.equal(textContent(byId(bar, "nav-area-2")), "CampaignsSegmentsTemplatesCampaign report");
+    assert.equal(textContent(byId(bar, "nav-area-2")), "CampaignsSegmentsTemplates");
     assert.deepEqual(MENU_AREAS.map((a) => a.name), ["Marketing", "Sales", "Ads", "Analytics", "SEO", "Content", "Operations"]);
   });
 

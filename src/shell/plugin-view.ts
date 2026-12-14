@@ -108,31 +108,35 @@ export class PluginView {
     if (!checked.ok) {
       return h("section", { class: "plugin" }, header, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
     }
-    // The plugin's own entry keeps the pages that name no menu section; a
-    // page placed in a section is opened from the menu, under its label.
-    const own = checked.pages.filter((p) => !p.menu);
-    const page = checked.pages.find((p) => p.id === pageId) ?? own[0];
-    if (!page) {
-      const placed = checked.pages.filter((p) => p.menu);
-      return h(
-        "section",
-        { class: "plugin" },
-        header,
-        about,
-        placed.length
-          ? h("p", { class: "muted" }, "This plugin's pages are in the menu: ", placed.map((p, i) => [i ? ", " : "", h("a", { href: pageHref(plugin.name, p.id) }, p.title), ` (under ${reveal(p.menu!.section, { newlines: false })})`]))
-          : h("p", { class: "muted" }, "This plugin has no pages."),
-      );
-    }
-    if (page.menu) {
-      return h("section", { class: "plugin" }, h("h1", {}, page.title), h("p", { class: "muted small" }, `From the plugin ${plugin.displayName}.`), await this.#renderComponents(page));
-    }
+    // Issue #287: a plugin's pages manage the plugin itself and are tabs on
+    // its own screen; none is placed in the menu.
+    const page = checked.pages.find((p) => p.id === pageId) ?? checked.pages[0];
+    if (!page) return h("section", { class: "plugin" }, header, about, h("p", { class: "muted" }, "This plugin has no pages."));
     const tabs = h(
       "nav",
       { class: "tabs", "aria-label": "Plugin pages" },
-      own.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
+      checked.pages.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
     );
     return h("section", { class: "plugin" }, header, about, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
+  }
+
+  // A page with `settings: true` as a tab under Settings (issue #287): its
+  // title and components, under the plugin's name. Null when the plugin has
+  // no such page.
+  async renderSettings(pageId: string): Promise<VNode | null> {
+    const { plugin } = this.#opts;
+    const checked = checkUi(plugin.ui);
+    const page = checked.ok ? checked.pages.find((p) => p.id === pageId && p.settings === true) : undefined;
+    if (!page) return null;
+    // Named as the plugin's, with its id, so a plugin called "Team" cannot
+    // pass for the app's own settings.
+    return h(
+      "section",
+      { class: "plugin", id: "plugin-settings" },
+      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, page.title)),
+      h("p", { class: "muted small", id: "plugin-settings-from" }, `From the plugin ${plugin.displayName} (${plugin.name})`),
+      await this.#renderComponents(page),
+    );
   }
 
   // The plugin's own page carries what it may do, its log and the uninstall
@@ -540,6 +544,11 @@ export class PluginView {
 
 export function pageHref(plugin: string, page: string): string {
   return `#/plugins/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`;
+}
+
+// A plugin's settings page under Settings (issue #287).
+export function settingsPageHref(plugin: string, page: string): string {
+  return `#/settings/plugin/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`;
 }
 
 function field(formId: string, f: FormField, value: string | boolean | undefined): VNode {
