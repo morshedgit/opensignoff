@@ -407,6 +407,11 @@ describe("worker.ts imports", () => {
       "function f() { return /\\//.test(a); }\nimport('e');",
       "const a = 1, b = 2, c = 3; const d = a / b / c; import('e');",
       "const d = (a) / 2; const e = b[0] / 2; import('e');",
+      "if (a) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "while (a) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "for (;;) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "if (f(x)) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "const q = (a) /[/*]/ 1; import(\"e\"); /*]*/",
     ]) {
       expectOnly(mutate((p) => worker(p, code)), "worker.dynamic-import");
     }

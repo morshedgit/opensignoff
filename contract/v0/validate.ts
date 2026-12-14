@@ -1252,11 +1252,14 @@ export function stripJsComments(src: string): string {
   let last = ""; // last significant character emitted
   let lastWord = ""; // the identifier it ended, if any
   let noRegexBefore = 0;
+  const parens: boolean[] = []; // for each open "(": did it follow if/while/for/with
+  let afterControlParen = false; // the last significant character is the ")" of one
   const isWordChar = (ch: string) => /[\w$]/.test(ch);
   const regexAllowed = (): boolean => {
     if (last === "") return true;
     if (isWordChar(last)) return REGEX_AFTER_WORD.has(lastWord);
-    if (last === ")" || last === "]" || last === '"' || last === "'" || last === "`" || last === "/") return false;
+    if (last === ")") return afterControlParen;
+    if (last === "]" || last === '"' || last === "'" || last === "`" || last === "/") return false;
     return true;
   };
   while (i < src.length) {
@@ -1272,7 +1275,7 @@ export function stripJsComments(src: string): string {
       const stop = end === -1 ? src.length : end + 2;
       parts.push(src.slice(i, stop).replace(/[^\n]/g, " "));
       i = stop;
-    } else if (c === "/" && i >= noRegexBefore && regexAllowed() && !((last === "+" || last === "-") && src[i - 1] === last && src[i - 2] === last)) {
+    } else if (c === "/" && i >= noRegexBefore && !((last === "+" || last === "-") && src[i - 1] === last && src[i - 2] === last)) {
       // Possible regex literal: find its closing "/" on this line.
       let j = i + 1;
       let inClass = false;
@@ -1288,13 +1291,17 @@ export function stripJsComments(src: string): string {
         }
         j++;
       }
-      if (closed) {
+      // Where the reading is unclear (after ")" or "]" or a word), prefer the one
+      // that does not hide code: a regex whose body holds a comment opener.
+      const unclear = !regexAllowed();
+      const hidesComment = closed && (last === ")" || last === "]") && /\/\*|\/\//.test(src.slice(i + 1, j));
+      if (closed && (!unclear || hidesComment)) {
         parts.push(src.slice(i, j + 1));
         i = j + 1;
         last = "/";
         lastWord = "";
       } else {
-        noRegexBefore = j;
+        if (!closed) noRegexBefore = j;
         parts.push(c);
         last = c;
         lastWord = "";
@@ -1315,6 +1322,8 @@ export function stripJsComments(src: string): string {
       parts.push(c);
       i++;
       if (!/\s/.test(c)) {
+        if (c === "(") parens.push(isWordChar(last) && /^(if|while|for|with)$/.test(lastWord));
+        afterControlParen = c === ")" ? (parens.pop() ?? false) : false;
         if (isWordChar(c)) lastWord = isWordChar(last) ? lastWord + c : c;
         else lastWord = "";
         if (lastWord.length > 16) lastWord = lastWord.slice(0, 16);
