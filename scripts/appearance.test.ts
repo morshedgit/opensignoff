@@ -162,7 +162,7 @@ describe("review fixes", () => {
 
   test("the sign-off card, its decision and Settings, Appearance keep the kernel's fonts, which no theme sets", () => {
     const shell = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
-    assert.match(shell, /\.approval-line, \.decision, #appearance[^{]*\{ font-family: var\(--kernel-font\); \}/);
+    assert.match(shell, /\.approval-line, \.decision, #appearance[^{]*\{ font-family: var\(--kernel-font\); letter-spacing: normal; font-variant-numeric: normal; \}/, "the kernel font, with normal tracking and figures (#277 review)");
     assert.doesNotMatch(appStylesheet({ ...OCEAN, fonts: { body: "Papyrus" } }), /--kernel-/);
   });
 
