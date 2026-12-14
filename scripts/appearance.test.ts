@@ -305,7 +305,7 @@ describe("the rest of the skin (issue #277)", () => {
     const view = String((await A.get("/plugins/deals/views/look", staff)).body);
     assert.match(view, /:root\[data-mode="dark"\], :root:not\(\[data-mode\]\) \{[^}]*--os-bg: #07131f;/);
     // A frame keeps the browser's own canvas: an email or a View with fixed colours stays readable.
-    assert.doesNotMatch(view, /color-scheme/);
+    assert.doesNotMatch(view, /(?<!prefers-)color-scheme:/);
     assert.equal((await A.get("/appearance", staff)).body.theme.mode, "dark");
     assert.equal((await A.post("/appearance", { slot: "theme", plugin: null }, owner)).status, 200);
   });
