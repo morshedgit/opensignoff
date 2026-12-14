@@ -64,7 +64,12 @@ export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 // full definition.
 // The roles whose people may run an action.
 export type ActionRole = "owner" | "marketer" | "staff";
-type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[] };
+type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[]; input?: ActionInputDecl[] };
+// Issue #289: what a person gives when they run an action from a kind's row
+// or detail screen, as fields of a kind's types. Its own type list, so a type
+// added to kinds is not an input type until the app can ask for it.
+export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
+export type ActionInputDecl = { name: string; title: string; type: ActionInputType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
 // `Authorization: Bearer <secret>`.
 type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
@@ -131,7 +136,7 @@ export type Manifest = {
 // The kinds a plugin declares (docs/store.md).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -148,7 +153,10 @@ export type MenuDecl = { section: string; order?: number };
 export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView };
 // How the app lays out one thing's screen (issue #260, docs/store.md section 1):
 // summary fields first, then groups that fold, then the rest under "More".
-export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
+// Issue #289: `related`, tables of records a query action gives for the
+// thing ({ id }); `actions`, buttons on the thing's screen.
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[] };
+export type RelatedDecl = { title: string; source: string; columns: { field: string; label: string; format?: "text" | "number" | "currency" | "date" | "datetime" | "badge" }[]; empty?: string };
 
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
@@ -473,6 +481,22 @@ function checkManifest(m: Manifest, add: Add): void {
     if (!a.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i}/roles`, 'roles must include "owner": an Owner may run every action');
   });
 
+  // Issue #289: an action's input fields, each a property of its
+  // inputSchema and never "id" (the app sends the thing's id under it).
+  m.actions.forEach((a, i) =>
+    (a.input ?? []).forEach((f, j) => {
+      const at = `/actions/${i}/input/${j}`;
+      const props = (a.inputSchema.properties ?? {}) as Record<string, unknown>;
+      const required = Array.isArray(a.inputSchema.required) ? (a.inputSchema.required as string[]) : [];
+      if (f.name === "id") add("manifest.action-input", F, `${at}/name`, 'an input may not be named "id": the app sends the thing\'s id under it');
+      else if (!Object.hasOwn(props, f.name)) add("manifest.action-input", F, `${at}/name`, `"${f.name}" is not a property of the action's inputSchema`);
+      else if (required.includes(f.name) && f.required !== true) add("manifest.action-input", F, `${at}/required`, `the inputSchema requires "${f.name}": mark the input required: true`);
+      if ((a.input ?? []).findIndex((x) => x.name === f.name) !== j) add("manifest.action-input", F, `${at}/name`, `input ${f.name} is declared twice`);
+      if ((f.type === "choice") !== (f.options !== undefined)) add("manifest.action-input", F, at, "options belong to a choice input, and a choice input needs them");
+      if ((f.type === "link") !== (f.to !== undefined)) add("manifest.action-input", F, at, "to belongs to a link input, and a link input needs it");
+    }),
+  );
+
   if (m.store) {
     needScope("store.write", "/store", "store");
     checkStore(m, add);
@@ -557,6 +581,18 @@ function checkStore(m: Manifest, add: Add): void {
       };
       (d.summary ?? []).forEach((f, j) => name(f, `/kinds/${i}/detail/summary/${j}`));
       (d.groups ?? []).forEach((g, j) => g.fields.forEach((f, n) => name(f, `/kinds/${i}/detail/groups/${j}/fields/${n}`)));
+      // Issue #289: related records come from the plugin's own query
+      // actions, called with { id }; detail buttons are its own actions.
+      (d.related ?? []).forEach((r, j) => {
+        const a = m.actions.find((x) => x.name === r.source);
+        const at = `/kinds/${i}/detail/related/${j}/source`;
+        if (!a) bad(at, `no action named "${r.source}" in manifest.json`);
+        else if (a.kind !== "query") bad(at, `"${r.source}" is a command; related records come from a query action`);
+        else if (!Object.hasOwn((a.inputSchema.properties ?? {}) as Record<string, unknown>, "id")) bad(at, `"${r.source}" is called with { id }: give its inputSchema an id property`);
+      });
+      (d.actions ?? []).forEach((a, j) => {
+        if (!actionNames.has(a)) bad(`/kinds/${i}/detail/actions/${j}`, `no action named "${a}" in manifest.json`);
+      });
     }
   });
 }
@@ -737,8 +773,13 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
   });
   // A kind's preview names one of this plugin's Views (docs/store.md).
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
+  const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "StatCard").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
     if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
+    // Issue #289: a kind's stats are StatCards of this plugin's ui.json.
+    (k.stats ?? []).forEach((id, j) => {
+      if (!statCards.has(id)) add("manifest.store", "manifest.json", `/store/kinds/${i}/stats/${j}`, `no StatCard with id "${id}" in ui.json`);
+    });
     const samples = k.approval?.card.samples;
     if (samples !== undefined && !views.has(samples)) add("manifest.store", "manifest.json", `/store/kinds/${i}/approval/card/samples`, `no View with id "${samples}" in ui.json`);
   });
@@ -1018,7 +1059,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // the whole description.
   // A kind's detail is layout only (issue #260): a change to it alone needs
   // no consent.
-  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, ...k }) => k) } : null);
+  // Nor is a kind's stats (issue #289): cards from queries it already has.
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, stats: _s, ...k }) => k) } : null);
   const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {

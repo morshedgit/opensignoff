@@ -45,6 +45,7 @@ import { setPluginNames } from "./names.ts";
 import type { PaletteItem } from "./palette.ts";
 import { reveal } from "./visible.ts";
 import { StoreView, storeHref } from "./store-view.ts";
+import type { DialogHost } from "./dialog.ts";
 import { SendingView } from "./sending-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
@@ -237,6 +238,8 @@ export type ShellOptions = {
   mode?: ModeStore;
   // Issue #280: a Mac's keyboard, so hints name ⌘ rather than Ctrl.
   mac?: boolean;
+  // Issue #289: the modal dialog an action with input opens (dialog.ts).
+  dialog?: DialogHost;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -249,6 +252,7 @@ export class Shell {
   readonly #navigate: (hash: string) => void;
   readonly #replace?: (node: VNode) => void;
   readonly #fill?: (node: VNode) => void;
+  readonly #dialog?: DialogHost;
   readonly #after?: After;
   readonly #areas?: AreaStore;
   readonly #mode?: ModeStore;
@@ -289,6 +293,7 @@ export class Shell {
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
     const fill = opts.fill;
     this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
+    this.#dialog = opts.dialog;
     this.#after = opts.after;
     this.#areas = opts.areas;
     this.#mode = opts.mode;
@@ -328,7 +333,7 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, started: () => this.#poller.kick() });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format });
     this.#activity = new ActivityView(this.#client);
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
