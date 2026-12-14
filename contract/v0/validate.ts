@@ -182,7 +182,7 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 export type TriggerDecl = { event: "form.sent"; filter: string };
@@ -1075,6 +1075,12 @@ function checkStore(m: Manifest, add: Add): void {
       // The filter (issue #276) is a json field: a path, a list, or "*".
       if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
       if (ap.on !== undefined && k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
+      // Issue #307: a flow runs for each person its trigger fires for, so it
+      // needs a trigger; the flow itself is data in a json field, checked
+      // when approval is asked for (contract/v0/flow.ts).
+      if (ap.flow !== undefined && ap.on === undefined) bad(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
+      if (ap.flow !== undefined && k.fields.find((f) => f.name === ap.flow)?.type !== "json") bad(`${at}/flow`, `flow must name one of ${k.name}'s json fields (the flow: { steps, exits? })`);
+      if (ap.flow !== undefined && ap.card.samples !== undefined) bad(`${at}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
     }
     // A detail layout names the kind's own fields, each at most once.
     const d = k.detail;

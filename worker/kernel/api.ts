@@ -985,6 +985,28 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
   return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
 });
 
+// Issue #307: one email of a flow, its HTML exactly as the ticket froze it
+// (placeholders shown as written), for the card's sealed frame: no script,
+// no same origin, as a publish ticket's document.
+async function flowEmailFrame(c: C): Promise<Response> {
+  const a = await approvalQueue(c.env).get(c.req.param("id")!);
+  const req = a?.request as ItemTicket | undefined;
+  if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.flow) return apiError(404, "approval.unknown", "No such approval.");
+  const s = req.flow.flow.steps.find((x) => x.id === c.req.param("step"));
+  if (!s || !("send" in s)) return apiError(404, "approval.unknown", "This flow has no email at that step.");
+  const styles = "style-src * data: 'unsafe-inline'; font-src * data:";
+  return new Response(s.send.html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": `sandbox; default-src 'none'; img-src * data:; media-src * data:; ${styles}; form-action 'none'; base-uri 'none'`,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store",
+    },
+  });
+}
+route("GET", "/approvals/:id/flow/:step", ANY_ROLE, flowEmailFrame);
+
 // The workspace's files (issue #262, media.ts). Served on the shell's
 // origin never sniffed and never run: a raster image in place, anything
 // else as a download.

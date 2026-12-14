@@ -61,6 +61,9 @@ export type BundleOpts = {
   // its filter in the json field "trigger"); needs events.subscribes to
   // list form.sent.
   automation?: boolean;
+  // Issue #307: a flow kind "<name>.flow" (marketing, on form.sent with its
+  // filter in "trigger", its flow in the json field "flow").
+  flow?: boolean;
 };
 
 const MAIL_FIELDS = [
@@ -78,6 +81,18 @@ function mailKinds(o: BundleOpts): unknown[] {
   });
   const kinds: unknown[] = [];
   if (o.mail) kinds.push(kind("mail", "marketing", { audience: "to" }, true), kind("notice", "transactional", { audience: "to" }, true));
+  if (o.flow) {
+    kinds.push({
+      name: "flow",
+      title: "Flow",
+      plural: "Flows",
+      fields: [
+        { name: "trigger", title: "Trigger", type: "json", required: true },
+        { name: "flow", title: "Flow", type: "json", required: true },
+      ],
+      approval: { purpose: "marketing", card: { fields: ["trigger"] }, on: { event: "form.sent", filter: "trigger" }, flow: "flow" },
+    });
+  }
   if (o.automation) kinds.push({ ...(kind("thanks", "transactional", { on: { event: "form.sent", filter: "trigger" } }, false) as object), fields: [...MAIL_FIELDS, { name: "trigger", title: "Trigger", type: "json", required: true }] });
   return kinds;
 }
@@ -90,13 +105,13 @@ export function bundle(o: BundleOpts): Bundle {
     version: o.version ?? "1.0.0",
     description: "Test plugin for the loader tests.",
     author: { name: "morshedgit" },
-    scopes: o.mail || o.automation ? [...new Set([...(o.scopes ?? []), "store.write"])] : (o.scopes ?? []),
+    scopes: o.mail || o.automation || o.flow ? [...new Set([...(o.scopes ?? []), "store.write"])] : (o.scopes ?? []),
     actions: (o.actions ?? PROBE_ACTIONS).map((name) => ({ name, kind: "command", description: `Probe ${name}.`, inputSchema: OPEN_INPUT, ...(o.roles?.[name] ? { roles: o.roles[name] } : {}) })),
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;
   if (o.contactFields) manifest.contactFields = o.contactFields;
-  if (o.mail || o.automation) manifest.store = { kinds: mailKinds(o) };
+  if (o.mail || o.automation || o.flow) manifest.store = { kinds: mailKinds(o) };
   const files: Bundle = {
     "manifest.json": JSON.stringify(manifest, null, 2),
     "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),

@@ -26,6 +26,9 @@ import { addSuppression } from "./suppression.ts";
 import { contactFieldValues } from "./contact-fields.ts";
 import { searchContacts } from "./contact-search.ts";
 import { deliverSends } from "./sends.ts";
+import { recordContactEvent, type ContactEventRecord } from "./contact-events.ts";
+import { loadEvent } from "./events.ts";
+import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
 
@@ -327,6 +330,24 @@ app.get("/sends/:approvalId", async (c) => {
   const approval = await db.prepare("SELECT * FROM item_approvals WHERE id = ?").bind(c.req.param("approvalId")).first();
   const sends = (await db.prepare("SELECT * FROM sends WHERE approval_id = ? ORDER BY contact_id").bind(c.req.param("approvalId")).all()).results;
   return c.json({ approval, sends });
+});
+
+// Issue #307: an event recorded against a contact, as the kernel's own
+// writers record it (a stand-in for engagement events not built yet); the
+// flow runs of an item; and an event's flows started again, as a second
+// delivery of the same event would.
+app.post("/contact-events", async (c) => {
+  await recordContactEvent(c.env, await c.req.json<ContactEventRecord>());
+  return c.json({ ok: true });
+});
+app.get("/flow-runs", async (c) => {
+  const db = await database(c.env);
+  return c.json({ runs: (await db.prepare("SELECT * FROM flow_runs WHERE item_id = ? ORDER BY started_at, id").bind(c.req.query("item") ?? "").all()).results });
+});
+app.post("/flows/redeliver", async (c) => {
+  const { eventId } = await c.req.json<{ eventId: string }>();
+  const ev = await loadEvent(c.env, eventId);
+  return c.json({ started: ev ? await startFlowsFor(c.env, ev) : null });
 });
 
 // Makes the test outbound channel fail (or work again).

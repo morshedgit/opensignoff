@@ -1,0 +1,316 @@
+// Automation flows (issue #307, docs/contract.md section 3 "approval.flow",
+// docs/kernel.md section 30). One module the kernel (at the ask and while a
+// flow runs), the app's approval card and the tests share: the checks, the
+// most a flow can do for one person, and the plain words for each step.
+//
+// A flow is data in one json field of an approvable item:
+//
+//   { "steps": [ ...up to 50 ], "exits"?: [ { "event", "thisFlow"? } ] }
+//
+// Each step has an `id` and exactly one of:
+//   send:  { subject, html, text }   the email, in full; then `next`
+//   wait:  "2 days"                  a duration; then `next`
+//   if:    a condition               then `then` or `else`
+//   loop:  "<earlier step id>"       go back there, at most `max` times in
+//                                    one person's run; then `next`
+//   end:   true
+//
+// The run starts at the first step. `next`, `then` and `else` name a later
+// step in the list; only a loop goes back, and every loop has a `max`, so a
+// flow always ends. Conditions are of two kinds only, never code:
+//   { event, since?, thisFlow? }  an event of that type was recorded for the
+//                                 person since step `since` last ran (or since
+//                                 the run started); `thisFlow`: only one about
+//                                 this item (an email of this flow clicked)
+//   { tag } | { field, is? | in? } the contact has the tag; one of the plugin's
+//                                 own contact fields is the value, one of the
+//                                 list, or (neither) set at all
+// Placeholders in an email: {{name}} and {{first_name}}, each with an
+// optional fallback ({{first_name|there}}); nothing else.
+
+export const FLOW_STEPS_MAX = 50;
+export const FLOW_LOOP_MAX = 10;
+export const FLOW_EXITS_MAX = 10;
+// The most steps one person's run may take, counting each pass of a loop.
+export const FLOW_RUN_STEPS_MAX = 500;
+const STATES_MAX = 20_000;
+const SUBJECT_MAX = 200;
+const HTML_MAX = 500_000;
+const TEXT_MAX = 100_000;
+const WAIT_MAX_DAYS = 365;
+
+export type FlowEmail = { subject: string; html: string; text: string };
+export type FlowCondition = { event: string; since?: string; thisFlow?: boolean } | { tag: string } | { field: string; is?: FlowValue; in?: FlowValue[] };
+type FlowValue = string | number | boolean;
+export type FlowStep =
+  | { id: string; send: FlowEmail; next: string }
+  | { id: string; wait: string; next: string }
+  | { id: string; if: FlowCondition; then: string; else: string }
+  | { id: string; loop: string; max: number; next: string }
+  | { id: string; end: true };
+export type FlowExit = { event: string; thisFlow?: boolean };
+export type Flow = { steps: FlowStep[]; exits?: FlowExit[] };
+export type FlowLimits = { maxEmails: number; maxSteps: number; maxDays: number };
+export type FlowProblem = { path: string; message: string };
+
+const STEP_ID = /^[a-z][a-z0-9-]{0,39}$/;
+const EVENT_TYPE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
+const FIELD = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39}$/;
+const KINDS = ["send", "wait", "if", "loop", "end"] as const;
+export const PLACEHOLDER = /\{\{\s*(name|first_name)\s*(?:\|([^{}|]{0,40}))?\}\}/g;
+
+const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const scalar = (v: unknown): v is FlowValue => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+
+// "2 days" (the manifest's sleep form): milliseconds, or null.
+export function waitMs(text: unknown): number | null {
+  if (typeof text !== "string") return null;
+  const m = /^([1-9][0-9]{0,3}) (minute|hour|day|week)s?$/.exec(text);
+  if (!m) return null;
+  const ms = Number(m[1]) * { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 }[m[2] as "minute"];
+  return ms <= WAIT_MAX_DAYS * 86_400_000 ? ms : null;
+}
+
+export const stepKind = (s: FlowStep): (typeof KINDS)[number] => KINDS.find((k) => k in s)!;
+
+// Every problem with `v` as a flow, each with a JSON Pointer into it. Empty
+// means the flow is well formed, bounded and small enough to count.
+// `own`: the plugin's name and its contact field names; a field condition
+// may name only those. Without it (the app's card) any field is accepted.
+export function flowProblems(v: unknown, own?: { plugin: string; fields: readonly string[] }): FlowProblem[] {
+  const out: FlowProblem[] = [];
+  const bad = (path: string, message: string) => out.push({ path, message });
+  if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
+  for (const k of Object.keys(v)) if (k !== "steps" && k !== "exits") bad(`/${k}`, `a flow has only steps and exits, not ${JSON.stringify(k).slice(0, 60)}`);
+  const steps = v.steps;
+  if (!Array.isArray(steps) || steps.length === 0) return [...out, { path: "/steps", message: "a flow needs a list of steps" }];
+  if (steps.length > FLOW_STEPS_MAX) return [...out, { path: "/steps", message: `a flow has at most ${FLOW_STEPS_MAX} steps; this one has ${steps.length}` }];
+  const index = new Map<string, number>();
+  steps.forEach((s, i) => {
+    if (!obj(s) || typeof s.id !== "string" || !STEP_ID.test(s.id)) return bad(`/steps/${i}/id`, "each step needs an id: lowercase letters, digits and hyphens, starting with a letter, up to 40");
+    if (index.has(s.id)) return bad(`/steps/${i}/id`, `two steps are named ${s.id}`);
+    index.set(s.id, i);
+  });
+  if (out.length) return out;
+  // A later step, by id.
+  const later = (i: number, key: string, target: unknown) => {
+    const j = typeof target === "string" ? index.get(target) : undefined;
+    if (j === undefined) bad(`/steps/${i}/${key}`, `${key} must name a step of this flow`);
+    else if (j <= i) bad(`/steps/${i}/${key}`, `${key} must name a later step; only a loop goes back`);
+  };
+  const allowed = (s: Record<string, unknown>, i: number, keys: string[]) => {
+    for (const k of Object.keys(s)) if (!keys.includes(k)) bad(`/steps/${i}/${k}`, `a ${keys[1]} step has no ${JSON.stringify(k).slice(0, 60)}`);
+  };
+  let sends = 0;
+  (steps as Record<string, unknown>[]).forEach((s, i) => {
+    const kinds = KINDS.filter((k) => k in s);
+    if (kinds.length !== 1) return bad(`/steps/${i}`, "each step is exactly one of send, wait, if, loop or end");
+    const at = `/steps/${i}`;
+    switch (kinds[0]) {
+      case "send": {
+        sends++;
+        allowed(s, i, ["id", "send", "next"]);
+        const e = s.send;
+        if (!obj(e)) bad(`${at}/send`, "send is the email: { subject, html, text }");
+        else {
+          for (const k of Object.keys(e)) if (!["subject", "html", "text"].includes(k)) bad(`${at}/send/${k}`, "an email has only subject, html and text");
+          if (typeof e.subject !== "string" || e.subject.trim() === "" || e.subject.length > SUBJECT_MAX || /[\r\n]/.test(e.subject)) bad(`${at}/send/subject`, `the subject is one line of 1 to ${SUBJECT_MAX} characters`);
+          if (typeof e.html !== "string" || e.html.trim() === "" || e.html.length > HTML_MAX) bad(`${at}/send/html`, `the html is 1 to ${HTML_MAX} characters`);
+          if (typeof e.text !== "string" || e.text.trim() === "" || e.text.length > TEXT_MAX) bad(`${at}/send/text`, `the text is 1 to ${TEXT_MAX} characters`);
+          for (const k of ["subject", "html", "text"] as const) {
+            const t = e[k];
+            if (typeof t === "string" && t.replace(PLACEHOLDER, "").includes("{{")) bad(`${at}/send/${k}`, "the only placeholders are {{name}} and {{first_name}}, each with an optional fallback such as {{first_name|there}}");
+          }
+        }
+        later(i, "next", s.next);
+        break;
+      }
+      case "wait":
+        allowed(s, i, ["id", "wait", "next"]);
+        if (waitMs(s.wait) === null) bad(`${at}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
+        later(i, "next", s.next);
+        break;
+      case "if":
+        allowed(s, i, ["id", "if", "then", "else"]);
+        conditionProblems(s.if, `${at}/if`, i, index, own).forEach((p) => out.push(p));
+        later(i, "then", s.then);
+        later(i, "else", s.else);
+        break;
+      case "loop": {
+        allowed(s, i, ["id", "loop", "max", "next"]);
+        const j = typeof s.loop === "string" ? index.get(s.loop) : undefined;
+        if (j === undefined) bad(`${at}/loop`, "loop must name a step of this flow");
+        else if (j >= i) bad(`${at}/loop`, "a loop goes back to an earlier step");
+        if (s.max === undefined) bad(`${at}/max`, `every loop needs max: how many times at most it goes back, 1 to ${FLOW_LOOP_MAX}`);
+        else if (!Number.isInteger(s.max) || (s.max as number) < 1 || (s.max as number) > FLOW_LOOP_MAX) bad(`${at}/max`, `max is a whole number from 1 to ${FLOW_LOOP_MAX}`);
+        later(i, "next", s.next);
+        break;
+      }
+      case "end":
+        allowed(s, i, ["id", "end"]);
+        if (s.end !== true) bad(`${at}/end`, "end is true");
+        break;
+    }
+  });
+  if (sends === 0) bad("/steps", "a flow sends at least one email");
+  if (v.exits !== undefined) {
+    if (!Array.isArray(v.exits) || v.exits.length > FLOW_EXITS_MAX) bad("/exits", `exits is a list of up to ${FLOW_EXITS_MAX} events: { event, thisFlow? }`);
+    else
+      v.exits.forEach((x, j) => {
+        if (!obj(x) || typeof x.event !== "string" || !EVENT_TYPE.test(x.event) || x.event.length > 100 || Object.keys(x).some((k) => k !== "event" && k !== "thisFlow") || (x.thisFlow !== undefined && typeof x.thisFlow !== "boolean")) bad(`/exits/${j}`, "an exit is { event, thisFlow? }: a dotted event name such as email.clicked");
+      });
+  }
+  if (out.length) return out;
+  // Every step can be reached from the first.
+  const seen = new Set<string>();
+  const todo = [(steps[0] as FlowStep).id];
+  const byId = new Map((steps as FlowStep[]).map((s) => [s.id, s]));
+  while (todo.length) {
+    const id = todo.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    todo.push(...successors(byId.get(id)!));
+  }
+  (steps as FlowStep[]).forEach((s, i) => {
+    if (!seen.has(s.id)) bad(`/steps/${i}`, `step ${s.id} can never be reached from the first step`);
+  });
+  if (out.length) return out;
+  const limits = flowLimits(v as Flow);
+  if (!limits) bad("/steps", "the loops of this flow are too intricate to count what it can send; use fewer loops or lower max values");
+  else if (limits.maxSteps > FLOW_RUN_STEPS_MAX) bad("/steps", `one person's run could take ${limits.maxSteps} steps; the limit is ${FLOW_RUN_STEPS_MAX}`);
+  return out;
+}
+
+function conditionProblems(c: unknown, at: string, i: number, index: Map<string, number>, own?: { plugin: string; fields: readonly string[] }): FlowProblem[] {
+  const shape = "a condition is { event, since?, thisFlow? }, { tag } or { field, is? | in? }; nothing else";
+  if (!obj(c)) return [{ path: at, message: shape }];
+  const keys = Object.keys(c);
+  if ("event" in c) {
+    if (keys.some((k) => !["event", "since", "thisFlow"].includes(k))) return [{ path: at, message: shape }];
+    if (typeof c.event !== "string" || !EVENT_TYPE.test(c.event) || c.event.length > 100) return [{ path: `${at}/event`, message: "event is a dotted event name such as email.clicked" }];
+    if (c.thisFlow !== undefined && typeof c.thisFlow !== "boolean") return [{ path: `${at}/thisFlow`, message: "thisFlow is true or false" }];
+    if (c.since !== undefined) {
+      const j = typeof c.since === "string" ? index.get(c.since) : undefined;
+      if (j === undefined || j >= i) return [{ path: `${at}/since`, message: "since names an earlier step of this flow (or leave it out: since the run started)" }];
+    }
+    return [];
+  }
+  if ("tag" in c) {
+    if (keys.length !== 1 || typeof c.tag !== "string" || c.tag.trim() === "" || c.tag.length > 40) return [{ path: at, message: "a tag condition is { tag }, a tag of 1 to 40 characters" }];
+    return [];
+  }
+  if ("field" in c) {
+    if (keys.some((k) => !["field", "is", "in"].includes(k)) || ("is" in c && "in" in c)) return [{ path: at, message: shape }];
+    if (typeof c.field !== "string" || !FIELD.test(c.field)) return [{ path: `${at}/field`, message: "field is <plugin>.<name>, one of the plugin's own contact fields" }];
+    if (own && (!c.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c.field.slice(own.plugin.length + 1)))) return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
+    if ("is" in c && !scalar(c.is)) return [{ path: `${at}/is`, message: "is is a text, number or true or false" }];
+    if ("in" in c && (!Array.isArray(c.in) || c.in.length < 1 || c.in.length > 20 || !c.in.every(scalar))) return [{ path: `${at}/in`, message: "in is a list of 1 to 20 texts, numbers or true or false" }];
+    return [];
+  }
+  return [{ path: at, message: shape }];
+}
+
+const successors = (s: FlowStep): string[] => ("send" in s || "wait" in s ? [s.next] : "if" in s ? [s.then, s.else] : "loop" in s ? [s.loop, s.next] : []);
+
+// The step a loop leads to, and its count: a loop goes back while it has
+// gone back fewer than `max` times in this run, then on to `next`. Counts
+// never reset within a run.
+export function loopTarget(s: Extract<FlowStep, { loop: string }>, done: number): { to: string; back: boolean } {
+  return done < s.max ? { to: s.loop, back: true } : { to: s.next, back: false };
+}
+
+// The most one person's run can do, over every path the branches allow and
+// every pass the loops allow: emails sent, steps taken, and days waited.
+// Null when counting would take too long (the validator refuses that flow).
+export function flowLimits(flow: Flow): FlowLimits | null {
+  const byId = new Map(flow.steps.map((s) => [s.id, s]));
+  const loops = flow.steps.filter((s): s is Extract<FlowStep, { loop: string }> => "loop" in s).map((s) => s.id);
+  const memo = new Map<string, FlowLimits>();
+  let states = 0;
+  const walk = (id: string, counts: number[]): FlowLimits | null => {
+    const key = `${id}|${counts.join(",")}`;
+    const hit = memo.get(key);
+    if (hit) return hit;
+    if (++states > STATES_MAX) return null;
+    const s = byId.get(id)!;
+    let best: FlowLimits | null;
+    if ("end" in s) best = { maxEmails: 0, maxSteps: 0, maxDays: 0 };
+    else if ("loop" in s) {
+      const li = loops.indexOf(s.id);
+      const t = loopTarget(s, counts[li]);
+      const next = t.back ? counts.map((c, k) => (k === li ? c + 1 : c)) : counts;
+      best = walk(t.to, next);
+    } else {
+      best = null;
+      for (const n of successors(s)) {
+        const r = walk(n, counts);
+        if (!r) return null;
+        best = best ? { maxEmails: Math.max(best.maxEmails, r.maxEmails), maxSteps: Math.max(best.maxSteps, r.maxSteps), maxDays: Math.max(best.maxDays, r.maxDays) } : r;
+      }
+    }
+    if (!best) return null;
+    const own: FlowLimits = { maxEmails: best.maxEmails + ("send" in s ? 1 : 0), maxSteps: best.maxSteps + 1, maxDays: best.maxDays + ("wait" in s ? (waitMs(s.wait) ?? 0) / 86_400_000 : 0) };
+    memo.set(key, own);
+    return own;
+  };
+  const r = walk(flow.steps[0].id, loops.map(() => 0));
+  return r ? { ...r, maxDays: Math.round(r.maxDays * 100) / 100 } : null;
+}
+
+// Every text of the flow's emails, for the file checks (media.ts).
+export const flowTexts = (flow: Flow): string[] => flow.steps.flatMap((s) => ("send" in s ? [s.send.subject, s.send.html, s.send.text] : []));
+
+// What an event name means, in plain words, for the card.
+const EVENT_WORDS: Record<string, string> = {
+  "email.clicked": "clicked a link in an email",
+  "email.opened": "opened an email (unreliable: mail apps load images ahead of time)",
+  "email.delivered": "had an email delivered",
+  "email.bounced": "had an email bounce",
+  "email.sent": "was sent an email",
+  "form.sent": "sent a form",
+  "contact.tagged": "was given a tag",
+  "contact.untagged": "had a tag removed",
+  "contact.field_changed": "had a contact detail changed",
+  "contact.created": "was added as a contact",
+};
+export const eventWords = (type: string): string => EVENT_WORDS[type] ?? `had the event ${type}`;
+
+const showValue = (v: FlowValue) => (typeof v === "string" ? JSON.stringify(v) : String(v));
+
+// A condition in plain words: "they clicked a link in an email of this flow
+// since step welcome".
+export function conditionWords(c: FlowCondition): string {
+  if ("event" in c) {
+    const what = eventWords(c.event);
+    const own = c.thisFlow ? (c.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)") : "";
+    return `the person ${what}${own} ${c.since ? `since step ${c.since} last ran` : "since this run started"} [event ${c.event}]`;
+  }
+  if ("tag" in c) return `the contact has the tag ${JSON.stringify(c.tag)}`;
+  if ("in" in c && c.in) return `the contact detail ${c.field} is one of ${c.in.map(showValue).join(", ")}`;
+  if ("is" in c && c.is !== undefined) return `the contact detail ${c.field} is ${showValue(c.is)}`;
+  return `the contact detail ${c.field} is set`;
+}
+
+// One step in plain words. The email itself is shown in full beside it.
+export function stepWords(s: FlowStep): string {
+  if ("send" in s) return `Send the email below, then go to step ${s.next}.`;
+  if ("wait" in s) return `Wait ${s.wait}, then go to step ${s.next}.`;
+  if ("if" in s) return `If ${conditionWords(s.if)}, go to step ${s.then}; otherwise go to step ${s.else}.`;
+  if ("loop" in s) return `Go back to step ${s.loop}, at most ${s.max} time${s.max === 1 ? "" : "s"} in one person's run; after that, go to step ${s.next}.`;
+  return "End.";
+}
+
+export const exitWords = (x: FlowExit): string => `the person ${eventWords(x.event)}${x.thisFlow ? (x.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)") : ""} [event ${x.event}]`;
+
+// The email as it goes to one person: each placeholder filled with the
+// contact's name (HTML-escaped in the html), or its fallback, or nothing.
+export function renderFlowEmail(e: FlowEmail, contact: { name: string | null }): FlowEmail {
+  const name = (contact.name ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 100);
+  const first = name.split(" ")[0] ?? "";
+  const fill = (t: string, esc: boolean) =>
+    t.replace(PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
+      const v = (which === "name" ? name : first) || (fallback ?? "").trim();
+      return esc ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v;
+    });
+  return { subject: fill(e.subject, false), html: fill(e.html, true), text: fill(e.text, false) };
+}
