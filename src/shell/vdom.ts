@@ -110,8 +110,19 @@ function flatten(children: readonly Child[]): VNode[] {
 // section 8). And a theme's sample, which the kernel writes from the theme's
 // checked values (issue #259).
 const KIND = String.raw`[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}`;
+// A View's frame may carry the person's light or dark choice (issue #280).
+const MODE = String.raw`(?:\?mode=(?:light|dark|system))?`;
+// A View's address (a plugin View, a kind's preview, an approval's samples),
+// which takes the person's mode.
+const VIEW_PATH = new RegExp(String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/samples|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view)$`);
+
+// A View's address with the person's light or dark choice in this browser
+// added, so the View follows it; any other address as it is.
+export function withMode(src: string, mode: string | null | undefined): string {
+  return VIEW_PATH.test(src) && (mode === "light" || mode === "dark" || mode === "system") ? `${src}?mode=${mode}` : src;
+}
 const PREVIEW_PATH = new RegExp(
-  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples)|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
+  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples${MODE})|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}${MODE}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view${MODE}|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
 );
 
 export function isPreviewPath(value: string): boolean {

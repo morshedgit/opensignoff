@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
-import { AREA_ICONS, contrast, DEFAULT_THEME, DENSITIES, googleFontsHref, LIST_VIEWS, NUMBER_STYLES, OPTIONAL_COLORS, PRIMARY_BUTTONS, softTint, THEME_COLORS, THEME_MODES, themeCss, themeProblems, themeVars, trackingEm, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
+import { AA, AREA_ICONS, contrast, DEFAULT_THEME, inkHover, DENSITIES, googleFontsHref, LIST_VIEWS, NUMBER_STYLES, OPTIONAL_COLORS, PRIMARY_BUTTONS, softTint, THEME_COLORS, THEME_MODES, themeCss, themeProblems, themeVars, trackingEm, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
 import { appStylesheet } from "../worker/kernel/appearance.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { startKernel, type Started } from "./harness.ts";
@@ -86,6 +86,12 @@ describe("a theme plugin", () => {
     const view = String((await A.get("/plugins/deals/views/look", staff)).body);
     assert.match(view, new RegExp(`--os-accent: ${DEFAULT_THEME.colors.light.accent};`));
     assert.match(view, /<p style="color: var\(--os-accent\)">Hi<\/p>/);
+    // The person's light or dark choice comes in the address and is the
+    // frame root's data-mode (issue #280); any other word is left out.
+    assert.match(view, /^<!DOCTYPE html><html><head>/);
+    assert.match(String((await A.get("/plugins/deals/views/look?mode=dark", staff)).body), /^<!DOCTYPE html><html data-mode="dark"><head>/);
+    assert.match(String((await A.get("/plugins/deals/views/look?mode=light", staff)).body), /^<!DOCTYPE html><html data-mode="light"><head>/);
+    assert.match(String((await A.get('/plugins/deals/views/look?mode="><script>', staff)).body), /^<!DOCTYPE html><html><head>/);
   });
 
   test("installing one makes it active: colours, fonts and radius in both modes, for the app (signed out too) and every View", async () => {
@@ -350,8 +356,23 @@ describe("the rest of the skin (issue #277)", () => {
     const e = ink.find((x) => x.path === "/theme/buttons/primary");
     assert.ok(e, JSON.stringify(ink));
     assert.equal(e.code, "manifest.theme-contrast");
-    assert.match(e.message, /an ink button's label \(background on text\) in dark mode/);
+    assert.match(e.message, /an ink button's label \(background on the hovered text colour\) in dark mode/);
     assert.ok(!validateBundle(themeBundle("acc", grey)).errors.some((x) => x.path === "/theme/buttons/primary"));
+  });
+
+  test("the ink check is on the hovered pair, refused just below 4.5:1 and passed just above (issue #277 review)", () => {
+    const bg = OCEAN.colors.dark.background;
+    const refused = (text: string) => validateBundle(themeBundle("ink", { ...OCEAN, buttons: { primary: "ink" }, colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, text } } })).errors.some((x) => x.path === "/theme/buttons/primary");
+    const hex = (n: number) => `#${n.toString(16).padStart(2, "0").repeat(3)}`;
+    const ratio = (text: string) => contrast(bg, inkHover(text, bg));
+    // The lightest grey whose hovered pair is still below AA, and the next one.
+    let n = 0;
+    while (ratio(hex(n + 1)) < AA) n++;
+    assert.ok(ratio(hex(n)) < AA && ratio(hex(n + 1)) >= AA);
+    assert.equal(refused(hex(n)), true, `${hex(n)}: ${ratio(hex(n))}`);
+    assert.equal(refused(hex(n + 1)), false, `${hex(n + 1)}: ${ratio(hex(n + 1))}`);
+    // That grey reads on the background unhovered, so the old check passed it.
+    assert.ok(contrast(bg, hex(n)) >= AA);
   });
 
   test("the text colours must read on a canvas the theme sets", () => {

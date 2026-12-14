@@ -207,9 +207,12 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
       }
     }
     // An ink button is the text colour with the background colour on it.
+    // The text on background is checked above; on hover the fill moves
+    // INK_HOVER of the way toward the background (shell.css), which is the
+    // pair with the least contrast, so that is the one checked here.
     if (t.buttons?.primary === "ink") {
-      const ratio = contrast(p.background, p.text);
-      if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: "/theme/buttons/primary", message: `an ink button's label (background on text) in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
+      const ratio = contrast(p.background, inkHover(p.text, p.background));
+      if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: "/theme/buttons/primary", message: `an ink button's label (background on the hovered text colour) in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
     }
   }
   return out;
@@ -222,6 +225,14 @@ export function trackingEm(v: unknown): number | null {
   if (!m) return null;
   const n = Number(m[2]) * (m[1] ? -1 : 1);
   return Math.abs(n) <= TRACKING_BOUND ? n : null;
+}
+
+// How far a primary button's fill moves toward --primary-mix on hover
+// (shell.css `button.primary:hover`, color-mix 86%): for an ink button,
+// toward the background.
+export const INK_HOVER = 0.14;
+export function inkHover(text: string, background: string): string {
+  return mix(text, background, 1 - INK_HOVER);
 }
 
 // Mixes two colours, `w` of the first: for the tints the app derives.

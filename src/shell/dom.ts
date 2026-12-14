@@ -1,7 +1,7 @@
 // Turns a shell node tree (vdom.ts) into DOM nodes. It uses createElement,
 // createTextNode, setAttribute, appendChild and addEventListener only and
 // never parses HTML, so text stays text.
-import { isPreviewPath, safeUrl, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { isPreviewPath, safeUrl, withMode, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 
 // The attributes a preview frame keeps (vdom.ts previewFrame).
 const FRAME_ATTRS = new Set(["title", "class", "referrerpolicy", "loading"]);
@@ -86,7 +86,10 @@ function firstSubmit(form: HTMLFormElement): HTMLButtonElement | null {
 // `sandbox` (no scripts, no same origin), set before the source so the frame
 // never loads without it. Anything else becomes a text note, never a frame.
 function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike): Node {
-  const src = attrs.src ?? "";
+  // A View follows the person's light or dark choice (the page root's
+  // data-mode, set by app.ts) through its address (issue #280).
+  const root = (doc as { documentElement?: { getAttribute?(n: string): string | null } }).documentElement;
+  const src = withMode(attrs.src ?? "", root?.getAttribute?.("data-mode"));
   if (!isPreviewPath(src)) return doc.createTextNode("(preview not shown: not a page preview address)");
   const el = doc.createElement("iframe");
   el.setAttribute("sandbox", "");
