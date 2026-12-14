@@ -1003,3 +1003,80 @@ describe("plugin icon (issue #270)", () => {
     assert.ok(doc.includes(`${MAX_ICON_SVG_BYTES / 1024} KiB`) && doc.includes(`${MAX_ICON_PNG_BYTES / 1024} KiB`), "the caps");
   });
 });
+
+// Issue #287: a page manages the plugin itself; what the plugin keeps for
+// the user is a kind, shown on the kind's own screens.
+describe("pages manage the plugin (issue #287)", () => {
+  const warned = (b: Bundle) => validateBundle(b).warnings.filter((w) => w.code.startsWith("ui.page-")).map((w) => `${w.code}: ${w.message}`);
+  const intoAction = (p: Parts, head: string, line: string) => (p.files["worker.ts"] = p.files["worker.ts"].replace(head, `${head}\n      ${line}`));
+  const CHECK_IN = "async checkIn(input: CheckIn, ctx: Ctx) {";
+  const STATS = "visitStats(_input: {}, ctx: Ctx) {";
+
+  test("a page with menu.section is refused, with the rule as the message", () => {
+    const b = mutate((p) => (p.ui.pages[1].menu = { section: "Marketing", order: 1 }));
+    expectOnly(b, "ui.page-menu", { file: "ui.json", path: "/pages/1/menu" });
+    assert.equal(validateBundle(b).errors[0].message, "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.");
+  });
+
+  test("a settings page is valid; settings is a boolean", () => {
+    assert.deepEqual(validateBundle(mutate((p) => (p.ui.pages[1].settings = true))).errors, []);
+    expectOnly(mutate((p) => (p.ui.pages[1].settings = "yes")), "schema.type", { path: "/pages/1/settings" });
+  });
+
+  test("a page Form whose action saves one of the plugin's kinds is a warning, also through a helper and with a kind that is not a literal", () => {
+    const helper = mutate((p) => {
+      intoAction(p, CHECK_IN, "await keep(ctx);");
+      worker(p, `function keep(ctx: any) { return ctx.env.STORE.save("event-checkin.thanks", { data: {} }); }`);
+    });
+    assert.deepEqual(validateBundle(helper).errors, []);
+    assert.deepEqual(warned(helper), [`ui.page-form-kind: The Form "check-in" on the page "front-desk" saves the kind "thanks" through checkIn. Edit this in the kind's detail screen; use a detail action with input.`]);
+    // The fixture's prepare() saves with a template literal.
+    const template = mutate((p) => intoAction(p, CHECK_IN, "await prepare(ctx, input.name, 'thanks', 'x');"));
+    assert.deepEqual(warned(template), [`ui.page-form-kind: The Form "check-in" on the page "front-desk" saves one of this plugin's kinds through checkIn. Edit this in the kind's detail screen; use a detail action with input.`]);
+  });
+
+  test("a page component whose source reads the plugin's own kinds is a warning", () => {
+    const reads = (p: Parts) => intoAction(p, STATS, "void ctx.env.STORE.list('event-checkin.reminder');");
+    assert.deepEqual(warned(mutate(reads)), [`ui.page-reads-kind: The StatCard "today" on the page "front-desk" shows the kind "reminder" through visitStats. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.`]);
+    // The same card on Home is the kind's own place.
+    assert.deepEqual(warned(mutate((p) => (reads(p), (p.ui.pages[0].components[0].home = true)))), []);
+    // Another plugin's kind is not this plugin's data.
+    assert.deepEqual(warned(mutate((p) => intoAction(p, STATS, "void ctx.env.STORE.list('other.reminder');"))), []);
+  });
+
+  test("no warning for a settings page that only calls the plugin's own non-store actions, beside actions that do use the store", () => {
+    const b = mutate((p) =>
+      p.ui.pages.push({
+        id: "setup",
+        title: "Setup",
+        settings: true,
+        components: [
+          { type: "StatCard", id: "setup-today", label: "Visitors today", source: "visitStats", field: "today", format: "number" },
+          { type: "Form", id: "move", action: "setVisitStatus", fields: [{ name: "id", label: "Visit", input: "number", required: true }, { name: "to", label: "To", input: "select", required: true, options: [{ value: "done", label: "Done" }] }] },
+        ],
+      }),
+    );
+    assert.deepEqual(validateBundle(b).errors, []);
+    assert.match(b["worker.ts"], /STORE\.save/, "the same worker saves kinds elsewhere");
+    assert.deepEqual(validateBundle(b).warnings, []);
+  });
+
+  test("the contract's example passes: its View is its kind's preview, and would warn otherwise", () => {
+    const ex = readPluginBundle(EXAMPLE_DIR);
+    assert.deepEqual(validateBundle(ex).warnings, []);
+    const m = JSON.parse(ex["manifest.json"]);
+    for (const k of m.store.kinds) {
+      delete k.preview;
+      if (k.approval?.card) delete k.approval.card.samples;
+    }
+    const bare = { ...ex, "manifest.json": JSON.stringify(m) };
+    assert.deepEqual(validateBundle(bare).errors, []);
+    assert.deepEqual(validateBundle(bare).warnings.map((w) => w.code), ["ui.page-reads-kind"]);
+  });
+
+  test("odd shapes give no warning, never a throw", () => {
+    for (const ui of ['{"pages":[{"components":[null, 3, {"type":"Form","action":"x"}]}]}', '{"pages":[null]}', "not json"]) {
+      assert.deepEqual(validateBundle({ "ui.json": ui, "manifest.json": '{"name":"x","store":{"kinds":[null,{}]}}', "worker.ts": "export default { actions: { x() { STORE.save(" }).warnings, []);
+    }
+  });
+});

@@ -290,6 +290,10 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.match(r.beforeYouBuild.title, /ask the owner/);
     // Issue #260: lead with what matters, group the rest, fold technical details.
     assert.match(r.beforeYouBuild.layout.join(" "), /Lead with what matters[\s\S]*Group the rest[\s\S]*Fold technical details[\s\S]*more than about 6 fields without grouping/);
+    // Issue #287: what a page is for, early in the rules, with the refusal and the warnings.
+    const page = r.rules.findIndex((x: string) => /^What a page is for/.test(x));
+    assert.ok(page >= 0 && page < 3, "the page rule comes before the details");
+    assert.match(r.rules[page], /manages the plugin itself[\s\S]*is a store kind[\s\S]*settings: true is also a tab under Settings[\s\S]*ui\.page-menu: "Pages manage the plugin itself and appear on its own screen\. Put user data in a kind\."[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
   });
 
   test("the embedded contract text is up to date (run node scripts/gen-contract-text.ts)", () => {

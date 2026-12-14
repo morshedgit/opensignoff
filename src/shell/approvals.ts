@@ -1471,8 +1471,8 @@ function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string):
   return parts.length ? h("ul", {}, parts) : null;
 }
 
-// Where the plugin's ui.json pages appear in the menu: the pages that name a
-// section, at install and on any update (the ui.json diff shows a change).
+// The plugin's ui.json pages that are also tabs under Settings (issue #287),
+// at install and on any update (the ui.json diff shows a change).
 export function pagePlacements(next: BundleFiles): VNode[] {
   let pages: unknown;
   try {
@@ -1480,15 +1480,15 @@ export function pagePlacements(next: BundleFiles): VNode[] {
   } catch {
     return [];
   }
-  const placed = Array.isArray(pages) ? pages.filter((p): p is Record<string, unknown> => isObj(p) && isObj(p.menu) && isStr(p.menu.section)) : [];
+  const placed = Array.isArray(pages) ? pages.filter((p): p is Record<string, unknown> => isObj(p) && p.settings === true) : [];
   if (!placed.length) return [];
   const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
   return [
     h(
       "section",
-      { class: "consent menu-decl" },
-      h("h3", {}, "Its pages in your menu"),
-      h("ul", {}, placed.map((p) => { const menu = p.menu as Record<string, unknown>; return h("li", {}, one(p.title), " (", h("code", {}, one(p.id)), ") under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""); })),
+      { class: "consent menu-decl", id: "settings-pages" },
+      h("h3", {}, "Its pages under Settings"),
+      h("ul", {}, placed.map((p) => h("li", {}, one(p.title), " (", h("code", {}, one(p.id)), ")"))),
     ),
   ];
 }

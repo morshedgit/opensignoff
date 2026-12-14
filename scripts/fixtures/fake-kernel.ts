@@ -1174,7 +1174,7 @@ export function marketingBundles(): { files: Bundle; actions: Record<string, (in
           contractVersion: "0.7",
           pages: [
             { id: "overview", title: "Overview", components: [{ type: "StatCard", id: "segments", label: "Segments", source: "countSegments", field: "count" }] },
-            { id: "report", title: "Campaign report", menu: { section: "Marketing", order: 4 }, components: [{ type: "StatCard", id: "report-count", label: "Segments in use", source: "countSegments", field: "count" }] },
+            { id: "setup", title: "Connection", settings: true, components: [{ type: "StatCard", id: "setup-count", label: "Segments synced", source: "countSegments", field: "count" }] },
           ],
         }),
         "worker.ts": "export default { actions: { async countSegments() { return { count: 0 }; } } };",

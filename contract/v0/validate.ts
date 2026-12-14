@@ -198,7 +198,7 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
 
 type Ui = {
   contractVersion: string;
-  pages: { id: string; menu?: MenuDecl; components: Record<string, unknown>[] }[];
+  pages: { id: string; settings?: boolean; components: Record<string, unknown>[] }[];
 };
 
 // The most Home cards one plugin may declare.
@@ -332,7 +332,11 @@ export function validateBundle(files: Bundle): BundleReport {
   const ui = parseJson(files["ui.json"], "ui.json", errors);
   if (ui !== undefined) {
     const schemaErrors = validateSchema(uiSchema as JsonSchema, ui);
-    for (const e of schemaErrors) add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
+    for (const e of schemaErrors) {
+      // Issue #287: a page manages the plugin itself; user data is a kind.
+      if (e.keyword === "additionalProperties" && /^\/pages\/\d+\/menu$/.test(e.path)) add("ui.page-menu", "ui.json", e.path, PAGE_MENU_MESSAGE);
+      else add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
+    }
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui as Ui, manifest as Manifest, add);
   }
 
@@ -346,6 +350,10 @@ export function validateBundle(files: Bundle): BundleReport {
 // Issue #259: a View that sets its own colours and fonts may not follow the
 // theme. Counted in worker.ts's text when ui.json has a View; a warning only.
 export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
+  return [...fixedStyleWarnings(files, ui), ...pageDataWarnings(files, ui)];
+}
+
+function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const pages = (ui as { pages?: { components?: { type?: unknown }[] }[] } | undefined)?.pages;
   // A View inside a Section counts too (issue #260).
   const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && pageComponents(p as { components: Record<string, unknown>[] }).some((c) => c.type === "View"));
@@ -354,6 +362,121 @@ export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   if (colors + fonts === 0) return [];
   const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
+}
+
+// Issue #287: a page manages the plugin itself; what it keeps for the user
+// is a kind, edited on the kind's own screens. A ui.json page with a menu
+// is refused (ui.page-menu) with this message.
+export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+
+// Two warnings (never errors) for a page that edits or shows the plugin's
+// own kinds: a Form whose action saves or deletes one of them
+// (ui.page-form-kind), and a component whose source reads one of them
+// (ui.page-reads-kind). worker.ts is read as text, not run: the check sees
+// STORE calls in the action's handler and in the functions it calls by
+// name in the same file, with the kind written as a literal "<plugin>.<kind>"
+// for a read (a save or delete can only reach the plugin's own kinds, so
+// any is counted). A kind held in a variable, or a call through anything
+// else, is not seen. A View that a kind names as its preview or its approval
+// card's samples, and a Home StatCard, are the kind's own screens and are
+// not counted.
+function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  let m: unknown;
+  try {
+    m = JSON.parse(files["manifest.json"] ?? "");
+  } catch {
+    return [];
+  }
+  const source = files["worker.ts"];
+  const pages = obj(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj) : [];
+  if (!obj(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
+  const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
+  if (!kinds.length) return [];
+  const exempt = new Set<unknown>(kinds.flatMap((k) => [k.preview, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
+  const code = stripJsComments(source);
+  const out: BundleWarning[] = [];
+  for (const page of pages) {
+    if (!Array.isArray(page.components)) continue;
+    for (const c of pageComponents(page as { components: Record<string, unknown>[] })) {
+      const where = `${String(c.type)} "${String(c.id)}" on the page "${String(page.id)}"`;
+      if (c.type === "Form" && typeof c.action === "string") {
+        const kind = storeUse(code, c.action, m.name, "write");
+        if (kind !== null) out.push({ code: "ui.page-form-kind", file: "ui.json", message: `The ${where} saves ${kind ? `the kind "${kind}"` : "one of this plugin's kinds"} through ${c.action}. Edit this in the kind's detail screen; use a detail action with input.` });
+      } else if (typeof c.source === "string" && !(c.type === "View" && exempt.has(c.id)) && !(c.type === "StatCard" && c.home === true)) {
+        const kind = storeUse(code, c.source, m.name, "read");
+        if (kind) out.push({ code: "ui.page-reads-kind", file: "ui.json", message: `The ${where} shows the kind "${kind}" through ${c.source}. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.` });
+      }
+    }
+  }
+  return out;
+}
+
+// Whether the handler of `action` (and the same-file functions it calls by
+// name) uses the store: for "write", a save or delete (the kind's short name,
+// or "" when it is not a literal); for "read", a list or get of a literal
+// "<plugin>.<kind>" (the short name). null when nothing is seen.
+function storeUse(code: string, action: string, plugin: string, use: "read" | "write"): string | null {
+  // String contents blanked, same length, so braces in text do not count.
+  const plain = code.replace(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g, (all, q: string, body: string) => q + body.replace(/[^\n]/g, " ") + q);
+  const seen = new Set<string>();
+  const queue = [action];
+  const prefix = `${plugin}.`;
+  const methods = use === "write" ? "save|delete" : "list|get";
+  const call = new RegExp(`\\bSTORE\\s*\\.\\s*(?:${methods})\\s*\\(\\s*(["'\`])([^"'\`]*)`, "g");
+  let found: string | null = null;
+  while (queue.length && seen.size < 32) {
+    const name = queue.shift()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const body = functionBody(code, plain, name);
+    if (body === null) continue;
+    for (const mt of body.matchAll(call)) {
+      const literal = mt[2];
+      const short = literal.startsWith(prefix) ? literal.slice(prefix.length).replace(/[^A-Za-z0-9].*$/, "") : "";
+      if (use === "read" && (!literal.startsWith(prefix) || !short)) continue;
+      if (use === "write" && !short) {
+        found ??= "";
+        continue;
+      }
+      return short;
+    }
+    // A save written with a kind that is not a literal still counts.
+    if (use === "write" && /\bSTORE\s*\.\s*(?:save|delete)\s*\(/.test(body)) found ??= "";
+    for (const mt of body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (!seen.has(mt[1]) && !JS_KEYWORDS.has(mt[1])) queue.push(mt[1]);
+  }
+  return found;
+}
+
+const JS_KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "return", "typeof", "await", "function", "new", "do", "with", "super", "void", "delete", "in", "of", "yield"]);
+
+// The text between the braces of the function, method or arrow named
+// `name`, or null when there is no definition by that name. `plain` is
+// `code` with string contents blanked.
+function functionBody(code: string, plain: string, name: string): string | null {
+  const esc = name.replace(/[$]/g, "\\$");
+  const head = new RegExp(`(?<![\\w$.])(?:function\\s*\\*?\\s*${esc}\\s*\\(|(?:async\\s+)?${esc}\\s*\\(|${esc}\\s*[:=]\\s*(?:async\\s*)?(?:function\\s*\\*?\\s*\\w*\\s*)?\\()`, "g");
+  for (const mt of plain.matchAll(head)) {
+    const open = mt.index! + mt[0].length - 1;
+    const close = matching(plain, open, "(", ")");
+    if (close < 0) continue;
+    // After the parameters: an optional return type, then { or => {.
+    const rest = /^\s*(?::[^{;=]*?)?\s*(=>\s*)?\{/.exec(plain.slice(close + 1));
+    if (!rest) continue;
+    const start = close + rest[0].length;
+    const end = matching(plain, start, "{", "}");
+    if (end > 0) return code.slice(start + 1, end);
+  }
+  return null;
+}
+
+function matching(text: string, at: number, open: string, close: string): number {
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    if (text[i] === open) depth++;
+    else if (text[i] === close && --depth === 0) return i;
+  }
+  return -1;
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
@@ -695,10 +818,6 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
   let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
-    if (page.menu) {
-      const problem = menuLabelProblem(page.menu.section);
-      if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
-    }
     // A Section's components are checked as the page's own (issue #260).
     const located = page.components.flatMap((c, i) => {
       const at = `/pages/${p}/components/${i}`;

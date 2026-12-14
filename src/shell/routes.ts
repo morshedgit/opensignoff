@@ -17,6 +17,7 @@
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/settings/business         business name and address, email sender (Owner sets them)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
+//   #/settings/plugin/<name>/<page>  a plugin's page with settings: true (Owner, Marketer; issue #287)
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
 //   #/sign-in                   sign in
@@ -37,7 +38,7 @@ import type { FormatOptions } from "./format.ts";
 import { contactsTab, ContactsView, type After, type ContactsTab } from "./contacts-view.ts";
 import { ContactView } from "./contact-view.ts";
 import { SuppressionsView } from "./suppressions-view.ts";
-import { pageHref, PluginView } from "./plugin-view.ts";
+import { PluginView, settingsPageHref } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
 import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, type Crumb, type MenuFrame, type NavData } from "./nav.ts";
@@ -54,6 +55,7 @@ export type Route =
   | { kind: "home" }
   | { kind: "plugins" }
   | { kind: "plugin"; plugin: string; page?: string }
+  | { kind: "plugin-settings"; plugin: string; page: string }
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
   | { kind: "activity" }
   | { kind: "team" }
@@ -95,6 +97,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "settings" && parts[1] === "appearance" && parts.length === 2) return { kind: "appearance" };
+  if (parts[0] === "settings" && parts[1] === "plugin" && NAME.test(parts[2] ?? "") && PAGE.test(parts[3] ?? "") && parts.length === 4) return { kind: "plugin-settings", plugin: parts[2], page: parts[3] };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
   // A tab's own address first: no contact has one of these words as its id.
   const tab = parts[0] === "contacts" && parts.length === 2 ? contactsTab(parts[1]) : null;
@@ -125,6 +128,8 @@ function hashOf(route: Route): string {
       return "#/settings/sending";
     case "appearance":
       return "#/settings/appearance";
+    case "plugin-settings":
+      return settingsPageHref(route.plugin, route.page);
     // A plugin's pages are marked under Plugins.
     case "plugin":
       return "#/plugins";
@@ -164,8 +169,6 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     case "plugins":
       return [{ label: "Plugins" }];
     case "plugin": {
-      const placed = route.page ? nav.pages.find((e) => e.href === `#/plugins/${route.plugin}/${route.page}`) : undefined;
-      if (placed) return [{ label: one(placed.section) }, { label: one(placed.label) }];
       const p = nav.plugins?.find((x) => x.name === route.plugin);
       return [{ label: "Plugins", href: "#/plugins" }, { label: p ? one(p.displayName) : heading() }];
     }
@@ -173,7 +176,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     case "tokens":
     case "business":
     case "sending":
-    case "appearance": {
+    case "appearance":
+    case "plugin-settings": {
       const at = tabs.find((t) => t.href === hashOf(route));
       return [{ label: "Settings", href: tabs[0]?.href }, { label: at?.label ?? "Settings" }];
     }
@@ -434,13 +438,11 @@ export class Shell {
     }
     // Poll only while something moves (issue #261).
     if (this.#polls) this.#poller.watch((summary?.moving ?? 0) > 0);
-    // A plugin page placed in a menu section is marked there, any other
-    // under Plugins.
-    const placed = route.kind === "plugin" && route.page ? nav.pages.find((e) => e.href === pageHref(route.plugin, route.page!)) : undefined;
-    const current = placed ? placed.href : hashOf(route);
+    const current = hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
-    // The settings pages share one menu entry, so they get tabs to each other.
-    const tabs = settingsTabs(me);
+    // The settings pages share one menu entry, so they get tabs to each
+    // other; plugins' settings pages are tabs there too (issue #287).
+    const tabs = settingsTabs(me, nav.settings);
     const settings = tabs.some((t) => t.href === current)
       ? h("nav", { class: "tabs", id: "settings-tabs", "aria-label": "Settings" }, tabs.map((t) => h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null }, t.label)))
       : null;
@@ -545,6 +547,8 @@ export class Shell {
         return this.#plugins.render(me);
       case "plugin":
         return this.#plugin(route.plugin, route.page, me);
+      case "plugin-settings":
+        return this.#pluginSettings(route.plugin, route.page, me);
       case "approvals":
         this.#inbox ??= new ApprovalInbox({ client: this.#client, onChange: this.#rerender, format: this.#format });
         return this.#inbox.render(route.filter);
@@ -575,7 +579,7 @@ export class Shell {
     for (const k of nav.kinds.filter((x) => !x.menu)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
     items.push({ group: "Go to", label: "Plugins", href: "#/plugins" });
     for (const p of nav.plugins ?? []) items.push({ group: "Go to", label: one(p.displayName), hint: "Plugin", href: `#/plugins/${p.name}` });
-    if (settingsHref(me)) for (const t of settingsTabs(me)) items.push({ group: "Go to", label: t.label, hint: "Settings", href: t.href });
+    if (settingsHref(me)) for (const t of settingsTabs(me, nav.settings)) items.push({ group: "Go to", label: t.label, hint: "Settings", href: t.href });
     for (const f of nav.forms ?? []) items.push({ group: "Actions", label: one(f.label), hint: `${one(f.page)}, ${one(f.pluginName)}`, href: f.href });
     if (writer) {
       items.push({ group: "Create", label: "New contact", href: "#/contacts" });
@@ -599,6 +603,18 @@ export class Shell {
       this.#view = { plugin, view: new PluginView({ client: this.#client, plugin: ui, onChange: this.#rerender, format: this.#format, fill: this.#fill }) };
     }
     return this.#view.view;
+  }
+
+  // A plugin's settings page under Settings (issue #287), for those who see
+  // Settings; anyone may still open it on the plugin's own screen.
+  async #pluginSettings(plugin: string, page: string, me: WorkspaceUser): Promise<VNode> {
+    if (!settingsHref(me)) return h("section", {}, h("h1", {}, "Settings"), h("p", {}, "Settings are for Owners and Marketers."));
+    try {
+      const shown = await (await this.pluginView(plugin)).renderSettings(page);
+      return shown ?? h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to Home")));
+    } catch (err) {
+      return h("section", {}, h("h1", {}, plugin), errorBox("Could not load this plugin.", [errorMessage(err)]));
+    }
   }
 
   async #plugin(plugin: string, page: string | undefined, me: WorkspaceUser): Promise<VNode> {
