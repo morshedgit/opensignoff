@@ -4,19 +4,26 @@
 // confirms. Then POST /api/contacts/:id/merge (an Owner or a Marketer).
 //
 // The contact `keep` stays; `other` goes, and what it held moves to `keep`:
-// - its timeline, its sends and its places in frozen audiences;
+// - its timeline and its sends (as history). Its places in frozen
+//   audiences do not move, and its queued emails are cancelled: each was
+//   approved for its address and its consent, not for `keep`'s (PR #305
+//   review);
 // - its tags (added) and its plugins' contact field values (where `keep`
 //   has none);
 // - its name, email, phone and notes, only where `keep` has none. A
 //   different email or phone of `other` is not kept on `keep` (each is
 //   unique to one contact); the timeline entry records it;
 // - a stop (a withdrawal of consent) moves, so the merge never makes
-//   marketing to anyone possible that was stopped. An agreement never
-//   moves: a merge never creates consent. Form consent records of `other`
-//   go with it.
+//   marketing to anyone possible that was stopped. When `other` stood
+//   withdrawn, `keep` also gets a withdrawal dated at the merge: an
+//   agreement `keep` gave earlier never reopens the other address, and the
+//   merged contact gets marketing again only after consent is recorded
+//   after the merge. An agreement never moves: a merge never creates
+//   consent. Form consent records of `other` go with it.
 // One D1 batch, so it happens whole or not at all. Then one timeline entry
 // on `keep`, and crm.contact.updated for it.
 import { CORE_REQUESTER } from "./approvals.ts";
+import { standingStop } from "./consent.ts";
 import type { Contact } from "../../contract/v0/types.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
@@ -47,17 +54,26 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
   const now = new Date().toISOString();
   const timeline = (await db.prepare("SELECT COUNT(*) AS n FROM timeline WHERE contact_id = ?").bind(other.id).first<{ n: number }>())!.n;
   const stops = (await db.prepare("SELECT COUNT(*) AS n FROM contact_consents WHERE contact_id = ? AND basis = 'withdrawn'").bind(other.id).first<{ n: number }>())!.n;
+  const stopped = (await standingStop(env, other.id, "email")) !== null;
+  const MERGED = "The contact was merged into another after this was approved, so its email was not sent.";
   const r = await db.batch([
     db.prepare("UPDATE timeline SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     db.prepare("UPDATE contact_consents SET contact_id = ? WHERE contact_id = ? AND basis = 'withdrawn'").bind(keep.id, other.id),
+    ...(stopped
+      ? [
+          db
+            .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'withdrawn', ?, 'core', ?, ?, ?)")
+            .bind(crypto.randomUUID(), keep.id, "carried over: a contact merged into this one had withdrawn consent", by.userId, now, now),
+        ]
+      : []),
     db.prepare("DELETE FROM contact_consents WHERE contact_id = ?").bind(other.id),
     db.prepare("DELETE FROM consents WHERE contact_id = ?").bind(other.id),
     db.prepare("UPDATE OR IGNORE contact_field_values SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     db.prepare("DELETE FROM contact_field_values WHERE contact_id = ?").bind(other.id),
     db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(other.id),
     ...tags.map((t) => db.prepare("INSERT OR IGNORE INTO contact_tags (contact_id, tag) VALUES (?, ?)").bind(keep.id, t)),
-    db.prepare("UPDATE OR IGNORE item_audience SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     db.prepare("DELETE FROM item_audience WHERE contact_id = ?").bind(other.id),
+    db.prepare("UPDATE sends SET status = 'cancelled', reason = ?, html = '', text = '', at = ? WHERE contact_id = ? AND status = 'queued'").bind(MERGED, now, other.id),
     db.prepare("UPDATE sends SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     // Email and phone are unique: the other's are cleared before the kept
     // contact may take them.

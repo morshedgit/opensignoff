@@ -822,6 +822,31 @@ export function stampFiles(text: string, pins: readonly Pick<FileCard, "id" | "n
   });
 }
 
+// A file address the kernel would not see (PR #305 review): one written
+// with HTML character references (`&#47;_os&#47;m...`, `&sol;`) or without
+// its leading "/" (a relative `_os/m/...`, `../_os/m/...`). The browser
+// would still load it, unpinned and not on the card, so an ask or a send
+// with one is refused: every file address is written plainly as
+// `/_os/m/<id>...`. Null when every one is plain.
+const ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(sol|lowbar|UnderBar|period|amp));?/g;
+const NAMED: Record<string, string> = { sol: "/", lowbar: "_", UnderBar: "_", period: ".", amp: "&" };
+export function decodeCharRefs(text: string): string {
+  return text.replace(ENTITY, (whole, dec?: string, hex?: string, name?: string) => {
+    const cp = dec !== undefined ? Number(dec) : hex !== undefined ? parseInt(hex, 16) : null;
+    if (cp !== null) return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
+    return NAMED[name!] ?? whole;
+  });
+}
+export function hiddenFileRefProblem(texts: readonly unknown[]): string | null {
+  for (const t of texts) {
+    if (typeof t !== "string") continue;
+    const plain = (t.match(/(?<!\.)\/_os\/m\//g) ?? []).length;
+    const all = (decodeCharRefs(decodeCharRefs(t)).match(/_os\/m\//gi) ?? []).length;
+    if (all !== plain) return "a file address is written with HTML character references or as a relative path; write each one plainly as /_os/m/<id>/... (its publicPath), so the card shows it and the approval covers it";
+  }
+  return null;
+}
+
 // The files a card showed that are no longer in the workspace at the
 // version it showed (issue #288: deleted after the card was drawn; #297: that
 // version removed). A yes then publishes nothing: the performers (pages.ts,

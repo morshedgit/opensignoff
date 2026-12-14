@@ -467,6 +467,9 @@ export interface KernelClient {
   // merge the person confirmed in the app's dialog (Owner or Marketer),
   // naming the contact editor that asked, if one did.
   experienceSaveFile(plugin: string, id: string, fileId: string, file: Blob): Promise<unknown>;
+  // Issue #297: a file's current bytes, read by the app (same origin, the
+  // session cookie) for an editor, which gets them over the channel.
+  fileBytes(fileId: string): Promise<{ contentType: string; bytes: ArrayBuffer }>;
   useLatestVersion(fileId: string): Promise<UseLatestResult>;
   mergeContacts(keep: string, other: string, asker?: { plugin: string; experience: string }): Promise<unknown>;
   // Issue #295: a person saves one plugin's fields on a file (Owner or
@@ -752,6 +755,16 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async experienceSaveFile(plugin, id, fileId, file) {
       return (await call<{ file: unknown }>("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/files/${seg(fileId)}`, undefined, file)).file;
+    },
+    async fileBytes(fileId) {
+      let res: Response;
+      try {
+        res = await fetchImpl(`${root}/files/${seg(fileId)}`, { method: "GET", credentials: "same-origin" });
+      } catch (err) {
+        throw new KernelApiError(0, "network", `Could not reach the kernel API: ${(err as Error).message}`);
+      }
+      if (!res.ok) throw new KernelApiError(res.status, "http_" + res.status, `Could not read the file (status ${res.status}).`);
+      return { contentType: (res.headers.get("content-type") ?? "").split(";")[0].trim(), bytes: await res.arrayBuffer() };
     },
     async useLatestVersion(fileId) {
       return call<UseLatestResult>("POST", `/files/${seg(fileId)}/use-latest`, {});

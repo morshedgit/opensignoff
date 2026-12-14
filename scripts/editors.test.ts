@@ -18,7 +18,7 @@ import { ExperienceHost, mergeDialog, type FrameElement } from "../src/shell/exp
 import { findAll, textContent, type VElement } from "../src/shell/vdom.ts";
 import type { Contact } from "../contract/v0/types.ts";
 import { channelRefusal, fileSaveRefusal, parseChannelCall } from "../worker/kernel/experience.ts";
-import { stampFiles, versionTypeProblem } from "../worker/kernel/media.ts";
+import { decodeCharRefs, hiddenFileRefProblem, stampFiles, versionTypeProblem } from "../worker/kernel/media.ts";
 import { publicTarget } from "../worker/kernel/public-site.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
@@ -147,6 +147,14 @@ describe("the contract", () => {
     assert.equal(channelRefusal(ok, "dedupe", update, "staff"), null, "any role edits a contact, as in the app");
     assert.equal(channelRefusal(ok, "crop", update, "owner")?.code, "experience.write");
   });
+  test("a file address hidden with character references or a relative path is caught", () => {
+    const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    assert.equal(hiddenFileRefProblem([`<img src="/_os/m/${id}/v1/a.png">`, `see https://example.com/_os/m/${id}/a.png`]), null);
+    for (const t of [`<img src="&#47;_os&#47;m&#47;${id}/a.png">`, `<img src="&sol;&lowbar;os/m/${id}/a.png">`, `<img src="_os/m/${id}/a.png">`, `<img src="../_os/m/${id}/a.png">`, `<img src="&amp;#47;_os/m/${id}">`, `<img src="/&#x5f;os/m/${id}">`]) {
+      assert.match(hiddenFileRefProblem([t]) ?? "", /write each one plainly/, t);
+    }
+    assert.equal(decodeCharRefs("&#47;&#x2F;&sol;&lowbar;&#0;"), "///_&#0;");
+  });
   test("a raster image stays a raster image; other files keep their type", () => {
     assert.equal(versionTypeProblem("image/png", "image/jpeg"), null);
     assert.match(versionTypeProblem("image/png", "application/pdf")!, /image/);
@@ -182,6 +190,25 @@ describe("saving from a file editor", () => {
     assert.equal(j.body.file.name, "logo.jpg");
     const lines = JSON.stringify(await log(EDIT));
     assert.match(lines, /saved version 2 of file/);
+  });
+
+  test("a signed image address sends no CORS header, and no kernel code sets one (docs/embed.md section 5.3)", async () => {
+    const f = await uploaded(PNG_A, "cors.png");
+    const r = await A.post(`/plugins/${EDIT}/experiences/crop/call`, { op: "MEDIA.get", args: [f.id] }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.result.previewUrl, /[?&]sig=/);
+    const signed = await fetch(`${k.url.origin}${r.body.result.previewUrl}`, { headers: { origin: "https://elsewhere.example.com" } });
+    assert.equal(signed.status, 200);
+    await signed.arrayBuffer();
+    assert.deepEqual([...signed.headers.keys()].filter((h) => h.startsWith("access-control-")), []);
+    assert.notEqual(signed.headers.get("cross-origin-resource-policy"), "cross-origin");
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".ts") ? [join(d, e.name)] : []));
+    // contract-text.ts embeds the contract, whose validator names refused
+    // request headers; it sets nothing.
+    const setters = walk("worker").filter((p) => !p.endsWith("contract-text.ts") && /access-control-/i.test(readFileSync(p, "utf8")));
+    assert.deepEqual(setters, []);
   });
 
   test("a save over the workspace's size limit is refused like an upload", async () => {
@@ -314,18 +341,46 @@ describe("a file in use", () => {
     await approve(again.approvalId, marketer);
   });
 
-  test("old versions are cleaned up once nothing points at them", async () => {
-    // The page now holds v2 and the item's v1 approval was replaced.
-    const swept = await k.post("/test/files/sweep", {});
-    assert.ok(swept.body.removed >= 1, JSON.stringify(swept.body));
+  test("a version that was ever public is kept: sent emails keep their images", async () => {
+    // The page now holds v2 and the item's v1 approval was replaced, but
+    // an email already sent shows v1.
+    await k.post("/test/files/sweep", {});
+    assert.equal((await k.post(`/test/files/${f.id}/versions/1/remove`, {})).body.ok, false);
     const i = await info(f.id);
-    assert.deepEqual(i.uses.versions.map((v: { version: number }) => v.version), [2]);
+    assert.deepEqual(i.uses.versions.map((v: { version: number }) => v.version), [2, 1]);
     assert.deepEqual(i.uses.older.pages, []);
-    assert.equal((await pub(`/_os/m/${f.id}/v1/hero.png`)).status, 404, "its public address is gone with it");
-    assert.equal((await bytesOf(`/files/${f.id}?v=1`)).status, 404);
+    const v1 = await pub(`/_os/m/${f.id}/v1/hero.png`);
+    assert.equal(v1.status, 200);
+    assert.ok(v1.bytes.equals(PNG_A));
     // Usage counts the versions kept, so the quota is not fooled.
     const usage = (await A.get("/settings/files", owner)).body.usage;
-    assert.ok(usage.bytes >= PNG_B.length);
+    assert.ok(usage.bytes >= PNG_A.length + PNG_B.length);
+  });
+
+  test("an old version never public goes once nothing points at it", async () => {
+    const g = await uploaded(PNG_A, "draft.png");
+    const t = await mailCall("GATE", "publish", [{ path: "/draft", title: "Draft", html: `<img src="${g.publicPath}" alt="x">` }]);
+    assert.equal((await save(owner, EDIT, "crop", g.id, PNG_C)).status, 200);
+    assert.deepEqual((await info(g.id)).uses.versions.map((v: { version: number }) => v.version), [2, 1], "the waiting page pins v1");
+    assert.equal((await A.post(`/approvals/${t.approvalId}/decision`, { decision: "reject" }, owner)).status, 200);
+    const swept = await k.post("/test/files/sweep", {});
+    assert.ok(swept.body.removed >= 1, JSON.stringify(swept.body));
+    assert.deepEqual((await info(g.id)).uses.versions.map((v: { version: number }) => v.version), [2]);
+    assert.equal((await bytesOf(`/files/${g.id}?v=1`)).status, 404);
+  });
+
+  test("a page or a send with an entity-encoded file address is refused before a ticket exists", async () => {
+    const g = await uploaded(PNG_A, "hidden.png");
+    const res = await k.post(`/test/plugins/${MAIL}/actions/call`, { input: { o: { binding: "GATE", method: "publish", args: [{ path: "/hidden", title: "Hidden", html: `<img src="&#47;_os&#47;m&#47;${g.id}&#47;v1&#47;hidden.png" alt="x">` }] } } });
+    assert.equal(res.body.result.ok, false, JSON.stringify(res.body));
+    assert.match(res.body.result.error, /write each one plainly/);
+    // Under an approved item: the email itself is refused too.
+    const c = (await mailCall("CRM", "upsertContact", [{ email: "hidden@example.com" }])).contact.id;
+    const m = await askMail(mailCall, MAIL, { to: [c], purpose: "transactional", subject: "Hi", html: "<p>Hi</p>", text: "Hi" });
+    await approve(m.approvalId);
+    const s = await k.post(`/test/plugins/${MAIL}/actions/call`, { input: { o: { binding: "GATE", method: "send", args: [{ under: m.item, to: c, subject: "Hi", html: `<img src="_os/m/${g.id}/v1/hidden.png">`, text: "Hi" }] } } });
+    assert.equal(s.body.result.ok, false, JSON.stringify(s.body));
+    assert.match(s.body.result.error, /write each one plainly/);
   });
 
   test("a version pinned only by a page waiting for sign-off is kept by the sweep", async () => {
@@ -336,6 +391,47 @@ describe("a file in use", () => {
     const i = await info(g.id);
     assert.deepEqual(i.uses.versions.map((v: { version: number }) => v.version), [2, 1]);
     assert.deepEqual(i.uses.older.waitingPages.map((p: { path: string; version: number }) => [p.path, p.version]), [["/waiting", 1]]);
+  });
+});
+
+describe("a theme's logo", () => {
+  const theme = (name: string, logo: string): Bundle => ({
+    "manifest.json": JSON.stringify({
+      contractVersion: "0.7",
+      name,
+      displayName: `Theme ${name}`,
+      version: "1.0.0",
+      description: "A theme.",
+      author: { name: "morshedgit" },
+      scopes: [],
+      actions: [],
+      theme: {
+        colors: {
+          light: { background: "#f6fbff", surface: "#ffffff", text: "#0b1f33", muted: "#3d5368", accent: "#0b5cad", danger: "#a1191b", success: "#1b6b3a", border: "#c9d8e6" },
+          dark: { background: "#07131f", surface: "#0e2133", text: "#e8f2fb", muted: "#a9bfd3", accent: "#7cc0ff", danger: "#ff9c94", success: "#7fd6a0", border: "#22405c" },
+        },
+        logo,
+      },
+    }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),
+    "worker.ts": "export default { actions: {} };",
+  });
+
+  test("an editor cannot change the logo an approved theme shows, nor one waiting for sign-off", async () => {
+    const f = await uploaded(PNG_A, "logo-mark.png");
+    await install(theme("pix-theme", f.id));
+    const r = await save(owner, EDIT, "crop", f.id, PNG_B);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "file.in_use");
+    assert.match(r.body.error.message, /the theme of plugin pix-theme uses it as its logo/);
+    assert.equal((await info(f.id)).file.version, 1);
+    assert.ok((await bytesOf(`/files/${f.id}`)).bytes.equals(PNG_A), "the logo the app shows is the approved one");
+    assert.match(JSON.stringify(await log(EDIT)), /refused: the theme of plugin pix-theme uses it as its logo/);
+    // A theme waiting for sign-off holds its logo too.
+    const g = await uploaded(PNG_A, "logo-next.png");
+    const pending = await k.post("/test/plugins/install", { bundle: theme("pix-theme-next", g.id) });
+    assert.equal(pending.status, 202, JSON.stringify(pending.body));
+    assert.equal((await save(owner, EDIT, "crop", g.id, PNG_B)).status, 409);
   });
 });
 
@@ -359,6 +455,31 @@ describe("contact editors", () => {
     const lines = JSON.stringify(await log(EDIT));
     assert.match(lines, /The experience dedupe called CRM.updateContact for a staff\./);
     assert.match(lines, /The experience crop called CRM.updateContact for a owner, refused: The experience crop is not an editor/);
+  });
+
+  test("a merge never sends to an address that was stopped: B@ unsubscribed, keep agreed later", async () => {
+    const keep = (await A.post("/contacts", { name: "Cy", email: "cy@example.com" }, owner)).body.contact.id;
+    const other = (await A.post("/contacts", { name: "Cy B", email: "cy.b@example.com" }, owner)).body.contact.id;
+    assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    // A marketing email approved for B@ while it had consent.
+    const m = await askMail(mailCall, MAIL, { to: [other], purpose: "marketing", subject: "Sale", html: "<p>Sale</p>", text: "Sale" });
+    await approve(m.approvalId);
+    // Then B@ unsubscribes, and later the kept contact agrees.
+    assert.equal((await A.post(`/contacts/${other}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await A.post(`/contacts/${keep}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    assert.equal((await A.post(`/contacts/${keep}/merge`, { other }, owner)).status, 200);
+    // B@'s place in the approved audience did not move to the kept contact.
+    const status = await mailCall("GATE", "status", [m.item]);
+    assert.deepEqual(status.unsent, []);
+    const sent = await mailCall("GATE", "send", [{ under: m.item, to: keep, subject: "Sale", html: "<p>Sale</p>", text: "Sale" }]).catch((e: Error) => ({ refused: String(e) }));
+    assert.ok(!("status" in sent) || sent.status !== "sent", JSON.stringify(sent));
+    await k.post("/test/sends/run", {});
+    const out = ((await k.get(`/test/fake-core/log?plugin=${MAIL}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]);
+    assert.ok(!out.some((o) => o.to === "cy.b@example.com"), "nothing to B@");
+    // The kept contact stands withdrawn until consent is recorded after the merge.
+    const c = (await A.get(`/contacts/${keep}/consent`, owner)).body;
+    assert.notEqual(c.stops.email.withdrawal, null);
   });
 
   test("a contact merge goes through the core route the app's dialog calls, never through the channel", async () => {
@@ -451,6 +572,7 @@ describe("in the app", () => {
     const win = { postMessage: (m: Record<string, unknown>) => void posted.push(m) };
     const el: FrameElement = { contentWindow: win, isConnected: true, style: { height: "" }, addEventListener: () => {} };
     const saved: [string, string, string, number][] = [];
+    const read: string[] = [];
     const calls: Record<string, unknown>[] = [];
     const merged: [string, string, unknown][] = [];
     const asked: [string, string][] = [];
@@ -460,6 +582,7 @@ describe("in the app", () => {
         experienceCall: async (_p, _i, b) => (calls.push(b), { ok: true }),
         experienceFailed: async () => {},
         experienceSaveFile: async (p, i, fileId, blob) => (saved.push([p, i, fileId, blob.size]), { file: { id: fileId, version: 2 } }) as never,
+        fileBytes: async (fileId) => (read.push(fileId), { contentType: "image/png", bytes: new Uint8Array(PNG_A).buffer }),
         getContact: async (id) => contact(id) as never,
         mergeContacts: async (keep, other, asker) => (merged.push([keep, other, asker]), { contact: contact(keep) }) as never,
       },
@@ -473,12 +596,29 @@ describe("in the app", () => {
     host.attach(el, key);
     const from = (data: Record<string, unknown>) => host.onMessage({ source: win, origin: "null", data: { ...data, token: "tok" } });
     host.onMessage({ source: win, origin: "null", data: { type: "hello" } });
-    return { posted, saved, calls, merged, asked, from };
+    return { posted, saved, read, calls, merged, asked, from };
   }
   const settle = () => new Promise((r) => setTimeout(r, 0));
   const CROP: ExperienceInfo = { plugin: EDIT, displayName: "Editor", id: "crop", title: "Crop", mount: "file.editor" };
   const DEDUPE: ExperienceInfo = { plugin: EDIT, displayName: "Editor", id: "dedupe", title: "Dedupe", mount: "contact.editor" };
   const NOTES: ExperienceInfo = { plugin: VIEW, displayName: "Viewer", id: "dedupe", title: "Card", mount: "contact.panel" };
+
+  test("readFile: the app reads the bytes of the file the tab is on and passes them over the channel", async () => {
+    const s = editorHost(CROP, FILE_ID);
+    s.from({ type: "file", seq: 1, fileId: "11111111-1111-4111-8111-111111111111" });
+    await settle();
+    assert.deepEqual(s.read, [FILE_ID]);
+    const last = s.posted.at(-1) as { ok: boolean; value: { contentType: string; bytes: ArrayBuffer } };
+    assert.equal(last.ok, true);
+    assert.equal(last.value.contentType, "image/png");
+    assert.ok(Buffer.from(last.value.bytes).equals(PNG_A));
+    // Only a file editor may read the bytes this way.
+    const p = editorHost(DEDUPE, "c-1");
+    p.from({ type: "file", seq: 1 });
+    await settle();
+    assert.deepEqual(p.read, []);
+    assert.equal(p.posted.at(-1)?.ok, false);
+  });
 
   test("a save goes to the file the tab is on, whatever the frame names", async () => {
     const s = editorHost(CROP, FILE_ID);

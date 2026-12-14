@@ -16,7 +16,7 @@ import type { ApprovalTicket, KeepRule, PublishRequest } from "../../contract/v0
 import { effectiveScopes, pagePathProblem } from "../../contract/v0/validate.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { approvalQueue, type Approval } from "./approvals.ts";
-import { filesUsed, missingFiles, missingFilesMessage, publishFiles, stampFiles, type FileCard } from "./media.ts";
+import { filesUsed, hiddenFileRefProblem, missingFiles, missingFilesMessage, publishFiles, stampFiles, type FileCard } from "./media.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { database } from "./schema.ts";
@@ -153,6 +153,8 @@ export async function askPublish(env: KernelEnv, plugin: string, input: unknown,
 // document's addresses of them set to that version's own address, so the
 // card, its digest and the page served all name the version approved.
 async function pinned(env: KernelEnv, page: PublishTicket): Promise<PublishTicket> {
+  const hidden = hiddenFileRefProblem([page.document]);
+  if (hidden) bad(hidden);
   const files = await filesUsed(env, [page.document]);
   const document = stampFiles(page.document, files);
   if (document.length > DOCUMENT_MAX) bad(`the page is ${document.length} characters with its file addresses; the limit is ${DOCUMENT_MAX}`);

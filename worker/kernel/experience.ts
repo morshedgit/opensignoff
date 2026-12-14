@@ -238,6 +238,9 @@ export const EXPERIENCE_BOOTSTRAP = `(function () {
         return request({ type: "save", bytes: bytes, contentType: contentType == null ? String((data && data.type) || "") : String(contentType) });
       });
     },
+    readFile: function () {
+      return request({ type: "file" }).then(function (r) { return new Blob([r.bytes], { type: String(r.contentType || "") }); });
+    },
     updateContact: function (patch) { return request({ type: "update", input: patch && typeof patch === "object" ? patch : {} }); },
     mergeContacts: function (other) { return request({ type: "merge", other: String(other) }); },
     open: function (target) { if (token !== null) send({ type: "open", target: target }); },

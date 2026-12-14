@@ -64,7 +64,7 @@ type Frame = {
 };
 
 export type HostDeps = {
-  client: Pick<KernelClient, "experienceCall" | "experienceFailed"> & Partial<Pick<KernelClient, "experienceSaveFile" | "mergeContacts" | "getContact">>;
+  client: Pick<KernelClient, "experienceCall" | "experienceFailed"> & Partial<Pick<KernelClient, "experienceSaveFile" | "fileBytes" | "mergeContacts" | "getContact">>;
   // Issue #297: the app's own dialog for a merge an editor asks for: both
   // contacts as the kernel has them; true only when the person confirms.
   confirmMerge?: (keep: ContactSummary, other: ContactSummary) => Promise<boolean>;
@@ -159,6 +159,14 @@ export class ExperienceHost {
           if (!bytes || !this.#d.client.experienceSaveFile) throw new Error("saveFile takes a Blob, an ArrayBuffer or a Uint8Array.");
           const type = typeof m.contentType === "string" && /^[a-z]+\/[a-z0-9.+-]{1,60}$/.test(m.contentType) ? m.contentType : "";
           return this.#d.client.experienceSaveFile(f.spec.info.plugin, f.spec.info.id, target, new Blob([bytes as BlobPart], type ? { type } : {}));
+        });
+        return;
+      // The file's current bytes, read by the app (the kernel sends no CORS
+      // header, so the frame cannot read an image's pixels itself).
+      case "file":
+        void this.#write(f, m.seq, "file.editor", (target) => {
+          if (!this.#d.client.fileBytes) throw new Error("The app cannot read the file here.");
+          return this.#d.client.fileBytes(target);
         });
         return;
       case "update":

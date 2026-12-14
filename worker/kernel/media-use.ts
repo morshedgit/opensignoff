@@ -110,6 +110,10 @@ export async function fileUses(env: KernelEnv, id: string): Promise<FileUses> {
 // - a send approval that is pending or active pinned it (approval_files);
 // - a page waiting for sign-off froze it (its ticket, in the approval
 //   queue's Durable Object: read just before the delete).
+// A version that has ever been public (an approved page or email used it)
+// is never removed this way either: an email is read long after it is
+// sent, so its address keeps answering (docs/public.md section 11). Only
+// deleting the whole file, under section 25's rules, removes it.
 // The current version is never removed this way. The D1 part is one guard
 // on the DELETE itself (media.ts removeVersion), as for a whole file, so a
 // pin made after the check still stops it. An ask always pins the current
@@ -117,9 +121,10 @@ export async function fileUses(env: KernelEnv, id: string): Promise<FileUses> {
 // read the version just before a save; its yes then finds the version gone
 // and fails with a notice (missingFiles), and nothing is published.
 const versionPath = (id: string, version: number) => `${PUBLIC_FILE_PATH}${id}/v${version}/`;
-const VERSION_FREE_SQL = `NOT EXISTS (SELECT 1 FROM published_pages WHERE instr(document, ?) > 0)
+const VERSION_FREE_SQL = `NOT EXISTS (SELECT 1 FROM public_files WHERE file_id = ? AND version = ?)
+  AND NOT EXISTS (SELECT 1 FROM published_pages WHERE instr(document, ?) > 0)
   AND NOT EXISTS (SELECT 1 FROM approval_files af JOIN item_approvals a ON a.id = af.approval_id WHERE af.file_id = ? AND af.version = ? AND a.state IN ('pending', 'active'))`;
-export const versionGuard = (id: string, version: number) => ({ sql: VERSION_FREE_SQL, binds: [versionPath(id, version), id, version] });
+export const versionGuard = (id: string, version: number) => ({ sql: VERSION_FREE_SQL, binds: [id, version, versionPath(id, version), id, version] });
 
 // "<id>/<version>" of each file version a page waiting for sign-off froze.
 async function waitingPagePins(env: KernelEnv): Promise<{ approvalId: string; path: string; id: string; version: number }[]> {
@@ -135,7 +140,7 @@ export async function sweepVersions(env: KernelEnv, fileId?: string, limit = 200
   const db = await database(env);
   const old = (
     await db
-      .prepare(`SELECT v.file_id, v.version FROM file_versions v JOIN files f ON f.id = v.file_id WHERE v.version <> f.version${fileId ? " AND v.file_id = ?" : ""} ORDER BY v.created_at LIMIT ?`)
+      .prepare(`SELECT v.file_id, v.version FROM file_versions v JOIN files f ON f.id = v.file_id WHERE v.version <> f.version AND NOT EXISTS (SELECT 1 FROM public_files p WHERE p.file_id = v.file_id AND p.version = v.version)${fileId ? " AND v.file_id = ?" : ""} ORDER BY v.created_at LIMIT ?`)
       .bind(...(fileId ? [fileId] : []), limit)
       .all<{ file_id: string; version: number }>()
   ).results;
@@ -213,4 +218,27 @@ export async function deleteUnusedFile(env: KernelEnv, id: string): Promise<void
   const held = await heldBy(env, id);
   if (held) throw new MediaInputError(`This file cannot be deleted: ${held}.`, 409, "file.in_use");
   throw new MediaInputError("No such file.", 404, "file.unknown");
+}
+
+// Issue #297 (PR #305 review): a theme's logo was signed off with the
+// plugin's install or upgrade, and the app shows the file's current
+// version, so an editor may not save a new version of a file an installed
+// theme names as its logo, or one in an install or upgrade waiting for
+// sign-off: the logo would change without a sign-off. The plugin, or null.
+export async function logoHolder(env: KernelEnv, id: string): Promise<string | null> {
+  const db = await database(env);
+  const theme = await db.prepare("SELECT name FROM plugins WHERE json_extract(manifest, '$.theme.logo') = ? ORDER BY name LIMIT 1").bind(id).first<{ name: string }>();
+  if (theme) return theme.name;
+  for (const scope of ["kernel.install", "kernel.upgrade"] as const) {
+    for (const a of await approvalQueue(env).list({ scope, state: "pending", limit: 500 })) {
+      const manifest = (a.request as { bundle?: Record<string, unknown> }).bundle?.["manifest.json"];
+      if (typeof manifest !== "string") continue;
+      try {
+        if ((JSON.parse(manifest) as { theme?: { logo?: unknown } }).theme?.logo === id) return a.plugin;
+      } catch {
+        // Not a manifest the queue would hold; nothing to match.
+      }
+    }
+  }
+  return null;
 }

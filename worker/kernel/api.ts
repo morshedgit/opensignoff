@@ -55,7 +55,7 @@ import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusin
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
 import { mergeContacts, MergeInputError } from "./contact-merge.ts";
-import { deleteUnusedFile, fileUses, sweepVersions, useLatest } from "./media-use.ts";
+import { deleteUnusedFile, fileUses, logoHolder, sweepVersions, useLatest } from "./media-use.ts";
 import { sanitizeCard, type CardNode } from "./card-sanitizer.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
@@ -590,6 +590,13 @@ route(
       if (refused.code !== "plugin.unknown" && refused.code !== "experience.rate") await log(false, `saved file ${fileId}, refused: ${refused.error}`);
       return apiError(refused.status, refused.code, refused.error);
     }
+    const logo = await logoHolder(c.env, fileId);
+    if (logo) {
+      await c.req.raw.body?.cancel().catch(() => {});
+      const why = `the theme of plugin ${logo} uses it as its logo, which changes only with a new sign-off of the theme`;
+      await log(false, `saved file ${fileId}, refused: ${why}`);
+      return apiError(409, "file.in_use", `This file cannot get a new version: ${why}.`);
+    }
     try {
       const file = await saveVersion(c.env, fileId, c.req.raw.body, statedLength(c.req.raw.headers), { declaredType: c.req.header("x-file-type"), plugin: name, addedBy: user.id });
       await sweepVersions(c.env, fileId).catch(() => 0);
@@ -999,16 +1006,16 @@ const signedFile = async (c: C): Promise<Response | null> => {
   if (!(await fileUrlSignatureValid(c.env, id, exp ?? "", sig ?? ""))) return apiError(403, "file.signature", "This file link is not valid or has expired.");
   const f = await getFile(c.env, id);
   if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
-  // Issue #297: a signed address is already a key anyone holding it can
-  // use without a session, so letting a frame read the pixels (an editor's
-  // <img crossorigin> drawn on a canvas) gives nothing more away.
-  return serveFile(c, id, undefined, { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
+  // No CORS header (docs/embed.md section 5.3): a frame shows the image but
+  // cannot read its pixels. An editor gets the bytes from the app over the
+  // channel instead (opensignoff.readFile, issue #297).
+  return serveFile(c, id);
 };
-async function serveFile(c: C, id: string, version?: number, extra: Record<string, string> = {}): Promise<Response> {
+async function serveFile(c: C, id: string, version?: number): Promise<Response> {
   try {
     const f = await openFile(c.env, id, version);
     if (!f) return apiError(404, "file.unknown", "No such file.");
-    return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store", ...extra } });
+    return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
   } catch (err) {
     return mediaError(err);
   }

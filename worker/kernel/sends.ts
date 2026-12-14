@@ -41,7 +41,7 @@ import { database } from "./schema.ts";
 import { noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
-import { filesUsed, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
+import { filesUsed, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
@@ -259,6 +259,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     if (all.length === 0) bad("no contact in the audience exists. Nothing was queued.");
     if (reach.length === 0) bad("none of the contacts in the audience has an email address. Nothing was queued.");
   }
+  const hidden = hiddenFileRefProblem(Object.values(item.data));
+  if (hidden) bad(hidden);
   const business = (await businessNow(env))!;
   const request: ItemTicket = {
     kind: "item",
@@ -569,7 +571,11 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     onceKey = `${item.id}|${to}`;
   }
   // Issue #297: every address of a file the approval pinned names the
-  // version it was approved with, whatever version the plugin wrote.
+  // version it was approved with, whatever version the plugin wrote; one
+  // the kernel could not see (character references, a relative path) is
+  // refused.
+  const hiddenRef = hiddenFileRefProblem([html, text]);
+  if (hiddenRef) bad(hiddenRef);
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row!.id).all<{ id: string; version: number; name: string }>()).results;
   const sendHtml = stampFiles(html as string, pins);
   const sendText = stampFiles(text as string, pins);

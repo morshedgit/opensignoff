@@ -767,6 +767,11 @@ export interface ExperienceApi {
   // keeps the version that was approved until a person asks for a new
   // sign-off. An editor never publishes.
   saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;
+  // Issue #297, a file.editor only: the current bytes of the file the
+  // editor was opened on, read by the app and passed over the channel (the
+  // kernel sends no CORS header, so a frame cannot read an image's pixels
+  // from its address). Draw it with createImageBitmap or a blob: URL.
+  readFile(): Promise<Blob>;
   // Issue #297, a contact.editor only (scope crm.contacts.write): changes
   // the name, email or phone of the contact the editor was opened on, as
   // the person, noted on its timeline with this plugin's name.
