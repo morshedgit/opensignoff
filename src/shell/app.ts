@@ -21,6 +21,9 @@ let again = false;
 // page is drawn again to say so, which replaces its nodes, so the text is
 // selected after that render.
 let selectNext: string | null = null;
+// Issue #288: the element to focus once the page is drawn (a control that
+// was redrawn, such as an image field after a pick).
+let focusNext: string | null = null;
 // Issue #266: plugin components whose data arrived while the page was being
 // drawn, put in once it is shown.
 let fills: VNode[] = [];
@@ -78,6 +81,11 @@ async function render(): Promise<void> {
       selectNext = null;
       selectText(document, id);
     }
+    if (focusNext !== null) {
+      const id = focusNext;
+      focusNext = null;
+      document.getElementById(id)?.focus();
+    }
   } finally {
     running = false;
   }
@@ -123,6 +131,12 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   replace: (node) => {
     if (running) again = true;
     else replaceById(app, node, document);
+  },
+  // Issue #288: moves focus to an element by id, after the page is drawn
+  // when it is being drawn.
+  focus: (id) => {
+    if (running) focusNext = id;
+    else document.getElementById(id)?.focus();
   },
   // Issue #266: a plugin page's component, filled in as its data arrives.
   // During a render it waits for the page to be shown; it never asks for

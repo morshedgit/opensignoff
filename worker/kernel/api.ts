@@ -76,6 +76,7 @@ type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
 export type Access = "public" | readonly Role[];
 export const ANY_ROLE: readonly Role[] = ["owner", "marketer", "staff"];
 export const OWNER: readonly Role[] = ["owner"];
+const OWNER_MARKETER: readonly Role[] = ["owner", "marketer"];
 
 type Method = "GET" | "POST" | "DELETE";
 export type RouteInfo = { method: Method; path: string; access: Access };
@@ -851,7 +852,7 @@ route("GET", "/files", ANY_ROLE, async (c) => {
 
 // Issue #288: the same roles as an upload. Refused (409 file.in_use) while a
 // live page or an active email approval uses the file.
-route("POST", "/files/:id/delete", ["owner", "marketer"], async (c) => {
+route("POST", "/files/:id/delete", OWNER_MARKETER, async (c) => {
   try {
     await deleteUnusedFile(c.env, c.req.param("id")!);
     return c.json({ ok: true });
@@ -892,7 +893,6 @@ route("POST", "/settings/files", OWNER, async (c) => {
 // live pages through the PublicSite entrypoint (#77), never through /api.
 // ---------------------------------------------------------------------------
 
-const OWNER_MARKETER: readonly Role[] = ["owner", "marketer"];
 
 route("GET", "/pages", ANY_ROLE, async (c) => {
   const pages = await livePages(c.env);

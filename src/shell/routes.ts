@@ -230,6 +230,10 @@ export type ShellOptions = {
   // A search box changes the list under it this way while the person types.
   // Without it the shell draws the whole page again.
   replace?: (node: VNode) => void;
+  // Issue #288: moves the keyboard focus to the element with this id once
+  // it is shown (an image field after a pick). Without it focus stays where
+  // the browser leaves it.
+  focus?: (id: string) => void;
   // Issue #266: like `replace`, for a plugin page's components filling in as
   // their data arrives. While the page is being drawn, the app keeps the
   // node and puts it in after (app.ts); it never draws the page again for
@@ -263,6 +267,7 @@ export class Shell {
   readonly #format?: FormatOptions;
   readonly #navigate: (hash: string) => void;
   readonly #replace?: (node: VNode) => void;
+  readonly #focus?: (id: string) => void;
   readonly #fill?: (node: VNode) => void;
   readonly #after?: After;
   readonly #areas?: AreaStore;
@@ -303,6 +308,7 @@ export class Shell {
     // tables framed, as the whole page does.
     const replace = opts.replace;
     this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
+    this.#focus = opts.focus;
     const fill = opts.fill;
     this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
     this.#after = opts.after;
@@ -344,7 +350,7 @@ export class Shell {
     this.#contacts = this.#contactsView();
     this.#contact = new ContactView(o);
     this.#sending = new SendingView(o);
-    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, started: () => this.#poller.kick(), iconOf: (kind) => this.#kindIcon(kind) });
+    this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), iconOf: (kind) => this.#kindIcon(kind) });
     this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace });
     this.#activity = new ActivityView(this.#client);
     this.#plugins = new PluginsHome(o);

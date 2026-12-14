@@ -64,6 +64,14 @@ export class MediaView {
   #status: Status | undefined;
   // Counts each search, so an older answer that comes back later is dropped.
   #asked = 0;
+  // The files shown for the filters in `key`, with the next page's cursor
+  // ("Show more"); read again when the filters change or a file is added
+  // or deleted.
+  #loaded: { key: string; files: MediaFile[]; next: string | null; error: string[] | null } | null = null;
+  // The open file, kept so the grid a search draws still marks it.
+  #selected: string | undefined;
+  // The file whose Delete was pressed once and waits for the confirm.
+  #confirming: string | null = null;
 
   constructor(o: MediaOptions) {
     this.#o = o;
@@ -74,12 +82,16 @@ export class MediaView {
       this.#status = undefined;
       this.#text = "";
       this.#type = "";
+      this.#loaded = null;
+      this.#confirming = null;
     }
   }
 
   async render(me: WorkspaceUser, selected?: string): Promise<VNode> {
     const writable = mayWrite(me);
-    const grid = await this.#grid(selected);
+    if (selected !== this.#selected) this.#confirming = null;
+    this.#selected = selected;
+    const grid = await this.#grid();
     const details = selected ? await this.#details(me, selected) : null;
     return h(
       "section",
@@ -113,30 +125,55 @@ export class MediaView {
     );
   }
 
-  async #grid(selected?: string): Promise<VNode> {
-    let files: readonly MediaFile[];
+  #key(): string {
+    return `${this.#type}|${this.#text.trim()}`;
+  }
+
+  async #load(after?: string): Promise<void> {
+    const key = this.#key();
     try {
-      files = (await this.#o.client.listFiles({ ...(this.#type ? { type: this.#type } : {}), ...(this.#text.trim() ? { text: this.#text.trim() } : {}), limit: 100 })).files;
+      const r = await this.#o.client.listFiles({ ...(this.#type ? { type: this.#type } : {}), ...(this.#text.trim() ? { text: this.#text.trim() } : {}), ...(after ? { after } : {}), limit: 100 });
+      // Filters that changed while this was asked for win.
+      if (key !== this.#key()) return;
+      this.#loaded = { key, files: [...(after && this.#loaded?.key === key ? this.#loaded.files : []), ...r.files], next: r.next, error: null };
     } catch (err) {
-      return h("div", { id: "media-grid" }, errorBox("Could not load the files.", errorMessages(err)));
+      this.#loaded = { key, files: after && this.#loaded?.key === key ? this.#loaded.files : [], next: this.#loaded?.next ?? null, error: errorMessages(err) };
     }
-    if (!files.length) return h("div", { id: "media-grid" }, h("p", { class: "muted" }, this.#text || this.#type ? "No file matches." : "No files yet."));
+  }
+
+  async #grid(): Promise<VNode> {
+    if (!this.#loaded || this.#loaded.key !== this.#key()) await this.#load();
+    return this.#gridNode();
+  }
+
+  #gridNode(): VNode {
+    const l = this.#loaded;
+    const selected = this.#selected;
+    if (!l) return h("div", { id: "media-grid" });
+    if (l.error && !l.files.length) return h("div", { id: "media-grid" }, errorBox("Could not load the files.", l.error));
+    if (!l.files.length) return h("div", { id: "media-grid" }, h("p", { class: "muted" }, this.#text || this.#type ? "No file matches." : "No files yet."));
     return h(
-      "ul",
-      { class: "media-grid", id: "media-grid" },
-      files.map((f) =>
-        h(
-          "li",
-          { class: f.id === selected ? "media-tile on" : "media-tile" },
+      "div",
+      { id: "media-grid" },
+      h(
+        "ul",
+        { class: "media-grid" },
+        l.files.map((f) =>
           h(
-            "a",
-            { href: mediaHref(f.id), id: `media-${f.id}`, "aria-current": f.id === selected ? "true" : null },
-            RASTER.test(f.contentType) ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"),
-            h("span", { class: "media-name" }, one(f.name)),
-            h("small", { class: "muted" }, `${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`),
+            "li",
+            { class: f.id === selected ? "media-tile on" : "media-tile" },
+            h(
+              "a",
+              { href: mediaHref(f.id), id: `media-${f.id}`, "aria-current": f.id === selected ? "true" : null },
+              RASTER.test(f.contentType) ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"),
+              h("span", { class: "media-name" }, one(f.name)),
+              h("small", { class: "muted" }, `${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`),
+            ),
           ),
         ),
       ),
+      l.error ? errorBox("Could not load more files.", l.error) : null,
+      l.next ? hOn("button", { type: "button", class: "small", id: "media-more" }, { click: () => this.more(), busy: "Loading…" }, "Show more") : null,
     );
   }
 
@@ -182,7 +219,19 @@ export class MediaView {
       mayWrite(me)
         ? uses.inUse
           ? h("p", { class: "notice warn", id: "media-in-use" }, `It cannot be deleted now: ${one(uses.inUse)}.`)
-          : hOn("button", { type: "button", class: "danger", id: "media-delete" }, { click: () => this.remove(f.id), busy: "Deleting…" }, "Delete")
+          : this.#confirming === f.id
+            ? h(
+                "div",
+                { class: "notice warn", id: "media-confirm", role: "group", "aria-label": "Confirm the delete" },
+                h("p", {}, `Delete ${name} for good? Its address stops working.`),
+                h(
+                  "div",
+                  { class: "actions" },
+                  hOn("button", { type: "button", class: "danger", id: "media-delete-confirm" }, { click: () => this.remove(f.id), busy: "Deleting…" }, "Delete it"),
+                  hOn("button", { type: "button", id: "media-delete-cancel" }, { click: () => this.confirmDelete(null) }, "Keep it"),
+                ),
+              )
+            : hOn("button", { type: "button", class: "danger", id: "media-delete" }, { click: () => this.confirmDelete(f.id) }, "Delete…")
         : null,
     );
   }
@@ -190,6 +239,12 @@ export class MediaView {
   // Public so tests can drive them the same way the DOM applier does.
   setType(type: string): void {
     this.#type = MEDIA_TYPES.some((t) => t.id === type) ? type : "";
+    this.#o.onChange();
+  }
+
+  // Delete asks once more, in the details (null: Keep it).
+  confirmDelete(id: string | null): void {
+    this.#confirming = id;
     this.#o.onChange();
   }
 
@@ -201,6 +256,15 @@ export class MediaView {
     if (n === this.#asked) this.#o.replace(grid);
   }
 
+  // The next page, added under the files shown.
+  async more(): Promise<void> {
+    const l = this.#loaded;
+    if (!l?.next) return;
+    await this.#load(l.next);
+    if (this.#o.replace) this.#o.replace(this.#gridNode());
+    else this.#o.onChange();
+  }
+
   async upload(files: FormFiles): Promise<void> {
     const file = files.file;
     if (!file || file.size === 0) {
@@ -210,6 +274,7 @@ export class MediaView {
     try {
       const name = typeof (file as { name?: unknown }).name === "string" && (file as File).name ? (file as File).name : "file";
       const up = await this.#o.client.uploadFile(file, name);
+      this.#loaded = null;
       this.#status = { kind: "ok", messages: [`Uploaded ${one(up.name)}.`] };
       this.#o.navigate(mediaHref(up.id));
     } catch (err) {
@@ -222,6 +287,8 @@ export class MediaView {
     try {
       await this.#o.client.deleteFile(id);
       this.#status = { kind: "ok", messages: ["Deleted."] };
+      this.#loaded = null;
+      this.#confirming = null;
       this.#o.navigate(mediaHref());
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };

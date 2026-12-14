@@ -20,7 +20,7 @@ export const uploadName = (field: string) => `up:${field}`;
 const RASTER = /^image\/(png|jpeg|gif|webp|avif)$/;
 
 type Known = { id: string; name: string; contentType: string; size: number };
-type Picker = { open: boolean; text: string; files: readonly MediaFile[] | null; error: string | null };
+type Picker = { open: boolean; text: string; files: readonly MediaFile[] | null; next: string | null; error: string | null };
 
 export type ImageFieldOptions = {
   client: KernelClient;
@@ -28,6 +28,9 @@ export type ImageFieldOptions = {
   // page is drawn again.
   replace?: (node: VNode) => void;
   redraw: () => void;
+  // Moves focus to an element by id once it is shown: after a pick, the
+  // field's Remove button or, after Remove, the picker.
+  focus?: (id: string) => void;
 };
 
 export class ImageFields {
@@ -93,7 +96,7 @@ export class ImageFields {
               "details",
               { class: "image-picker", id: `pick-${f.name}`, open: picker?.open === true },
               { toggle: (open) => void (open ? (this.#pickers.get(f.name)?.open ? undefined : this.openPicker(f.name)) : this.#closed(f.name)) },
-              h("summary", {}, "Choose from Media"),
+              h("summary", { id: `pick-sum-${f.name}` }, "Choose from Media"),
               picker?.open ? this.#pickerBody(f.name, picker) : null,
             ),
             h("label", { class: "image-upload" }, "Or upload an image", h("input", { type: "file", name: uploadName(f.name), accept: IMAGE_ACCEPT })),
@@ -121,6 +124,7 @@ export class ImageFields {
                   h("li", {}, hOn("button", { type: "button", class: "image-choice", id: `pick-${field}-${file.id}`, "aria-label": `Use ${one(file.name)}` }, { click: () => this.pick(field, file.id) }, thumb(file.id, "", "image-thumb"), h("span", { class: "small" }, one(file.name)))),
                 ),
               ),
+      !p.error && p.next ? hOn("button", { type: "button", class: "small", id: `pick-more-${field}` }, { click: () => this.more(field), busy: "Loading…" }, "Show more") : null,
     );
   }
 
@@ -137,34 +141,50 @@ export class ImageFields {
 
   // Public so tests can drive them the same way the DOM applier does.
   async openPicker(field: string): Promise<void> {
-    const p = this.#pickers.get(field) ?? { open: true, text: "", files: null, error: null };
+    const p = this.#pickers.get(field) ?? { open: true, text: "", files: null, next: null, error: null };
     p.open = true;
     this.#pickers.set(field, p);
     await this.search(field, p.text);
   }
 
   async search(field: string, text: string): Promise<void> {
-    const p = this.#pickers.get(field) ?? { open: true, text, files: null, error: null };
+    const p = this.#pickers.get(field) ?? { open: true, text, files: null, next: null, error: null };
     p.text = text;
     this.#pickers.set(field, p);
+    await this.#page(field, p);
+  }
+
+  // The next page of images, under those shown.
+  async more(field: string): Promise<void> {
+    const p = this.#pickers.get(field);
+    if (p?.next) await this.#page(field, p, p.next);
+  }
+
+  async #page(field: string, p: Picker, after?: string): Promise<void> {
+    const text = p.text;
     try {
-      const r = await this.#o.client.listFiles({ type: "image", ...(text.trim() ? { text: text.trim() } : {}) });
+      const r = await this.#o.client.listFiles({ type: "image", ...(text.trim() ? { text: text.trim() } : {}), ...(after ? { after } : {}) });
       // A newer search may have answered first.
       if (p.text !== text) return;
-      p.files = r.files.filter((x) => RASTER.test(x.contentType));
+      const files = r.files.filter((x) => RASTER.test(x.contentType));
+      p.files = after ? [...(p.files ?? []), ...files] : files;
+      p.next = r.next;
       p.error = null;
-      for (const x of p.files) this.#known.set(x.id, x);
+      for (const x of files) this.#known.set(x.id, x);
     } catch (err) {
       p.error = errorMessages(err).join(" ");
     }
     this.#draw(field);
   }
 
+  // Focus then goes to the field's Remove button, or to the picker once the
+  // image is removed, so it is not lost with the button that was pressed.
   pick(field: string, id: string | null): void {
     this.#chosen.set(field, id);
     const p = this.#pickers.get(field);
     if (p) p.open = false;
     this.#draw(field);
+    this.#o.focus?.(id ? `image-clear-${field}` : `pick-sum-${field}`);
   }
 
   // After an upload on Save: the new file is the field's value.

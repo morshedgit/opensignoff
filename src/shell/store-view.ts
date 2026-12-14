@@ -22,6 +22,8 @@ export type StoreOptions = {
   // of the page as it is (issue #261): a row's answer shows in its row.
   // Without it the page is drawn again.
   replace?: (node: VNode) => void;
+  // Moves focus to an element by id once it is shown (routes.ts).
+  focus?: (id: string) => void;
   // Something may have started: ask the kernel for activity soon.
   started?: () => void;
   // Issue #288: the icon of the menu area a kind sits in, for a card with
@@ -113,7 +115,7 @@ export class StoreView {
 
   constructor(o: StoreOptions) {
     this.#o = o;
-    this.#images = new ImageFields({ client: o.client, replace: o.replace, redraw: o.onChange });
+    this.#images = new ImageFields({ client: o.client, replace: o.replace, redraw: o.onChange, focus: o.focus });
   }
 
   // The image fields' picker, for tests (they drive it as the DOM would).

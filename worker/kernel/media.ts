@@ -580,14 +580,19 @@ export async function signViewImages(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, h
   return html.replace(PREVIEW_REF, (whole, id: string) => signed.get(id) ?? whole);
 }
 
-// Removes a file: its row, its public mark and its bytes (issue #288). The
-// caller (media-use.ts deleteUnusedFile) has checked that nothing approved
-// uses it. False when there was no such file.
-export async function removeFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string): Promise<boolean> {
+// Removes a file (issue #288): its row, then its public mark and its bytes.
+// The row goes in one statement only while `guard` (SQL that is true when
+// nothing holds the file, media-use.ts) holds, so a use that starts between
+// a check and the delete still stops it. The bytes go only when the row
+// did. False when no row was deleted (no such file, or the guard failed).
+export async function removeFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, guard: { sql: string; binds: unknown[] }): Promise<boolean> {
   if (!FILE_ID.test(id)) return false;
   const store = bucket(env);
   const db = await database(env);
-  const [r] = await db.batch([db.prepare("DELETE FROM files WHERE id = ?").bind(id), db.prepare("DELETE FROM public_files WHERE file_id = ?").bind(id)]);
+  const [r] = await db.batch([
+    db.prepare(`DELETE FROM files WHERE id = ? AND ${guard.sql}`).bind(id, ...guard.binds),
+    db.prepare("DELETE FROM public_files WHERE file_id = ? AND NOT EXISTS (SELECT 1 FROM files WHERE id = ?)").bind(id, id),
+  ]);
   if ((r.meta.changes ?? 0) === 0) return false;
   await store.delete(objectKey(id));
   return true;

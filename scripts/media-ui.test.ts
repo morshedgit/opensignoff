@@ -225,10 +225,13 @@ describe("the files list, where a file is used, and delete", () => {
     assert.equal(again.status, 200, JSON.stringify(again.body));
   });
 
-  test("a file in a live page is refused until the page is taken down", async () => {
+  test("a file in a page waiting for sign-off or live is refused until the page is taken down", async () => {
     const f = await uploaded(owner, PNG, "page-hero.png");
     const t = await stub(GALLERY, "GATE", "publish", [{ path: "/media-ui", title: "Hello", html: `<img src="${f.publicPath}" alt="x">` }]);
-    assert.equal((await A.get(`/files/${f.id}/info`, owner)).body.uses.inUse, null, "a page waiting for sign-off does not hold it");
+    assert.match((await A.get(`/files/${f.id}/info`, owner)).body.uses.inUse, /page \/media-ui waiting for sign-off/);
+    const waiting = await A.post(`/files/${f.id}/delete`, {}, owner);
+    assert.equal(waiting.status, 409, JSON.stringify(waiting.body));
+    assert.match(waiting.body.error.message, /waiting for sign-off/);
     await approve(t.approvalId);
     const info = await A.get(`/files/${f.id}/info`, staff);
     assert.deepEqual(info.body.uses.pages.map((p: any) => [p.path, p.title.text]), [["/media-ui", "Hello"]]);
@@ -241,13 +244,16 @@ describe("the files list, where a file is used, and delete", () => {
     assert.equal((await A.post(`/files/${f.id}/delete`, {}, owner)).status, 200, "taken down: it can go");
   });
 
-  test("a file in an approved email is refused until the approval is withdrawn; a thing's image field shows where it is used", async () => {
+  test("a file in an email waiting for sign-off or approved is refused until the approval is withdrawn; a thing's image field shows where it is used", async () => {
     const f = await uploaded(owner, PNG, "mail-hero.png");
     const to = (await stub(GALLERY, "CRM", "upsertContact", [{ email: "mail-hero@example.com" }])).contact.id;
     const item = await stub(GALLERY, "STORE", "save", [`${GALLERY}.promo`, { name: "Winter", data: { subject: "Winter", html: `<img src="https://example.com${f.publicPath}" alt="w">`, text: "Winter", to: [to] } }]);
     const ticket = await stub(GALLERY, "GATE", "ask", [{ item: item.id }]);
     const pending = (await A.get(`/files/${f.id}/info`, owner)).body.uses;
-    assert.deepEqual([pending.things.map((t: any) => [t.id, t.approval]), pending.inUse], [[[item.id, "pending"]], null]);
+    assert.deepEqual(pending.things.map((t: any) => [t.id, t.approval]), [[item.id, "pending"]]);
+    assert.match(pending.inUse, /waiting for sign-off \(gallery\.promo\)/);
+    const early = await A.post(`/files/${f.id}/delete`, {}, owner);
+    assert.equal(early.status, 409, JSON.stringify(early.body));
     await approve(ticket.approvalId);
     const uses = (await A.get(`/files/${f.id}/info`, owner)).body.uses;
     assert.deepEqual(uses.things.map((t: any) => [t.name.text, t.approval]), [["Winter", "active"]]);
@@ -257,6 +263,44 @@ describe("the files list, where a file is used, and delete", () => {
     const w = await A.post(`/approvals/${ticket.approvalId}/withdraw`, {}, owner);
     assert.equal(w.status, 200, JSON.stringify(w.body));
     assert.equal((await A.post(`/files/${f.id}/delete`, {}, owner)).status, 200);
+  });
+});
+
+describe("every use counts, not the 20 shown", () => {
+  test("an approved email still holds the file when 21 newer things hold it too", async () => {
+    const f = await uploaded(owner, PNG, "many.png");
+    const to = (await stub(GALLERY, "CRM", "upsertContact", [{ email: "many@example.com" }])).contact.id;
+    const item = await stub(GALLERY, "STORE", "save", [`${GALLERY}.promo`, { name: "Old promo", data: { subject: "Old", html: `<img src="https://example.com${f.publicPath}" alt="o">`, text: "Old", to: [to] } }]);
+    await approve((await stub(GALLERY, "GATE", "ask", [{ item: item.id }])).approvalId);
+    for (let i = 0; i < 21; i++) {
+      const r = await A.post(`/store/${GALLERY}.post`, { name: `Newer ${i}`, data: { photo: f.id } }, owner);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+    }
+    const uses = (await A.get(`/files/${f.id}/info`, owner)).body.uses;
+    assert.equal(uses.things.length, 20, "the list shown is capped");
+    assert.ok(!uses.things.some((t: any) => t.id === item.id), "the approved item is not among the 20 shown");
+    assert.match(uses.inUse, /approved email \(gallery\.promo\)/);
+    const r = await A.post(`/files/${f.id}/delete`, {}, owner);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal((await A.get(`/files/${f.id}`, owner)).status, 200, "still there");
+  });
+
+  test("an installed theme's logo holds the file", async () => {
+    const f = await uploaded(owner, PNG, "brand.png");
+    const theme = {
+      colors: {
+        light: { background: "#f6fbff", surface: "#ffffff", text: "#0b1f33", muted: "#3d5368", accent: "#0b5cad", danger: "#a1191b", success: "#1b6b3a", border: "#c9d8e6" },
+        dark: { background: "#07131f", surface: "#0e2133", text: "#e8f2fb", muted: "#a9bfd3", accent: "#7cc0ff", danger: "#ff9c94", success: "#7fd6a0", border: "#22405c" },
+      },
+      logo: f.id,
+    };
+    const b = bundle({ name: "brand-theme", scopes: [] });
+    const m = { ...JSON.parse(b["manifest.json"]), theme };
+    await install({ ...b, "manifest.json": JSON.stringify(m) });
+    assert.match((await A.get(`/files/${f.id}/info`, owner)).body.uses.inUse, /theme of plugin brand-theme/);
+    const r = await A.post(`/files/${f.id}/delete`, {}, owner);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "file.in_use");
   });
 });
 
@@ -355,7 +399,8 @@ describe("the shell: an image field is picked, uploaded and shown", () => {
   test("the detail shows the image; the picker lists images by name and picking changes only the field", async () => {
     const { client, calls } = fakeClient();
     const replaced: VNode[] = [];
-    const view = new StoreView({ client, onChange() {}, navigate() {}, replace: (n) => void replaced.push(n) });
+    const focused: string[] = [];
+    const view = new StoreView({ client, onChange() {}, navigate() {}, replace: (n) => void replaced.push(n), focus: (id) => void focused.push(id) });
     const page = await view.edit(OWNER, KIND.name, "a");
     const field = byId(page, "image-photo");
     assert.equal(findAll(field, (e) => e.tag === "input" && e.attrs.type === "hidden")[0].attrs.value, IMG);
@@ -374,9 +419,31 @@ describe("the shell: an image field is picked, uploaded and shown", () => {
     const picked = replaced.at(-1)!;
     assert.equal(findAll(picked, (e) => e.tag === "input" && e.attrs.type === "hidden")[0].attrs.value, NEW);
     assert.equal(findAll(picked, (e) => e.tag === "img")[0].attrs.src, `/api/files/${NEW}`);
-    // Remove clears it.
+    assert.equal(focused.at(-1), "image-clear-photo", "focus goes to Remove, which is in the new field");
+    assert.ok(byId(picked, "image-clear-photo"));
+    // Remove clears it, and focus goes to the picker.
     view.images.pick("photo", null);
-    assert.equal(findAll(replaced.at(-1)!, (e) => e.tag === "input" && e.attrs.type === "hidden")[0].attrs.value, "");
+    const removed = replaced.at(-1)!;
+    assert.equal(findAll(removed, (e) => e.tag === "input" && e.attrs.type === "hidden")[0].attrs.value, "");
+    assert.equal(focused.at(-1), "pick-sum-photo");
+    assert.ok(byId(removed, "pick-sum-photo"));
+  });
+
+  test("the picker pages with Show more", async () => {
+    const MORE = "55555555-5555-4555-8555-555555555555";
+    const { client, calls } = fakeClient({
+      listFiles: async (o: any) => (calls.push({ name: "listFiles", args: [o] }), o?.after ? { files: [file(MORE, "more.png")], next: null } : { files: [file(IMG, "hero.png")], next: "c1" }),
+    });
+    const replaced: VNode[] = [];
+    const view = new StoreView({ client, onChange() {}, navigate() {}, replace: (n) => void replaced.push(n) });
+    await view.edit(OWNER, KIND.name, "a");
+    await view.images.openPicker("photo");
+    assert.ok(byId(replaced.at(-1)!, "pick-more-photo"));
+    await view.images.more("photo");
+    assert.deepEqual(calls.filter((c) => c.name === "listFiles").at(-1)!.args[0], { type: "image", after: "c1" });
+    const last = replaced.at(-1)!;
+    assert.ok(byId(last, `pick-photo-${IMG}`) && byId(last, `pick-photo-${MORE}`), "the next page is added under the first");
+    assert.equal(findAll(last, (e) => e.attrs.id === "pick-more-photo").length, 0, "no more pages");
   });
 
   test("Save uploads a chosen image first and saves its id", async () => {
@@ -452,6 +519,45 @@ describe("the shell: the Media screen", () => {
     await v2.remove(IMG);
     assert.deepEqual([free.calls.at(-1)!.name, navigated], ["deleteFile", ["#/media"]]);
     void calls;
+  });
+
+  test("Delete asks in the page first: Keep it goes back, Delete it deletes", async () => {
+    const { client, calls } = fakeClient();
+    let redraws = 0;
+    const view = new MediaView({ client, onChange: () => void redraws++, navigate() {} });
+    const first = byId(await view.render(OWNER, IMG), "media-details");
+    byId(first, "media-delete");
+    assert.equal(findAll(first, (e) => e.attrs.id === "media-confirm").length, 0);
+    view.confirmDelete(IMG);
+    assert.equal(redraws, 1);
+    const asking = byId(await view.render(OWNER, IMG), "media-details");
+    assert.match(textContent(byId(asking, "media-confirm")), /Delete hero\.png for good\?/);
+    assert.equal(findAll(asking, (e) => e.attrs.id === "media-delete").length, 0);
+    assert.ok(!calls.some((c) => c.name === "deleteFile"), "nothing is deleted yet");
+    view.confirmDelete(null);
+    assert.equal(findAll(await view.render(OWNER, IMG), (e) => e.attrs.id === "media-confirm").length, 0, "Keep it");
+    view.confirmDelete(IMG);
+    assert.equal(findAll(await view.render(OWNER, NEW), (e) => e.attrs.id === "media-confirm").length, 0, "another file does not ask");
+  });
+
+  test("a search keeps the open file marked; the grid pages with Show more", async () => {
+    const MORE = "55555555-5555-4555-8555-555555555555";
+    const { client, calls } = fakeClient({
+      listFiles: async (o: any) => (calls.push({ name: "listFiles", args: [o] }), o?.after ? { files: [file(MORE, "hero-2.png")], next: null } : { files: [file(IMG, "hero.png")], next: "c1" }),
+    });
+    const replaced: VNode[] = [];
+    const view = new MediaView({ client, onChange() {}, navigate() {}, replace: (n) => void replaced.push(n) });
+    await view.render(OWNER, IMG);
+    await view.search("hero");
+    const grid = replaced.at(-1)!;
+    assert.equal(byId(grid, `media-${IMG}`).attrs["aria-current"], "true", "still marked after a search");
+    assert.ok(byId(grid, "media-more"));
+    await view.more();
+    assert.deepEqual(calls.filter((c) => c.name === "listFiles").at(-1)!.args[0], { text: "hero", after: "c1", limit: 100 });
+    const more = replaced.at(-1)!;
+    assert.equal((more as VElement).attrs.id, "media-grid");
+    assert.ok(byId(more, `media-${IMG}`) && byId(more, `media-${MORE}`));
+    assert.equal(findAll(more, (e) => e.attrs.id === "media-more").length, 0);
   });
 
   test("a refusal from the kernel is shown; Staff gets no Upload and no Delete", async () => {
