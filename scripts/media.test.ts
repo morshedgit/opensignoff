@@ -16,8 +16,8 @@ import type { Bundle } from "../contract/v0/validate.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { startKernel, type Started } from "./harness.ts";
-import { base64Length } from "../worker/kernel/media.ts";
+import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
+import { base64Length, signFileUrl } from "../worker/kernel/media.ts";
 import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex");
@@ -74,7 +74,26 @@ before(async () => {
   await install(bundle({ name: SRC, scopes: ["media.import"], http: { allowedHosts: ["files.example.com"] } }));
   await install(bundle({ name: MAIL, scopes: ["gate.send", "gate.publish", "crm.contacts.write"], mail: true }));
   await install(bundle({ name: NONE, scopes: [] }));
+  await install(VIEW_KIT);
 });
+
+// Issue #278: a media library's View, a grid of every file's previewUrl.
+const VIEW = "media-grid";
+const VIEW_KIT: Bundle = {
+  "manifest.json": JSON.stringify({
+    contractVersion: "0.7",
+    name: VIEW,
+    displayName: "Media grid",
+    version: "1.0.0",
+    description: "Thumbnails.",
+    author: { name: "morshedgit" },
+    scopes: ["media.read"],
+    actions: [{ name: "grid", kind: "query", description: "Thumbnails.", inputSchema: { type: "object", additionalProperties: false, properties: { id: { type: "string" } } } }],
+  }),
+  "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "main", title: "Main", components: [{ type: "View", id: "grid", title: "Grid", source: "grid" }] }] }),
+  "worker.ts":
+    'export default { actions: { async grid(_i: unknown, ctx: { env: Record<string, any> }) { const r = await ctx.env.MEDIA.list({ limit: 100 }); return { html: r.files.map((f: any) => `<img alt="${f.name}" src="${f.previewUrl}">`).join("") }; } } };',
+};
 
 after(async () => {
   await mcp?.close().catch(() => {});
@@ -201,6 +220,67 @@ describe("uploads land in R2 and list for a plugin with media.read", () => {
     // A raster type is shown inline.
     const png = await uploaded(owner, PNG, "a.png");
     assert.match((await fetch(`${k.url.origin}${png.previewUrl}`, { headers: { cookie: owner.cookie } })).headers.get("content-disposition")!, /^inline/);
+  });
+});
+
+describe("a View shows images through short-lived signed URLs (issue #278)", () => {
+  const srcOf = (html: string, name: string) => /src="([^"]+)"/.exec(html.split(`alt="${name}"`)[1] ?? "")?.[1];
+  test("the View's frame gets a signed URL for a raster image; it loads with no cookie, inline, nosniff and sandboxed", async () => {
+    const png = await uploaded(owner, PNG, "thumb.png");
+    const svg = await uploaded(owner, SVG, "thumb.svg");
+    // The plugin itself only ever sees the plain URL.
+    assert.equal((await stubOk(LIB, "MEDIA", "get", [png.id])).previewUrl, `/api/files/${png.id}`);
+    const html = String((await A.get(`/plugins/${VIEW}/views/grid`, staff)).body);
+    const src = srcOf(html, "thumb.png")!;
+    assert.match(src, new RegExp(`^/api/files/${png.id}\\?exp=\\d+&sig=[A-Za-z0-9_-]{43}$`));
+    const exp = Number(new URL(src, k.url).searchParams.get("exp"));
+    const now = Date.now() / 1000;
+    assert.ok(exp > now + 9 * 60 && exp <= now + 10 * 60 + 5, String(exp - now));
+    // Not an image shown in place: the SVG's URL stays plain.
+    assert.equal(srcOf(html, "thumb.svg"), `/api/files/${svg.id}`);
+    const res = await fetch(`${k.url.origin}${src}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), PNG);
+    assert.match(res.headers.get("content-disposition")!, /^inline/);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    // The details route never takes a signature.
+    assert.equal((await fetch(`${k.url.origin}/api/files/${png.id}/info${new URL(src, k.url).search}`)).status, 401);
+  });
+
+  test("negative: no session and no signature is 401; a tampered, moved or expired signature is 403; a signed SVG is not served", async () => {
+    const png = await uploaded(owner, PNG, "guarded.png");
+    const other = await uploaded(owner, PNG, "other.png");
+    const svg = await uploaded(owner, SVG, "guarded.svg");
+    const get = (path: string, cookie?: string) => fetch(`${k.url.origin}${path}`, cookie ? { headers: { cookie } } : {});
+    const plain = await get(`/api/files/${png.id}`);
+    assert.equal(plain.status, 401);
+    assert.equal((await plain.json()).error.code, "auth.required");
+    const now = Math.floor(Date.now() / 1000);
+    const good = await signFileUrl(TEST_SECRETS, png.id, now + 600);
+    assert.equal((await get(good)).status, 200);
+    const sig = new URL(good, k.url).searchParams.get("sig")!;
+    const bad = [
+      `/api/files/${png.id}?exp=${now + 600}&sig=${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`,
+      `/api/files/${png.id}?exp=${now + 601}&sig=${sig}`,
+      `/api/files/${other.id}?exp=${now + 600}&sig=${sig}`,
+      await signFileUrl(TEST_SECRETS, png.id, now - 1),
+      await signFileUrl(TEST_SECRETS, png.id, now + 24 * 3600),
+      `/api/files/${png.id}?sig=${sig}`,
+      `/api/files/${png.id}?exp=${now + 600}`,
+    ];
+    for (const path of bad) {
+      const r = await get(path);
+      assert.equal(r.status, 403, path);
+      assert.equal((await r.json()).error.code, "file.signature");
+      // A session does not rescue a bad signature.
+      assert.equal((await get(path, owner.cookie)).status, 403, path);
+    }
+    // A good signature on a file that is not shown in place falls back to
+    // the session check.
+    const signedSvg = await signFileUrl(TEST_SECRETS, svg.id, now + 600);
+    assert.equal((await get(signedSvg)).status, 401);
+    assert.equal((await get(signedSvg, owner.cookie)).status, 200);
   });
 });
 

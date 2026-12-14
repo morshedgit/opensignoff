@@ -20,6 +20,7 @@
 import type { HttpConfig } from "./gateway.ts";
 import { gatewayResponse } from "./gateway.ts";
 import type { KernelEnv } from "./env.ts";
+import { b64url, derivedKey, unb64url } from "./forms.ts";
 import { database } from "./schema.ts";
 
 // Plain fields (no parameter properties), so Node's type stripping can load
@@ -89,7 +90,8 @@ export type FileInfo = {
   // The workspace user who uploaded it; null for an import.
   addedBy: string | null;
   addedAt: string;
-  // Same origin, for the app (any signed-in role).
+  // Same origin, for the app (any signed-in role). In a View's html the
+  // kernel signs it for a short time (issue #278, signViewImages).
   previewUrl: string;
   // The address on the business site, answered once the file is public.
   publicPath: string;
@@ -518,6 +520,50 @@ export async function openFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string)
   if (!file) return null;
   const obj = await bucket(env).get(objectKey(id));
   return obj ? { file, body: obj.body } : null;
+}
+
+// Signed preview URLs for plugin Views (issue #278). A View renders in a
+// sealed frame with an opaque origin, so the session cookie is not sent and
+// a plain previewUrl cannot load. When the kernel serves a View it adds
+// `?exp=<unix seconds>&sig=<HMAC>` to each raster image's previewUrl in the
+// View's html. The HMAC covers the id and the expiry, under a key derived
+// from VAULT_KEY (HKDF label below), so there is no new secret. The plugin
+// never sees a signed URL: it only ever gets the plain previewUrl.
+const FILE_URL_LABEL = "opensignoff-file-url-v1";
+export const SIGNED_URL_SECONDS = 10 * 60;
+const fileUrlMessage = (id: string, exp: number) => new TextEncoder().encode(`v1\n${id}\n${exp}`);
+
+export async function signFileUrl(env: Pick<KernelEnv, "VAULT_KEY">, id: string, exp: number): Promise<string> {
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, FILE_URL_LABEL), fileUrlMessage(id, exp)));
+  return `${previewUrl(id)}?exp=${exp}&sig=${b64url(sig)}`;
+}
+
+// True only for a well-formed, unexpired signature over this id.
+export async function fileUrlSignatureValid(env: Pick<KernelEnv, "VAULT_KEY">, id: string, exp: string, sig: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<boolean> {
+  if (!FILE_ID.test(id) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return false;
+  const at = Number(exp);
+  if (at <= nowSeconds || at > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
+  const bytes = unb64url(sig);
+  if (!bytes) return false;
+  return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at));
+}
+
+// A View's html with each plain previewUrl of a raster image signed. A
+// reference already followed by `?` or `/` is left alone; so is any id that
+// is not a stored raster image. At most 200 distinct files a View.
+const PREVIEW_REF = /\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w?/-])/g;
+export async function signViewImages(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, html: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<string> {
+  const ids = [...new Set([...html.matchAll(PREVIEW_REF)].map((m) => m[1]))].slice(0, 200);
+  if (ids.length === 0) return html;
+  const db = await database(env);
+  const rows = await db
+    .prepare(`SELECT id FROM files WHERE id IN (${ids.map(() => "?").join(", ")}) AND content_type IN (${RASTER_TYPES.map(() => "?").join(", ")})`)
+    .bind(...ids, ...RASTER_TYPES)
+    .all<{ id: string }>();
+  const exp = nowSeconds + SIGNED_URL_SECONDS;
+  const signed = new Map<string, string>();
+  for (const r of rows.results) signed.set(r.id, await signFileUrl(env, r.id, exp));
+  return html.replace(PREVIEW_REF, (whole, id: string) => signed.get(id) ?? whole);
 }
 
 // The bytes for the public router: only a public file, and only at its

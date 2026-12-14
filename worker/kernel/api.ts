@@ -49,7 +49,7 @@ import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
-import { fileHeaders, getFile, MediaInputError, mediaSettings, mediaUsage, openFile, setMediaSettings, uploadRequest } from "./media.ts";
+import { fileHeaders, fileUrlSignatureValid, getFile, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, setMediaSettings, signViewImages, uploadRequest } from "./media.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
@@ -136,9 +136,13 @@ api.use("*", async (c, next) => {
 });
 
 // `raw`: the handler reads the body itself (the upload route only).
-function route(method: Method, path: string, access: Access, handler: (c: C) => Promise<Response> | Response, raw = false): void {
+// `signed`: runs before the session check and may answer without one (a
+// signed file URL, issue #278); null goes on to the session check.
+function route(method: Method, path: string, access: Access, handler: (c: C) => Promise<Response> | Response, raw = false, signed?: (c: C) => Promise<Response | null>): void {
   API_ROUTES.push({ method, path, access });
   const wrapped = async (c: C) => {
+    const early = signed ? await signed(c) : null;
+    if (early) return early;
     if (access !== "public") {
       const token = cookieToken(c.req.header("cookie"));
       const user = token ? await sessionUser(c.env, token) : null;
@@ -435,7 +439,9 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   const user = c.get("user");
   const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
-  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? html : "<p>This view could not be shown.</p>";
+  // Issue #278: the frame sends no cookie, so each image's previewUrl is
+  // signed for a short time.
+  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? await signViewImages(c.env, html) : "<p>This view could not be shown.</p>";
   // Issue #259: the active theme's --os-* variables (the app's own values
   // when none is active), so a View that uses them follows the theme.
   const theme = (await readAppearance(c.env)).theme?.theme ?? null;
@@ -786,15 +792,32 @@ const mediaError = (err: unknown): Response => {
   throw err;
 };
 
-route("GET", "/files/:id", ANY_ROLE, async (c) => {
+// Issue #278: a View's sealed frame sends no cookie, so the kernel signs the
+// previewUrls in a View's html (signViewImages). A request with ?exp= or
+// ?sig= is judged by its signature alone: a bad or expired one is 403, even
+// with a session. A good one serves a raster image inline without a
+// session; for any other type it goes on to the session check as before.
+const signedFile = async (c: C): Promise<Response | null> => {
+  const exp = c.req.query("exp");
+  const sig = c.req.query("sig");
+  if (exp === undefined && sig === undefined) return null;
+  const id = c.req.param("id")!;
+  if (!(await fileUrlSignatureValid(c.env, id, exp ?? "", sig ?? ""))) return apiError(403, "file.signature", "This file link is not valid or has expired.");
+  const f = await getFile(c.env, id);
+  if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
+  return serveFile(c, id);
+};
+async function serveFile(c: C, id: string): Promise<Response> {
   try {
-    const f = await openFile(c.env, c.req.param("id")!);
+    const f = await openFile(c.env, id);
     if (!f) return apiError(404, "file.unknown", "No such file.");
     return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
   } catch (err) {
     return mediaError(err);
   }
-});
+}
+
+route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")!), false, signedFile);
 
 route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
   const f = await getFile(c.env, c.req.param("id")!);
