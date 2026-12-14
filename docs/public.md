@@ -11,6 +11,7 @@ A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the 
 | `worker/kernel/public-site.ts` | The public router and its headers |
 | `worker/kernel/media.ts` | Public files (`/_os/m/<id>/v<n>/<name>`, docs/kernel.md section 25) |
 | `worker/kernel/unsubscribe.ts`, `suppression.ts` | The unsubscribe link and provider events (docs/kernel.md section 19) |
+| `worker/kernel/engagement.ts` | Tracked links in email and the click redirect (docs/kernel.md section 30) |
 
 Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, an approved thank-you automation thanks each visitor), `scripts/site-snippet.test.ts`, `scripts/deploy.test.ts`.
 
@@ -31,6 +32,7 @@ visitor ──> example.com (business site Worker)
                                                              ├── GET  /_os/m/<id>/v<n>/<name> a public file version
                                                              ├── POST /_os/f<page path>      a form post on that page
                                                              ├── GET, POST /_os/u/<token>    the unsubscribe link
+                                                             ├── GET  /_os/c/<token>         a tracked link in an email
                                                              └── POST /_os/p/<provider>      signed provider events
 
 owner, AI ──> app.example.com (the same opensignoff Worker, default entrypoint)
@@ -45,7 +47,7 @@ In embedded mode the kernel and the site are one Worker, and a dispatcher sends 
 
 ## 3. Which paths the site forwards
 
-- **`/_os/*`, always.** Form posts, public images, unsubscribe links and provider events. The prefix is reserved: no page path can hold `_`.
+- **`/_os/*`, always.** Form posts, public images, unsubscribe links, tracked email links and provider events. The prefix is reserved: no page path can hold `_`.
 - **Published page paths, such as `/spring-open-day`.** The site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back. So the business's own pages always win: a plugin can never shadow `/login` or `/checkout`. A site that never answers `404` (a single-page app) forwards a fixed prefix instead, such as `/p/*`.
 
 **The snippet** (docs/deploy.md section 8): if the path starts with `/_os/`, forward it; otherwise run the site's own handler and forward its `GET` or `HEAD` 404s; before forwarding, copy the request and delete `Cookie` and `Authorization`. The site adds one binding: `{ "binding": "SIGNOFF", "service": "<the opensignoff Worker>", "entrypoint": "PublicSite" }`. Both Workers must be in the same Cloudflare account.
@@ -129,6 +131,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 | `POST /_os/f/*` | a visitor's post on the published page at the rest of the path |
 | `GET /_os/u/:token` | the unsubscribe page (changes nothing) |
 | `POST /_os/u/:token` | an unsubscribe, also the one-click `List-Unsubscribe-Post` target |
+| `GET /_os/c/:token` | a tracked link in an email: records the click and answers `302` to the link that was sent, with no referrer (docs/kernel.md section 30) |
 | `POST /_os/p/:provider` | signed provider events (docs/kernel.md section 19) |
 | `GET /*` | the published page at exactly this path |
 
