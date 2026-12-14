@@ -31,6 +31,11 @@ export type ImageFieldOptions = {
   // Moves focus to an element by id once it is shown: after a pick, the
   // field's Remove button or, after Remove, the picker.
   focus?: (id: string) => void;
+  // Issue #289: a prefix for the ids, so the same field in an action's
+  // dialog and in the form behind it never share one; and whether to offer
+  // an upload (the dialog sends no files, so it only picks).
+  prefix?: string;
+  upload?: boolean;
 };
 
 export class ImageFields {
@@ -46,8 +51,11 @@ export class ImageFields {
   #fields = new Map<string, KindFieldInfo>();
   #saved = new Map<string, unknown>();
 
+  readonly #p: string;
+
   constructor(o: ImageFieldOptions) {
     this.#o = o;
+    this.#p = o.prefix ?? "";
   }
 
   // A new form (another thing, or the same one saved): what was chosen goes.
@@ -81,7 +89,7 @@ export class ImageFields {
     const picker = this.#pickers.get(f.name);
     return h(
       "fieldset",
-      { class: "image-field", id: `image-${f.name}` },
+      { class: "image-field", id: `${this.#p}image-${f.name}` },
       h("legend", {}, title, f.required ? " *" : null),
       h("input", { type: "hidden", name: `f:${f.name}`, value: id }),
       h(
@@ -94,13 +102,13 @@ export class ImageFields {
         ? [
             hOn(
               "details",
-              { class: "image-picker", id: `pick-${f.name}`, open: picker?.open === true },
+              { class: "image-picker", id: `${this.#p}pick-${f.name}`, open: picker?.open === true },
               { toggle: (open) => void (open ? (this.#pickers.get(f.name)?.open ? undefined : this.openPicker(f.name)) : this.#closed(f.name)) },
-              h("summary", { id: `pick-sum-${f.name}` }, "Choose from Media"),
+              h("summary", { id: `${this.#p}pick-sum-${f.name}` }, "Choose from Media"),
               picker?.open ? this.#pickerBody(f.name, picker) : null,
             ),
-            h("label", { class: "image-upload" }, "Or upload an image", h("input", { type: "file", name: uploadName(f.name), accept: IMAGE_ACCEPT })),
-            id ? hOn("button", { type: "button", class: "small", id: `image-clear-${f.name}` }, { click: () => this.pick(f.name, null) }, "Remove") : null,
+            this.#o.upload === false ? null : h("label", { class: "image-upload" }, "Or upload an image", h("input", { type: "file", name: uploadName(f.name), accept: IMAGE_ACCEPT })),
+            id ? hOn("button", { type: "button", class: "small", id: `${this.#p}image-clear-${f.name}` }, { click: () => this.pick(f.name, null) }, "Remove") : null,
           ]
         : null,
     );
@@ -110,7 +118,7 @@ export class ImageFields {
     return h(
       "div",
       { class: "picker-body" },
-      hOn("input", { type: "search", id: `pick-text-${field}`, value: p.text, placeholder: "Search images by name", "aria-label": "Search images by name", autocomplete: "off" }, { input: (v) => void this.search(field, v) }),
+      hOn("input", { type: "search", id: `${this.#p}pick-text-${field}`, value: p.text, placeholder: "Search images by name", "aria-label": "Search images by name", autocomplete: "off" }, { input: (v) => void this.search(field, v) }),
       p.error
         ? h("p", { class: "notice error", role: "alert" }, p.error)
         : p.files === null
@@ -119,12 +127,12 @@ export class ImageFields {
             ? h("p", { class: "muted small" }, p.text ? "No image has that name." : "No images yet. Upload one below, or in Media.")
             : h(
                 "ul",
-                { class: "image-grid", id: `pick-list-${field}` },
+                { class: "image-grid", id: `${this.#p}pick-list-${field}` },
                 p.files.map((file) =>
-                  h("li", {}, hOn("button", { type: "button", class: "image-choice", id: `pick-${field}-${file.id}`, "aria-label": `Use ${one(file.name)}` }, { click: () => this.pick(field, file.id) }, thumb(file.id, "", "image-thumb"), h("span", { class: "small" }, one(file.name)))),
+                  h("li", {}, hOn("button", { type: "button", class: "image-choice", id: `${this.#p}pick-${field}-${file.id}`, "aria-label": `Use ${one(file.name)}` }, { click: () => this.pick(field, file.id) }, thumb(file.id, "", "image-thumb"), h("span", { class: "small" }, one(file.name)))),
                 ),
               ),
-      !p.error && p.next ? hOn("button", { type: "button", class: "small", id: `pick-more-${field}` }, { click: () => this.more(field), busy: "Loading…" }, "Show more") : null,
+      !p.error && p.next ? hOn("button", { type: "button", class: "small", id: `${this.#p}pick-more-${field}` }, { click: () => this.more(field), busy: "Loading…" }, "Show more") : null,
     );
   }
 
@@ -184,7 +192,7 @@ export class ImageFields {
     const p = this.#pickers.get(field);
     if (p) p.open = false;
     this.#draw(field);
-    this.#o.focus?.(id ? `image-clear-${field}` : `pick-sum-${field}`);
+    this.#o.focus?.(id ? `${this.#p}image-clear-${field}` : `${this.#p}pick-sum-${field}`);
   }
 
   // After an upload on Save: the new file is the field's value.

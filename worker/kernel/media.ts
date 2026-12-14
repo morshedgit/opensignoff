@@ -473,6 +473,16 @@ export async function getFiles(env: Pick<KernelEnv, "DB">, ids: readonly string[
   return (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(known)).all<FileRow>()).results.map(info);
 }
 
+// Issue #288: values that must each be a raster image the workspace keeps
+// (an image field of a thing, an image input of an action): the field
+// names that are not.
+export async function notRasterImages(env: Pick<KernelEnv, "DB">, values: readonly { field: string; id: string }[]): Promise<string[]> {
+  if (values.length === 0) return [];
+  const files = new Map((await getFiles(env, values.map((v) => v.id))).map((f) => [f.id, f]));
+  return values.filter((v) => !RASTER_TYPES.includes(files.get(v.id)?.contentType ?? "")).map((v) => v.field);
+}
+export const notRasterMessage = (field: string) => `${field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`;
+
 const TYPE_GROUPS: Record<string, string[]> = { image: FILE_TYPES.filter((t) => t.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
 
 // MEDIA.list: newest first. `text` matches the name; `type` is image, pdf,

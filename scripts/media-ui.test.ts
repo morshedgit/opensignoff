@@ -266,6 +266,30 @@ describe("the files list, where a file is used, and delete", () => {
   });
 });
 
+describe("an action's image input (issue #289's input list)", () => {
+  test("validates, and the kernel takes only a stored raster image, as an image field does", async () => {
+    const b = bundle({ name: "poster" });
+    const m = JSON.parse(b["manifest.json"]);
+    const v = m.actions.find((a: any) => a.name === "version");
+    v.inputSchema = { type: "object", additionalProperties: false, properties: { id: { type: "string" }, picture: { type: "string" } }, required: ["picture"] };
+    v.input = [{ name: "picture", title: "Picture", type: "image", required: true }];
+    const poster = { ...b, "manifest.json": JSON.stringify(m) };
+    assert.deepEqual(validateBundle(poster).errors, []);
+    await install(poster);
+    const png = await uploaded(owner, PNG, "poster.png");
+    const pdf = await uploaded(owner, Buffer.from("%PDF-1.4\n%%EOF\n"), "poster.pdf");
+    const run = (picture: unknown) => A.post("/plugins/poster/actions/version", { input: { id: "x", picture } }, owner);
+    for (const bad of [pdf.id, "00000000-0000-4000-8000-000000000000", "not-an-id"]) {
+      const r = await run(bad);
+      assert.equal(r.status, 400, `${bad}: ${JSON.stringify(r.body)}`);
+      assert.match(JSON.stringify(r.body), /picture/);
+    }
+    assert.equal((await run("")).status, 400, "required");
+    const ok = await run(png.id);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+});
+
 describe("every use counts, not the 20 shown", () => {
   test("an approved email still holds the file when 21 newer things hold it too", async () => {
     const f = await uploaded(owner, PNG, "many.png");
@@ -558,6 +582,27 @@ describe("the shell: the Media screen", () => {
     assert.equal((more as VElement).attrs.id, "media-grid");
     assert.ok(byId(more, `media-${IMG}`) && byId(more, `media-${MORE}`));
     assert.equal(findAll(more, (e) => e.attrs.id === "media-more").length, 0);
+  });
+
+  test("an action's image input picks in its dialog, with ids of its own and no upload, and sends the id", async () => {
+    const runs: unknown[] = [];
+    const { client } = fakeClient({ runAction: async (_p: string, _a: string, input: unknown) => (runs.push(input), { ok: true }) });
+    const replaced: VNode[] = [];
+    const focused: string[] = [];
+    const view = new StoreView({ client, onChange() {}, navigate() {}, replace: (n) => void replaced.push(n), focus: (id) => void focused.push(id) });
+    const action = { name: "feature", title: "Feature", input: [{ name: "picture", title: "Picture", type: "image" as const, required: true }] };
+    view.openDialog(KIND, action, "a", "row");
+    const dialog = view.dialogNode()!;
+    const field = byId(dialog, "dlg-image-picture");
+    assert.equal(findAll(field, (e) => e.attrs.type === "file").length, 0, "no upload in a dialog");
+    await view.dialogImages.openPicker("picture");
+    view.dialogImages.pick("picture", NEW);
+    assert.equal(focused.at(-1), "dlg-image-clear-picture");
+    const now = byId(view.dialogNode()!, "dlg-image-picture");
+    assert.equal(findAll(now, (e) => e.tag === "input" && e.attrs.type === "hidden")[0].attrs.value, NEW);
+    assert.equal(replaced.length, 0, "the page behind is not touched");
+    await view.submitDialog({ "f:picture": NEW });
+    assert.deepEqual(runs, [{ id: "a", picture: NEW }]);
   });
 
   test("a refusal from the kernel is shown; Staff gets no Upload and no Delete", async () => {

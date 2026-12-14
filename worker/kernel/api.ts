@@ -369,20 +369,30 @@ function actionRefusal(r: Refusal | { ok: false; status: 500; error: string }): 
 // query actions, answered `{ results: { <source>: { result } | { error } } }`.
 // The supervisor runs them side by side, each with `{}` as input and the
 // same checks as POST .../actions/:action; a command is refused for its item.
+// Issue #289: `{ input: { id } }` runs them with a thing's id instead (a
+// kind's related records). The answer then adds `contacts`: the rows'
+// `contactId` values that are contacts, so the app links only real ones.
 const MAX_QUERIES = 20;
+const MAX_CONTACT_LINKS = 500;
 route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
   const start = Date.now();
   const name = c.req.param("name")!;
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const sources = c.get("body").sources;
+  const body = c.get("body");
+  const sources = body.sources;
   if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_QUERIES || !sources.every((s) => typeof s === "string" && s.length <= 100)) {
     return apiError(400, "input.invalid", `Send sources: a list of 1 to ${MAX_QUERIES} query action names.`);
+  }
+  const input = body.input;
+  const withId = input !== undefined;
+  if (withId && !(input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).length === 1 && typeof (input as { id?: unknown }).id === "string" && (input as { id: string }).id.length >= 1 && (input as { id: string }).id.length <= 100)) {
+    return apiError(400, "input.invalid", "input may only be { id }: the id of a thing, 1 to 100 characters.");
   }
   const unique = [...new Set(sources as string[])];
   const user = c.get("user");
   let r;
   try {
-    r = await plugins(c.env, name).callQueries(unique, { origin: "ui", actor: { userId: user.id, role: user.role } });
+    r = await plugins(c.env, name).callQueries(unique, { origin: "ui", actor: { userId: user.id, role: user.role } }, withId ? { id: (input as { id: string }).id } : {});
   } catch (err) {
     return apiError(500, "action.failed", `The queries failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -408,7 +418,20 @@ route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
     { name: "supervisor", ms: r.supervisor },
     { name: "facet", ms: Math.max(0, ...r.results.map((x) => (x.ok ? x.timing.facet : 0))) },
   ];
-  return c.json({ results }, 200, { "server-timing": serverTiming(parts, cold) });
+  if (!withId) return c.json({ results }, 200, { "server-timing": serverTiming(parts, cold) });
+  // The plugin's rows name contacts by id; only the ones that exist link.
+  // Nothing about them goes back to the plugin or into the rows.
+  const asked = new Set<string>();
+  for (const x of r.results) {
+    const rows = x.ok && x.result && typeof x.result === "object" ? (x.result as { rows?: unknown }).rows : undefined;
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      const id = row && typeof row === "object" ? (row as { contactId?: unknown }).contactId : undefined;
+      if (typeof id === "string" && id.length <= 100 && asked.size < MAX_CONTACT_LINKS) asked.add(id);
+    }
+  }
+  const contacts = (await crm.getContacts(c.env, [...asked])).map((x) => x.id);
+  return c.json({ results, contacts }, 200, { "server-timing": serverTiming(parts, cold) });
 });
 
 // A document for one of the app's sandboxed frames: a plugin's View, on its

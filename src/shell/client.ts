@@ -3,6 +3,7 @@
 // the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
 import type { ApprovalItem, ApprovalState, FrozenTrigger, HttpSendRequest, KeepRule } from "../../contract/v0/types.ts";
 import type { ThemeMode } from "../../contract/v0/theme.ts";
+import type { Format } from "./ui.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
@@ -319,7 +320,8 @@ export type KindFieldInfo = { name: string; title: string; type: "text" | "longt
 // shows besides the name: field columns, a status field for filter tabs, and
 // the plugin's actions as a button on each row (docs/store.md section 1).
 export type MenuPlace = { section: string; order?: number };
-export type KindListAction = { name: string; title: string; roles?: readonly string[] };
+// `input` (issue #289): the fields a dialog asks for before it runs.
+export type KindListAction = { name: string; title: string; roles?: readonly string[]; input?: readonly KindFieldInfo[] };
 // `view` (issue #259): table, board (lanes by `status`) or cards; the kernel
 // resolves the active layout's choice into it.
 // Issue #288: `cover` (an image field at the top of each card), `meta` (up
@@ -335,9 +337,11 @@ export type AppearanceInfo = {
 };
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.
-export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; detail?: KindDetail; fields: readonly KindFieldInfo[] };
+export type KindInfo = { name: string; title: string; plural: string; owner: string; description?: string; preview?: string; menu?: MenuPlace; list?: KindList; approval?: { sender?: string }; detail?: KindDetail; stats?: readonly string[]; fields: readonly KindFieldInfo[] };
 // Issue #260 (docs/store.md section 1): how a thing's screen is laid out.
-export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[] };
+// Issue #289: related records and the screen's action buttons.
+export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[]; readonly related?: readonly KindRelated[]; readonly actions?: readonly KindListAction[] };
+export type KindRelated = { readonly title: string; readonly source: string; readonly columns: readonly { readonly field: string; readonly label: string; readonly format?: Format }[]; readonly empty?: string };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[]; refs?: ThingRefs };
 // Issue #288: what the kernel resolved for the things it answered with: each
@@ -411,6 +415,10 @@ export interface KernelClient {
   // Resolves with each source's result, or the KernelApiError it failed
   // with. Optional: a view without it runs each query on its own.
   runQueries?(plugin: string, sources: readonly string[]): Promise<Record<string, QueryOutcome>>;
+  // Issue #289: a kind's related queries for one thing, each run with
+  // { id } through the same route; the kernel says which rows' contactId
+  // are contacts.
+  runRelated(plugin: string, sources: readonly string[], id: string): Promise<RelatedOutcome>;
   listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
   // One ticket in full (issue #93): the inbox opens an email or a page
   // sign-off with it.
@@ -506,6 +514,23 @@ export type ActivitySummary = { readonly running: number; readonly moving: numbe
 export type Issue = { readonly path: string; readonly message: string };
 
 export type QueryOutcome = { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: KernelApiError };
+// Issue #289: a thing's related records, and which rows' contactId the kernel
+// found to be contacts.
+export type RelatedOutcome = { readonly outcomes: Record<string, QueryOutcome>; readonly contacts: readonly string[] };
+type QueryAnswer = { result?: unknown; error?: { code?: unknown; message?: unknown; issues?: unknown } };
+function outcomes(sources: readonly string[], results: Record<string, QueryAnswer> | undefined): Record<string, QueryOutcome> {
+  const out: Record<string, QueryOutcome> = {};
+  for (const source of sources) {
+    const a = results?.[source];
+    if (a && "result" in a) out[source] = { ok: true, result: a.result };
+    else {
+      const e = a?.error;
+      const issues = Array.isArray(e?.issues) ? (e!.issues as unknown[]).filter(isIssue) : [];
+      out[source] = { ok: false, error: new KernelApiError(422, typeof e?.code === "string" ? e.code : "bad_response", typeof e?.message === "string" ? e.message : "The kernel gave no answer for this query.", issues) };
+    }
+  }
+  return out;
+}
 
 export class KernelApiError extends Error {
   readonly status: number;
@@ -649,19 +674,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/actions/${seg(action)}`, { input })).result;
     },
     async runQueries(plugin, sources) {
-      type Answer = { result?: unknown; error?: { code?: unknown; message?: unknown; issues?: unknown } };
-      const { results } = await call<{ results: Record<string, Answer> }>("POST", `/plugins/${seg(plugin)}/queries`, { sources });
-      const out: Record<string, QueryOutcome> = {};
-      for (const source of sources) {
-        const a = results?.[source];
-        if (a && "result" in a) out[source] = { ok: true, result: a.result };
-        else {
-          const e = a?.error;
-          const issues = Array.isArray(e?.issues) ? (e!.issues as unknown[]).filter(isIssue) : [];
-          out[source] = { ok: false, error: new KernelApiError(422, typeof e?.code === "string" ? e.code : "bad_response", typeof e?.message === "string" ? e.message : "The kernel gave no answer for this query.", issues) };
-        }
-      }
-      return out;
+      const { results } = await call<{ results: Record<string, QueryAnswer> }>("POST", `/plugins/${seg(plugin)}/queries`, { sources });
+      return outcomes(sources, results);
+    },
+    async runRelated(plugin, sources, id) {
+      const r = await call<{ results: Record<string, QueryAnswer>; contacts?: unknown }>("POST", `/plugins/${seg(plugin)}/queries`, { sources, input: { id } });
+      return { outcomes: outcomes(sources, r.results), contacts: Array.isArray(r.contacts) ? r.contacts.filter((c): c is string => typeof c === "string") : [] };
     },
     async listApprovals(filter = {}) {
       const q = new URLSearchParams();

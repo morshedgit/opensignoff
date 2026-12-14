@@ -4,9 +4,12 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingInfo, ThingRead, ThingRefs, WorkspaceUser } from "./client.ts";
+import { KernelApiError, type ActivityInfo, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
+import type { DialogHost } from "./dialog.ts";
+import { formatValue, type FormatOptions } from "./format.ts";
+import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
 import { h, hOn, isPreviewPath, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 import { ImageFields, uploadName } from "./image-field.ts";
 import { coverNode, metaChips, peopleNode, placeholder, refsOr, thumb } from "./media-parts.ts";
@@ -29,7 +32,21 @@ export type StoreOptions = {
   // Issue #288: the icon of the menu area a kind sits in, for a card with
   // no cover image. Without it, a generic one.
   iconOf?: (kind: string) => string;
+  // Issue #289: puts a part that waited for data (a kind's stats, a thing's
+  // related records) in place of its busy stand-in, by id, once the page is
+  // shown; it never draws the page again. Without it the page waits for
+  // that data.
+  fill?: (node: VNode) => void;
+  // Issue #289: the modal dialog an action with input opens. Without it
+  // (the tests) the dialog is only kept, for dialogNode().
+  dialog?: DialogHost;
+  format?: FormatOptions;
 };
+// An action's dialog (issue #289): which thing, from a row or the detail
+// screen, and what the form held with its problems when it is drawn again.
+type Dialog = { kind: KindInfo; action: KindListAction; id: string; where: "row" | "detail"; problems: string[]; values: FormValues | null; invalid: string[] };
+// The rows a related table shows at a time.
+const RELATED_PAGE = 10;
 type Status = { kind: "ok" | "error"; messages: string[] };
 
 // A wrapped value as plain text (the shell shows it as text, never markup).
@@ -68,6 +85,11 @@ export function resultText(result: unknown): string {
   if (typeof x === "object" && (x as { status?: unknown }).status === "pending_approval" && typeof (x as { approvalId?: unknown }).approvalId === "string") return "Asked for approval. It waits in Approvals.";
   const s = typeof x === "string" ? x : JSON.stringify(x, (_k, v) => plain(v));
   return one(s.length > 300 ? `${s.slice(0, 300)}...` : s);
+}
+// A query's { rows }, each an object (issue #289's related tables).
+function rowsOf(result: unknown): Record<string, unknown>[] {
+  const rows = result && typeof result === "object" ? (result as { rows?: unknown }).rows : undefined;
+  return Array.isArray(rows) ? rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r)) : [];
 }
 export const storeHref = (kind: string, id?: string) => `#/store/${encodeURIComponent(kind)}${id ? `/${encodeURIComponent(id)}` : ""}`;
 
@@ -109,27 +131,53 @@ export class StoreView {
   // The detail groups the person opened or closed (issue #260), by
   // "<kind>/<group>", so a save that draws the page again keeps them.
   readonly #folds = new Map<string, boolean>();
+  // Issue #289: the open action dialog; what a detail screen's last action
+  // returned ("<kind>/<id>"); each related table's page and the related
+  // records last loaded, by "<kind>/<id>"; and the number of the newest
+  // render, so data for a page the person left is not filled in.
+  #dialog: Dialog | null = null;
+  // The role of the person a detail screen was last drawn for.
+  #role: WorkspaceUser["role"] | null = null;
+  readonly #detailResults = new Map<string, { kind: "ok" | "error"; text: string }>();
+  readonly #relatedPage = new Map<string, number>();
+  #related: { key: string; kind: KindInfo; got: RelatedOutcome | Error } | null = null;
+  #gen = 0;
 
   // Issue #288: the image fields of the form on the page.
   readonly #images: ImageFields;
+  readonly #dialogImages: ImageFields;
 
   constructor(o: StoreOptions) {
     this.#o = o;
     this.#images = new ImageFields({ client: o.client, replace: o.replace, redraw: o.onChange, focus: o.focus });
+    // Issue #289: an action's image input, in its dialog: the same picker,
+    // with ids of its own and no upload.
+    this.#dialogImages = new ImageFields({ client: o.client, replace: (node) => void (this.#o.dialog?.replace(node) || this.#showDialog()), redraw: () => this.#showDialog(), focus: o.focus, prefix: "dlg-", upload: false });
   }
 
   // The image fields' picker, for tests (they drive it as the DOM would).
   get images(): ImageFields {
     return this.#images;
   }
+  get dialogImages(): ImageFields {
+    return this.#dialogImages;
+  }
 
   leave(route: string): void {
+    this.#gen++;
     this.#shown = null;
+    this.#related = null;
     if (route !== "store") {
+      if (this.#dialog) {
+        this.#dialog = null;
+        this.#o.dialog?.close();
+      }
       this.#status = undefined;
       this.#forgetEdits();
       this.#filter.clear();
       this.#rowResults.clear();
+      this.#detailResults.clear();
+      this.#relatedPage.clear();
     }
   }
 
@@ -151,6 +199,7 @@ export class StoreView {
   }
 
   async list(me: WorkspaceUser, kindName: string): Promise<VNode> {
+    const gen = ++this.#gen;
     let kind: KindInfo | undefined;
     let things;
     try {
@@ -211,6 +260,8 @@ export class StoreView {
       "section",
       { class: "store" },
       this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
+      // Issue #289: the kind's stat cards, above its list.
+      k.stats?.length ? await this.#later(gen, this.#statsBusy(k), () => this.#kindStats(k)) : null,
       // What the kind is for, only while there is nothing in it yet.
       k.description && !all.length ? h("p", { class: "muted" }, reveal(k.description)) : null,
       this.#statusBox(),
@@ -226,6 +277,58 @@ export class StoreView {
             h("tbody", {}, rows),
           )
         : h("p", { class: "muted" }, "Nothing here yet."),
+    );
+  }
+
+  // A part of the page that waits for data (issue #289): with `fill`, its
+  // busy stand-in now and the part once loaded, unless the person has moved
+  // on; without it, the part once loaded.
+  async #later(gen: number, busy: VNode, load: () => Promise<VNode>): Promise<VNode> {
+    const fill = this.#o.fill;
+    if (!fill) return load();
+    void load().then((node) => {
+      if (gen === this.#gen) fill(node);
+    });
+    return busy;
+  }
+
+  #statsBusy(k: KindInfo): VNode {
+    return h("div", { class: "card-grid kind-stats", id: "kind-stats", "aria-busy": "true" }, (k.stats ?? []).map(() => h("div", { class: "card stat busy" }, h("p", { class: "muted" }, "Loading…"))));
+  }
+
+  // Issue #289: the kind's StatCards from the plugin's ui.json, in the
+  // order the kind names them, each the `field` of its query's result, the
+  // queries in one request. Each card shows its own error; a ui.json that
+  // cannot be read is one error for all.
+  async #kindStats(k: KindInfo): Promise<VNode> {
+    const grid = (...body: Child[]) => h("div", { class: "card-grid kind-stats", id: "kind-stats" }, body);
+    const { client } = this.#o;
+    let defs: StatCardDef[];
+    try {
+      const checked = checkUi((await client.getPluginUi(k.owner)).ui);
+      const cards = checked.ok ? checked.pages.flatMap((p) => flatComponents(p.components)).flatMap((c) => (c.ok && c.def.type === "StatCard" ? [c.def] : [])) : [];
+      defs = (k.stats ?? []).flatMap((id) => cards.filter((c) => c.id === id).slice(0, 1));
+    } catch (err) {
+      return grid(h("div", { class: "card" }, errorBox("Could not load these figures.", errorMessages(err))));
+    }
+    if (!defs.length) return grid(h("div", { class: "card" }, errorBox("Could not load these figures.", ["The plugin's pages do not hold these cards."])));
+    const sources = [...new Set(defs.map((d) => d.source))];
+    let got: Record<string, QueryOutcome>;
+    try {
+      got = client.runQueries
+        ? await client.runQueries(k.owner, sources)
+        : Object.fromEntries(await Promise.all(sources.map(async (s) => [s, await client.runAction(k.owner, s, {}).then((result): QueryOutcome => ({ ok: true, result }), (error): QueryOutcome => ({ ok: false, error }))] as const)));
+    } catch (err) {
+      return grid(h("div", { class: "card" }, errorBox("Could not load these figures.", errorMessages(err))));
+    }
+    return grid(
+      defs.map((d) => {
+        const o = got[d.source];
+        const label = h("small", { class: "muted" }, one(d.label));
+        if (!o || !o.ok) return h("div", { class: "card stat", id: `kind-stat-${d.id}` }, label, errorBox("Could not load this figure.", [o ? errorMessage(o.error) : "The kernel gave no answer."]));
+        const obj = o.result && typeof o.result === "object" ? (o.result as Record<string, unknown>) : {};
+        return h("div", { class: "card stat", id: `kind-stat-${d.id}` }, label, h("p", { class: "stat-value" }, one(formatValue(obj[d.field], d.format, this.#o.format))));
+      }),
     );
   }
 
@@ -299,8 +402,155 @@ export class StoreView {
     );
   }
 
-  #actionButton(k: KindInfo, a: KindListAction, id: string): VNode {
-    return hOn("button", { type: "button", class: "small", id: `act-${a.name}-${id}` }, { click: () => this.runRowAction(k, a.name, id), busy: "Working…" }, one(a.title));
+  // An action with input (issue #289) opens its dialog first; its label
+  // ends in "…", as a button that asks for more does.
+  #actionButton(k: KindInfo, a: KindListAction, id: string, where: "row" | "detail" = "row"): VNode {
+    const bid = where === "row" ? `act-${a.name}-${id}` : `detail-act-${a.name}`;
+    if (a.input?.length) return hOn("button", { type: "button", class: "small", id: bid, "aria-haspopup": "dialog" }, { click: () => this.openDialog(k, a, id, where) }, `${one(a.title)}…`);
+    return hOn("button", { type: "button", class: "small", id: bid }, { click: () => (where === "row" ? this.runRowAction(k, a.name, id) : this.runDetailAction(k, a, id, {})), busy: "Working…" }, one(a.title));
+  }
+
+  // ---------------------------------------------------------------- dialog
+
+  // Opens the dialog of an action with input, for one thing. Public so
+  // tests can drive it the same way the DOM applier does.
+  openDialog(kind: KindInfo, action: KindListAction, id: string, where: "row" | "detail"): void {
+    this.#dialog = { kind, action, id, where, problems: [], values: null, invalid: [] };
+    this.#dialogImages.reset();
+    this.#showDialog();
+  }
+
+  #showDialog(): void {
+    const d = this.#dialog;
+    if (!d) return;
+    const back = d.where === "row" ? `act-${d.action.name}-${d.id}` : `detail-act-${d.action.name}`;
+    this.#o.dialog?.show(this.dialogNode()!, { back, onClose: () => void (this.#dialog = null) });
+  }
+
+  // The open dialog (null when none): a modal over a dimmed page with a
+  // form of the action's input fields, the problems with what was sent
+  // last, Cancel, and the action's own button.
+  dialogNode(): VNode | null {
+    const d = this.#dialog;
+    if (!d) return null;
+    const values = d.values;
+    const valueOf = (f: KindFieldInfo): unknown => (values && `f:${f.name}` in values ? (f.type === "boolean" ? values[`f:${f.name}`] === true || values[`f:${f.name}`] === "on" : values[`f:${f.name}`]) : undefined);
+    const title = one(d.action.title);
+    return h(
+      "div",
+      { class: "modal-wrap", id: "action-dialog" },
+      h("button", { type: "button", class: "modal-scrim", id: "dialog-scrim", tabindex: "-1", "aria-label": "Close" }),
+      h(
+        "div",
+        { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
+        hOn(
+          "form",
+          { class: "form", id: "dialog-form" },
+          { submit: (v) => this.submitDialog(v), busy: "Working…" },
+          h("h2", {}, title),
+          d.problems.length ? h("div", { class: "notice error", role: "alert", id: "dialog-problems" }, d.problems.length === 1 ? d.problems[0] : h("ul", {}, d.problems.map((m) => h("li", {}, m)))) : null,
+          (d.action.input ?? []).map((f) => (f.type === "image" ? this.#dialogImages.node(f, valueOf(f), true) : this.#field(f, valueOf(f), true, d.invalid.includes(f.name)))),
+          h(
+            "div",
+            { class: "actions" },
+            hOn("button", { type: "button", id: "dialog-cancel" }, { click: () => this.closeDialog() }, "Cancel"),
+            h("button", { type: "submit", class: "primary", id: "dialog-run" }, title),
+          ),
+        ),
+      ),
+    );
+  }
+
+  closeDialog(): void {
+    this.#dialog = null;
+    this.#o.dialog?.close();
+  }
+
+  // The dialog's form: each value is checked against its field before the
+  // call (the kernel checks again); empty optional fields are left out. The
+  // action gets { id, ...input }. A refusal of the input keeps the dialog
+  // open with the kernel's problems; anything else closes it, and the row or
+  // the detail screen shows what the action returned.
+  async submitDialog(values: FormValues): Promise<void> {
+    const d = this.#dialog;
+    if (!d) return;
+    const input: Record<string, unknown> = {};
+    const problems: string[] = [];
+    // The fields with a problem: focus goes to the first (dialog.ts).
+    const invalid: string[] = [];
+    const bad = (f: KindFieldInfo, message: string) => {
+      problems.push(message);
+      invalid.push(f.name);
+    };
+    for (const f of d.action.input ?? []) {
+      const r = fieldValue(f, values[`f:${f.name}`]);
+      if (r.problem) bad(f, r.problem);
+      else if (r.value === null) {
+        if (f.required) bad(f, `${f.title}: required`);
+      } else if (f.type === "choice" && !(f.options ?? []).includes(r.value as string)) bad(f, `${f.title}: choose one of the listed options`);
+      else input[f.name] = r.value;
+    }
+    if (problems.length) {
+      this.#dialog = { ...d, problems, values, invalid };
+      return this.#showDialog();
+    }
+    let result: unknown;
+    try {
+      result = await this.#o.client.runAction(d.kind.owner, d.action.name, { id: d.id, ...input });
+    } catch (err) {
+      if (this.#dialog !== d) return;
+      // The kernel names each field by its path ("/stage").
+      const paths = err instanceof KernelApiError ? err.issues.map((i) => i.path.replace(/^\//, "")) : [];
+      this.#dialog = { ...d, problems: errorMessages(err), values, invalid: (d.action.input ?? []).filter((f) => paths.includes(f.name)).map((f) => f.name) };
+      return this.#showDialog();
+    }
+    if (this.#dialog !== d) return;
+    this.#dialog = null;
+    this.#setResult(d.kind, d.id, d.where, result);
+    this.#o.started?.();
+    this.#drawResult(d.kind, d.id, d.where);
+    // After the row or the screen is drawn again, so focus finds the button.
+    this.#o.dialog?.close();
+  }
+
+  #setResult(kind: KindInfo, id: string, where: "row" | "detail", result: unknown): void {
+    const refused = refusal(result);
+    (where === "row" ? this.#rowResults : this.#detailResults).set(`${kind.name}/${id}`, refused ? { kind: "error", text: refused.join(" ") } : { kind: "ok", text: resultText(result) });
+  }
+
+  // What an action returned, in its place: a row's actions cell, or the
+  // detail screen's actions.
+  #drawResult(kind: KindInfo, id: string, where: "row" | "detail"): void {
+    const replace = this.#o.replace;
+    const shown = this.#shown;
+    if (where === "row" && replace && shown && shown.kind.name === kind.name && shown.ids.includes(id)) return replace(this.#actionsCell(shown.kind, shown.actions, id, shown.tag));
+    if (where === "detail" && replace && this.#editing === `${kind.name}/${id}`) return replace(this.#detailActions(kind, id));
+    this.#o.onChange();
+  }
+
+  // A detail screen's buttons (issue #289) and what the last one returned.
+  #detailActions(k: KindInfo, id: string): VNode {
+    const role = this.#role;
+    const actions = (k.detail?.actions ?? []).filter((a) => !a.roles || (role !== null && a.roles.includes(role)));
+    const result = this.#detailResults.get(`${k.name}/${id}`);
+    return h(
+      "div",
+      { class: "row-actions detail-actions", id: "detail-actions" },
+      actions.map((a) => this.#actionButton(k, a, id, "detail")),
+      result ? h("div", { class: result.kind === "ok" ? "notice ok" : "notice error", id: "detail-result", role: result.kind === "ok" ? "status" : "alert" }, result.text) : null,
+    );
+  }
+
+  // A detail screen's button for an action without input. Public so tests
+  // can drive it the same way the DOM applier does.
+  async runDetailAction(kind: KindInfo, action: KindListAction, id: string, input: Record<string, unknown>): Promise<void> {
+    try {
+      this.#setResult(kind, id, "detail", await this.#o.client.runAction(kind.owner, action.name, { id, ...input }));
+    } catch (err) {
+      this.#detailResults.set(`${kind.name}/${id}`, { kind: "error", text: errorMessages(err).join(" ") });
+    }
+    this.#o.started?.();
+    this.#drawResult(kind, id, "detail");
   }
 
   // A poll's news for the list on the page: each row's status line, put in
@@ -327,22 +577,19 @@ export class StoreView {
   // { started }, and its progress then shows on the row.
   // Public so tests can drive it the same way the DOM applier does.
   async runRowAction(kind: KindInfo, action: string, id: string): Promise<void> {
-    const key = `${kind.name}/${id}`;
     try {
-      const result = await this.#o.client.runAction(kind.owner, action, { id });
-      const refused = refusal(result);
-      this.#rowResults.set(key, refused ? { kind: "error", text: refused.join(" ") } : { kind: "ok", text: resultText(result) });
+      this.#setResult(kind, id, "row", await this.#o.client.runAction(kind.owner, action, { id }));
     } catch (err) {
-      this.#rowResults.set(key, { kind: "error", text: errorMessages(err).join(" ") });
+      this.#rowResults.set(`${kind.name}/${id}`, { kind: "error", text: errorMessages(err).join(" ") });
     }
     // Anything the action started or asked for shows on the row soon.
     this.#o.started?.();
-    const shown = this.#shown;
-    if (this.#o.replace && shown && shown.kind.name === kind.name && shown.ids.includes(id)) this.#o.replace(this.#actionsCell(shown.kind, shown.actions, id, shown.tag));
-    else this.#o.onChange();
+    this.#drawResult(kind, id, "row");
   }
 
   async edit(me: WorkspaceUser, kindName: string, id: string): Promise<VNode> {
+    const gen = ++this.#gen;
+    this.#role = me.role;
     let kind: KindInfo | undefined;
     let kinds: readonly KindInfo[] = [];
     let read: ThingRead | null = null;
@@ -391,6 +638,8 @@ export class StoreView {
       this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null),
       this.#statusBox(),
       t && k.detail?.summary?.length ? this.#stats(k, saved, read?.refs) : null,
+      // Issue #289: the kind's actions for this thing, under its facts.
+      t && k.detail?.actions?.length ? this.#detailActions(k, t.id) : null,
       this.#laidOut(k, input, nameField, t ? empty : null, nameValue.trim() === ""),
       writable && t ? h("div", { class: "actions" }, hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete")) : null,
     );
@@ -398,9 +647,90 @@ export class StoreView {
       "section",
       { class: "store detail" },
       form,
+      // Issue #289: related records, under the detail groups.
+      t && k.detail?.related?.length ? await this.#later(gen, this.#relatedBusy(k), () => this.#loadRelated(k, t.id)) : null,
       k.preview ? this.#preview(k, t?.id ?? null) : null,
       read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${kindTitle(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
       read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, kindTitle(l.kind))])) : null,
+    );
+  }
+
+  // ---------------------------------------------------------------- related
+
+  #relatedBusy(k: KindInfo): VNode {
+    return h("div", { class: "related", id: "related", "aria-busy": "true" }, (k.detail?.related ?? []).map((r) => h("section", { class: "card related-table busy" }, h("h2", {}, one(r.title)), h("p", { class: "muted" }, "Loading…"))));
+  }
+
+  // Issue #289: the kind's related queries for this thing, in one request
+  // with { id }, run as the signed-in person with the plugin's own scopes.
+  async #loadRelated(k: KindInfo, id: string): Promise<VNode> {
+    const sources = [...new Set((k.detail?.related ?? []).map((r) => r.source))];
+    let got: RelatedOutcome | Error;
+    try {
+      got = await this.#o.client.runRelated(k.owner, sources, id);
+    } catch (err) {
+      got = err instanceof Error ? err : new Error(errorMessage(err));
+    }
+    this.#related = { key: `${k.name}/${id}`, kind: k, got };
+    return this.#relatedNode(k, id);
+  }
+
+  // Each related table under its title, RELATED_PAGE rows a page, or its
+  // `empty` text. A row whose contactId the kernel found to be a contact
+  // links to that contact from its first cell; any other row links nowhere.
+  #relatedNode(k: KindInfo, id: string): VNode {
+    const key = `${k.name}/${id}`;
+    const got = this.#related?.key === key ? this.#related.got : new Error("The related records are not loaded.");
+    const contacts = new Set(got instanceof Error ? [] : got.contacts);
+    return h(
+      "div",
+      { class: "related", id: "related" },
+      (k.detail?.related ?? []).map((r, i) => {
+        const head = h("h2", {}, one(r.title));
+        if (got instanceof Error) return h("section", { class: "card related-table", id: `related-${i}` }, head, errorBox("Could not load these records.", errorMessages(got)));
+        const o = got.outcomes[r.source];
+        if (!o || !o.ok) return h("section", { class: "card related-table", id: `related-${i}` }, head, errorBox("Could not load these records.", [o ? errorMessage(o.error) : "The kernel gave no answer."]));
+        return this.#relatedTable(k, id, r, i, rowsOf(o.result), contacts);
+      }),
+    );
+  }
+
+  #relatedTable(k: KindInfo, id: string, r: KindRelated, i: number, rows: Record<string, unknown>[], contacts: ReadonlySet<string>): VNode {
+    const pkey = `${k.name}/${id}/${i}`;
+    const pages = Math.max(1, Math.ceil(rows.length / RELATED_PAGE));
+    const page = Math.min(this.#relatedPage.get(pkey) ?? 0, pages - 1);
+    const visible = rows.slice(page * RELATED_PAGE, (page + 1) * RELATED_PAGE);
+    const go = (n: number) => {
+      this.#relatedPage.set(pkey, n);
+      if (this.#o.replace) this.#o.replace(this.#relatedNode(k, id));
+      else this.#o.onChange();
+    };
+    const cellOf = (row: Record<string, unknown>, c: KindRelated["columns"][number], first: boolean): Child => {
+      const v = c.format === "date" || c.format === "datetime" ? timeNode(row[c.field], c.format, this.#o.format) : one(formatValue(row[c.field], c.format, this.#o.format));
+      const contact = typeof row.contactId === "string" && contacts.has(row.contactId) ? row.contactId : null;
+      return first && contact ? h("a", { href: `#/contacts/${encodeURIComponent(contact)}` }, v === "" ? "Open the contact" : v) : v;
+    };
+    return h(
+      "section",
+      { class: "card related-table", id: `related-${i}` },
+      h("h2", {}, one(r.title)),
+      rows.length
+        ? h(
+            "table",
+            { class: "table", id: `related-table-${i}` },
+            h("thead", {}, h("tr", {}, r.columns.map((c) => h("th", { scope: "col" }, one(c.label))))),
+            h("tbody", {}, visible.map((row) => h("tr", {}, r.columns.map((c, j) => h("td", {}, cellOf(row, c, j === 0)))))),
+          )
+        : h("p", { class: "muted" }, r.empty ? one(r.empty) : "Nothing here yet."),
+      pages > 1
+        ? h(
+            "div",
+            { class: "pager" },
+            hOn("button", { type: "button", id: `related-prev-${i}`, disabled: page === 0 }, { click: () => go(page - 1) }, "Previous"),
+            h("span", {}, `Page ${page + 1} of ${pages}`),
+            hOn("button", { type: "button", id: `related-next-${i}`, disabled: page >= pages - 1 }, { click: () => go(page + 1) }, "Next"),
+          )
+        : null,
     );
   }
 
@@ -497,22 +827,23 @@ export class StoreView {
     );
   }
 
-  #field(f: KindFieldInfo, value: unknown, writable: boolean): VNode {
+  #field(f: KindFieldInfo, value: unknown, writable: boolean, invalid = false): VNode {
+    const bad = invalid ? "true" : null;
     const label = [one(f.title), f.required ? " *" : null];
     const name = `f:${f.name}`;
     const text = value === undefined || value === null ? "" : typeof value === "string" ? value : f.type === "json" ? JSON.stringify(value, null, 2) : String(value);
     switch (f.type) {
       case "boolean":
-        return h("label", { class: "check" }, h("input", { type: "checkbox", name, checked: value === true, disabled: !writable }), label);
+        return h("label", { class: "check" }, h("input", { type: "checkbox", name, checked: value === true, disabled: !writable, "aria-invalid": bad }), label);
       case "choice":
-        return h("label", {}, label, h("select", { name, disabled: !writable }, h("option", { value: "" }, "(none)"), (f.options ?? []).map((o) => h("option", { value: o, selected: o === text }, one(o)))));
+        return h("label", {}, label, h("select", { name, disabled: !writable, "aria-invalid": bad }, h("option", { value: "" }, "(none)"), (f.options ?? []).map((o) => h("option", { value: o, selected: o === text }, one(o)))));
       case "html":
-        return h("label", {}, label, h("textarea", { name, rows: 20, class: "code", disabled: !writable }, text));
+        return h("label", {}, label, h("textarea", { name, rows: 20, class: "code", disabled: !writable, "aria-invalid": bad }, text));
       case "longtext":
       case "json":
-        return h("label", {}, label, h("textarea", { name, rows: f.type === "longtext" ? 6 : 10, disabled: !writable }, text));
+        return h("label", {}, label, h("textarea", { name, rows: f.type === "longtext" ? 6 : 10, disabled: !writable, "aria-invalid": bad }, text));
       default:
-        return h("label", {}, label, h("input", { name, type: f.type === "number" ? "number" : f.type === "date" ? "date" : "text", value: text, disabled: !writable, placeholder: f.type === "link" ? `the id of a ${f.to ?? "thing"}` : null }));
+        return h("label", {}, label, h("input", { name, type: f.type === "number" ? "number" : f.type === "date" ? "date" : "text", value: text, disabled: !writable, "aria-invalid": bad, placeholder: f.type === "link" ? `the id of a ${f.to ?? "thing"}` : null }));
     }
   }
 
