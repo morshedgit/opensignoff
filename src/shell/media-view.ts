@@ -73,7 +73,7 @@ type Status = { kind: "ok" | "error"; messages: string[] };
 
 // A file field as a form control (field-input.ts): tags are typed as one
 // line, separated by commas.
-const asInput = (f: FileFieldInfo): KindFieldInfo => ({ name: f.name, title: f.title, type: f.type === "tags" ? "text" : f.type, ...(f.options ? { options: [...f.options] } : {}) });
+const asInput = (f: FileFieldInfo): KindFieldInfo => ({ name: f.name, title: f.title, type: f.type === "tags" ? "text" : f.type, ...(f.description !== undefined ? { description: f.description } : {}), ...(f.options ? { options: [...f.options] } : {}) });
 const shownValue = (f: FileFieldInfo): string => (f.value === null ? "" : Array.isArray(f.value) ? f.value.join(", ") : f.type === "boolean" ? (f.value ? "Yes" : "No") : String(f.value));
 
 // What a plugin's fields form holds, as the values the kernel takes: each
@@ -124,7 +124,15 @@ export class MediaView {
 
   constructor(o: MediaOptions) {
     this.#o = o;
-    this.#actions = new MountActions({ client: o.client, dialog: o.dialog, focus: o.focus, started: o.started, shown: () => this.#o.onChange() });
+    this.#actions = new MountActions({ client: o.client, dialog: o.dialog, focus: o.focus, started: o.started, shown: () => this.#changed() });
+  }
+
+  // An action ran: it may have changed a file's fields, so the grid and the
+  // filters (tags in use) are read again.
+  #changed(): void {
+    this.#loaded = null;
+    this.#mounts = null;
+    this.#o.onChange();
   }
 
   // The plugin actions, for tests (they drive them as the DOM would).

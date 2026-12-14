@@ -243,11 +243,11 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return { files: [], next: null };
       case "MEDIA.get":
         return null;
-      // Issue #295: no real file is read, so a file has no values; a write
+      // Issue #295: no real file is read, so a file has no values ({}); a write
       // is checked against the previewed declarations (fileFieldProblem)
       // and stores nothing.
       case "MEDIA.getFileFields":
-        return null;
+        return {};
       case "MEDIA.setFileFields": {
         const values = obj(args[1], "values");
         if (Object.keys(values).length === 0) throw new Error("values names no field");

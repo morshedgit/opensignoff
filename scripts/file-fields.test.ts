@@ -11,6 +11,8 @@ import { api, type Session } from "./kit.ts";
 import type { KernelClient, MediaFile, MountAction } from "../src/shell/client.ts";
 import { ContactsView } from "../src/shell/contacts-view.ts";
 import { MediaView } from "../src/shell/media-view.ts";
+import { ContactView } from "../src/shell/contact-view.ts";
+import { bundleView } from "../src/shell/approvals.ts";
 import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex");
@@ -99,6 +101,17 @@ function other(): Bundle {
   };
 }
 
+// A plugin with media.read and no media.fields: it has no field methods.
+function reader(): Bundle {
+  const b = other();
+  const m = JSON.parse(b["manifest.json"]);
+  m.name = "reader";
+  m.displayName = "Reader";
+  m.scopes = ["media.read"];
+  delete m.media;
+  return { ...b, "manifest.json": JSON.stringify(m) };
+}
+
 const codes = (b: Bundle) => validateBundle(b).errors.map((e) => `${e.code} ${e.path}`);
 
 describe("the validator (issue #295)", () => {
@@ -168,7 +181,7 @@ describe("the kernel (issue #295)", () => {
     A = api(k);
     owner = await A.setup("owner@example.com");
     staff = await A.addUser(owner, "staff", "staff@example.com");
-    for (const b of [tagger(), other()]) {
+    for (const b of [tagger(), other(), reader()]) {
       const res = await k.post("/test/plugins/install", { bundle: b });
       assert.equal(res.status, 202, JSON.stringify(res.body));
       const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
@@ -229,14 +242,17 @@ describe("the kernel (issue #295)", () => {
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.deepEqual(read.body.result, {}, "only its own, empty");
     const write = await run("other", "write", { fileId, values: { kind: "logo" } });
-    assert.notEqual(write.status, 200, "kind is not one of its fields");
+    assert.equal(write.status, 500, JSON.stringify(write.body));
+    assert.match(JSON.stringify(write.body), /kind/, "refused: kind is not one of its fields");
     const own = await run("other", "write", { fileId, values: { alt: "Mine" } });
     assert.equal(own.status, 200, JSON.stringify(own.body));
     assert.deepEqual((await run("tagger", "mine", { fileId })).body.result, { alt: "A red door", kind: "photo", tags: ["door", "red"] }, "the tagger's are as they were");
     // Its MEDIA.list searches names only.
     assert.deepEqual((await run("other", "find", { text: "red door" })).body.result, []);
     // A plugin without media.fields has no such methods.
-    assert.match(String((await run("tagger", "note", { contactId: ann })).body.result), /Noted/);
+    const none = await run("reader", "read", { fileId });
+    assert.equal(none.status, 500, JSON.stringify(none.body));
+    assert.match(JSON.stringify(none.body), /getFileFields/);
   });
 
   test("a file action with input runs with { fileId, ...input }, checked by the kernel", async () => {
@@ -279,6 +295,19 @@ describe("the kernel (issue #295)", () => {
     const list = ((await A.get("/contacts?tag=vip", staff)).body.contacts as { id: string }[]).map((c) => c.id);
     assert.deepEqual(list, [bob]);
     assert.deepEqual((await A.get("/mounts/contacts", staff)).body.filters.tags, ["vip"]);
+  });
+
+  test("an uninstall with its data deletes the values; a fresh install starts with none", async () => {
+    assert.equal((await A.post(`/files/${otherFile}/fields`, { plugin: "tagger", values: { alt: "A window", tags: ["glass"] } }, owner)).status, 200);
+    const un = await A.post("/plugins/tagger/uninstall", { deleteData: true }, owner);
+    assert.equal(un.status, 202, JSON.stringify(un.body));
+    assert.equal((await k.post(`/test/approvals/${un.body.ticket.approvalId}/approve`, { userId: owner.user.id })).status, 200);
+    assert.equal(((await A.get(`/files/${otherFile}/info`, staff)).body.fields as { plugin: string }[]).some((p) => p.plugin === "tagger"), false);
+    const res = await k.post("/test/plugins/install", { bundle: tagger() });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.equal((await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id })).status, 200);
+    assert.deepEqual((await run("tagger", "mine", { fileId: otherFile })).body.result, {});
+    assert.deepEqual(await ids("?f.tagger.tags=glass"), []);
   });
 
   test("deleting a file deletes its field values", async () => {
@@ -371,9 +400,37 @@ describe("the shell (issue #295)", () => {
     await view.actions.submitDialog({ "f:text": "Front door" });
     assert.deepEqual(calls.find((c) => c.name === "runAction")!.args, ["tagger", "caption", { fileId: FID, text: "Front door" }]);
     assert.equal(textContent(byId(await view.render(OWNER, FID), "media-detail-result")), "Done.");
-    // Without input it runs at once.
+    // Without input it runs at once; the answer shows by the tile, and the
+    // grid and filters are read again (the action may change fields).
+    const lists = calls.filter((c) => c.name === "listFiles").length;
     await view.actions.run(ROTATE, { key: `tile:${FID}`, base: { fileId: FID }, ids: `media-tile-${FID}` });
     assert.deepEqual(calls.filter((c) => c.name === "runAction").at(-1)!.args, ["tagger", "rotate", { fileId: FID }]);
+    assert.equal(textContent(byId(await view.render(OWNER, FID), `media-tile-${FID}-result`)), "Done.");
+    assert.ok(calls.filter((c) => c.name === "listFiles").length > lists);
+  });
+
+  test("Media: a chosen filter is the only selected option", async () => {
+    const { client } = shellClient();
+    const view = new MediaView({ client, onChange() {}, navigate() {} });
+    view.setFilter("tagger.kind", "photo");
+    const options = findAll(byId(await view.render(STAFF), "media-filter-tagger-kind"), (e) => e.tag === "option");
+    assert.deepEqual(options.map((o) => "selected" in o.attrs), [false, true, false]);
+  });
+
+  test("a contact's page lists the plugins' contact actions under their names", async () => {
+    const { client } = shellClient();
+    const c = { id: "c1", name: { kind: "untrusted_text", text: "Ann" }, email: "ann@example.com", phone: null, updatedAt: "2026-12-12T00:00:00Z", fields: [] };
+    Object.assign(client, { getContact: async () => c, getContactConsent: async () => Promise.reject(new Error("not here")) });
+    const page = await new ContactView({ client, onChange() {} }).render(STAFF, "c1");
+    const part = byId(page, "contact-plugin-actions");
+    assert.match(textContent(part), /From the plugin Tagger/);
+    assert.ok(has(part, "contact-plugin-act-tagger-note"));
+  });
+
+  test("the install card lists the file details and where the plugin adds actions", () => {
+    const card = bundleView(null, tagger());
+    assert.match(textContent(byId(card, "consent-file-fields")), /Details it keeps on your files.*Alt text: text.*Kind: one of photo, logo.*Tags: a list of tags/);
+    assert.match(textContent(byId(card, "consent-mounts")), /On each file in Media: caption.*On each contact: note/);
   });
 
   test("People: tag and plugin field filters, and a row menu of the plugin's actions run with { contactId }", async () => {

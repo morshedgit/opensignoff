@@ -139,6 +139,7 @@ export class ContactView {
   #epoch = 0;
   // Issue #295: the plugins' actions on a contact.
   readonly #actions: MountActions;
+  #mountActions: readonly MountAction[] | null = null;
 
   constructor(o: ContactOptions) {
     this.#o = o;
@@ -179,6 +180,7 @@ export class ContactView {
     this.#status = undefined;
     this.#deleted = null;
     this.#actions.reset();
+    this.#mountActions = null;
   }
 
   async render(me: WorkspaceUser, id: string): Promise<VNode> {
@@ -217,12 +219,14 @@ export class ContactView {
       consent = err instanceof Error ? err : new Error(String(err));
     }
     // Issue #295: without them the page is the app's own.
-    let actions: readonly MountAction[] = [];
-    try {
-      actions = (await this.#o.client.contactMounts()).actions.filter((a) => mayRun(a, me));
-    } catch {
-      actions = [];
+    if (this.#mountActions === null) {
+      try {
+        this.#mountActions = (await this.#o.client.contactMounts()).actions;
+      } catch {
+        this.#mountActions = [];
+      }
     }
+    const actions = this.#mountActions.filter((a) => mayRun(a, me));
     const st = this.#status;
     const loaded = consent;
     return h(
