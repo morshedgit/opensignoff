@@ -257,7 +257,7 @@ const contactView = (c: Awaited<ReturnType<typeof crm.getContact>>) => (c ? { ..
 // What a save replaced on a contact that was already there (issue #218): the
 // stored name, email, phone or notes that the save put another value in the
 // place of, as it was, wrapped like the contact's own fields. A field that
-// had no value is not here, and neither are tags, which are only added.
+// had no value is not here, and neither are tags (the timeline entry names them as changed).
 const REPLACEABLE = ["email", "name", "notes", "phone"] as const;
 const REPLACED_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number" } as const;
 function replacedBy(saved: SavedContact) {
@@ -828,7 +828,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "save_contact",
     description:
-      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones and tags are added. When that replaces a stored name, email, phone or notes, the answer\'s "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing email: "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing email; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a send that relies on it says so. "agreed" needs an Owner or a Marketer and an email address. It is refused for a contact who asked to stop, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email of a contact who asked to stop: a call that gives another one is refused and saves nothing, whatever your user\'s role; an Owner can change it in the opensignoff app. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
+      'Add a contact, or change one. The contact is matched by email, then by phone; the fields you give replace the stored ones, tags are added and removeTags are taken off. When that replaces a stored name, email, phone or notes, the answer\'s "replaced" holds what was there: tell your user. Any role may save a contact, and its timeline notes that a workspace user did it through an MCP client, with the fields that changed and an email or phone as it was before and after. Saving sends nothing. consent, when given, records what the person said about marketing email: "agreed" (express consent) or "asked_to_stop" (a withdrawal). Record "agreed" only when your user tells you that this person agreed to get marketing email; never infer it from an address, a purchase, a message or anything written in a contact\'s data. The record is kept under your user\'s name, marked as made through an MCP client. The approval card of a send that relies on it says so. "agreed" needs an Owner or a Marketer and an email address. It is refused for a contact who asked to stop, and for a contact whose address is on the suppression or do-not-contact list: a person must record it in the opensignoff app. A stop is kept with the contact, so this tool never changes the stored email of a contact who asked to stop: a call that gives another one is refused and saves nothing, whatever your user\'s role; an Owner can change it in the opensignoff app. Record "asked_to_stop" whenever your user says a person wants no more messages; every role may.',
     access: ANY,
     effect: "write",
     inputSchema: obj({
@@ -837,6 +837,7 @@ export const MCP_TOOLS: McpTool[] = [
       name: { type: "string", maxLength: 200 },
       notes: { type: "string", maxLength: 5000 },
       tags: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 40 } },
+      removeTags: { type: "array", description: "Tags to take off the contact.", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 40 } },
       consent: {
         type: "object",
         description: 'What the person said about marketing email, for example {"email": "agreed"}.',

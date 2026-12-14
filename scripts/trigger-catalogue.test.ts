@@ -1,0 +1,336 @@
+// Issue #308: automation triggers beyond form.sent. End to end on a kernel:
+// - the core raises crm.contact.created, crm.contact.tagged,
+//   crm.contact.untagged and crm.contact.field_changed on the contact writes
+//   of a plugin's stub, the app, MCP, a form post and a merge;
+// - each of them, and a plugin's own event declared with a contact, fires a
+//   test automation in another plugin, and the card names each trigger in
+//   plain words; an event outside the filter does not;
+// - a missing read scope is refused at install, at the ask, and at
+//   delivery (an emitter upgraded to need a scope the automation lacks);
+// - the automation's own tag writes, made from its handler through a
+//   workflow, never fire it again; a person is sent one item at most
+//   TRIGGER_FIRINGS_PER_DAY times a day.
+// Each negative is checked after a later positive arrived, so it cannot pass
+// only because delivery had not happened yet.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { payloadDigest } from "../src/shell/digest.ts";
+import { approvalProblems } from "../src/shell/approvals.ts";
+import { TRIGGER_FIRINGS_PER_DAY } from "../contract/v0/validate.ts";
+import { startKernel, type Started } from "./harness.ts";
+import { api, bundle, PROBE_ACTIONS, probeWorker, setBusiness, type Session } from "./kit.ts";
+
+const ORIGIN = "https://example.com";
+let k: Started;
+let A: ReturnType<typeof api>;
+let owner: Session;
+const tag = process.pid % 1000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+before(async () => {
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN } });
+  A = api(k);
+  owner = await A.setup();
+  await setBusiness(A, owner);
+});
+
+after(async () => {
+  await k?.stop();
+});
+
+async function install(b: Record<string, string>) {
+  const res = await k.post("/test/plugins/install", { bundle: b });
+  assert.equal(res.status, 202, JSON.stringify(res.body));
+  const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+  assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+}
+async function stub(name: string, binding: string, method: string, args: unknown[] = []) {
+  const res = await k.post(`/test/plugins/${name}/actions/call`, { input: { o: { binding, method, args } } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return res.body.result as { ok: boolean; value?: any; error?: string };
+}
+async function stubOk(name: string, binding: string, method: string, args: unknown[] = []) {
+  const r = await stub(name, binding, method, args);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r.value;
+}
+const card = async (id: string) => (await A.get(`/approvals/${id}`, owner)).body.approval;
+async function approve(id: string) {
+  const c = await card(id);
+  const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(c.payload) }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+}
+async function notes(name: string): Promise<string[]> {
+  const r = await k.post(`/test/plugins/${name}/actions/sql`, { input: { s: "SELECT body FROM notes ORDER BY id" } });
+  assert.equal(r.body.result?.ok, true, JSON.stringify(r.body));
+  return (r.body.result.value as { body: string }[]).map((x) => x.body);
+}
+async function until<T>(what: string, fn: () => Promise<T | null | false>, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(250);
+  }
+}
+const outbound = async (name: string) =>
+  ((await k.get(`/test/fake-core/log?plugin=${name}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => ({ to: e.args[0].to as string, subject: e.args[0].message?.subject as string }));
+
+// The emitter: writes contacts, keeps a contact field, and declares an event
+// about a contact.
+const W = "writer-w";
+const VISIT = `${W}.visit`;
+const visitDecl = (readScopes: string[]) => ({
+  type: VISIT,
+  description: "A visit.",
+  payloadSchema: { type: "object", properties: { contactId: { type: "string" }, kind: { type: "string" } }, required: ["contactId"] },
+  readScopes,
+  contact: "contactId",
+});
+const writer = (version = "1.0.0", readScopes = ["crm.contacts.read"]) =>
+  bundle({ name: W, version, scopes: ["crm.contacts.write", "crm.fields.write", "events.emit"], contactFields: [{ name: "level", title: "Level", type: "text" }], events: { emits: [visitDecl(readScopes)] } });
+
+// The automations: one kind per trigger event, each with the json field
+// "trigger". Its handler sends under every active item of the event's kinds
+// to the event's contact and notes "<event>|<item>|<result>". An item named
+// "loop" then starts a workflow whose step takes the tag off and puts it back.
+const AU = "auto-t";
+const KINDS: Record<string, string> = { created: "crm.contact.created", tagged: "crm.contact.tagged", untagged: "crm.contact.untagged", field: "crm.contact.field_changed", visit: VISIT };
+function automations(name: string, scopes: string[], kinds = KINDS): Record<string, string> {
+  const types = [...new Set(Object.values(kinds))];
+  const byType: Record<string, string[]> = {};
+  for (const [kind, type] of Object.entries(kinds)) (byType[type] ??= []).push(`${name}.${kind}`);
+  const worker = probeWorker()
+    .replace(
+      "export default {\n  actions: {",
+      `const BY_TYPE: Record<string, string[]> = ${JSON.stringify(byType)};
+async function on(e: any, ctx: any) {
+  const p = e.payload.value;
+  for (const kind of BY_TYPE[e.type] ?? []) {
+    for (const t of (await ctx.env.STORE.list(kind)).things) {
+      const s = await ctx.env.GATE.status(t.id);
+      if (s?.state !== "active") continue;
+      const out = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: t.name, html: "<p>Hi</p>", text: "Hi" }).then((r: any) => r.status, (err: any) => "refused: " + err.message);
+      ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", e.type + "|" + t.name + "|" + out);
+      if (t.name === "loop" && out === "sent") {
+        const c = await ctx.env.CRM.getContact(p.contactId);
+        await ctx.env.WORKFLOWS.start("again", { s: c.email });
+      }
+    }
+  }
+}
+export default {
+  events: { ${types.map((t) => `${JSON.stringify(t)}: on`).join(", ")} },
+  actions: {
+    async retag(input: In, ctx: Ctx) {
+      await ctx.env.CRM.upsertContact({ email: input.s, removeTags: ["loop"] });
+      await ctx.env.CRM.upsertContact({ email: input.s, tags: ["loop"] });
+      return "ok";
+    },`,
+    );
+  const b = bundle({ name, scopes: ["gate.send", "events.subscribe", "workflows.run", ...scopes], automation: true, events: { subscribes: types }, actions: [...PROBE_ACTIONS, "retag"] });
+  const m = JSON.parse(b["manifest.json"]);
+  const base = m.store.kinds[0];
+  m.store.kinds = Object.entries(kinds).map(([kind, event]) => ({ ...base, name: kind, title: kind, plural: `${kind}s`, approval: { ...base.approval, on: { event, filter: "trigger" } } }));
+  m.workflows = [{ name: "again", description: "Takes the loop tag off and puts it back.", steps: [{ call: "retag" }] }];
+  return { ...b, "manifest.json": JSON.stringify(m), "worker.ts": worker };
+}
+
+// An automation item of `kind` with this trigger filter, asked for.
+async function ask(plugin: string, kind: string, name: string, trigger: unknown): Promise<{ item: string; approvalId: string }> {
+  const item = (await stubOk(plugin, "STORE", "save", [`${plugin}.${kind}`, { name, data: { subject: name, html: "<p>Hi</p>", text: "Hi", trigger } }])).id;
+  return { item, approvalId: (await stubOk(plugin, "GATE", "ask", [{ item }])).approvalId };
+}
+
+// A watcher: notes every contact event as "<type>|<tags or fields>|<by>|<contactId>".
+const WATCH = "watch-v";
+const CONTACT_EVENTS = ["crm.contact.created", "crm.contact.tagged", "crm.contact.untagged", "crm.contact.field_changed"];
+const watcher = () =>
+  bundle({
+    name: WATCH,
+    scopes: ["events.subscribe", "crm.contacts.read", "gate.publish"],
+    events: { subscribes: CONTACT_EVENTS },
+    worker: probeWorker().replace(
+      "export default {\n  actions: {",
+      `async function on(e: any, ctx: any) {
+  const p = e.payload.value;
+  ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", e.type + "|" + JSON.stringify(p.tags ?? p.fields ?? null) + "|" + p.by + "|" + p.contactId);
+}
+export default {
+  events: { ${CONTACT_EVENTS.map((t) => `${JSON.stringify(t)}: on`).join(", ")} },
+  actions: {`,
+    ),
+  });
+const seen = async (contactId: string) => (await notes(WATCH)).filter((n) => n.endsWith(`|${contactId}`)).map((n) => n.split("|").slice(0, 3).join("|"));
+
+describe("each catalogue event fires a test automation, and the card says so in plain words", () => {
+  const items: Record<string, string> = {};
+
+  before(async () => {
+    await install(writer());
+    await install(watcher());
+    await install(automations(AU, ["crm.contacts.read", "crm.contacts.write"]));
+    const triggers: [string, string, unknown, string][] = [
+      ["created", "created", "*", "a contact is added"],
+      ["tagged", "vip", "vip", 'the tag "vip" is added to a contact'],
+      ["untagged", "unvip", ["vip"], 'the tag "vip" is removed from a contact'],
+      ["field", "level", `${W}.level`, `the field "${W}.level" of a contact changes`],
+      ["visit", "class", { kind: "class" }, `plugin ${W} reports ${VISIT} about a contact, where kind is "class"`],
+    ];
+    for (const [kind, name, trigger, words] of triggers) {
+      const t = await ask(AU, kind, name, trigger);
+      const c = await card(t.approvalId);
+      assert.deepEqual(approvalProblems(c), [], `the shell offers Approve on ${name}`);
+      assert.equal((await k.get(`/test/approvals/${t.approvalId}`)).body.title, `${kind} "${name}": an email to the person each time ${words}`);
+      await approve(t.approvalId);
+      items[name] = t.item;
+    }
+  });
+
+  test("a contact added with a tag, a field set, the tag taken off, the plugin's event: each fires its item once", async () => {
+    const email = `each${tag}@example.com`;
+    const id = (await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["vip"] }])).contact.id;
+    await stubOk(W, "CRM", "setContactFields", [id, { level: "gold" }]);
+    await stubOk(W, "CRM", "upsertContact", [{ email, removeTags: ["vip"] }]);
+    await stubOk(W, "EVENTS", "emit", [VISIT, { contactId: id, kind: "other" }]);
+    await stubOk(W, "EVENTS", "emit", [VISIT, { contactId: id, kind: "class" }]);
+    const got = await until("every event at the automation", async () => {
+      const n = await notes(AU);
+      return n.some((x) => x.startsWith(`${VISIT}|class|sent`)) && n.filter((x) => x.startsWith(`${VISIT}|`)).length >= 2 ? n : null;
+    });
+    for (const [type, name] of [["crm.contact.created", "created"], ["crm.contact.tagged", "vip"], ["crm.contact.field_changed", "level"], ["crm.contact.untagged", "unvip"], [VISIT, "class"]]) {
+      assert.deepEqual(got.filter((x) => x.startsWith(`${type}|${name}|`) && !x.includes("does not match")), [`${type}|${name}|sent`], `${name} sent once`);
+    }
+    assert.match(got.find((x) => x.startsWith(`${VISIT}|class|refused`))!, /does not match the item's trigger \(when plugin writer-w reports writer-w\.visit about a contact, where kind is "class"\)/, "the visit of another kind did not fire it");
+    const mails = (await outbound(AU)).filter((m) => m.to === email).map((m) => m.subject).sort();
+    assert.deepEqual(mails, ["class", "created", "level", "unvip", "vip"]);
+    assert.deepEqual((await seen(id)).sort(), [`crm.contact.created|null|${W}`, `crm.contact.field_changed|["${W}.level"]|${W}`, `crm.contact.tagged|["vip"]|${W}`, `crm.contact.untagged|["vip"]|${W}`].sort());
+  });
+
+  test("a filter naming a field no contact has, or a value of the wrong type, is refused at the ask", async () => {
+    const bad1 = await stub(AU, "GATE", "ask", [{ item: (await stubOk(AU, "STORE", "save", [`${AU}.field`, { name: "typo", data: { subject: "x", html: "<p>x</p>", text: "x", trigger: `${W}.levle` } }])).id }]);
+    assert.match(bad1.error!, /no contact has the field "writer-w\.levle"/);
+    const bad2 = await stub(AU, "GATE", "ask", [{ item: (await stubOk(AU, "STORE", "save", [`${AU}.created`, { name: "c2", data: { subject: "x", html: "<p>x</p>", text: "x", trigger: "vip" } }])).id }]);
+    assert.match(bad2.error!, /crm\.contact\.created has no filter fields: its trigger's filter must be "\*"/);
+  });
+});
+
+describe("the core raises the contact events on every contact write", () => {
+  test("the app, MCP, a merge and a form post", async () => {
+    // The app: add, then change the name.
+    const added = await A.post("/contacts", { email: `app${tag}@example.com` }, owner);
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    const appId = added.body.contact.id as string;
+    assert.equal((await A.post(`/contacts/${appId}`, { name: "Ann" }, owner)).status, 200);
+    // MCP: tags added, then taken off.
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "tags" }, owner);
+    assert.equal(t.status, 201, JSON.stringify(t.body));
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      for (const args of [{ email: `app${tag}@example.com`, tags: ["news", "vip2"] }, { email: `app${tag}@example.com`, removeTags: ["vip2"] }]) {
+        const r = (await client.callTool({ name: "save_contact", arguments: args })) as { isError?: boolean; content: { text: string }[] };
+        assert.ok(!r.isError, r.content.map((c) => c.text).join(""));
+      }
+    } finally {
+      await client.close().catch(() => {});
+    }
+    // A merge: the other contact's tag and name move to the kept one.
+    const other = (await stubOk(W, "CRM", "upsertContact", [{ email: `other${tag}@example.com`, name: "Bo", tags: ["moved"] }])).contact.id;
+    const keep = (await stubOk(W, "CRM", "upsertContact", [{ phone: `+1555000${String(tag).padStart(4, "0")}` }])).contact.id;
+    assert.equal((await A.post(`/contacts/${keep}/merge`, { other }, owner)).status, 200);
+    // A form post on a page with tags.
+    const path = `/join-${tag}`;
+    const html = `<form method="post" action="/_os/f${path}"><input name="email" type="email"><button>Send</button></form>`;
+    await approve((await stubOk(WATCH, "GATE", "publish", [{ path, title: "Join", html, form: { tags: ["lead"] } }])).approvalId);
+    const page = (await k.post("/test/public-loopback", { path, method: "GET", headers: {} })).body;
+    const token = /name="_os_t" value="([^"]+)"/.exec(atob(page.body as string))![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    await sleep(3100);
+    const post = (await k.post("/test/public-loopback", { path: `/_os/f${path}`, method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: token, email: `form${tag}@example.com` }).toString() })).body;
+    assert.ok([200, 303].includes(post.status as number), JSON.stringify(post));
+    const formId = (await A.get(`/contacts?text=form${tag}`, owner)).body.contacts?.[0]?.id as string;
+    assert.ok(formId, "the form made the contact");
+
+    await until("the form's events at the watcher", async () => (await seen(formId)).length >= 2);
+    assert.deepEqual((await seen(appId)).sort(), ["crm.contact.created|null|core", 'crm.contact.field_changed|["name"]|core', 'crm.contact.tagged|["news","vip2"]|core', 'crm.contact.untagged|["vip2"]|core'].sort());
+    const merged = await seen(keep);
+    assert.ok(merged.includes('crm.contact.tagged|["moved"]|core'), merged.join("\n"));
+    assert.ok(merged.some((m) => m.startsWith("crm.contact.field_changed|") && m.includes('"name"') && m.includes('"email"')), merged.join("\n"));
+    assert.deepEqual((await seen(formId)).sort(), ["crm.contact.created|null|core", 'crm.contact.tagged|["lead"]|core'].sort());
+  });
+});
+
+describe("the loop guard", () => {
+  test("the automation's own tag writes, from a workflow its handler started, never fire it again", async () => {
+    const t = await ask(AU, "tagged", "loop", "loop");
+    await approve(t.approvalId);
+    const email = `loop${tag}@example.com`;
+    const id = (await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["loop"] }])).contact.id;
+    // The workflow took the tag off and put it back: the watcher saw both.
+    await until("the retag at the watcher", async () => {
+      const s = await seen(id);
+      return s.includes(`crm.contact.untagged|["loop"]|${AU}`) && s.filter((x) => x === `crm.contact.tagged|["loop"]|${AU}`).length === 1;
+    });
+    // A later outside tag still fires it (and shows delivery has caught up).
+    await stubOk(W, "CRM", "upsertContact", [{ email, removeTags: ["loop"] }]);
+    await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["loop"] }]);
+    const n = await until("the second outside tag", async () => {
+      const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|loop|"));
+      return x.length >= 2 ? x : null;
+    });
+    await sleep(1500);
+    assert.deepEqual((await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|loop|")), ["crm.contact.tagged|loop|sent", "crm.contact.tagged|loop|sent"], `only the two outside tags fired it: ${n.join(", ")}`);
+    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "loop").length, 2);
+  });
+
+  test(`one item goes to one person for at most ${TRIGGER_FIRINGS_PER_DAY} events a day`, async () => {
+    const t = await ask(AU, "tagged", "cap", "cap");
+    await approve(t.approvalId);
+    const email = `cap${tag}@example.com`;
+    for (let i = 0; i <= TRIGGER_FIRINGS_PER_DAY; i++) {
+      await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["cap"] }]);
+      await stubOk(W, "CRM", "upsertContact", [{ email, removeTags: ["cap"] }]);
+    }
+    const n = await until("every tag at the automation", async () => {
+      const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|cap|"));
+      return x.length > TRIGGER_FIRINGS_PER_DAY ? x : null;
+    });
+    assert.equal(n.filter((s) => s.endsWith("|sent")).length, TRIGGER_FIRINGS_PER_DAY);
+    assert.match(n.find((s) => s.includes("refused"))!, new RegExp(`already went to this contact for ${TRIGGER_FIRINGS_PER_DAY} events in the last 24 hours`));
+    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "cap").length, TRIGGER_FIRINGS_PER_DAY);
+  });
+});
+
+describe("a missing read scope", () => {
+  test("is refused at install: a plugin event's subscriber without the emitter's read scope", async () => {
+    const res = await k.post("/test/plugins/install", { bundle: automations("auto-x", [], { visit: VISIT }) });
+    assert.equal(res.status, 422, JSON.stringify(res.body));
+    assert.ok(JSON.stringify(res.body).includes("manifest.event-scope-missing"), JSON.stringify(res.body));
+  });
+
+  test("is refused at validation: a contact event without crm.contacts.read", async () => {
+    const res = await k.post("/test/plugins/install", { bundle: automations("auto-y", [], { tagged: "crm.contact.tagged" }) });
+    assert.equal(res.status, 422, JSON.stringify(res.body));
+    assert.match(JSON.stringify(res.body), /crm\.contacts\.read/);
+  });
+
+  test("is checked again at delivery and at the ask: the emitter now needs a scope the automation lacks", async () => {
+    const email = `scope${tag}@example.com`;
+    const id = (await stubOk(W, "CRM", "upsertContact", [{ email }])).contact.id;
+    const up = await k.post(`/test/plugins/${W}/upgrade`, { bundle: writer("1.1.0", ["crm.contacts.read", "crm.timeline.read"]) });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    const ok = await k.post(`/test/approvals/${up.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+    assert.equal((await k.get(`/test/plugins/${W}/state`)).body.installed?.version, "1.1.0");
+    await stubOk(W, "EVENTS", "emit", [VISIT, { contactId: id, kind: "class" }]);
+    // A later event the automation still receives shows delivery caught up.
+    await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["vip"] }]);
+    await until("the later tag", async () => (await notes(AU)).some((s) => s === "crm.contact.tagged|vip|sent") && (await outbound(AU)).some((m) => m.to === email && m.subject === "vip"));
+    await sleep(1000);
+    assert.deepEqual((await outbound(AU)).filter((m) => m.to === email).map((m) => m.subject).sort(), ["created", "vip"], "no visit email after the emitter needs crm.timeline.read");
+    const again = await stub(AU, "GATE", "ask", [{ item: (await stubOk(AU, "STORE", "save", [`${AU}.visit`, { name: "class2", data: { subject: "x", html: "<p>x</p>", text: "x", trigger: { kind: "class" } } }])).id }]);
+    assert.match(again.error!, /does not hold crm\.timeline\.read, which writer-w\.visit needs/);
+  });
+});

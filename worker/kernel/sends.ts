@@ -26,9 +26,10 @@
 // footer unchanged, and the daily limit (what is over it waits for the next
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
 // links to the business site get the os_s marker naming the message.
-import { livePage, markHtml, markText } from "./forms.ts";
+import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, effectiveScopes, pagePathProblem, TRIGGER_PATHS_MAX, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
@@ -189,41 +190,14 @@ async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, m
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-// Issue #276: an item's trigger, read from its filter field
-// and frozen: "*" (any form on the site), or each path named with the
-// plugin that has a page live there now. A path with no live page, or a
-// filter of another shape, is refused: an empty field never means any form.
-// A plugin without forms.read and crm.contacts.read receives only the posts
-// on its own pages, so the card says only what it can answer: "*" is frozen
-// with its own name, and another plugin's page is refused.
-async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
-  const held = effectiveScopes(m.scopes);
-  const readsForms = (CORE_EVENTS.find((e) => e.type === on.event)?.requires ?? []).every((s) => held.includes(s));
-  if (value === "*") return readsForms ? { event: on.event, filter: "*" } : { event: on.event, filter: "*", plugin: owner };
-  const shape = `the trigger field ${on.filter} must hold a page path (such as "/spring-sale"), a list of paths, or "*" for any form on the site`;
-  const list = typeof value === "string" ? [value] : Array.isArray(value) && value.length > 0 && value.every((x) => typeof x === "string") ? [...new Set(value as string[])] : bad(shape);
-  if (list.length > TRIGGER_PATHS_MAX) bad(`the trigger names ${list.length} pages; the limit is ${TRIGGER_PATHS_MAX}`);
-  const pages: { path: string; plugin: string }[] = [];
-  for (const path of list) {
-    const problem = pagePathProblem(path);
-    if (problem) bad(`the trigger path ${JSON.stringify(path.slice(0, 100))}: ${problem}`);
-    const live = await livePage(env, path);
-    if (!live) bad(`no page is live at ${path}, so no form there could fire this trigger. Publish the page first. Nothing was queued.`);
-    if (!readsForms && live!.plugin !== owner) bad(`the page at ${path} is published by plugin ${live!.plugin}, and plugin ${owner} does not hold forms.read and crm.contacts.read, so it never receives posts on another plugin's pages. Add those scopes, or name only its own pages. Nothing was queued.`);
-    pages.push({ path, plugin: live!.plugin });
+// The item's trigger, read from its filter field and frozen (triggers.ts).
+async function frozenOn(env: KernelEnv, owner: string, m: Manifest, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
+  try {
+    return await freezeTrigger(env, owner, m, on, value);
+  } catch (err) {
+    if (err instanceof TriggerInputError) bad(`the trigger field ${on.filter}: ${err.message}`);
+    throw err;
   }
-  return { event: on.event, filter: pages };
-}
-
-// Whether a post at `path` on a page of `publisher` (the event's caused_by)
-// matches a frozen trigger: a path it names, published by the plugin it was
-// frozen with, and that page still live now (a page taken down stops
-// matching). For "*", any page still live from the plugin that had it.
-async function triggerMatches(env: KernelEnv, t: FrozenTrigger, path: unknown, publisher: string | null): Promise<boolean> {
-  if (typeof path !== "string" || !publisher) return false;
-  if (t.plugin !== undefined && t.plugin !== publisher) return false;
-  if (t.filter !== "*" && !t.filter.some((p) => p.path === path && p.plugin === publisher)) return false;
-  return (await livePage(env, path))?.plugin === publisher;
 }
 
 // GATE.ask, and request_send_approval over MCP (plugin null: the item's own).
@@ -247,7 +221,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let leftOut = 0;
   let missing = 0;
   let search: unknown = null;
-  const on = ap.on ? await freezeTrigger(env, owner, m!, ap.on, item.data[ap.on.filter]) : null;
+  const on = ap.on ? await frozenOn(env, owner, m!, ap.on, item.data[ap.on.filter]) : null;
   if (ap.audience !== undefined) {
     const value = item.data[ap.audience];
     const r = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);
@@ -280,7 +254,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     // Issue #288: an image field's file counts as used, like an address.
     files: await filesUsed(env, [...Object.values(item.data), ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
   };
-  const title = on ? `${kind.title} "${item.name}": an email to each person who sends ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
+  const title = on ? `${kind.title} "${item.name}": an email to the person each time ${triggerText(on)}` :`${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);
   const now = new Date().toISOString();
@@ -547,20 +521,35 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   let eventId: string | null = null;
   const trigger = frozenTrigger(row!);
   if (trigger) {
-    // An item with a trigger: the contact of a form post that matches the frozen
-    // trigger, made after the approval, read from the call's own causation
-    // chain. The plugin must still be one that receives that post: the
-    // page's own plugin, or one holding forms.read.
-    const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at FROM events WHERE id = ?").bind(cause.rootId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string }>() : null;
+    // An item with a trigger: the contact of an event that matches the
+    // frozen trigger, raised after the approval: the event this call handles
+    // (or whose handler started its workflow), read from the call's own
+    // causation chain. The plugin must still be one that receives that event
+    // (its read scopes, checked again now; for form.sent, the page's own
+    // plugin or one holding forms.read).
+    const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at, chain FROM events WHERE id = ?").bind(cause.eventId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string; chain: string }>() : null;
     if (!ev || ev.type !== trigger.event) bad(`this item sends only when its trigger fires: while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
-    const payload = JSON.parse(ev!.payload) as { contactId?: unknown; path?: unknown };
+    // The loop guard (issue #308): an event that this plugin's own handler
+    // caused, or a workflow that handler started, never fires its items. The
+    // no-echo rule (events.ts) already keeps it from being delivered; this
+    // holds the send to it too.
+    if ((JSON.parse(ev!.chain) as string[]).includes(plugin)) bad(`this ${ev!.type} event was caused by plugin ${plugin}'s own handling of an earlier event, so it does not fire its items`);
+    const payload = JSON.parse(ev!.payload) as Record<string, unknown>;
     const m = await plugins(env, plugin).manifest();
     if (!m || !(await mayReceiveNow(env, m, ev!.type, ev!.caused_by))) bad(`plugin ${plugin} does not receive this ${ev!.type} event`);
-    if (!(await triggerMatches(env, trigger, payload.path, ev!.caused_by))) bad(`this ${ev!.type} event does not match the item's trigger (when someone sends ${triggerText(trigger)}), or its page is no longer live`);
-    if (ev!.occurred_at < row!.approved_at!) bad("this form post came before the item was approved");
-    if (payload.contactId !== to) bad(`to must be the contact of the ${ev!.type} event being handled`);
+    const about = await triggerContact(env, trigger, payload, ev!.caused_by);
+    if (about === null) bad(`this ${ev!.type} event does not match the item's trigger (when ${triggerText(trigger)})${trigger.event === "form.sent" ? ", or its page is no longer live" : ""}`);
+    if (ev!.occurred_at < row!.approved_at!) bad(`this ${ev!.type} event came before the item was approved`);
+    if (about !== to) bad(`to must be the contact of the ${ev!.type} event being handled`);
     const contact = await crm.getContact(env, to);
     if (!contact?.email) bad("this contact has no email address");
+    // At most TRIGGER_FIRINGS_PER_DAY events per person per item in 24 hours.
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const fired = (await db
+      .prepare(`SELECT DISTINCT event_id AS e FROM sends WHERE item_id = ? AND contact_id = ? AND event_id IS NOT NULL AND created_at > ? AND status IN (${ONCE_STATUSES})`)
+      .bind(item.id, to, since)
+      .all<{ e: string }>()).results.map((r) => r.e);
+    if (!fired.includes(ev!.id) && fired.length >= TRIGGER_FIRINGS_PER_DAY) bad(`this item already went to this contact for ${fired.length} events in the last 24 hours, the most one item with a trigger sends one person in a day`);
     address = contact!.email!;
     eventId = ev!.id;
     onceKey = `${item.id}|e|${ev!.id}`;
@@ -585,7 +574,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
     .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, sendHtml, sendText, now)
     .run();
-  if ((ins.meta.changes ?? 0) === 0) bad(trigger ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
+  if ((ins.meta.changes ?? 0) === 0) bad(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
   const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);

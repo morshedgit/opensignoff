@@ -41,7 +41,9 @@ export type EventParams = { eventId: string };
 
 // What caused a handler call or a workflow step, when an event did.
 // `chain` lists the plugins whose handlers are on the path, oldest first.
-export type Cause = { rootId: string; depth: number; chain: string[] };
+// `eventId`: the event whose handler this call is, or whose handler started
+// the workflow (issue #308: the event an automation's send answers).
+export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string };
 
 // Five hops: enough for a check-in that emits an event, a subscriber that
 // writes the contact, and a few more plugins reacting, while bounding the
@@ -276,7 +278,7 @@ export async function loadEvent(env: KernelEnv, eventId: string): Promise<Stored
 }
 
 // The cause a handler for this event runs under: one more plugin on the chain.
-export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chain">, plugin: string): Cause => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin] });
+export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chain" | "event">, plugin: string): Cause => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin], eventId: ev.event.eventId });
 
 // Installed plugins that subscribe to `type` and still hold what it needs:
 // events.subscribe, and its read scopes (a core event's, or those its
