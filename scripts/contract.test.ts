@@ -21,6 +21,7 @@ import {
   PAGE_CHECK_SKIPPED,
   pagePathProblem,
   SCOPES,
+  stripJsComments,
   validateBundle,
   validateUpgrade,
   type Bundle,
@@ -395,6 +396,38 @@ describe("worker.ts imports", () => {
   test("MEDIA.import(...) is a method call, not a dynamic import (issue #279)", () => {
     for (const code of ['const f = (ctx: any) => ctx.env.MEDIA.import({ url: "https://files.example.com/a.png" });', 'const g = (m: any) => m?.import({ url: "x" });']) {
       assert.deepEqual(validateBundle(mutate((p) => worker(p, code))).errors, [], code);
+    }
+  });
+  test("regex literals do not hide code from the comment stripper (issue #282)", () => {
+    for (const code of [
+      'const r=/[/*]/; import("e"); /*]*/',
+      "const r = /\\/*/; import('e'); /* x */",
+      "const r = /a/g; import('e');",
+      "const t = typeof /x/; import('e');",
+      "function f() { return /\\//.test(a); }\nimport('e');",
+      "const a = 1, b = 2, c = 3; const d = a / b / c; import('e');",
+      "const d = (a) / 2; const e = b[0] / 2; import('e');",
+      "if (a) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "while (a) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "for (;;) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "if (f(x)) /[/*]/.exec(b); import(\"e\"); /*]*/",
+      "const q = (a) /[/*]/ 1; import(\"e\"); /*]*/",
+    ]) {
+      expectOnly(mutate((p) => worker(p, code)), "worker.dynamic-import");
+    }
+  });
+  test("division is not read as a regex, and a regex keeps its text", () => {
+    assert.equal(stripJsComments("a / b / c // x"), "a / b / c     ");
+    assert.equal(stripJsComments("x = /[/*]/g; // c"), "x = /[/*]/g;     ");
+    assert.equal(stripJsComments("return /a\\/b/ /* c */"), "return /a\\/b/        ");
+    assert.equal(stripJsComments("x = a++ / 2 / 3; // c"), "x = a++ / 2 / 3;     ");
+  });
+  test("the comment stripper is linear on a 1 MB worst case", () => {
+    for (const unit of ["=/", "(/[", "/", "a/[\\", "=/ ", "return /\\"]) {
+      const src = unit.repeat(Math.ceil(1_000_000 / unit.length));
+      const started = Date.now();
+      stripJsComments(src);
+      assert.ok(Date.now() - started < 1000, `${unit}: ${Date.now() - started} ms`);
     }
   });
   test("no default export", () =>
