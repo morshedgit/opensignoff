@@ -192,7 +192,7 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-layout" },
         h("h3", {}, "Layout: where things sit"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Approvals, Activity, Plugins, Settings) keep their places and names.`),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places and names.`),
         l.sections ? h("p", {}, "Menu areas in this order: ", l.sections.map((s) => `${one(s.name)}${s.icon ? ` (${s.icon})` : ""}`).join(", ")) : null,
         l.home ? h("p", {}, "Home cards: ", l.home.map(one).join(", ")) : null,
         l.lists ? h("ul", {}, l.lists.map((x) => h("li", {}, h("code", {}, one(x.kind)), ` as a ${x.view}`))) : null,

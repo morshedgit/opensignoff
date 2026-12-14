@@ -248,6 +248,7 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
       { class: "nav" },
       item("#/", "Home", current, "home"),
       item("#/contacts", "Contacts", current, "case"),
+      item("#/media", "Media", current, "image"),
       item("#/approvals", "Approvals", current, "check", frame.waiting),
       item("#/activity", "Activity", current, "flow", null, "nav-activity", runningCount(frame.running, "activity-count")),
     ),

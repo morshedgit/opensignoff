@@ -3,7 +3,9 @@
 // delete. The kernel gives no kind a meaning of its own.
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
-import { linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
+import { getContacts } from "./crm.ts";
+import { imagesOf, linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
+import { getFiles, RASTER_TYPES } from "./media.ts";
 import { untrustedData, untrustedText } from "./mcp-shared.ts";
 import { installedPlugins } from "./registry.ts";
 import { itemSaved } from "./sends.ts";
@@ -43,6 +45,9 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
             columns: k.list.columns ?? [],
             ...(k.list.status ? { status: k.list.status } : {}),
             ...(k.list.view ? { view: k.list.view } : {}),
+            ...(k.list.cover ? { cover: k.list.cover } : {}),
+            ...(k.list.meta ? { meta: k.list.meta } : {}),
+            ...(k.list.people ? { people: k.list.people } : {}),
             actions: (k.list.actions ?? []).flatMap((n) => {
               const a = actions.get(n);
               return a ? [{ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }] : [];
@@ -107,6 +112,10 @@ export async function saveThing(env: KernelEnv, kindName: string, input: SaveInp
     const links = linksOf(kind, merged.data);
     const found = new Map((await getThings(env, links.map((l) => l.to))).map((x) => [x.id, x]));
     for (const l of links) if (found.get(l.to)?.kind !== l.kind) problems.push(`${l.field} must be the id of a ${l.kind} that exists`);
+    // Issue #288: an image field holds a raster image the workspace keeps.
+    const images = imagesOf(kind, merged.data);
+    const files = new Map((await getFiles(env, images.map((i) => i.id))).map((f) => [f.id, f]));
+    for (const i of images) if (!RASTER_TYPES.includes(files.get(i.id)?.contentType ?? "")) problems.push(`${i.field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`);
   }
   if (problems.length) throw new ThingError(422, "thing.invalid", problems);
   if (input.revision !== undefined && typeof input.revision !== "number") throw new ThingError(400, "input.invalid", ["revision must be a number"]);
@@ -151,17 +160,44 @@ export function thingView(t: Thing, kind: Kind) {
   for (const f of kind.fields) {
     const v = t.data[f.name];
     if (v === undefined) continue;
-    data[f.name] = typeof v === "string" && f.type !== "link" && f.type !== "choice" && f.type !== "date" ? untrustedText(v, source) : f.type === "json" ? untrustedData(v, source) : v;
+    data[f.name] = typeof v === "string" && f.type !== "link" && f.type !== "choice" && f.type !== "date" && f.type !== "image" ? untrustedText(v, source) : f.type === "json" ? untrustedData(v, source) : v;
   }
   return { id: t.id, kind: t.kind, owner: t.owner, name: untrustedText(t.name, source), data, createdBy: t.createdBy, createdAt: t.createdAt, updatedBy: t.updatedBy, updatedAt: t.updatedAt, revision: t.revision };
 }
 
 // The plain values of a thing, for a plugin's STORE stub: the declared
-// fields only.
-export function plainData(t: Pick<Thing, "data">, kind: Kind): Record<string, unknown> {
+// fields only. Issue #288: a plugin reads image fields only on its own
+// kinds (`reader`); the file behind one is MEDIA.get's, with media.read.
+export function plainData(t: Pick<Thing, "data">, kind: Kind, reader?: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const f of kind.fields) if (t.data[f.name] !== undefined) out[f.name] = t.data[f.name];
+  for (const f of kind.fields) if (t.data[f.name] !== undefined && !(f.type === "image" && reader !== undefined && reader !== kind.owner)) out[f.name] = t.data[f.name];
   return out;
+}
+
+// What the app shows with things (issue #288), so it needs no request per
+// card: each image's file (only raster images still kept; a missing one
+// shows as a placeholder), the names of the things the list's meta links
+// point at, and the people of `list.people` (the first 3 of each thing's
+// contact ids, by name).
+export type ShownFile = { id: string; name: string; contentType: string; size: number };
+export type ThingRefs = {
+  files: Record<string, ShownFile>;
+  things: Record<string, ReturnType<typeof untrustedText>>;
+  contacts: Record<string, { name: unknown }>;
+};
+export const PEOPLE_SHOWN = 3;
+async function refsFor(env: KernelEnv, kind: Kind, list: readonly Thing[]): Promise<ThingRefs> {
+  const fileIds = list.flatMap((t) => imagesOf(kind, t.data).map((i) => i.id));
+  const metaLinks = kind.fields.filter((f) => f.type === "link" && (kind.list?.meta ?? []).includes(f.name));
+  const thingIds = list.flatMap((t) => metaLinks.flatMap((f) => (typeof t.data[f.name] === "string" ? [t.data[f.name] as string] : [])));
+  const people = kind.fields.find((f) => f.name === kind.list?.people && f.type === "json");
+  const contactIds = people ? list.flatMap((t) => (Array.isArray(t.data[people.name]) ? (t.data[people.name] as unknown[]).filter((x): x is string => typeof x === "string").slice(0, PEOPLE_SHOWN) : [])) : [];
+  const [files, targets, contacts] = await Promise.all([getFiles(env, fileIds), getThings(env, [...new Set(thingIds)]), getContacts(env, [...new Set(contactIds)])]);
+  const refs: ThingRefs = { files: {}, things: {}, contacts: {} };
+  for (const f of files) if (RASTER_TYPES.includes(f.contentType)) refs.files[f.id] = { id: f.id, name: f.name, contentType: f.contentType, size: f.size };
+  for (const x of targets) refs.things[x.id] = untrustedText(x.name, x.owner === "core" ? "user" : "plugin");
+  for (const c of contacts) refs.contacts[c.id] = { name: c.name };
+  return refs;
 }
 
 export async function readThing(env: KernelEnv, kindName: string, id: string) {
@@ -172,6 +208,7 @@ export async function readThing(env: KernelEnv, kindName: string, id: string) {
   const targets = new Map((await getThings(env, links.map((l) => l.to))).map((x) => [x.id, x]));
   return {
     thing: thingView(t, kind),
+    refs: await refsFor(env, kind, [t]),
     links: links.map((l) => ({ field: l.field, id: l.to, kind: l.kind, name: targets.get(l.to) ? untrustedText(targets.get(l.to)!.name, targets.get(l.to)!.owner === "core" ? "user" : "plugin") : null })),
     linkedFrom: (await linkedFrom(env, t.id)).map((l) => ({ id: l.id, kind: l.kind, field: l.field })),
   };
@@ -180,7 +217,7 @@ export async function readThing(env: KernelEnv, kindName: string, id: string) {
 export async function listThingViews(env: KernelEnv, kindName: string, o: ListOptions = {}) {
   const kind = await kindNamed(env, kindName);
   const r = await listThings(env, kind.name, { order: "updated", ...o, limit: Math.min(o.limit ?? 50, 100) });
-  return { things: r.things.map((t) => thingView(t, kind)), next: r.next };
+  return { things: r.things.map((t) => thingView(t, kind)), next: r.next, refs: await refsFor(env, kind, r.things) };
 }
 
 export function kindView(k: Kind) {

@@ -14,6 +14,8 @@
 //   public. They stay public: an email is read long after it is sent.
 // - A stored file never changes. A plugin that fetches a newer copy gets a
 //   new id, so anything that uses it needs a new approval.
+// - Delete (issue #288, media-use.ts): an Owner or a Marketer, refused while
+//   a live page or an active email approval uses the file.
 //
 // Folders, tags, search screens and sources (a CMS, a drive, a design tool)
 // are plugins over media.read and media.import.
@@ -26,9 +28,9 @@ import { database } from "./schema.ts";
 // Plain fields (no parameter properties), so Node's type stripping can load
 // this module in unit tests.
 export class MediaInputError extends Error {
-  readonly status: 400 | 404 | 413 | 415 | 503;
+  readonly status: 400 | 404 | 409 | 413 | 415 | 503;
   readonly code: string;
-  constructor(message: string, status: 400 | 404 | 413 | 415 | 503 = 400, code = "input.invalid") {
+  constructor(message: string, status: 400 | 404 | 409 | 413 | 415 | 503 = 400, code = "input.invalid") {
     super(message);
     this.status = status;
     this.code = code;
@@ -462,6 +464,15 @@ export async function getFile(env: Pick<KernelEnv, "DB">, id: string): Promise<F
   return r ? info(r) : null;
 }
 
+// Several files by id (issue #288: the images a page of things shows);
+// unknown ids are left out.
+export async function getFiles(env: Pick<KernelEnv, "DB">, ids: readonly string[]): Promise<FileInfo[]> {
+  const known = [...new Set(ids.filter((id) => FILE_ID.test(id)))];
+  if (known.length === 0) return [];
+  const db = await database(env);
+  return (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(known)).all<FileRow>()).results.map(info);
+}
+
 const TYPE_GROUPS: Record<string, string[]> = { image: FILE_TYPES.filter((t) => t.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
 
 // MEDIA.list: newest first. `text` matches the name; `type` is image, pdf,
@@ -567,6 +578,19 @@ export async function signViewImages(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, h
   const signed = new Map<string, string>();
   for (const r of rows.results) signed.set(r.id, await signFileUrl(env, r.id, exp));
   return html.replace(PREVIEW_REF, (whole, id: string) => signed.get(id) ?? whole);
+}
+
+// Removes a file: its row, its public mark and its bytes (issue #288). The
+// caller (media-use.ts deleteUnusedFile) has checked that nothing approved
+// uses it. False when there was no such file.
+export async function removeFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string): Promise<boolean> {
+  if (!FILE_ID.test(id)) return false;
+  const store = bucket(env);
+  const db = await database(env);
+  const [r] = await db.batch([db.prepare("DELETE FROM files WHERE id = ?").bind(id), db.prepare("DELETE FROM public_files WHERE file_id = ?").bind(id)]);
+  if ((r.meta.changes ?? 0) === 0) return false;
+  await store.delete(objectKey(id));
+  return true;
 }
 
 // The bytes for the public router: only a public file, and only at its

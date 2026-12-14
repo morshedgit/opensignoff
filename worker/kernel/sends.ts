@@ -34,13 +34,13 @@ import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-sear
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { mayReceiveNow, type Cause } from "./events.ts";
-import type { Kind } from "./kinds.ts";
+import { imagesOf, type Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
 import { database } from "./schema.ts";
 import { noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
-import { filesUsed, publishFiles, type FileCard } from "./media.ts";
+import { filesUsed, PUBLIC_FILE_PATH, publishFiles, type FileCard } from "./media.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
@@ -272,7 +272,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     sample: reach.slice(0, CARD_SAMPLES).map((c) => ({ contactId: c.id, name: c.name?.text ?? null, email: c.email! })),
     business,
     sender,
-    files: await filesUsed(env, Object.values(item.data)),
+    // Issue #288: an image field's file counts as used, like an address.
+    files: await filesUsed(env, [...Object.values(item.data), ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
   };
   const title = on ? `${kind.title} "${item.name}": an email to each person who sends ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });

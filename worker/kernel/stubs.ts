@@ -346,7 +346,7 @@ async function storeCall<T>(fn: () => Promise<T>): Promise<T> {
 export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   private async plain(t: { id: string; kind: string; owner: string; name: string; revision: number; updatedAt: string } & Parameters<typeof things.plainData>[0]): Promise<StoreThing> {
     const kind = await things.kindNamed(this.env, t.kind);
-    return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind), revision: t.revision, updatedAt: t.updatedAt };
+    return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind, this.ctx.props.plugin), revision: t.revision, updatedAt: t.updatedAt };
   }
   async list(kind: string, options?: { text?: string; after?: string; limit?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "list");

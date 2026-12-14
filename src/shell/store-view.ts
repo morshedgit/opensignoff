@@ -4,10 +4,12 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingInfo, ThingRead, WorkspaceUser } from "./client.ts";
+import type { ActivityInfo, KernelClient, KindFieldInfo, KindInfo, KindListAction, SenderIdentity, ThingInfo, ThingRead, ThingRefs, WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessages } from "./common.ts";
-import { h, hOn, isPreviewPath, previewFrame, type Child, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, isPreviewPath, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { ImageFields, uploadName } from "./image-field.ts";
+import { coverNode, metaChips, peopleNode, placeholder, refsOr, thumb } from "./media-parts.ts";
 import { reveal } from "./visible.ts";
 import { refusal } from "./plugin-view.ts";
 import { pluginLabel } from "./names.ts";
@@ -22,6 +24,9 @@ export type StoreOptions = {
   replace?: (node: VNode) => void;
   // Something may have started: ask the kernel for activity soon.
   started?: () => void;
+  // Issue #288: the icon of the menu area a kind sits in, for a card with
+  // no cover image. Without it, a generic one.
+  iconOf?: (kind: string) => string;
 };
 type Status = { kind: "ok" | "error"; messages: string[] };
 
@@ -103,8 +108,17 @@ export class StoreView {
   // "<kind>/<group>", so a save that draws the page again keeps them.
   readonly #folds = new Map<string, boolean>();
 
+  // Issue #288: the image fields of the form on the page.
+  readonly #images: ImageFields;
+
   constructor(o: StoreOptions) {
     this.#o = o;
+    this.#images = new ImageFields({ client: o.client, replace: o.replace, redraw: o.onChange });
+  }
+
+  // The image fields' picker, for tests (they drive it as the DOM would).
+  get images(): ImageFields {
+    return this.#images;
   }
 
   leave(route: string): void {
@@ -120,6 +134,7 @@ export class StoreView {
   #forgetEdits(): void {
     this.#editing = "";
     this.#keep = null;
+    this.#images.reset();
   }
 
   #statusBox(): VNode | null {
@@ -151,6 +166,7 @@ export class StoreView {
     const columns = [...(k.list?.columns ?? []), ...(status && !(k.list?.columns ?? []).includes(status.name) ? [status.name] : [])].flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
     const actions = (k.list?.actions ?? []).filter((a) => !a.roles || a.roles.includes(me.role));
     const all = things.things;
+    const refs = refsOr(things.refs);
     // Tabs: All, then each status value present on this page, in the order
     // first seen (a choice field's options first, in their order).
     const values: string[] = [];
@@ -183,7 +199,7 @@ export class StoreView {
         "tr",
         { id: `row-${t.id}` },
         h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name)), rowActivity(t.id, activity)),
-        columns.map((f) => h("td", {}, one(cellText(f, t.data[f.name])))),
+        columns.map((f) => h("td", {}, f.type === "image" ? this.#imageCell(f, t.data[f.name], refs) : one(cellText(f, t.data[f.name])))),
         h("td", {}, madeBy(t.owner)),
         h("td", {}, t.updatedAt.slice(0, 10)),
         actions.length ? this.#actionsCell(k, actions, t.id) : null,
@@ -199,7 +215,7 @@ export class StoreView {
       tabs,
       // A board keeps its lanes when empty: each shows only its header.
       (rows.length && view !== "table") || (view === "board" && status)
-        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity, mayWrite(me))
+        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity, refs, mayWrite(me))
         : rows.length
         ? h(
             "table",
@@ -220,18 +236,27 @@ export class StoreView {
   // card; the buttons sit above it). A lane is its header (a dot, the
   // value and the count) and its cards; an empty lane is its header only,
   // and the first lane offers "+ New" to those who may write.
-  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null, writable = false): VNode {
-    const shownColumns = view === "board" ? columns.filter((f) => f.name !== status?.name) : columns;
-    const card = (t: ThingInfo) =>
-      h(
+  //
+  // Issue #288: a card may start with its cover image (smaller on a board),
+  // and show up to 3 meta chips and the people of `list.people`.
+  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null, refs: ThingRefs, writable = false): VNode {
+    const shownColumns = (view === "board" ? columns.filter((f) => f.name !== status?.name) : columns).filter((f) => f.type !== "image");
+    const icon = this.#o.iconOf?.(k.name) ?? "layers";
+    const card = (t: ThingInfo) => {
+      const people = peopleNode(k, t, refs);
+      const meta = metaChips(k, t, refs);
+      return h(
         "article",
-        { class: "kanban-card thing-card", id: `row-${t.id}` },
+        { class: k.list?.cover ? "kanban-card thing-card has-cover" : "kanban-card thing-card", id: `row-${t.id}` },
+        coverNode(k, t, refs, icon, view === "board"),
         h("strong", {}, h("a", { class: "card-link", href: storeHref(k.name, t.id) }, shown(t.name))),
         rowActivity(t.id, activity),
+        meta || people ? h("div", { class: "card-facts" }, meta, people) : null,
         shownColumns.length ? h("dl", { class: "meta" }, shownColumns.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, one(cellText(f, t.data[f.name])))])) : null,
         h("small", { class: "muted" }, `${madeBy(t.owner)}, ${t.updatedAt.slice(0, 10)}`),
         actions.length ? this.#actionsCell(k, actions, t.id, "div") : null,
       );
+    };
     if (view === "cards" || !status) return h("div", { class: "thing-cards", id: "store-cards" }, things.map(card));
     return h(
       "div",
@@ -247,6 +272,13 @@ export class StoreView {
           );
         }),
     );
+  }
+
+  // An image column: a small thumbnail, or a note when the file is gone.
+  #imageCell(f: KindFieldInfo, v: unknown, refs: ThingRefs): Child {
+    const id = plain(v);
+    if (typeof id !== "string" || id === "") return "";
+    return refs.files[id] ? thumb(id, one(f.title), "cell-thumb") : h("span", { class: "muted small" }, "(gone)");
   }
 
   // A row's buttons and what the last one returned. Each button says it is
@@ -334,10 +366,12 @@ export class StoreView {
       this.#editing = `${k.name}/${id}`;
     }
     const keep = this.#keep;
+    if (read?.refs) this.#images.remember(read.refs.files);
     const saved = (f: KindFieldInfo) => (t ? plain(t.data[f.name]) : undefined);
     const valueOf = (f: KindFieldInfo): unknown => (keep && `f:${f.name}` in keep ? (f.type === "boolean" ? keep[`f:${f.name}`] === true || keep[`f:${f.name}`] === "on" : keep[`f:${f.name}`]) : saved(f));
     const nameValue = keep && typeof keep.name === "string" ? keep.name : t ? String(plain(t.name)) : "";
-    const input = (f: KindFieldInfo) => (senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable));
+    const input = (f: KindFieldInfo) =>
+      f.type === "image" ? this.#images.node(f, valueOf(f), writable) : senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable);
     const empty = (f: KindFieldInfo) => cellText(f, valueOf(f)) === "";
     const nameField = h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable }));
     // A kind's title as the person reads it, for a link to another thing.
@@ -351,10 +385,10 @@ export class StoreView {
     const form = hOn(
       "form",
       { class: "form store-form", id: "store-form" },
-      { submit: (v) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v) },
+      { submit: (v, files) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v, files) },
       this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null),
       this.#statusBox(),
-      t && k.detail?.summary?.length ? this.#stats(k, saved) : null,
+      t && k.detail?.summary?.length ? this.#stats(k, saved, read?.refs) : null,
       this.#laidOut(k, input, nameField, t ? empty : null, nameValue.trim() === ""),
       writable && t ? h("div", { class: "actions" }, hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete")) : null,
     );
@@ -414,10 +448,15 @@ export class StoreView {
 
   // The summary fields of a saved thing as a row of facts: each value over
   // its label, read only (issue #280).
-  #stats(k: KindInfo, value: (f: KindFieldInfo) => unknown): VNode {
+  #stats(k: KindInfo, value: (f: KindFieldInfo) => unknown, refs?: ThingRefs): VNode {
     const byName = new Map(k.fields.map((f) => [f.name, f]));
     const fields = (k.detail?.summary ?? []).flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
     return h("dl", { class: "stats", id: "detail-stats" }, fields.map((f) => {
+      // Issue #288: an image shows as itself.
+      if (f.type === "image") {
+        const id = value(f);
+        return h("div", {}, h("dt", {}, one(f.title)), h("dd", {}, typeof id === "string" && refsOr(refs).files[id] ? thumb(id, one(f.title), "stat-thumb") : placeholder("image", typeof id === "string" && id ? "The image is gone" : "No image", "stat-thumb empty")));
+      }
       const v = cellText(f, value(f));
       return h("div", {}, h("dt", {}, one(f.title)), h("dd", {}, v === "" ? "None" : one(v)));
     }));
@@ -476,9 +515,23 @@ export class StoreView {
   }
 
   // Public so tests can drive it the same way the DOM applier does.
-  async save(kind: KindInfo, before: { id: string; revision: number } | null, values: FormValues): Promise<void> {
+  // Issue #288: an image chosen to upload (`files`) is uploaded first, and
+  // its id saved in the field.
+  async save(kind: KindInfo, before: { id: string; revision: number } | null, values: FormValues, files: FormFiles = {}): Promise<void> {
     const data: Record<string, unknown> = {};
     const problems: string[] = [];
+    values = { ...values };
+    for (const f of kind.fields) {
+      const file = f.type === "image" ? files[uploadName(f.name)] : undefined;
+      if (!file || file.size === 0) continue;
+      try {
+        const up = await this.#o.client.uploadFile(file, typeof (file as { name?: unknown }).name === "string" && (file as File).name ? (file as File).name : "image");
+        this.#images.uploaded(f.name, up);
+        values[`f:${f.name}`] = up.id;
+      } catch (err) {
+        problems.push(...((err as { status?: unknown }).status === 403 ? [`${f.title}: only an Owner or a Marketer can upload files.`] : errorMessages(err).map((m) => `${f.title}: ${m}`)));
+      }
+    }
     for (const f of kind.fields) {
       const r = fieldValue(f, values[`f:${f.name}`]);
       if (r.problem) problems.push(r.problem);
@@ -494,6 +547,7 @@ export class StoreView {
       this.#status = { kind: "ok", messages: ["Saved."] };
       // The screen now shows the thing as saved.
       this.#keep = null;
+      this.#images.reset();
       if (!before) this.#o.navigate(storeHref(kind.name, saved.thing.id));
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };
