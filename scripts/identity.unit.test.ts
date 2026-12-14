@@ -1,18 +1,20 @@
 // Issue #21, pure Node unit tests on the node:sqlite stand-in for D1
-// (fake-d1.ts): the schema upgrade of a database made before migration 0008,
-// two isolates racing on that migration, and the last-Owner rule of
+// (fake-d1.ts): the kernel schema a new database ends with, how a database
+// that recorded the folded migrations starts (issue #294), two isolates
+// racing on a migration, and the last-Owner rule of
 // disableUser, which the API cannot reach because an Owner cannot disable
 // themself. The Worker tests (scripts/kernel.test.ts) cover the rest on real
 // D1 through the API.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { b64, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate, SchemaAheadError, schemaRefusal, SCHEMA_AHEAD_TEXT } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { createMcpToken, mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
 import { fakeD1, type D1Like } from "./fake-d1.ts";
+import { schemaOf, SNAPSHOT_PATH } from "./kernel-schema.ts";
 
-const BEFORE_0008 = KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0008")));
 const now = () => new Date().toISOString();
 
 async function insertUser(db: D1Like, o: { id: string; email: string; role: string; password?: string }) {
@@ -27,54 +29,63 @@ async function insertUser(db: D1Like, o: { id: string; email: string; role: stri
     .run(o.id, o.email, o.id, o.role, b64(hash), b64(salt), PBKDF2_ITERATIONS, now());
 }
 
-// Issue #168: 0021 fills the tag index from the contacts already there.
-describe("schema upgrade to 0021", () => {
-  test("existing contacts' tags are copied into contact_tags", async () => {
+// Issue #294: the steps before 0043_schema were folded into it.
+const FOLDED = [
+  "0001_identity", "0002_vault", "0003_business_graph", "0004_plugin_registry", "0005_events_workflows_notify", "0006_mcp_tokens",
+  "0007_previews", "0008_user_disable_login_limit", "0009_plugin_log_indexes", "0010_pages", "0011_forms", "0012_live_page_assets",
+  "0013_contact_consents", "0015_uninstall_kept_data", "0016_email_sender", "0017_suppressions", "0018_sending_limits",
+  "0019_contact_deletion", "0020_phone_settings", "0021_contact_fields", "0023_automations", "0024_do_not_contact_removals",
+  "0025_segments", "0026_channel_providers", "0028_campaigns", "0029_automation_sends_event", "0030_store", "0031_email_assets",
+  "0032_drop_old_model", "0033_slim_core", "0034_thing_drafts", "0035_drop_thing_drafts", "0036_approved_items",
+  "0037_sender_identities", "0038_activity", "0039_media", "0040_appearance", "0041_plugin_icons", "0042_automation_triggers",
+];
+const recorded = (db: D1Like) => (db.raw.prepare("SELECT name FROM _kernel_migrations ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+const master = (db: D1Like) => JSON.stringify(db.raw.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all());
+
+describe("schema (issue #294)", () => {
+  test("a new database ends with the committed schema (scripts/fixtures/kernel-schema.json)", async () => {
     const db = fakeD1();
-    await migrate(db as any, KERNEL_MIGRATIONS.slice(0, KERNEL_MIGRATIONS.findIndex((m) => m.name.startsWith("0021"))));
-    const add = db.raw.prepare("INSERT INTO contacts (id, email, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, 'x', 'a', 'a')");
-    add.run("c1", "one@example.com", JSON.stringify(["vip", "visitor"]));
-    add.run("c2", "two@example.com", "[]");
-    add.run("c3", "three@example.com", JSON.stringify(["vip"]));
     await migrate(db as any);
-    const rows = db.raw.prepare("SELECT contact_id, tag FROM contact_tags ORDER BY tag, contact_id").all();
-    assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
-      { contact_id: "c1", tag: "vip" },
-      { contact_id: "c3", tag: "vip" },
-      { contact_id: "c1", tag: "visitor" },
-    ]);
+    assert.deepEqual(schemaOf(db), JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8")), "if the schema changed on purpose, run node scripts/kernel-schema.ts");
+    assert.deepEqual(recorded(db), KERNEL_MIGRATIONS.map((m) => m.name));
   });
-});
 
-describe("schema upgrade to 0008", () => {
-  test("a database from before 0008 is upgraded in place: users, passwords and sessions keep working", async () => {
+  test("a database that recorded the folded steps starts without running anything, and keeps its rows", async () => {
+    // What every step through 0042 left: the same tables (the snapshot above
+    // was taken from them), with their names recorded.
     const db = fakeD1();
-    await migrate(db as any, BEFORE_0008);
+    await migrate(db as any);
+    db.raw.prepare("DELETE FROM _kernel_migrations").run();
+    for (const n of FOLDED) db.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").run(n, now());
     await insertUser(db, { id: "u1", email: "old@example.test", role: "owner", password: "old-password-123" });
-    await insertUser(db, { id: "u2", email: "invited@example.test", role: "staff" });
-    const token = "a-session-token-from-before";
-    db.raw.prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(await sha256(token), "u1", now(), new Date(Date.now() + 3600_000).toISOString());
-
+    db.raw.prepare("INSERT INTO contacts (id, email, tags, created_by, created_at, updated_at) VALUES ('c1', 'c@example.test', '[\"vip\"]', 'u1', 'a', 'a')").run();
+    db.raw.prepare("INSERT INTO things (id, kind, owner, name, data, created_at, updated_at) VALUES ('t1', 'shop.item', 'shop', 'One', '{}', 'a', 'a')").run();
+    const rows = () => JSON.stringify(["users", "contacts", "things"].map((t) => db.raw.prepare(`SELECT * FROM ${t}`).all()));
+    const before = { rows: rows(), master: master(db) };
     const env = { DB: db } as any;
     await database(env);
-    const names = (db.raw.prepare("SELECT name FROM _kernel_migrations").all() as { name: string }[]).map((r) => r.name);
-    assert.ok(names.some((n) => n.startsWith("0008")), names.join());
-    const rows = db.raw.prepare("SELECT id, pw_algorithm, disabled_at FROM users ORDER BY id").all();
-    assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
-      { id: "u1", pw_algorithm: "pbkdf2-sha256", disabled_at: null },
-      { id: "u2", pw_algorithm: null, disabled_at: null },
-    ]);
-    assert.equal((await sessionUser(env, token))?.id, "u1", "an existing session still works");
-    const r = await checkLogin(env, { email: "old@example.test", password: "old-password-123" });
-    assert.equal(r.ok, true);
-    assert.equal(r.ok && r.user.active, true);
-    assert.equal((db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts").get() as { n: number }).n, 0, "the success cleared its attempt");
+    await migrate(db as any);
+    assert.equal(master(db), before.master, "no statement ran");
+    assert.equal(rows(), before.rows);
+    assert.deepEqual(recorded(db), [...FOLDED, "0043_schema"].sort());
+    assert.equal((await checkLogin(env, { email: "old@example.test", password: "old-password-123" })).ok, true);
   });
 
-  test("two isolates racing: the one that loses the ADD COLUMN race finds 0008 recorded and carries on", async () => {
+  test("negative: a database stopped part way through the folded steps is not marked, and does not start", async () => {
     const db = fakeD1();
     await migrate(db as any);
-    // An isolate that read _kernel_migrations before the other one wrote 0008.
+    db.raw.prepare("DELETE FROM _kernel_migrations").run();
+    for (const n of FOLDED.slice(0, 20)) db.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").run(n, now());
+    const before = master(db);
+    await assert.rejects(migrate(db as any), (err: unknown) => !(err instanceof SchemaAheadError) && /already exists/.test(String(err)));
+    assert.deepEqual(recorded(db), FOLDED.slice(0, 20));
+    assert.equal(master(db), before);
+  });
+
+  test("two isolates racing: the one that loses finds the migration recorded and carries on", async () => {
+    const db = fakeD1();
+    await migrate(db as any);
+    // An isolate that read _kernel_migrations before the other one wrote it.
     let stale = true;
     const late = {
       ...db,
@@ -82,7 +93,7 @@ describe("schema upgrade to 0008", () => {
         const stmt = db.prepare(sql);
         if (stale && sql.startsWith("SELECT name FROM _kernel_migrations")) {
           stale = false;
-          return { ...stmt, all: async () => ({ results: BEFORE_0008.map((m) => ({ name: m.name })) }) };
+          return { ...stmt, all: async () => ({ results: [] }) };
         }
         return stmt;
       },
@@ -105,13 +116,13 @@ describe("schema guard (issue #131): a recorded migration this kernel does not k
 
   test("migrate throws SchemaAheadError before applying anything", async () => {
     const db = fakeD1();
-    // A newer kernel applied everything up to 0007 and one migration this
-    // version has never heard of.
-    await migrate(db as any, KERNEL_MIGRATIONS.slice(0, 7));
+    // A newer kernel recorded a migration this version has never heard of
+    // (and, here, nothing else).
+    db.raw.exec("CREATE TABLE _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)");
     db.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES ('9999_from_a_newer_version', ?)").run(now());
     const before = tables(db);
     await assert.rejects(migrate(db as any), (err: unknown) => err instanceof SchemaAheadError && (err as SchemaAheadError).unknown.join() === "9999_from_a_newer_version");
-    assert.equal(tables(db), before, "0008 and later were not applied");
+    assert.equal(tables(db), before, "nothing was applied");
   });
 
   test("schemaRefusal answers a plain 503 then, and null for a known schema", async () => {

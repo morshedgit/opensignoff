@@ -1,9 +1,8 @@
 // Contact fields declared by plugins (issue #168, contract 0.4; docs/kernel.md
 // section 22). A plugin lists the details it keeps on contacts in
 // manifest.contactFields; the Owner sees them at install. The kernel stores
-// the values (contact_field_values, migration 0021_contact_fields) so that
-// segments (#158) and templates (#159) can use them without asking the
-// plugin, and shows them on the contact. The plugin reads and writes only its
+// the values (contact_field_values, schema.ts) so that a contact search can
+// use them without asking the plugin, and shows them on the contact. The plugin reads and writes only its
 // own fields, through CRM.getContactFields and CRM.setContactFields
 // (crm.fields.write). Storage, editors and UI for anything richer stay in the
 // plugin (CLAUDE.md section 7, 2026-12-11: the smallest hook).
@@ -165,7 +164,7 @@ export const wrapFieldView = (f: ContactFieldView) => ({
   updatedAt: f.updatedAt,
 });
 
-// For templates (#159): the contact's readable values by "<plugin>.<field>".
+// The contact's readable values by "<plugin>.<field>" (the test routes).
 export async function contactFieldValues(env: KernelEnv, contactId: string): Promise<Record<string, ContactFieldValue>> {
   return Object.fromEntries((await contactFieldsView(env, contactId)).map((f) => [`${f.plugin}.${f.name}`, f.value]));
 }

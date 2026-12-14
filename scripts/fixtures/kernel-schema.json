@@ -1,0 +1,1558 @@
+{
+ "activity": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["title", "TEXT", 1, null, 0, 0],
+   ["item", "TEXT", 0, null, 0, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["done", "INTEGER", 0, null, 0, 0],
+   ["total", "INTEGER", 0, null, 0, 0],
+   ["message", "TEXT", 0, null, 0, 0],
+   ["started_by", "TEXT", 0, null, 0, 0],
+   ["started_at", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["finished_at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "activity_plugin",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["state", 0]
+    ],
+    "sql": "CREATE INDEX activity_plugin ON activity(plugin,state)"
+   },
+   {
+    "name": "activity_started",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["started_at", 0]
+    ],
+    "sql": "CREATE INDEX activity_started ON activity(started_at)"
+   },
+   {
+    "name": "activity_state",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["state", 0],
+     ["updated_at", 0]
+    ],
+    "sql": "CREATE INDEX activity_state ON activity(state,updated_at)"
+   },
+   {
+    "name": "sqlite_autoindex_activity_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE activity(id TEXT PRIMARY KEY,plugin TEXT NOT NULL,title TEXT NOT NULL,item TEXT,state TEXT NOT NULL CHECK(state IN('running','done','failed')),done INTEGER,total INTEGER,message TEXT,started_by TEXT,started_at TEXT NOT NULL,updated_at TEXT NOT NULL,finished_at TEXT)"
+ },
+ "appearance": {
+  "columns": [
+   ["slot", "TEXT", 0, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["set_by", "TEXT", 1, null, 0, 0],
+   ["set_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_appearance_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["slot", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE appearance(slot TEXT PRIMARY KEY CHECK(slot IN('theme','layout')),plugin TEXT NOT NULL,set_by TEXT NOT NULL,set_at TEXT NOT NULL)"
+ },
+ "business_identity": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["name", "TEXT", 1, null, 0, 0],
+   ["address", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE business_identity(id INTEGER PRIMARY KEY CHECK(id = 1),name TEXT NOT NULL,address TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
+ },
+ "consents": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["contact_id", "TEXT", 1, null, 0, 0],
+   ["purpose", "TEXT", 1, null, 0, 0],
+   ["text", "TEXT", 1, null, 0, 0],
+   ["text_sha256", "TEXT", 1, null, 0, 0],
+   ["method", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["form_id", "TEXT", 1, null, 0, 0],
+   ["page_path", "TEXT", 1, null, 0, 0],
+   ["page_version_id", "TEXT", 1, null, 0, 0],
+   ["given_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "consents_contact",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0],
+     ["given_at", 0]
+    ],
+    "sql": "CREATE INDEX consents_contact ON consents(contact_id,given_at)"
+   },
+   {
+    "name": "sqlite_autoindex_consents_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["contacts", "contact_id", "id"]
+  ],
+  "sql": "CREATE TABLE consents(id TEXT PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),purpose TEXT NOT NULL,text TEXT NOT NULL,text_sha256 TEXT NOT NULL,method TEXT NOT NULL,plugin TEXT NOT NULL,form_id TEXT NOT NULL,page_path TEXT NOT NULL,page_version_id TEXT NOT NULL,given_at TEXT NOT NULL)"
+ },
+ "contact_consents": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["contact_id", "TEXT", 1, null, 0, 0],
+   ["purpose", "TEXT", 1, null, 0, 0],
+   ["channel", "TEXT", 1, null, 0, 0],
+   ["basis", "TEXT", 1, null, 0, 0],
+   ["reason", "TEXT", 0, null, 0, 0],
+   ["source", "TEXT", 1, null, 0, 0],
+   ["recorded_by", "TEXT", 0, null, 0, 0],
+   ["given_at", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "contact_consents_key",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0],
+     ["purpose", 0],
+     ["channel", 0]
+    ],
+    "sql": "CREATE INDEX contact_consents_key ON contact_consents(contact_id,purpose,channel)"
+   },
+   {
+    "name": "sqlite_autoindex_contact_consents_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["contacts", "contact_id", "id"]
+  ],
+  "sql": "CREATE TABLE contact_consents(id TEXT PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),purpose TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel = 'email'),basis TEXT NOT NULL CHECK(basis IN('express','withdrawn')),reason TEXT,source TEXT NOT NULL,recorded_by TEXT,given_at TEXT NOT NULL,created_at TEXT NOT NULL)"
+ },
+ "contact_deletion_plugins": {
+  "columns": [
+   ["deletion_id", "TEXT", 1, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 2, 0],
+   ["status", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_contact_deletion_plugins_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["deletion_id", 0],
+     ["plugin", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["contact_deletions", "deletion_id", "id"]
+  ],
+  "sql": "CREATE TABLE contact_deletion_plugins(deletion_id TEXT NOT NULL REFERENCES contact_deletions(id),plugin TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('waiting','confirmed','failed','not_subscribed','kept_data')),updated_at TEXT NOT NULL,PRIMARY KEY(deletion_id,plugin))"
+ },
+ "contact_deletions": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["deleted_by", "TEXT", 1, null, 0, 0],
+   ["deleted_at", "TEXT", 1, null, 0, 0],
+   ["event_id", "TEXT", 0, null, 0, 0],
+   ["counts", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "contact_deletions_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["deleted_at", 0]
+    ],
+    "sql": "CREATE INDEX contact_deletions_at ON contact_deletions(deleted_at)"
+   },
+   {
+    "name": "sqlite_autoindex_contact_deletions_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE contact_deletions(id TEXT PRIMARY KEY,deleted_by TEXT NOT NULL,deleted_at TEXT NOT NULL,event_id TEXT,counts TEXT NOT NULL)"
+ },
+ "contact_field_values": {
+  "columns": [
+   ["contact_id", "TEXT", 1, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 2, 0],
+   ["field", "TEXT", 1, null, 3, 0],
+   ["type", "TEXT", 1, null, 0, 0],
+   ["text_value", "TEXT", 0, null, 0, 0],
+   ["num_value", "REAL", 0, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "contact_field_values_num",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["field", 0],
+     ["num_value", 0]
+    ],
+    "sql": "CREATE INDEX contact_field_values_num ON contact_field_values(plugin,field,num_value)"
+   },
+   {
+    "name": "contact_field_values_text",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["field", 0],
+     ["text_value", 0]
+    ],
+    "sql": "CREATE INDEX contact_field_values_text ON contact_field_values(plugin,field,text_value)"
+   },
+   {
+    "name": "sqlite_autoindex_contact_field_values_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0],
+     ["plugin", 0],
+     ["field", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["contacts", "contact_id", "id"]
+  ],
+  "sql": "CREATE TABLE contact_field_values(contact_id TEXT NOT NULL REFERENCES contacts(id),plugin TEXT NOT NULL,field TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('text','number','boolean','date','choice')),text_value TEXT,num_value REAL,updated_at TEXT NOT NULL,PRIMARY KEY(contact_id,plugin,field))"
+ },
+ "contact_tags": {
+  "columns": [
+   ["contact_id", "TEXT", 1, null, 1, 0],
+   ["tag", "TEXT", 1, null, 2, 0]
+  ],
+  "indexes": [
+   {
+    "name": "contact_tags_tag",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["tag", 0],
+     ["contact_id", 0]
+    ],
+    "sql": "CREATE INDEX contact_tags_tag ON contact_tags(tag,contact_id)"
+   },
+   {
+    "name": "sqlite_autoindex_contact_tags_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0],
+     ["tag", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["contacts", "contact_id", "id"]
+  ],
+  "sql": "CREATE TABLE contact_tags(contact_id TEXT NOT NULL REFERENCES contacts(id),tag TEXT NOT NULL,PRIMARY KEY(contact_id,tag))"
+ },
+ "contacts": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["name", "TEXT", 0, null, 0, 0],
+   ["email", "TEXT", 0, null, 0, 0],
+   ["phone", "TEXT", 0, null, 0, 0],
+   ["notes", "TEXT", 0, null, 0, 0],
+   [
+    "tags",
+    "TEXT",
+    1,
+    "'[]'",
+    0,
+    0
+   ],
+   ["created_by", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_contacts_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_contacts_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["email", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_contacts_3",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["phone", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE contacts(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,phone TEXT UNIQUE,notes TEXT,tags TEXT NOT NULL DEFAULT '[]',created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
+ },
+ "do_not_contact": {
+  "columns": [
+   ["fingerprint", "TEXT", 0, null, 1, 0],
+   ["channel", "TEXT", 1, null, 0, 0],
+   ["added_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_do_not_contact_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["fingerprint", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE do_not_contact(fingerprint TEXT PRIMARY KEY,channel TEXT NOT NULL CHECK(channel = 'email'),added_at TEXT NOT NULL)"
+ },
+ "do_not_contact_removals": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["fingerprint", "TEXT", 1, null, 0, 0],
+   ["channel", "TEXT", 1, null, 0, 0],
+   ["listed_at", "TEXT", 1, null, 0, 0],
+   ["removed_by", "TEXT", 1, null, 0, 0],
+   ["removed_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "do_not_contact_removals_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["removed_at", 0]
+    ],
+    "sql": "CREATE INDEX do_not_contact_removals_at ON do_not_contact_removals(removed_at)"
+   },
+   {
+    "name": "sqlite_autoindex_do_not_contact_removals_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE do_not_contact_removals(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel = 'email'),listed_at TEXT NOT NULL,removed_by TEXT NOT NULL,removed_at TEXT NOT NULL)"
+ },
+ "email_sender": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["from_address", "TEXT", 1, null, 0, 0],
+   ["from_name", "TEXT", 0, null, 0, 0],
+   ["reply_to", "TEXT", 0, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE email_sender(id INTEGER PRIMARY KEY CHECK(id = 1),from_address TEXT NOT NULL,from_name TEXT,reply_to TEXT,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
+ },
+ "events": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["type", "TEXT", 1, null, 0, 0],
+   ["source", "TEXT", 1, null, 0, 0],
+   ["payload", "TEXT", 1, null, 0, 0],
+   ["occurred_at", "TEXT", 1, null, 0, 0],
+   ["root_id", "TEXT", 1, null, 0, 0],
+   ["depth", "INTEGER", 1, null, 0, 0],
+   ["chain", "TEXT", 1, null, 0, 0],
+   ["caused_by", "TEXT", 0, null, 0, 0],
+   ["status", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "events_caused_by",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["caused_by", 0],
+     ["occurred_at", 0]
+    ],
+    "sql": "CREATE INDEX events_caused_by ON events(caused_by,occurred_at)"
+   },
+   {
+    "name": "sqlite_autoindex_events_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE events(id TEXT PRIMARY KEY,type TEXT NOT NULL,source TEXT NOT NULL,payload TEXT NOT NULL,occurred_at TEXT NOT NULL,root_id TEXT NOT NULL,depth INTEGER NOT NULL,chain TEXT NOT NULL,caused_by TEXT,status TEXT NOT NULL)"
+ },
+ "files": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["name", "TEXT", 1, null, 0, 0],
+   ["content_type", "TEXT", 1, null, 0, 0],
+   ["size", "INTEGER", 1, null, 0, 0],
+   ["source", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 0, null, 0, 0],
+   ["source_url", "TEXT", 0, null, 0, 0],
+   ["added_by", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "files_created",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["created_at", 0],
+     ["id", 0]
+    ],
+    "sql": "CREATE INDEX files_created ON files(created_at,id)"
+   },
+   {
+    "name": "sqlite_autoindex_files_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE files(id TEXT PRIMARY KEY,name TEXT NOT NULL,content_type TEXT NOT NULL,size INTEGER NOT NULL,source TEXT NOT NULL CHECK(source IN('upload','import')),plugin TEXT,source_url TEXT,added_by TEXT,created_at TEXT NOT NULL)"
+ },
+ "form_counters": {
+  "columns": [
+   ["key", "TEXT", 1, null, 1, 0],
+   ["window_start", "INTEGER", 1, null, 2, 0],
+   ["lim", "INTEGER", 1, null, 0, 0],
+   ["n", "INTEGER", 1, null, 0, 0],
+   ["ends_at", "INTEGER", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "form_counters_ends",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["ends_at", 0]
+    ],
+    "sql": "CREATE INDEX form_counters_ends ON form_counters(ends_at)"
+   },
+   {
+    "name": "sqlite_autoindex_form_counters_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["key", 0],
+     ["window_start", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE form_counters(key TEXT NOT NULL,window_start INTEGER NOT NULL,lim INTEGER NOT NULL,n INTEGER NOT NULL,ends_at INTEGER NOT NULL,PRIMARY KEY(key,window_start))"
+ },
+ "item_approvals": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["item_id", "TEXT", 1, null, 0, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["digest", "TEXT", 1, null, 0, 0],
+   ["purpose", "TEXT", 1, null, 0, 0],
+   ["business", "TEXT", 1, null, 0, 0],
+   ["recipients", "INTEGER", 1, null, 0, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["reason", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["approved_at", "TEXT", 0, null, 0, 0],
+   ["ended_at", "TEXT", 0, null, 0, 0],
+   ["ended_by", "TEXT", 0, null, 0, 0],
+   ["sender", "TEXT", 0, null, 0, 0],
+   ["on_trigger", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "item_approvals_item",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["item_id", 0],
+     ["state", 0]
+    ],
+    "sql": "CREATE INDEX item_approvals_item ON item_approvals(item_id,state)"
+   },
+   {
+    "name": "item_approvals_plugin",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["state", 0]
+    ],
+    "sql": "CREATE INDEX item_approvals_plugin ON item_approvals(plugin,state)"
+   },
+   {
+    "name": "sqlite_autoindex_item_approvals_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE item_approvals(id TEXT PRIMARY KEY,item_id TEXT NOT NULL,kind TEXT NOT NULL,plugin TEXT NOT NULL,digest TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),business TEXT NOT NULL,recipients INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','active','rejected','expired','withdrawn','changed','replaced')),reason TEXT,created_at TEXT NOT NULL,approved_at TEXT,ended_at TEXT,ended_by TEXT,sender TEXT,on_trigger TEXT)"
+ },
+ "item_audience": {
+  "columns": [
+   ["approval_id", "TEXT", 1, null, 1, 0],
+   ["contact_id", "TEXT", 1, null, 2, 0],
+   ["address", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "item_audience_contact",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0]
+    ],
+    "sql": "CREATE INDEX item_audience_contact ON item_audience(contact_id)"
+   },
+   {
+    "name": "sqlite_autoindex_item_audience_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["approval_id", 0],
+     ["contact_id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE item_audience(approval_id TEXT NOT NULL,contact_id TEXT NOT NULL,address TEXT NOT NULL,PRIMARY KEY(approval_id,contact_id))"
+ },
+ "kept_plugin_data": {
+  "columns": [
+   ["name", "TEXT", 0, null, 1, 0],
+   ["display_name", "TEXT", 1, null, 0, 0],
+   ["version", "TEXT", 1, null, 0, 0],
+   ["uninstalled_at", "TEXT", 1, null, 0, 0],
+   ["delete_after", "TEXT", 1, null, 0, 0],
+   ["uninstalled_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_kept_plugin_data_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["name", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE kept_plugin_data(name TEXT PRIMARY KEY,display_name TEXT NOT NULL,version TEXT NOT NULL,uninstalled_at TEXT NOT NULL,delete_after TEXT NOT NULL,uninstalled_by TEXT NOT NULL)"
+ },
+ "login_attempts": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["key", "TEXT", 1, null, 0, 0],
+   ["at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "login_attempts_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX login_attempts_at ON login_attempts(at)"
+   },
+   {
+    "name": "login_attempts_key",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["key", 0],
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX login_attempts_key ON login_attempts(key,at)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE login_attempts(id INTEGER PRIMARY KEY,key TEXT NOT NULL,at TEXT NOT NULL)"
+ },
+ "mcp_tokens": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["user_id", "TEXT", 1, null, 0, 0],
+   ["token_hash", "TEXT", 1, null, 0, 0],
+   ["label", "TEXT", 1, null, 0, 0],
+   ["created_by", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["last_used_at", "TEXT", 0, null, 0, 0],
+   ["revoked_at", "TEXT", 0, null, 0, 0],
+   ["may_approve", "INTEGER", 1, "0", 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "mcp_tokens_user",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["user_id", 0]
+    ],
+    "sql": "CREATE INDEX mcp_tokens_user ON mcp_tokens(user_id)"
+   },
+   {
+    "name": "sqlite_autoindex_mcp_tokens_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_mcp_tokens_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["token_hash", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["users", "user_id", "id"]
+  ],
+  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0)"
+ },
+ "media_settings": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["max_file_bytes", "INTEGER", 1, null, 0, 0],
+   ["quota_bytes", "INTEGER", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE media_settings(id INTEGER PRIMARY KEY CHECK(id = 1),max_file_bytes INTEGER NOT NULL,quota_bytes INTEGER NOT NULL,updated_by TEXT NOT NULL,updated_at TEXT NOT NULL)"
+ },
+ "notifications": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["user_id", "TEXT", 1, null, 0, 0],
+   ["source", "TEXT", 1, null, 0, 0],
+   ["title", "TEXT", 1, null, 0, 0],
+   ["body", "TEXT", 1, null, 0, 0],
+   ["link", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["read_at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "notifications_user",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["user_id", 0],
+     ["created_at", 0]
+    ],
+    "sql": "CREATE INDEX notifications_user ON notifications(user_id,created_at)"
+   },
+   {
+    "name": "sqlite_autoindex_notifications_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["users", "user_id", "id"]
+  ],
+  "sql": "CREATE TABLE notifications(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,link TEXT,created_at TEXT NOT NULL,read_at TEXT)"
+ },
+ "plugin_log": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["at", "TEXT", 1, null, 0, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["message", "TEXT", 1, null, 0, 0],
+   ["data", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "plugin_log_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX plugin_log_at ON plugin_log(at)"
+   },
+   {
+    "name": "plugin_log_kind",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["kind", 0],
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX plugin_log_kind ON plugin_log(plugin,kind,at)"
+   },
+   {
+    "name": "plugin_log_plugin",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX plugin_log_plugin ON plugin_log(plugin,at)"
+   },
+   {
+    "name": "sqlite_autoindex_plugin_log_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE plugin_log(id TEXT PRIMARY KEY,plugin TEXT NOT NULL,at TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,data TEXT)"
+ },
+ "plugins": {
+  "columns": [
+   ["name", "TEXT", 0, null, 1, 0],
+   ["display_name", "TEXT", 1, null, 0, 0],
+   ["version", "TEXT", 1, null, 0, 0],
+   ["manifest", "TEXT", 1, null, 0, 0],
+   ["installed_at", "TEXT", 1, null, 0, 0],
+   ["icon", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_plugins_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["name", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE plugins(name TEXT PRIMARY KEY,display_name TEXT NOT NULL,version TEXT NOT NULL,manifest TEXT NOT NULL,installed_at TEXT NOT NULL,icon TEXT)"
+ },
+ "preview_loads": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["created_by", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "preview_loads_user",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["created_by", 0],
+     ["created_at", 0]
+    ],
+    "sql": "CREATE INDEX preview_loads_user ON preview_loads(created_by,created_at)"
+   },
+   {
+    "name": "sqlite_autoindex_preview_loads_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE preview_loads(id TEXT PRIMARY KEY,created_by TEXT NOT NULL,created_at TEXT NOT NULL)"
+ },
+ "previews": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["created_by", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["expires_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "previews_user",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["created_by", 0],
+     ["expires_at", 0]
+    ],
+    "sql": "CREATE INDEX previews_user ON previews(created_by,expires_at)"
+   },
+   {
+    "name": "sqlite_autoindex_previews_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE previews(id TEXT PRIMARY KEY,created_by TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL)"
+ },
+ "public_files": {
+  "columns": [
+   ["file_id", "TEXT", 0, null, 1, 0],
+   ["published_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_public_files_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["file_id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE public_files(file_id TEXT PRIMARY KEY,published_at TEXT NOT NULL)"
+ },
+ "published_pages": {
+  "columns": [
+   ["path", "TEXT", 0, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["title", "TEXT", 1, null, 0, 0],
+   ["document", "TEXT", 1, null, 0, 0],
+   ["form", "TEXT", 1, null, 0, 0],
+   ["approval_id", "TEXT", 1, null, 0, 0],
+   ["published_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "published_pages_plugin",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0]
+    ],
+    "sql": "CREATE INDEX published_pages_plugin ON published_pages(plugin)"
+   },
+   {
+    "name": "sqlite_autoindex_published_pages_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["path", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE published_pages(path TEXT PRIMARY KEY,plugin TEXT NOT NULL,title TEXT NOT NULL,document TEXT NOT NULL,form TEXT NOT NULL,approval_id TEXT NOT NULL,published_at TEXT NOT NULL)"
+ },
+ "send_counters": {
+  "columns": [
+   ["key", "TEXT", 1, null, 1, 0],
+   ["day", "INTEGER", 1, null, 2, 0],
+   ["n", "INTEGER", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_send_counters_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["key", 0],
+     ["day", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE send_counters(key TEXT NOT NULL,day INTEGER NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(key,day))"
+ },
+ "sender_identities": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["channel", "TEXT", 1, null, 0, 0],
+   ["address", "TEXT", 1, null, 0, 0],
+   ["name", "TEXT", 0, null, 0, 0],
+   ["reply_to", "TEXT", 0, null, 0, 0],
+   ["users", "TEXT", 0, null, 0, 0],
+   ["checked", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["requested_by", "TEXT", 0, null, 0, 0],
+   ["approval_id", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_sender_identities_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_sender_identities_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["channel", 0],
+     ["address", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE sender_identities(id TEXT PRIMARY KEY,channel TEXT NOT NULL CHECK(channel IN('email')),address TEXT NOT NULL,name TEXT,reply_to TEXT,users TEXT,checked TEXT NOT NULL CHECK(checked IN('declared')),created_at TEXT NOT NULL,requested_by TEXT,approval_id TEXT NOT NULL,UNIQUE(channel,address))"
+ },
+ "sending_limit_changes": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["at", "TEXT", 1, null, 0, 0],
+   ["by", "TEXT", 1, null, 0, 0],
+   ["setting", "TEXT", 1, null, 0, 0],
+   ["from_value", "INTEGER", 1, null, 0, 0],
+   ["to_value", "INTEGER", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sending_limit_changes_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX sending_limit_changes_at ON sending_limit_changes(at)"
+   },
+   {
+    "name": "sqlite_autoindex_sending_limit_changes_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE sending_limit_changes(id TEXT PRIMARY KEY,at TEXT NOT NULL,by TEXT NOT NULL,setting TEXT NOT NULL,from_value INTEGER NOT NULL,to_value INTEGER NOT NULL)"
+ },
+ "sending_settings": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["send_recipients", "INTEGER", 1, null, 0, 0],
+   ["daily_messages", "INTEGER", 1, null, 0, 0],
+   ["pending_per_plugin", "INTEGER", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
+ },
+ "sends": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["approval_id", "TEXT", 1, null, 0, 0],
+   ["item_id", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["contact_id", "TEXT", 1, null, 0, 0],
+   ["address", "TEXT", 1, null, 0, 0],
+   ["event_id", "TEXT", 0, null, 0, 0],
+   ["once_key", "TEXT", 1, null, 0, 0],
+   ["purpose", "TEXT", 1, null, 0, 0],
+   ["subject", "TEXT", 1, null, 0, 0],
+   ["html", "TEXT", 1, null, 0, 0],
+   ["text", "TEXT", 1, null, 0, 0],
+   ["status", "TEXT", 1, null, 0, 0],
+   ["reason", "TEXT", 0, null, 0, 0],
+   ["lease", "TEXT", 0, null, 0, 0],
+   ["provider_ref", "TEXT", 0, null, 0, 0],
+   ["waiting_until", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sends_approval",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["approval_id", 0],
+     ["status", 0]
+    ],
+    "sql": "CREATE INDEX sends_approval ON sends(approval_id,status)"
+   },
+   {
+    "name": "sends_contact",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0]
+    ],
+    "sql": "CREATE INDEX sends_contact ON sends(contact_id)"
+   },
+   {
+    "name": "sends_item",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["item_id", 0],
+     ["status", 0]
+    ],
+    "sql": "CREATE INDEX sends_item ON sends(item_id,status)"
+   },
+   {
+    "name": "sends_once",
+    "unique": 1,
+    "origin": "c",
+    "partial": 1,
+    "columns": [
+     ["once_key", 0]
+    ],
+    "sql": "CREATE UNIQUE INDEX sends_once ON sends(once_key)WHERE status IN('queued','sending','sent','unknown')"
+   },
+   {
+    "name": "sends_status",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["status", 0],
+     ["created_at", 0]
+    ],
+    "sql": "CREATE INDEX sends_status ON sends(status,created_at)"
+   },
+   {
+    "name": "sqlite_autoindex_sends_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE sends(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,address TEXT NOT NULL,event_id TEXT,once_key TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),subject TEXT NOT NULL,html TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('queued','sending','sent','skipped','failed','unknown','cancelled')),reason TEXT,lease TEXT,provider_ref TEXT,waiting_until TEXT,created_at TEXT NOT NULL,at TEXT)"
+ },
+ "sessions": {
+  "columns": [
+   ["token_hash", "TEXT", 0, null, 1, 0],
+   ["user_id", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["expires_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sessions_expires",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["expires_at", 0]
+    ],
+    "sql": "CREATE INDEX sessions_expires ON sessions(expires_at)"
+   },
+   {
+    "name": "sessions_user",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["user_id", 0]
+    ],
+    "sql": "CREATE INDEX sessions_user ON sessions(user_id)"
+   },
+   {
+    "name": "sqlite_autoindex_sessions_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["token_hash", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [
+   ["users", "user_id", "id"]
+  ],
+  "sql": "CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,expires_at TEXT NOT NULL)"
+ },
+ "suppressions": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["channel", "TEXT", 1, null, 0, 0],
+   ["fingerprint", "TEXT", 1, null, 0, 0],
+   ["address", "TEXT", 0, null, 0, 0],
+   ["reason", "TEXT", 1, null, 0, 0],
+   ["source", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["removed_at", "TEXT", 0, null, 0, 0],
+   ["removed_by", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_suppressions_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_suppressions_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["channel", 0],
+     ["fingerprint", 0],
+     ["reason", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "suppressions_active",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["removed_at", 0],
+     ["created_at", 0]
+    ],
+    "sql": "CREATE INDEX suppressions_active ON suppressions(removed_at,created_at)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE suppressions(id TEXT PRIMARY KEY,channel TEXT NOT NULL CHECK(channel = 'email'),fingerprint TEXT NOT NULL,address TEXT,reason TEXT NOT NULL CHECK(reason IN('hard_bounce','complaint')),source TEXT NOT NULL,created_at TEXT NOT NULL,removed_at TEXT,removed_by TEXT,UNIQUE(channel,fingerprint,reason))"
+ },
+ "thing_links": {
+  "columns": [
+   ["from_id", "TEXT", 1, null, 1, 0],
+   ["field", "TEXT", 1, null, 2, 0],
+   ["to_id", "TEXT", 1, null, 3, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_thing_links_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["from_id", 0],
+     ["field", 0],
+     ["to_id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "thing_links_to",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["to_id", 0]
+    ],
+    "sql": "CREATE INDEX thing_links_to ON thing_links(to_id)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE thing_links(from_id TEXT NOT NULL,field TEXT NOT NULL,to_id TEXT NOT NULL,PRIMARY KEY(from_id,field,to_id))"
+ },
+ "things": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["owner", "TEXT", 1, null, 0, 0],
+   ["name", "TEXT", 1, null, 0, 0],
+   ["data", "TEXT", 1, null, 0, 0],
+   ["created_by", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 0, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["revision", "INTEGER", 1, "1", 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_things_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "things_kind_name",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["kind", 0],
+     ["name", 0]
+    ],
+    "sql": "CREATE INDEX things_kind_name ON things(kind,name)"
+   },
+   {
+    "name": "things_kind_owner",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["kind", 0],
+     ["owner", 0]
+    ],
+    "sql": "CREATE INDEX things_kind_owner ON things(kind,owner)"
+   },
+   {
+    "name": "things_kind_updated",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["kind", 0],
+     ["updated_at", 0]
+    ],
+    "sql": "CREATE INDEX things_kind_updated ON things(kind,updated_at)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE things(id TEXT PRIMARY KEY,kind TEXT NOT NULL,owner TEXT NOT NULL,name TEXT NOT NULL,data TEXT NOT NULL,created_by TEXT,created_at TEXT NOT NULL,updated_by TEXT,updated_at TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1)"
+ },
+ "timeline": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["contact_id", "TEXT", 1, null, 0, 0],
+   ["source", "TEXT", 1, null, 0, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["summary", "TEXT", 1, null, 0, 0],
+   ["data", "TEXT", 0, null, 0, 0],
+   ["at", "TEXT", 1, null, 0, 0],
+   ["seq", "INTEGER", 1, null, 0, 0],
+   ["origin", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_timeline_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "timeline_contact",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0],
+     ["at", 0],
+     ["seq", 0]
+    ],
+    "sql": "CREATE INDEX timeline_contact ON timeline(contact_id,at,seq)"
+   },
+   {
+    "name": "timeline_contact_kind",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["contact_id", 0],
+     ["source", 0],
+     ["kind", 0],
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX timeline_contact_kind ON timeline(contact_id,source,kind,at)"
+   }
+  ],
+  "foreignKeys": [
+   ["contacts", "contact_id", "id"]
+  ],
+  "sql": "CREATE TABLE timeline(id TEXT PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),source TEXT NOT NULL,kind TEXT NOT NULL,summary TEXT NOT NULL,data TEXT,at TEXT NOT NULL,seq INTEGER NOT NULL,origin TEXT)"
+ },
+ "users": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["email", "TEXT", 1, null, 0, 0],
+   ["name", "TEXT", 1, null, 0, 0],
+   ["role", "TEXT", 1, null, 0, 0],
+   ["pw_hash", "TEXT", 0, null, 0, 0],
+   ["pw_salt", "TEXT", 0, null, 0, 0],
+   ["pw_iterations", "INTEGER", 0, null, 0, 0],
+   ["invite_hash", "TEXT", 0, null, 0, 0],
+   ["invite_expires_at", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["pw_algorithm", "TEXT", 0, null, 0, 0],
+   ["disabled_at", "TEXT", 0, null, 0, 0],
+   ["disabled_by", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_users_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_users_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["email", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_users_3",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["invite_hash", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN('owner','marketer','staff')),pw_hash TEXT,pw_salt TEXT,pw_iterations INTEGER,invite_hash TEXT UNIQUE,invite_expires_at TEXT,created_at TEXT NOT NULL,pw_algorithm TEXT,disabled_at TEXT,disabled_by TEXT)"
+ },
+ "vault": {
+  "columns": [
+   ["plugin", "TEXT", 1, null, 1, 0],
+   ["name", "TEXT", 1, null, 2, 0],
+   ["iv", "TEXT", 1, null, 0, 0],
+   ["ciphertext", "TEXT", 1, null, 0, 0],
+   ["key_version", "INTEGER", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_vault_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["name", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE vault(plugin TEXT NOT NULL,name TEXT NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,key_version INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,PRIMARY KEY(plugin,name))"
+ },
+ "workflow_runs": {
+  "columns": [
+   ["instance_id", "TEXT", 0, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["workflow", "TEXT", 1, null, 0, 0],
+   ["phase", "TEXT", 1, null, 0, 0],
+   ["outcome", "TEXT", 0, null, 0, 0],
+   ["started_at", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_workflow_runs_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["instance_id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "workflow_runs_plugin",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["started_at", 0]
+    ],
+    "sql": "CREATE INDEX workflow_runs_plugin ON workflow_runs(plugin,started_at)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE workflow_runs(instance_id TEXT PRIMARY KEY,plugin TEXT NOT NULL,workflow TEXT NOT NULL,phase TEXT NOT NULL,outcome TEXT,started_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
+ }
+}
