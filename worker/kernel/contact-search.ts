@@ -21,6 +21,40 @@ const bad = (m: string): never => {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const short = (v: unknown, what: string, max = 100): string => (typeof v === "string" && v.length >= 1 && v.length <= max ? v : bad(`${what} must be text of 1 to ${max} characters`));
 
+// Issue #295: the filters of the app's contact list (GET /api/contacts):
+// a tag, and a value of any installed plugin's choice contact field
+// ("<plugin>.<field>"). Conditions on `c`, the contacts row. A value kept
+// from before its field's type changed is not read, so it is not matched.
+export type ContactListFilters = { tag?: string; fields?: Record<string, string> };
+export async function contactListConditions(env: KernelEnv, q: ContactListFilters): Promise<{ sql: string; binds: unknown[] }[]> {
+  const out: { sql: string; binds: unknown[] }[] = [];
+  if (q.tag !== undefined) out.push({ sql: "EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)", binds: [short(q.tag, "tag", 60)] });
+  const entries = Object.entries(q.fields ?? {});
+  if (entries.length === 0) return out;
+  if (entries.length > 10) bad("at most 10 field filters");
+  const declared = new Map<string, { type: string; options?: readonly string[] }>();
+  for (const p of await installedPlugins(env)) for (const f of p.manifest.contactFields ?? []) declared.set(`${p.name}.${f.name}`, f);
+  for (const [key, value] of entries) {
+    const d = declared.get(key) ?? bad(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
+    if (d.type !== "choice") bad(`${key} is a ${d.type} field; the list filters by choice fields`);
+    if (!(d.options ?? []).includes(value)) bad(`${key}: ${value} is not one of its options`);
+    const dot = key.indexOf(".");
+    out.push({ sql: "EXISTS (SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = 'choice' AND v.text_value = ?)", binds: [key.slice(0, dot), key.slice(dot + 1), value] });
+  }
+  return out;
+}
+
+// What the contact list's filter bar offers: the 50 most used tags, and
+// each installed plugin's choice contact fields with their options.
+export type ContactFilterInfo = { tags: string[]; fields: { plugin: string; displayName: string; field: string; title: string; values: string[] }[] };
+export async function contactFilters(env: KernelEnv): Promise<ContactFilterInfo> {
+  const db = await database(env);
+  const tags = (await db.prepare("SELECT tag, COUNT(*) AS n FROM contact_tags GROUP BY tag ORDER BY n DESC, tag LIMIT 50").all<{ tag: string }>()).results.map((r) => r.tag).sort();
+  const fields: ContactFilterInfo["fields"] = [];
+  for (const p of await installedPlugins(env)) for (const f of p.manifest.contactFields ?? []) if (f.type === "choice") fields.push({ plugin: p.name, displayName: p.displayName, field: f.name, title: f.title, values: f.options ?? [] });
+  return { tags, fields };
+}
+
 // `by`: a plugin's call (CRM.searchContacts). It may match only its own
 // contact fields, and timeline entries only with crm.timeline.read.
 export async function searchContacts(env: KernelEnv, input: unknown, by?: { plugin: string; timeline: boolean }, now = Date.now()): Promise<ContactSearchResult> {

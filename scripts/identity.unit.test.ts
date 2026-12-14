@@ -51,10 +51,11 @@ describe("schema (issue #294)", () => {
   });
 
   test("a database that recorded the folded steps starts without running anything, and keeps its rows", async () => {
-    // What every step through 0042 left: the same tables (the snapshot above
-    // was taken from them), with their names recorded.
+    // What every step through 0042 left: the tables 0043_schema makes, with
+    // their names recorded. Steps after 0043_schema (0044_file_fields, issue
+    // #295) then run as on any database.
     const db = fakeD1();
-    await migrate(db as any);
+    await migrate(db as any, KERNEL_MIGRATIONS.slice(0, 1));
     db.raw.prepare("DELETE FROM _kernel_migrations").run();
     for (const n of FOLDED) db.raw.prepare("INSERT INTO _kernel_migrations (name, applied_at) VALUES (?, ?)").run(n, now());
     await insertUser(db, { id: "u1", email: "old@example.test", role: "owner", password: "old-password-123" });
@@ -65,9 +66,14 @@ describe("schema (issue #294)", () => {
     const env = { DB: db } as any;
     await database(env);
     await migrate(db as any);
-    assert.equal(master(db), before.master, "no statement ran");
+    // 0043_schema did not run: everything it made is as it was; only the
+    // later steps added their tables.
+    const later = new Set(["file_field_values", "file_field_values_text", "file_field_tags", "file_field_tags_tag"]);
+    const kept = (m: string) => JSON.stringify((JSON.parse(m) as { name: string; tbl_name?: string }[]).filter((r) => !later.has(r.name) && !r.name.startsWith("sqlite_autoindex_file_field")));
+    assert.equal(kept(master(db)), kept(before.master), "0043_schema did not run");
+    assert.deepEqual(schemaOf(db), JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8")), "the later steps ran");
     assert.equal(rows(), before.rows);
-    assert.deepEqual(recorded(db), [...FOLDED, "0043_schema"].sort());
+    assert.deepEqual(recorded(db), [...FOLDED, ...KERNEL_MIGRATIONS.map((m) => m.name)].sort());
     assert.equal((await checkLogin(env, { email: "old@example.test", password: "old-password-123" })).ok, true);
   });
 

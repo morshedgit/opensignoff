@@ -1016,7 +1016,7 @@ describe("pages manage the plugin (issue #287)", () => {
   test("a page with menu.section is refused, with the rule as the message", () => {
     const b = mutate((p) => (p.ui.pages[1].menu = { section: "Marketing", order: 1 }));
     expectOnly(b, "ui.page-menu", { file: "ui.json", path: "/pages/1/menu" });
-    assert.equal(validateBundle(b).errors[0].message, "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.");
+    assert.equal(validateBundle(b).errors[0].message, "Pages manage the plugin itself and appear on its own screen. User data appears only in the app's own screens: put it in a kind, or in file or contact fields.");
   });
 
   test("a settings page is valid; settings is a boolean", () => {

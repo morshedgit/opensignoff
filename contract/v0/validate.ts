@@ -125,6 +125,11 @@ export type Manifest = {
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
   // Details the plugin keeps on contacts.
   contactFields?: ContactFieldDecl[];
+  // Issue #295 (added since 0.7): what the plugin adds to the app's Media
+  // and Contacts screens: details it keeps on files, and actions on a file
+  // or a contact.
+  media?: { fields?: FileFieldDecl[]; actions?: string[] };
+  contacts?: { actions?: string[] };
   // Its own kinds of thing in the store (docs/store.md).
   store?: StoreDecl;
   // Issue #259: design values for the app, and how the app lays out what
@@ -207,6 +212,54 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
       return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
     case "choice":
       return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o) => JSON.stringify(o)).join(", ")}`;
+    default:
+      return `${(field as { name: string }).name} has an unknown type`;
+  }
+}
+
+// Issue #295 (added since 0.7): a detail a plugin keeps on files, typed like
+// a store field, plus `tags` (a list of short labels) for Media's filters.
+// The kernel stores the values under "<plugin>.<name>".
+export type FileFieldType = "text" | "longtext" | "number" | "boolean" | "date" | "choice" | "tags";
+export type FileFieldDecl = { name: string; title: string; description?: string; type: FileFieldType; max?: number; min?: number; options?: string[] };
+export type FileFieldValue = string | number | boolean | string[];
+export const FILE_FIELD_DEFAULT_MAX: Partial<Record<FileFieldType, number>> = { text: 200, longtext: 2000 };
+export const FILE_FIELD_TEXT_CEILING = 5000;
+export const FILE_TAGS_MAX = 20;
+export const FILE_TAG_MAX = 40;
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+const CONTROL_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+// Why `value` cannot be stored in `field`, or null. Shared by the kernel's
+// MEDIA stub, the app's route and the preview, so a value that passes once
+// passes everywhere. A text is never empty: null clears a field.
+export function fileFieldProblem(field: FileFieldDecl, value: unknown): string | null {
+  const max = field.max ?? FILE_FIELD_DEFAULT_MAX[field.type];
+  switch (field.type) {
+    case "text":
+      return typeof value === "string" && value.trim() !== "" && value.length <= max! && !LINE_BREAK.test(value) && !CONTROL_CHAR.test(value) ? null : `${field.name} is a text field: one line of 1 to ${max} characters`;
+    case "longtext":
+      return typeof value === "string" && value.trim() !== "" && value.length <= max! && !CONTROL_CHAR.test(value.replace(/[\t\r]/g, "")) ? null : `${field.name} is a longtext field: 1 to ${max} characters`;
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${field.name} is a number field: a finite number`;
+      if (field.min !== undefined && value < field.min) return `${field.name} must be at least ${field.min}`;
+      if (field.max !== undefined && value > field.max) return `${field.name} must be at most ${field.max}`;
+      return null;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${field.name} is a boolean field: true or false`;
+    case "date":
+      return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
+    case "choice":
+      return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o) => JSON.stringify(o)).join(", ")}`;
+    case "tags": {
+      const ok =
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= FILE_TAGS_MAX &&
+        value.every((t) => typeof t === "string" && t.trim() === t && t.length >= 1 && t.length <= FILE_TAG_MAX && !LINE_BREAK.test(t) && !CONTROL_CHAR.test(t)) &&
+        new Set(value).size === value.length;
+      return ok ? null : `${field.name} is a tags field: a list of 1 to ${FILE_TAGS_MAX} different tags, each one line of 1 to ${FILE_TAG_MAX} characters with no spaces at either end`;
+    }
     default:
       return `${(field as { name: string }).name} has an unknown type`;
   }
@@ -382,10 +435,11 @@ function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
 
-// Issue #287: a page manages the plugin itself; what it keeps for the user
-// is a kind, edited on the kind's own screens. A ui.json page with a menu
-// is refused (ui.page-menu) with this message.
-export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+// Issues #287 and #295: a page manages the plugin itself; user data appears
+// only inside the app's own screens, through the mounts the contract
+// declares (a kind's screens, fields and actions in Media and Contacts). A
+// ui.json page with a menu is refused (ui.page-menu) with this message.
+export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. User data appears only in the app's own screens: put it in a kind, or in file or contact fields.";
 
 // How much reading the page check may do for one bundle, in characters
 // scanned. Every pass over worker.ts is linear; this bounds what nesting
@@ -776,6 +830,36 @@ function checkManifest(m: Manifest, add: Add): void {
   } else if (scopes.has("crm.fields.write")) {
     add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
   }
+
+  // Issue #295: file fields and their scope come together, as contact
+  // fields do.
+  if (m.media?.fields) {
+    needScope("media.fields", "/media/fields", "media.fields");
+    unique(m.media.fields, "/media/fields", "name");
+    m.media.fields.forEach((f, i) => {
+      const at = `/media/fields/${i}`;
+      if ((f.type === "choice") !== (f.options !== undefined)) add("manifest.file-field", F, at, "options belong to a choice field, and a choice field needs them");
+      if (f.min !== undefined && f.type !== "number") add("manifest.file-field", F, `${at}/min`, "min is only for number fields");
+      if (f.max !== undefined && !["text", "longtext", "number"].includes(f.type)) add("manifest.file-field", F, `${at}/max`, "max is only for text, longtext and number fields");
+      if (f.max !== undefined && (f.type === "text" || f.type === "longtext") && !(Number.isInteger(f.max) && f.max >= 1 && f.max <= FILE_FIELD_TEXT_CEILING)) add("manifest.file-field", F, `${at}/max`, `the most characters is a whole number from 1 to ${FILE_FIELD_TEXT_CEILING}`);
+    });
+  } else if (scopes.has("media.fields")) {
+    add("manifest.file-field", F, "/scopes", "media.fields is declared but the manifest lists no media.fields");
+  }
+  // Issue #295: actions on a file or a contact are the plugin's own, take
+  // the id under fileId or contactId (the app sends it), and ask for
+  // nothing under that name.
+  const mountActions = (names: string[] | undefined, path: string, key: "fileId" | "contactId", what: string) =>
+    (names ?? []).forEach((n, i) => {
+      const a = actions.get(n);
+      if (!a) return add("manifest.mount-action", F, `${path}/${i}`, `no action named "${n}"`);
+      const props = (a.inputSchema.properties ?? {}) as Record<string, unknown>;
+      if (!Object.hasOwn(props, key)) add("manifest.mount-action", F, `${path}/${i}`, `"${n}" runs on a ${what}: its inputSchema needs a ${key} property (the app sends the ${what}'s id under it)`);
+      const j = (a.input ?? []).findIndex((f) => f.name === key);
+      if (j >= 0) add("manifest.action-input", F, `/actions/${m.actions.indexOf(a)}/input/${j}/name`, `an input may not be named "${key}": the app sends the ${what}'s id under it`);
+    });
+  mountActions(m.media?.actions, "/media/actions", "fileId", "file");
+  mountActions(m.contacts?.actions, "/contacts/actions", "contactId", "contact");
 
   // Per-action roles. An Owner can always run every
   // action, so a list that leaves the Owner out is refused rather than
@@ -1305,6 +1389,9 @@ export type UpgradeReport = BundleReport & {
   // Names of installed contact fields the new version no longer declares.
   // Their values are kept but not read; no consent is needed.
   removedFields: string[];
+  // Issue #295: the same for file fields (manifest.media.fields).
+  changedFileFields: string[];
+  removedFileFields: string[];
   // The store declaration (its kinds) is new, changed or removed.
   changedStore: boolean;
   needsConsent: boolean;
@@ -1367,6 +1454,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldFields = new Map((before?.contactFields ?? []).map((f) => [f.name, canonicalJson(f)]));
   const changedFields = (after?.contactFields ?? []).filter((f) => oldFields.get(f.name) !== canonicalJson(f)).map((f) => f.name);
   const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
+  const oldFileFields = new Map((before?.media?.fields ?? []).map((f) => [f.name, canonicalJson(f)]));
+  const changedFileFields = (after?.media?.fields ?? []).filter((f) => oldFileFields.get(f.name) !== canonicalJson(f)).map((f) => f.name);
+  const removedFileFields = [...oldFileFields.keys()].filter((n) => !(after?.media?.fields ?? []).some((f) => f.name === n));
   // A first install (no `before`) is not an upgrade: the install card shows
   // the whole description.
   // A kind's detail is layout only (issue #260): a change to it alone needs
@@ -1391,8 +1481,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     loosenedEvents,
     changedFields,
     removedFields,
+    changedFileFields,
+    removedFileFields,
     changedStore,
-    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length > 0,
+    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length + changedFileFields.length > 0,
   };
 }
 

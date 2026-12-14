@@ -43,7 +43,10 @@ import {
   type Role,
   type User,
 } from "./identity.ts";
-import { installedPlugins, keptPluginData } from "./registry.ts";
+import { installedPlugins, keptPluginData, registryEntry } from "./registry.ts";
+import { contactFilters, contactListConditions, SearchInputError } from "./contact-search.ts";
+import { declaredFileFields, fileFieldConditions, fileFieldsView, fileFilters, setFileFields } from "./file-fields.ts";
+import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
@@ -644,21 +647,45 @@ route("POST", "/kept-data/:name/delete", OWNER, async (c) => {
 // contact (issue #218). Everything else is written by plugins.
 // ---------------------------------------------------------------------------
 
+// Issue #295: ?tag= and ?f.<plugin>.<field>=<value> (a choice contact
+// field) filter the list.
 route("GET", "/contacts", ANY_ROLE, async (c) => {
   const text = c.req.query("text");
+  const tag = c.req.query("tag");
   const limitText = c.req.query("limit");
   const limit = limitText === undefined ? undefined : Number(limitText);
   try {
-    const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) });
+    const extra = await contactListConditions(c.env, { ...(tag ? { tag } : {}), fields: fieldFilters(c.req.query()) });
+    const contacts = await crm.findContacts(c.env, { ...(text !== undefined ? { text } : {}), ...(limit !== undefined ? { limit } : {}) }, extra);
     const ids = contacts.map((x) => x.id);
     // Plugin-declared details (issue #168), wrapped as plugin text.
     const fields = await contactFieldsViews(c.env, ids);
     return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
   } catch (err) {
-    if (err instanceof crm.CrmInputError) return apiError(400, "input.invalid", err.message);
+    if (err instanceof crm.CrmInputError || err instanceof SearchInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });
+
+// Issue #295: what plugins add to the app's own screens, for the app. Media:
+// the filters (choice and tags file fields) and the actions on a file;
+// Contacts: the filters (tags, choice contact fields) and the actions on a
+// contact. Each action with its title, the roles that may run it and its
+// input fields; the kernel checks the roles and the input when it runs.
+// Plugin text (names, titles, options, tags) is shown by the app as text.
+route("GET", "/mounts/media", ANY_ROLE, async (c) => {
+  const installed = await installedPlugins(c.env);
+  return c.json({ filters: await fileFilters(c.env, installed), actions: mountActions(installed, "media") });
+});
+route("GET", "/mounts/contacts", ANY_ROLE, async (c) => {
+  const installed = await installedPlugins(c.env);
+  return c.json({ filters: await contactFilters(c.env), actions: mountActions(installed, "contacts") });
+});
+
+// ?f.<plugin>.<field>=<value> query parameters, by "<plugin>.<field>".
+function fieldFilters(q: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(q).flatMap(([k, v]) => (k.startsWith("f.") && v !== "" ? [[k.slice(2), v]] : [])));
+}
 
 route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
@@ -854,20 +881,41 @@ async function serveFile(c: C, id: string): Promise<Response> {
 route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")!), false, signedFile);
 
 // Issue #288: with where it is used (media-use.ts), for the Media screen.
+// Issue #295: `fields`, each installed plugin's file fields with the
+// values this file holds.
 route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
   const f = await getFile(c.env, c.req.param("id")!);
-  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id), fields: await fileFieldsView(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+});
+
+// Issue #295: a person saves one plugin's fields on a file, with the
+// upload's roles. The values are checked as the plugin's own write is; null
+// clears a field.
+route("POST", "/files/:id/fields", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  const entry = typeof body.plugin === "string" ? await registryEntry(c.env, body.plugin) : null;
+  if (!entry || declaredFileFields(entry.manifest).length === 0) return apiError(400, "input.invalid", "plugin must name an installed plugin that keeps file fields.");
+  try {
+    await setFileFields(c.env, entry.manifest, c.req.param("id")!, body.values, c.get("user").id);
+    return c.json({ fields: await fileFieldsView(c.env, c.req.param("id")!) });
+  } catch (err) {
+    return mediaError(err);
+  }
 });
 
 // Issue #288: the workspace's files for the Media screen and an image
 // field's picker, as MEDIA.list gives them to a plugin with media.read:
 // newest first, ?text= (the name), ?type= (image, pdf, text or one content
 // type), ?after= (the last id of the page before), ?limit= (1 to 100).
+// Issue #295: in the app, ?text= also matches plugins' file fields, and
+// ?f.<plugin>.<field>=<value> keeps the files whose choice field holds the
+// value or whose tags field holds the tag.
 route("GET", "/files", ANY_ROLE, async (c) => {
   const q = c.req.query();
   const limit = q.limit === undefined ? undefined : Number(q.limit);
   try {
-    return c.json(await listFiles(c.env, { ...(q.text ? { text: q.text } : {}), ...(q.type ? { type: q.type } : {}), ...(q.after ? { after: q.after } : {}), ...(limit !== undefined ? { limit } : {}) }));
+    const fields = await fileFieldConditions(c.env, { ...(q.text ? { text: q.text } : {}), filters: fieldFilters(q) });
+    return c.json(await listFiles(c.env, { ...(q.text ? { text: q.text } : {}), ...(q.type ? { type: q.type } : {}), ...(q.after ? { after: q.after } : {}), ...(limit !== undefined ? { limit } : {}) }, fields));
   } catch (err) {
     return mediaError(err);
   }

@@ -16,9 +16,12 @@ import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { activateOnInstall } from "./appearance.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
+import { clearLeftoverFileFields, declaredFileFields, deleteFileFieldValuesOf } from "./file-fields.ts";
 import { deletePluginThings, getThings } from "./store.ts";
 import { actionInputProblems, withoutEmptyInputs } from "./kinds.ts";
-import { notRasterImages, notRasterMessage } from "./media.ts";
+import { getFile, notRasterImages, notRasterMessage } from "./media.ts";
+import { mountsOf } from "./mounts.ts";
+import { getContact } from "./crm.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -235,6 +238,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     } catch (err) {
       console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
     }
+    // Its file field values too (issue #295).
+    try {
+      await deleteFileFieldValuesOf(this.env, name);
+    } catch (err) {
+      console.error(`could not delete the file field values of ${name}: ${errorMessage(err)}`);
+    }
     // The things of its kinds in the store go with its data.
     try {
       await deletePluginThings(this.env, name);
@@ -282,7 +291,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!p || !m) throw new Error("not a preview");
     const state = this.callState(call);
     if (state !== "running") throw refusedCallError(state, { plugin: m.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, m.name, binding, method, args, declaredFields(m), m.scopes);
+    return previewOp(this.ctx.storage.sql, m.name, binding, method, args, declaredFields(m), m.scopes, declaredFileFields(m));
   }
 
   previewEffects(afterSeq = 0): PreviewEffect[] {
@@ -526,9 +535,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!current && opts.keptData !== "restore" && !this.#preview()) {
       try {
         await clearLeftoverFields(this.env, manifest.name);
+        await clearLeftoverFileFields(this.env, manifest.name);
         await deletePluginThings(this.env, manifest.name);
       } catch (err) {
-        return { ok: false, status: 409, error: `could not delete the contact field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+        return { ok: false, status: 409, error: `could not delete the contact or file field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
       }
     }
     if (kept && opts.keptData === "clean") {
@@ -662,6 +672,17 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       const images = def.input.filter((f) => f.type === "image" && typeof values[f.name] === "string").map((f) => ({ field: f.name, id: values[f.name] as string }));
       for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
       if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+    }
+    // Issue #295: an action on a file or a contact (manifest media.actions,
+    // contacts.actions) gets the id of one that exists, from every caller.
+    // Files are the workspace's, so a preview checks them too; a preview's
+    // contacts are its own, so there contactId is not looked up.
+    const ids = input as Record<string, unknown>;
+    for (const key of mountsOf(manifest, action)) {
+      const v = ids[key];
+      if (v === undefined) continue;
+      const found = typeof v === "string" && (key === "fileId" ? (await getFile(this.env, v)) !== null : this.#preview() || (await getContact(this.env, v)) !== null);
+      if (!found) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: [{ path: `/${key}`, message: `${key} must be the id of a ${key === "fileId" ? "file" : "contact"} that exists` }] };
     }
     // An action a person runs gets stubs that know who ran it, so a sign-off
     // the action asks for records that person as requester (issue #27).

@@ -17,7 +17,13 @@
 // another role is not shown them, and at their addresses reads who can.
 // Names are plugin or visitor text: shown as text, hidden characters as
 // markers.
-import { CONTACT_LIST_MAX, KernelApiError, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
+//
+// Issue #295: People has a filter by tag and one for each plugin's choice
+// contact field, and each row a "…" menu of the plugins' actions on a
+// contact (mount-actions.ts), each marked as its plugin's.
+import type { DialogHost } from "./dialog.ts";
+import { MountActions, mayRun, pluginMark, type Target } from "./mount-actions.ts";
+import { CONTACT_LIST_MAX, KernelApiError, type ContactMounts, type ContactDeletionInfo, type ContactDeletionStatus, type ContactFieldInfo, type ContactSummary, type DoNotContactRemoval, type DoNotContactEntry, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
@@ -33,7 +39,15 @@ export type ContactsOptions = {
   replace?: (node: VNode) => void;
   // The wait before a search (routes.ts ShellOptions `after`).
   after?: After;
+  // Issue #295: the dialog a plugin action with input opens, focus by id,
+  // and a nudge to ask for activity after an action ran.
+  dialog?: DialogHost;
+  focus?: (id: string) => void;
+  started?: () => void;
 };
+
+// A contact a plugin action runs on, from its row.
+export const contactRowTarget = (id: string): Target => ({ key: `row:${id}`, base: { contactId: id }, ids: `contact-row-${id}` });
 
 // Runs `run` once `ms` milliseconds have passed, unless the function it
 // returns is called first.
@@ -159,10 +173,47 @@ export class ContactsView {
   // that is dropped too, so "is on the list" is never shown beside an
   // address it was not asked for.
   #epoch = 0;
+  // Issue #295: what plugins add (read once per visit), the filters chosen
+  // (a tag; "<plugin>.<field>" to a value), and who the list is drawn for.
+  #mounts: ContactMounts | null = null;
+  #tag = "";
+  #fieldFilters: Record<string, string> = {};
+  #me: WorkspaceUser | null = null;
+  readonly #actions: MountActions;
 
   constructor(o: ContactsOptions, suppressions: ContactsPart) {
     this.#o = o;
     this.#suppressions = suppressions;
+    this.#actions = new MountActions({ client: o.client, dialog: o.dialog, focus: o.focus, started: o.started, shown: () => void this.#list() });
+  }
+
+  // The plugin actions, for tests (they drive them as the DOM would).
+  get actions(): MountActions {
+    return this.#actions;
+  }
+
+  async #loadMounts(): Promise<ContactMounts> {
+    if (!this.#mounts) {
+      try {
+        this.#mounts = await this.#o.client.contactMounts();
+      } catch {
+        return { filters: { tags: [], fields: [] }, actions: [] };
+      }
+    }
+    return this.#mounts;
+  }
+
+  #filtersNow(): { tag?: string; fields?: Record<string, string> } {
+    return { ...(this.#tag ? { tag: this.#tag } : {}), ...(Object.keys(this.#fieldFilters).length ? { fields: { ...this.#fieldFilters } } : {}) };
+  }
+
+  // Issue #295: a filter of the list ("" for any). `key` is "tag" or
+  // "<plugin>.<field>". Public so tests can drive it as the DOM does.
+  setFilter(key: string, value: string): Promise<void> {
+    if (key === "tag") this.#tag = value;
+    else if (value) this.#fieldFilters[key] = value;
+    else delete this.#fieldFilters[key];
+    return this.#list();
   }
 
   // Messages, the search, the add form, a typed address and confirm steps do
@@ -185,6 +236,10 @@ export class ContactsView {
     this.#dncConfirm = false;
     this.#dncStatus = undefined;
     this.#suppressions.reset();
+    this.#mounts = null;
+    this.#tag = "";
+    this.#fieldFilters = {};
+    this.#actions.reset();
   }
 
   async render(me: WorkspaceUser, tab: ContactsTab = "people"): Promise<VNode> {
@@ -193,6 +248,7 @@ export class ContactsView {
       this.#tab = tab;
     }
     const owner = me.role === "owner";
+    this.#me = me;
     const body: Child = tab === "people" ? await this.#people() : !owner ? h("p", { class: "muted" }, OWNER_ONLY[tab]) : tab === "deletions" ? await this.#deletions() : tab === "do-not-contact" ? await this.#doNotContact() : await this.#suppressions.body();
     const st = tab === "people" ? this.#status : undefined;
     return h(
@@ -223,14 +279,15 @@ export class ContactsView {
     this.#stopPause();
     this.#asked++;
     const text = this.#text.trim();
+    const mounts = await this.#loadMounts();
     let results: VNode;
     try {
-      results = this.#results(text, await this.#o.client.findContacts(text));
+      results = this.#results(text, await this.#o.client.findContacts(text, this.#filtersNow()));
     } catch (err) {
       results = this.#noResults(err);
     }
     // The box is drawn after the answer, with what it holds by then.
-    return [this.#adding ? this.#addForm() : null, this.#searchBar(), results];
+    return [this.#adding ? this.#addForm() : null, this.#searchBar(), this.#filterBar(mounts), results];
   }
 
   // The search box, with "Add a contact" beside it (under it on a phone).
@@ -250,24 +307,44 @@ export class ContactsView {
     );
   }
 
+  // Issue #295: a filter by tag and one for each plugin's choice contact
+  // field, each marked as its plugin's. None when there is nothing to
+  // filter by.
+  #filterBar(m: ContactMounts): VNode | null {
+    if (!m.filters.tags.length && !m.filters.fields.length) return null;
+    const select = (id: string, label: Child, key: string, values: readonly string[], chosen: string) =>
+      h("div", { class: "field" }, h("label", { for: id }, label), hOn("select", { id }, { input: (v) => void this.setFilter(key, v) }, h("option", { value: "" }, "Any"), values.map((v) => h("option", { value: v, selected: chosen === v }, one(v)))));
+    return h(
+      "div",
+      { class: "searchbar media-filters", id: "contacts-filters" },
+      m.filters.tags.length ? select("contacts-filter-tag", "Tag", "tag", m.filters.tags, this.#tag) : null,
+      m.filters.fields.map((f) => select(`contacts-filter-${f.plugin}-${f.field}`, [one(f.title), " ", h("small", { class: "muted" }, `(${pluginMark(f.plugin, f.displayName)})`)], `${f.plugin}.${f.field}`, f.values, this.#fieldFilters[`${f.plugin}.${f.field}`] ?? "")),
+    );
+  }
+
   // The kernel's list for a search text: the table and its count, or what
   // is said when there is none. It is one element, so that a search can put
   // a new one in its place and leave the box above it alone (`#list`).
   // `text` is the text the list was asked for, which the sentences repeat.
   #results(text: string, contacts: readonly ContactSummary[]): VNode {
     const n = contacts.length;
+    const me = this.#me;
+    const actions = me ? (this.#mounts?.actions ?? []).filter((a) => mayRun(a, me)) : [];
+    const filtered = this.#tag !== "" || Object.keys(this.#fieldFilters).length > 0;
     return h(
       "div",
       { id: "contacts-results" },
       n === 0
         ? text
           ? h("div", { class: "card empty", id: "contacts-no-match" }, h("p", {}, `No contact matches "${one(text)}".`), hOn("button", { type: "button", id: "contact-search-clear" }, { click: () => this.clearSearch() }, "Clear the search"))
-          : h("p", { class: "card empty", id: "contacts-empty" }, "No contacts yet.")
+          : filtered
+            ? h("p", { class: "card empty", id: "contacts-no-match" }, "No contact matches the filters.")
+            : h("p", { class: "card empty", id: "contacts-empty" }, "No contacts yet.")
         : [
             h(
               "table",
               { class: "table", id: "contacts-table" },
-              h("thead", {}, h("tr", {}, ["Name", "Email", "Phone", "Updated"].map((c) => h("th", { scope: "col" }, c)))),
+              h("thead", {}, h("tr", {}, [...["Name", "Email", "Phone", "Updated"], ...(actions.length ? ["Plugin actions"] : [])].map((c) => h("th", { scope: "col" }, c)))),
               h(
                 "tbody",
                 {},
@@ -281,6 +358,7 @@ export class ContactsView {
                     h("td", {}, one(c.email)),
                     h("td", {}, one(c.phone)),
                     h("td", { class: "muted" }, timeNode(c.updatedAt, "date", this.#o.format)),
+                    actions.length && me ? h("td", {}, this.#actions.menu(actions, me, contactRowTarget(c.id))) : null,
                   ),
                 ),
               ),
@@ -315,7 +393,7 @@ export class ContactsView {
     const text = this.#text.trim();
     let results: VNode | null;
     try {
-      results = this.#results(text, await this.#o.client.findContacts(text));
+      results = this.#results(text, await this.#o.client.findContacts(text, this.#filtersNow()));
     } catch (err) {
       // Nobody is signed in any more: the whole page is drawn, which leads
       // to the sign-in page. Any other failure is said where the list was.

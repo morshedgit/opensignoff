@@ -13,14 +13,23 @@
 // Every role sees the files (GET /api/files, as /api/files/<id> is open to
 // every role); upload and delete follow the upload's roles. File names and
 // page titles are people's or plugins' text: shown as text.
-import type { FileUses, KernelClient, MediaFile, WorkspaceUser } from "./client.ts";
+//
+// Issue #295: what plugins add, each part marked as the plugin's: their
+// file fields on a file's details (an Owner or a Marketer edits them), a
+// filter in the bar for each choice and tags field (the search matches the
+// fields' text too), and their actions on a file's details and in each
+// file's "…" menu in the grid (mount-actions.ts).
+import type { FileFieldInfo, FileUses, KernelClient, KindFieldInfo, MediaFile, MediaMounts, PluginFileFields, WorkspaceUser } from "./client.ts";
+import type { DialogHost } from "./dialog.ts";
+import { fieldControl, fieldValue } from "./field-input.ts";
+import { fromPlugin, MountActions, pluginMark, type Target } from "./mount-actions.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import { sizeText } from "./files-view.ts";
 import type { FormatOptions } from "./format.ts";
 import { placeholder, thumb } from "./media-parts.ts";
 import { pluginLabel } from "./names.ts";
 import { storeHref } from "./store-view.ts";
-import { h, hOn, type FormFiles, type VNode } from "./vdom.ts";
+import { h, hOn, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
 export type MediaOptions = {
@@ -31,6 +40,11 @@ export type MediaOptions = {
   // Puts a node in the place of the element with its id (routes.ts); the
   // search changes only the grid.
   replace?: (node: VNode) => void;
+  // Issue #295: the dialog a plugin action with input opens, focus by id,
+  // and a nudge to ask for activity after an action ran.
+  dialog?: DialogHost;
+  focus?: (id: string) => void;
+  started?: () => void;
 };
 
 export const MEDIA_TYPES = [
@@ -57,6 +71,33 @@ const plainText = (v: unknown): string => (v && typeof v === "object" && (v as {
 const mayWrite = (me: WorkspaceUser) => me.role === "owner" || me.role === "marketer";
 type Status = { kind: "ok" | "error"; messages: string[] };
 
+// A file field as a form control (field-input.ts): tags are typed as one
+// line, separated by commas.
+const asInput = (f: FileFieldInfo): KindFieldInfo => ({ name: f.name, title: f.title, type: f.type === "tags" ? "text" : f.type, ...(f.options ? { options: [...f.options] } : {}) });
+const shownValue = (f: FileFieldInfo): string => (f.value === null ? "" : Array.isArray(f.value) ? f.value.join(", ") : f.type === "boolean" ? (f.value ? "Yes" : "No") : String(f.value));
+
+// What a plugin's fields form holds, as the values the kernel takes: each
+// field's value, null to clear it. Tags are split at commas.
+export function fileFieldValues(fields: readonly FileFieldInfo[], values: FormValues): { values: Record<string, unknown>; problems: string[] } {
+  const out: Record<string, unknown> = {};
+  const problems: string[] = [];
+  for (const f of fields) {
+    const raw = values[`f:${f.name}`];
+    if (f.type === "tags") {
+      const tags = [...new Set(String(raw ?? "").split(",").map((t) => t.trim()).filter((t) => t !== ""))];
+      out[f.name] = tags.length ? tags : null;
+      continue;
+    }
+    const r = fieldValue(asInput(f), raw);
+    if (r.problem) problems.push(r.problem);
+    else out[f.name] = r.value === undefined ? null : r.value;
+  }
+  return { values: out, problems };
+}
+
+const tileTarget = (id: string): Target => ({ key: `tile:${id}`, base: { fileId: id }, ids: `media-tile-${id}` });
+const detailTarget = (id: string): Target => ({ key: `detail:${id}`, base: { fileId: id }, ids: "media-detail" });
+
 export class MediaView {
   readonly #o: MediaOptions;
   #type = "";
@@ -72,9 +113,23 @@ export class MediaView {
   #selected: string | undefined;
   // The file whose Delete was pressed once and waits for the confirm.
   #confirming: string | null = null;
+  // Issue #295: what plugins add (read once per visit), the filters chosen
+  // ("<plugin>.<field>" to a value), the person drawn for, and what a
+  // plugin's fields form held when the kernel refused it.
+  #mounts: MediaMounts | null = null;
+  #filters: Record<string, string> = {};
+  #me: WorkspaceUser | null = null;
+  #fieldKeep: { file: string; plugin: string; values: FormValues } | null = null;
+  readonly #actions: MountActions;
 
   constructor(o: MediaOptions) {
     this.#o = o;
+    this.#actions = new MountActions({ client: o.client, dialog: o.dialog, focus: o.focus, started: o.started, shown: () => this.#o.onChange() });
+  }
+
+  // The plugin actions, for tests (they drive them as the DOM would).
+  get actions(): MountActions {
+    return this.#actions;
   }
 
   leave(route: string): void {
@@ -84,13 +139,31 @@ export class MediaView {
       this.#type = "";
       this.#loaded = null;
       this.#confirming = null;
+      this.#mounts = null;
+      this.#filters = {};
+      this.#fieldKeep = null;
+      this.#actions.reset();
     }
+  }
+
+  async #loadMounts(): Promise<MediaMounts> {
+    if (!this.#mounts) {
+      try {
+        this.#mounts = await this.#o.client.mediaMounts();
+      } catch {
+        // Without them Media is the app's own: no plugin filters or actions.
+        return { filters: [], actions: [] };
+      }
+    }
+    return this.#mounts;
   }
 
   async render(me: WorkspaceUser, selected?: string): Promise<VNode> {
     const writable = mayWrite(me);
     if (selected !== this.#selected) this.#confirming = null;
     this.#selected = selected;
+    this.#me = me;
+    const mounts = await this.#loadMounts();
     const grid = await this.#grid();
     const details = selected ? await this.#details(me, selected) : null;
     return h(
@@ -104,7 +177,18 @@ export class MediaView {
         "div",
         { class: "searchbar media-filters" },
         h("div", { class: "segs", id: "media-types", role: "group", "aria-label": "Show files of a type" }, MEDIA_TYPES.map((t) => hOn("button", { type: "button", id: `media-type-${t.id || "all"}`, class: this.#type === t.id ? "seg on" : "seg", "aria-pressed": this.#type === t.id ? "true" : "false" }, { click: () => this.setType(t.id) }, t.label))),
-        h("div", { class: "field" }, hOn("input", { type: "search", id: "media-search", value: this.#text, placeholder: "Search by name", "aria-label": "Search files by name", autocomplete: "off" }, { input: (v) => void this.search(v) })),
+        h("div", { class: "field" }, hOn("input", { type: "search", id: "media-search", value: this.#text, placeholder: mounts.filters.length ? "Search by name or details" : "Search by name", "aria-label": "Search files", autocomplete: "off" }, { input: (v) => void this.search(v) })),
+        // Issue #295: a filter for each plugin's choice and tags field.
+        mounts.filters.map((f) => {
+          const key = `${f.plugin}.${f.field}`;
+          const id = `media-filter-${f.plugin}-${f.field}`;
+          return h(
+            "div",
+            { class: "field" },
+            h("label", { for: id }, one(f.title), " ", h("small", { class: "muted" }, `(${pluginMark(f.plugin, f.displayName)})`)),
+            hOn("select", { id }, { input: (v) => this.setFilter(key, v) }, h("option", { value: "" }, "Any"), f.values.map((v) => h("option", { value: v, selected: this.#filters[key] === v }, one(v)))),
+          );
+        }),
       ),
       h("div", { class: selected ? "media-body with-details" : "media-body" }, grid, details),
     );
@@ -126,13 +210,13 @@ export class MediaView {
   }
 
   #key(): string {
-    return `${this.#type}|${this.#text.trim()}`;
+    return `${this.#type}|${this.#text.trim()}|${JSON.stringify(Object.entries(this.#filters).sort())}`;
   }
 
   async #load(after?: string): Promise<void> {
     const key = this.#key();
     try {
-      const r = await this.#o.client.listFiles({ ...(this.#type ? { type: this.#type } : {}), ...(this.#text.trim() ? { text: this.#text.trim() } : {}), ...(after ? { after } : {}), limit: 100 });
+      const r = await this.#o.client.listFiles({ ...(this.#type ? { type: this.#type } : {}), ...(this.#text.trim() ? { text: this.#text.trim() } : {}), ...(after ? { after } : {}), limit: 100, ...(Object.keys(this.#filters).length ? { fields: { ...this.#filters } } : {}) });
       // Filters that changed while this was asked for win.
       if (key !== this.#key()) return;
       this.#loaded = { key, files: [...(after && this.#loaded?.key === key ? this.#loaded.files : []), ...r.files], next: r.next, error: null };
@@ -151,7 +235,7 @@ export class MediaView {
     const selected = this.#selected;
     if (!l) return h("div", { id: "media-grid" });
     if (l.error && !l.files.length) return h("div", { id: "media-grid" }, errorBox("Could not load the files.", l.error));
-    if (!l.files.length) return h("div", { id: "media-grid" }, h("p", { class: "muted" }, this.#text || this.#type ? "No file matches." : "No files yet."));
+    if (!l.files.length) return h("div", { id: "media-grid" }, h("p", { class: "muted" }, this.#text || this.#type || Object.keys(this.#filters).length ? "No file matches." : "No files yet."));
     return h(
       "div",
       { id: "media-grid" },
@@ -169,6 +253,8 @@ export class MediaView {
               h("span", { class: "media-name" }, one(f.name)),
               h("small", { class: "muted" }, `${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`),
             ),
+            // Issue #295: plugins' actions on this file, outside its link.
+            this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null,
           ),
         ),
       ),
@@ -178,13 +264,15 @@ export class MediaView {
   }
 
   async #details(me: WorkspaceUser, id: string): Promise<VNode> {
-    let info: { file: MediaFile; uses: FileUses };
+    let info: { file: MediaFile; uses: FileUses; fields?: readonly PluginFileFields[] };
     try {
       info = await this.#o.client.fileInfo(id);
     } catch (err) {
       return h("aside", { class: "media-details", id: "media-details" }, errorBox("Could not load this file.", errorMessages(err)));
     }
     const { file: f, uses } = info;
+    const actions = this.#mounts?.actions ?? [];
+    const parts = [...new Set([...(info.fields ?? []).map((p) => p.plugin), ...actions.map((a) => a.plugin)])];
     const name = one(f.name);
     const src = `/api/files/${f.id}`;
     const added = f.source === "import" ? `Imported by ${f.plugin ? (pluginLabel(f.plugin) ?? "a plugin") : "a plugin"}` : "Uploaded";
@@ -216,6 +304,9 @@ export class MediaView {
             uses.things.map((t) => h("li", {}, h("a", { href: storeHref(t.kind, t.id) }, one(plainText(t.name))), t.approval === "active" ? " (approved to send)" : t.approval === "pending" ? " (waiting for sign-off)" : "")),
           )
         : h("p", { class: "muted", id: "media-uses" }, "Not used anywhere."),
+      // Issue #295: each plugin's part, marked as the plugin's.
+      parts.map((p) => this.#pluginPart(me, f.id, p, (info.fields ?? []).find((x) => x.plugin === p), actions.filter((a) => a.plugin === p))),
+      this.#actions.result(detailTarget(f.id)),
       mayWrite(me)
         ? uses.inUse
           ? h("p", { class: "notice warn", id: "media-in-use" }, `It cannot be deleted now: ${one(uses.inUse)}.`)
@@ -234,6 +325,64 @@ export class MediaView {
             : hOn("button", { type: "button", class: "danger", id: "media-delete" }, { click: () => this.confirmDelete(f.id) }, "Delete…")
         : null,
     );
+  }
+
+  // A plugin's fields on the file (a form for an Owner or a Marketer, else
+  // the values) and its actions, under "From the plugin X".
+  #pluginPart(me: WorkspaceUser, fileId: string, plugin: string, fields: PluginFileFields | undefined, actions: MediaMounts["actions"]): VNode {
+    const writable = mayWrite(me);
+    const keep = this.#fieldKeep && this.#fieldKeep.file === fileId && this.#fieldKeep.plugin === plugin ? this.#fieldKeep.values : null;
+    const list = fields?.fields ?? [];
+    const valueOf = (f: FileFieldInfo): unknown => {
+      if (keep && `f:${f.name}` in keep) return f.type === "boolean" ? keep[`f:${f.name}`] === true || keep[`f:${f.name}`] === "on" : keep[`f:${f.name}`];
+      return Array.isArray(f.value) ? f.value.join(", ") : f.value;
+    };
+    return h(
+      "section",
+      { class: "plugin-part", id: `media-plugin-${plugin}` },
+      h("h3", {}, fromPlugin(plugin, fields?.displayName ?? actions[0]?.displayName)),
+      list.length === 0
+        ? null
+        : writable
+          ? hOn(
+              "form",
+              { class: "form", id: `media-fields-${plugin}` },
+              { submit: (v) => this.saveFields(fileId, plugin, list, v), busy: "Saving…" },
+              list.map((f) => [fieldControl(asInput(f), valueOf(f), true), f.type === "tags" ? h("small", { class: "muted" }, "Separate tags with commas.") : null]),
+              h("button", { type: "submit", class: "primary small", id: `media-fields-save-${plugin}` }, "Save"),
+            )
+          : h("dl", { class: "media-facts", id: `media-fields-${plugin}` }, list.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, f.value === null ? h("span", { class: "muted" }, "None") : one(shownValue(f)))])),
+      actions.length ? this.#actions.groups(actions, me, detailTarget(fileId)) : null,
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async saveFields(fileId: string, plugin: string, fields: readonly FileFieldInfo[], values: FormValues): Promise<void> {
+    const r = fileFieldValues(fields, values);
+    if (r.problems.length) {
+      this.#fieldKeep = { file: fileId, plugin, values };
+      this.#status = { kind: "error", messages: r.problems };
+      return this.#o.onChange();
+    }
+    try {
+      await this.#o.client.setFileFields(fileId, plugin, r.values);
+      this.#fieldKeep = null;
+      this.#status = { kind: "ok", messages: ["Saved."] };
+      // Tags in use and the grid may have changed.
+      this.#mounts = null;
+      this.#loaded = null;
+    } catch (err) {
+      this.#fieldKeep = { file: fileId, plugin, values };
+      this.#status = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
+  }
+
+  // Issue #295: a plugin field's filter ("" for any).
+  setFilter(key: string, value: string): void {
+    if (value) this.#filters[key] = value;
+    else delete this.#filters[key];
+    this.#o.onChange();
   }
 
   // Public so tests can drive them the same way the DOM applier does.

@@ -4,7 +4,7 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import { KernelApiError, type ActivityInfo, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
+import { type ActivityInfo, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
@@ -12,6 +12,10 @@ import { formatValue, type FormatOptions } from "./format.ts";
 import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
 import { h, hOn, isPreviewPath, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 import { ImageFields, uploadName } from "./image-field.ts";
+import { ActionDialog } from "./action-dialog.ts";
+import { fieldControl, fieldValue } from "./field-input.ts";
+
+export { fieldValue };
 import { coverNode, metaChips, peopleNode, placeholder, refsOr, thumb } from "./media-parts.ts";
 import { reveal } from "./visible.ts";
 import { refusal } from "./plugin-view.ts";
@@ -42,9 +46,9 @@ export type StoreOptions = {
   dialog?: DialogHost;
   format?: FormatOptions;
 };
-// An action's dialog (issue #289): which thing, from a row or the detail
-// screen, and what the form held with its problems when it is drawn again.
-type Dialog = { kind: KindInfo; action: KindListAction; id: string; where: "row" | "detail"; problems: string[]; values: FormValues | null; invalid: string[] };
+// An action's dialog (issue #289, action-dialog.ts): which thing, from a
+// row or the detail screen.
+type DialogFor = { kind: KindInfo; id: string; where: "row" | "detail" };
 // The rows a related table shows at a time.
 const RELATED_PAGE = 10;
 type Status = { kind: "ok" | "error"; messages: string[] };
@@ -93,27 +97,6 @@ function rowsOf(result: unknown): Record<string, unknown>[] {
 }
 export const storeHref = (kind: string, id?: string) => `#/store/${encodeURIComponent(kind)}${id ? `/${encodeURIComponent(id)}` : ""}`;
 
-// The form value of one field, from what the editor holds.
-export function fieldValue(f: KindFieldInfo, raw: string | boolean | undefined): { value?: unknown; problem?: string } {
-  if (f.type === "boolean") return { value: raw === true || raw === "on" };
-  const s = typeof raw === "string" ? raw : "";
-  if (s.trim() === "") return { value: null };
-  switch (f.type) {
-    case "number": {
-      const n = Number(s);
-      return Number.isFinite(n) ? { value: n } : { problem: `${f.title}: not a number` };
-    }
-    case "json":
-      try {
-        return { value: JSON.parse(s) };
-      } catch {
-        return { problem: `${f.title}: not valid JSON` };
-      }
-    default:
-      return { value: s };
-  }
-}
-
 export class StoreView {
   readonly #o: StoreOptions;
   #status: Status | undefined;
@@ -135,7 +118,7 @@ export class StoreView {
   // returned ("<kind>/<id>"); each related table's page and the related
   // records last loaded, by "<kind>/<id>"; and the number of the newest
   // render, so data for a page the person left is not filled in.
-  #dialog: Dialog | null = null;
+  readonly #dialog: ActionDialog<DialogFor>;
   // The role of the person a detail screen was last drawn for.
   #role: WorkspaceUser["role"] | null = null;
   readonly #detailResults = new Map<string, { kind: "ok" | "error"; text: string }>();
@@ -145,14 +128,22 @@ export class StoreView {
 
   // Issue #288: the image fields of the form on the page.
   readonly #images: ImageFields;
-  readonly #dialogImages: ImageFields;
 
   constructor(o: StoreOptions) {
     this.#o = o;
     this.#images = new ImageFields({ client: o.client, replace: o.replace, redraw: o.onChange, focus: o.focus });
     // Issue #289: an action's image input, in its dialog: the same picker,
     // with ids of its own and no upload.
-    this.#dialogImages = new ImageFields({ client: o.client, replace: (node) => void (this.#o.dialog?.replace(node) || this.#showDialog()), redraw: () => this.#showDialog(), focus: o.focus, prefix: "dlg-", upload: false });
+    this.#dialog = new ActionDialog<DialogFor>({
+      client: o.client,
+      dialog: o.dialog,
+      focus: o.focus,
+      done: (d, result) => {
+        this.#setResult(d.kind, d.id, d.where, result);
+        this.#o.started?.();
+        this.#drawResult(d.kind, d.id, d.where);
+      },
+    });
   }
 
   // The image fields' picker, for tests (they drive it as the DOM would).
@@ -160,7 +151,7 @@ export class StoreView {
     return this.#images;
   }
   get dialogImages(): ImageFields {
-    return this.#dialogImages;
+    return this.#dialog.images;
   }
 
   leave(route: string): void {
@@ -168,10 +159,7 @@ export class StoreView {
     this.#shown = null;
     this.#related = null;
     if (route !== "store") {
-      if (this.#dialog) {
-        this.#dialog = null;
-        this.#o.dialog?.close();
-      }
+      this.#dialog.forget();
       this.#status = undefined;
       this.#forgetEdits();
       this.#filter.clear();
@@ -415,102 +403,21 @@ export class StoreView {
   // Opens the dialog of an action with input, for one thing. Public so
   // tests can drive it the same way the DOM applier does.
   openDialog(kind: KindInfo, action: KindListAction, id: string, where: "row" | "detail"): void {
-    this.#dialog = { kind, action, id, where, problems: [], values: null, invalid: [] };
-    this.#dialogImages.reset();
-    this.#showDialog();
+    this.#dialog.open({ kind, id, where }, kind.owner, action, { id }, where === "row" ? `act-${action.name}-${id}` : `detail-act-${action.name}`);
   }
 
-  #showDialog(): void {
-    const d = this.#dialog;
-    if (!d) return;
-    const back = d.where === "row" ? `act-${d.action.name}-${d.id}` : `detail-act-${d.action.name}`;
-    this.#o.dialog?.show(this.dialogNode()!, { back, onClose: () => void (this.#dialog = null) });
-  }
-
-  // The open dialog (null when none): a modal over a dimmed page with a
-  // form of the action's input fields, the problems with what was sent
-  // last, Cancel, and the action's own button.
+  // The open dialog (null when none).
   dialogNode(): VNode | null {
-    const d = this.#dialog;
-    if (!d) return null;
-    const values = d.values;
-    const valueOf = (f: KindFieldInfo): unknown => (values && `f:${f.name}` in values ? (f.type === "boolean" ? values[`f:${f.name}`] === true || values[`f:${f.name}`] === "on" : values[`f:${f.name}`]) : undefined);
-    const title = one(d.action.title);
-    return h(
-      "div",
-      { class: "modal-wrap", id: "action-dialog" },
-      h("button", { type: "button", class: "modal-scrim", id: "dialog-scrim", tabindex: "-1", "aria-label": "Close" }),
-      h(
-        "div",
-        { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
-        hOn(
-          "form",
-          { class: "form", id: "dialog-form" },
-          { submit: (v) => this.submitDialog(v), busy: "Working…" },
-          h("h2", {}, title),
-          d.problems.length ? h("div", { class: "notice error", role: "alert", id: "dialog-problems" }, d.problems.length === 1 ? d.problems[0] : h("ul", {}, d.problems.map((m) => h("li", {}, m)))) : null,
-          (d.action.input ?? []).map((f) => (f.type === "image" ? this.#dialogImages.node(f, valueOf(f), true) : this.#field(f, valueOf(f), true, d.invalid.includes(f.name)))),
-          h(
-            "div",
-            { class: "actions" },
-            hOn("button", { type: "button", id: "dialog-cancel" }, { click: () => this.closeDialog() }, "Cancel"),
-            h("button", { type: "submit", class: "primary", id: "dialog-run" }, title),
-          ),
-        ),
-      ),
-    );
+    return this.#dialog.node();
   }
 
   closeDialog(): void {
-    this.#dialog = null;
-    this.#o.dialog?.close();
+    this.#dialog.close();
   }
 
-  // The dialog's form: each value is checked against its field before the
-  // call (the kernel checks again); empty optional fields are left out. The
-  // action gets { id, ...input }. A refusal of the input keeps the dialog
-  // open with the kernel's problems; anything else closes it, and the row or
-  // the detail screen shows what the action returned.
-  async submitDialog(values: FormValues): Promise<void> {
-    const d = this.#dialog;
-    if (!d) return;
-    const input: Record<string, unknown> = {};
-    const problems: string[] = [];
-    // The fields with a problem: focus goes to the first (dialog.ts).
-    const invalid: string[] = [];
-    const bad = (f: KindFieldInfo, message: string) => {
-      problems.push(message);
-      invalid.push(f.name);
-    };
-    for (const f of d.action.input ?? []) {
-      const r = fieldValue(f, values[`f:${f.name}`]);
-      if (r.problem) bad(f, r.problem);
-      else if (r.value === null) {
-        if (f.required) bad(f, `${f.title}: required`);
-      } else if (f.type === "choice" && !(f.options ?? []).includes(r.value as string)) bad(f, `${f.title}: choose one of the listed options`);
-      else input[f.name] = r.value;
-    }
-    if (problems.length) {
-      this.#dialog = { ...d, problems, values, invalid };
-      return this.#showDialog();
-    }
-    let result: unknown;
-    try {
-      result = await this.#o.client.runAction(d.kind.owner, d.action.name, { id: d.id, ...input });
-    } catch (err) {
-      if (this.#dialog !== d) return;
-      // The kernel names each field by its path ("/stage").
-      const paths = err instanceof KernelApiError ? err.issues.map((i) => i.path.replace(/^\//, "")) : [];
-      this.#dialog = { ...d, problems: errorMessages(err), values, invalid: (d.action.input ?? []).filter((f) => paths.includes(f.name)).map((f) => f.name) };
-      return this.#showDialog();
-    }
-    if (this.#dialog !== d) return;
-    this.#dialog = null;
-    this.#setResult(d.kind, d.id, d.where, result);
-    this.#o.started?.();
-    this.#drawResult(d.kind, d.id, d.where);
-    // After the row or the screen is drawn again, so focus finds the button.
-    this.#o.dialog?.close();
+  // The dialog's form (action-dialog.ts): the action gets { id, ...input }.
+  submitDialog(values: FormValues): Promise<void> {
+    return this.#dialog.submit(values);
   }
 
   #setResult(kind: KindInfo, id: string, where: "row" | "detail", result: unknown): void {
@@ -620,7 +527,7 @@ export class StoreView {
     const valueOf = (f: KindFieldInfo): unknown => (keep && `f:${f.name}` in keep ? (f.type === "boolean" ? keep[`f:${f.name}`] === true || keep[`f:${f.name}`] === "on" : keep[`f:${f.name}`]) : saved(f));
     const nameValue = keep && typeof keep.name === "string" ? keep.name : t ? String(plain(t.name)) : "";
     const input = (f: KindFieldInfo) =>
-      f.type === "image" ? this.#images.node(f, valueOf(f), writable) : senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable);
+      f.type === "image" ? this.#images.node(f, valueOf(f), writable) : senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : fieldControl(f, valueOf(f), writable);
     const empty = (f: KindFieldInfo) => cellText(f, valueOf(f)) === "";
     const nameField = h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable }));
     // A kind's title as the person reads it, for a link to another thing.
@@ -825,26 +732,6 @@ export class StoreView {
         known ? null : h("option", { value: text, selected: true }, `${one(text)} (not a sender you may use)`),
       ),
     );
-  }
-
-  #field(f: KindFieldInfo, value: unknown, writable: boolean, invalid = false): VNode {
-    const bad = invalid ? "true" : null;
-    const label = [one(f.title), f.required ? " *" : null];
-    const name = `f:${f.name}`;
-    const text = value === undefined || value === null ? "" : typeof value === "string" ? value : f.type === "json" ? JSON.stringify(value, null, 2) : String(value);
-    switch (f.type) {
-      case "boolean":
-        return h("label", { class: "check" }, h("input", { type: "checkbox", name, checked: value === true, disabled: !writable, "aria-invalid": bad }), label);
-      case "choice":
-        return h("label", {}, label, h("select", { name, disabled: !writable, "aria-invalid": bad }, h("option", { value: "" }, "(none)"), (f.options ?? []).map((o) => h("option", { value: o, selected: o === text }, one(o)))));
-      case "html":
-        return h("label", {}, label, h("textarea", { name, rows: 20, class: "code", disabled: !writable, "aria-invalid": bad }, text));
-      case "longtext":
-      case "json":
-        return h("label", {}, label, h("textarea", { name, rows: f.type === "longtext" ? 6 : 10, disabled: !writable, "aria-invalid": bad }, text));
-      default:
-        return h("label", {}, label, h("input", { name, type: f.type === "number" ? "number" : f.type === "date" ? "date" : "text", value: text, disabled: !writable, "aria-invalid": bad, placeholder: f.type === "link" ? `the id of a ${f.to ?? "thing"}` : null }));
-    }
   }
 
   // Public so tests can drive it the same way the DOM applier does.

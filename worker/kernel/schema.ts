@@ -571,6 +571,35 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #295 (file-fields.ts, docs/kernel.md section 27): details plugins
+    // keep on files, one row per file, plugin and field; a tags field also
+    // has one row per tag in file_field_tags, for Media's filter. Both go
+    // with the file (ON DELETE CASCADE), so a refused delete keeps them.
+    name: "0044_file_fields",
+    statements: [
+      `CREATE TABLE file_field_values (
+        file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('text', 'longtext', 'number', 'boolean', 'date', 'choice', 'tags')),
+        text_value TEXT,
+        num_value REAL,
+        updated_by TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (file_id, plugin, field)
+      )`,
+      `CREATE INDEX file_field_values_text ON file_field_values (plugin, field, text_value)`,
+      `CREATE TABLE file_field_tags (
+        file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        PRIMARY KEY (file_id, plugin, field, tag)
+      )`,
+      `CREATE INDEX file_field_tags_tag ON file_field_tags (plugin, field, tag, file_id)`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names
