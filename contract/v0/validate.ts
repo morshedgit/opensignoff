@@ -64,7 +64,12 @@ export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 // full definition.
 // The roles whose people may run an action.
 export type ActionRole = "owner" | "marketer" | "staff";
-type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[] };
+type Action = { name: string; kind: "query" | "command"; inputSchema: Record<string, unknown>; roles?: ActionRole[]; input?: ActionInputDecl[] };
+// Issue #289: what a person gives when they run an action from a kind's row
+// or detail screen, as fields of a kind's types. Its own type list, so a type
+// added to kinds is not an input type until the app can ask for it.
+export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
+export type ActionInputDecl = { name: string; title: string; type: ActionInputType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
 // `Authorization: Bearer <secret>`.
 type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
@@ -129,9 +134,11 @@ export type Manifest = {
 };
 
 // The kinds a plugin declares (docs/store.md).
-export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link";
+// `image` (added since 0.7, issue #288): the id of a raster image in the
+// workspace's files.
+export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -145,15 +152,24 @@ export type StoreDecl = { kinds: StoreKindDecl[] };
 export type MenuDecl = { section: string; order?: number };
 // What a kind's list shows besides the name (docs/store.md section 1).
 // `view` (issue #259): table (the default), board (lanes by `status`) or cards.
-export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView };
+// Issue #288 (added since 0.7): `cover`, an image field shown at the top of
+// each card; `meta`, up to 3 fields (choice, date, number, link) shown as
+// chips; `people`, a json field holding contact ids (avatars) or a number
+// field (a count).
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView; cover?: string; meta?: string[]; people?: string };
+// The field types a card's meta chips show.
+export const META_FIELD_TYPES: readonly StoreFieldType[] = ["choice", "date", "number", "link"];
 // How the app lays out one thing's screen (issue #260, docs/store.md section 1):
 // summary fields first, then groups that fold, then the rest under "More".
-export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
+// Issue #289: `related`, tables of records a query action gives for the
+// thing ({ id }); `actions`, buttons on the thing's screen.
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[] };
+export type RelatedDecl = { title: string; source: string; columns: { field: string; label: string; format?: "text" | "number" | "currency" | "date" | "datetime" | "badge" }[]; empty?: string };
 
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
 // app shows as markers): one holding such a character could pass for another.
-export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "approvals", "activity", "plugins", "settings"];
+export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
 export function menuLabelProblem(label: string): string | null {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
@@ -198,7 +214,7 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
 
 type Ui = {
   contractVersion: string;
-  pages: { id: string; menu?: MenuDecl; components: Record<string, unknown>[] }[];
+  pages: { id: string; settings?: boolean; components: Record<string, unknown>[] }[];
 };
 
 // The most Home cards one plugin may declare.
@@ -332,7 +348,11 @@ export function validateBundle(files: Bundle): BundleReport {
   const ui = parseJson(files["ui.json"], "ui.json", errors);
   if (ui !== undefined) {
     const schemaErrors = validateSchema(uiSchema as JsonSchema, ui);
-    for (const e of schemaErrors) add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
+    for (const e of schemaErrors) {
+      // Issue #287: a page manages the plugin itself; user data is a kind.
+      if (e.keyword === "additionalProperties" && /^\/pages\/\d+\/menu$/.test(e.path)) add("ui.page-menu", "ui.json", e.path, PAGE_MENU_MESSAGE);
+      else add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
+    }
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui as Ui, manifest as Manifest, add);
   }
 
@@ -340,12 +360,18 @@ export function validateBundle(files: Bundle): BundleReport {
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
-  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? (manifest as Manifest) : undefined };
+  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui, bytes > MAX_BUNDLE_BYTES), manifest: manifestOk ? (manifest as Manifest) : undefined };
 }
 
 // Issue #259: a View that sets its own colours and fonts may not follow the
 // theme. Counted in worker.ts's text when ui.json has a View; a warning only.
-export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
+// `tooLarge`: the bundle is already refused as bundle.too-large, so worker.ts
+// is not read for the page warnings (issue #287 review).
+export function bundleWarnings(files: Bundle, ui: unknown, tooLarge = false): BundleWarning[] {
+  return [...fixedStyleWarnings(files, ui), ...(tooLarge ? [] : pageDataWarnings(files, ui))];
+}
+
+function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const pages = (ui as { pages?: { components?: { type?: unknown }[] }[] } | undefined)?.pages;
   // A View inside a Section counts too (issue #260).
   const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && pageComponents(p as { components: Record<string, unknown>[] }).some((c) => c.type === "View"));
@@ -354,6 +380,292 @@ export function bundleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   if (colors + fonts === 0) return [];
   const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
+}
+
+// Issue #287: a page manages the plugin itself; what it keeps for the user
+// is a kind, edited on the kind's own screens. A ui.json page with a menu
+// is refused (ui.page-menu) with this message.
+export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+
+// How much reading the page check may do for one bundle, in characters
+// scanned. Every pass over worker.ts is linear; this bounds what nesting
+// could add. Past it the check stops and says so (ui.page-check-skipped).
+export const PAGE_CHECK_BUDGET = 8_000_000;
+export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this plugin's own kinds was skipped: worker.ts is too large or too intricate to read in time.";
+
+// Two warnings (never errors) for a page that edits or shows the plugin's
+// own kinds: a Form whose action saves or deletes one of them
+// (ui.page-form-kind), and a component whose source reads one of them
+// (ui.page-reads-kind). worker.ts is read as text, not run: the check sees
+// STORE calls in the action's handler and in the functions it calls by
+// name in the same file, with the kind written as a literal "<plugin>.<kind>"
+// for a read (a save or delete can only reach the plugin's own kinds, so
+// any is counted). A kind held in a variable, or a call through anything
+// else, is not seen. A View that a kind names as its preview or its approval
+// card's samples, and a Home StatCard, are the kind's own screens and are
+// not counted.
+function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  let m: unknown;
+  try {
+    m = JSON.parse(files["manifest.json"] ?? "");
+  } catch {
+    return [];
+  }
+  const source = files["worker.ts"];
+  const pages = obj(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj) : [];
+  if (!obj(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
+  const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
+  if (!kinds.length) return [];
+  const exempt = new Set<unknown>(kinds.flatMap((k) => [k.preview, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
+  const out: BundleWarning[] = [];
+  try {
+    const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
+    for (const page of pages) {
+      if (!Array.isArray(page.components)) continue;
+      for (const c of pageComponents(page as { components: Record<string, unknown>[] })) {
+        const where = `${String(c.type)} "${String(c.id)}" on the page "${String(page.id)}"`;
+        if (c.type === "Form" && typeof c.action === "string") {
+          const kind = reader.storeUse(c.action, "write");
+          if (kind !== null) out.push({ code: "ui.page-form-kind", file: "ui.json", message: `The ${where} saves ${kind ? `the kind "${kind}"` : "one of this plugin's kinds"} through ${c.action}. Edit this in the kind's detail screen; use a detail action with input.` });
+        } else if (typeof c.source === "string" && !(c.type === "View" && exempt.has(c.id)) && !(c.type === "StatCard" && c.home === true)) {
+          const kind = reader.storeUse(c.source, "read");
+          if (kind) out.push({ code: "ui.page-reads-kind", file: "ui.json", message: `The ${where} shows the kind "${kind}" through ${c.source}. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.` });
+        }
+      }
+    }
+  } catch (err) {
+    if (err !== OUT_OF_BUDGET) throw err;
+    out.push({ code: "ui.page-check-skipped", file: "worker.ts", message: PAGE_CHECK_SKIPPED });
+  }
+  return out;
+}
+
+const OUT_OF_BUDGET = Symbol("out of budget");
+const JS_KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "return", "typeof", "await", "function", "new", "do", "with", "super", "void", "delete", "in", "of", "yield", "async"]);
+const OPENERS: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+// The most characters a return type or an expression body may take.
+const TYPE_MAX = 400;
+const EXPR_MAX = 2000;
+const LITERAL_MAX = 200;
+
+type Summary = { writes: string[]; reads: string[]; calls: string[] };
+
+// worker.ts indexed once, in linear passes: its text without comments, the
+// same with string contents blanked, each bracket's partner, and where each
+// named function, method or arrow's body is. Each body is then summarised
+// at most once: its STORE calls and the names it calls.
+class WorkerReader {
+  readonly #code: string;
+  readonly #plain: string;
+  readonly #pair: Int32Array;
+  readonly #defs = new Map<string, [number, number]>();
+  readonly #summaries = new Map<string, Summary | null>();
+  readonly #prefix: string;
+  #left: number;
+
+  constructor(source: string, plugin: string, budget: number) {
+    this.#left = budget;
+    this.#prefix = `${plugin}.`;
+    this.#spend(source.length * 3);
+    this.#code = stripJsComments(source);
+    this.#plain = blankStrings(this.#code);
+    this.#pair = bracketPairs(this.#plain);
+    this.#index();
+  }
+
+  #spend(n: number): void {
+    this.#left -= n;
+    if (this.#left < 0) throw OUT_OF_BUDGET;
+  }
+
+  // Only definitions: a name, then ( ... ), then a body. A call is found
+  // and dropped in constant work, since its ( has a known partner.
+  #index(): void {
+    const plain = this.#plain;
+    const head = /(?<![\w$.])(?:function\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*(?:[:=]\s*(?:async\s*)?(?:function\s*\*?\s*[\w$]*\s*)?)?\(/g;
+    for (const mt of plain.matchAll(head)) {
+      this.#spend(mt[0].length);
+      const name = mt[1];
+      if (JS_KEYWORDS.has(name) || this.#defs.has(name)) continue;
+      const close = this.#pair[mt.index! + mt[0].length - 1];
+      if (close < 0) continue;
+      const body = this.#bodyAfter(close + 1);
+      if (body) this.#defs.set(name, body);
+    }
+  }
+
+  // After a parameter list: an optional return type (which may hold braces,
+  // as in Promise<{ rows: Row[] }>), then a { body }, or => and a body in
+  // braces or one expression. null when what follows is not a body.
+  #bodyAfter(from: number): [number, number] | null {
+    const plain = this.#plain;
+    let i = from;
+    const limit = (n: number) => Math.min(plain.length, i + n);
+    const space = (max: number) => {
+      const stop = limit(max);
+      while (i < stop && /\s/.test(plain[i])) i++;
+      this.#spend(1 + (i - from));
+    };
+    space(TYPE_MAX);
+    if (plain[i] === ":") {
+      // A type: a { right after :, |, &, < or , opens a type literal; any
+      // other { at the top level, or =>, ends the type.
+      const stop = limit(TYPE_MAX);
+      i++;
+      let typeStart = true;
+      let angle = 0;
+      for (; ; ) {
+        while (i < stop && /\s/.test(plain[i])) i++;
+        if (i >= stop) return null;
+        const ch = plain[i];
+        if (ch === "=" && plain[i + 1] === ">" && angle === 0) break;
+        if (ch === "{" && !typeStart && angle === 0) break;
+        if (ch === ";" || ch === ")" || ch === "}" || ch === "]") return null;
+        if (OPENERS[ch]) {
+          const end = this.#pair[i];
+          if (end < 0 || end >= stop) return null;
+          i = end + 1;
+          typeStart = false;
+        } else {
+          if (ch === "<") angle++;
+          else if (ch === ">" && plain[i - 1] !== "=") angle = Math.max(0, angle - 1);
+          typeStart = ch === "|" || ch === "&" || ch === "," || ch === "<";
+          i++;
+        }
+      }
+      this.#spend(i - from);
+    }
+    space(TYPE_MAX);
+    let arrow = false;
+    if (plain[i] === "=" && plain[i + 1] === ">") {
+      arrow = true;
+      i += 2;
+      space(TYPE_MAX);
+    }
+    if (plain[i] === "{") {
+      const end = this.#pair[i];
+      return end > 0 ? [i + 1, end] : null;
+    }
+    if (!arrow) return null;
+    // An expression body, up to a ; , or line end outside brackets.
+    const start = i;
+    const stop = limit(EXPR_MAX);
+    while (i < stop) {
+      const ch = plain[i];
+      if (OPENERS[ch]) {
+        const end = this.#pair[i];
+        if (end < 0) break;
+        i = end + 1;
+      } else if (ch === ";" || ch === "\n" || ch === "," || ch === ")" || ch === "}" || ch === "]") break;
+      else i++;
+    }
+    this.#spend(i - start);
+    return i > start ? [start, i] : null;
+  }
+
+  #summary(name: string): Summary | null {
+    if (this.#summaries.has(name)) return this.#summaries.get(name)!;
+    const at = this.#defs.get(name);
+    let s: Summary | null = null;
+    if (at) {
+      const [start, end] = at;
+      this.#spend(end - start);
+      const plain = this.#plain.slice(start, end);
+      s = { writes: [], reads: [], calls: [] };
+      for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
+        const write = mt[1] === "save" || mt[1] === "delete";
+        let short = "";
+        if (mt[2]) {
+          const q = start + mt.index! + mt[0].length;
+          const literal = this.#code.slice(q, q + LITERAL_MAX);
+          const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
+          if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
+        }
+        if (write) s.writes.push(short);
+        else if (short) s.reads.push(short);
+      }
+      const calls = new Set<string>();
+      for (const mt of plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) calls.add(mt[1]);
+      s.calls = [...calls];
+    }
+    this.#summaries.set(name, s);
+    return s;
+  }
+
+  // Whether the handler of `action` (and the same-file functions it calls
+  // by name) uses the store: for "write", a save or delete (the kind's short
+  // name, or "" when it is not a literal); for "read", a list or get of a
+  // literal "<plugin>.<kind>" (the short name). null when nothing is seen.
+  storeUse(action: string, use: "read" | "write"): string | null {
+    const seen = new Set<string>();
+    const queue = [action];
+    let found: string | null = null;
+    while (queue.length) {
+      const name = queue.shift()!;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      this.#spend(1);
+      const s = this.#summary(name);
+      if (!s) continue;
+      const hits = use === "write" ? s.writes : s.reads;
+      const named = hits.find((k) => k !== "");
+      if (named) return named;
+      if (hits.length) found ??= "";
+      for (const c of s.calls) if (!seen.has(c)) queue.push(c);
+    }
+    return found;
+  }
+}
+
+// `code` with the text inside each string blanked to spaces (newlines kept),
+// the quotes left in place, so it keeps its length. One pass.
+function blankStrings(code: string): string {
+  let out = "";
+  let i = 0;
+  while (i < code.length) {
+    const c = code[i];
+    if (c !== '"' && c !== "'" && c !== "`") {
+      let j = i;
+      while (j < code.length && code[j] !== '"' && code[j] !== "'" && code[j] !== "`") j++;
+      out += code.slice(i, j);
+      i = j;
+      continue;
+    }
+    let j = i + 1;
+    while (j < code.length && code[j] !== c) {
+      if (code[j] === "\\") j++;
+      else if (c !== "`" && code[j] === "\n") break;
+      j++;
+    }
+    j = Math.min(j, code.length);
+    out += c + code.slice(i + 1, j).replace(/[^\n]/g, " ");
+    if (j < code.length && code[j] === c) {
+      out += c;
+      j++;
+    }
+    i = j;
+  }
+  return out;
+}
+
+// For each opening bracket, the index of its partner, or -1. One pass with a
+// stack; a closer that does not match the open bracket is skipped.
+function bracketPairs(text: string): Int32Array {
+  const pair = new Int32Array(text.length).fill(-1);
+  const stack: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(" || ch === "[" || ch === "{") stack.push(i);
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      const top = stack[stack.length - 1];
+      if (top !== undefined && OPENERS[text[top]] === ch) {
+        pair[top] = i;
+        stack.pop();
+      }
+    }
+  }
+  return pair;
 }
 
 function parseJson(text: string | undefined, file: string, errors: BundleError[]): unknown {
@@ -473,6 +785,24 @@ function checkManifest(m: Manifest, add: Add): void {
     if (!a.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i}/roles`, 'roles must include "owner": an Owner may run every action');
   });
 
+  // Issue #289: an action's input fields, each a property of its
+  // inputSchema and never "id" (the app sends the thing's id under it).
+  m.actions.forEach((a, i) =>
+    (a.input ?? []).forEach((f, j) => {
+      const at = `/actions/${i}/input/${j}`;
+      const props = (a.inputSchema.properties ?? {}) as Record<string, unknown>;
+      const required = Array.isArray(a.inputSchema.required) ? (a.inputSchema.required as string[]) : [];
+      if (f.name === "id") add("manifest.action-input", F, `${at}/name`, 'an input may not be named "id": the app sends the thing\'s id under it');
+      else if (!Object.hasOwn(props, f.name)) add("manifest.action-input", F, `${at}/name`, `"${f.name}" is not a property of the action's inputSchema`);
+      else if (required.includes(f.name) && f.required !== true) add("manifest.action-input", F, `${at}/required`, `the inputSchema requires "${f.name}": mark the input required: true`);
+      if ((a.input ?? []).findIndex((x) => x.name === f.name) !== j) add("manifest.action-input", F, `${at}/name`, `input ${f.name} is declared twice`);
+      if ((f.type === "choice") !== (f.options !== undefined)) add("manifest.action-input", F, at, "options belong to a choice input, and a choice input needs them");
+      if ((f.type === "link") !== (f.to !== undefined)) add("manifest.action-input", F, at, "to belongs to a link input, and a link input needs it");
+      // The rule of a kind's link field (checkStore).
+      if (f.to !== undefined && !(m.store?.kinds ?? []).some((k) => k.name === f.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f.to)) add("manifest.action-input", F, `${at}/to`, `${f.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    }),
+  );
+
   if (m.store) {
     needScope("store.write", "/store", "store");
     checkStore(m, add);
@@ -527,6 +857,15 @@ function checkStore(m: Manifest, add: Add): void {
         if (!actionNames.has(a)) bad(`/kinds/${i}/list/actions/${j}`, `no action named "${a}" in manifest.json`);
       });
       if (l.view === "board" && l.status === undefined) bad(`/kinds/${i}/list/view`, "a board groups the list by its status field: give list.status");
+      // Issue #288: a cover is an image field; meta chips are short values;
+      // people are contact ids (a json field) or a count (a number field).
+      const typeOf = (n: string) => k.fields.find((f) => f.name === n)?.type;
+      if (l.cover !== undefined && typeOf(l.cover) !== "image") bad(`/kinds/${i}/list/cover`, `cover must name one of ${k.name}'s image fields`);
+      (l.meta ?? []).forEach((n, j) => {
+        const t = typeOf(n);
+        if (!t || !META_FIELD_TYPES.includes(t)) bad(`/kinds/${i}/list/meta/${j}`, `meta must name ${k.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n}" is not one`);
+      });
+      if (l.people !== undefined && typeOf(l.people) !== "json" && typeOf(l.people) !== "number") bad(`/kinds/${i}/list/people`, `people must name one of ${k.name}'s json fields (a list of contact ids) or number fields (a count)`);
     }
     // An approvable kind: its card lists its own fields, and it names either
     // its audience (a json field) or the one event an automation answers.
@@ -557,6 +896,18 @@ function checkStore(m: Manifest, add: Add): void {
       };
       (d.summary ?? []).forEach((f, j) => name(f, `/kinds/${i}/detail/summary/${j}`));
       (d.groups ?? []).forEach((g, j) => g.fields.forEach((f, n) => name(f, `/kinds/${i}/detail/groups/${j}/fields/${n}`)));
+      // Issue #289: related records come from the plugin's own query
+      // actions, called with { id }; detail buttons are its own actions.
+      (d.related ?? []).forEach((r, j) => {
+        const a = m.actions.find((x) => x.name === r.source);
+        const at = `/kinds/${i}/detail/related/${j}/source`;
+        if (!a) bad(at, `no action named "${r.source}" in manifest.json`);
+        else if (a.kind !== "query") bad(at, `"${r.source}" is a command; related records come from a query action`);
+        else if (!Object.hasOwn((a.inputSchema.properties ?? {}) as Record<string, unknown>, "id")) bad(at, `"${r.source}" is called with { id }: give its inputSchema an id property`);
+      });
+      (d.actions ?? []).forEach((a, j) => {
+        if (!actionNames.has(a)) bad(`/kinds/${i}/detail/actions/${j}`, `no action named "${a}" in manifest.json`);
+      });
     }
   });
 }
@@ -695,10 +1046,6 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
   let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
-    if (page.menu) {
-      const problem = menuLabelProblem(page.menu.section);
-      if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
-    }
     // A Section's components are checked as the page's own (issue #260).
     const located = page.components.flatMap((c, i) => {
       const at = `/pages/${p}/components/${i}`;
@@ -737,8 +1084,13 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
   });
   // A kind's preview names one of this plugin's Views (docs/store.md).
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
+  const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "StatCard").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
     if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
+    // Issue #289: a kind's stats are StatCards of this plugin's ui.json.
+    (k.stats ?? []).forEach((id, j) => {
+      if (!statCards.has(id)) add("manifest.store", "manifest.json", `/store/kinds/${i}/stats/${j}`, `no StatCard with id "${id}" in ui.json`);
+    });
     const samples = k.approval?.card.samples;
     if (samples !== undefined && !views.has(samples)) add("manifest.store", "manifest.json", `/store/kinds/${i}/approval/card/samples`, `no View with id "${samples}" in ui.json`);
   });
@@ -1018,7 +1370,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // the whole description.
   // A kind's detail is layout only (issue #260): a change to it alone needs
   // no consent.
-  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, ...k }) => k) } : null);
+  // Nor is a kind's stats (issue #289): cards from queries it already has.
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, stats: _s, ...k }) => k) } : null);
   const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {

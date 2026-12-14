@@ -27,6 +27,7 @@ import {
   MIN_ICON_PNG_SIDE,
   MODE_ATTR,
   MediaInputError,
+  PAGE_MENU_MESSAGE,
   PREVIEW_CAP,
   PREVIEW_LOADS_PER_HOUR,
   PREVIEW_TTL_MS,
@@ -96,6 +97,7 @@ import {
   getActivity,
   getBusinessIdentity,
   getContact,
+  getContacts,
   getEmailSender,
   getFile,
   getHistory,
@@ -119,6 +121,7 @@ import {
   limitChanges,
   listActivity,
   listDeletions,
+  listFiles,
   listNotifications,
   listRemovals,
   listSecrets,
@@ -164,6 +167,7 @@ import {
   reissueInvite,
   releasePreview,
   removeAddress,
+  removeFile,
   removeSuppression,
   removeThing,
   requestSender,
@@ -198,6 +202,7 @@ import {
   suppressionsFor,
   themeProblems,
   themeSample,
+  thingsHolding,
   tidyActivity,
   toShell,
   triggerText,
@@ -215,7 +220,7 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-32FWXLSK.js";
+} from "./shared-7OZ4RGAM.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2088,8 +2093,52 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "b15c665d3cd0d53c8a4f6d04ed15b1ea15a5e2021dd168ab308718e2066665ca";
+var CONTRACT_DIGEST = "eee5ee8e5ddd0995d048f3daf8ab639cd0d907406fdd765542a99180f5ce2cac";
 var CONTRACT_HEADER = "x-opensignoff-contract";
+
+// worker/kernel/media-use.ts
+var SHOWN = 20;
+var pagePath = (id) => `${PUBLIC_FILE_PATH}${id}`;
+var FREE_SQL = `NOT EXISTS (SELECT 1 FROM published_pages WHERE instr(document, ?) > 0)
+  AND NOT EXISTS (SELECT 1 FROM item_approvals a JOIN things t ON t.id = a.item_id WHERE a.state IN ('pending', 'active') AND instr(t.data, ?) > 0)
+  AND NOT EXISTS (SELECT 1 FROM plugins WHERE json_extract(manifest, '$.theme.logo') = ?)`;
+var freeGuard = (id) => ({ sql: FREE_SQL, binds: [pagePath(id), id, id] });
+async function heldBy(env, id) {
+  const db = await database(env);
+  const page = await db.prepare("SELECT path FROM published_pages WHERE instr(document, ?) > 0 ORDER BY path LIMIT 1").bind(pagePath(id)).first();
+  if (page) return `the published page ${page.path} uses it; take the page down first`;
+  const item = await db.prepare("SELECT a.kind AS kind, a.state AS state FROM item_approvals a JOIN things t ON t.id = a.item_id WHERE a.state IN ('pending', 'active') AND instr(t.data, ?) > 0 ORDER BY a.state = 'active' DESC LIMIT 1").bind(id).first();
+  if (item?.state === "active") return `an approved email (${item.kind}) uses it; withdraw its approval or change the item first`;
+  if (item) return `an email waiting for sign-off (${item.kind}) uses it; decide it, or change the item first`;
+  const theme = await db.prepare("SELECT name FROM plugins WHERE json_extract(manifest, '$.theme.logo') = ? ORDER BY name LIMIT 1").bind(id).first();
+  if (theme) return `the theme of plugin ${theme.name} uses it as its logo`;
+  return null;
+}
+async function pendingPage(env, id) {
+  const pending = await approvalQueue(env).list({ scope: PUBLISH_SCOPE, state: "pending", limit: 500 });
+  const hit = pending.find((a) => (a.request.files ?? []).some((f) => f.id === id));
+  return hit ? `the page ${hit.request.path ?? ""} waiting for sign-off uses it; decide it first` : null;
+}
+async function fileUses(env, id) {
+  const db = await database(env);
+  const pages = (await db.prepare(`SELECT path, title, plugin FROM published_pages WHERE instr(document, ?) > 0 ORDER BY path LIMIT ${SHOWN}`).bind(pagePath(id)).all()).results;
+  const holding = await thingsHolding(env, id, SHOWN);
+  const states = holding.length ? (await db.prepare("SELECT item_id, state FROM item_approvals WHERE item_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'active')").bind(JSON.stringify(holding.map((t) => t.id))).all()).results : [];
+  const stateOf = (thing) => states.some((s) => s.item_id === thing && s.state === "active") ? "active" : states.some((s) => s.item_id === thing) ? "pending" : null;
+  const things = holding.map((t) => ({ ...t, name: untrustedText(t.name, t.owner === "core" ? "user" : "plugin"), approval: stateOf(t.id) }));
+  const inUse = await heldBy(env, id) ?? await pendingPage(env, id);
+  return { pages: pages.map((p) => ({ ...p, title: untrustedText(p.title, "plugin") })), things, inUse };
+}
+async function deleteUnusedFile(env, id) {
+  const file = await getFile(env, id);
+  if (!file) throw new MediaInputError("No such file.", 404, "file.unknown");
+  const waiting = await pendingPage(env, id);
+  if (waiting) throw new MediaInputError(`This file cannot be deleted: ${waiting}.`, 409, "file.in_use");
+  if (await removeFile(env, id, freeGuard(id))) return;
+  const held = await heldBy(env, id);
+  if (held) throw new MediaInputError(`This file cannot be deleted: ${held}.`, 409, "file.in_use");
+  throw new MediaInputError("No such file.", 404, "file.unknown");
+}
 
 // worker/kernel/contact-save.ts
 var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
@@ -2271,6 +2320,7 @@ async function mcpTokenUser(env, token) {
 // worker/kernel/api.ts
 var ANY_ROLE = ["owner", "marketer", "staff"];
 var OWNER = ["owner"];
+var OWNER_MARKETER = ["owner", "marketer"];
 var API_ROUTES = [];
 function apiError(status, code, message, issues) {
   return Response.json({ error: { code, message, ...issues ? { issues } : {} } }, { status, headers: { "cache-control": "no-store" } });
@@ -2472,19 +2522,26 @@ function actionRefusal(r) {
   return { status: r.status, code: "action.refused", message: r.error };
 }
 var MAX_QUERIES = 20;
+var MAX_CONTACT_LINKS = 500;
 route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
   const start = Date.now();
   const name = c.req.param("name");
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const sources = c.get("body").sources;
+  const body = c.get("body");
+  const sources = body.sources;
   if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_QUERIES || !sources.every((s) => typeof s === "string" && s.length <= 100)) {
     return apiError(400, "input.invalid", `Send sources: a list of 1 to ${MAX_QUERIES} query action names.`);
+  }
+  const input = body.input;
+  const withId = input !== void 0;
+  if (withId && !(input && typeof input === "object" && !Array.isArray(input) && Object.keys(input).length === 1 && typeof input.id === "string" && input.id.length >= 1 && input.id.length <= 100)) {
+    return apiError(400, "input.invalid", "input may only be { id }: the id of a thing, 1 to 100 characters.");
   }
   const unique = [...new Set(sources)];
   const user = c.get("user");
   let r;
   try {
-    r = await plugins(c.env, name).callQueries(unique, { origin: "ui", actor: { userId: user.id, role: user.role } });
+    r = await plugins(c.env, name).callQueries(unique, { origin: "ui", actor: { userId: user.id, role: user.role } }, withId ? { id: input.id } : {});
   } catch (err) {
     return apiError(500, "action.failed", `The queries failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -2510,7 +2567,18 @@ route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
     { name: "supervisor", ms: r.supervisor },
     { name: "facet", ms: Math.max(0, ...r.results.map((x) => x.ok ? x.timing.facet : 0)) }
   ];
-  return c.json({ results }, 200, { "server-timing": serverTiming(parts, cold) });
+  if (!withId) return c.json({ results }, 200, { "server-timing": serverTiming(parts, cold) });
+  const asked = /* @__PURE__ */ new Set();
+  for (const x of r.results) {
+    const rows = x.ok && x.result && typeof x.result === "object" ? x.result.rows : void 0;
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      const id = row && typeof row === "object" ? row.contactId : void 0;
+      if (typeof id === "string" && id.length <= 100 && asked.size < MAX_CONTACT_LINKS) asked.add(id);
+    }
+  }
+  const contacts = (await getContacts(c.env, [...asked])).map((x) => x.id);
+  return c.json({ results, contacts }, 200, { "server-timing": serverTiming(parts, cold) });
 });
 var SEALED_FRAME_CSP = "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 function sealedFrame(document) {
@@ -2796,7 +2864,24 @@ async function serveFile(c, id) {
 route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")), false, signedFile);
 route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
   const f = await getFile(c.env, c.req.param("id"));
-  return f ? c.json({ file: f }) : apiError(404, "file.unknown", "No such file.");
+  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+});
+route("GET", "/files", ANY_ROLE, async (c) => {
+  const q = c.req.query();
+  const limit = q.limit === void 0 ? void 0 : Number(q.limit);
+  try {
+    return c.json(await listFiles(c.env, { ...q.text ? { text: q.text } : {}, ...q.type ? { type: q.type } : {}, ...q.after ? { after: q.after } : {}, ...limit !== void 0 ? { limit } : {} }));
+  } catch (err) {
+    return mediaError(err);
+  }
+});
+route("POST", "/files/:id/delete", OWNER_MARKETER, async (c) => {
+  try {
+    await deleteUnusedFile(c.env, c.req.param("id"));
+    return c.json({ ok: true });
+  } catch (err) {
+    return mediaError(err);
+  }
 });
 route(
   "POST",
@@ -2820,7 +2905,6 @@ route("POST", "/settings/files", OWNER, async (c) => {
     return mediaError(err);
   }
 });
-var OWNER_MARKETER = ["owner", "marketer"];
 route("GET", "/pages", ANY_ROLE, async (c) => {
   const pages = await livePages(c.env);
   const origin = c.env.PUBLIC_ORIGIN?.trim() || null;
@@ -20642,6 +20726,7 @@ function crmCall(fn) {
 var AUTHORING_RULES = [
   "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps) and an optional icon.svg or icon.png (designSystem.icon). No other files. At most 1 MiB in total.",
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
+  `What a page is for (changed since 0.7, issue #287): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. What the plugin keeps for the user (templates, campaigns, segments, media, pages) is a store kind, and the app shows it on its own screens: the kind's list, board or cards, its detail screen, Home cards and Approvals. Pages are tabs on the plugin's own screen; a page with settings: true is also a tab under Settings, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>"; a kind held in a variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A kind's preview or samples View and a Home StatCard are not counted.`,
   'No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from "@opensignoff/contract/v0" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.',
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
   "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
@@ -20670,10 +20755,11 @@ var AUTHORING_RULES = [
   `The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: "<View id>", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.`,
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
   "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], open?: boolean }]; fields in no group come first, then each group as a panel that folds (closed unless open; one holding a required field is shown open). A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open; one holding a required field is shown open), and the fields named nowhere last, under More. A form field in a group that the action's inputSchema requires must be marked required: true. A change to detail alone needs no consent.",
-  "A store kind or a ui.json page may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  "A store kind may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A ui.json page never does (ui.page-menu). A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
   `Menu areas: pick a menu section from the suggested areas before inventing one: ${MENU_AREAS.map((a) => a.name).join(", ")}. Each has an icon, and every area folds in the menu. A new name becomes an area of its own with a generic icon. A kind's list may set view: "table" (the default), "board" (one lane per value of its status field, so it needs list.status) or "cards".`,
-  `Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: ["<plugin>.<StatCard id>"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Contacts, Approvals, Activity, Plugins or Settings. Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.`,
-  `Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. A ui.json Form field with input "file" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/<name>); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.`
+  `Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: ["<plugin>.<StatCard id>"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Contacts, Media, Approvals, Activity, Plugins or Settings. Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.`,
+  `Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. A ui.json Form field with input "file" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/<name>); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.`,
+  `Added since 0.7 (issue #289): a store kind may declare stats: [up to 4 ids of this plugin's StatCard components] (shown above its list, each running its source query). Its detail may declare related: [{ title, source: a query action whose inputSchema has an id property, columns: [{ field, label, format? }], empty?: the text when there are no rows }] (up to 4; the app calls source with { id }, the thing's id, as the signed-in person and shows its { rows } as a paged table under the groups; a row whose contactId names a real contact links to it) and actions: [up to 4 of this plugin's action names] (buttons on a saved thing's screen). An action may declare input: [fields] (up to 10, typed as a kind's fields: text, longtext, html, json, number, boolean, date, choice with options, link with to, image (issue #288: the id of a raster image in the workspace's files, picked in the dialog from Media); never named id, each a property of its inputSchema, required: true where the inputSchema requires it): run from a row or a detail screen, the app asks for them in a dialog and calls the action with { id, ...input }, and the kernel checks each value by its field type (a link must name a thing of its kind; in a preview, an id the preview made; an image a PNG, JPEG, GIF, WebP or AVIF file of the workspace) before the plugin runs, from every caller, leaving out empty optional values ("" or null).`
 ];
 var DESIGN_SYSTEM = {
   rules: [
@@ -20682,7 +20768,7 @@ var DESIGN_SYSTEM = {
     "Design for the phone first: one column that widens, nothing wider than the frame.",
     "Support light and dark: the variables change with the mode (the person's choice, else the theme's default, else the system setting); set background and text from them, never one without the other.",
     'Name buttons by their outcome ("Send to 40 people", "Ask for approval"), not "OK" or "Submit".',
-    "Prefer the core components (Form, DataTable, Kanban, StatCard, ApprovalCard) and a kind's list; use a View only for what they cannot show."
+    "Show what the plugin keeps for the user as a kind, on the app's own screens (its list, board or cards, and its detail). On the plugin's own pages, which manage the plugin itself, prefer the core components (Form, DataTable, Kanban, StatCard, ApprovalCard); use a View only for what they cannot show."
   ],
   variables: {
     colors: ["--os-bg", "--os-surface", "--os-text", "--os-muted", "--os-accent", "--os-on-accent (text on the accent)", "--os-danger", "--os-success", "--os-border", "--os-accent-soft", "--os-fill", "--os-danger-soft", "--os-success-soft", "--os-warning (waiting and pending)", "--os-warning-soft", "--os-canvas (the content panel)", "--os-border-strong (inputs and buttons)", "--os-primary (a primary button)", "--os-on-primary (text on it)"],
@@ -20719,7 +20805,7 @@ var BUILDER_GUIDANCE = {
     "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way."
   ],
-  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions.",
+  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions. Only kinds go in the menu; a plugin's pages are tabs on its own screen, and a settings page (settings: true) is also a tab under Settings.",
   // Issue #260.
   layout: [
     "Lead with what matters: open a page with a Summary of three to five key facts, and give a kind a detail layout whose summary names the fields a person looks at first.",
@@ -20731,7 +20817,7 @@ var BUILDER_GUIDANCE = {
   // browsed are plugins.
   media: {
     principle: "The kernel keeps the workspace's files (images, PDFs, text) and nothing else about them: no folders, tags, search screens or sources. Pages and emails refer to a file by its id, through its publicPath: link <public origin>/_os/m/<id>/<name> (MEDIA.get(id).publicPath). The card shows every file a page or item uses, and the yes makes exactly those public; nothing else is ever public.",
-    library: `A media library is a plugin over media.read: MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) give details, never bytes. Keep its own folders and tags in its own database, keyed by file id; show thumbnails with a DataTable or a View (previewUrl is /api/files/<id> on the app's origin; in a View's html the kernel signs an image's previewUrl for 10 minutes, so put it in the html as given). Offer "insert into email" as an action that puts the publicPath into an email item's html.`,
+    library: `The app has its own Media screen (in the menu after Contacts, #/media; issue #288): every file in a grid with type filters, search and Show more, upload, a file's details with where it is used, and delete, refused while a page, an email or a theme uses the file. A media library plugin does not rebuild that on a ui.json page (a page is for the plugin's settings, issue #287). It adds only what Media lacks, such as folders, tags or collections, as a store kind: an image field (type "image") holds a file id and the app shows it as a thumbnail with a picker over Media; a list with cover shows it on cards. Link to a file's details as #/media/<id>. Over media.read, MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) give details, never bytes; in a View's html the kernel signs an image's previewUrl for 10 minutes, so put it in the html as given. Offer "insert into email" as a detail action that puts the publicPath into an email item's html.`,
     source: "A source (a website CMS, a drive, a design tool) is a plugin over http.read plus media.import, with the source's hosts in http.allowedHosts: browse with HTTP.get, then MEDIA.import({ url, name? }) copies one file (https, an allowed host, no redirect, no credential: resolve a direct download address first) and returns its new id. Store the source's own id next to the file id. A newer version from the source is a new import with a new id, and anything that uses it needs a new approval.",
     upload: `A person uploads in the app through a ui.json Form field with input "file" (the action gets the new file's id as a string), or over MCP with upload_file. Owner and Marketer only.`
   },

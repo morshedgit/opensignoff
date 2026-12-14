@@ -26,6 +26,7 @@ import {
   StoreStub,
   TicketWorkflow,
   WorkflowsStub,
+  actionInputProblems,
   activateOnInstall,
   bindingsFor,
   bundleIcon,
@@ -40,8 +41,11 @@ import {
   embeddedKernelEnv,
   errorMessage,
   forgetKeptData,
+  getThings,
   mayReceiveNow,
   migrationFiles,
+  notRasterImages,
+  notRasterMessage,
   pluginLog,
   previewEffects,
   previewName,
@@ -54,8 +58,9 @@ import {
   sha256,
   validateBundle,
   validateSchema,
-  validateUpgrade
-} from "./shared-32FWXLSK.js";
+  validateUpgrade,
+  withoutEmptyInputs
+} from "./shared-7OZ4RGAM.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -613,8 +618,28 @@ var PluginSupervisor = class extends DurableObject {
     if ((meta.origin === "ui" || meta.origin === "mcp") && def.roles !== void 0 && !(meta.actor && roleMayRun(def, meta.actor.role))) {
       return { ok: false, status: 403, error: `action ${action} of plugin ${manifest.name} may be run only by: ${def.roles.join(", ")}` };
     }
+    if (def.input) {
+      const fields = def.input.map((f) => ({ ...f, ...f.to ? { to: f.to.includes(".") ? f.to : `${manifest.name}.${f.to}` } : {} }));
+      const problems = actionInputProblems(fields, input);
+      if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+      input = withoutEmptyInputs(fields, input);
+    }
     const errors = validateSchema(def.inputSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
+    if (def.input) {
+      const values = input;
+      const links = def.input.filter((f) => f.type === "link" && typeof values[f.name] === "string").map((f) => ({ name: f.name, id: values[f.name], to: f.to.includes(".") ? f.to : `${manifest.name}.${f.to}` }));
+      const problems = [];
+      if (links.length && this.#preview()) {
+        for (const l of links) if (!/^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
+      } else if (links.length) {
+        const found = new Map((await getThings(this.env, links.map((l) => l.id))).map((t) => [t.id, t.kind]));
+        for (const l of links) if (found.get(l.id) !== l.to) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} that exists` });
+      }
+      const images = def.input.filter((f) => f.type === "image" && typeof values[f.name] === "string").map((f) => ({ field: f.name, id: values[f.name] }));
+      for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
+      if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+    }
     const actor = meta.actor?.userId ?? null;
     const starts = this.#starts;
     const compiles = this.#compiles;
@@ -639,11 +664,12 @@ var PluginSupervisor = class extends DurableObject {
     return { ok: true, result, timing };
   }
   // A page's queries in one supervisor call (issue #266): each named query
-  // action runs with `{}` as its input, side by side, each as its own call
+  // action runs with `input` (`{}` for a page; `{ id }` for a thing's related
+  // records, issue #289), side by side, each as its own call
   // with its own stubs and the same checks as callAction. Only actions of
   // kind "query" are run; a command is refused for that item alone, and one
   // item failing leaves the others. `supervisor` is the whole batch's time.
-  async callQueries(names, meta) {
+  async callQueries(names, meta, input = {}) {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
@@ -652,7 +678,7 @@ var PluginSupervisor = class extends DurableObject {
         const def = manifest.actions.find((a) => a.name === name);
         if (def && def.kind !== "query") return { ok: false, status: 422, error: `action ${name} of plugin ${manifest.name} is not a query` };
         try {
-          return await this.callAction(name, {}, meta);
+          return await this.callAction(name, input, meta);
         } catch (err) {
           return { ok: false, status: 500, error: errorMessage(err) };
         }

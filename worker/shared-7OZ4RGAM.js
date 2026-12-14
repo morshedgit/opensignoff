@@ -6580,6 +6580,15 @@ var manifest_schema_default = {
           inputSchema: {
             description: "JSON Schema for the input, root type object, same keyword subset as this file.",
             type: "object"
+          },
+          input: {
+            description: `Added since 0.7 (issue #289): what a person gives when they run this action from a kind's row or detail screen. The app opens a small dialog with one input per field and calls the action with { id, ...input }; the kernel checks each value against its field type before the plugin is called, from every caller. Field types as a kind's, each name a property of inputSchema and never "id".`,
+            type: "array",
+            minItems: 1,
+            maxItems: 10,
+            items: {
+              $ref: "#/$defs/actionInput"
+            }
           }
         }
       }
@@ -6741,6 +6750,17 @@ var manifest_schema_default = {
                 type: "string",
                 pattern: "^[a-z][a-z0-9-]{0,39}$"
               },
+              stats: {
+                description: "Added since 0.7 (issue #289): up to 4 ids of this plugin's StatCard components in ui.json, shown as stat cards above the kind's list. Each runs its source query as the signed-in person, as on Home.",
+                type: "array",
+                minItems: 1,
+                maxItems: 4,
+                uniqueItems: true,
+                items: {
+                  type: "string",
+                  pattern: "^[a-z][a-z0-9-]{0,39}$"
+                }
+              },
               menu: {
                 description: "Where the app lists this kind: under a top-level menu section with this label (the same label from several plugins is one section), sorted by order, then by plural. Without it the kind stays under its plugin.",
                 $ref: "#/$defs/menu"
@@ -6837,6 +6857,24 @@ var manifest_schema_default = {
                   },
                   view: {
                     $ref: "#/$defs/listView"
+                  },
+                  cover: {
+                    description: "Added since 0.7 (issue #288): one of this kind's image fields, shown at the top of each card (cards and board views).",
+                    $ref: "#/$defs/identifier"
+                  },
+                  meta: {
+                    description: "Added since 0.7 (issue #288): up to 3 of this kind's choice, date, number or link fields, shown as small chips on each card.",
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 3,
+                    uniqueItems: true,
+                    items: {
+                      $ref: "#/$defs/identifier"
+                    }
+                  },
+                  people: {
+                    description: "Added since 0.7 (issue #288): one of this kind's json fields holding a list of contact ids, shown as a stack of up to 3 avatars and +N, or a number field shown as a count.",
+                    $ref: "#/$defs/identifier"
                   }
                 }
               },
@@ -6885,6 +6923,80 @@ var manifest_schema_default = {
                           type: "boolean"
                         }
                       }
+                    }
+                  },
+                  related: {
+                    description: "Added since 0.7 (issue #289): records related to this thing, each a paged table under the groups. source: one of this plugin's query actions, called with { id } (the thing's id) as the signed-in person, returning { rows: object[] }. columns: which row keys to show. empty: the text shown when it returns no rows. A row with a contactId that names a real contact links to that contact.",
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 4,
+                    items: {
+                      type: "object",
+                      required: [
+                        "title",
+                        "source",
+                        "columns"
+                      ],
+                      additionalProperties: false,
+                      properties: {
+                        title: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 60
+                        },
+                        source: {
+                          $ref: "#/$defs/identifier"
+                        },
+                        columns: {
+                          type: "array",
+                          minItems: 1,
+                          maxItems: 8,
+                          items: {
+                            type: "object",
+                            required: [
+                              "field",
+                              "label"
+                            ],
+                            additionalProperties: false,
+                            properties: {
+                              field: {
+                                type: "string",
+                                pattern: "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$"
+                              },
+                              label: {
+                                type: "string",
+                                minLength: 1,
+                                maxLength: 60
+                              },
+                              format: {
+                                enum: [
+                                  "text",
+                                  "number",
+                                  "currency",
+                                  "date",
+                                  "datetime",
+                                  "badge"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        empty: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 120
+                        }
+                      }
+                    }
+                  },
+                  actions: {
+                    description: "Added since 0.7 (issue #289): up to 4 names of this plugin's own actions, each a button on a saved thing's screen, called with { id } (and the action's input, if it declares one) as the signed-in person.",
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 4,
+                    uniqueItems: true,
+                    items: {
+                      $ref: "#/$defs/identifier"
                     }
                   }
                 }
@@ -7260,6 +7372,72 @@ var manifest_schema_default = {
     }
   },
   $defs: {
+    actionInput: {
+      description: "An input of an action (issue #289), checked as a store field of the same type: text, longtext, html, json, number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to) or image (the id of a raster image in the workspace's files; added since 0.7, issue #288).",
+      type: "object",
+      required: [
+        "name",
+        "title",
+        "type"
+      ],
+      additionalProperties: false,
+      properties: {
+        name: {
+          $ref: "#/$defs/identifier"
+        },
+        title: {
+          type: "string",
+          minLength: 1,
+          maxLength: 80
+        },
+        description: {
+          type: "string",
+          minLength: 1,
+          maxLength: 300
+        },
+        type: {
+          enum: [
+            "text",
+            "longtext",
+            "html",
+            "json",
+            "number",
+            "boolean",
+            "choice",
+            "date",
+            "link",
+            "image"
+          ]
+        },
+        required: {
+          type: "boolean"
+        },
+        max: {
+          type: "integer",
+          minimum: 1,
+          maximum: 2e5
+        },
+        min: {
+          type: "number"
+        },
+        options: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          uniqueItems: true,
+          items: {
+            type: "string",
+            minLength: 1,
+            maxLength: 80
+          }
+        },
+        to: {
+          type: "string",
+          minLength: 1,
+          maxLength: 81
+        }
+      }
+    },
     storeField: {
       description: `A field of a thing in the store. text: one line up to max (default 200). longtext: up to max (default 10,000). html: HTML text up to max (default 100,000), kept exactly as written. json: any JSON up to 16 KiB. number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to: one of this plugin's kinds by its short name, or any kind by its full "<plugin>.<name>").`,
       type: "object",
@@ -7292,7 +7470,8 @@ var manifest_schema_default = {
             "boolean",
             "choice",
             "date",
-            "link"
+            "link",
+            "image"
           ]
         },
         required: {
@@ -7430,9 +7609,9 @@ var ui_schema_default = {
           title: {
             $ref: "#/$defs/label"
           },
-          menu: {
-            description: "Where the app lists this page: under a top-level menu section with this label, as a store kind's menu. Without it the page stays under its plugin.",
-            $ref: "#/$defs/menu"
+          settings: {
+            description: "true: the page is also a tab under Settings, named for the plugin, for the people who see Settings (Owners and Marketers). A page manages the plugin itself (its settings, connections, hosts, import and sync status, logs, one-time setup) and appears on the plugin's own screen; what the plugin keeps for the user is a store kind. A page has no menu: one is refused (ui.page-menu).",
+            type: "boolean"
           },
           components: {
             type: "array",
@@ -7953,26 +8132,6 @@ var ui_schema_default = {
               }
             ]
           }
-        }
-      }
-    },
-    menu: {
-      description: "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name.",
-      type: "object",
-      required: [
-        "section"
-      ],
-      additionalProperties: false,
-      properties: {
-        section: {
-          type: "string",
-          minLength: 1,
-          maxLength: 40
-        },
-        order: {
-          type: "integer",
-          minimum: 0,
-          maximum: 1e3
         }
       }
     }
@@ -9091,7 +9250,8 @@ var credentialHeaderForbidden = (header) => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
 };
-var KERNEL_SECTIONS = ["home", "contacts", "approvals", "activity", "plugins", "settings"];
+var META_FIELD_TYPES = ["choice", "date", "number", "link"];
+var KERNEL_SECTIONS = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
 function menuLabelProblem(label) {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
@@ -9207,15 +9367,21 @@ function validateBundle(files) {
   const ui = parseJson(files["ui.json"], "ui.json", errors);
   if (ui !== void 0) {
     const schemaErrors = validateSchema(ui_schema_default, ui);
-    for (const e3 of schemaErrors) add(`schema.${e3.keyword}`, "ui.json", e3.path, e3.message);
+    for (const e3 of schemaErrors) {
+      if (e3.keyword === "additionalProperties" && /^\/pages\/\d+\/menu$/.test(e3.path)) add("ui.page-menu", "ui.json", e3.path, PAGE_MENU_MESSAGE);
+      else add(`schema.${e3.keyword}`, "ui.json", e3.path, e3.message);
+    }
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui, manifest, add);
   }
   checkMigrations(files, add);
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
-  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui), manifest: manifestOk ? manifest : void 0 };
+  return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui, bytes > MAX_BUNDLE_BYTES), manifest: manifestOk ? manifest : void 0 };
 }
-function bundleWarnings(files, ui) {
+function bundleWarnings(files, ui, tooLarge2 = false) {
+  return [...fixedStyleWarnings(files, ui), ...tooLarge2 ? [] : pageDataWarnings(files, ui)];
+}
+function fixedStyleWarnings(files, ui) {
   const pages = ui?.pages;
   const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && pageComponents(p).some((c2) => c2.type === "View"));
   if (!hasView || typeof files["worker.ts"] !== "string") return [];
@@ -9223,6 +9389,248 @@ function bundleWarnings(files, ui) {
   if (colors + fonts === 0) return [];
   const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
+}
+var PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+var PAGE_CHECK_BUDGET = 8e6;
+var PAGE_CHECK_SKIPPED = "The check for pages that edit or show this plugin's own kinds was skipped: worker.ts is too large or too intricate to read in time.";
+function pageDataWarnings(files, ui) {
+  const obj2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  let m;
+  try {
+    m = JSON.parse(files["manifest.json"] ?? "");
+  } catch {
+    return [];
+  }
+  const source = files["worker.ts"];
+  const pages = obj2(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj2) : [];
+  if (!obj2(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
+  const kinds = obj2(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj2) : [];
+  if (!kinds.length) return [];
+  const exempt = new Set(kinds.flatMap((k2) => [k2.preview, obj2(k2.approval) && obj2(k2.approval.card) ? k2.approval.card.samples : void 0]).filter((x2) => typeof x2 === "string"));
+  const out = [];
+  try {
+    const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
+    for (const page of pages) {
+      if (!Array.isArray(page.components)) continue;
+      for (const c2 of pageComponents(page)) {
+        const where = `${String(c2.type)} "${String(c2.id)}" on the page "${String(page.id)}"`;
+        if (c2.type === "Form" && typeof c2.action === "string") {
+          const kind = reader.storeUse(c2.action, "write");
+          if (kind !== null) out.push({ code: "ui.page-form-kind", file: "ui.json", message: `The ${where} saves ${kind ? `the kind "${kind}"` : "one of this plugin's kinds"} through ${c2.action}. Edit this in the kind's detail screen; use a detail action with input.` });
+        } else if (typeof c2.source === "string" && !(c2.type === "View" && exempt.has(c2.id)) && !(c2.type === "StatCard" && c2.home === true)) {
+          const kind = reader.storeUse(c2.source, "read");
+          if (kind) out.push({ code: "ui.page-reads-kind", file: "ui.json", message: `The ${where} shows the kind "${kind}" through ${c2.source}. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.` });
+        }
+      }
+    }
+  } catch (err2) {
+    if (err2 !== OUT_OF_BUDGET) throw err2;
+    out.push({ code: "ui.page-check-skipped", file: "worker.ts", message: PAGE_CHECK_SKIPPED });
+  }
+  return out;
+}
+var OUT_OF_BUDGET = /* @__PURE__ */ Symbol("out of budget");
+var JS_KEYWORDS = /* @__PURE__ */ new Set(["if", "for", "while", "switch", "catch", "return", "typeof", "await", "function", "new", "do", "with", "super", "void", "delete", "in", "of", "yield", "async"]);
+var OPENERS = { "(": ")", "[": "]", "{": "}" };
+var TYPE_MAX = 400;
+var EXPR_MAX = 2e3;
+var LITERAL_MAX = 200;
+var WorkerReader = class {
+  #code;
+  #plain;
+  #pair;
+  #defs = /* @__PURE__ */ new Map();
+  #summaries = /* @__PURE__ */ new Map();
+  #prefix;
+  #left;
+  constructor(source, plugin, budget) {
+    this.#left = budget;
+    this.#prefix = `${plugin}.`;
+    this.#spend(source.length * 3);
+    this.#code = stripJsComments(source);
+    this.#plain = blankStrings(this.#code);
+    this.#pair = bracketPairs(this.#plain);
+    this.#index();
+  }
+  #spend(n3) {
+    this.#left -= n3;
+    if (this.#left < 0) throw OUT_OF_BUDGET;
+  }
+  // Only definitions: a name, then ( ... ), then a body. A call is found
+  // and dropped in constant work, since its ( has a known partner.
+  #index() {
+    const plain2 = this.#plain;
+    const head = /(?<![\w$.])(?:function\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*(?:[:=]\s*(?:async\s*)?(?:function\s*\*?\s*[\w$]*\s*)?)?\(/g;
+    for (const mt of plain2.matchAll(head)) {
+      this.#spend(mt[0].length);
+      const name = mt[1];
+      if (JS_KEYWORDS.has(name) || this.#defs.has(name)) continue;
+      const close = this.#pair[mt.index + mt[0].length - 1];
+      if (close < 0) continue;
+      const body = this.#bodyAfter(close + 1);
+      if (body) this.#defs.set(name, body);
+    }
+  }
+  // After a parameter list: an optional return type (which may hold braces,
+  // as in Promise<{ rows: Row[] }>), then a { body }, or => and a body in
+  // braces or one expression. null when what follows is not a body.
+  #bodyAfter(from) {
+    const plain2 = this.#plain;
+    let i4 = from;
+    const limit = (n3) => Math.min(plain2.length, i4 + n3);
+    const space = (max2) => {
+      const stop2 = limit(max2);
+      while (i4 < stop2 && /\s/.test(plain2[i4])) i4++;
+      this.#spend(1 + (i4 - from));
+    };
+    space(TYPE_MAX);
+    if (plain2[i4] === ":") {
+      const stop2 = limit(TYPE_MAX);
+      i4++;
+      let typeStart = true;
+      let angle = 0;
+      for (; ; ) {
+        while (i4 < stop2 && /\s/.test(plain2[i4])) i4++;
+        if (i4 >= stop2) return null;
+        const ch = plain2[i4];
+        if (ch === "=" && plain2[i4 + 1] === ">" && angle === 0) break;
+        if (ch === "{" && !typeStart && angle === 0) break;
+        if (ch === ";" || ch === ")" || ch === "}" || ch === "]") return null;
+        if (OPENERS[ch]) {
+          const end = this.#pair[i4];
+          if (end < 0 || end >= stop2) return null;
+          i4 = end + 1;
+          typeStart = false;
+        } else {
+          if (ch === "<") angle++;
+          else if (ch === ">" && plain2[i4 - 1] !== "=") angle = Math.max(0, angle - 1);
+          typeStart = ch === "|" || ch === "&" || ch === "," || ch === "<";
+          i4++;
+        }
+      }
+      this.#spend(i4 - from);
+    }
+    space(TYPE_MAX);
+    let arrow = false;
+    if (plain2[i4] === "=" && plain2[i4 + 1] === ">") {
+      arrow = true;
+      i4 += 2;
+      space(TYPE_MAX);
+    }
+    if (plain2[i4] === "{") {
+      const end = this.#pair[i4];
+      return end > 0 ? [i4 + 1, end] : null;
+    }
+    if (!arrow) return null;
+    const start = i4;
+    const stop = limit(EXPR_MAX);
+    while (i4 < stop) {
+      const ch = plain2[i4];
+      if (OPENERS[ch]) {
+        const end = this.#pair[i4];
+        if (end < 0) break;
+        i4 = end + 1;
+      } else if (ch === ";" || ch === "\n" || ch === "," || ch === ")" || ch === "}" || ch === "]") break;
+      else i4++;
+    }
+    this.#spend(i4 - start);
+    return i4 > start ? [start, i4] : null;
+  }
+  #summary(name) {
+    if (this.#summaries.has(name)) return this.#summaries.get(name);
+    const at = this.#defs.get(name);
+    let s3 = null;
+    if (at) {
+      const [start, end] = at;
+      this.#spend(end - start);
+      const plain2 = this.#plain.slice(start, end);
+      s3 = { writes: [], reads: [], calls: [] };
+      for (const mt of plain2.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
+        const write = mt[1] === "save" || mt[1] === "delete";
+        let short2 = "";
+        if (mt[2]) {
+          const q = start + mt.index + mt[0].length;
+          const literal = this.#code.slice(q, q + LITERAL_MAX);
+          const text2 = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
+          if (text2.startsWith(this.#prefix)) short2 = /^[A-Za-z0-9]*/.exec(text2.slice(this.#prefix.length))[0];
+        }
+        if (write) s3.writes.push(short2);
+        else if (short2) s3.reads.push(short2);
+      }
+      const calls = /* @__PURE__ */ new Set();
+      for (const mt of plain2.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) calls.add(mt[1]);
+      s3.calls = [...calls];
+    }
+    this.#summaries.set(name, s3);
+    return s3;
+  }
+  // Whether the handler of `action` (and the same-file functions it calls
+  // by name) uses the store: for "write", a save or delete (the kind's short
+  // name, or "" when it is not a literal); for "read", a list or get of a
+  // literal "<plugin>.<kind>" (the short name). null when nothing is seen.
+  storeUse(action, use) {
+    const seen = /* @__PURE__ */ new Set();
+    const queue = [action];
+    let found = null;
+    while (queue.length) {
+      const name = queue.shift();
+      if (seen.has(name)) continue;
+      seen.add(name);
+      this.#spend(1);
+      const s3 = this.#summary(name);
+      if (!s3) continue;
+      const hits = use === "write" ? s3.writes : s3.reads;
+      const named = hits.find((k2) => k2 !== "");
+      if (named) return named;
+      if (hits.length) found ??= "";
+      for (const c2 of s3.calls) if (!seen.has(c2)) queue.push(c2);
+    }
+    return found;
+  }
+};
+function blankStrings(code) {
+  let out = "";
+  let i4 = 0;
+  while (i4 < code.length) {
+    const c2 = code[i4];
+    if (c2 !== '"' && c2 !== "'" && c2 !== "`") {
+      let j2 = i4;
+      while (j2 < code.length && code[j2] !== '"' && code[j2] !== "'" && code[j2] !== "`") j2++;
+      out += code.slice(i4, j2);
+      i4 = j2;
+      continue;
+    }
+    let j = i4 + 1;
+    while (j < code.length && code[j] !== c2) {
+      if (code[j] === "\\") j++;
+      else if (c2 !== "`" && code[j] === "\n") break;
+      j++;
+    }
+    j = Math.min(j, code.length);
+    out += c2 + code.slice(i4 + 1, j).replace(/[^\n]/g, " ");
+    if (j < code.length && code[j] === c2) {
+      out += c2;
+      j++;
+    }
+    i4 = j;
+  }
+  return out;
+}
+function bracketPairs(text2) {
+  const pair = new Int32Array(text2.length).fill(-1);
+  const stack = [];
+  for (let i4 = 0; i4 < text2.length; i4++) {
+    const ch = text2[i4];
+    if (ch === "(" || ch === "[" || ch === "{") stack.push(i4);
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      const top = stack[stack.length - 1];
+      if (top !== void 0 && OPENERS[text2[top]] === ch) {
+        pair[top] = i4;
+        stack.pop();
+      }
+    }
+  }
+  return pair;
 }
 function parseJson(text2, file, errors) {
   if (typeof text2 !== "string") return void 0;
@@ -9310,6 +9718,20 @@ function checkManifest(m, add) {
     if (a2.roles === void 0) return;
     if (!a2.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i4}/roles`, 'roles must include "owner": an Owner may run every action');
   });
+  m.actions.forEach(
+    (a2, i4) => (a2.input ?? []).forEach((f3, j) => {
+      const at = `/actions/${i4}/input/${j}`;
+      const props = a2.inputSchema.properties ?? {};
+      const required = Array.isArray(a2.inputSchema.required) ? a2.inputSchema.required : [];
+      if (f3.name === "id") add("manifest.action-input", F, `${at}/name`, `an input may not be named "id": the app sends the thing's id under it`);
+      else if (!Object.hasOwn(props, f3.name)) add("manifest.action-input", F, `${at}/name`, `"${f3.name}" is not a property of the action's inputSchema`);
+      else if (required.includes(f3.name) && f3.required !== true) add("manifest.action-input", F, `${at}/required`, `the inputSchema requires "${f3.name}": mark the input required: true`);
+      if ((a2.input ?? []).findIndex((x2) => x2.name === f3.name) !== j) add("manifest.action-input", F, `${at}/name`, `input ${f3.name} is declared twice`);
+      if (f3.type === "choice" !== (f3.options !== void 0)) add("manifest.action-input", F, at, "options belong to a choice input, and a choice input needs them");
+      if (f3.type === "link" !== (f3.to !== void 0)) add("manifest.action-input", F, at, "to belongs to a link input, and a link input needs it");
+      if (f3.to !== void 0 && !(m.store?.kinds ?? []).some((k2) => k2.name === f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) add("manifest.action-input", F, `${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    })
+  );
   if (m.store) {
     needScope("store.write", "/store", "store");
     checkStore(m, add);
@@ -9356,6 +9778,13 @@ function checkStore(m, add) {
         if (!actionNames.has(a2)) bad12(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
       });
       if (l2.view === "board" && l2.status === void 0) bad12(`/kinds/${i4}/list/view`, "a board groups the list by its status field: give list.status");
+      const typeOf2 = (n3) => k2.fields.find((f3) => f3.name === n3)?.type;
+      if (l2.cover !== void 0 && typeOf2(l2.cover) !== "image") bad12(`/kinds/${i4}/list/cover`, `cover must name one of ${k2.name}'s image fields`);
+      (l2.meta ?? []).forEach((n3, j) => {
+        const t4 = typeOf2(n3);
+        if (!t4 || !META_FIELD_TYPES.includes(t4)) bad12(`/kinds/${i4}/list/meta/${j}`, `meta must name ${k2.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n3}" is not one`);
+      });
+      if (l2.people !== void 0 && typeOf2(l2.people) !== "json" && typeOf2(l2.people) !== "number") bad12(`/kinds/${i4}/list/people`, `people must name one of ${k2.name}'s json fields (a list of contact ids) or number fields (a count)`);
     }
     const ap = k2.approval;
     if (ap) {
@@ -9380,6 +9809,16 @@ function checkStore(m, add) {
       };
       (d.summary ?? []).forEach((f3, j) => name(f3, `/kinds/${i4}/detail/summary/${j}`));
       (d.groups ?? []).forEach((g, j) => g.fields.forEach((f3, n3) => name(f3, `/kinds/${i4}/detail/groups/${j}/fields/${n3}`)));
+      (d.related ?? []).forEach((r3, j) => {
+        const a2 = m.actions.find((x2) => x2.name === r3.source);
+        const at = `/kinds/${i4}/detail/related/${j}/source`;
+        if (!a2) bad12(at, `no action named "${r3.source}" in manifest.json`);
+        else if (a2.kind !== "query") bad12(at, `"${r3.source}" is a command; related records come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad12(at, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
+      });
+      (d.actions ?? []).forEach((a2, j) => {
+        if (!actionNames.has(a2)) bad12(`/kinds/${i4}/detail/actions/${j}`, `no action named "${a2}" in manifest.json`);
+      });
     }
   });
 }
@@ -9477,10 +9916,6 @@ function checkUi(ui, m, add) {
   let homeCards = 0;
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
-    if (page.menu) {
-      const problem = menuLabelProblem(page.menu.section);
-      if (problem) add("ui.menu", F, `/pages/${p}/menu/section`, problem);
-    }
     const located = page.components.flatMap((c2, i4) => {
       const at = `/pages/${p}/components/${i4}`;
       return [{ c: c2, at }, ...c2.type === "Section" ? c2.components.map((x2, j) => ({ c: x2, at: `${at}/components/${j}` })) : []];
@@ -9517,8 +9952,12 @@ function checkUi(ui, m, add) {
     });
   });
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c2) => c2.type === "View").map((c2) => c2.id));
+  const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c2) => c2.type === "StatCard").map((c2) => c2.id));
   (m.store?.kinds ?? []).forEach((k2, i4) => {
     if (k2.preview !== void 0 && !views.has(k2.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/preview`, `no View with id "${k2.preview}" in ui.json`);
+    (k2.stats ?? []).forEach((id, j) => {
+      if (!statCards.has(id)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/stats/${j}`, `no StatCard with id "${id}" in ui.json`);
+    });
     const samples = k2.approval?.card.samples;
     if (samples !== void 0 && !views.has(samples)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/approval/card/samples`, `no View with id "${samples}" in ui.json`);
   });
@@ -9690,7 +10129,7 @@ function validateUpgrade(installed, next2) {
   const oldFields = new Map((before2?.contactFields ?? []).map((f3) => [f3.name, canonicalJson(f3)]));
   const changedFields = (after?.contactFields ?? []).filter((f3) => oldFields.get(f3.name) !== canonicalJson(f3)).map((f3) => f3.name);
   const removedFields = [...oldFields.keys()].filter((n3) => !(after?.contactFields ?? []).some((f3) => f3.name === n3));
-  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail: _d, ...k2 }) => k2) } : null;
+  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail: _d, stats: _s, ...k2 }) => k2) } : null;
   const changedStore = !!before2 && canonicalJson(noLayout(before2.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before2 || !after ? [] : (before2.events?.emits ?? []).map((e3) => e3.type).filter((type) => (after.events?.emits ?? []).some((e3) => e3.type === type) && eventReadScopes(type, [before2]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
@@ -13236,6 +13675,18 @@ async function getFile(env, id) {
   const r3 = await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id = ?`).bind(id).first();
   return r3 ? info(r3) : null;
 }
+async function getFiles(env, ids) {
+  const known = [...new Set(ids.filter((id) => FILE_ID.test(id)))];
+  if (known.length === 0) return [];
+  const db = await database(env);
+  return (await db.prepare(`SELECT ${COLUMNS} ${FROM} WHERE f.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(known)).all()).results.map(info);
+}
+async function notRasterImages(env, values) {
+  if (values.length === 0) return [];
+  const files = new Map((await getFiles(env, values.map((v) => v.id))).map((f3) => [f3.id, f3]));
+  return values.filter((v) => !RASTER_TYPES.includes(files.get(v.id)?.contentType ?? "")).map((v) => v.field);
+}
+var notRasterMessage = (field) => `${field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`;
 var TYPE_GROUPS = { image: FILE_TYPES.filter((t4) => t4.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
 async function listFiles(env, options) {
   const o3 = options ?? {};
@@ -13310,6 +13761,18 @@ async function signViewImages(env, html, nowSeconds = Math.floor(Date.now() / 1e
   for (const r3 of rows.results) signed.set(r3.id, await signFileUrl(env, r3.id, exp));
   return html.replace(PREVIEW_REF, (whole2, id) => signed.get(id) ?? whole2);
 }
+async function removeFile(env, id, guard) {
+  if (!FILE_ID.test(id)) return false;
+  const store = bucket(env);
+  const db = await database(env);
+  const [r3] = await db.batch([
+    db.prepare(`DELETE FROM files WHERE id = ? AND ${guard.sql}`).bind(id, ...guard.binds),
+    db.prepare("DELETE FROM public_files WHERE file_id = ? AND NOT EXISTS (SELECT 1 FROM files WHERE id = ?)").bind(id, id)
+  ]);
+  if ((r3.meta.changes ?? 0) === 0) return false;
+  await store.delete(objectKey(id));
+  return true;
+}
 async function openPublicFile(env, id, name) {
   const file = await getFile(env, id);
   if (!file || !file.public || file.name !== name || !env.FILES) return null;
@@ -13324,6 +13787,13 @@ async function filesUsed(env, texts) {
   const byId = new Map(rows.map((r3) => [r3.id, r3]));
   return ids.flatMap((id) => byId.has(id) ? [fileCard(info(byId.get(id)))] : []);
 }
+async function missingFiles(env, files) {
+  const list = files ?? [];
+  if (list.length === 0) return [];
+  const have = new Set((await getFiles(env, list.map((f3) => f3.id))).map((f3) => f3.id));
+  return list.filter((f3) => !have.has(f3.id)).map((f3) => f3.name ?? f3.id);
+}
+var missingFilesMessage = (names, what) => `${names.length === 1 ? `The file ${names[0]} on the card is` : `The files ${names.join(", ")} on the card are`} no longer in Media, so ${what}. Ask for a new sign-off.`;
 async function publishFiles(env, files) {
   const ids = [...new Set((files ?? []).map((f3) => f3.id).filter((id) => FILE_ID.test(id)))];
   if (ids.length === 0) return 0;
@@ -13442,6 +13912,8 @@ async function performPublish(env, a2) {
   const page = a2.request;
   const m = await plugins(env, a2.plugin).manifest();
   if (!m || !effectiveScopes(m.scopes).includes(PUBLISH_SCOPE)) return failed(`Plugin ${a2.plugin} no longer holds gate.publish, so nothing was published.`);
+  const gone = await missingFiles(env, page.files);
+  if (gone.length) return failed(missingFilesMessage(gone, "nothing was published"));
   const db = await database(env);
   const at = (/* @__PURE__ */ new Date()).toISOString();
   const r3 = await db.prepare(
@@ -13450,6 +13922,11 @@ async function performPublish(env, a2) {
        WHERE published_pages.plugin = excluded.plugin`
   ).bind(page.path, a2.plugin, page.title, page.document, JSON.stringify(page.form), a2.approvalId, at).run();
   if ((r3.meta.changes ?? 0) === 0) return failed(`The path ${page.path} now holds another plugin's page, so nothing was published.`);
+  const lost = await missingFiles(env, page.files);
+  if (lost.length) {
+    await db.prepare("DELETE FROM published_pages WHERE path = ? AND approval_id = ?").bind(page.path, a2.approvalId).run();
+    return failed(missingFilesMessage(lost, "nothing was published"));
+  }
   await publishFiles(env, page.files);
   await pluginLog(env, a2.plugin, "page.published", `The page ${page.path} was published, approved in ${a2.approvalId}.`, { path: page.path, approvalId: a2.approvalId });
   return { ok: true, path: page.path };
@@ -13544,6 +14021,107 @@ async function searchContacts(env, input2, by, now = Date.now()) {
   const ids = (await db.prepare(`SELECT c.id FROM contacts c WHERE ${cond} ORDER BY c.id LIMIT ?`).bind(...binds, limit + 1).all()).results.map((r3) => r3.id);
   const count2 = (await db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM contacts c WHERE ${cond} LIMIT ?)`).bind(...binds, SEARCH_MAX_COUNT).first())?.n ?? 0;
   return { ids: ids.slice(0, limit), count: count2, more: ids.length > limit };
+}
+
+// worker/kernel/kinds.ts
+var IMAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var NAME_MAX = 120;
+var DATA_MAX_BYTES = 64 * 1024;
+var JSON_MAX_BYTES = 16 * 1024;
+var MAX_PER_KIND = 1e3;
+var DEFAULT_MAX = { text: 200, longtext: 1e4, html: 1e5 };
+var CONTROL2 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+function nameProblem(v) {
+  if (typeof v !== "string" || v.trim() === "" || v.trim().length > NAME_MAX || /[\r\n]/.test(v) || CONTROL2.test(v)) return `name must be one line of 1 to ${NAME_MAX} characters`;
+  return null;
+}
+function fieldProblem(f3, v) {
+  const max2 = f3.max ?? DEFAULT_MAX[f3.type];
+  switch (f3.type) {
+    case "text":
+      if (typeof v !== "string") return `${f3.name} must be text`;
+      if (/[\r\n]/.test(v) || CONTROL2.test(v)) return `${f3.name} must be one line`;
+      if (v.length > (max2 ?? 200)) return `${f3.name} must be at most ${max2 ?? 200} characters`;
+      return null;
+    case "longtext":
+    case "html":
+      if (typeof v !== "string") return `${f3.name} must be text`;
+      if (CONTROL2.test(v.replace(/\t/g, ""))) return `${f3.name} has a control character`;
+      if (v.length > (max2 ?? 1e4)) return `${f3.name} must be at most ${max2 ?? 1e4} characters`;
+      return null;
+    case "number":
+      if (typeof v !== "number" || !Number.isFinite(v)) return `${f3.name} must be a number`;
+      if (f3.min !== void 0 && v < f3.min) return `${f3.name} must be at least ${f3.min}`;
+      if (f3.max !== void 0 && v > f3.max) return `${f3.name} must be at most ${f3.max}`;
+      return null;
+    case "boolean":
+      return typeof v === "boolean" ? null : `${f3.name} must be true or false`;
+    case "choice":
+      return typeof v === "string" && (f3.options ?? []).includes(v) ? null : `${f3.name} must be one of ${(f3.options ?? []).join(", ")}`;
+    case "date":
+      return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? null : `${f3.name} must be a date, YYYY-MM-DD`;
+    case "link":
+      return typeof v === "string" && v.length > 0 && v.length <= 100 ? null : `${f3.name} must be the id of a ${f3.to ?? "thing"}`;
+    case "image":
+      return typeof v === "string" && IMAGE_ID.test(v) ? null : `${f3.name} must be the id of an image in the workspace's files`;
+    case "json":
+      try {
+        return new TextEncoder().encode(JSON.stringify(v)).length <= JSON_MAX_BYTES ? null : `${f3.name} must be at most ${JSON_MAX_BYTES} bytes as JSON`;
+      } catch {
+        return `${f3.name} must be JSON`;
+      }
+  }
+}
+function mergeData(kind, before2, patch) {
+  const problems = [];
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) return { data: before2, problems: ["data must be an object"] };
+  const byName = new Map(kind.fields.map((f3) => [f3.name, f3]));
+  const data = { ...before2 };
+  for (const [k2, v] of Object.entries(patch)) {
+    const f3 = byName.get(k2);
+    if (!f3) {
+      problems.push(`${kind.name} has no field ${k2}`);
+      continue;
+    }
+    if (v === null || v === void 0 || v === "") {
+      delete data[k2];
+      continue;
+    }
+    const p = fieldProblem(f3, v);
+    if (p) problems.push(p);
+    else data[k2] = v;
+  }
+  for (const f3 of kind.fields) if (f3.required && (data[f3.name] === void 0 || data[f3.name] === null)) problems.push(`${f3.name} is required`);
+  if (problems.length === 0 && new TextEncoder().encode(JSON.stringify(data)).length > DATA_MAX_BYTES) problems.push(`a ${kind.name} may hold at most ${DATA_MAX_BYTES} bytes`);
+  return { data, problems };
+}
+function actionInputProblems(fields, input2) {
+  const out = [];
+  const obj2 = input2 && typeof input2 === "object" && !Array.isArray(input2) ? input2 : {};
+  for (const f3 of fields) {
+    const v = obj2[f3.name];
+    if (v === void 0 || v === null || v === "") {
+      if (f3.required) out.push({ path: `/${f3.name}`, message: `${f3.name} is required` });
+      continue;
+    }
+    const p = fieldProblem(f3, v);
+    if (p) out.push({ path: `/${f3.name}`, message: p });
+  }
+  return out;
+}
+function withoutEmptyInputs(fields, input2) {
+  if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return input2;
+  const out = { ...input2 };
+  for (const f3 of fields) if (out[f3.name] === "" || out[f3.name] === null) delete out[f3.name];
+  return out;
+}
+function imagesOf(kind, data) {
+  return kind.fields.flatMap((f3) => f3.type === "image" && typeof data[f3.name] === "string" ? [{ field: f3.name, id: data[f3.name] }] : []);
+}
+function linksOf(kind, data) {
+  const out = [];
+  for (const f3 of kind.fields) if (f3.type === "link" && typeof data[f3.name] === "string") out.push({ field: f3.name, to: data[f3.name], kind: f3.to ?? "" });
+  return out;
 }
 
 // worker/kernel/unsubscribe.ts
@@ -13931,81 +14509,6 @@ async function purgeSendCounters(env, now = Date.now()) {
   return (await db.prepare("DELETE FROM send_counters WHERE day < ?").bind(utcDay(now)).run()).meta.changes;
 }
 
-// worker/kernel/kinds.ts
-var NAME_MAX = 120;
-var DATA_MAX_BYTES = 64 * 1024;
-var JSON_MAX_BYTES = 16 * 1024;
-var MAX_PER_KIND = 1e3;
-var DEFAULT_MAX = { text: 200, longtext: 1e4, html: 1e5 };
-var CONTROL2 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-function nameProblem(v) {
-  if (typeof v !== "string" || v.trim() === "" || v.trim().length > NAME_MAX || /[\r\n]/.test(v) || CONTROL2.test(v)) return `name must be one line of 1 to ${NAME_MAX} characters`;
-  return null;
-}
-function fieldProblem(f3, v) {
-  const max2 = f3.max ?? DEFAULT_MAX[f3.type];
-  switch (f3.type) {
-    case "text":
-      if (typeof v !== "string") return `${f3.name} must be text`;
-      if (/[\r\n]/.test(v) || CONTROL2.test(v)) return `${f3.name} must be one line`;
-      if (v.length > (max2 ?? 200)) return `${f3.name} must be at most ${max2 ?? 200} characters`;
-      return null;
-    case "longtext":
-    case "html":
-      if (typeof v !== "string") return `${f3.name} must be text`;
-      if (CONTROL2.test(v.replace(/\t/g, ""))) return `${f3.name} has a control character`;
-      if (v.length > (max2 ?? 1e4)) return `${f3.name} must be at most ${max2 ?? 1e4} characters`;
-      return null;
-    case "number":
-      if (typeof v !== "number" || !Number.isFinite(v)) return `${f3.name} must be a number`;
-      if (f3.min !== void 0 && v < f3.min) return `${f3.name} must be at least ${f3.min}`;
-      if (f3.max !== void 0 && v > f3.max) return `${f3.name} must be at most ${f3.max}`;
-      return null;
-    case "boolean":
-      return typeof v === "boolean" ? null : `${f3.name} must be true or false`;
-    case "choice":
-      return typeof v === "string" && (f3.options ?? []).includes(v) ? null : `${f3.name} must be one of ${(f3.options ?? []).join(", ")}`;
-    case "date":
-      return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? null : `${f3.name} must be a date, YYYY-MM-DD`;
-    case "link":
-      return typeof v === "string" && v.length > 0 && v.length <= 100 ? null : `${f3.name} must be the id of a ${f3.to ?? "thing"}`;
-    case "json":
-      try {
-        return new TextEncoder().encode(JSON.stringify(v)).length <= JSON_MAX_BYTES ? null : `${f3.name} must be at most ${JSON_MAX_BYTES} bytes as JSON`;
-      } catch {
-        return `${f3.name} must be JSON`;
-      }
-  }
-}
-function mergeData(kind, before2, patch) {
-  const problems = [];
-  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) return { data: before2, problems: ["data must be an object"] };
-  const byName = new Map(kind.fields.map((f3) => [f3.name, f3]));
-  const data = { ...before2 };
-  for (const [k2, v] of Object.entries(patch)) {
-    const f3 = byName.get(k2);
-    if (!f3) {
-      problems.push(`${kind.name} has no field ${k2}`);
-      continue;
-    }
-    if (v === null || v === void 0 || v === "") {
-      delete data[k2];
-      continue;
-    }
-    const p = fieldProblem(f3, v);
-    if (p) problems.push(p);
-    else data[k2] = v;
-  }
-  for (const f3 of kind.fields) if (f3.required && (data[f3.name] === void 0 || data[f3.name] === null)) problems.push(`${f3.name} is required`);
-  if (problems.length === 0 && new TextEncoder().encode(JSON.stringify(data)).length > DATA_MAX_BYTES) problems.push(`a ${kind.name} may hold at most ${DATA_MAX_BYTES} bytes`);
-  return { data, problems };
-}
-function linksOf(kind, data) {
-  const out = [];
-  for (const f3 of kind.fields) if (f3.type === "link" && typeof data[f3.name] === "string") out.push({ field: f3.name, to: data[f3.name], kind: f3.to ?? "" });
-  return out;
-}
-
 // worker/kernel/store.ts
 function dataOf(text2) {
   const d = JSON.parse(text2);
@@ -14105,6 +14608,10 @@ async function linkedFrom(env, id) {
   const db = await database(env);
   return (await db.prepare("SELECT t.id AS id, t.kind AS kind, t.name AS name, l.field AS field FROM thing_links l JOIN things t ON t.id = l.from_id WHERE l.to_id = ? ORDER BY t.kind, t.name LIMIT 100").bind(id).all()).results;
 }
+async function thingsHolding(env, text2, limit = 20) {
+  const db = await database(env);
+  return (await db.prepare("SELECT id, kind, owner, name FROM things WHERE instr(data, ?) > 0 ORDER BY updated_at DESC, id DESC LIMIT ?").bind(text2, limit).all()).results;
+}
 async function deletePluginThings(env, plugin) {
   const db = await database(env);
   const prefix = `${plugin}.`;
@@ -14149,16 +14656,22 @@ async function allKinds(env, plugins2) {
   for (const p of plugins2 ?? await installedPlugins(env)) {
     if (!effectiveScopes(p.manifest.scopes).includes("store.write")) continue;
     const actions = new Map(p.manifest.actions.map((a2) => [a2.name, a2]));
+    const resolve2 = (names) => names.flatMap((n3) => {
+      const a2 = actions.get(n3);
+      return a2 ? [{ name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {}, ...a2.input ? { input: a2.input.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} })) } : {} }] : [];
+    });
     for (const k2 of p.manifest.store?.kinds ?? []) {
       const list = k2.list ? {
         columns: k2.list.columns ?? [],
         ...k2.list.status ? { status: k2.list.status } : {},
         ...k2.list.view ? { view: k2.list.view } : {},
-        actions: (k2.list.actions ?? []).flatMap((n3) => {
-          const a2 = actions.get(n3);
-          return a2 ? [{ name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {} }] : [];
-        })
+        ...k2.list.cover ? { cover: k2.list.cover } : {},
+        ...k2.list.meta ? { meta: k2.list.meta } : {},
+        ...k2.list.people ? { people: k2.list.people } : {},
+        actions: resolve2(k2.list.actions ?? [])
       } : void 0;
+      const { actions: detailActions, ...layout } = k2.detail ?? {};
+      const detail = k2.detail ? { ...layout, ...detailActions ? { actions: resolve2(detailActions) } : {} } : void 0;
       out.push({
         name: `${p.name}.${k2.name}`,
         title: k2.title,
@@ -14168,7 +14681,8 @@ async function allKinds(env, plugins2) {
         ...k2.preview ? { preview: k2.preview } : {},
         ...k2.menu ? { menu: { section: k2.menu.section, ...k2.menu.order !== void 0 ? { order: k2.menu.order } : {} } } : {},
         ...list ? { list } : {},
-        ...k2.detail ? { detail: k2.detail } : {},
+        ...detail ? { detail } : {},
+        ...k2.stats ? { stats: k2.stats } : {},
         ...k2.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k2.approval, purpose: k2.approval.purpose ?? "marketing" } } : {},
         fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} }))
       });
@@ -14205,6 +14719,8 @@ async function saveThing(env, kindName, input2, actor) {
     const links2 = linksOf(kind, merged.data);
     const found = new Map((await getThings(env, links2.map((l2) => l2.to))).map((x2) => [x2.id, x2]));
     for (const l2 of links2) if (found.get(l2.to)?.kind !== l2.kind) problems.push(`${l2.field} must be the id of a ${l2.kind} that exists`);
+    const images = imagesOf(kind, merged.data).filter((i4) => before2?.data[i4.field] !== i4.id);
+    for (const field of await notRasterImages(env, images)) problems.push(notRasterMessage(field));
   }
   if (problems.length) throw new ThingError(422, "thing.invalid", problems);
   if (input2.revision !== void 0 && typeof input2.revision !== "number") throw new ThingError(400, "input.invalid", ["revision must be a number"]);
@@ -14239,14 +14755,28 @@ function thingView(t4, kind) {
   for (const f3 of kind.fields) {
     const v = t4.data[f3.name];
     if (v === void 0) continue;
-    data[f3.name] = typeof v === "string" && f3.type !== "link" && f3.type !== "choice" && f3.type !== "date" ? untrustedText(v, source) : f3.type === "json" ? untrustedData(v, source) : v;
+    data[f3.name] = typeof v === "string" && f3.type !== "link" && f3.type !== "choice" && f3.type !== "date" && f3.type !== "image" ? untrustedText(v, source) : f3.type === "json" ? untrustedData(v, source) : v;
   }
   return { id: t4.id, kind: t4.kind, owner: t4.owner, name: untrustedText(t4.name, source), data, createdBy: t4.createdBy, createdAt: t4.createdAt, updatedBy: t4.updatedBy, updatedAt: t4.updatedAt, revision: t4.revision };
 }
-function plainData(t4, kind) {
+function plainData(t4, kind, reader) {
   const out = {};
-  for (const f3 of kind.fields) if (t4.data[f3.name] !== void 0) out[f3.name] = t4.data[f3.name];
+  for (const f3 of kind.fields) if (t4.data[f3.name] !== void 0 && !(f3.type === "image" && reader !== void 0 && reader !== kind.owner)) out[f3.name] = t4.data[f3.name];
   return out;
+}
+var PEOPLE_SHOWN = 3;
+async function refsFor(env, kind, list) {
+  const fileIds = list.flatMap((t4) => imagesOf(kind, t4.data).map((i4) => i4.id));
+  const metaLinks = kind.fields.filter((f3) => f3.type === "link" && (kind.list?.meta ?? []).includes(f3.name));
+  const thingIds = list.flatMap((t4) => metaLinks.flatMap((f3) => typeof t4.data[f3.name] === "string" ? [t4.data[f3.name]] : []));
+  const people = kind.fields.find((f3) => f3.name === kind.list?.people && f3.type === "json");
+  const contactIds = people ? list.flatMap((t4) => Array.isArray(t4.data[people.name]) ? t4.data[people.name].filter((x2) => typeof x2 === "string").slice(0, PEOPLE_SHOWN) : []) : [];
+  const [files, targets, contacts] = await Promise.all([getFiles(env, fileIds), getThings(env, [...new Set(thingIds)]), getContacts(env, [...new Set(contactIds)])]);
+  const refs = { files: {}, things: {}, contacts: {} };
+  for (const f3 of files) if (RASTER_TYPES.includes(f3.contentType)) refs.files[f3.id] = { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size };
+  for (const x2 of targets) refs.things[x2.id] = untrustedText(x2.name, x2.owner === "core" ? "user" : "plugin");
+  for (const c2 of contacts) refs.contacts[c2.id] = { name: c2.name };
+  return refs;
 }
 async function readThing(env, kindName, id) {
   const kind = await kindNamed(env, kindName);
@@ -14256,6 +14786,7 @@ async function readThing(env, kindName, id) {
   const targets = new Map((await getThings(env, links.map((l2) => l2.to))).map((x2) => [x2.id, x2]));
   return {
     thing: thingView(t4, kind),
+    refs: await refsFor(env, kind, [t4]),
     links: links.map((l2) => ({ field: l2.field, id: l2.to, kind: l2.kind, name: targets.get(l2.to) ? untrustedText(targets.get(l2.to).name, targets.get(l2.to).owner === "core" ? "user" : "plugin") : null })),
     linkedFrom: (await linkedFrom(env, t4.id)).map((l2) => ({ id: l2.id, kind: l2.kind, field: l2.field }))
   };
@@ -14263,10 +14794,10 @@ async function readThing(env, kindName, id) {
 async function listThingViews(env, kindName, o3 = {}) {
   const kind = await kindNamed(env, kindName);
   const r3 = await listThings(env, kind.name, { order: "updated", ...o3, limit: Math.min(o3.limit ?? 50, 100) });
-  return { things: r3.things.map((t4) => thingView(t4, kind)), next: r3.next };
+  return { things: r3.things.map((t4) => thingView(t4, kind)), next: r3.next, refs: await refsFor(env, kind, r3.things) };
 }
 function kindView(k2) {
-  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, ...k2.approval ? { approval: k2.approval } : {}, ...k2.detail ? { detail: k2.detail } : {}, fields: k2.fields };
+  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, ...k2.approval ? { approval: k2.approval } : {}, ...k2.detail ? { detail: k2.detail } : {}, ...k2.stats ? { stats: k2.stats } : {}, fields: k2.fields };
 }
 
 // worker/kernel/senders.ts
@@ -14535,7 +15066,8 @@ async function askItem(env, plugin, input2, runBy) {
     sample: reach.slice(0, CARD_SAMPLES).map((c2) => ({ contactId: c2.id, name: c2.name?.text ?? null, email: c2.email })),
     business,
     sender,
-    files: await filesUsed(env, Object.values(item.data))
+    // Issue #288: an image field's file counts as used, like an address.
+    files: await filesUsed(env, [...Object.values(item.data), ...imagesOf(kind, item.data).map((i4) => `${PUBLIC_FILE_PATH}${i4.id}`)])
   };
   const title = on ? `${kind.title} "${item.name}": an email to each person who sends ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
@@ -14604,6 +15136,12 @@ async function performItemApproval(env, a2) {
     await endApprovals(env, { id: a2.approvalId }, "withdrawn", senderGone);
     return failed2(senderGone);
   }
+  const gone = await missingFiles(env, req.files);
+  if (gone.length) {
+    const why = missingFilesMessage(gone, "nothing will be sent");
+    await endApprovals(env, { id: a2.approvalId }, "withdrawn", why);
+    return failed2(why);
+  }
   const db = await database(env);
   const at = (/* @__PURE__ */ new Date()).toISOString();
   const [, r3] = await db.batch([
@@ -14611,6 +15149,12 @@ async function performItemApproval(env, a2) {
     db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id)
   ]);
   if ((r3.meta.changes ?? 0) === 0) return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
+  const lost = await missingFiles(env, req.files);
+  if (lost.length) {
+    const why = missingFilesMessage(lost, "nothing will be sent");
+    await db.prepare("UPDATE item_approvals SET state = 'withdrawn', reason = ?, ended_at = ? WHERE id = ? AND state = 'active'").bind(why, (/* @__PURE__ */ new Date()).toISOString(), row.id).run();
+    return failed2(why);
+  }
   await publishFiles(env, req.files);
   return { ok: true, item: row.item_id, recipients: row.recipients, ...row.on_trigger ? { on: frozenTrigger(row) } : {}, note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
@@ -15945,6 +16489,7 @@ var ApprovalQueue = class extends DurableObject {
     const args = [];
     if (filter.plugin !== void 0) where.push("plugin = ?"), args.push(filter.plugin);
     if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
+    if (filter.scope !== void 0) where.push("scope = ?"), args.push(filter.scope);
     if (filter.state !== void 0) where.push("state = ?"), args.push(filter.state);
     if (filter.approver !== void 0) where.push("approver = ?"), args.push(filter.approver);
     if (filter.requester !== void 0) where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester);
@@ -16680,7 +17225,7 @@ async function storeCall(fn) {
 var StoreStub = class extends WorkerEntrypoint {
   async plain(t4) {
     const kind = await kindNamed(this.env, t4.kind);
-    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind), revision: t4.revision, updatedAt: t4.updatedAt };
+    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind, this.ctx.props.plugin), revision: t4.revision, updatedAt: t4.updatedAt };
   }
   async list(kind, options) {
     await admit(this.env, this.ctx.props, "STORE", "list");
@@ -42512,6 +43057,7 @@ export {
   effectiveScopes,
   bindingsFor,
   validateBundle,
+  PAGE_MENU_MESSAGE,
   triggerText,
   missingEventScopes,
   roleMayRun,
@@ -42566,6 +43112,7 @@ export {
   mayReceiveNow,
   CrmInputError,
   getContact,
+  getContacts,
   findContacts,
   AddressKept,
   saveContact,
@@ -42621,10 +43168,14 @@ export {
   base64Length,
   uploadBase64,
   getFile,
+  notRasterImages,
+  notRasterMessage,
+  listFiles,
   fileHeaders,
   openFile,
   fileUrlSignatureValid,
   signViewImages,
+  removeFile,
   openPublicFile,
   readAppearance,
   AppearanceError,
@@ -42644,6 +43195,8 @@ export {
   unpublishPage,
   SearchInputError,
   searchContacts,
+  actionInputProblems,
+  withoutEmptyInputs,
   handleUnsubscribe,
   EmailSettingsError,
   getEmailSender,
@@ -42655,6 +43208,8 @@ export {
   setSendingSettings,
   sentToday,
   purgeSendCounters,
+  getThings,
+  thingsHolding,
   deletePluginThings,
   untrustedText,
   untrustedData,

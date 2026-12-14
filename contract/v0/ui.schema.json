@@ -35,9 +35,9 @@
           "title": {
             "$ref": "#/$defs/label"
           },
-          "menu": {
-            "description": "Where the app lists this page: under a top-level menu section with this label, as a store kind's menu. Without it the page stays under its plugin.",
-            "$ref": "#/$defs/menu"
+          "settings": {
+            "description": "true: the page is also a tab under Settings, named for the plugin, for the people who see Settings (Owners and Marketers). A page manages the plugin itself (its settings, connections, hosts, import and sync status, logs, one-time setup) and appears on the plugin's own screen; what the plugin keeps for the user is a store kind. A page has no menu: one is refused (ui.page-menu).",
+            "type": "boolean"
           },
           "components": {
             "type": "array",
@@ -558,26 +558,6 @@
               }
             ]
           }
-        }
-      }
-    },
-    "menu": {
-      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name.",
-      "type": "object",
-      "required": [
-        "section"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "section": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40
-        },
-        "order": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000
         }
       }
     }
