@@ -185,6 +185,16 @@ export async function conditionHolds(env: KernelEnv, run: RunRow, c: FlowConditi
 // The run, with its row settled however it ends: a run that throws anywhere
 // (loading, a step out of retries, the last write) is marked exited with an
 // attention line, so it never stays "running" and keeps the person out.
+//
+// A wait does not end a run here. The Workflows docs ("Rules of Workflows",
+// checked 2026-12-14) say an instance may hibernate during a sleep and lose
+// its in-memory state, and that run() is replayed from the start with each
+// finished step's result kept; they document no exception thrown into run()
+// for a sleep, waitForEvent or hibernation. An evicted isolate runs no
+// finally, and a replay reaches the same steps again, so `settled` is only
+// false here when run() really threw. scripts/automation-flows.test.ts runs
+// flows through two waits each to "done", which would fail if a sleep threw
+// into this finally. Re-check if the Workflows engine changes.
 export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams>, step: WorkflowStep): Promise<FlowOutcome> {
   const id = event.payload.flowRun;
   let settled = false;

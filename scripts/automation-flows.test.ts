@@ -131,6 +131,22 @@ describe("an automation flow (issue #307)", () => {
     const r2 = await stub("flow-b", "GATE", "ask", [{ item: other }]);
     assert.equal(r2.ok, false);
     assert.match(r2.error!, /\/steps\/0\/send\/template: no-such-item is not an item of one of plugin flow-b's own kinds/);
+    // Too heavy once frozen: 49 send steps of one template of about 20 KB
+    // weigh about 1 MB with every copy, over the 900 KiB a run can load in
+    // one Workflow step (results are at most 1 MiB). Refused at the ask.
+    const big = (await stubOk("flow-b", "STORE", "save", ["flow-b.template", { name: "big", data: { subject: "Big", html: `<p>${"x".repeat(9_990)}</p>`, text: "y".repeat(10_000) } }])).id;
+    const heavy: Flow = { steps: [...Array.from({ length: 49 }, (_, i) => ({ id: `s${i}`, send: { template: big }, next: i === 48 ? "end" : `s${i + 1}` })), { id: "end", end: true }] };
+    const heavyItem = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Heavy", data: { trigger: JOIN, flow: heavy } }])).id;
+    const r3 = await stub("flow-b", "GATE", "ask", [{ item: heavyItem }]);
+    assert.equal(r3.ok, false);
+    assert.match(r3.error!, /the flow in flow with its emails is \d+ KiB, over the 900 KiB a flow may be with every email in it/);
+    assert.equal(await stubOk("flow-b", "GATE", "status", [heavyItem]), null);
+    // The same flow with 40 sends fits (about 800 KB) and is asked for.
+    const fits: Flow = { steps: [...Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, send: { template: big }, next: i === 39 ? "end" : `s${i + 1}` })), { id: "end", end: true }] };
+    const fitsItem = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Fits", data: { trigger: JOIN, flow: fits } }])).id;
+    const asked = await stubOk("flow-b", "GATE", "ask", [{ item: fitsItem }]);
+    assert.ok(asked.approvalId);
+    await k.post(`/test/approvals/${asked.approvalId}/reject`, { userId: "owner-1" });
   });
 
   test("the card shows every email, each step in plain words and at most 4 emails per person", async () => {
@@ -214,6 +230,22 @@ describe("an automation flow (issue #307)", () => {
     const sends = (await k.get(`/test/sends/${approvalId}`)).body.sends as { contact_id: string; step: string; once_key: string; status: string }[];
     assert.deepEqual(sends.filter((s) => s.contact_id === ids.quiet).map((s) => s.step).sort(), ["again#1", "again#2", "offer#1", "welcome#1"]);
     assert.ok(sends.every((s) => s.once_key === `${item}|f|${quietRun.event_id}|${ids.quiet}|${s.step}` || s.contact_id !== ids.quiet));
+  });
+
+  test("a running row left long ago (a lost run) is stale: a new post starts a run for that person", async () => {
+    const email = `stale${tag}@example.com`;
+    const contactId = (await A.post("/contacts", { name: "stale Example", email }, owner)).body.contact.id as string;
+    await k.post("/test/consent/seed", { contactId });
+    // 30 days ago, longer than the flow's 5 days plus the 2-day margin.
+    const old = (await k.post("/test/flow-runs/stale", { approvalId, itemId: item, plugin: "flow-b", contactId, daysAgo: 30 })).body.id as string;
+    const post = await pub(`/_os/f${JOIN}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: token, email }).toString() });
+    assert.ok([200, 303].includes(post.status));
+    const fresh = await until("a new run for the person", async () => (await runs(item)).find((r) => r.contact_id === contactId && r.id !== old) ?? null);
+    assert.ok(fresh.id.startsWith("f-"));
+    const stale = (await runs(item)).find((r) => r.id === old)!;
+    assert.equal(stale.state, "exited");
+    assert.equal(stale.reason, "the run stopped without finishing (stale)");
+    await until("the first email to the person", async () => ((await mails(email)).length >= 1 ? true : null));
   });
 
   test("a flow started by a tag, with an event condition and a tag condition, on real contact writes", async () => {

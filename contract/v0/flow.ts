@@ -42,6 +42,11 @@ export const FLOW_EXITS_MAX = 10;
 // 1,024 steps on Workers Free; Workers Paid allows 10,000 by default
 // (configurable up to 25,000). 300 keeps a run well inside either.
 export const FLOW_RUN_STEPS_MAX = 300;
+// The most the frozen flow (every template's copy in its step) may weigh as
+// JSON, in bytes. A Workflow step's result is at most 1 MiB, and a run loads
+// the whole frozen flow in one step: a heavier flow would pass sign-off and
+// then fail every run. 900 KiB leaves room for the run's own row.
+export const FLOW_FROZEN_MAX_BYTES = 900 * 1024;
 const STATES_MAX = 20_000;
 const SUBJECT_MAX = 200;
 const HTML_MAX = 500_000;

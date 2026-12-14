@@ -26,7 +26,7 @@
 // footer unchanged, and the daily limit (what is over it waits for the next
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
 // links to the business site get the os_s marker naming the message.
-import { emailProblems, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
 import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
@@ -273,6 +273,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
       ...written,
       steps: written.steps.map((s) => ("send" in s ? { ...s, send: { template: s.send.template, ...copies.get(s.send.template)! } } : s)),
     };
+    const bytes = new TextEncoder().encode(JSON.stringify(frozen)).length;
+    if (bytes > FLOW_FROZEN_MAX_BYTES) bad(`the flow in ${ap.flow} with its emails is ${Math.ceil(bytes / 1024)} KiB, over the ${FLOW_FROZEN_MAX_BYTES / 1024} KiB a flow may be with every email in it (each send step carries its template's copy). Use shorter emails or fewer send steps. Nothing was queued.`);
     const limits = flowLimits(frozen)!;
     flow = { flow: frozen, maxEmails: limits.maxEmails, maxDays: limits.maxDays };
   }

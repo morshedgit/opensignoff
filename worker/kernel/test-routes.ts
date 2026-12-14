@@ -344,6 +344,16 @@ app.get("/flow-runs", async (c) => {
   const db = await database(c.env);
   return c.json({ runs: (await db.prepare("SELECT * FROM flow_runs WHERE item_id = ? ORDER BY started_at, id").bind(c.req.query("item") ?? "").all()).results });
 });
+// A running flow run as a lost one leaves it (issue #307): started long ago
+// and never settled, for the stale-run cleanup's test.
+app.post("/flow-runs/stale", async (c) => {
+  const { approvalId, itemId, plugin, contactId, daysAgo } = await c.req.json<{ approvalId: string; itemId: string; plugin: string; contactId: string; daysAgo: number }>();
+  const at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+  const id = `f-stale-${crypto.randomUUID()}`;
+  const db = await database(c.env);
+  await db.prepare("INSERT INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, step, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'running', 'welcome', ?, ?)").bind(id, approvalId, itemId, plugin, contactId, `stale-${id}`, at, at).run();
+  return c.json({ id });
+});
 app.post("/flows/redeliver", async (c) => {
   const { eventId } = await c.req.json<{ eventId: string }>();
   const ev = await loadEvent(c.env, eventId);
