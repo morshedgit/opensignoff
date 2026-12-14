@@ -27,7 +27,7 @@
 // links to the business site get the os_s marker naming the message.
 import { livePage, markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes, pagePathProblem, TRIGGER_PATHS_MAX, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, effectiveScopes, pagePathProblem, TRIGGER_PATHS_MAX, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
@@ -190,8 +190,13 @@ const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(
 // and frozen: "*" (any form on the site), or each path named with the
 // plugin that has a page live there now. A path with no live page, or a
 // filter of another shape, is refused: an empty field never means any form.
-async function freezeTrigger(env: KernelEnv, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
-  if (value === "*") return { event: on.event, filter: "*" };
+// A plugin without forms.read and crm.contacts.read receives only the posts
+// on its own pages, so the card says only what it can answer: "*" is frozen
+// with its own name, and another plugin's page is refused.
+async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
+  const held = effectiveScopes(m.scopes);
+  const readsForms = (CORE_EVENTS.find((e) => e.type === on.event)?.requires ?? []).every((s) => held.includes(s));
+  if (value === "*") return readsForms ? { event: on.event, filter: "*" } : { event: on.event, filter: "*", plugin: owner };
   const shape = `the trigger field ${on.filter} must hold a page path (such as "/spring-sale"), a list of paths, or "*" for any form on the site`;
   const list = typeof value === "string" ? [value] : Array.isArray(value) && value.length > 0 && value.every((x) => typeof x === "string") ? [...new Set(value as string[])] : bad(shape);
   if (list.length > TRIGGER_PATHS_MAX) bad(`the trigger names ${list.length} pages; the limit is ${TRIGGER_PATHS_MAX}`);
@@ -201,6 +206,7 @@ async function freezeTrigger(env: KernelEnv, on: TriggerDecl, value: unknown): P
     if (problem) bad(`the trigger path ${JSON.stringify(path.slice(0, 100))}: ${problem}`);
     const live = await livePage(env, path);
     if (!live) bad(`no page is live at ${path}, so no form there could set the automation off. Publish the page first. Nothing was queued.`);
+    if (!readsForms && live!.plugin !== owner) bad(`the page at ${path} is published by plugin ${live!.plugin}, and plugin ${owner} does not hold forms.read and crm.contacts.read, so it never receives posts on another plugin's pages. Add those scopes, or name only its own pages. Nothing was queued.`);
     pages.push({ path, plugin: live!.plugin });
   }
   return { event: on.event, filter: pages };
@@ -212,6 +218,7 @@ async function freezeTrigger(env: KernelEnv, on: TriggerDecl, value: unknown): P
 // matching). For "*", any page still live from the plugin that had it.
 async function triggerMatches(env: KernelEnv, t: FrozenTrigger, path: unknown, publisher: string | null): Promise<boolean> {
   if (typeof path !== "string" || !publisher) return false;
+  if (t.plugin !== undefined && t.plugin !== publisher) return false;
   if (t.filter !== "*" && !t.filter.some((p) => p.path === path && p.plugin === publisher)) return false;
   return (await livePage(env, path))?.plugin === publisher;
 }
@@ -237,7 +244,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let leftOut = 0;
   let missing = 0;
   let search: unknown = null;
-  const on = ap.on ? await freezeTrigger(env, ap.on, item.data[ap.on.filter]) : null;
+  const on = ap.on ? await freezeTrigger(env, owner, m!, ap.on, item.data[ap.on.filter]) : null;
   if (ap.audience !== undefined) {
     const value = item.data[ap.audience];
     const r = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);

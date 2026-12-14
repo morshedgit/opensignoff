@@ -6,7 +6,13 @@
 // - a post on the other page does not fire it; a post on its page does;
 // - plugin A, with gate.publish alone, still receives the posts on its own
 //   pages; plugin C, subscribed with gate.publish alone, never receives A's;
-// - changing the trigger ends the approval, so it needs a new one.
+// - changing the trigger ends the approval, so it needs a new one;
+// - the send gate: a page taken down after approval stops matching (a
+//   workflow send after the takedown is refused, and a post there is the
+//   router's 404), and the same path republished by another plugin does not
+//   match; a live page in the same run still sends;
+// - a plugin without forms.read may name only its own pages, and its "*"
+//   is frozen with its own name.
 // Each negative is checked after a later positive arrived, so it cannot
 // pass only because delivery had not happened yet.
 import assert from "node:assert/strict";
@@ -14,7 +20,7 @@ import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, probeWorker, setBusiness, type Session } from "./kit.ts";
+import { api, bundle, PROBE_ACTIONS, probeWorker, setBusiness, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
 let k: Started;
@@ -154,5 +160,133 @@ describe("an automation in one plugin answers a page another plugin published", 
     assert.equal(s.state, "changed");
     const again = (await stubOk("auto-b", "GATE", "ask", [{ item }])).approvalId;
     assert.deepEqual((await card(again)).payload.on.filter, [{ path: SALE, plugin: "pages-a" }, { path: OTHER, plugin: "pages-a" }]);
+  });
+});
+
+// A form page's render token, and a post with it once the token is 3 s old.
+async function tokenOf(path: string): Promise<string> {
+  const page = await pub(path);
+  assert.equal(page.status, 200, path);
+  return /name="_os_t" value="([^"]+)"/.exec(page.text)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+}
+const postWith = (path: string, token: string, email: string) =>
+  pub(`/_os/f${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: token, email }).toString() });
+const formHtml = (path: string) => `<form method="post" action="/_os/f${path}"><input name="email" type="email"><button>Send</button></form>`;
+async function publishAs(plugin: string, path: string) {
+  const t = await stubOk(plugin, "GATE", "publish", [{ path, title: "Page", html: formHtml(path) }]);
+  await approve(t.approvalId);
+}
+async function automation(plugin: string, name: string, trigger: unknown): Promise<{ item: string; approvalId: string }> {
+  const item = (await stubOk(plugin, "STORE", "save", [`${plugin}.thanks`, { name, data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger } }])).id;
+  return { item, approvalId: (await stubOk(plugin, "GATE", "ask", [{ item }])).approvalId };
+}
+
+describe("the send gate checks the frozen trigger when the send is made", () => {
+  const tag = process.pid % 1000;
+  const DOWN = `/down-${tag}`;
+  const RE = `/re-${tag}`;
+  const LIVE = `/live-${tag}`;
+  // Plugin W answers a post in a workflow that sends 3 seconds later, under
+  // each active item, and notes what each send did.
+  const W = "auto-w";
+  const wBundle = () => {
+    const worker = probeWorker()
+      .replace("export default {\n  actions: {", `export default {
+  events: {
+    async "form.sent"(e: any, ctx: any) {
+      const p = e.payload.value;
+      await ctx.env.WORKFLOWS.start("later", { s: JSON.stringify({ contactId: p.contactId, path: p.path }) });
+    },
+  },
+  actions: {
+    async sendLater(input: any, ctx: any) {
+      const p = JSON.parse(input.s);
+      const out: string[] = [];
+      for (const t of (await ctx.env.STORE.list("${W}.thanks")).things) {
+        const s = await ctx.env.GATE.status(t.id);
+        if (s?.state !== "active") continue;
+        out.push(String(t.name?.text ?? t.name) + ":" + (await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" }).then((r: any) => r.status, (err: any) => "refused " + err.message)));
+      }
+      ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", p.path + "|" + out.sort().join(";"));
+    },`);
+    const b = bundle({ name: W, scopes: ["gate.send", "events.subscribe", "forms.read", "crm.contacts.read", "workflows.run"], automation: true, events: { subscribes: ["form.sent"] }, actions: [...PROBE_ACTIONS, "sendLater"], worker });
+    const m = JSON.parse(b["manifest.json"]);
+    m.workflows = [{ name: "later", description: "Sends 3 seconds after a post.", steps: [{ sleep: "3 seconds" }, { call: "sendLater" }] }];
+    b["manifest.json"] = JSON.stringify(m);
+    return b;
+  };
+
+  before(async () => {
+    await install(wBundle());
+    await install(bundle({ name: "pages-d", scopes: ["gate.publish"] }));
+    for (const path of [DOWN, RE, LIVE]) await publishAs("pages-a", path);
+    for (const [name, path] of [["down", DOWN], ["re", RE], ["live", LIVE]]) await approve((await automation(W, name, path)).approvalId);
+  });
+
+  test("a page taken down after the post: the workflow's later send is refused; a post there is a 404; a live page still sends", async () => {
+    const tokens = { down: await tokenOf(DOWN), live: await tokenOf(LIVE) };
+    await sleep(3100);
+    assert.ok([200, 303].includes((await postWith(DOWN, tokens.down, `down${tag}@example.com`)).status));
+    assert.ok([200, 303].includes((await postWith(LIVE, tokens.live, `live${tag}@example.com`)).status));
+    // Taken down while the workflow sleeps.
+    assert.equal(await stubOk("pages-a", "GATE", "unpublish", [DOWN]), true);
+    const rows = await until("both workflow sends", async () => {
+      const r = await notes(W);
+      return r.length >= 2 ? r : null;
+    });
+    const down = rows.find((x) => x.startsWith(`${DOWN}|`))!;
+    assert.match(down, /down:refused .*does not match the automation's trigger.*or its page is no longer live/);
+    assert.doesNotMatch(down, /:sent/);
+    assert.match(rows.find((x) => x.startsWith(`${LIVE}|`))!, /live:sent/, "the control: a page still live sends");
+    assert.equal((await postWith(DOWN, tokens.down, `down2${tag}@example.com`)).status, 404, "a post on the page taken down is not accepted");
+    assert.deepEqual((await outbound(W)).map((m) => m.to), [`live${tag}@example.com`]);
+  });
+
+  test("the same path republished by another plugin does not match", async () => {
+    assert.equal(await stubOk("pages-a", "GATE", "unpublish", [RE]), true);
+    await publishAs("pages-d", RE);
+    const token = await tokenOf(RE);
+    await sleep(3100);
+    assert.ok([200, 303].includes((await postWith(RE, token, `re${tag}@example.com`)).status));
+    const row = await until("the workflow send for the republished page", async () => (await notes(W)).find((x) => x.startsWith(`${RE}|`)) ?? null);
+    assert.match(row, /re:refused .*does not match the automation's trigger/);
+    assert.doesNotMatch(row, /:sent/);
+    assert.equal((await outbound(W)).filter((m) => m.to === `re${tag}@example.com`).length, 0);
+    // A down note was not added by the 404 post either.
+    assert.equal((await notes(W)).filter((x) => x.startsWith(`${DOWN}|`)).length, 1);
+  });
+});
+
+describe("a plugin without forms.read names only its own pages", () => {
+  const tag = process.pid % 1000;
+  const OWN = `/own-${tag}`;
+  const FOREIGN = `/foreign-${tag}`;
+  const O = "own-only";
+
+  before(async () => {
+    await install(bundle({ name: O, scopes: ["gate.send", "gate.publish", "events.subscribe"], automation: true, events: { subscribes: ["form.sent"] }, worker: recorder(AUTOMATE.replace("auto-b.thanks", `${O}.thanks`)) }));
+    await publishAs(O, OWN);
+    await publishAs("pages-a", FOREIGN);
+  });
+
+  test("another plugin's page is refused at the ask; its own page is frozen as asked", async () => {
+    const item = (await stubOk(O, "STORE", "save", [`${O}.thanks`, { name: "Foreign", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: [OWN, FOREIGN] } }])).id;
+    const r = await stub(O, "GATE", "ask", [{ item }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, new RegExp(`the page at ${FOREIGN} is published by plugin pages-a, and plugin ${O} does not hold forms\\.read`));
+  });
+
+  test('"*" is frozen with its own name, the card says so, and a post on its own page sends', async () => {
+    const t = await automation(O, "Any", "*");
+    const c = await card(t.approvalId);
+    assert.deepEqual(c.payload.on, { event: "form.sent", filter: "*", plugin: O });
+    assert.deepEqual(approvalProblems(c), []);
+    assert.match((await k.get(`/test/approvals/${t.approvalId}`)).body.title, new RegExp(`an email to each person who sends any form on a page plugin ${O} publishes`));
+    await approve(t.approvalId);
+    const token = await tokenOf(OWN);
+    await sleep(3100);
+    assert.ok([200, 303].includes((await postWith(OWN, token, `own${tag}@example.com`)).status));
+    const row = await until("the post at the plugin", async () => (await notes(O)).find((x) => x.startsWith(`${OWN}|`)) ?? null);
+    assert.equal(row, `${OWN}|sent`);
   });
 });

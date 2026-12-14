@@ -564,7 +564,7 @@ export function approvalProblems(a: ShellApproval): string[] {
 
 // Issue #276: a frozen trigger as the kernel makes it.
 function isTrigger(t: unknown): boolean {
-  if (!isObj(t) || t.event !== "form.sent") return false;
+  if (!isObj(t) || t.event !== "form.sent" || (t.plugin !== undefined && !isStr(t.plugin))) return false;
   const f = t.filter as unknown;
   return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => isObj(x) && isStr(x.path) && isStr(x.plugin)));
 }

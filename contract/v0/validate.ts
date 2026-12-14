@@ -582,7 +582,8 @@ export const TRIGGER_PATHS_MAX = 20;
 // shell refuses Approve on it.
 export function triggerText(t: unknown): string {
   const f = t && typeof t === "object" ? (t as { filter?: unknown }).filter : undefined;
-  if (f === "*") return "any form on your site";
+  const own = t && typeof t === "object" ? (t as { plugin?: unknown }).plugin : undefined;
+  if (f === "*") return typeof own === "string" ? `any form on a page plugin ${own} publishes` : "any form on your site";
   if (!Array.isArray(f) || f.length === 0 || !f.every((p) => p && typeof p === "object" && typeof p.path === "string" && typeof p.plugin === "string")) return "a form the approval does not name (an unknown trigger)";
   return `the form ${(f as { path: string; plugin: string }[]).map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
 }

@@ -336,10 +336,12 @@ export interface SendResult {
 // Issue #276: an automation's trigger, frozen when approval is asked. For
 // form.sent the filter is "*" (a post on any live page) or the paths it
 // names, each with the plugin that had the page live then; a post matches
-// only while that plugin still has that page live.
+// only while that plugin still has that page live. `plugin` with "*": the
+// asking plugin lacks forms.read, so only its own pages count.
 export interface FrozenTrigger {
   readonly event: "form.sent";
   readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];
+  readonly plugin?: string;
 }
 
 export interface ItemApprovalStatus {
