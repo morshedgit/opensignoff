@@ -2824,33 +2824,80 @@ describe("sidebar and Home (issue #154)", () => {
           ["Campaigns", "#/store/campaigns.campaign"],
           ["Segments", "#/store/audiences.segment"],
           ["Templates", "#/store/audiences.template"],
-          ["Campaign report", "#/plugins/audiences/report"],
         ],
       ],
     ]);
     // Each entry names its plugin in its tooltip only (issue #280).
-    assert.equal(textContent(byId(bar, "nav-section-0")), "MarketingCampaignsSegmentsTemplatesCampaign report");
+    assert.equal(textContent(byId(bar, "nav-section-0")), "MarketingCampaignsSegmentsTemplates");
     assert.deepEqual(byTag(byId(bar, "nav-section-0"), "a").map((a) => a.attrs.title).slice(0, 2), ["From the plugin campaigns", "From the plugin audiences"]);
     // Notes declares no menu: under "From your plugins".
     assert.deepEqual(links(byId(bar, "nav-kinds")), ["#/store/campaigns.note"]);
     // The section sits after the kernel's Approvals and before Plugins.
     const order = links(bar);
-    assert.ok(order.indexOf("#/approvals") < order.indexOf("#/store/campaigns.campaign") && order.indexOf("#/plugins/audiences/report") < order.indexOf("#/plugins"), order.join());
-    // A placed page is marked in its section; the plugin's own entry keeps
-    // only the pages with no section.
-    const report = await shell.render(parseHash("#/plugins/audiences/report"));
-    assert.deepEqual(findAll(byId(report, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href), ["#/plugins/audiences/report"]);
-    assert.match(textContent(report), /Campaign report/);
+    assert.ok(order.indexOf("#/approvals") < order.indexOf("#/store/campaigns.campaign") && order.indexOf("#/store/audiences.template") < order.indexOf("#/plugins"), order.join());
+    // Issue #287: no plugin page is in the menu; every page is a tab on the
+    // plugin's own screen, the settings page too.
+    assert.ok(!links(bar).some((l) => l?.startsWith("#/plugins/audiences")), links(bar).join());
     const own = await shell.render(parseHash("#/plugins/audiences"));
     const tabs = findAll(own, (e) => e.attrs["aria-label"] === "Plugin pages")[0];
-    assert.deepEqual(links(tabs), ["#/plugins/audiences/overview"]);
+    assert.deepEqual(links(tabs), ["#/plugins/audiences/overview", "#/plugins/audiences/setup"]);
+  });
+
+  test("the install card shows each page warning, one notice and id apiece (issue #287)", () => {
+    const [, audiences] = marketingBundles();
+    const ui = JSON.parse(audiences.files["ui.json"]);
+    ui.pages[0].components.push({ type: "DataTable", id: "rows", source: "countSegments", columns: [{ field: "n", label: "N" }] });
+    const files = { ...audiences.files, "ui.json": JSON.stringify(ui), "worker.ts": "export default { actions: { async countSegments(_i: {}, ctx: any) { return ctx.env.STORE.list('audiences.segment'); }, async connect() { return {}; } } };" };
+    const card = bundleView(null, files);
+    const notes = findAll(card, (e) => /^warning-ui\.page-reads-kind/.test(e.attrs.id ?? ""));
+    assert.deepEqual(notes.map((n) => n.attrs.id), ["warning-ui.page-reads-kind", "warning-ui.page-reads-kind-2", "warning-ui.page-reads-kind-3"]);
+    assert.match(textContent(notes[0]), /^Warning: The StatCard "segments" on the page "overview" shows the kind "segment" through countSegments\./);
+  });
+
+  test("a settings: true page is a tab under Settings, named for the plugin, for Owners and Marketers only (issue #287)", async () => {
+    const { kernel, shell } = await marketing();
+    const page = await shell.render(parseHash("#/settings/plugin/audiences/setup"));
+    const tabs = byId(page, "settings-tabs");
+    assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/plugin/audiences/setup"]);
+    // The plugin's tabs sit apart, under Plugins, each with its plugin's icon
+    // and named as the plugin's: a plugin cannot pass for the app's own tab.
+    const group = byId(tabs, "settings-plugin-tabs");
+    assert.deepEqual(links(group), ["#/settings/plugin/audiences/setup"]);
+    assert.match(textContent(group), /^Plugins/);
+    const mine = findAll(tabs, (e) => e.attrs["aria-current"] === "page")[0];
+    assert.match(textContent(mine), /Audiences$/);
+    assert.equal(mine.attrs.title, "From the plugin Audiences (audiences)");
+    assert.equal(findAll(mine, (e) => (e.attrs.class ?? "").includes("plugin-icon")).length, 1);
+    assert.equal(findAll(tabs, (e) => e.tag === "a" && e.attrs.href === "#/team" && (e.attrs.title ?? null) !== null).length, 0, "the app's own tabs name no plugin");
+    // The page itself: its title, whose it is, and its components.
+    const shown = byId(page, "plugin-settings");
+    assert.equal(textContent(byTag(shown, "h1")[0]), "Connection");
+    assert.equal(textContent(byId(shown, "plugin-settings-from")), "From the plugin Audiences (audiences)");
+    assert.match(textContent(shown), /Segments synced/);
+    // Its Form works from Settings: the action runs as the person who pressed it.
+    const before = kernel.requests.length;
+    await byId(page, "form-connect").on.submit!({ account: "main" });
+    assert.deepEqual(kernel.requests.slice(before).filter((r) => r.startsWith("POST")), ["POST /api/plugins/audiences/actions/connect"]);
+    // The menu marks Settings, not a plugin section; the breadcrumb says Settings.
+    assert.equal(byId(page, "nav-settings").attrs["aria-current"], "page");
+    assert.match(textContent(byId(page, "crumbs")), /^SettingsAudiences$/);
+    // On another settings page the tab is there too; a page without settings: true is not.
+    assert.ok(links(byId(await shell.render(parseHash("#/settings/business")), "settings-tabs")).includes("#/settings/plugin/audiences/setup"));
+    assert.equal(findAll(await shell.render(parseHash("#/settings/plugin/audiences/overview")), (e) => e.attrs.id === "plugin-settings").length, 0);
+    // A Marketer sees it after Sending limits.
+    const { shell: m } = await marketing("marketer");
+    assert.deepEqual(links(byId(await m.render(parseHash("#/settings/sending")), "settings-tabs")), ["#/settings/sending", "#/settings/plugin/audiences/setup"]);
+    // Staff have no Settings: no tab, and the address says so.
+    const { shell: s } = await marketing("staff");
+    const staff = await s.render(parseHash("#/settings/plugin/audiences/setup"));
+    assert.equal(findAll(staff, (e) => e.attrs.id === "settings-tabs" || e.attrs.id === "plugin-settings" || e.attrs.id === "nav-settings").length, 0);
+    assert.match(textContent(staff), /Settings are for Owners and Marketers\./);
   });
 
   test("entries sort by order, then by name; sections by label; labels are text (issue #245)", () => {
     const k = (name: string, plural: string, section?: string, order?: number) => ({ name, title: plural, plural, owner: name.split(".")[0], fields: [], ...(section ? { menu: { section, ...(order !== undefined ? { order } : {}) } } : {}) });
     const sections = menuSections({
-      kinds: [k("b.z", "Zeta", "Sales"), k("a.y", "Alpha", "Sales"), k("a.x", "Beta", "Sales", 5), k("c.w", "Ads", "Ads <b>x</b>"), k("c.v", "Loose")],
-      pages: [{ section: "Sales", order: 1, label: "Board", href: "#/plugins/c/board", plugin: "c" }],
+      kinds: [k("b.z", "Zeta", "Sales"), k("a.y", "Alpha", "Sales"), k("a.x", "Beta", "Sales", 5), k("c.u", "Board", "Sales", 1), k("c.w", "Ads", "Ads <b>x</b>"), k("c.v", "Loose")],
     });
     assert.deepEqual(
       sections.map((s) => [s.label, s.entries.map((e) => e.label)]),
@@ -2863,11 +2910,11 @@ describe("sidebar and Home (issue #154)", () => {
 
   test("labels that differ only in case are one section, shown as the first spelled it (issue #248)", () => {
     const k = (name: string, plural: string, section: string) => ({ name, title: plural, plural, owner: name.split(".")[0], fields: [], menu: { section } });
-    const sections = menuSections({ kinds: [k("a.x", "Templates", "Marketing"), k("b.y", "Segments", "marketing"), k("c.z", "Deals", "Sales")], pages: [{ section: "MARKETING", label: "Report", href: "#/plugins/c/report", plugin: "c" }] });
+    const sections = menuSections({ kinds: [k("a.x", "Templates", "Marketing"), k("b.y", "Segments", "marketing"), k("c.w", "Reports", "MARKETING"), k("c.z", "Deals", "Sales")] });
     assert.deepEqual(
       sections.map((s) => [s.label, s.entries.map((e) => e.label)]),
       [
-        ["Marketing", ["Report", "Segments", "Templates"]],
+        ["Marketing", ["Reports", "Segments", "Templates"]],
         ["Sales", ["Deals"]],
       ],
     );
@@ -2926,14 +2973,16 @@ describe("sidebar and Home (issue #154)", () => {
     assert.ok(!findAll(byId(view, "store-list"), (e) => e.tag === "th").map(textContent).includes("Actions"));
   });
 
-  test("the install card lists each kind's menu section and list, and the pages placed in the menu (issue #245)", () => {
+  test("the install card lists each kind's menu section and list, and the pages under Settings (issues #245, #287)", () => {
     const [campaigns, audiences] = marketingBundles();
     const card = textContent(bundleView(null, campaigns.files));
     assert.match(card, /In the menu under Marketing \(order 1\)/);
     assert.match(card, /Its list shows the fields subject, audience/);
     assert.match(card, /a tab for each value of status/);
     assert.match(card, /button that runs its action sendCampaign with the row's id/);
-    assert.match(textContent(bundleView(null, audiences.files)), /Its pages in your menuCampaign report \(report\) under Marketing \(order 4\)/);
+    // Issue #287: no page goes in the menu; a settings page is named.
+    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsEach is a tab under Settings, among the plugins' tabs and named for this plugin\. Only Owners and Marketers see Settings\.Connection \(setup\)/);
+    assert.doesNotMatch(textContent(bundleView(null, campaigns.files)), /Its pages under Settings/);
   });
 
   test("the sidebar still shows the fixed sections when plugins cannot be read, and marks the open page", async () => {
