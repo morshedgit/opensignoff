@@ -25,7 +25,8 @@ import { frameTables, parseHash, Shell, type ShellOptions } from "../src/shell/r
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
-import { findAll, h, hOn, previewFrame, safeUrl, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
+import { findAll, h, hOn, isPreviewPath, previewFrame, safeUrl, textContent, withMode, type VElement, type VNode } from "../src/shell/vdom.ts";
+import { openPalette, paletteKey, paletteView, typePalette, type PaletteItem, type PaletteState } from "../src/shell/palette.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, marketingBundles, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
@@ -1306,8 +1307,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     for (const hash of ["#/contacts", "#/contacts/c-1", "#/contacts/deletions", "#/contacts/do-not-contact", "#/contacts/suppressions"]) {
       const view = await page(hash);
       assert.equal(findAll(byId(view, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts", hash);
-      // The phone's top bar names the screen.
-      assert.equal(textContent(byTag(findAll(view, (e) => e.attrs.class === "mbar-title")[0], "strong")[0]), "Contacts", hash);
+      // Issue #280: the top bar's breadcrumb starts at Contacts.
+      assert.equal(textContent(byTag(byId(view, "crumbs"), "li")[0]), "Contacts", hash);
     }
   });
 
@@ -1734,7 +1735,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.ok(kernel.doNotContact.has("pat@example.com"));
     // The same address now says what happened, with nothing about the person, and leads to the log.
     view = await open();
-    assert.equal(textContent(byId(view, "contact")), "Contact deletedAll contactsThe contact was deleted. 2 plugins were asked to delete what they keep; Deletions on request shows who confirmed.Open Deletions on request");
+    assert.equal(textContent(byId(view, "contact")), "Contact deletedThe contact was deleted. 2 plugins were asked to delete what they keep; Deletions on request shows who confirmed.Open Deletions on request");
     assert.equal(byId(view, "contact-deleted-log").attrs.href, "#/contacts/deletions");
     assert.ok(!has(view, "contact-delete-card") && !has(view, "contact-details"));
     log = await page("#/contacts/deletions");
@@ -1939,7 +1940,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
     const none = await page("#/contacts/nobody");
     assert.equal(alert(none), "Could not load the contact.No such contact.");
-    assert.equal(findAll(byId(none, "contact"), (e) => e.tag === "a")[0].attrs.href, "#/contacts");
+    // The way back is the breadcrumb (issue #280).
+    assert.equal(findAll(byId(none, "crumbs"), (e) => e.tag === "a")[0].attrs.href, "#/contacts");
   });
 
   test("a contact's page words every state, and says when nothing can be recorded", async () => {
@@ -2675,10 +2677,11 @@ describe("sidebar and Home (issue #154)", () => {
     assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens"]);
     assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
-    // The kind's name and its plugin are text, with a marker that they come from the plugin.
+    // The kind's name is text; its plugin is named only in the tooltip (issue #280).
     const kinds = byId(bar, "nav-kinds");
     assert.equal(textContent(byTag(kinds, "a")[0]), "<b>Sessions</b>");
-    assert.match(textContent(kinds), /plugin: event-checkin/);
+    assert.doesNotMatch(textContent(kinds), /event-checkin/);
+    assert.equal(byTag(kinds, "a")[0].attrs.title, "Kept by the plugin event-checkin");
     assert.equal(findAll(kinds, (e) => e.tag === "b").length, 0);
     // No kinds: no section for them.
     const none = byId(await new Shell(clientFor("owner", { listKinds: async () => [] }), () => {}).render(parseHash("#/")), "sidebar");
@@ -2715,7 +2718,8 @@ describe("sidebar and Home (issue #154)", () => {
     assert.deepEqual(parseHash("#/store/event-checkin.session"), { kind: "store", thingKind: "event-checkin.session" });
     assert.equal(parseHash("#/store/not a kind").kind, "not-found");
     let view = await shell.render(parseHash("#/store/event-checkin.session"));
-    assert.match(textContent(view), /Kept by the plugin event-checkin\./);
+    // Issue #280: no plugin id in the page's text.
+    assert.doesNotMatch(textContent(view), /event-checkin/);
     assert.match(textContent(view), /Nothing here yet\./);
     view = await shell.render(parseHash("#/store/event-checkin.session/new"));
     const names = findAll(byId(view, "store-form"), (e) => e.tag === "input" || e.tag === "textarea").map((e) => e.attrs.name);
@@ -2750,7 +2754,7 @@ describe("sidebar and Home (issue #154)", () => {
     const el = toDom(frame, new FakeDocument() as unknown as Document) as unknown as FakeElement;
     assert.equal(el.getAttribute("sandbox"), "");
     assert.equal(el.getAttribute("srcdoc"), null);
-    assert.match(textContent(byId(view, "thing-preview")), /Shown by the plugin event-checkin, for this thing as saved/);
+    assert.match(textContent(byId(view, "thing-preview")), /Preview from Event check-in, as saved/);
     assert.equal(findAll(byId(view, "store-form"), (e) => e.tag === "iframe").length, 0, "the frame is below the form, not in it");
 
     // No core toggles, modes or sizes: one Save button, and the html field is
@@ -2824,8 +2828,9 @@ describe("sidebar and Home (issue #154)", () => {
         ],
       ],
     ]);
-    // Each entry names its plugin.
-    assert.match(textContent(byId(bar, "nav-section-0")), /Campaigns plugin: campaigns.*Segments plugin: audiences/);
+    // Each entry names its plugin in its tooltip only (issue #280).
+    assert.equal(textContent(byId(bar, "nav-section-0")), "MarketingCampaignsSegmentsTemplatesCampaign report");
+    assert.deepEqual(byTag(byId(bar, "nav-section-0"), "a").map((a) => a.attrs.title).slice(0, 2), ["From the plugin campaigns", "From the plugin audiences"]);
     // Notes declares no menu: under "From your plugins".
     assert.deepEqual(links(byId(bar, "nav-kinds")), ["#/store/campaigns.note"]);
     // The section sits after the kernel's Approvals and before Plugins.
@@ -2937,13 +2942,18 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(bar, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts");
   });
 
-  test("Home: kernel cards, then the plugin's card inside the plugin frame", async () => {
+  test("Home: kernel cards, then the plugin's card with the plugin's icon in its corner", async () => {
     const home = await new Shell(clientFor("owner"), () => {}, FORMAT).render(parseHash("#/"));
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision1Open the approval inbox");
     assert.match(textContent(byId(home, "home-sends")), /Messages sent today3 of 1,000/);
     assert.match(textContent(byId(home, "home-failures")), /Approved, but failed1.*The partner said no\./);
     const card = byId(home, "home-card-event-checkin-booked");
-    assert.match(textContent(card), /Written by the plugin: <u>Studio<\/u>, a card on Home/);
+    // Issue #280: the plugin's icon, named for screen readers and in a tooltip.
+    const mark = findAll(card, (e) => e.attrs.class === "card-plugin")[0];
+    assert.equal(mark.attrs.role, "img");
+    assert.equal(mark.attrs["aria-label"], "From <u>Studio</u>");
+    assert.equal(mark.attrs.title, "From <u>Studio</u>");
+    assert.equal(findAll(card, (e) => e.tag === "u").length, 0);
     assert.match(textContent(card), /<i>Booked<\/i> today7/);
     assert.equal(findAll(card, (e) => e.tag === "i").length, 0);
     assert.equal(findAll(home, (e) => /^home-card-/.test(e.attrs.id ?? "")).length, 1, "only the card marked home, only from a valid ui.json");
@@ -3019,7 +3029,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(byId(down, "sidebar")), /^opensignoff/, "no business name: the wordmark alone");
   });
 
-  test("the phone's top bar: a menu button with aria-expanded and aria-controls, the page's name, a closed dimmed area (issue #210)", async () => {
+  test("the top bar: a menu button with aria-expanded and aria-controls, the breadcrumb, search, a closed dimmed area (issues #210, #280)", async () => {
     const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/contacts"));
     const button = byId(page, "menu-button");
     assert.equal(button.tag, "button");
@@ -3031,7 +3041,12 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(scrim.attrs.hidden, "");
     assert.equal(scrim.attrs["aria-label"], "Close the menu");
     const bar = findAll(page, (e) => e.tag === "header" && e.attrs.class === "mbar")[0];
-    assert.match(textContent(bar), /^Contactsopensignoff/);
+    assert.match(textContent(bar), /^ContactsSearchCtrl K/);
+    assert.equal(findAll(byId(bar, "crumbs"), (e) => e.attrs["aria-current"] === "page").map(textContent).join(), "Contacts");
+    const search = byId(bar, "search-button");
+    assert.equal(search.attrs["aria-haspopup"], "dialog");
+    assert.equal(search.attrs["aria-keyshortcuts"], "Control+K");
+    assert.equal(byTag(search, "kbd").length, 1);
     assert.ok(links(bar).includes("#/approvals"));
     // Icons are empty spans the stylesheet paints; there is no svg in the tree.
     assert.equal(findAll(page, (e) => e.tag === "svg").length, 0);
@@ -3645,7 +3660,7 @@ describe("activity: every tap answers at once, background work has a status (iss
     assert.equal(byId(page, "nav-activity").attrs["aria-current"], "page");
     const rows = findAll(byId(page, "activity-list"), (e) => e.tag === "tr" && /^work-/.test(e.attrs.id ?? ""));
     assert.deepEqual(rows.map((r) => r.attrs.id), ["work-send-ap-1", "work-approval-ap-9"]);
-    assert.match(textContent(rows[0]), /Emails: Spring.*plugin: campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
+    assert.match(textContent(rows[0]), /Emails: Spring plugin Campaigns.*Waiting.*1 of 3.*1 of 3 sent, the rest tomorrow/);
     assert.equal(byTag(rows[0], "a")[0].attrs.href, "#/approvals/all");
     assert.match(textContent(rows[1]), /Waiting for approval/);
     // Plugin text stays text.
@@ -3953,5 +3968,218 @@ describe("summary first (issue #260)", () => {
     assert.equal(warning.attrs.role, undefined, "not an alert");
     assert.deepEqual(payloadProblems({ kind: "plugin_install", next } as never), [], "Approve is still offered");
     assert.equal(findAll(bundleView(null, files), (e) => e.attrs.id === "layout-warnings").length, 0, "no warning for the fixture as it is");
+  });
+});
+
+// ---------------------------------------------------------------- the reskin (issue #280)
+
+describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue #280)", () => {
+  const items: PaletteItem[] = [
+    { group: "Go to", label: "Home", href: "#/" },
+    { group: "Go to", label: "Campaigns", hint: "Marketing", href: "#/store/campaigns.campaign" },
+    { group: "Create", label: "New campaign", href: "#/store/campaigns.campaign/new" },
+    { group: "Items", label: "Spring sale", hint: "Campaign", href: "#/store/campaigns.campaign/c-1" },
+    { group: "Actions", label: "Check in", hint: "Front desk, Studio", href: "#/plugins/event-checkin/front-desk" },
+  ];
+  const labels = (s: PaletteState) => s.results.map((i) => i.label);
+
+  test("the palette searches and is driven by the keyboard: arrows wrap, Enter opens, Escape closes", () => {
+    let s = openPalette(items);
+    // Nothing typed: everything but the store's things, groups in order.
+    assert.deepEqual(labels(s), ["Home", "Campaigns", "Check in", "New campaign"]);
+    s = typePalette(s, "camp");
+    // A label that starts with it first, then by group; a hint matches too.
+    assert.deepEqual(labels(s), ["Campaigns", "New campaign", "Spring sale"]);
+    const key = (k: string) => {
+      const r = paletteKey(s, k);
+      assert.ok(r, k);
+      s = r.state;
+      return r;
+    };
+    key("ArrowDown");
+    assert.equal(s.active, 1);
+    key("ArrowDown");
+    key("ArrowDown");
+    assert.equal(s.active, 0, "Down wraps to the first");
+    key("ArrowUp");
+    assert.equal(s.active, 2, "Up wraps to the last");
+    // Home and End stay the text box's: they move its caret.
+    assert.equal(paletteKey(s, "Home"), null);
+    assert.equal(paletteKey(s, "End"), null);
+    assert.equal(paletteKey(s, "a"), null, "a letter is the text box's");
+    const chosen = key("Enter");
+    assert.equal(chosen.go, "#/store/campaigns.campaign/c-1");
+    assert.equal(s.open, false);
+    s = typePalette(openPalette(items), "sale");
+    assert.equal(key("Escape").go, undefined);
+    assert.equal(s.open, false);
+    // Every word must match.
+    assert.deepEqual(labels(typePalette(openPalette(items), "front studio")), ["Check in"]);
+  });
+
+  test("the palette is a modal dialog with a combobox that controls a listbox; the active option is its aria-activedescendant", () => {
+    const s = paletteKey(typePalette(openPalette(items), "camp"), "ArrowDown")!.state;
+    const view = paletteView(s);
+    const dialog = findAll(view, (e) => e.attrs.role === "dialog")[0];
+    assert.equal(dialog.attrs["aria-modal"], "true");
+    assert.equal(dialog.attrs["aria-label"], "Search and go");
+    const box = byId(view, "palette-input");
+    assert.equal(box.attrs.role, "combobox");
+    assert.equal(box.attrs["aria-controls"], "palette-list");
+    assert.equal(box.attrs["aria-expanded"], "true");
+    assert.equal(box.attrs["aria-autocomplete"], "list");
+    assert.ok(box.attrs["aria-label"]);
+    const list = byId(view, "palette-list");
+    assert.equal(list.attrs.role, "listbox");
+    const options = findAll(list, (e) => e.attrs.role === "option");
+    assert.deepEqual(options.map((o) => textContent(byTag(o, "span")[0])), ["Campaigns", "New campaign", "Spring sale"]);
+    assert.deepEqual(options.map((o) => o.attrs["aria-selected"]), ["false", "true", "false"]);
+    assert.equal(box.attrs["aria-activedescendant"], options[1].attrs.id);
+    // Group headings are not options.
+    assert.ok(findAll(list, (e) => e.attrs.class === "palette-group").every((g) => g.attrs.role === "presentation"));
+    assert.ok(byTag(view, "kbd").length > 0, "keyboard hints are kbd");
+    // No "Ask Claude" row.
+    assert.doesNotMatch(textContent(view), /Claude/);
+    // Nothing matches: no active option.
+    const none = paletteView(typePalette(openPalette(items), "zzz"));
+    assert.equal(byId(none, "palette-input").attrs["aria-activedescendant"], undefined);
+    assert.match(textContent(byId(none, "palette-list")), /Nothing matches/);
+  });
+
+  test("the palette lists what this person may open: menu entries, things by name, plugin forms and New <kind> for writers only", async () => {
+    const forRole = async (role: "owner" | "staff") => {
+      const kernel = await createFakeKernel({ seed: false, role });
+      for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+      kernel.things.push({ id: "c-9", kind: "campaigns.campaign", owner: "core", name: "Spring ‮sale", data: { subject: "Hi", audience: "all", status: "draft" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+      const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+      assert.equal(await shell.paletteItems(), null, "nobody signed in yet");
+      await shell.render(parseHash("#/"));
+      return (await shell.paletteItems())!;
+    };
+    const owner = await forRole("owner");
+    const has = (list: PaletteItem[], group: string, label: string) => list.some((i) => i.group === group && i.label === label);
+    assert.ok(has(owner, "Go to", "Campaigns"));
+    assert.ok(has(owner, "Go to", "Team"), "settings pages an Owner may open");
+    assert.ok(has(owner, "Create", "New campaign"));
+    const thing = owner.find((i) => i.group === "Items")!;
+    assert.equal(thing.label, "Spring <U+202E>sale", "plugin text with hidden characters shown");
+    assert.equal(thing.href, "#/store/campaigns.campaign/c-9");
+    const staff = await forRole("staff");
+    assert.ok(!staff.some((i) => i.group === "Create"), "Staff cannot write");
+    assert.ok(!staff.some((i) => i.hint === "Settings"), "no settings for Staff");
+    assert.ok(has(staff, "Items", "Spring <U+202E>sale"));
+  });
+
+  test("no everyday screen shows a plugin's id in its text", async () => {
+    const ID = "zq-hidden-id";
+    const kernel = await createFakeKernel({ seed: false });
+    kernel.kinds.push({ name: `${ID}.note`, title: "Note", plural: "Notes", owner: ID, description: "Notes you keep.", menu: { section: "Marketing" }, preview: "look", detail: { summary: ["topic"] }, fields: [{ name: "topic", title: "Topic", type: "text" }] } as never);
+    kernel.things.push({ id: "n-1", kind: `${ID}.note`, owner: ID, name: "First", data: { topic: "Hello" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    kernel.activity.push({ id: "plugin:z1", kind: "plugin", plugin: ID, title: "Import", state: "running", done: 1, total: 4, message: "Importing", item: "n-1", startedBy: "u1", startedAt: "2026-12-13T10:00:00.000Z", updatedAt: "2026-12-13T10:00:00.000Z", finishedAt: null, link: null } as never);
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    for (const hash of ["#/", `#/store/${ID}.note`, `#/store/${ID}.note/n-1`, `#/store/${ID}.note/new`, "#/activity", "#/contacts", "#/settings/business"]) {
+      const view = await shell.render(parseHash(hash));
+      assert.doesNotMatch(textContent(view), new RegExp(ID), hash);
+    }
+    // The list: "Made by" names no id, the description shows only while empty.
+    const list = await shell.render(parseHash(`#/store/${ID}.note`));
+    assert.equal(textContent(findAll(byId(list, "row-n-1"), (e) => e.tag === "td")[1]), "A plugin");
+    assert.doesNotMatch(textContent(list), /Notes you keep/);
+    // The breadcrumb: the menu section, the list, then the thing.
+    const item = await shell.render(parseHash(`#/store/${ID}.note/n-1`));
+    assert.deepEqual(byTag(byId(item, "crumbs"), "li").map(textContent), ["Marketing", "Notes", "First"]);
+    assert.equal(byTag(byId(item, "crumbs"), "a")[0].attrs.href, `#/store/${ID}.note`);
+    assert.equal(findAll(byId(item, "crumbs"), (e) => e.attrs["aria-current"] === "page").map(textContent).join(), "First");
+  });
+
+  test("a plugin that calls itself \"opensignoff\" or \"You\" is still marked as a plugin: Made by, Activity, a consent record (#280 review)", async () => {
+    const ID = "zq-spoof";
+    for (const displayName of ["opensignoff", "You"]) {
+      const kernel = await createFakeKernel({ seed: false });
+      kernel.kinds.push({ name: `${ID}.note`, title: "Note", plural: "Notes", owner: ID, fields: [] } as never);
+      kernel.things.push({ id: "n-1", kind: `${ID}.note`, owner: ID, name: "First", data: {}, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+      kernel.activity.push({ id: "plugin:z1", kind: "plugin", plugin: ID, title: "Import", state: "running", done: 1, total: 4, message: "Importing", item: "n-1", startedBy: "u1", startedAt: "2026-12-13T10:00:00.000Z", updatedAt: "2026-12-13T10:00:00.000Z", finishedAt: null, link: null } as never);
+      kernel.contacts.push({ id: "c-1", name: { kind: "untrusted_text", text: "Pat", source: "plugin" }, email: "pat@example.com", phone: null, updatedAt: "2026-12-11T10:00:00.000Z" } as never);
+      kernel.consents.set("c-1:email", { consent: { valid: true, basis: "express", consentId: "k1", givenAt: "2026-12-01T10:00:00.000Z", source: ID, how: "form" }, withdrawal: null } as never);
+      const base = httpClient("http://kernel.test/api", kernel.fetch);
+      const client: KernelClient = { ...base, listPlugins: async () => [{ name: ID, displayName, version: "1.0.0", icon: null }] as never };
+      const shell = new Shell(client, () => {}, FORMAT);
+      const list = await shell.render(parseHash(`#/store/${ID}.note`));
+      assert.equal(textContent(findAll(byId(list, "row-n-1"), (e) => e.tag === "td")[1]), `The plugin ${displayName}`, displayName);
+      const work = await shell.render(parseHash("#/activity"));
+      assert.match(textContent(byId(work, "activity-list")), new RegExp(`Import plugin ${displayName}`), displayName);
+      const contact = await shell.render(parseHash("#/contacts/c-1"));
+      assert.match(textContent(byId(contact, "contact")), new RegExp(`Recorded byThe plugin ${displayName} \\(${ID}\\)`), displayName);
+    }
+  });
+
+  test("the summary panel stays open while the name is empty (#280 review)", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    kernel.kinds.push({ name: "event-checkin.campaign", title: "Campaign", plural: "Campaigns", owner: "event-checkin", detail: { summary: ["subject"] }, fields: [{ name: "subject", title: "Subject", type: "text" }] });
+    kernel.things.push({ id: "c-1", kind: "event-checkin.campaign", owner: "core", name: "", data: { subject: "Hi" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const view = await shell.render(parseHash("#/store/event-checkin.campaign/c-1"));
+    assert.equal(byId(view, "detail-summary").attrs.open, "");
+  });
+
+  test("a saved thing's detail screen: the title and Save in a header, the summary as read-only facts, then the panels", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    const f = (name: string, type = "text") => ({ name, title: name.toUpperCase(), type });
+    kernel.kinds.push({ name: "event-checkin.campaign", title: "Campaign", plural: "Campaigns", owner: "event-checkin", detail: { summary: ["subject", "status"], groups: [{ title: "Audience", fields: ["audience"] }] }, fields: [f("subject"), { ...f("status"), required: true }, f("audience")] });
+    kernel.things.push({ id: "c-1", kind: "event-checkin.campaign", owner: "core", name: "Spring", data: { subject: "Hello", status: "draft" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const view = await shell.render(parseHash("#/store/event-checkin.campaign/c-1"));
+    const form = byId(view, "store-form");
+    const head = findAll(form, (e) => e.tag === "header" && e.attrs.class === "page-head")[0];
+    assert.equal(textContent(byTag(head, "h1")[0]), "Spring");
+    assert.equal(byId(head, "store-save").attrs.type, "submit", "Save is the form's own submit button");
+    const stats = byId(view, "detail-stats");
+    assert.equal(stats.tag, "dl");
+    assert.deepEqual(findAll(stats, (e) => e.tag === "div").map((d) => [textContent(byTag(d, "dt")[0]), textContent(byTag(d, "dd")[0])]), [["SUBJECT", "Hello"], ["STATUS", "draft"]]);
+    assert.equal(findAll(stats, (e) => e.tag === "input").length, 0, "no input boxes in the facts");
+    // The inputs fold into the first panel, closed: nothing required is empty.
+    const summary = byId(view, "detail-summary");
+    assert.equal(summary.tag, "details");
+    assert.equal(summary.attrs.open, undefined);
+    assert.deepEqual(findAll(summary, (e) => !!e.attrs.name).map((e) => e.attrs.name), ["name", "f:subject", "f:status"]);
+    // A required summary field left empty opens it.
+    kernel.things[0].data = { subject: "Hello" };
+    assert.equal(byId(await shell.render(parseHash("#/store/event-checkin.campaign/c-1")), "detail-summary").attrs.open, "");
+    // No link back above the title: the breadcrumb has it.
+    assert.deepEqual(byTag(byId(view, "crumbs"), "li").map(textContent), ["Campaigns", "Spring"]);
+  });
+
+  test("a View's frame carries the person's light or dark choice; other frames do not", () => {
+    assert.equal(withMode("/api/plugins/p1/views/card", "dark"), "/api/plugins/p1/views/card?mode=dark");
+    assert.equal(withMode("/api/store/p1.note/n-1/view", "light"), "/api/store/p1.note/n-1/view?mode=light");
+    assert.equal(withMode("/api/approvals/a1/samples", "system"), "/api/approvals/a1/samples?mode=system");
+    assert.equal(withMode("/api/approvals/a1/content", "dark"), "/api/approvals/a1/content", "a page to publish shows as served");
+    assert.equal(withMode("/api/plugins/p1/views/card", "evil"), "/api/plugins/p1/views/card");
+    assert.equal(withMode("/api/plugins/p1/views/card", null), "/api/plugins/p1/views/card");
+    for (const m of ["light", "dark", "system"]) assert.ok(isPreviewPath(`/api/plugins/p1/views/card?mode=${m}`));
+    assert.ok(!isPreviewPath("/api/plugins/p1/views/card?mode=evil"));
+    const doc = Object.assign(new FakeDocument(), { documentElement: { getAttribute: (n: string) => (n === "data-mode" ? "dark" : null) } });
+    const el = toDom(previewFrame("/api/plugins/p1/views/card", "Card", "plugin-view"), doc as unknown as Document) as unknown as FakeElement;
+    assert.equal(el.getAttribute("src"), "/api/plugins/p1/views/card?mode=dark");
+    assert.equal(el.getAttribute("sandbox"), "");
+  });
+
+  test("the stylesheet: an inset canvas, content up to 1240 px, a board that never wraps, quiet plugin text, and no motion when asked", () => {
+    const css = readFileSync(join(root, "src/styles/shell.css"), "utf8");
+    assert.match(css, /^\.col \{[^}]*overflow-y: auto;[^}]*border: 1px solid var\(--line\); border-radius: 16px; \}/m);
+    assert.match(css, /^\.content \{ max-width: calc\(1240px \+ 64px\);/m);
+    assert.match(css, /^\.mbar \{ position: sticky; top: 0;[^}]*min-height: 52px;[^}]*backdrop-filter: blur/m);
+    assert.match(css, /^\.kanban \{[^}]*grid-auto-flow: column;[^}]*overflow-x: auto;/m);
+    assert.match(css, /^\.lane \{ min-width: 0; \}/m, "a lane has no fill");
+    assert.match(css, /^\.card-link::after \{ content: ""; position: absolute; inset: 0;/m);
+    const plugin = /^\.plugin-text \{([^}]*)\}/m.exec(css)?.[1] ?? "";
+    assert.match(plugin, /border: 1px solid/);
+    assert.match(plugin, /repeating-linear-gradient/);
+    assert.doesNotMatch(css, /dashed var\(--muted\)/);
+    const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+    assert.match(reduced, /transition: none !important; animation: none !important;/);
+    assert.match(reduced, /::view-transition-old\(\*\)/);
+    assert.match(css, /::view-transition-new\(root\) \{ animation-duration: 180ms; \}/);
+    assert.match(css, /font-variant-numeric: tabular-nums/);
   });
 });

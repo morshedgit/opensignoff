@@ -14,6 +14,7 @@
 import type { ActivityInfo, ActivityNotice, ActivitySummary, KernelClient } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, type VNode } from "./vdom.ts";
+import { pluginLabel } from "./names.ts";
 import { reveal } from "./visible.ts";
 
 const one = (s: string) => reveal(s, { newlines: false });
@@ -87,7 +88,7 @@ export class ActivityView {
               "tr",
               { id: `work-${e.id.replace(/[^A-Za-z0-9_-]/g, "-")}`, class: `work-${e.state}` },
               h("td", {}, h("time", { datetime: e.startedAt }, when(e.startedAt))),
-              h("td", {}, h("strong", {}, one(e.title)), e.plugin ? h("small", { class: "plugin-mark" }, ` plugin: ${one(e.plugin)}`) : null),
+              h("td", {}, h("strong", {}, one(e.title)), e.plugin ? h("small", { class: "muted" }, ` plugin ${pluginLabel(e.plugin) ?? "unknown"}`) : null),
               h("td", {}, h("span", { class: `state ${e.state}` }, STATE_LABEL[e.state])),
               h("td", { role: e.state === "failed" ? "alert" : null }, e.done !== null && e.total !== null ? `${e.done} of ${e.total}` : null, e.message ? h("div", { class: e.state === "failed" ? "bad small" : "muted small" }, one(e.message)) : null),
               h("td", {}, e.link ? h("a", { href: e.link }, "Open") : null),

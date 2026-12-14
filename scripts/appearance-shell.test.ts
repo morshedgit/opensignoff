@@ -70,7 +70,8 @@ describe("menu areas", () => {
       ["Marketing", "ic ic-mega"],
     ]);
     // Campaigns and Audiences both under Marketing.
-    assert.match(textContent(byId(bar, "nav-area-2")), /Campaigns plugin: campaigns.*Segments plugin: audiences/);
+    // Issue #280: entries name their plugin only in the tooltip.
+    assert.equal(textContent(byId(bar, "nav-area-2")), "CampaignsSegmentsTemplatesCampaign report");
     assert.deepEqual(MENU_AREAS.map((a) => a.name), ["Marketing", "Sales", "Ads", "Analytics", "SEO", "Content", "Operations"]);
   });
 
@@ -138,12 +139,29 @@ describe("a kind's list as a board or cards", () => {
     kernel.things.push(thing("c1", "sent"), thing("c2", "draft"), thing("c3", "sent"));
     const page = await shell.render(parseHash("#/store/campaigns.campaign"));
     const board = byId(page, "store-board");
-    assert.deepEqual(findAll(board, (e) => e.tag === "h4").map(textContent), ["draft (1)", "waiting (0)", "sent (2)"]);
+    assert.deepEqual(findAll(board, (e) => e.tag === "h4").map(textContent), ["draft 1", "waiting 0", "sent 2"]);
+    // Issue #280: an empty lane is its header only; the first offers "+ New".
+    assert.equal(findAll(byId(board, "lane-1"), (e) => e.tag === "ul" || e.tag === "article").length, 0);
+    assert.equal(byId(byId(board, "lane-0"), "lane-new").attrs.href, "#/store/campaigns.campaign/new");
+    // The whole card opens the thing: its name's link covers it (shell.css).
+    const link = findAll(byId(board, "row-c2"), (e) => e.tag === "a")[0];
+    assert.equal(link.attrs.class, "card-link");
+    assert.equal(link.attrs.href, "#/store/campaigns.campaign/c2");
     assert.match(textContent(byId(board, "lane-2")), /Campaign c1.*Campaign c3/);
     // The row's buttons and status line are on each card.
     assert.ok(findAll(board, (e) => e.attrs.id === "act-sendCampaign-c2").length === 1);
     assert.equal(findAll(page, (e) => e.attrs.id === "store-status").length, 0, "the lanes take the tabs' place");
     assert.equal(findAll(page, (e) => e.attrs.id === "store-list").length, 0);
+  });
+
+  test("an empty board keeps its lanes, each its header only, with + New in the first (issue #280)", async () => {
+    const { shell } = await setUp({ extra: [layoutPlugin({ lists: [{ kind: "campaigns.campaign", view: "board" }] })] });
+    const page = await shell.render(parseHash("#/store/campaigns.campaign"));
+    const board = byId(page, "store-board");
+    assert.deepEqual(findAll(board, (e) => e.tag === "h4").map(textContent), ["draft 0", "waiting 0", "sent 0"]);
+    assert.equal(findAll(board, (e) => e.tag === "ul").length, 0);
+    assert.equal(findAll(board, (e) => e.attrs.id === "lane-new").length, 1);
+    assert.doesNotMatch(textContent(page), /Nothing here yet/);
   });
 
   test("a kind may ask for cards itself; without a status field a board stays a table", async () => {
@@ -341,10 +359,10 @@ describe("the app's stylesheet", () => {
     assert.match(css, /\.ni, \.gh \{[^}]*min-height: var\(--os-row-menu\)/);
     assert.match(css, /button, a\.button \{[^}]*min-height: var\(--os-row-button\)/);
     assert.match(css, /input, select, textarea \{[^}]*min-height: var\(--os-row-input\)/);
-    assert.match(css, /\.table-card th, \.table-card td \{[^}]*padding: var\(--os-cell-pad\) var\(--pad\)/);
-    assert.match(css, /\.col \{[^}]*background: var\(--canvas-bg, transparent\)/);
-    assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, normal\); font-variant-numeric: var\(--os-numbers, normal\);/);
-    assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 4px\)/);
+    assert.match(css, /\.table-card th, \.table-card td \{[^}]*padding: calc\(var\(--os-cell-pad\) \+ 2px\) 16px/);
+    assert.match(css, /\.col \{[^}]*background: var\(--canvas-bg, var\(--os-canvas\)\)/);
+    assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, -0\.006em\); font-variant-numeric: var\(--os-numbers, normal\);/);
+    assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 6px\)/);
   });
 
   test("the rules the approval cards and every screen use point at the theme's values", () => {

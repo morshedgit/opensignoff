@@ -125,7 +125,7 @@ export class PluginView {
       );
     }
     if (page.menu) {
-      return h("section", { class: "plugin" }, h("p", { class: "crumb muted small" }, reveal(page.menu.section, { newlines: false })), h("h1", {}, page.title), h("p", { class: "muted small" }, `From the plugin ${plugin.displayName}.`), await this.#renderComponents(page));
+      return h("section", { class: "plugin" }, h("h1", {}, page.title), h("p", { class: "muted small" }, `From the plugin ${plugin.displayName}.`), await this.#renderComponents(page));
     }
     const tabs = h(
       "nav",

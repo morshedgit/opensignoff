@@ -444,7 +444,7 @@ export function failureBox(failure: FailureView): VNode {
 
 // ------------------------------------------------------------------ framing
 
-// A region for text the plugin wrote. Styled apart (dashed border, tag) so
+// A region for text the plugin wrote. Styled apart (a border, a hatch and a label) so
 // it cannot pass as kernel text.
 export function byPlugin(what: string, ...content: Child[]): VNode {
   return byAuthor("plugin", what, ...content);

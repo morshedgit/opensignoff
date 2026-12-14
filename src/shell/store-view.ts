@@ -10,6 +10,7 @@ import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { refusal } from "./plugin-view.ts";
+import { pluginLabel } from "./names.ts";
 
 export type StoreOptions = {
   client: KernelClient;
@@ -35,6 +36,14 @@ const frameOr = (src: string, title: string, cls: string): VNode => (isPreviewPa
 const one = (s: string) => reveal(s, { newlines: false });
 const shown = (v: unknown) => one(typeof plain(v) === "string" ? (plain(v) as string) : JSON.stringify(plain(v) ?? ""));
 const mayWrite = (me: WorkspaceUser) => me.role === "owner" || me.role === "marketer";
+// Who made a thing: the person ("You" for the kernel's own form) or the
+// plugin by the name it shows, never its id (issue #280), always said to be
+// a plugin, so one that calls itself "You" cannot pass as the person.
+const madeBy = (owner: string) => {
+  if (owner === "core") return "You";
+  const label = pluginLabel(owner);
+  return label === null ? "A plugin" : `The plugin ${label}`;
+};
 // A field's value in a list cell, as text.
 export function cellText(f: KindFieldInfo, v: unknown): string {
   const x = plain(v);
@@ -118,9 +127,10 @@ export class StoreView {
     return s ? h("div", { class: s.kind === "ok" ? "notice ok" : "notice error", role: s.kind === "ok" ? "status" : "alert" }, s.messages.length === 1 ? s.messages[0] : h("ul", {}, s.messages.map((m) => h("li", {}, m)))) : null;
   }
 
-  // The kind's heading, with the plugin that declares it.
-  #heading(k: KindInfo, title: string): VNode[] {
-    return [h("h1", {}, title), h("p", { class: "muted small" }, `Kept by the plugin ${one(k.owner)}.`)];
+  // A screen's header (issue #280): the title and one primary action on
+  // the right. The breadcrumb above it says where it is.
+  #header(title: string, action: VNode | null): VNode {
+    return h("header", { class: "page-head" }, h("h1", {}, title), action);
   }
 
   async list(me: WorkspaceUser, kindName: string): Promise<VNode> {
@@ -131,7 +141,7 @@ export class StoreView {
       if (!kind) return h("section", { class: "store" }, h("h1", {}, "Not found"), h("p", {}, "No installed plugin keeps this kind of thing."));
       things = await this.#o.client.listThings(kindName);
     } catch (err) {
-      return h("section", { class: "store" }, h("h1", {}, one(kindName)), errorBox("Could not load the list.", errorMessages(err)));
+      return h("section", { class: "store" }, h("h1", {}, "This list"), errorBox("Could not load the list.", errorMessages(err)));
     }
     const k = kind;
     // The kind's list declaration: its columns (the status among them), the
@@ -174,7 +184,7 @@ export class StoreView {
         { id: `row-${t.id}` },
         h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name)), rowActivity(t.id, activity)),
         columns.map((f) => h("td", {}, one(cellText(f, t.data[f.name])))),
-        h("td", {}, t.owner === "core" ? "You" : one(t.owner)),
+        h("td", {}, madeBy(t.owner)),
         h("td", {}, t.updatedAt.slice(0, 10)),
         actions.length ? this.#actionsCell(k, actions, t.id) : null,
       ),
@@ -182,13 +192,14 @@ export class StoreView {
     return h(
       "section",
       { class: "store" },
-      this.#heading(k, one(k.plural)),
-      k.description ? h("p", { class: "muted" }, reveal(k.description)) : null,
+      this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
+      // What the kind is for, only while there is nothing in it yet.
+      k.description && !all.length ? h("p", { class: "muted" }, reveal(k.description)) : null,
       this.#statusBox(),
-      mayWrite(me) ? h("p", {}, h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`)) : null,
       tabs,
-      rows.length && view !== "table"
-        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity)
+      // A board keeps its lanes when empty: each shows only its header.
+      (rows.length && view !== "table") || (view === "board" && status)
+        ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity, mayWrite(me))
         : rows.length
         ? h(
             "table",
@@ -204,16 +215,21 @@ export class StoreView {
   // value (a choice field's options in their order, then the values
   // present). Each card shows the same as a row: the name, the columns,
   // who made it and when it changed, its status line and its buttons.
-  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null): VNode {
+  //
+  // Issue #280: the whole card opens the thing (its name's link covers the
+  // card; the buttons sit above it). A lane is its header (a dot, the
+  // value and the count) and its cards; an empty lane is its header only,
+  // and the first lane offers "+ New" to those who may write.
+  #cardsOrBoard(k: KindInfo, view: "board" | "cards", things: readonly ThingInfo[], columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, values: readonly string[], actions: readonly KindListAction[], activity: readonly ActivityInfo[] | null, writable = false): VNode {
     const shownColumns = view === "board" ? columns.filter((f) => f.name !== status?.name) : columns;
     const card = (t: ThingInfo) =>
       h(
         "article",
         { class: "kanban-card thing-card", id: `row-${t.id}` },
-        h("strong", {}, h("a", { href: storeHref(k.name, t.id) }, shown(t.name))),
+        h("strong", {}, h("a", { class: "card-link", href: storeHref(k.name, t.id) }, shown(t.name))),
         rowActivity(t.id, activity),
         shownColumns.length ? h("dl", { class: "meta" }, shownColumns.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, one(cellText(f, t.data[f.name])))])) : null,
-        h("small", { class: "muted" }, `${t.owner === "core" ? "You" : one(t.owner)}, ${t.updatedAt.slice(0, 10)}`),
+        h("small", { class: "muted" }, `${madeBy(t.owner)}, ${t.updatedAt.slice(0, 10)}`),
         actions.length ? this.#actionsCell(k, actions, t.id, "div") : null,
       );
     if (view === "cards" || !status) return h("div", { class: "thing-cards", id: "store-cards" }, things.map(card));
@@ -222,7 +238,13 @@ export class StoreView {
       { class: "kanban", id: "store-board", role: "group", "aria-label": `By ${one(status.title)}` },
       [...(status.options ?? []), ...values.filter((v) => !(status.options ?? []).includes(v))].map((v, i) => {
           const inLane = things.filter((t) => cellText(status, t.data[status.name]) === v);
-          return h("section", { class: "lane", id: `lane-${i}` }, h("h4", {}, v === "" ? "(none)" : one(v), ` (${inLane.length})`), h("ul", {}, inLane.map((t) => h("li", {}, card(t)))));
+          return h(
+            "section",
+            { class: inLane.length ? "lane" : "lane empty", id: `lane-${i}` },
+            h("h4", { class: "lane-head" }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { class: "lab" }, v === "" ? "(none)" : one(v)), " ", h("span", { class: "n" }, String(inLane.length))),
+            inLane.length ? h("ul", {}, inLane.map((t) => h("li", {}, card(t)))) : null,
+            i === 0 && writable ? h("a", { class: "lane-new", href: storeHref(k.name, "new"), id: "lane-new" }, `+ New ${one(k.title).toLowerCase()}`) : null,
+          );
         }),
     );
   }
@@ -234,9 +256,17 @@ export class StoreView {
     return h(
       tag,
       { class: "row-actions", id: `actions-${id}` },
-      actions.map((a) => hOn("button", { type: "button", class: "small", id: `act-${a.name}-${id}` }, { click: () => this.runRowAction(k, a.name, id), busy: "Working…" }, one(a.title))),
+      // Issue #280: the first action as a button, the others under "…".
+      actions.slice(0, 1).map((a) => this.#actionButton(k, a, id)),
+      actions.length > 1
+        ? h("details", { class: "more", id: `more-${id}` }, h("summary", { "aria-label": "More actions", title: "More actions" }, "…"), h("div", { class: "more-menu" }, actions.slice(1).map((a) => this.#actionButton(k, a, id))))
+        : null,
       result ? h("div", { class: result.kind === "ok" ? "notice ok" : "notice error", id: `result-${id}`, role: result.kind === "ok" ? "status" : "alert" }, result.text) : null,
     );
+  }
+
+  #actionButton(k: KindInfo, a: KindListAction, id: string): VNode {
+    return hOn("button", { type: "button", class: "small", id: `act-${a.name}-${id}` }, { click: () => this.runRowAction(k, a.name, id), busy: "Working…" }, one(a.title));
   }
 
   // A poll's news for the list on the page: each row's status line, put in
@@ -280,13 +310,15 @@ export class StoreView {
 
   async edit(me: WorkspaceUser, kindName: string, id: string): Promise<VNode> {
     let kind: KindInfo | undefined;
+    let kinds: readonly KindInfo[] = [];
     let read: ThingRead | null = null;
     try {
-      kind = (await this.#o.client.listKinds()).find((k) => k.name === kindName);
+      kinds = await this.#o.client.listKinds();
+      kind = kinds.find((k) => k.name === kindName);
       if (!kind) return h("section", { class: "store" }, h("h1", {}, "Not found"), h("p", {}, "No installed plugin keeps this kind of thing."));
       if (id !== "new") read = await this.#o.client.getThing(kindName, id);
     } catch (err) {
-      return h("section", { class: "store" }, h("h1", {}, one(kindName)), errorBox("Could not load it.", errorMessages(err)));
+      return h("section", { class: "store" }, h("h1", {}, "This item"), errorBox("Could not load it.", errorMessages(err)));
     }
     const k = kind;
     const t = read?.thing;
@@ -305,29 +337,34 @@ export class StoreView {
     const saved = (f: KindFieldInfo) => (t ? plain(t.data[f.name]) : undefined);
     const valueOf = (f: KindFieldInfo): unknown => (keep && `f:${f.name}` in keep ? (f.type === "boolean" ? keep[`f:${f.name}`] === true || keep[`f:${f.name}`] === "on" : keep[`f:${f.name}`]) : saved(f));
     const nameValue = keep && typeof keep.name === "string" ? keep.name : t ? String(plain(t.name)) : "";
+    const input = (f: KindFieldInfo) => (senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable));
+    const empty = (f: KindFieldInfo) => cellText(f, valueOf(f)) === "";
+    const nameField = h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable }));
+    // A kind's title as the person reads it, for a link to another thing.
+    const kindTitle = (name: string) => {
+      const x = kinds.find((y) => y.name === name);
+      return x ? one(x.title) : "Item";
+    };
+    // Issue #280: a detail screen is its header (the title and Save on the
+    // right), the summary as a row of read-only facts, then the groups. The
+    // form holds the header, so Save is its submit button.
     const form = hOn(
       "form",
       { class: "form store-form", id: "store-form" },
       { submit: (v) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v) },
-      h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable })),
-      this.#laidOut(k, (f) => (senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : this.#field(f, valueOf(f), writable))),
-      h(
-        "div",
-        { class: "actions" },
-        writable ? h("button", { type: "submit", class: "primary" }, "Save") : null,
-        writable && t ? hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete") : null,
-      ),
+      this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null),
+      this.#statusBox(),
+      t && k.detail?.summary?.length ? this.#stats(k, saved) : null,
+      this.#laidOut(k, input, nameField, t ? empty : null, nameValue.trim() === ""),
+      writable && t ? h("div", { class: "actions" }, hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete")) : null,
     );
     return h(
       "section",
-      { class: "store" },
-      h("p", {}, h("a", { href: storeHref(kindName) }, one(k.plural))),
-      this.#heading(k, t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`),
-      this.#statusBox(),
+      { class: "store detail" },
       form,
       k.preview ? this.#preview(k, t?.id ?? null) : null,
-      read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${one(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
-      read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, one(l.kind))])) : null,
+      read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${kindTitle(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
+      read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, kindTitle(l.kind))])) : null,
     );
   }
 
@@ -337,9 +374,14 @@ export class StoreView {
   // under "More", closed. A panel holding a required field is shown open,
   // so nothing a save needs is hidden. A kind without one lists every field. A closed
   // panel still holds its inputs, so Save keeps what is in it.
-  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode): Child[] {
+  //
+  // Issue #280: for a saved thing (`empty` given) the summary shows as a row
+  // of facts above (#detail-stats), and its inputs, with the name, fold into
+  // the first panel (#detail-summary), closed unless one of them is
+  // required and empty. A new thing shows them open, first.
+  #laidOut(k: KindInfo, input: (f: KindFieldInfo) => VNode, nameField: VNode, empty: ((f: KindFieldInfo) => boolean) | null, nameEmpty = false): Child[] {
     const d = k.detail;
-    if (!d) return k.fields.map(input);
+    if (!d) return [nameField, k.fields.map(input)];
     const byName = new Map(k.fields.map((f) => [f.name, f]));
     const pick = (names: readonly string[]) => names.flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
     const named = new Set([...(d.summary ?? []), ...(d.groups ?? []).flatMap((g) => g.fields)]);
@@ -348,11 +390,37 @@ export class StoreView {
       const id = `${k.name}/${key}`;
       return hOn("details", { class: "group", id: `detail-${key}`, open: fields.some((f) => f.required === true) || (this.#folds.get(id) ?? initial) }, { toggle: (o) => void this.#folds.set(id, o) }, h("summary", {}, one(title), h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)), fields.map(input));
     };
+    const summary = pick(d.summary ?? []);
+    const sid = `${k.name}/summary`;
+    const summaryNode = !summary.length
+      ? nameField
+      : empty
+        ? hOn(
+            "details",
+            // The name is required too: an empty one keeps the panel open.
+            { class: "group", id: "detail-summary", open: nameEmpty || summary.some((f) => f.required === true && empty(f)) || (this.#folds.get(sid) ?? false) },
+            { toggle: (o) => void this.#folds.set(sid, o) },
+            h("summary", {}, "Edit the summary", h("small", { class: "muted" }, ` ${summary.length + 1} fields`)),
+            nameField,
+            summary.map(input),
+          )
+        : h("div", { class: "detail-summary", id: "detail-summary" }, nameField, summary.map(input));
     return [
-      d.summary?.length ? h("div", { class: "detail-summary", id: "detail-summary" }, pick(d.summary).map(input)) : null,
+      summaryNode,
       (d.groups ?? []).map((g, i) => fold(String(i), g.title, g.open === true, pick(g.fields))),
       rest.length ? fold("more", "More", false, rest) : null,
     ];
+  }
+
+  // The summary fields of a saved thing as a row of facts: each value over
+  // its label, read only (issue #280).
+  #stats(k: KindInfo, value: (f: KindFieldInfo) => unknown): VNode {
+    const byName = new Map(k.fields.map((f) => [f.name, f]));
+    const fields = (k.detail?.summary ?? []).flatMap((n) => (byName.has(n) ? [byName.get(n)!] : []));
+    return h("dl", { class: "stats", id: "detail-stats" }, fields.map((f) => {
+      const v = cellText(f, value(f));
+      return h("div", {}, h("dt", {}, one(f.title)), h("dd", {}, v === "" ? "None" : one(v)));
+    }));
   }
 
   // The kind's preview View for the thing as saved, below the form, in one
@@ -362,7 +430,7 @@ export class StoreView {
     return h(
       "figure",
       { class: "thing-preview", id: "thing-preview" },
-      h("figcaption", {}, `Shown by the plugin ${one(k.owner)}${thingId ? ", for this thing as saved" : ""}`),
+      h("figcaption", {}, `Preview from ${pluginLabel(k.owner) ?? "the plugin"}${thingId ? ", as saved" : ""}`),
       thingId ? frameOr(`/api/store/${k.name}/${thingId}/view`, `Preview by the plugin ${k.owner}`, "preview-frame") : h("p", { class: "muted" }, "Save it to see the preview."),
     );
   }

@@ -19,7 +19,7 @@ import { credentialPlaceholder, credentialWire, pageComponents, type Bundle } fr
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
+import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
@@ -450,7 +450,11 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   // Issue #259: the active theme's --os-* variables (the app's own values
   // when none is active), so a View that uses them follows the theme.
   const theme = (await readAppearance(c.env)).theme?.theme ?? null;
-  return sealedFrame(`<!DOCTYPE html><html><head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
+  // Light or dark as the person chose in this browser (issue #280): the app
+  // adds ?mode= to the frame's address; only the three known words count.
+  const mode = c.req.query("mode");
+  const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
+  return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
 }
 
 route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name")!, c.req.param("id")!, {}));
