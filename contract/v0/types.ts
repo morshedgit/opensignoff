@@ -609,6 +609,9 @@ export interface ScopeBindings {
   "media.read": { MEDIA: MediaRead };
   "media.import": { MEDIA: MediaImport };
   "media.fields": { MEDIA: MediaFields };
+  // Added since 0.7 (issue #297): no stub; editors (file.editor) save through
+  // the experience channel, as the signed-in person.
+  "media.write": { MEDIA: MediaRead };
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -712,10 +715,12 @@ export interface Plugin<S extends ScopeName = never> {
 // failure in the plugin log.
 // ---------------------------------------------------------------------------
 
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+// file.editor and contact.editor (added since 0.7, issue #297): "Open with"
+// on one file or contact; the frame may also write to it (below).
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
 
 // Where the frame is. `kind` for kind.view and thing.panel; `id` for a
-// panel: the file's, contact's or thing's id.
+// panel or an editor: the file's, contact's or thing's id.
 export type ExperienceContext = {
   readonly plugin: string;
   readonly experience: string;
@@ -748,4 +753,22 @@ export interface ExperienceApi {
   resize(height: number): void;
   // Gives up: the app shows its own screen and logs the message.
   fail(message: string): void;
+  // Issue #297, a file.editor only (scope media.write; an Owner or a
+  // Marketer): saves `data` as the newest version of the file the editor
+  // was opened on, and returns the file's details. The kernel checks it as
+  // an upload (the type from the bytes, the size limits); a raster image's
+  // new version must be a raster image too, any other file keeps its type.
+  // A file nothing uses changes in place; one that a page or an email uses
+  // keeps the version that was approved until a person asks for a new
+  // sign-off. An editor never publishes.
+  saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;
+  // Issue #297, a contact.editor only (scope crm.contacts.write): changes
+  // the name, email or phone of the contact the editor was opened on, as
+  // the person, noted on its timeline with this plugin's name.
+  updateContact(patch: { readonly name?: string; readonly email?: string; readonly phone?: string }): Promise<JsonValue>;
+  // Issue #297, a contact.editor only: asks to merge the contact `otherId`
+  // into the one the editor was opened on. The app shows its own dialog with
+  // both contacts; only the person's confirmation merges them (an Owner or a
+  // Marketer). Resolves with { merged: false } when the person declines.
+  mergeContacts(otherId: string): Promise<JsonValue>;
 }

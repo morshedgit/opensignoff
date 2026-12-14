@@ -705,7 +705,7 @@ export async function openFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string,
   return obj ? { file: { ...file, version: v.version, name: v.name, contentType: v.content_type, size: v.size }, body: obj.body } : null;
 }
 
-/ Signed preview URLs for plugin Views (issue #278). A View renders in a
+// Signed preview URLs for plugin Views (issue #278). A View renders in a
 // sealed frame with an opaque origin, so the session cookie is not sent and
 // a plain previewUrl cannot load. When the kernel serves a View it adds
 // `?exp=<unix seconds>&sig=<HMAC>` to each raster image's previewUrl in the

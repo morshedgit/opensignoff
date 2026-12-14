@@ -1513,6 +1513,15 @@ const MOUNT_PLACES: Record<string, string> = {
   "file.panel": "a panel on each file in Media",
   "contact.panel": "a panel on each contact",
   "thing.panel": "a panel on each item of",
+  "file.editor": "an editor for files, \"Open with\" on each file in Media",
+  "contact.editor": "an editor for contacts, \"Open with\" on each contact",
+};
+// Issue #297: what an editor may change, in plain words, on the card.
+const EDITOR_WRITES: Record<string, string> = {
+  "file.editor":
+    " It may save new versions of the file it is opened on, when an Owner or a Marketer saves (media.write). A file nothing uses changes in place; a file a page or an email uses keeps the approved version until you sign off the new one. It never publishes or sends.",
+  "contact.editor":
+    " It may change the name, email and phone of the contact it is opened on, noted on the contact's history with this plugin's name (crm.contacts.write), and ask to merge another contact into it, which happens only if the person confirms in the app's own dialog.",
 };
 export function experienceMounts(next: BundleFiles): VNode[] {
   let list: unknown;
@@ -1546,6 +1555,7 @@ export function experienceMounts(next: BundleFiles): VNode[] {
             ": ",
             byPlugin("the title and description", h("strong", {}, one(e.title)), isStr(e.description) ? [". ", one(e.description)] : null),
             Array.isArray(e.actions) && e.actions.length ? [" It may run the actions ", e.actions.map((a, i) => [i ? ", " : "", h("code", {}, one(a))]), " as the person using it."] : null,
+            EDITOR_WRITES[String(e.mount)] ? h("span", { class: "experience-writes" }, EDITOR_WRITES[String(e.mount)]) : null,
           ),
         ),
       ),

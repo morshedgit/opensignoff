@@ -372,12 +372,22 @@ export type ThingList = { things: readonly ThingInfo[]; next: string | null; ref
 export type UploadedFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };
 // Issue #288: a file as the Media screen lists it (GET /api/files), and
 // where one is used (GET /api/files/:id/info).
-export type MediaFile = UploadedFile & { readonly source: "upload" | "import"; readonly plugin: string | null; readonly sourceUrl: string | null; readonly addedBy: string | null; readonly addedAt: string; readonly public: boolean };
+export type MediaFile = UploadedFile & { readonly source: "upload" | "import"; readonly plugin: string | null; readonly sourceUrl: string | null; readonly addedBy: string | null; readonly addedAt: string; readonly public: boolean; readonly version?: number };
 export type FileUses = {
   readonly pages: readonly { readonly path: string; readonly title: unknown; readonly plugin: string }[];
   readonly things: readonly { readonly id: string; readonly kind: string; readonly owner: string; readonly name: unknown; readonly approval: "pending" | "active" | null }[];
   readonly inUse: string | null;
+  // Issue #297: the versions kept, newest first, and the places that use an
+  // older one than the current.
+  readonly versions?: readonly FileVersion[];
+  readonly older?: {
+    readonly pages: readonly { readonly path: string; readonly title: unknown; readonly plugin: string; readonly version: number }[];
+    readonly items: readonly { readonly approvalId: string; readonly itemId: string; readonly kind: string; readonly name: unknown; readonly state: "pending" | "active"; readonly version: number }[];
+    readonly waitingPages: readonly { readonly approvalId: string; readonly path: string; readonly version: number }[];
+  };
 };
+export type FileVersion = { readonly version: number; readonly name: string; readonly contentType: string; readonly size: number; readonly addedBy: string | null; readonly plugin: string | null; readonly addedAt: string; readonly current: boolean; readonly public: boolean; readonly previewUrl: string; readonly publicPath: string };
+export type UseLatestResult = { readonly asked: readonly { readonly what: string; readonly approvalId: string }[]; readonly refused: readonly { readonly what: string; readonly reason: string }[] };
 // Issue #295: the details installed plugins keep on a file (GET
 // /api/files/:id/info `fields`), each plugin with every field it declares
 // and the value it holds (null: none). Names, titles, options and values
@@ -396,7 +406,7 @@ export type ContactMounts = { readonly filters: { readonly tags: readonly string
 
 // Issue #296: an experience frame of an installed plugin (GET
 // /api/experiences). Titles and names are plugin text.
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
 export type ExperienceInfo = { readonly plugin: string; readonly displayName: string; readonly id: string; readonly title: string; readonly mount: ExperienceMount; readonly kind?: string };
 
 export interface KernelClient {
@@ -452,6 +462,13 @@ export interface KernelClient {
   experiences(): Promise<readonly ExperienceInfo[]>;
   experienceCall(plugin: string, id: string, body: Record<string, unknown>): Promise<unknown>;
   experienceFailed(plugin: string, id: string, reason: string, message: string): Promise<void>;
+  // Issue #297: a file editor saves a new version of the file it was opened
+  // on (Owner or Marketer); "Use the new version in N places"; a contact
+  // merge the person confirmed in the app's dialog (Owner or Marketer),
+  // naming the contact editor that asked, if one did.
+  experienceSaveFile(plugin: string, id: string, fileId: string, file: Blob): Promise<unknown>;
+  useLatestVersion(fileId: string): Promise<UseLatestResult>;
+  mergeContacts(keep: string, other: string, asker?: { plugin: string; experience: string }): Promise<unknown>;
   // Issue #295: a person saves one plugin's fields on a file (Owner or
   // Marketer); null clears one. Resolves with every plugin's fields.
   setFileFields(id: string, plugin: string, values: Readonly<Record<string, unknown>>): Promise<readonly PluginFileFields[]>;
@@ -732,6 +749,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async experienceFailed(plugin, id, reason, message) {
       await call("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/failed`, { reason, message });
+    },
+    async experienceSaveFile(plugin, id, fileId, file) {
+      return (await call<{ file: unknown }>("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/files/${seg(fileId)}`, undefined, file)).file;
+    },
+    async useLatestVersion(fileId) {
+      return call<UseLatestResult>("POST", `/files/${seg(fileId)}/use-latest`, {});
+    },
+    async mergeContacts(keep, other, asker) {
+      return call<unknown>("POST", `/contacts/${seg(keep)}/merge`, { other, ...(asker ?? {}) });
     },
     async setFileFields(id, plugin, values) {
       return (await call<{ fields: PluginFileFields[] }>("POST", `/files/${seg(id)}/fields`, { plugin, values })).fields;

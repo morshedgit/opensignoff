@@ -34,7 +34,9 @@ import type { KernelEnv } from "./env.ts";
 
 // Who saves: the workspace user, their role, and how the save reached the
 // kernel.
-export type SavedBy = { userId: string; role: string; via: "app" | "mcp" };
+// Issue #297: "editor", a plugin's contact editor in the app, as the person;
+// `plugin` names it.
+export type SavedBy = { userId: string; role: string; via: "app" | "mcp" | "editor"; plugin?: string };
 // What the save did (crm.ts ContactWrite): the contact as it is now, whether
 // it was made or changed, the fields that changed, the contact as it was.
 export type SavedContact = crm.ContactWrite;
@@ -44,7 +46,18 @@ const FIELD_WORDS: Record<crm.ContactField, string> = { email: "email address", 
 const listed = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
 function summary(saved: SavedContact, by: SavedBy): string {
   const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f) => FIELD_WORDS[f]))}`;
-  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : ""}`;
+  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : by.via === "editor" ? ` in the editor of plugin ${by.plugin ?? "?"}` : ""}`;
+}
+
+// The details a person changes on a contact (the app's contact routes and a
+// contact editor, issue #297): name, email and phone. A name that is empty
+// or only spaces is a box left empty and keeps the stored name.
+export const CONTACT_INPUT_FIELDS = ["name", "email", "phone"];
+export function contactInputOf(body: Record<string, unknown>): ContactInput {
+  const unknown = Object.keys(body).find((k) => !CONTACT_INPUT_FIELDS.includes(k));
+  if (unknown !== undefined) throw new crm.CrmInputError(`unknown field ${unknown}`);
+  const { name, ...rest } = body;
+  return (typeof name === "string" && name.trim() === "" ? rest : body) as ContactInput;
 }
 
 // For an email or a phone that changed on a contact that was already there:
@@ -91,6 +104,6 @@ async function noteOnTimeline(env: KernelEnv, saved: SavedContact, by: SavedBy):
   await crm.appendHistory(env, CORE_REQUESTER, saved.contact.id, {
     kind: "contact.saved",
     summary: summary(saved, by),
-    data: { by: by.userId, via: by.via, created: saved.created, fields: saved.fields, ...(changes ? { changes } : {}) },
+    data: { by: by.userId, via: by.via, ...(by.plugin ? { plugin: by.plugin } : {}), created: saved.created, fields: saved.fields, ...(changes ? { changes } : {}) },
   });
 }

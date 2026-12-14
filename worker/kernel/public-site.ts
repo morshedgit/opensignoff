@@ -6,7 +6,7 @@
 // path the site forwards.
 //
 // - GET/HEAD <page path>   the published page at exactly that path, or 404
-// - GET/HEAD /_os/m/<id>/<name>  a file an approved page or email uses
+// - GET/HEAD /_os/m/<id>/v<n>/<name>  a file version an approved page or email uses
 // - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
 // - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
 // - POST /_os/p/<provider>   signed provider events (suppression.ts)
@@ -32,7 +32,7 @@ export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string
 // status and headers, no body). A test compares this with what Hono
 // registered (scripts/public-site.test.ts).
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { method: "GET", path: "/_os/m/:fileId/:name", serves: "a file an approved page or email uses" },
+  { method: "GET", path: "/_os/m/:fileId/:version/:name", serves: "a file version an approved page or email uses" },
   { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
@@ -40,15 +40,17 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "GET", path: "/*", serves: "the published page at exactly this path" },
 ];
 
-export type PublicTarget = { kind: "page"; path: string } | { kind: "file"; fileId: string; name: string } | null;
+export type PublicTarget = { kind: "page"; path: string } | { kind: "file"; fileId: string; version: number; name: string } | null;
 
 // What a raw URL path (URL.pathname, never decoded) may serve. Exported for
 // a unit test with raw strings: by the time a request reaches the Worker the
 // URL parser has already resolved "." and ".." segments, as a browser does.
 export function publicTarget(pathname: string): PublicTarget {
   if (pathname.startsWith(PUBLIC_FILE_PATH)) {
-    const [id, name, ...rest] = pathname.slice(PUBLIC_FILE_PATH.length).split("/");
-    return rest.length === 0 && FILE_ID.test(id) && name !== undefined && FILE_NAME.test(name) ? { kind: "file", fileId: id, name } : null;
+    // Issue #297: /_os/m/<id>/v<version>/<name>, the version always named.
+    const [id, v, name, ...rest] = pathname.slice(PUBLIC_FILE_PATH.length).split("/");
+    const version = /^v[1-9]\d{0,8}$/.test(v ?? "") ? Number(v.slice(1)) : null;
+    return rest.length === 0 && FILE_ID.test(id) && version !== null && name !== undefined && FILE_NAME.test(name) ? { kind: "file", fileId: id, version, name } : null;
   }
   // The kernel's reserved prefix. A page path cannot hold "_" anyway.
   if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
@@ -76,8 +78,8 @@ export function pageHeaders(): Record<string, string> {
 }
 
 // A public file on the business site (media.ts fileHeaders): a raster image
-// in place, anything else (SVG and PDF included) as a download. A file
-// never changes under its id, so it may be kept a day.
+// in place, anything else (SVG and PDF included) as a download. A version
+// never changes under its address (issue #297), so it may be kept a day.
 export function publicFileHeaders(f: Parameters<typeof fileHeaders>[0]): Record<string, string> {
   return { ...fileHeaders(f), "cache-control": "public, max-age=86400" };
 }
@@ -89,10 +91,10 @@ export const notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, header
 
 export const publicApp = new Hono<{ Bindings: KernelEnv }>();
 
-publicApp.get("/_os/m/:fileId/:name", async (c) => {
+publicApp.get("/_os/m/:fileId/:version/:name", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
   if (t?.kind !== "file") return notFound();
-  const f = await openPublicFile(c.env, t.fileId, t.name);
+  const f = await openPublicFile(c.env, t.fileId, t.version, t.name);
   return f ? new Response(f.body, { headers: publicFileHeaders(f.file) }) : notFound();
 });
 

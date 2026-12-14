@@ -90,7 +90,8 @@
           "activity.report",
           "media.read",
           "media.import",
-          "media.fields"
+          "media.fields",
+          "media.write"
         ]
       }
     },
@@ -1178,14 +1179,16 @@
             "maxLength": 300
           },
           "mount": {
-            "description": "media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read).",
+            "description": "media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read). Added since 0.7 (issue #297): file.editor: \"Open with\" on a file, an editor that may save new versions of that file (needs media.write; an Owner or a Marketer saves). contact.editor: \"Open with\" on a contact, an editor that may change that contact's details and ask for a merge the person confirms (needs crm.contacts.write).",
             "enum": [
               "media.view",
               "contacts.view",
               "kind.view",
               "file.panel",
               "contact.panel",
-              "thing.panel"
+              "thing.panel",
+              "file.editor",
+              "contact.editor"
             ]
           },
           "kind": {
