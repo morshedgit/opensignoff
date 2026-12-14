@@ -51,9 +51,12 @@ export type Scope = {
 export const SCOPES: readonly Scope[] = scopeList.scopes as Scope[];
 const SCOPE_BY_NAME = new Map(SCOPES.map((s) => [s.name, s]));
 
-// Events the kernel emits. Subscribing to one needs the read scope for the
-// data it carries, so events are not a way around crm.*.read.
-export const CORE_EVENTS: readonly { type: string; requires: string; description: string }[] = scopeList.coreEvents;
+// Events the kernel emits. Subscribing to one needs the read scopes for the
+// data it carries, so events are not a way around crm.*.read. `own`: the
+// scope that alone lets a plugin receive the events it caused itself
+// (form.sent on its own pages: gate.publish, issue #276).
+export type CoreEvent = { type: string; requires: string[]; own?: string; description: string };
+export const CORE_EVENTS: readonly CoreEvent[] = scopeList.coreEvents;
 // Plugin names that would let a plugin's events look like the kernel's.
 export const RESERVED_NAMES: readonly string[] = scopeList.reservedNames;
 
@@ -133,7 +136,10 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: "form.sent"; sender?: string };
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
+// Issue #276: the event an automation answers and the json field holding its
+// filter (for form.sent: a page path, a list of paths, or "*").
+export type TriggerDecl = { event: "form.sent"; filter: string };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
@@ -406,7 +412,7 @@ function checkManifest(m: Manifest, add: Add): void {
     if (!RESERVED_NAMES.includes(area)) return; // another plugin's event
     const core = CORE_EVENTS.find((e) => e.type === type);
     if (!core) add("manifest.event-unknown", F, `/events/subscribes/${i}`, `"${type}" is not a core event; core events are ${CORE_EVENTS.map((e) => e.type).join(", ")}`);
-    else needScope(core.requires, `/events/subscribes/${i}`, `subscribing to ${type}`);
+    else if (!(core.own && scopes.has(core.own))) for (const r of core.requires) needScope(r, `/events/subscribes/${i}`, `subscribing to ${type}${core.own ? ` (or, for its own pages only, "${core.own}")` : ""}`);
   });
   if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
@@ -531,12 +537,14 @@ function checkStore(m: Manifest, add: Add): void {
       ap.card.fields.forEach((f, j) => {
         if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
       });
-      if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the event an automation answers)");
+      if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the trigger an automation answers)");
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
       // Only form.sent: the one event a person outside causes, so nothing the
       // plugin or the kernel raises can set an automation off again and again.
-      if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on)) bad(`${at}/on`, `the plugin must subscribe to ${ap.on} (events.subscribes), or the automation could never send`);
+      // The filter (issue #276) is a json field: a path, a list, or "*".
+      if (ap.on !== undefined && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the automation could never send`);
+      if (ap.on !== undefined && k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
     }
     // A detail layout names the kind's own fields, each at most once.
     const d = k.detail;
@@ -559,17 +567,36 @@ function checkStore(m: Manifest, add: Add): void {
 // being installed when it subscribes to its own events.
 export function eventReadScopes(type: string, emitters: readonly Manifest[]): string[] {
   const core = CORE_EVENTS.find((e) => e.type === type);
-  if (core) return [core.requires];
+  if (core) return core.requires;
   const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
   if (!emitter) return [];
   return emitter.events?.emits?.find((e) => e.type === type)?.readScopes ?? [];
 }
 
+// Issue #276: the most pages an automation's trigger may name, and what a
+// frozen trigger says on its card: "the form on /spring-sale, published by
+// plugin pages" or "any form on your site". Paths are checked page paths and
+// plugin names identifiers, so this is plain text.
+export const TRIGGER_PATHS_MAX = 20;
+export function triggerText(t: { filter: "*" | readonly { path: string; plugin: string }[] }): string {
+  if (t.filter === "*") return "any form on your site";
+  return `the form ${t.filter.map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
+}
+
+// Whether `held` includes the core event's `own` scope (issue #276).
+export function holdsOwnScope(held: readonly string[], type: string): boolean {
+  const own = CORE_EVENTS.find((e) => e.type === type)?.own;
+  return !!own && held.includes(own);
+}
+
 // The subscribed events whose read scopes `subscriber` does not hold, with
 // the scopes it lacks.
+// A core event's `own` scope is enough for the events the plugin itself
+// causes (form.sent on its own pages), so a holder lacks nothing here.
 export function missingEventScopes(subscriber: Manifest, emitters: readonly Manifest[]): { type: string; missing: string[] }[] {
   const held = effectiveScopes(subscriber.scopes);
   return (subscriber.events?.subscribes ?? [])
+    .filter((type) => !holdsOwnScope(held, type))
     .map((type) => ({ type, missing: eventReadScopes(type, emitters).filter((s) => !held.includes(s)) }))
     .filter((x) => x.missing.length > 0);
 }

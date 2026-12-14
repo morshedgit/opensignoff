@@ -692,7 +692,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
     if (stored.chain.includes(m.name)) return { delivered: false };
     // Scopes again at delivery (issue #177): an upgrade since the find step.
-    if (!(await mayReceiveNow(this.env, m, event.type))) return { delivered: false };
+    if (!(await mayReceiveNow(this.env, m, event.type, stored.causedBy))) return { delivered: false };
     await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }

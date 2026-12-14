@@ -29,7 +29,7 @@
 // any chain and use it later to escape the chain (issue #23).
 import type { Manifest } from "../../contract/v0/validate.ts";
 import type { PluginEvent } from "../../contract/v0/types.ts";
-import { effectiveScopes, eventReadScopes } from "../../contract/v0/validate.ts";
+import { effectiveScopes, eventReadScopes, holdsOwnScope } from "../../contract/v0/validate.ts";
 import { errorMessage, testMode, type KernelEnv } from "./env.ts";
 import { notifyTeam } from "./team.ts";
 import { installedPlugins } from "./registry.ts";
@@ -255,7 +255,8 @@ export async function emitCoreEvent(env: KernelEnv, type: string, payload: Recor
 }
 
 // `causedBy`: the plugin whose call caused the event; for form.sent, the
-// plugin whose page the form is on, the only plugin it goes to.
+// plugin whose page the form is on, which receives it with gate.publish
+// alone (issue #276).
 export type StoredEvent = { event: PluginEvent; rootId: string; depth: number; chain: string[]; causedBy: string | null };
 
 export async function loadEvent(env: KernelEnv, eventId: string): Promise<StoredEvent | null> {
@@ -283,25 +284,29 @@ export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chai
 // the refusal at install (install.ts) only explains it early, and a plugin
 // installed before its emitter declared the scopes is held to it here.
 // Plugins in `chain` (whose handlers already ran on this chain) are left out:
-// no echo.
-export async function subscribersOf(env: KernelEnv, type: string, chain: readonly string[] = []): Promise<string[]> {
+// no echo. `causedBy`: the event's causing plugin; a core event's `own`
+// scope (form.sent: gate.publish) is enough for that plugin alone.
+export async function subscribersOf(env: KernelEnv, type: string, chain: readonly string[] = [], causedBy: string | null = null): Promise<string[]> {
   const installed = await installedPlugins(env);
   const needs = eventReadScopes(type, installed.map((p) => p.manifest));
-  return installed.filter((p) => !chain.includes(p.name) && mayReceive(p.manifest, type, needs)).map((p) => p.name);
+  return installed.filter((p) => !chain.includes(p.name) && mayReceive(p.manifest, type, needs, causedBy)).map((p) => p.name);
 }
 
-// Whether this manifest subscribes to `type` and holds what it needs.
-const mayReceive = (m: Manifest, type: string, needs: readonly string[]): boolean => {
+// Whether this manifest subscribes to `type` and holds what it needs: the
+// read scopes, or, for an event it caused itself, the core event's `own`.
+const mayReceive = (m: Manifest, type: string, needs: readonly string[], causedBy: string | null): boolean => {
   const scopes = effectiveScopes(m.scopes);
-  return scopes.includes("events.subscribe") && (m.events?.subscribes ?? []).includes(type) && needs.every((s) => scopes.includes(s));
+  if (!scopes.includes("events.subscribe") || !(m.events?.subscribes ?? []).includes(type)) return false;
+  return needs.every((s) => scopes.includes(s)) || (causedBy === m.name && holdsOwnScope(scopes, type));
 };
 
 // The check again at the moment of delivery (issue #177): the subscriber list
 // is fixed at the find step, and an emitter or subscriber upgrade between
-// then and the handler call must not let the event through.
-export async function mayReceiveNow(env: KernelEnv, m: Manifest, type: string): Promise<boolean> {
+// then and the handler call must not let the event through. Also the check
+// an automation's send makes (sends.ts).
+export async function mayReceiveNow(env: KernelEnv, m: Manifest, type: string, causedBy: string | null): Promise<boolean> {
   const installed = await installedPlugins(env);
-  return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)));
+  return mayReceive(m, type, eventReadScopes(type, installed.map((p) => p.manifest)), causedBy);
 }
 
 // Installed plugins that subscribe to `type` and hold events.subscribe but
@@ -321,7 +326,9 @@ export async function noticeWithheld(env: KernelEnv, type: string): Promise<void
       const scopes = effectiveScopes(p.manifest.scopes);
       if (!scopes.includes("events.subscribe") || !(p.manifest.events?.subscribes ?? []).includes(type)) continue;
       const missing = needs.filter((s) => !scopes.includes(s));
-      if (missing.length === 0) continue;
+      // Holding the `own` scope (form.sent: gate.publish), it still gets the
+      // events it causes: not withheld (issue #276).
+      if (missing.length === 0 || holdsOwnScope(scopes, type)) continue;
       const told = await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = 'event.withheld' AND instr(message, ?) > 0 LIMIT 1").bind(p.name, `event ${type} `).first();
       if (told) continue;
       fresh.push({ name: p.name, missing });

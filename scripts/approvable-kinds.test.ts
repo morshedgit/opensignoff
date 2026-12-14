@@ -1,11 +1,17 @@
 // Approvable kinds (issue #244), the parts scripts/slim-core.test.ts does
 // not drive end to end:
 // - the validator: `approval` needs gate.send, known card fields, a samples
-//   View in ui.json, exactly one of audience (a json field) or on, and `on`
-//   is form.sent only, which the plugin subscribes to (PR #240 review: no
-//   event the plugin or the kernel raises can set an automation off again
-//   and again);
-// - an automation sends only while handling a form.sent on its own page;
+//   View in ui.json, exactly one of audience (a json field) or on, and
+//   `on.event` is form.sent only, which the plugin subscribes to (PR #240
+//   review: no event the plugin or the kernel raises can set an automation
+//   off again and again), with its filter in a json field (issue #276);
+// - an automation sends only while handling a form.sent that matches its
+//   trigger;
+// - issue #276: plugin B, holding forms.read, runs an automation on a post
+//   from a page plugin A published; a post on another path does not fire
+//   it; a plugin without forms.read never receives another plugin's posts,
+//   while the publisher still receives its own; changing the trigger needs
+//   a new approval;
 // - an Owner or a Marketer withdraws an active approval, in the app and over
 //   MCP; Staff cannot;
 // - an approved item stops sending when its plugin no longer holds gate.send,
@@ -38,9 +44,22 @@ describe("the validator", () => {
 
   test("the probe's mail, notice and automation kinds are valid", () => assert.deepEqual(codes(() => {}), []));
   test("an automation answers only form.sent", () => {
-    for (const on of ["mailer.ping", "crm.contact.deleted"]) assert.ok(codes((m) => (kind(m, "thanks").approval.on = on)).includes("schema.enum"), on);
+    for (const event of ["mailer.ping", "crm.contact.deleted"]) assert.ok(codes((m) => (kind(m, "thanks").approval.on = { event, filter: "trigger" })).includes("schema.enum"), event);
+  });
+  test("an automation names its trigger: an object with the event and a json filter field, not the bare event", () => {
+    assert.ok(codes((m) => (kind(m, "thanks").approval.on = "form.sent")).length > 0, "the bare event name");
+    assert.ok(codes((m) => delete kind(m, "thanks").approval.on.filter).length > 0, "no filter");
+    assert.ok(codes((m) => (kind(m, "thanks").approval.on.filter = "subject")).includes("manifest.store"), "a text field");
+    assert.ok(codes((m) => (kind(m, "thanks").approval.on.filter = "nothing")).includes("manifest.store"), "no such field");
   });
   test("an automation needs form.sent in events.subscribes", () => assert.ok(codes((m) => (m.events.subscribes = [])).length > 0));
+  test("subscribing to form.sent needs gate.publish (its own pages) or forms.read with crm.contacts.read", () => {
+    const sub = (scopes: string[]) => validateBundle(bundle({ name: "listener", scopes: ["events.subscribe", ...scopes], events: { subscribes: ["form.sent"] } })).errors.map((e) => e.code);
+    assert.ok(sub([]).includes("manifest.scope-missing"));
+    assert.ok(sub(["forms.read"]).includes("manifest.scope-missing"), "forms.read alone lacks the contact read scope");
+    assert.deepEqual(sub(["forms.read", "crm.contacts.read"]), []);
+    assert.deepEqual(sub(["gate.publish"]), []);
+  });
   test("approval needs gate.send", () => assert.ok(codes((m) => (m.scopes = m.scopes.filter((s: string) => s !== "gate.send"))).includes("manifest.scope-missing")));
   test("exactly one of audience and on", () => {
     assert.ok(codes((m) => (kind(m, "thanks").approval.audience = "subject")).length > 0, "both");
@@ -142,17 +161,28 @@ describe("automations", () => {
   const p = "auto-probe";
   before(() => install(plugin(p, ["gate.send"])));
 
-  test("an approved automation sends nothing outside a form.sent handler on its own page", async () => {
+  test("an approved automation sends nothing outside a form.sent handler", async () => {
     const id = (await stubOk(p, "CRM", "upsertContact", [{ email: "auto@example.com" }])).contact.id;
-    const item = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: "Thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" } }]);
+    const item = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: "Thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: "*" } }]);
     const t = await stubOk(p, "GATE", "ask", [{ item: item.id }]);
     const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval;
-    assert.equal(card.payload.on, "form.sent");
+    assert.deepEqual(card.payload.on, { event: "form.sent", filter: "*" });
     assert.equal(card.payload.recipients, 0);
     await approve(t.approvalId);
+    assert.deepEqual((await stubOk(p, "GATE", "status", [item.id])).on, { event: "form.sent", filter: "*" });
     const r = await stub(p, "GATE", "send", [{ under: item.id, to: id, subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" }]);
     assert.equal(r.ok, false);
-    assert.match(r.error!, /it sends only while handling a form\.sent event on this plugin's page/);
+    assert.match(r.error!, /it sends only while handling a form\.sent event that matches its trigger/);
+  });
+
+  test("the ask refuses a trigger that is empty, of another shape, or names a path with no live page", async () => {
+    const ask = async (trigger: unknown) => {
+      const item = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: `T ${Math.random()}`, data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger } }]);
+      return (await stub(p, "GATE", "ask", [{ item: item.id }])).error ?? "";
+    };
+    for (const bad of [[], [1], { path: "/x" }, "", "spring"]) assert.match(await ask(bad), /trigger/, JSON.stringify(bad));
+    assert.match(await ask("/no-such-page"), /no page is live at \/no-such-page/);
+    assert.match(await ask(Array.from({ length: 21 }, (_, i) => `/p${i}`)), /the limit is 20/);
   });
 });
 
@@ -260,7 +290,7 @@ describe("sending stops with the plugin's grant", () => {
   test("an uninstall ends the plugin's approvals, its automation included, and its emails not yet sent", async () => {
     const p = "gone-probe";
     await install(plugin(p, ["gate.send"]));
-    const auto = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: "Thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" } }]);
+    const auto = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: "Thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: "*" } }]);
     const autoTicket = await stubOk(p, "GATE", "ask", [{ item: auto.id }]);
     await approve(autoTicket.approvalId);
     const id = await waiting(p);

@@ -1,7 +1,7 @@
 // The shell's only way to talk to the kernel. docs/shell.md section 4
 // documents these routes; the kernel serves them (worker/kernel/api.ts) and
 // the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
-import type { ApprovalItem, ApprovalState, HttpSendRequest, KeepRule } from "../../contract/v0/types.ts";
+import type { ApprovalItem, ApprovalState, FrozenTrigger, HttpSendRequest, KeepRule } from "../../contract/v0/types.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
@@ -85,8 +85,9 @@ export type EmailItemPayload = {
   readonly kind: "email_item";
   readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
   readonly purpose: "marketing" | "transactional";
-  // "form.sent" for an automation: the contact of each later form post.
-  readonly on: string | null;
+  // An automation's trigger as the ask froze it (issue #276): the contact
+  // of each later form post that matches it. Null for an audience.
+  readonly on: FrozenTrigger | null;
   // The fields the kind lists on the card, with their values as asked.
   readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown }[];
   // Whether the plugin's samples View is shown (GET /api/approvals/:id/samples).

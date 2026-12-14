@@ -6,8 +6,8 @@
 //
 // - ask (askItem): freezes a digest of the item's name and fields, fixes
 //   who it may go to (its audience field resolved to contacts with their
-//   addresses, or for an automation the contact of each later form post),
-//   and puts one card in the inbox.
+//   addresses, or for an automation the contact of each later form post
+//   that matches its trigger, frozen now), and puts one card in the inbox.
 // - approve (performItemApproval): the item's approval becomes active,
 //   replacing an earlier one of the same item.
 // - send (sendUnder): one email the plugin rendered, to one contact, under
@@ -25,15 +25,15 @@
 // footer unchanged, and the daily limit (what is over it waits for the next
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
 // links to the business site get the os_s marker naming the message.
-import { FORM_SENT_EVENT, markHtml, markText } from "./forms.ts";
-import type { ApprovalTicket, Contact, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
+import { livePage, markHtml, markText } from "./forms.ts";
+import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
+import { effectiveScopes, pagePathProblem, TRIGGER_PATHS_MAX, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
-import type { Cause } from "./events.ts";
+import { mayReceiveNow, type Cause } from "./events.ts";
 import type { Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
 import { database } from "./schema.ts";
@@ -134,7 +134,8 @@ export type ItemTicket = {
   item: { id: string; kind: string; kindTitle: string; name: string };
   digest: string;
   purpose: "marketing" | "transactional";
-  on: string | null;
+  // An automation's trigger, frozen now (issue #276); null for an audience.
+  on: FrozenTrigger | null;
   fields: CardField[];
   // The kind's samples View, shown on the card with { id }.
   samples: string | null;
@@ -185,6 +186,36 @@ async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, m
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
+// Issue #276: an automation's trigger, read from the item's filter field
+// and frozen: "*" (any form on the site), or each path named with the
+// plugin that has a page live there now. A path with no live page, or a
+// filter of another shape, is refused: an empty field never means any form.
+async function freezeTrigger(env: KernelEnv, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
+  if (value === "*") return { event: on.event, filter: "*" };
+  const shape = `the trigger field ${on.filter} must hold a page path (such as "/spring-sale"), a list of paths, or "*" for any form on the site`;
+  const list = typeof value === "string" ? [value] : Array.isArray(value) && value.length > 0 && value.every((x) => typeof x === "string") ? [...new Set(value as string[])] : bad(shape);
+  if (list.length > TRIGGER_PATHS_MAX) bad(`the trigger names ${list.length} pages; the limit is ${TRIGGER_PATHS_MAX}`);
+  const pages: { path: string; plugin: string }[] = [];
+  for (const path of list) {
+    const problem = pagePathProblem(path);
+    if (problem) bad(`the trigger path ${JSON.stringify(path.slice(0, 100))}: ${problem}`);
+    const live = await livePage(env, path);
+    if (!live) bad(`no page is live at ${path}, so no form there could set the automation off. Publish the page first. Nothing was queued.`);
+    pages.push({ path, plugin: live!.plugin });
+  }
+  return { event: on.event, filter: pages };
+}
+
+// Whether a post at `path` on a page of `publisher` (the event's caused_by)
+// matches a frozen trigger: a path it names, published by the plugin it was
+// frozen with, and that page still live now (a page taken down stops
+// matching). For "*", any page still live from the plugin that had it.
+async function triggerMatches(env: KernelEnv, t: FrozenTrigger, path: unknown, publisher: string | null): Promise<boolean> {
+  if (typeof path !== "string" || !publisher) return false;
+  if (t.filter !== "*" && !t.filter.some((p) => p.path === path && p.plugin === publisher)) return false;
+  return (await livePage(env, path))?.plugin === publisher;
+}
+
 // GATE.ask, and request_send_approval over MCP (plugin null: the item's own).
 export async function askItem(env: KernelEnv, plugin: string | null, input: unknown, runBy: string | null): Promise<ApprovalTicket> {
   const id = typeof input === "string" ? input : (input as { item?: unknown } | null)?.item;
@@ -206,6 +237,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let leftOut = 0;
   let missing = 0;
   let search: unknown = null;
+  const on = ap.on ? await freezeTrigger(env, ap.on, item.data[ap.on.filter]) : null;
   if (ap.audience !== undefined) {
     const value = item.data[ap.audience];
     const r = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);
@@ -223,7 +255,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
     digest: await itemDigest(item),
     purpose: ap.purpose,
-    on: ap.on ?? null,
+    on,
     fields: ap.card.fields.map((n) => kind.fields.find((f) => f.name === n)).filter((f) => !!f).map((f) => ({ name: f!.name, title: f!.title, type: f!.type, value: item.data[f!.name] ?? null })),
     samples: ap.card.samples ?? null,
     recipients: reach.length,
@@ -235,14 +267,14 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     sender,
     files: await filesUsed(env, Object.values(item.data)),
   };
-  const title = ap.on ? `${kind.title} "${item.name}": an email to the contact of each form post` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
+  const title = on ? `${kind.title} "${item.name}": an email to each person who sends ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);
   const now = new Date().toISOString();
   await db.batch([
     db
-      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_event, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, request.on, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
     ...chunks(reach, 200).map((part) =>
       db
         .prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
@@ -271,9 +303,10 @@ const BUSINESS_CHANGED = "The business name or address in Settings changed after
 const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_event: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
 
 const frozenSender = (row: Pick<ApprovalRow, "sender">): FrozenSender | null => (row.sender ? (JSON.parse(row.sender) as FrozenSender | null) : null);
+const frozenTrigger = (row: Pick<ApprovalRow, "on_trigger">): FrozenTrigger | null => (row.on_trigger ? (JSON.parse(row.on_trigger) as FrozenTrigger) : null);
 
 async function approvalRow(env: KernelEnv, id: string): Promise<ApprovalRow | null> {
   const db = await database(env);
@@ -340,7 +373,7 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
   if ((r.meta.changes ?? 0) === 0) return failed("This approval is no longer waiting for sign-off, so it was not made active.");
   // The files the card showed become public (the item is unchanged since).
   await publishFiles(env, req.files);
-  return { ok: true, item: row.item_id, recipients: row.recipients, ...(row.on_event ? { on: row.on_event } : {}), note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
+  return { ok: true, item: row.item_id, recipients: row.recipients, ...(row.on_trigger ? { on: frozenTrigger(row) } : {}), note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 
 // The ticket's Workflow, once its wait ends: an approval whose ticket was not
@@ -418,14 +451,14 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(itemId, plugin).first<ApprovalRow>();
   if (!row) return null;
-  const unsent = row.on_event
+  const unsent = row.on_trigger
     ? []
     : (await db
         .prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`)
         .bind(row.id, itemId)
         .all<{ id: string }>()).results.map((r) => r.id);
   const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first<{ n: number }>();
-  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: row.on_event, recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
+  return { approvalId: row.id, state: row.state, purpose: row.purpose, on: frozenTrigger(row), recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
 }
 
 // ---------------------------------------------------------------------------
@@ -434,7 +467,8 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
 
 // GATE.send: one email the plugin rendered, to one contact, under an
 // approved item. `cause`: the stub's causation chain, the only source of
-// the form post an automation answers.
+// the form post an automation answers; the post must match the trigger the
+// ask froze (issue #276).
 export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, cause: Cause | null): Promise<SendResult> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("the send must be an object: { under, to, subject, html, text }");
   const { under, to, subject, html, text, purpose, from } = input as Record<string, unknown>;
@@ -476,13 +510,20 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   let address: string;
   let onceKey: string;
   let eventId: string | null = null;
-  if (row!.on_event) {
-    // An automation: the contact of a form post on this plugin's page,
-    // made after the approval, read from the call's own causation chain.
+  const trigger = frozenTrigger(row!);
+  if (trigger) {
+    // An automation: the contact of a form post that matches the frozen
+    // trigger, made after the approval, read from the call's own causation
+    // chain. The plugin must still be one that receives that post: the
+    // page's own plugin, or one holding forms.read.
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at FROM events WHERE id = ?").bind(cause.rootId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string }>() : null;
-    if (!ev || ev.type !== FORM_SENT_EVENT || ev.type !== row!.on_event || ev.caused_by !== plugin) bad(`this item is an automation: it sends only while handling a ${row!.on_event} event on this plugin's page (or in a workflow that handler started)`);
+    if (!ev || ev.type !== trigger.event) bad(`this item is an automation: it sends only while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
+    const payload = JSON.parse(ev!.payload) as { contactId?: unknown; path?: unknown };
+    const m = await plugins(env, plugin).manifest();
+    if (!m || !(await mayReceiveNow(env, m, ev!.type, ev!.caused_by))) bad(`plugin ${plugin} does not receive this ${ev!.type} event`);
+    if (!(await triggerMatches(env, trigger, payload.path, ev!.caused_by))) bad(`this ${ev!.type} event does not match the automation's trigger (when someone sends ${triggerText(trigger)}), or its page is no longer live`);
     if (ev!.occurred_at < row!.approved_at!) bad("this form post came before the automation was approved");
-    if ((JSON.parse(ev!.payload) as { contactId?: unknown }).contactId !== to) bad(`to must be the contact of the ${row!.on_event} event being handled`);
+    if (payload.contactId !== to) bad(`to must be the contact of the ${ev!.type} event being handled`);
     const contact = await crm.getContact(env, to);
     if (!contact?.email) bad("this contact has no email address");
     address = contact!.email!;
@@ -500,7 +541,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
     .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, html, text, now)
     .run();
-  if ((ins.meta.changes ?? 0) === 0) bad(row!.on_event ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
+  if ((ins.meta.changes ?? 0) === 0) bad(trigger ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
   const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);

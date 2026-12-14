@@ -1175,6 +1175,18 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0041_plugin_icons",
     statements: [`ALTER TABLE plugins ADD COLUMN icon TEXT`],
   },
+  {
+    // Issue #276 (docs/store.md section 9): an automation names its trigger,
+    // frozen at the ask as JSON ({ event, filter }) in item_approvals.on_trigger
+    // in place of the bare event name. Nothing had shipped: automation
+    // approvals still open end, and the old column goes.
+    name: "0042_automation_triggers",
+    statements: [
+      `UPDATE item_approvals SET state = 'withdrawn', reason = 'Automations now name their trigger. Ask again.', ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE on_event IS NOT NULL AND state IN ('pending', 'active')`,
+      `ALTER TABLE item_approvals DROP COLUMN on_event`,
+      `ALTER TABLE item_approvals ADD COLUMN on_trigger TEXT`,
+    ],
+  },
 ];
 
 // The database holds migrations this kernel does not know.

@@ -284,7 +284,7 @@ async function sendRows(env: KernelEnv, o: { since: string; now: string; approva
             AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.approval_id = a.id AND s.contact_id = au.contact_id AND s.status IN ${SETTLED})) AS unsent,
           (SELECT MAX(COALESCE(s.at, s.created_at)) FROM sends s WHERE s.approval_id = a.id) AS last_at
         FROM item_approvals a LEFT JOIN things t ON t.id = a.item_id
-        WHERE a.on_event IS NULL AND a.approved_at IS NOT NULL AND ${where}
+        WHERE a.on_trigger IS NULL AND a.approved_at IS NOT NULL AND ${where}
         ORDER BY a.approved_at DESC LIMIT ${LIST_LIMIT}`,
       )
       .bind(...binds)
