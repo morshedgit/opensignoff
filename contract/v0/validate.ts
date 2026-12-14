@@ -1239,20 +1239,74 @@ function importMessage(specifier: string): string {
 }
 
 // Replaces // and /* */ comments with spaces (newlines kept) while leaving
-// strings and template literals alone.
+// strings, template literals and regex literals alone (issue #282). A "/"
+// starts a regex when the last significant character is an operator or
+// punctuator, a keyword like return, or nothing; after an identifier, number,
+// ")", "]" or a string it is division. Linear: a regex scan that finds no end
+// on its line is not retried before that line ends.
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+
 export function stripJsComments(src: string): string {
-  let out = "";
+  const parts: string[] = [];
   let i = 0;
+  let last = ""; // last significant character emitted
+  let lastWord = ""; // the identifier it ended, if any
+  let noRegexBefore = 0;
+  const parens: boolean[] = []; // for each open "(": did it follow if/while/for/with
+  let afterControlParen = false; // the last significant character is the ")" of one
+  const isWordChar = (ch: string) => /[\w$]/.test(ch);
+  const regexAllowed = (): boolean => {
+    if (last === "") return true;
+    if (isWordChar(last)) return REGEX_AFTER_WORD.has(lastWord);
+    if (last === ")") return afterControlParen;
+    if (last === "]" || last === '"' || last === "'" || last === "`" || last === "/") return false;
+    return true;
+  };
   while (i < src.length) {
     const c = src[i];
     const next = src[i + 1];
     if (c === "/" && next === "/") {
-      while (i < src.length && src[i] !== "\n") (out += " "), i++;
+      let j = i;
+      while (j < src.length && src[j] !== "\n") j++;
+      parts.push(" ".repeat(j - i));
+      i = j;
     } else if (c === "/" && next === "*") {
       const end = src.indexOf("*/", i + 2);
       const stop = end === -1 ? src.length : end + 2;
-      out += src.slice(i, stop).replace(/[^\n]/g, " ");
+      parts.push(src.slice(i, stop).replace(/[^\n]/g, " "));
       i = stop;
+    } else if (c === "/" && i >= noRegexBefore && !((last === "+" || last === "-") && src[i - 1] === last && src[i - 2] === last)) {
+      // Possible regex literal: find its closing "/" on this line.
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < src.length && src[j] !== "\n") {
+        const ch = src[j];
+        if (ch === "\\") j++;
+        else if (ch === "[") inClass = true;
+        else if (ch === "]") inClass = false;
+        else if (ch === "/" && !inClass) {
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      // Where the reading is unclear (after ")" or "]" or a word), prefer the one
+      // that does not hide code: a regex whose body holds a comment opener.
+      const unclear = !regexAllowed();
+      const hidesComment = closed && (last === ")" || last === "]") && /\/\*|\/\//.test(src.slice(i + 1, j));
+      if (closed && (!unclear || hidesComment)) {
+        parts.push(src.slice(i, j + 1));
+        i = j + 1;
+        last = "/";
+        lastWord = "";
+      } else {
+        if (!closed) noRegexBefore = j;
+        parts.push(c);
+        last = c;
+        lastWord = "";
+        i++;
+      }
     } else if (c === '"' || c === "'" || c === "`") {
       let j = i + 1;
       while (j < src.length && src[j] !== c) {
@@ -1260,14 +1314,24 @@ export function stripJsComments(src: string): string {
         else if (c !== "`" && src[j] === "\n") break;
         j++;
       }
-      out += src.slice(i, j + 1);
+      parts.push(src.slice(i, j + 1));
       i = j + 1;
+      last = c;
+      lastWord = "";
     } else {
-      out += c;
+      parts.push(c);
       i++;
+      if (!/\s/.test(c)) {
+        if (c === "(") parens.push(isWordChar(last) && /^(if|while|for|with)$/.test(lastWord));
+        afterControlParen = c === ")" ? (parens.pop() ?? false) : false;
+        if (isWordChar(c)) lastWord = isWordChar(last) ? lastWord + c : c;
+        else lastWord = "";
+        if (lastWord.length > 16) lastWord = lastWord.slice(0, 16);
+        last = c;
+      }
     }
   }
-  return out;
+  return parts.join("");
 }
 
 // ---------------------------------------------------------------------------
