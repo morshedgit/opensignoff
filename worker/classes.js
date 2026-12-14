@@ -1,14 +1,19 @@
 import {
   ActivityStub,
+  AddressKept,
   ApprovalQueue,
   ApprovalsStub,
+  CallWindow,
+  ContactUnknown,
   CrmStub,
+  EXPERIENCE_OPS,
   EventWorkflow,
   EventsStub,
   GateStub,
   HttpStub,
   KEEP_DATA_DAYS,
   MediaStub,
+  PREVIEW_MADE_ID,
   PREVIEW_STUB_CLASSES,
   PREVIEW_TTL_MS,
   PluginWorkflow,
@@ -32,22 +37,34 @@ import {
   bundleIcon,
   callLimitMs,
   causeForHandler,
+  channelRefusal,
   clearLeftoverFields,
+  clearLeftoverFileFields,
   compilePlugin,
+  contactInputOf,
   declaredFields,
+  declaredFileFields,
   deleteFieldValuesOf,
+  deleteFileFieldValuesOf,
   deletePluginThings,
   effectiveScopes,
   embeddedKernelEnv,
   errorMessage,
+  experienceFile,
+  fileSaveRefusal,
   forgetKeptData,
+  getContact,
+  getFile,
   getThings,
   mayReceiveNow,
   migrationFiles,
+  mountsOf,
   notRasterImages,
   notRasterMessage,
   pluginLog,
+  previewContactExists,
   previewEffects,
+  previewFileExists,
   previewName,
   previewOp,
   previewTables,
@@ -55,12 +72,13 @@ import {
   register,
   releasePreview,
   roleMayRun,
+  saveContactByUser,
   sha256,
   validateBundle,
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-WXTUK7HR.js";
+} from "./shared-IZKBDBA6.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -294,6 +312,11 @@ var PluginSupervisor = class extends DurableObject {
       console.error(`could not delete the contact field values of ${name}: ${errorMessage(err)}`);
     }
     try {
+      await deleteFileFieldValuesOf(this.env, name);
+    } catch (err) {
+      console.error(`could not delete the file field values of ${name}: ${errorMessage(err)}`);
+    }
+    try {
       await deletePluginThings(this.env, name);
     } catch (err) {
       console.error(`could not delete the things of ${name}: ${errorMessage(err)}`);
@@ -334,7 +357,7 @@ var PluginSupervisor = class extends DurableObject {
     if (!p || !m) throw new Error("not a preview");
     const state = this.callState(call);
     if (state !== "running") throw refusedCallError(state, { plugin: m.name }, binding, method);
-    return previewOp(this.ctx.storage.sql, m.name, binding, method, args, declaredFields(m), m.scopes);
+    return previewOp(this.ctx.storage.sql, m.name, binding, method, args, declaredFields(m), m.scopes, declaredFileFields(m));
   }
   previewEffects(afterSeq = 0) {
     if (!this.#preview()) return [];
@@ -534,9 +557,10 @@ var PluginSupervisor = class extends DurableObject {
     if (!current && opts.keptData !== "restore" && !this.#preview()) {
       try {
         await clearLeftoverFields(this.env, manifest.name);
+        await clearLeftoverFileFields(this.env, manifest.name);
         await deletePluginThings(this.env, manifest.name);
       } catch (err) {
-        return { ok: false, status: 409, error: `could not delete the contact field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
+        return { ok: false, status: 409, error: `could not delete the contact field values, file field values or things an earlier ${manifest.name} left: ${errorMessage(err)}. Nothing was installed; try again.` };
       }
     }
     if (kept && opts.keptData === "clean") {
@@ -631,14 +655,26 @@ var PluginSupervisor = class extends DurableObject {
       const links = def.input.filter((f) => f.type === "link" && typeof values[f.name] === "string").map((f) => ({ name: f.name, id: values[f.name], to: f.to.includes(".") ? f.to : `${manifest.name}.${f.to}` }));
       const problems = [];
       if (links.length && this.#preview()) {
-        for (const l of links) if (!/^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
+        for (const l of links) if (!PREVIEW_MADE_ID.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
       } else if (links.length) {
         const found = new Map((await getThings(this.env, links.map((l) => l.id))).map((t) => [t.id, t.kind]));
         for (const l of links) if (found.get(l.id) !== l.to) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} that exists` });
       }
       const images = def.input.filter((f) => f.type === "image" && typeof values[f.name] === "string").map((f) => ({ field: f.name, id: values[f.name] }));
-      for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
+      if (this.#preview()) {
+        for (const i of images) if (!previewFileExists(this.ctx.storage.sql, i.id)) problems.push({ path: `/${i.field}`, message: `${i.field} must be the id of an image imported in this preview` });
+      } else for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
       if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+    }
+    const ids = input;
+    const preview = this.#preview();
+    for (const key of mountsOf(manifest, action)) {
+      const v = ids[key];
+      if (v === void 0) continue;
+      const file = key === "fileId";
+      const found = typeof v === "string" && (preview ? (file ? previewFileExists : previewContactExists)(this.ctx.storage.sql, v) : file ? await getFile(this.env, v) !== null : await getContact(this.env, v) !== null);
+      const what = file ? preview ? "file imported in this preview" : "file that exists" : preview ? "contact made in this preview" : "contact that exists";
+      if (!found) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: [{ path: `/${key}`, message: `${key} must be the id of a ${what}` }] };
     }
     const actor = meta.actor?.userId ?? null;
     const starts = this.#starts;
@@ -685,6 +721,75 @@ var PluginSupervisor = class extends DurableObject {
       })
     );
     return { ok: true, results, supervisor: Date.now() - t0 };
+  }
+  // Issue #296: an experience frame's code, with the facts the frame needs.
+  // Null when the plugin or the experience is not installed.
+  experience(id) {
+    const loaded = this.#current();
+    const decl = loaded?.manifest.experiences?.find((e) => e.id === id);
+    if (!loaded || !decl) return null;
+    const code = JSON.parse(this.#row().bundle)[experienceFile(id)];
+    return typeof code === "string" ? { name: loaded.manifest.name, displayName: loaded.page.displayName, decl, code } : null;
+  }
+  // Issue #296: one call from an experience frame, as the signed-in person.
+  // Checked here, against the installed manifest: the experience, the
+  // allow-list, the plugin's scopes, the person's role (experience.ts
+  // channelRefusal), then the person's call budget for this plugin. A read
+  // runs through this plugin's own read stubs, minted for this call alone,
+  // so it gets exactly what worker.ts would; an action runs as callAction
+  // with the person as actor, so its roles and inputs are checked as for
+  // every action.
+  #frameCalls = new CallWindow();
+  // At most 5 failure lines a minute per person and experience, so a page
+  // that reports failures in a loop cannot flood the log.
+  #frameFailures = new CallWindow(5, 6e4);
+  experienceFailureAdmit(userId, experience) {
+    return this.#frameFailures.admit(`${userId}/${experience}`);
+  }
+  // Issue #297: an editor's file save, checked here against the installed
+  // manifest (the mount, media.write, the person's role) and counted in the
+  // same budget as the frame's calls. Null when it may go ahead.
+  experienceSaveRefusal(experience, actor) {
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
+    const known = (manifest.experiences ?? []).some((e) => e.id === experience);
+    if (!this.#frameCalls.admit(`${actor.userId}/${known ? experience : "?"}`)) return { status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
+    const refused = fileSaveRefusal(manifest, experience, actor.role);
+    return refused ? { status: refused.status, code: refused.code, error: refused.message } : null;
+  }
+  async experienceCall(experience, call, actor) {
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { ok: false, status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
+    const known = (manifest.experiences ?? []).some((e) => e.id === experience);
+    if (!this.#frameCalls.admit(`${actor.userId}/${known ? experience : "?"}`)) return { ok: false, status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
+    const refused = channelRefusal(manifest, experience, call, actor.role);
+    if (refused) return { ok: false, status: refused.status, code: refused.code, error: refused.message };
+    if (call.kind === "write") {
+      try {
+        const saved = await saveContactByUser(this.env, contactInputOf(call.input), { userId: actor.userId, role: actor.role, via: "editor", plugin: manifest.name }, { id: call.target });
+        return { ok: true, result: { contact: saved.contact, changed: saved.changed } };
+      } catch (err) {
+        if (err instanceof AddressKept) return { ok: false, status: 409, code: "contact.stop-kept", error: "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner, on the contact's page, can change their email address. Nothing was saved." };
+        if (err instanceof ContactUnknown) return { ok: false, status: 404, code: "contact.unknown", error: "No such contact." };
+        return { ok: false, status: 400, code: "input.invalid", error: errorMessage(err) };
+      }
+    }
+    if (call.kind === "action") {
+      const r = await this.callAction(call.name, call.input, { origin: "ui", actor });
+      return r.ok ? { ok: true, result: r.result } : { ok: false, status: r.status, code: r.status === 403 ? "action.forbidden" : r.status === 400 ? "input.invalid" : "action.refused", error: r.error };
+    }
+    const op = EXPERIENCE_OPS[call.op];
+    try {
+      const result = await this.#call(async (id) => {
+        const env = this.#stubs(manifest, id, null, actor.userId, null, true);
+        const stub = env[op.binding];
+        if (!stub) throw new Error(`${call.op} is not granted to plugin ${manifest.name}`);
+        return await stub[op.method](...call.args);
+      });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, status: 400, code: "experience.failed", error: errorMessage(err) };
+    }
   }
   // Delivers one event to the plugin's `events` handler, if the installed
   // manifest still subscribes to it. Called by EventWorkflow.

@@ -972,8 +972,8 @@ var require_lrucache = __commonJS({
         const deleted = this.delete(key);
         if (!deleted && value !== void 0) {
           if (this.map.size >= this.max) {
-            const firstKey = this.map.keys().next().value;
-            this.delete(firstKey);
+            const firstKey2 = this.map.keys().next().value;
+            this.delete(firstKey2);
           }
           this.map.set(key, value);
         }
@@ -1564,10 +1564,10 @@ var require_range = __commonJS({
 var require_comparator = __commonJS({
   "node_modules/semver/classes/comparator.js"(exports, module) {
     "use strict";
-    var ANY = /* @__PURE__ */ Symbol("SemVer ANY");
+    var ANY2 = /* @__PURE__ */ Symbol("SemVer ANY");
     var Comparator = class _Comparator {
       static get ANY() {
-        return ANY;
+        return ANY2;
       }
       constructor(comp, options) {
         options = parseOptions(options);
@@ -1583,7 +1583,7 @@ var require_comparator = __commonJS({
         this.options = options;
         this.loose = !!options.loose;
         this.parse(comp);
-        if (this.semver === ANY) {
+        if (this.semver === ANY2) {
           this.value = "";
         } else {
           this.value = this.operator + this.semver.version;
@@ -1601,7 +1601,7 @@ var require_comparator = __commonJS({
           this.operator = "";
         }
         if (!m[2]) {
-          this.semver = ANY;
+          this.semver = ANY2;
         } else {
           this.semver = new SemVer(m[2], this.options.loose);
         }
@@ -1611,7 +1611,7 @@ var require_comparator = __commonJS({
       }
       test(version) {
         debug("Comparator.test", version, this.options.loose);
-        if (this.semver === ANY || version === ANY) {
+        if (this.semver === ANY2 || version === ANY2) {
           return true;
         }
         if (typeof version === "string") {
@@ -1839,7 +1839,7 @@ var require_outside = __commonJS({
     "use strict";
     var SemVer = require_semver();
     var Comparator = require_comparator();
-    var { ANY } = Comparator;
+    var { ANY: ANY2 } = Comparator;
     var Range = require_range();
     var satisfies = require_satisfies();
     var gt = require_gt();
@@ -1876,7 +1876,7 @@ var require_outside = __commonJS({
         let high = null;
         let low = null;
         comparators.forEach((comparator) => {
-          if (comparator.semver === ANY) {
+          if (comparator.semver === ANY2) {
             comparator = new Comparator(">=0.0.0");
           }
           high = high || comparator;
@@ -1992,7 +1992,7 @@ var require_subset = __commonJS({
     "use strict";
     var Range = require_range();
     var Comparator = require_comparator();
-    var { ANY } = Comparator;
+    var { ANY: ANY2 } = Comparator;
     var satisfies = require_satisfies();
     var compare = require_compare();
     var subset = (sub, dom, options = {}) => {
@@ -2022,8 +2022,8 @@ var require_subset = __commonJS({
       if (sub === dom) {
         return true;
       }
-      if (sub.length === 1 && sub[0].semver === ANY) {
-        if (dom.length === 1 && dom[0].semver === ANY) {
+      if (sub.length === 1 && sub[0].semver === ANY2) {
+        if (dom.length === 1 && dom[0].semver === ANY2) {
           return true;
         } else if (options.includePrerelease) {
           sub = minimumVersionWithPreRelease;
@@ -2031,7 +2031,7 @@ var require_subset = __commonJS({
           sub = minimumVersion;
         }
       }
-      if (dom.length === 1 && dom[0].semver === ANY) {
+      if (dom.length === 1 && dom[0].semver === ANY2) {
         if (options.includePrerelease) {
           return true;
         } else {
@@ -6376,7 +6376,9 @@ var manifest_schema_default = {
           "gate.publish",
           "activity.report",
           "media.read",
-          "media.import"
+          "media.import",
+          "media.fields",
+          "media.write"
         ]
       }
     },
@@ -6707,6 +6709,50 @@ var manifest_schema_default = {
         }
       }
     },
+    media: {
+      description: "Added since 0.7 (issue #295): what this plugin adds to the app's Media screen. fields: details it keeps on the workspace's files (alt text, tags, a folder), shown and edited on a file's details in Media under this plugin's name, searched and filtered there; the plugin reads and writes only its own (MEDIA.getFileFields, MEDIA.setFileFields), with the scope media.fields. actions: up to 4 of its actions, buttons on a file's details and in each file's menu, called with { fileId, ...input }.",
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        fields: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            $ref: "#/$defs/fileField"
+          }
+        },
+        actions: {
+          description: "Names of this plugin's own actions. Each inputSchema has a fileId property; an action's input fields are asked for in a dialog.",
+          type: "array",
+          minItems: 1,
+          maxItems: 4,
+          uniqueItems: true,
+          items: {
+            $ref: "#/$defs/identifier"
+          }
+        }
+      }
+    },
+    contacts: {
+      description: "Added since 0.7 (issue #295): what this plugin adds to the app's Contacts screens. actions: up to 4 of its actions, buttons on a contact's page and in each contact's menu in the list, called with { contactId, ...input }.",
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        actions: {
+          description: "Names of this plugin's own actions. Each inputSchema has a contactId property; an action's input fields are asked for in a dialog.",
+          type: "array",
+          minItems: 1,
+          maxItems: 4,
+          uniqueItems: true,
+          items: {
+            $ref: "#/$defs/identifier"
+          }
+        }
+      }
+    },
     store: {
       description: 'What this plugin keeps in the store: its own kinds of thing, named "<plugin>.<name>" in the store. Every kind gets list, read, save and delete in the app, over MCP and through the STORE binding, and a generic screen in the app. The Owner sees the declaration at install; a change needs consent again. Needs the scope store.write.',
       type: "object",
@@ -6744,11 +6790,6 @@ var manifest_schema_default = {
                 type: "string",
                 minLength: 1,
                 maxLength: 300
-              },
-              preview: {
-                description: "The id of one of this plugin's View components in ui.json. The app shows that View below a saved thing's edit form, in one sealed frame the full width of the page, and its source action gets { id } (the thing's id). The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document): no script runs there.",
-                type: "string",
-                pattern: "^[a-z][a-z0-9-]{0,39}$"
               },
               stats: {
                 description: "Added since 0.7 (issue #289): up to 4 ids of this plugin's StatCard components in ui.json, shown as stat cards above the kind's list. Each runs its source query as the signed-in person, as on Home.",
@@ -6875,6 +6916,15 @@ var manifest_schema_default = {
                   people: {
                     description: "Added since 0.7 (issue #288): one of this kind's json fields holding a list of contact ids, shown as a stack of up to 3 avatars and +N, or a number field shown as a count.",
                     $ref: "#/$defs/identifier"
+                  },
+                  card: {
+                    description: "Added since 0.7 (issue #301): one of this plugin's query actions, whose inputSchema has an ids property. It draws the kind's cards (cards and board views): the app calls it with { ids } (up to 50 thing ids, one call per page of the list) as the signed-in person, read-only, and it returns { cards: { <id>: { html } } }. The kernel checks each card: at most 20 KB; elements of text, lists, tables, details and img only (no script, event handlers, style attributes, forms, frames, base, meta or object); links only https:// or #/store/...; images only /api/files/<file id>; CSS only in <style> elements, scoped to the card, with no @import, no position fixed or sticky, url() only to /api/files/<file id>, and the theme's --os-* variables read with var() but never set. A card that fails, or a failed call, shows as the app's own text card.",
+                    $ref: "#/$defs/identifier"
+                  },
+                  empty: {
+                    description: "Added since 0.7 (issue #301): the id of one of this plugin's View components in ui.json, shown in a sealed frame (no script) in place of the list when the kind has no things. Its source action gets {}.",
+                    type: "string",
+                    pattern: "^[a-z][a-z0-9-]{0,39}$"
                   }
                 }
               },
@@ -6994,6 +7044,21 @@ var manifest_schema_default = {
                     type: "array",
                     minItems: 1,
                     maxItems: 4,
+                    uniqueItems: true,
+                    items: {
+                      $ref: "#/$defs/identifier"
+                    }
+                  },
+                  view: {
+                    description: "Added since 0.7 (issue #301): the id of one of this plugin's View components in ui.json, the main content of a saved thing's screen, right under its title and actions, in one sealed frame (no script) the full width of the page; its source action gets { id } (the thing's id). The edit form moves behind an Edit button. The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document).",
+                    type: "string",
+                    pattern: "^[a-z][a-z0-9-]{0,39}$"
+                  },
+                  code: {
+                    description: "Added since 0.7 (issue #301): up to 10 of this kind's fields that are in no group and not in the summary, such as raw html or json. They leave the form and are edited only behind a </> Code button, in a monospace editor, with copy buttons for the thing's id and the ids it links to.",
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 10,
                     uniqueItems: true,
                     items: {
                       $ref: "#/$defs/identifier"
@@ -7369,9 +7434,125 @@ var manifest_schema_default = {
           }
         }
       }
+    },
+    experiences: {
+      description: "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin that can't fetch or send data (the browser may still look up web addresses its code names): it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
+      type: "array",
+      minItems: 1,
+      maxItems: 8,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "id",
+          "title",
+          "mount"
+        ],
+        properties: {
+          id: {
+            description: "Names the code file experiences/<id>.js.",
+            $ref: "#/$defs/identifier"
+          },
+          title: {
+            description: `The switcher's or the tab's label, for example "Gallery".`,
+            type: "string",
+            minLength: 1,
+            maxLength: 40
+          },
+          description: {
+            description: "What it shows, in plain words, for the install card.",
+            type: "string",
+            minLength: 1,
+            maxLength: 300
+          },
+          mount: {
+            description: `media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read). Added since 0.7 (issue #297): file.editor: "Open with" on a file, an editor that may save new versions of that file (needs media.write; an Owner or a Marketer saves). contact.editor: "Open with" on a contact, an editor that may change that contact's details and ask for a merge the person confirms (needs crm.contacts.write).`,
+            enum: [
+              "media.view",
+              "contacts.view",
+              "kind.view",
+              "file.panel",
+              "contact.panel",
+              "thing.panel",
+              "file.editor",
+              "contact.editor"
+            ]
+          },
+          kind: {
+            description: `For kind.view and thing.panel only: one of this plugin's kinds by its short name, or any kind by its full name "<plugin>.<name>".`,
+            type: "string",
+            minLength: 1,
+            maxLength: 90
+          },
+          actions: {
+            description: "This plugin's actions the frame may call (opensignoff.action). Each runs as the signed-in person, so its roles apply; a send or publish it asks for still waits for sign-off.",
+            type: "array",
+            minItems: 1,
+            maxItems: 20,
+            uniqueItems: true,
+            items: {
+              $ref: "#/$defs/identifier"
+            }
+          }
+        }
+      }
     }
   },
   $defs: {
+    fileField: {
+      description: "A detail a plugin keeps on files (issue #295), typed like a store field: text (one line, at most max characters, 200 by default), longtext (at most max, 2000 by default), number (min, max), boolean, date (YYYY-MM-DD), choice (one of options) or tags (a list of 1 to 20 tags, each one line of 1 to 40 characters). The app filters Media by choice and tags fields.",
+      type: "object",
+      required: [
+        "name",
+        "title",
+        "type"
+      ],
+      additionalProperties: false,
+      properties: {
+        name: {
+          $ref: "#/$defs/identifier"
+        },
+        title: {
+          description: `The label on the file's details and the consent screen, for example "Alt text".`,
+          type: "string",
+          minLength: 1,
+          maxLength: 80
+        },
+        description: {
+          type: "string",
+          minLength: 1,
+          maxLength: 300
+        },
+        type: {
+          enum: [
+            "text",
+            "longtext",
+            "number",
+            "boolean",
+            "date",
+            "choice",
+            "tags"
+          ]
+        },
+        max: {
+          type: "number"
+        },
+        min: {
+          type: "number"
+        },
+        options: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          uniqueItems: true,
+          items: {
+            type: "string",
+            minLength: 1,
+            maxLength: 80
+          }
+        }
+      }
+    },
     actionInput: {
       description: "An input of an action (issue #289), checked as a store field of the same type: text, longtext, html, json, number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to) or image (the id of a raster image in the workspace's files; added since 0.7, issue #288).",
       type: "object",
@@ -8436,6 +8617,31 @@ var scopes_default = {
       requiresApproval: false,
       title: "Copy files into your workspace from listed websites",
       consent: "Copy images, PDFs and text files from the websites listed below into your workspace's files, within your file limits. A copied file is public only once a page or email that uses it is approved."
+    },
+    {
+      name: "media.fields",
+      binding: "MEDIA",
+      methods: [
+        "getFileFields",
+        "setFileFields"
+      ],
+      implies: [],
+      effect: "write",
+      requiresApproval: false,
+      title: "Keep its own details on your files",
+      consent: "Keep the details listed below on any of your files, and read and change them. They are shown on each file in Media under this plugin's name, and you can search and filter files by them. It cannot see or change the files themselves or other plugins' details."
+    },
+    {
+      name: "media.write",
+      binding: null,
+      methods: [],
+      implies: [
+        "media.read"
+      ],
+      effect: "write",
+      requiresApproval: false,
+      title: "Edit your files",
+      consent: "Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files."
     }
   ]
 };
@@ -8750,36 +8956,36 @@ var AA = 4.5;
 var TEXT_COLORS = ["text", "muted", "accent", "danger", "success"];
 function themeProblems(t4) {
   const out = [];
-  const bad12 = (path, message2) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message2 });
+  const bad13 = (path, message2) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message2 });
   for (const mode of ["light", "dark"]) {
-    for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad12(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+    for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad13(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
     for (const c2 of OPTIONAL_COLORS) {
       const v = t4.colors[mode][c2];
-      if (v !== void 0 && !COLOR.test(v)) bad12(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+      if (v !== void 0 && !COLOR.test(v)) bad13(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
     }
   }
   const oneOf = (path, v, values) => {
-    if (v !== void 0 && !values.includes(v)) bad12(path, `one of ${values.map((x2) => `"${x2}"`).join(", ")}`);
+    if (v !== void 0 && !values.includes(v)) bad13(path, `one of ${values.map((x2) => `"${x2}"`).join(", ")}`);
   };
   oneOf("/mode", t4.mode, THEME_MODES);
   oneOf("/buttons/primary", t4.buttons?.primary, PRIMARY_BUTTONS);
   oneOf("/density", t4.density, DENSITIES);
   oneOf("/numbers", t4.numbers, NUMBER_STYLES);
-  for (const [k2, v] of Object.entries(t4.tracking ?? {})) if (trackingEm(v) === null) bad12(`/tracking/${k2}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
+  for (const [k2, v] of Object.entries(t4.tracking ?? {})) if (trackingEm(v) === null) bad13(`/tracking/${k2}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
   for (const [k2, v] of Object.entries(t4.fonts ?? {})) {
     if (k2 === "google") {
       for (const [i4, f3] of v.entries()) {
-        if (!GOOGLE_FAMILY.test(f3)) bad12(`/fonts/google/${i4}`, "a Google Fonts family name, such as Inter or Playfair Display");
-        else if (UNREADABLE_FONT.test(f3)) bad12(`/fonts/google/${i4}`, `${f3} shows symbols or blanks instead of letters`);
+        if (!GOOGLE_FAMILY.test(f3)) bad13(`/fonts/google/${i4}`, "a Google Fonts family name, such as Inter or Playfair Display");
+        else if (UNREADABLE_FONT.test(f3)) bad13(`/fonts/google/${i4}`, `${f3} shows symbols or blanks instead of letters`);
       }
     } else {
       const p = fontStackProblem(v);
-      if (p) bad12(`/fonts/${k2}`, p);
+      if (p) bad13(`/fonts/${k2}`, p);
     }
   }
   const length = (path, v, [min, max2]) => {
     const px = toPx(v);
-    if (px === null || px < min || px > max2) bad12(path, `a length in px or rem from ${min}px to ${max2}px`);
+    if (px === null || px < min || px > max2) bad13(path, `a length in px or rem from ${min}px to ${max2}px`);
   };
   for (const [k2, v] of Object.entries(t4.type ?? {})) length(`/type/${k2}`, v, BOUNDS.type);
   for (const [k2, v] of Object.entries(t4.space ?? {})) length(`/space/${k2}`, v, BOUNDS.space);
@@ -8787,9 +8993,9 @@ function themeProblems(t4) {
   if (t4.radiusSmall !== void 0) length("/radiusSmall", t4.radiusSmall, BOUNDS.radius);
   for (const [k2, v] of Object.entries(t4.shadows ?? {})) {
     const layers = v.split(",").map((l2) => l2.trim());
-    if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad12(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
+    if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad13(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
   }
-  if (t4.logo !== void 0 && !UUID.test(t4.logo)) bad12("/logo", "the logo is the id of an uploaded image");
+  if (t4.logo !== void 0 && !UUID.test(t4.logo)) bad13("/logo", "the logo is the id of an uploaded image");
   if (out.length) return out;
   for (const mode of ["light", "dark"]) {
     const p = t4.colors[mode];
@@ -9057,17 +9263,17 @@ var SVG_FUNCTIONS = /* @__PURE__ */ new Set(["url", "matrix", "translate", "scal
 var NAMESPACES = /* @__PURE__ */ new Set(["http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"]);
 var NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 function decodeRefs(v) {
-  let bad12 = false;
+  let bad13 = false;
   const out = v.replace(/&([^;\s&]*);?/g, (all, ref) => {
-    if (!all.endsWith(";")) return bad12 = true, "";
+    if (!all.endsWith(";")) return bad13 = true, "";
     if (ref in NAMED_ENTITIES) return NAMED_ENTITIES[ref];
     const m = /^#(?:x([0-9a-f]{1,6})|([0-9]{1,7}))$/i.exec(ref);
-    if (!m) return bad12 = true, "";
+    if (!m) return bad13 = true, "";
     const cp = m[1] ? parseInt(m[1], 16) : parseInt(m[2], 10);
-    if (cp > 1114111) return bad12 = true, "";
+    if (cp > 1114111) return bad13 = true, "";
     return String.fromCodePoint(cp);
   });
-  return bad12 ? null : out;
+  return bad13 ? null : out;
 }
 var localName = (name) => name.slice(name.indexOf(":") + 1).toLowerCase();
 function svgProblems(text2) {
@@ -9250,6 +9456,21 @@ var credentialHeaderForbidden = (header) => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
 };
+var EXPERIENCE_MOUNT_SCOPE = {
+  "media.view": "media.read",
+  "file.panel": "media.read",
+  "contacts.view": "crm.contacts.read",
+  "contact.panel": "crm.contacts.read",
+  "kind.view": "store.read",
+  "thing.panel": "store.read",
+  "file.editor": "media.write",
+  "contact.editor": "crm.contacts.write"
+};
+var experienceFile = (id) => `experiences/${id}.js`;
+var EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
+var MAX_EXPERIENCE_BYTES = 256 * 1024;
+var EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
+var experienceKind = (plugin, kind) => kind.includes(".") ? kind : `${plugin}.${kind}`;
 var META_FIELD_TYPES = ["choice", "date", "number", "link"];
 var KERNEL_SECTIONS = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
 function menuLabelProblem(label) {
@@ -9276,6 +9497,38 @@ function contactFieldProblem(field, value) {
       return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
     case "choice":
       return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o3) => JSON.stringify(o3)).join(", ")}`;
+    default:
+      return `${field.name} has an unknown type`;
+  }
+}
+var FILE_FIELD_DEFAULT_MAX = { text: 200, longtext: 2e3 };
+var FILE_FIELD_TEXT_CEILING = 5e3;
+var FILE_TAGS_MAX = 20;
+var FILE_TAG_MAX = 40;
+var LINE_BREAK = /[\r\n\u2028\u2029]/;
+var CONTROL_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+function fileFieldProblem(field, value) {
+  const max2 = field.max ?? FILE_FIELD_DEFAULT_MAX[field.type];
+  switch (field.type) {
+    case "text":
+      return typeof value === "string" && value.trim() !== "" && value.length <= max2 && !LINE_BREAK.test(value) && !CONTROL_CHAR.test(value) ? null : `${field.name} is a text field: one line of 1 to ${max2} characters`;
+    case "longtext":
+      return typeof value === "string" && value.trim() !== "" && value.length <= max2 && !CONTROL_CHAR.test(value.replace(/[\t\r]/g, "")) ? null : `${field.name} is a longtext field: 1 to ${max2} characters`;
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${field.name} is a number field: a finite number`;
+      if (field.min !== void 0 && value < field.min) return `${field.name} must be at least ${field.min}`;
+      if (field.max !== void 0 && value > field.max) return `${field.name} must be at most ${field.max}`;
+      return null;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${field.name} is a boolean field: true or false`;
+    case "date":
+      return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
+    case "choice":
+      return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o3) => JSON.stringify(o3)).join(", ")}`;
+    case "tags": {
+      const ok = Array.isArray(value) && value.length >= 1 && value.length <= FILE_TAGS_MAX && value.every((t4) => typeof t4 === "string" && t4.trim() === t4 && t4.length >= 1 && t4.length <= FILE_TAG_MAX && !t4.includes(",") && !LINE_BREAK.test(t4) && !CONTROL_CHAR.test(t4)) && new Set(value).size === value.length;
+      return ok ? null : `${field.name} is a tags field: a list of 1 to ${FILE_TAGS_MAX} different tags, each one line of 1 to ${FILE_TAG_MAX} characters with no comma and no spaces at either end`;
+    }
     default:
       return `${field.name} has an unknown type`;
   }
@@ -9348,8 +9601,10 @@ function validateBundle(files) {
       add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
     } else if (file.startsWith("migrations/")) {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
+    } else if (file.startsWith("experiences/")) {
+      if (!EXPERIENCE_FILE.test(file)) add("experience.file", file, "", "experience files are named experiences/<id>.js, after the id of one of the manifest's experiences");
     } else if (!["manifest.json", "ui.json", "worker.ts", ...ICON_FILES].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql and an optional icon.svg or icon.png");
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, and experiences/<id>.js for each of the manifest's experiences");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -9374,12 +9629,43 @@ function validateBundle(files) {
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui, manifest, add);
   }
   checkMigrations(files, add);
+  checkExperienceFiles(files, manifestOk ? manifest : void 0, add);
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
   return { ok: errors.length === 0, errors, warnings: bundleWarnings(files, ui, bytes > MAX_BUNDLE_BYTES), manifest: manifestOk ? manifest : void 0 };
 }
 function bundleWarnings(files, ui, tooLarge2 = false) {
-  return [...fixedStyleWarnings(files, ui), ...tooLarge2 ? [] : pageDataWarnings(files, ui)];
+  return [...fixedStyleWarnings(files, ui), ...tooLarge2 ? [] : pageDataWarnings(files, ui), ...sensitiveInputWarnings(files)];
+}
+var SENSITIVE_INPUT_MESSAGE = "A plugin may not ask for passwords, keys or payment details in its frames.";
+var SENSITIVE_INPUT = [
+  { re: /type\s*[=:]\s*["'`]?password\b/i, what: "a password field" },
+  { re: /\b(?:cc-number|cc-csc|cc-exp(?:-month|-year)?|cc-name|current-password|new-password|one-time-code)\b/i, what: "a card or password autocomplete value" },
+  { re: /\b(?:card\s*number|credit\s*card|cvv|cvc|card\s*security\s*code|iban|api[\s_-]*key|secret[\s_-]*key|your\s+password)\b/i, what: "words of a password, key or card form" }
+];
+function sensitiveInputWarnings(files) {
+  const out = [];
+  for (const [file, text2] of Object.entries(files)) {
+    if (!EXPERIENCE_FILE.test(file) || typeof text2 !== "string") continue;
+    const code = stripJsComments(text2);
+    const found = SENSITIVE_INPUT.filter((s3) => s3.re.test(code)).map((s3) => s3.what);
+    if (found.length) out.push({ code: "experience.sensitive-input", file, message: `${file} seems to ask for something secret (${found.join("; ")}). ${SENSITIVE_INPUT_MESSAGE}` });
+  }
+  return out;
+}
+function checkExperienceFiles(files, m, add) {
+  const declared = new Set((m?.experiences ?? []).map((e3) => e3.id));
+  for (const [file, text2] of Object.entries(files)) {
+    const id = EXPERIENCE_FILE.exec(file)?.[1];
+    if (id === void 0) continue;
+    if (m && !declared.has(id)) add("experience.file", file, "", `no experience in the manifest has the id "${id}"`);
+    if (new TextEncoder().encode(text2).length > MAX_EXPERIENCE_BYTES) add("experience.too-large", file, "", `an experience's code is at most ${MAX_EXPERIENCE_BYTES} bytes`);
+    const brk = EXPERIENCE_SCRIPT_BREAK.exec(text2);
+    if (brk) add("experience.script-break", file, `line ${text2.slice(0, brk.index).split("\n").length}`, brk[0] === "\0" ? "the code may not contain a NUL character" : `the code may not contain "${brk[0]}": the kernel runs it inside a <script> element (write "<\\/script" or "<\\!--" in a string)`);
+  }
+  (m?.experiences ?? []).forEach((e3, i4) => {
+    if (typeof files[experienceFile(e3.id)] !== "string") add("experience.file", "manifest.json", `/experiences/${i4}/id`, `the bundle has no ${experienceFile(e3.id)} for this experience`);
+  });
 }
 function fixedStyleWarnings(files, ui) {
   const pages = ui?.pages;
@@ -9390,7 +9676,7 @@ function fixedStyleWarnings(files, ui) {
   const parts = [colors ? `${colors} fixed colour${colors === 1 ? "" : "s"}` : "", fonts ? `${fonts} fixed font${fonts === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
-var PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+var PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. User data appears only in the app's own screens: put it in a kind, or in file or contact fields.";
 var PAGE_CHECK_BUDGET = 8e6;
 var PAGE_CHECK_SKIPPED = "The check for pages that edit or show this plugin's own kinds was skipped: worker.ts is too large or too intricate to read in time.";
 function pageDataWarnings(files, ui) {
@@ -9406,7 +9692,7 @@ function pageDataWarnings(files, ui) {
   if (!obj2(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
   const kinds = obj2(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj2) : [];
   if (!kinds.length) return [];
-  const exempt = new Set(kinds.flatMap((k2) => [k2.preview, obj2(k2.approval) && obj2(k2.approval.card) ? k2.approval.card.samples : void 0]).filter((x2) => typeof x2 === "string"));
+  const exempt = new Set(kinds.flatMap((k2) => [obj2(k2.detail) ? k2.detail.view : void 0, obj2(k2.list) ? k2.list.empty : void 0, obj2(k2.approval) && obj2(k2.approval.card) ? k2.approval.card.samples : void 0]).filter((x2) => typeof x2 === "string"));
   const out = [];
   try {
     const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
@@ -9714,6 +10000,27 @@ function checkManifest(m, add) {
   } else if (scopes.has("crm.fields.write")) {
     add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
   }
+  if (m.media?.fields) {
+    needScope("media.fields", "/media/fields", "media.fields");
+    unique(m.media.fields, "/media/fields", "name");
+    m.media.fields.forEach((f3, i4) => {
+      const at = `/media/fields/${i4}`;
+      if (f3.type === "choice" !== (f3.options !== void 0)) add("manifest.file-field", F, at, "options belong to a choice field, and a choice field needs them");
+      if (f3.min !== void 0 && f3.type !== "number") add("manifest.file-field", F, `${at}/min`, "min is only for number fields");
+      if (f3.max !== void 0 && !["text", "longtext", "number"].includes(f3.type)) add("manifest.file-field", F, `${at}/max`, "max is only for text, longtext and number fields");
+      if (f3.max !== void 0 && (f3.type === "text" || f3.type === "longtext") && !(Number.isInteger(f3.max) && f3.max >= 1 && f3.max <= FILE_FIELD_TEXT_CEILING)) add("manifest.file-field", F, `${at}/max`, `the most characters is a whole number from 1 to ${FILE_FIELD_TEXT_CEILING}`);
+    });
+  }
+  const mountActions2 = (names, path, key, what) => (names ?? []).forEach((n3, i4) => {
+    const a2 = actions.get(n3);
+    if (!a2) return add("manifest.mount-action", F, `${path}/${i4}`, `no action named "${n3}"`);
+    const props = a2.inputSchema.properties ?? {};
+    if (!Object.hasOwn(props, key)) add("manifest.mount-action", F, `${path}/${i4}`, `"${n3}" runs on a ${what}: its inputSchema needs a ${key} property (the app sends the ${what}'s id under it)`);
+    const j = (a2.input ?? []).findIndex((f3) => f3.name === key);
+    if (j >= 0) add("manifest.action-input", F, `/actions/${m.actions.indexOf(a2)}/input/${j}/name`, `an input may not be named "${key}": the app sends the ${what}'s id under it`);
+  });
+  mountActions2(m.media?.actions, "/media/actions", "fileId", "file");
+  mountActions2(m.contacts?.actions, "/contacts/actions", "contactId", "contact");
   m.actions.forEach((a2, i4) => {
     if (a2.roles === void 0) return;
     if (!a2.roles.includes("owner")) add("manifest.action-roles", F, `/actions/${i4}/roles`, 'roles must include "owner": an Owner may run every action');
@@ -9745,24 +10052,37 @@ function checkManifest(m, add) {
   m.layout?.lists?.forEach((l2, i4) => {
     if (m.layout.lists.findIndex((o3) => o3.kind === l2.kind) !== i4) add("manifest.layout", F, `/layout/lists/${i4}/kind`, `${l2.kind} is listed twice`);
   });
+  const ownKinds = new Set((m.store?.kinds ?? []).map((k2) => k2.name));
+  (m.experiences ?? []).forEach((e3, i4) => {
+    const at = `/experiences/${i4}`;
+    if ((m.experiences ?? []).findIndex((o3) => o3.id === e3.id) !== i4) add("manifest.duplicate-name", F, `${at}/id`, `"${e3.id}" is declared twice`);
+    const aboutKind = e3.mount === "kind.view" || e3.mount === "thing.panel";
+    if (aboutKind && e3.kind === void 0) add("manifest.experience", F, at, `a ${e3.mount} names its kind`);
+    if (!aboutKind && e3.kind !== void 0) add("manifest.experience", F, `${at}/kind`, `kind belongs to kind.view and thing.panel only`);
+    if (aboutKind && e3.kind !== void 0 && !ownKinds.has(e3.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e3.kind)) add("manifest.experience", F, `${at}/kind`, `${e3.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    needScope(EXPERIENCE_MOUNT_SCOPE[e3.mount], `${at}/mount`, `an experience on ${e3.mount}`);
+    (e3.actions ?? []).forEach((name, j) => {
+      if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
+    });
+  });
 }
 function checkStore(m, add) {
   const s3 = m.store;
-  const bad12 = (path, message2) => add("manifest.store", "manifest.json", `/store${path}`, message2);
+  const bad13 = (path, message2) => add("manifest.store", "manifest.json", `/store${path}`, message2);
   const own = new Set(s3.kinds.map((k2) => k2.name));
   const actionNames = new Set(m.actions.map((a2) => a2.name));
   const kindNames = /* @__PURE__ */ new Set();
   s3.kinds.forEach((k2, i4) => {
-    if (kindNames.has(k2.name)) bad12(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
+    if (kindNames.has(k2.name)) bad13(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
     kindNames.add(k2.name);
     const names = /* @__PURE__ */ new Set();
     k2.fields.forEach((f3, j) => {
       const at = `/kinds/${i4}/fields/${j}`;
-      if (names.has(f3.name)) bad12(`${at}/name`, `field ${f3.name} is declared twice`);
+      if (names.has(f3.name)) bad13(`${at}/name`, `field ${f3.name} is declared twice`);
       names.add(f3.name);
-      if (f3.type === "choice" !== (f3.options !== void 0)) bad12(at, "options belong to a choice field, and a choice field needs them");
-      if (f3.type === "link" !== (f3.to !== void 0)) bad12(at, "to belongs to a link field, and a link field needs it");
-      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad12(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+      if (f3.type === "choice" !== (f3.options !== void 0)) bad13(at, "options belong to a choice field, and a choice field needs them");
+      if (f3.type === "link" !== (f3.to !== void 0)) bad13(at, "to belongs to a link field, and a link field needs it");
+      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad13(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
     if (k2.menu) {
       const problem = menuLabelProblem(k2.menu.section);
@@ -9771,40 +10091,47 @@ function checkStore(m, add) {
     const l2 = k2.list;
     if (l2) {
       (l2.columns ?? []).forEach((col, j) => {
-        if (!names.has(col)) bad12(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
+        if (!names.has(col)) bad13(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
       });
-      if (l2.status !== void 0 && !names.has(l2.status)) bad12(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
+      if (l2.status !== void 0 && !names.has(l2.status)) bad13(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
       (l2.actions ?? []).forEach((a2, j) => {
-        if (!actionNames.has(a2)) bad12(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
+        if (!actionNames.has(a2)) bad13(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
       });
-      if (l2.view === "board" && l2.status === void 0) bad12(`/kinds/${i4}/list/view`, "a board groups the list by its status field: give list.status");
+      if (l2.view === "board" && l2.status === void 0) bad13(`/kinds/${i4}/list/view`, "a board groups the list by its status field: give list.status");
       const typeOf2 = (n3) => k2.fields.find((f3) => f3.name === n3)?.type;
-      if (l2.cover !== void 0 && typeOf2(l2.cover) !== "image") bad12(`/kinds/${i4}/list/cover`, `cover must name one of ${k2.name}'s image fields`);
+      if (l2.cover !== void 0 && typeOf2(l2.cover) !== "image") bad13(`/kinds/${i4}/list/cover`, `cover must name one of ${k2.name}'s image fields`);
       (l2.meta ?? []).forEach((n3, j) => {
         const t4 = typeOf2(n3);
-        if (!t4 || !META_FIELD_TYPES.includes(t4)) bad12(`/kinds/${i4}/list/meta/${j}`, `meta must name ${k2.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n3}" is not one`);
+        if (!t4 || !META_FIELD_TYPES.includes(t4)) bad13(`/kinds/${i4}/list/meta/${j}`, `meta must name ${k2.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n3}" is not one`);
       });
-      if (l2.people !== void 0 && typeOf2(l2.people) !== "json" && typeOf2(l2.people) !== "number") bad12(`/kinds/${i4}/list/people`, `people must name one of ${k2.name}'s json fields (a list of contact ids) or number fields (a count)`);
+      if (l2.people !== void 0 && typeOf2(l2.people) !== "json" && typeOf2(l2.people) !== "number") bad13(`/kinds/${i4}/list/people`, `people must name one of ${k2.name}'s json fields (a list of contact ids) or number fields (a count)`);
+      if (l2.card !== void 0) {
+        const a2 = m.actions.find((x2) => x2.name === l2.card);
+        const at = `/kinds/${i4}/list/card`;
+        if (!a2) bad13(at, `no action named "${l2.card}" in manifest.json`);
+        else if (a2.kind !== "query") bad13(at, `"${l2.card}" is a command; cards come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "ids")) bad13(at, `"${l2.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
+      }
     }
     const ap = k2.approval;
     if (ap) {
       const at = `/kinds/${i4}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f3, j) => {
-        if (!names.has(f3)) bad12(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
+        if (!names.has(f3)) bad13(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
       });
-      if (ap.audience === void 0 === (ap.on === void 0)) bad12(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
-      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad12(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
-      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad12(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
-      if (ap.on !== void 0 && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad12(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
-      if (ap.on !== void 0 && k2.fields.find((f3) => f3.name === ap.on.filter)?.type !== "json") bad12(`${at}/on/filter`, `filter must name one of ${k2.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
+      if (ap.audience === void 0 === (ap.on === void 0)) bad13(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
+      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad13(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
+      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad13(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
+      if (ap.on !== void 0 && !(m.events?.subscribes ?? []).includes(ap.on.event)) bad13(`${at}/on/event`, `the plugin must subscribe to ${ap.on.event} (events.subscribes), or the trigger could never fire`);
+      if (ap.on !== void 0 && k2.fields.find((f3) => f3.name === ap.on.filter)?.type !== "json") bad13(`${at}/on/filter`, `filter must name one of ${k2.name}'s json fields (the trigger's filter: a page path, a list of paths, or "*" for any form)`);
     }
     const d = k2.detail;
     if (d) {
       const named = /* @__PURE__ */ new Set();
       const name = (f3, path) => {
-        if (!names.has(f3)) bad12(path, `${k2.name} has no field "${f3}"`);
-        else if (named.has(f3)) bad12(path, `field "${f3}" is named twice in the detail layout`);
+        if (!names.has(f3)) bad13(path, `${k2.name} has no field "${f3}"`);
+        else if (named.has(f3)) bad13(path, `field "${f3}" is named twice in the detail layout`);
         named.add(f3);
       };
       (d.summary ?? []).forEach((f3, j) => name(f3, `/kinds/${i4}/detail/summary/${j}`));
@@ -9812,12 +10139,17 @@ function checkStore(m, add) {
       (d.related ?? []).forEach((r3, j) => {
         const a2 = m.actions.find((x2) => x2.name === r3.source);
         const at = `/kinds/${i4}/detail/related/${j}/source`;
-        if (!a2) bad12(at, `no action named "${r3.source}" in manifest.json`);
-        else if (a2.kind !== "query") bad12(at, `"${r3.source}" is a command; related records come from a query action`);
-        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad12(at, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
+        if (!a2) bad13(at, `no action named "${r3.source}" in manifest.json`);
+        else if (a2.kind !== "query") bad13(at, `"${r3.source}" is a command; related records come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad13(at, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
       });
       (d.actions ?? []).forEach((a2, j) => {
-        if (!actionNames.has(a2)) bad12(`/kinds/${i4}/detail/actions/${j}`, `no action named "${a2}" in manifest.json`);
+        if (!actionNames.has(a2)) bad13(`/kinds/${i4}/detail/actions/${j}`, `no action named "${a2}" in manifest.json`);
+      });
+      (d.code ?? []).forEach((f3, j) => {
+        const at = `/kinds/${i4}/detail/code/${j}`;
+        if (!names.has(f3)) bad13(at, `${k2.name} has no field "${f3}"`);
+        else if (named.has(f3)) bad13(at, `field "${f3}" is in the detail summary or a group; a code field is in neither`);
       });
     }
   });
@@ -9954,7 +10286,8 @@ function checkUi(ui, m, add) {
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c2) => c2.type === "View").map((c2) => c2.id));
   const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c2) => c2.type === "StatCard").map((c2) => c2.id));
   (m.store?.kinds ?? []).forEach((k2, i4) => {
-    if (k2.preview !== void 0 && !views.has(k2.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/preview`, `no View with id "${k2.preview}" in ui.json`);
+    if (k2.detail?.view !== void 0 && !views.has(k2.detail.view)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/detail/view`, `no View with id "${k2.detail.view}" in ui.json`);
+    if (k2.list?.empty !== void 0 && !views.has(k2.list.empty)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/list/empty`, `no View with id "${k2.list.empty}" in ui.json`);
     (k2.stats ?? []).forEach((id, j) => {
       if (!statCards.has(id)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/stats/${j}`, `no StatCard with id "${id}" in ui.json`);
     });
@@ -10013,8 +10346,8 @@ function checkMigrations(files, add) {
     const reserved = RESERVED_SQL_NAME.exec(sql);
     if (reserved) add("migrations.reserved", file, "", `"${reserved[1]}" uses a reserved prefix (_os_, _cf_, sqlite_)`);
     for (const s3 of statements) {
-      const bad12 = FORBIDDEN_SQL.exec(s3);
-      if (bad12) add("migrations.statement", file, "", `${bad12[1].toUpperCase()} is not allowed in a migration`);
+      const bad13 = FORBIDDEN_SQL.exec(s3);
+      if (bad13) add("migrations.statement", file, "", `${bad13[1].toUpperCase()} is not allowed in a migration`);
     }
   });
 }
@@ -10056,19 +10389,65 @@ function importMessage(specifier) {
   const why = specifier.startsWith("node:") ? "Node built-ins do not exist in the sandbox" : specifier.startsWith("cloudflare:") ? "the kernel wraps the plugin in its own Worker classes, so plugins do not import Workers runtime modules" : /^(\.|\/)/.test(specifier) ? "a v0 bundle has a single worker.ts" : /^[a-z]+:/i.test(specifier) ? "URL imports are not allowed" : "npm packages are not allowed in contract v0 (the build would fetch them from the registry); use core stubs";
   return `import of "${specifier}" is not allowed: ${why}. The only allowed import is \`import type { ... } from "${CONTRACT_TYPES_MODULE}"\`.`;
 }
+var REGEX_AFTER_WORD = /* @__PURE__ */ new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
 function stripJsComments(src) {
-  let out = "";
+  const parts = [];
   let i4 = 0;
+  let last = "";
+  let lastWord = "";
+  let noRegexBefore = 0;
+  const parens = [];
+  let afterControlParen = false;
+  const isWordChar = (ch) => /[\w$]/.test(ch);
+  const regexAllowed = () => {
+    if (last === "") return true;
+    if (isWordChar(last)) return REGEX_AFTER_WORD.has(lastWord);
+    if (last === ")") return afterControlParen;
+    if (last === "]" || last === '"' || last === "'" || last === "`" || last === "/") return false;
+    return true;
+  };
   while (i4 < src.length) {
     const c2 = src[i4];
     const next2 = src[i4 + 1];
     if (c2 === "/" && next2 === "/") {
-      while (i4 < src.length && src[i4] !== "\n") out += " ", i4++;
+      let j = i4;
+      while (j < src.length && src[j] !== "\n") j++;
+      parts.push(" ".repeat(j - i4));
+      i4 = j;
     } else if (c2 === "/" && next2 === "*") {
       const end = src.indexOf("*/", i4 + 2);
       const stop = end === -1 ? src.length : end + 2;
-      out += src.slice(i4, stop).replace(/[^\n]/g, " ");
+      parts.push(src.slice(i4, stop).replace(/[^\n]/g, " "));
       i4 = stop;
+    } else if (c2 === "/" && i4 >= noRegexBefore && !((last === "+" || last === "-") && src[i4 - 1] === last && src[i4 - 2] === last)) {
+      let j = i4 + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < src.length && src[j] !== "\n") {
+        const ch = src[j];
+        if (ch === "\\") j++;
+        else if (ch === "[") inClass = true;
+        else if (ch === "]") inClass = false;
+        else if (ch === "/" && !inClass) {
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      const unclear = !regexAllowed();
+      const hidesComment = closed && (last === ")" || last === "]") && /\/\*|\/\//.test(src.slice(i4 + 1, j));
+      if (closed && (!unclear || hidesComment)) {
+        parts.push(src.slice(i4, j + 1));
+        i4 = j + 1;
+        last = "/";
+        lastWord = "";
+      } else {
+        if (!closed) noRegexBefore = j;
+        parts.push(c2);
+        last = c2;
+        lastWord = "";
+        i4++;
+      }
     } else if (c2 === '"' || c2 === "'" || c2 === "`") {
       let j = i4 + 1;
       while (j < src.length && src[j] !== c2) {
@@ -10076,14 +10455,24 @@ function stripJsComments(src) {
         else if (c2 !== "`" && src[j] === "\n") break;
         j++;
       }
-      out += src.slice(i4, j + 1);
+      parts.push(src.slice(i4, j + 1));
       i4 = j + 1;
+      last = c2;
+      lastWord = "";
     } else {
-      out += c2;
+      parts.push(c2);
       i4++;
+      if (!/\s/.test(c2)) {
+        if (c2 === "(") parens.push(isWordChar(last) && /^(if|while|for|with)$/.test(lastWord));
+        afterControlParen = c2 === ")" ? parens.pop() ?? false : false;
+        if (isWordChar(c2)) lastWord = isWordChar(last) ? lastWord + c2 : c2;
+        else lastWord = "";
+        if (lastWord.length > 16) lastWord = lastWord.slice(0, 16);
+        last = c2;
+      }
     }
   }
-  return out;
+  return parts.join("");
 }
 function validateUpgrade(installed, next2) {
   const report = validateBundle(next2);
@@ -10129,7 +10518,10 @@ function validateUpgrade(installed, next2) {
   const oldFields = new Map((before2?.contactFields ?? []).map((f3) => [f3.name, canonicalJson(f3)]));
   const changedFields = (after?.contactFields ?? []).filter((f3) => oldFields.get(f3.name) !== canonicalJson(f3)).map((f3) => f3.name);
   const removedFields = [...oldFields.keys()].filter((n3) => !(after?.contactFields ?? []).some((f3) => f3.name === n3));
-  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail: _d, stats: _s, ...k2 }) => k2) } : null;
+  const oldFileFields = new Map((before2?.media?.fields ?? []).map((f3) => [f3.name, canonicalJson(f3)]));
+  const changedFileFields = (after?.media?.fields ?? []).filter((f3) => oldFileFields.get(f3.name) !== canonicalJson(f3)).map((f3) => f3.name);
+  const removedFileFields = [...oldFileFields.keys()].filter((n3) => !(after?.media?.fields ?? []).some((f3) => f3.name === n3));
+  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail, stats: _s, ...k2 }) => detail?.view === void 0 ? k2 : { ...k2, detailView: detail.view }) } : null;
   const changedStore = !!before2 && canonicalJson(noLayout(before2.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before2 || !after ? [] : (before2.events?.emits ?? []).map((e3) => e3.type).filter((type) => (after.events?.emits ?? []).some((e3) => e3.type === type) && eventReadScopes(type, [before2]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
@@ -10148,8 +10540,10 @@ function validateUpgrade(installed, next2) {
     loosenedEvents,
     changedFields,
     removedFields,
+    changedFileFields,
+    removedFileFields,
     changedStore,
-    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length > 0
+    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length + changedFileFields.length > 0
   };
 }
 function safeManifest(files) {
@@ -10721,8 +11115,8 @@ var KERNEL_MIGRATIONS = [
       // - files: id, a safe file name, the type the kernel found, size, where
       //   it came from (an upload, or an import with the plugin and the URL),
       //   who added it and when.
-      // - public_files: files an approved page or email uses, public at
-      //   /_os/m/<id>/<name> from then on.
+      // - public_files: files an approved page or email uses, public from
+      //   then on (per version since 0045_file_versions).
       // - media_settings: one row, the Owner's limits (a file, the workspace).
       `CREATE TABLE files (
         id TEXT PRIMARY KEY,
@@ -10747,6 +11141,107 @@ var KERNEL_MIGRATIONS = [
         updated_by TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`
+    ]
+  },
+  {
+    // Issue #295 (file-fields.ts, docs/kernel.md section 27): details plugins
+    // keep on files, one row per file, plugin and field; a tags field also
+    // has one row per tag in file_field_tags, for Media's filter. Both go
+    // with the file (ON DELETE CASCADE), so a refused delete keeps them.
+    name: "0044_file_fields",
+    statements: [
+      `CREATE TABLE file_field_values (
+        file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('text', 'longtext', 'number', 'boolean', 'date', 'choice', 'tags')),
+        text_value TEXT,
+        num_value REAL,
+        updated_by TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (file_id, plugin, field)
+      )`,
+      `CREATE TABLE file_field_tags (
+        file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        PRIMARY KEY (file_id, plugin, field, tag)
+      )`,
+      `CREATE INDEX file_field_tags_tag ON file_field_tags (plugin, field, tag, file_id)`,
+      // How many files and contacts hold each tag, kept by triggers on every
+      // insert and delete (a file's or a contact's cascade too), so the
+      // filters read the top 50 from an index instead of counting every tag
+      // row on each load.
+      `CREATE TABLE file_tag_counts (
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (plugin, field, tag)
+      )`,
+      `CREATE INDEX file_tag_counts_top ON file_tag_counts (plugin, field, n DESC, tag)`,
+      `CREATE TRIGGER file_field_tags_count_in AFTER INSERT ON file_field_tags BEGIN
+        INSERT INTO file_tag_counts (plugin, field, tag, n) VALUES (NEW.plugin, NEW.field, NEW.tag, 1)
+          ON CONFLICT (plugin, field, tag) DO UPDATE SET n = n + 1;
+      END`,
+      `CREATE TRIGGER file_field_tags_count_out AFTER DELETE ON file_field_tags BEGIN
+        UPDATE file_tag_counts SET n = n - 1 WHERE plugin = OLD.plugin AND field = OLD.field AND tag = OLD.tag;
+        DELETE FROM file_tag_counts WHERE plugin = OLD.plugin AND field = OLD.field AND tag = OLD.tag AND n <= 0;
+      END`,
+      `CREATE TABLE contact_tag_counts (tag TEXT PRIMARY KEY, n INTEGER NOT NULL)`,
+      `CREATE INDEX contact_tag_counts_top ON contact_tag_counts (n DESC, tag)`,
+      `INSERT INTO contact_tag_counts (tag, n) SELECT tag, COUNT(*) FROM contact_tags GROUP BY tag`,
+      `CREATE TRIGGER contact_tags_count_in AFTER INSERT ON contact_tags BEGIN
+        INSERT INTO contact_tag_counts (tag, n) VALUES (NEW.tag, 1) ON CONFLICT (tag) DO UPDATE SET n = n + 1;
+      END`,
+      `CREATE TRIGGER contact_tags_count_out AFTER DELETE ON contact_tags BEGIN
+        UPDATE contact_tag_counts SET n = n - 1 WHERE tag = OLD.tag;
+        DELETE FROM contact_tag_counts WHERE tag = OLD.tag AND n <= 0;
+      END`
+    ]
+  },
+  {
+    // Issue #297 (media.ts, media-use.ts, docs/kernel.md section 25): a file
+    // id is a stable name with versions. files.version is the current one;
+    // file_versions holds each version's own name, type, size and R2 key
+    // (the first keeps the file's own key, files/<id>). public_files marks a
+    // version public, so a new version of a public file stays private until
+    // a sign-off. approval_files pins the version an item's send approval
+    // was asked with, so the delete guard of an old version reads D1 only.
+    name: "0045_file_versions",
+    statements: [
+      `ALTER TABLE files ADD COLUMN version INTEGER NOT NULL DEFAULT 1`,
+      `CREATE TABLE file_versions (
+        file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        object_key TEXT NOT NULL,
+        plugin TEXT,
+        added_by TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (file_id, version)
+      )`,
+      `INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at)
+        SELECT id, 1, name, content_type, size, 'files/' || id, plugin, added_by, created_at FROM files`,
+      `ALTER TABLE public_files RENAME TO public_files_0044`,
+      `CREATE TABLE public_files (
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        published_at TEXT NOT NULL,
+        PRIMARY KEY (file_id, version)
+      )`,
+      `INSERT INTO public_files (file_id, version, published_at) SELECT file_id, 1, published_at FROM public_files_0044`,
+      `DROP TABLE public_files_0044`,
+      `CREATE TABLE approval_files (
+        approval_id TEXT NOT NULL,
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (approval_id, file_id)
+      )`,
+      `CREATE INDEX approval_files_version ON approval_files (file_id, version)`
     ]
   }
 ];
@@ -11687,11 +12182,11 @@ async function getContacts(env, ids) {
   return ids.flatMap((id) => byId.has(id) ? [toContact(byId.get(id))] : []);
 }
 var likeEscape = (s3) => s3.replace(/[\\%_]/g, (c2) => `\\${c2}`);
-async function findContacts(env, query) {
+async function findContacts(env, query, extra = []) {
   const q = query ?? {};
   if (!isPlainObject(q)) return bad("query must be an object");
-  const where = [];
-  const args = [];
+  const where = extra.map((e3) => e3.sql);
+  const args = extra.flatMap((e3) => e3.binds);
   if (q.email !== void 0) {
     const e3 = normalizeEmail(q.email);
     if (!e3) return [];
@@ -11708,7 +12203,7 @@ async function findContacts(env, query) {
   }
   const limit = checkLimit(q.limit);
   const db = await database(env);
-  const sql = `SELECT * FROM contacts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated_at DESC, id LIMIT ${limit}`;
+  const sql = `SELECT c.* FROM contacts c ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY c.updated_at DESC, c.id LIMIT ${limit}`;
   return (await db.prepare(sql).bind(...args).all()).results.map(toContact);
 }
 async function upsertContact(env, source, input2, cause = null) {
@@ -12255,8 +12750,8 @@ function decide(rows, now) {
 async function consentFor(env, contactId, channel, purpose = "marketing", now = Date.now()) {
   const db = await database(env);
   const contact2 = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first();
-  const listed = contact2 ? await listedAt(env, channel, contact2.email) : null;
-  if (listed !== null) return { valid: false, status: "do_not_contact", at: listed };
+  const listed2 = contact2 ? await listedAt(env, channel, contact2.email) : null;
+  if (listed2 !== null) return { valid: false, status: "do_not_contact", at: listed2 };
   const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?").bind(contactId, purpose, channel).all()).results;
   return decide(rows, now);
 }
@@ -12776,13 +13271,15 @@ var MAX_FILE_BYTES_CEILING = 25 * MIB;
 var MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
 var PUBLIC_FILE_PATH = "/_os/m/";
 var previewUrl = (id) => `/api/files/${id}`;
-var publicPath = (id, name) => `${PUBLIC_FILE_PATH}${id}/${name}`;
-var objectKey = (id) => `files/${id}`;
+var versionPreviewUrl = (id, version) => `/api/files/${id}?v=${version}`;
+var publicPath = (id, name, version) => `${PUBLIC_FILE_PATH}${id}/v${version}/${name}`;
+var firstKey = (id) => `files/${id}`;
+var versionKey = (id) => `files/${id}/${crypto.randomUUID()}`;
 var FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-var FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
-var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, p.published_at";
-var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id";
+var FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/v(\d{1,9})(?=\/|[^A-Za-z0-9._-]|$))?(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})?/g;
+var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, f.version, p.published_at";
+var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id AND p.version = f.version";
 var info = (r3) => ({
   id: r3.id,
   name: r3.name,
@@ -12793,11 +13290,12 @@ var info = (r3) => ({
   sourceUrl: r3.source_url,
   addedBy: r3.added_by,
   addedAt: r3.created_at,
+  version: r3.version,
   previewUrl: previewUrl(r3.id),
-  publicPath: publicPath(r3.id, r3.name),
+  publicPath: publicPath(r3.id, r3.name, r3.version),
   public: r3.published_at != null
 });
-var fileCard = (f3) => ({ id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, previewUrl: f3.previewUrl, publicPath: f3.publicPath });
+var fileCard = (f3) => ({ id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, version: f3.version, previewUrl: versionPreviewUrl(f3.id, f3.version), publicPath: f3.publicPath });
 function bucket(env) {
   if (!env.FILES) return bad4("The file store is not connected (no FILES binding), so files cannot be stored or read.", 503, "files.unavailable");
   return env.FILES;
@@ -12869,7 +13367,7 @@ async function setMediaSettings(env, input2, userId) {
 }
 async function mediaUsage(env) {
   const db = await database(env);
-  const r3 = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files").first();
+  const r3 = await db.prepare("SELECT (SELECT COUNT(*) FROM files) AS n, (SELECT COALESCE(SUM(size), 0) FROM file_versions) AS bytes").first();
   return { files: r3?.n ?? 0, bytes: r3?.bytes ?? 0 };
 }
 var mib = (n3) => n3 < MIB ? `${Math.round(n3 / 1024 * 10) / 10} KiB` : `${Math.round(n3 / MIB * 10) / 10} MiB`;
@@ -12880,27 +13378,33 @@ async function checkSize(env, size, settings) {
   const used = (await mediaUsage(env)).bytes;
   if (used + size > s3.quotaBytes) bad4(`the workspace's files would pass its limit of ${mib(s3.quotaBytes)} (${mib(used)} is used). An Owner can raise it in Settings.`, 413, "files.quota");
 }
-async function storeFile(env, f3, settings) {
+async function putBytes(env, bytes, meta, key, settings) {
   const store = bucket(env);
-  await checkSize(env, f3.bytes.length, settings);
-  const contentType = detectType(f3.bytes, f3.name, f3.declaredType);
+  await checkSize(env, bytes.length, settings);
+  const contentType = detectType(bytes, meta.name, meta.declaredType);
   if (!contentType) bad4("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
+  await store.put(key, bytes, { httpMetadata: { contentType } });
+  return { contentType, size: bytes.length, name: safeName(meta.name, contentType) };
+}
+async function storeFile(env, f3, settings) {
   const id = crypto.randomUUID();
-  const name = safeName(f3.name, contentType);
-  await store.put(objectKey(id), f3.bytes, { httpMetadata: { contentType } });
-  return insertFile(env, { ...f3, id, name, contentType, size: f3.bytes.length });
+  const r3 = await putBytes(env, f3.bytes, f3, firstKey(id), settings);
+  return insertFile(env, { ...f3, ...r3, id });
 }
 async function insertFile(env, f3) {
   const at = (/* @__PURE__ */ new Date()).toISOString();
   try {
     const db = await database(env);
-    await db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at).run();
+    await db.batch([
+      db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at),
+      db.prepare("INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, firstKey(f3.id), f3.plugin ?? null, f3.addedBy, at)
+    ]);
   } catch (err2) {
-    await bucket(env).delete(objectKey(f3.id)).catch(() => {
+    await bucket(env).delete(firstKey(f3.id)).catch(() => {
     });
     throw err2;
   }
-  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name), public: false };
+  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at, version: 1, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name, 1), public: false };
 }
 function statedLength(headers) {
   const raw = headers.get("content-length");
@@ -12909,7 +13413,7 @@ function statedLength(headers) {
 }
 var tooLarge = (max2, size) => bad4(`a file can be at most ${mib(max2)}${size === void 0 ? "" : ` (this one is ${mib(size)})`}`, 413, "file.too_large");
 var SNIFF_BYTES = 16;
-async function storeBody(env, body, length, meta) {
+async function receiveBody(env, body, length, meta, key) {
   const store = bucket(env);
   const settings = await mediaSettings(env);
   const max2 = settings.maxFileBytes;
@@ -12947,11 +13451,9 @@ async function storeBody(env, body, length, meta) {
     } catch (err2) {
       return fail(err2);
     }
-    const id = crypto.randomUUID();
-    const name = safeName(meta.name, magic);
     const fixed = new FixedLengthStream(length);
     const writer = fixed.writable.getWriter();
-    const put2 = store.put(objectKey(id), fixed.readable, { httpMetadata: { contentType: magic } });
+    const put2 = store.put(key, fixed.readable, { httpMetadata: { contentType: magic } });
     try {
       await writer.write(first);
       let total = n3;
@@ -12972,11 +13474,11 @@ async function storeBody(env, body, length, meta) {
       });
       await put2.catch(() => {
       });
-      await store.delete(objectKey(id)).catch(() => {
+      await store.delete(key).catch(() => {
       });
       throw err2 instanceof MediaInputError ? err2 : new MediaInputError("the file could not be stored", 503, "files.unavailable");
     }
-    return insertFile(env, { ...meta, id, name, contentType: magic, size: length });
+    return { contentType: magic, size: length, name: safeName(meta.name, magic) };
   }
   const buf = new Uint8Array(cap);
   let at = 0;
@@ -12989,7 +13491,85 @@ async function storeBody(env, body, length, meta) {
     at += value.length;
   }
   if (length !== null && at !== length) bad4("the file ended before its stated length");
-  return storeFile(env, { ...meta, bytes: buf.subarray(0, at) }, settings);
+  return putBytes(env, buf.subarray(0, at), meta, key, settings);
+}
+async function storeBody(env, body, length, meta) {
+  const id = crypto.randomUUID();
+  const r3 = await receiveBody(env, body, length, meta, firstKey(id));
+  return insertFile(env, { ...meta, ...r3, id });
+}
+function versionTypeProblem(current, next2) {
+  if (RASTER_TYPES.includes(current)) return RASTER_TYPES.includes(next2) ? null : "this file is an image (PNG, JPEG, GIF, WebP or AVIF), so its new version must be one too";
+  return next2 === current ? null : `this file is ${current}, so its new version must be too`;
+}
+async function saveVersion(env, fileId, body, length, meta) {
+  const file = await getFile(env, fileId);
+  if (!file) {
+    await body?.cancel().catch(() => {
+    });
+    return bad4("No such file.", 404, "file.unknown");
+  }
+  const key = versionKey(fileId);
+  const base = file.name.replace(/\.[A-Za-z0-9]+$/, "");
+  const r3 = await receiveBody(env, body, length, { name: file.name, declaredType: meta.declaredType }, key);
+  const problem = versionTypeProblem(file.contentType, r3.contentType);
+  const store = bucket(env);
+  if (problem) {
+    await store.delete(key).catch(() => {
+    });
+    bad4(problem, 415, "file.type");
+  }
+  const name = safeName(`${base}.${EXTENSIONS[r3.contentType]?.[0] ?? "bin"}`, r3.contentType);
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const db = await database(env);
+  let version = null;
+  try {
+    const [ins] = await db.batch([
+      db.prepare(
+        `INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at)
+           SELECT ?, MAX(version) + 1, ?, ?, ?, ?, ?, ?, ? FROM file_versions WHERE file_id = ? AND EXISTS (SELECT 1 FROM files WHERE id = ?) HAVING MAX(version) IS NOT NULL
+           RETURNING version`
+      ).bind(fileId, name, r3.contentType, r3.size, key, meta.plugin, meta.addedBy, at, fileId, fileId),
+      db.prepare(
+        `UPDATE files SET version = v.version, name = v.name, content_type = v.content_type, size = v.size
+           FROM (SELECT version, name, content_type, size FROM file_versions WHERE file_id = ? AND object_key = ?) AS v
+           WHERE files.id = ? AND files.version < v.version`
+      ).bind(fileId, key, fileId)
+    ]);
+    version = ins.results[0]?.version ?? null;
+  } catch (err2) {
+    await store.delete(key).catch(() => {
+    });
+    throw err2;
+  }
+  if (version === null) {
+    await store.delete(key).catch(() => {
+    });
+    return bad4("No such file.", 404, "file.unknown");
+  }
+  return await getFile(env, fileId);
+}
+async function fileVersion(env, id, version) {
+  if (!FILE_ID.test(id) || !Number.isInteger(version) || version < 1) return null;
+  const db = await database(env);
+  return db.prepare("SELECT * FROM file_versions WHERE file_id = ? AND version = ?").bind(id, version).first();
+}
+async function fileVersions(env, id) {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT v.*, f.version AS current_version, p.published_at FROM file_versions v JOIN files f ON f.id = v.file_id LEFT JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? ORDER BY v.version DESC").bind(id).all()).results;
+  return rows.map((r3) => ({ version: r3.version, name: r3.name, contentType: r3.content_type, size: r3.size, addedBy: r3.added_by, plugin: r3.plugin, addedAt: r3.created_at, current: r3.version === r3.current_version, public: r3.published_at != null, previewUrl: versionPreviewUrl(id, r3.version), publicPath: publicPath(id, r3.name, r3.version) }));
+}
+async function removeVersion(env, id, version, guard) {
+  const row = await fileVersion(env, id, version);
+  if (!row) return false;
+  const db = await database(env);
+  const [r3] = await db.batch([
+    db.prepare(`DELETE FROM file_versions WHERE file_id = ? AND version = ? AND version <> (SELECT version FROM files WHERE id = ?) AND ${guard.sql}`).bind(id, version, id, ...guard.binds),
+    db.prepare("DELETE FROM public_files WHERE file_id = ? AND version = ? AND NOT EXISTS (SELECT 1 FROM file_versions WHERE file_id = ? AND version = ?)").bind(id, version, id, version)
+  ]);
+  if ((r3.meta.changes ?? 0) === 0) return false;
+  await bucket(env).delete(row.object_key);
+  return true;
 }
 function join(parts, n3) {
   const out = new Uint8Array(n3);
@@ -13076,7 +13656,7 @@ async function notRasterImages(env, values) {
 }
 var notRasterMessage = (field) => `${field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`;
 var TYPE_GROUPS = { image: FILE_TYPES.filter((t4) => t4.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
-async function listFiles(env, options) {
+async function listFiles(env, options, fields = null) {
   const o3 = options ?? {};
   if (typeof o3 !== "object" || Array.isArray(o3)) bad4("MEDIA.list takes { text?, type?, after?, limit? }");
   for (const k2 of Object.keys(o3)) if (!["text", "type", "after", "limit"].includes(k2)) bad4(`unknown field ${k2}`);
@@ -13084,8 +13664,12 @@ async function listFiles(env, options) {
   const args = [];
   if (o3.text !== void 0) {
     if (typeof o3.text !== "string" || o3.text.length > 100) bad4("text must be at most 100 characters");
-    where.push("instr(lower(f.name), lower(?)) > 0");
-    args.push(o3.text);
+    where.push(fields?.text ? `(instr(lower(f.name), lower(?)) > 0 OR ${fields.text.sql})` : "instr(lower(f.name), lower(?)) > 0");
+    args.push(o3.text, ...fields?.text?.binds ?? []);
+  }
+  for (const c2 of fields?.filters ?? []) {
+    where.push(c2.sql);
+    args.push(...c2.binds);
   }
   if (o3.type !== void 0) {
     const types = typeof o3.type === "string" ? TYPE_GROUPS[o3.type] ?? (FILE_TYPES.includes(o3.type) ? [o3.type] : null) : null;
@@ -13115,11 +13699,13 @@ function fileHeaders(f3) {
     "content-security-policy": "default-src 'none'; sandbox"
   };
 }
-async function openFile(env, id) {
+async function openFile(env, id, version) {
   const file = await getFile(env, id);
   if (!file) return null;
-  const obj2 = await bucket(env).get(objectKey(id));
-  return obj2 ? { file, body: obj2.body } : null;
+  const v = await fileVersion(env, id, version ?? file.version);
+  if (!v) return null;
+  const obj2 = await bucket(env).get(v.object_key);
+  return obj2 ? { file: { ...file, version: v.version, name: v.name, contentType: v.content_type, size: v.size }, body: obj2.body } : null;
 }
 var FILE_URL_LABEL = "opensignoff-file-url-v1";
 var SIGNED_URL_SECONDS = 10 * 60;
@@ -13135,7 +13721,7 @@ async function fileUrlSignatureValid(env, id, exp, sig, nowSeconds = Math.floor(
   const at = Number(exp);
   if (at <= nowSeconds || at > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
   const bytes = unb64url(sig);
-  if (!bytes) return false;
+  if (!bytes || b64url2(bytes) !== sig) return false;
   return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at));
 }
 var PREVIEW_REF = /\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w?/-])/g;
@@ -13153,19 +13739,23 @@ async function removeFile(env, id, guard) {
   if (!FILE_ID.test(id)) return false;
   const store = bucket(env);
   const db = await database(env);
+  const keys = (await db.prepare("SELECT object_key FROM file_versions WHERE file_id = ?").bind(id).all()).results.map((r4) => r4.object_key);
   const [r3] = await db.batch([
     db.prepare(`DELETE FROM files WHERE id = ? AND ${guard.sql}`).bind(id, ...guard.binds),
     db.prepare("DELETE FROM public_files WHERE file_id = ? AND NOT EXISTS (SELECT 1 FROM files WHERE id = ?)").bind(id, id)
   ]);
   if ((r3.meta.changes ?? 0) === 0) return false;
-  await store.delete(objectKey(id));
+  await store.delete([.../* @__PURE__ */ new Set([...keys, firstKey(id)])]);
+  const more = await store.list({ prefix: `${firstKey(id)}/` });
+  if (more.objects.length) await store.delete(more.objects.map((o3) => o3.key));
   return true;
 }
-async function openPublicFile(env, id, name) {
-  const file = await getFile(env, id);
-  if (!file || !file.public || file.name !== name || !env.FILES) return null;
-  const obj2 = await env.FILES.get(objectKey(id));
-  return obj2 ? { file, body: obj2.body } : null;
+async function openPublicFile(env, id, version, name) {
+  const db = await database(env);
+  const v = await db.prepare("SELECT v.name, v.content_type, v.size, v.object_key FROM file_versions v JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? AND v.version = ?").bind(id, version).first();
+  if (!v || v.name !== name || !env.FILES) return null;
+  const obj2 = await env.FILES.get(v.object_key);
+  return obj2 ? { file: { name: v.name, contentType: v.content_type, size: v.size }, body: obj2.body } : null;
 }
 async function filesUsed(env, texts) {
   const ids = [...new Set(texts.filter((t4) => typeof t4 === "string").flatMap((t4) => [...t4.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
@@ -13175,19 +13765,48 @@ async function filesUsed(env, texts) {
   const byId = new Map(rows.map((r3) => [r3.id, r3]));
   return ids.flatMap((id) => byId.has(id) ? [fileCard(info(byId.get(id)))] : []);
 }
+function stampFiles(text2, pins) {
+  if (pins.length === 0) return text2;
+  const byId = new Map(pins.map((p) => [p.id, p]));
+  return text2.replace(FILE_REF, (whole2, id) => {
+    const p = byId.get(id);
+    return p ? publicPath(p.id, p.name, p.version) : whole2;
+  });
+}
+var ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(sol|lowbar|UnderBar|period|amp));?/g;
+var NAMED = { sol: "/", lowbar: "_", UnderBar: "_", period: ".", amp: "&" };
+function decodeCharRefs(text2) {
+  return text2.replace(ENTITY, (whole2, dec, hex3, name) => {
+    const cp = dec !== void 0 ? Number(dec) : hex3 !== void 0 ? parseInt(hex3, 16) : null;
+    if (cp !== null) return cp > 0 && cp <= 1114111 ? String.fromCodePoint(cp) : whole2;
+    return NAMED[name] ?? whole2;
+  });
+}
+function hiddenFileRefProblem(texts) {
+  for (const t4 of texts) {
+    if (typeof t4 !== "string") continue;
+    const plain2 = (t4.match(/(?<!\.)\/_os\/m\//g) ?? []).length;
+    const all = (decodeCharRefs(decodeCharRefs(t4)).match(/_os\/m\//gi) ?? []).length;
+    if (all !== plain2) return "a file address is written with HTML character references or as a relative path; write each one plainly as /_os/m/<id>/... (its publicPath), so the card shows it and the approval covers it";
+  }
+  return null;
+}
 async function missingFiles(env, files) {
   const list = files ?? [];
   if (list.length === 0) return [];
-  const have = new Set((await getFiles(env, list.map((f3) => f3.id))).map((f3) => f3.id));
-  return list.filter((f3) => !have.has(f3.id)).map((f3) => f3.name ?? f3.id);
+  const db = await database(env);
+  const have = new Set(
+    (await db.prepare("SELECT v.file_id || '/' || v.version AS k FROM file_versions v JOIN json_each(?) j ON v.file_id = json_extract(j.value, '$[0]') AND v.version = json_extract(j.value, '$[1]')").bind(JSON.stringify(list.map((f3) => [f3.id, f3.version ?? 1]))).all()).results.map((r3) => r3.k)
+  );
+  return list.filter((f3) => !have.has(`${f3.id}/${f3.version ?? 1}`)).map((f3) => f3.name ?? f3.id);
 }
 var missingFilesMessage = (names, what) => `${names.length === 1 ? `The file ${names[0]} on the card is` : `The files ${names.join(", ")} on the card are`} no longer in Media, so ${what}. Ask for a new sign-off.`;
 async function publishFiles(env, files) {
-  const ids = [...new Set((files ?? []).map((f3) => f3.id).filter((id) => FILE_ID.test(id)))];
-  if (ids.length === 0) return 0;
+  const pins = (files ?? []).filter((f3) => FILE_ID.test(f3.id)).map((f3) => [f3.id, f3.version ?? 1]);
+  if (pins.length === 0) return 0;
   const db = await database(env);
   const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, published_at) SELECT id, ? FROM files WHERE id IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify(ids)).run();
+  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, version, published_at) SELECT v.file_id, v.version, ? FROM file_versions v JOIN json_each(?) j ON v.file_id = json_extract(j.value, '$[0]') AND v.version = json_extract(j.value, '$[1]')").bind(at, JSON.stringify(pins)).run();
   return r3.meta.changes ?? 0;
 }
 
@@ -13292,8 +13911,21 @@ async function askPublish(env, plugin, input2, runBy) {
   for (const r3 of page.form.keep) if (!fields.some((d) => d.name === r3.field)) bad5(`form.keep: ${r3.field} is not one of the contact fields this plugin declares (${fields.map((d) => d.name).join(", ") || "none"})`);
   const live = await livePage(env, page.path);
   if (live && live.plugin !== plugin) bad5(`the path ${page.path} holds a page of plugin ${live.plugin}; it must be taken down first`);
-  const request = { ...page, files: await filesUsed(env, [page.document]) };
-  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request, runBy, maxPending: MAX_PENDING_PUBLISH });
+  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request: await pinned(env, page), runBy, maxPending: MAX_PENDING_PUBLISH });
+}
+async function pinned(env, page) {
+  const hidden = hiddenFileRefProblem([page.document]);
+  if (hidden) bad5(hidden);
+  const files = await filesUsed(env, [page.document]);
+  const document = stampFiles(page.document, files);
+  if (document.length > DOCUMENT_MAX) bad5(`the page is ${document.length} characters with its file addresses; the limit is ${DOCUMENT_MAX}`);
+  return { ...page, document, files };
+}
+async function askRepublish(env, path, runBy, why) {
+  const live = await livePage(env, path);
+  if (!live) bad5(`no page is live at ${path}`);
+  const request = await pinned(env, { path: live.path, title: live.title, document: live.document, form: live.form });
+  return approvalQueue(env).create({ plugin: live.plugin, scope: PUBLISH_SCOPE, title: `Publish ${live.path}: ${live.title} (${why})`.slice(0, 200), request, runBy, maxPending: MAX_PENDING_PUBLISH });
 }
 var failed = (reason) => ({ ok: false, error: reason, reason });
 async function performPublish(env, a2) {
@@ -13343,6 +13975,30 @@ var bad6 = (m) => {
 };
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var short = (v, what, max2 = 100) => typeof v === "string" && v.length >= 1 && v.length <= max2 ? v : bad6(`${what} must be text of 1 to ${max2} characters`);
+async function contactListConditions(env, q) {
+  const out = [];
+  if (q.tag !== void 0) out.push({ sql: "EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)", binds: [short(q.tag, "tag", 60)] });
+  const entries = Object.entries(q.fields ?? {});
+  if (entries.length === 0) return out;
+  if (entries.length > 10) bad6("at most 10 field filters");
+  const declared = /* @__PURE__ */ new Map();
+  for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) declared.set(`${p.name}.${f3.name}`, f3);
+  for (const [key, value] of entries) {
+    const d = declared.get(key) ?? bad6(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
+    if (d.type !== "choice") bad6(`${key} is a ${d.type} field; the list filters by choice fields`);
+    if (!(d.options ?? []).includes(value)) bad6(`${key}: ${value} is not one of its options`);
+    const dot = key.indexOf(".");
+    out.push({ sql: "EXISTS (SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = 'choice' AND v.text_value = ?)", binds: [key.slice(0, dot), key.slice(dot + 1), value] });
+  }
+  return out;
+}
+async function contactFilters(env) {
+  const db = await database(env);
+  const tags = (await db.prepare("SELECT tag FROM contact_tag_counts ORDER BY n DESC, tag LIMIT 50").all()).results.map((r3) => r3.tag).sort();
+  const fields = [];
+  for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) if (f3.type === "choice") fields.push({ plugin: p.name, displayName: p.displayName, field: f3.name, title: f3.title, values: f3.options ?? [] });
+  return { tags, fields };
+}
 async function searchContacts(env, input2, by, now = Date.now()) {
   if (!isObj(input2)) bad6("the search must be an object");
   const s3 = input2;
@@ -14056,6 +14712,8 @@ async function allKinds(env, plugins2) {
         ...k2.list.cover ? { cover: k2.list.cover } : {},
         ...k2.list.meta ? { meta: k2.list.meta } : {},
         ...k2.list.people ? { people: k2.list.people } : {},
+        ...k2.list.card ? { card: k2.list.card } : {},
+        ...k2.list.empty ? { empty: k2.list.empty } : {},
         actions: resolve2(k2.list.actions ?? [])
       } : void 0;
       const { actions: detailActions, ...layout } = k2.detail ?? {};
@@ -14066,7 +14724,7 @@ async function allKinds(env, plugins2) {
         plural: k2.plural,
         owner: p.name,
         description: k2.description ?? "",
-        ...k2.preview ? { preview: k2.preview } : {},
+        build: `${p.version} ${p.installedAt}`,
         ...k2.menu ? { menu: { section: k2.menu.section, ...k2.menu.order !== void 0 ? { order: k2.menu.order } : {} } } : {},
         ...list ? { list } : {},
         ...detail ? { detail } : {},
@@ -14185,7 +14843,7 @@ async function listThingViews(env, kindName, o3 = {}) {
   return { things: r3.things.map((t4) => thingView(t4, kind)), next: r3.next, refs: await refsFor(env, kind, r3.things) };
 }
 function kindView(k2) {
-  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, ...k2.preview ? { preview: k2.preview } : {}, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, ...k2.approval ? { approval: k2.approval } : {}, ...k2.detail ? { detail: k2.detail } : {}, ...k2.stats ? { stats: k2.stats } : {}, fields: k2.fields };
+  return { name: k2.name, title: k2.title, plural: k2.plural, owner: k2.owner, description: k2.description, build: k2.build, ...k2.menu ? { menu: k2.menu } : {}, ...k2.list ? { list: k2.list } : {}, ...k2.approval ? { approval: k2.approval } : {}, ...k2.detail ? { detail: k2.detail } : {}, ...k2.stats ? { stats: k2.stats } : {}, fields: k2.fields };
 }
 
 // worker/kernel/senders.ts
@@ -14438,6 +15096,8 @@ async function askItem(env, plugin, input2, runBy) {
     if (all.length === 0) bad9("no contact in the audience exists. Nothing was queued.");
     if (reach.length === 0) bad9("none of the contacts in the audience has an email address. Nothing was queued.");
   }
+  const hidden = hiddenFileRefProblem(Object.values(item.data));
+  if (hidden) bad9(hidden);
   const business = await businessNow(env);
   const request = {
     kind: "item",
@@ -14465,7 +15125,10 @@ async function askItem(env, plugin, input2, runBy) {
     db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
     ...chunks(reach, 200).map(
       (part) => db.prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, JSON.stringify(part.map((c2) => [c2.id, c2.email])))
-    )
+    ),
+    ...request.files.length ? [
+      db.prepare("INSERT OR IGNORE INTO approval_files (approval_id, file_id, version) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, JSON.stringify(request.files.map((f3) => [f3.id, f3.version])))
+    ] : []
   ]);
   return ticket;
 }
@@ -14661,9 +15324,14 @@ async function sendUnder(env, plugin, input2, cause) {
     address = a2.address;
     onceKey = `${item.id}|${to}`;
   }
+  const hiddenRef = hiddenFileRefProblem([html, text2]);
+  if (hiddenRef) bad9(hiddenRef);
+  const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all()).results;
+  const sendHtml = stampFiles(html, pins);
+  const sendText = stampFiles(text2, pins);
   const sendId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)").bind(sendId, row.id, item.id, plugin, to, address, eventId, onceKey, row.purpose, subject, html, text2, now).run();
+  const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)").bind(sendId, row.id, item.id, plugin, to, address, eventId, onceKey, row.purpose, subject, sendHtml, sendText, now).run();
   if ((ins.meta.changes ?? 0) === 0) bad9(trigger ? "this item was already sent for this form post, or is waiting to go" : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s3 = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first();
@@ -16373,6 +17041,171 @@ async function checkApprovalRequest(env, request) {
   return { ...shaped, items };
 }
 
+// worker/kernel/file-fields.ts
+var bad12 = (message2, status = 400, code = "input.invalid") => {
+  throw new MediaInputError(message2, status, code);
+};
+var declaredFileFields = (m) => m && effectiveScopes(m.scopes).includes("media.fields") ? m.media?.fields ?? [] : [];
+function columns2(decl, value) {
+  if (decl.type === "number") return { text: null, num: value, tags: [] };
+  if (decl.type === "boolean") return { text: null, num: value ? 1 : 0, tags: [] };
+  if (decl.type === "tags") return { text: JSON.stringify(value), num: null, tags: value };
+  return { text: value, num: null, tags: [] };
+}
+function valueOf2(decl, r3) {
+  if (!decl || decl.type !== r3.type) return void 0;
+  let v;
+  if (decl.type === "number") v = r3.num_value;
+  else if (decl.type === "boolean") v = r3.num_value === null ? null : r3.num_value !== 0;
+  else if (decl.type === "tags") {
+    try {
+      v = JSON.parse(r3.text_value ?? "null");
+    } catch {
+      return void 0;
+    }
+  } else v = r3.text_value;
+  return v !== null && fileFieldProblem(decl, v) === null ? v : void 0;
+}
+async function fileExists(env, fileId) {
+  if (!FILE_ID.test(fileId)) return false;
+  const db = await database(env);
+  return await db.prepare("SELECT 1 FROM files WHERE id = ?").bind(fileId).first() !== null;
+}
+async function ownValues2(env, plugin, decls, fileId) {
+  const db = await database(env);
+  const byName = new Map(decls.map((d) => [d.name, d]));
+  const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ? AND plugin = ? ORDER BY field").bind(fileId, plugin).all()).results;
+  const out = {};
+  for (const r3 of rows) {
+    const v = valueOf2(byName.get(r3.field), r3);
+    if (v !== void 0) out[r3.field] = v;
+  }
+  return out;
+}
+async function getOwnFileFields(env, manifest, fileId) {
+  if (typeof fileId !== "string") return bad12("fileId must be a string");
+  if (!await fileExists(env, fileId)) return null;
+  return ownValues2(env, manifest.name, declaredFileFields(manifest), fileId);
+}
+async function setFileFields(env, manifest, fileId, values, by) {
+  if (typeof fileId !== "string") return bad12("fileId must be a string");
+  if (!values || typeof values !== "object" || Array.isArray(values)) return bad12("values must be an object of field names to values");
+  const decls = new Map(declaredFileFields(manifest).map((d) => [d.name, d]));
+  const entries = Object.entries(values);
+  if (entries.length === 0) return bad12("values names no field");
+  for (const [name, v] of entries) {
+    const decl = decls.get(name);
+    if (!decl) bad12(`${name} is not one of the file fields ${manifest.name} declares (${[...decls.keys()].join(", ") || "none"})`);
+    if (v !== null) {
+      const problem = fileFieldProblem(decl, v);
+      if (problem) bad12(problem);
+    }
+  }
+  if (!await fileExists(env, fileId)) return bad12("No such file.", 404, "file.unknown");
+  const db = await database(env);
+  const before2 = await ownValues2(env, manifest.name, [...decls.values()], fileId);
+  const same2 = (a2, b3) => JSON.stringify(a2) === JSON.stringify(b3);
+  const changed = entries.filter(([name, v]) => v === null ? name in before2 : !same2(before2[name], v)).map(([name]) => name);
+  if (changed.length === 0) return before2;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const stmts = [];
+  for (const name of changed) {
+    stmts.push(db.prepare("DELETE FROM file_field_tags WHERE file_id = ? AND plugin = ? AND field = ?").bind(fileId, manifest.name, name));
+    const v = values[name];
+    if (v === null) {
+      stmts.push(db.prepare("DELETE FROM file_field_values WHERE file_id = ? AND plugin = ? AND field = ?").bind(fileId, manifest.name, name));
+      continue;
+    }
+    const decl = decls.get(name);
+    const c2 = columns2(decl, v);
+    stmts.push(
+      db.prepare(
+        "INSERT INTO file_field_values (file_id, plugin, field, type, text_value, num_value, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (file_id, plugin, field) DO UPDATE SET type = excluded.type, text_value = excluded.text_value, num_value = excluded.num_value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
+      ).bind(fileId, manifest.name, name, decl.type, c2.text, c2.num, by, now)
+    );
+    for (const tag of c2.tags) stmts.push(db.prepare("INSERT INTO file_field_tags (file_id, plugin, field, tag) VALUES (?, ?, ?, ?)").bind(fileId, manifest.name, name, tag));
+  }
+  try {
+    await db.batch(stmts);
+  } catch (err2) {
+    if (!await fileExists(env, fileId)) return bad12("No such file.", 404, "file.unknown");
+    throw err2;
+  }
+  return ownValues2(env, manifest.name, [...decls.values()], fileId);
+}
+async function fileFieldsView(env, fileId, installed) {
+  const keepers = (installed ?? await installedPlugins(env)).filter((p) => declaredFileFields(p.manifest).length > 0);
+  if (keepers.length === 0) return [];
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ?").bind(fileId).all()).results;
+  return keepers.map((p) => ({
+    plugin: p.name,
+    displayName: p.displayName,
+    fields: declaredFileFields(p.manifest).map((d) => {
+      const r3 = rows.find((x2) => x2.plugin === p.name && x2.field === d.name);
+      const v = r3 ? valueOf2(d, r3) : void 0;
+      return { ...d, value: v ?? null, updatedAt: v !== void 0 ? r3.updated_at : null };
+    })
+  }));
+}
+async function fileFilters(env, installed) {
+  const out = [];
+  const db = await database(env);
+  for (const p of installed ?? await installedPlugins(env)) {
+    for (const d of declaredFileFields(p.manifest)) {
+      if (d.type === "choice") out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "choice", values: d.options ?? [] });
+      if (d.type === "tags") {
+        const tags = (await db.prepare("SELECT tag FROM file_tag_counts WHERE plugin = ? AND field = ? ORDER BY n DESC, tag LIMIT 50").bind(p.name, d.name).all()).results.map((r3) => r3.tag);
+        out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "tags", values: tags.sort() });
+      }
+    }
+  }
+  return out;
+}
+async function fileFieldConditions(env, q) {
+  const installed = await installedPlugins(env);
+  const declared = /* @__PURE__ */ new Map();
+  for (const p of installed) for (const d of declaredFileFields(p.manifest)) declared.set(`${p.name}.${d.name}`, d);
+  let text2 = null;
+  if (q.text !== void 0) {
+    const keys = [...declared].filter(([, d]) => ["text", "longtext", "choice"].includes(d.type)).map(([k2, d]) => `${k2}:${d.type}`);
+    const tagKeys = [...declared].filter(([, d]) => d.type === "tags").map(([k2]) => k2);
+    const parts = [];
+    const binds = [];
+    if (keys.length) {
+      parts.push("EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND (v.plugin || '.' || v.field || ':' || v.type) IN (SELECT value FROM json_each(?)) AND instr(lower(v.text_value), lower(?)) > 0)");
+      binds.push(JSON.stringify(keys), q.text);
+    }
+    if (tagKeys.length) {
+      parts.push("EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND v.type = 'tags' AND (t.plugin || '.' || t.field) IN (SELECT value FROM json_each(?)) AND instr(lower(t.tag), lower(?)) > 0)");
+      binds.push(JSON.stringify(tagKeys), q.text);
+    }
+    if (parts.length) text2 = { sql: `(${parts.join(" OR ")})`, binds };
+  }
+  const filters = [];
+  const entries = Object.entries(q.filters ?? {});
+  if (entries.length > 10) bad12("at most 10 field filters");
+  for (const [key, value] of entries) {
+    const d = declared.get(key) ?? bad12(`no installed plugin keeps the file field ${key}; name it as <plugin>.<field>`);
+    const dot = key.indexOf(".");
+    const [plugin, field] = [key.slice(0, dot), key.slice(dot + 1)];
+    if (typeof value !== "string" || value.length < 1 || value.length > 80) bad12(`${key}: the value must be text of 1 to 80 characters`);
+    if (d.type === "choice") {
+      if (!(d.options ?? []).includes(value)) bad12(`${key}: ${value} is not one of its options`);
+      filters.push({ sql: "EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND v.plugin = ? AND v.field = ? AND v.type = 'choice' AND v.text_value = ?)", binds: [plugin, field, value] });
+    } else if (d.type === "tags") {
+      filters.push({ sql: "EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND t.plugin = ? AND t.field = ? AND t.tag = ? AND v.type = 'tags')", binds: [plugin, field, value] });
+    } else bad12(`${key} is a ${d.type} field; Media filters by choice and tags fields`);
+  }
+  return { text: text2, filters };
+}
+var clearLeftoverFileFields = (env, plugin) => deleteFileFieldValuesOf(env, plugin);
+async function deleteFileFieldValuesOf(env, plugin) {
+  const db = await database(env);
+  const [, r3] = await db.batch([db.prepare("DELETE FROM file_field_tags WHERE plugin = ?").bind(plugin), db.prepare("DELETE FROM file_field_values WHERE plugin = ?").bind(plugin)]);
+  return r3.meta.changes ?? 0;
+}
+
 // worker/kernel/stubs.ts
 var STUB_CLASSES = {
   CRM: "CrmStub",
@@ -16684,6 +17517,18 @@ var MediaStub = class extends WorkerEntrypoint {
     await spy(this.env, this.ctx.props, "MEDIA", "import", [request ?? null]);
     return mediaCall(() => importFile(this.env, this.ctx.props.plugin, this.ctx.props.http, request));
   }
+  // media.fields (issue #295): only the file fields the installed manifest
+  // declares, under this plugin's name (file-fields.ts).
+  async getFileFields(fileId) {
+    await admit(this.env, this.ctx.props, "MEDIA", "getFileFields");
+    await spy(this.env, this.ctx.props, "MEDIA", "getFileFields", [fileId]);
+    return mediaCall(async () => getOwnFileFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), fileId));
+  }
+  async setFileFields(fileId, values) {
+    await admit(this.env, this.ctx.props, "MEDIA", "setFileFields");
+    await spy(this.env, this.ctx.props, "MEDIA", "setFileFields", [fileId, values]);
+    return mediaCall(async () => setFileFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), fileId, values, null));
+  }
 };
 
 // worker/kernel/preview.ts
@@ -16706,11 +17551,21 @@ var PREVIEW_STUB_CLASSES = {
   MEDIA: "PreviewMediaStub"
 };
 var PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver are checked for shape only; they are looked up when the installed plugin makes the request.";
+var PREVIEW_MADE_ID = /^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function previewContactExists(sql, id) {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length > 0;
+}
+function previewFileExists(sql, id) {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_files WHERE id = ?", id).toArray().length > 0;
+}
 function previewTables(sql) {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS _os_pv_contacts (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, notes TEXT, tags TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
+    CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
@@ -16731,7 +17586,7 @@ var obj = (v, what) => {
 };
 var limitOf = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50;
 var previewTicket = () => ({ status: "pending_approval", approvalId: `preview-${crypto.randomUUID()}` });
-function previewOp(sql, plugin, binding, method, args, fields = [], scopes = []) {
+function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [], fileFields = []) {
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const result = run();
   sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
@@ -16868,11 +17723,30 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [])
         return { files: [], next: null };
       case "MEDIA.get":
         return null;
+      // Issue #295: no real file is read, so a file has no values ({}); a write
+      // is checked against the previewed declarations (fileFieldProblem)
+      // and stores nothing.
+      case "MEDIA.getFileFields":
+        return {};
+      case "MEDIA.setFileFields": {
+        const values = obj(args[1], "values");
+        if (Object.keys(values).length === 0) throw new Error("values names no field");
+        const out = {};
+        for (const [name, v] of Object.entries(values)) {
+          const decl = fileFields.find((f3) => f3.name === name);
+          if (!decl) throw new Error(`${name} is not one of the file fields ${plugin} declares (${fileFields.map((f3) => f3.name).join(", ") || "none"})`);
+          const problem = v === null ? null : fileFieldProblem(decl, v);
+          if (problem) throw new Error(problem);
+          if (v !== null) out[name] = v;
+        }
+        return out;
+      }
       case "MEDIA.import": {
         const r3 = args[0] ?? {};
         const name = (r3.name ?? new URL(r3.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
-        const id = `preview-${crypto.randomUUID()}`;
-        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r3.url, addedBy: null, addedAt: now, previewUrl: "", publicPath: `/_os/m/${id}/${name}`, public: false, preview: "A preview fetches and stores nothing." };
+        const id = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_files (id, name) VALUES (?, ?)", id, name);
+        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r3.url, addedBy: null, addedAt: now, previewUrl: "", version: 1, publicPath: `/_os/m/${id}/v1/${name}`, public: false, preview: "A preview fetches and stores nothing." };
       }
       default:
         throw new Error(`${key} is not available in a preview`);
@@ -17025,12 +17899,326 @@ var PreviewMediaStub = class extends PreviewStub {
   get(id) {
     return this.op("MEDIA", "get", [id]);
   }
+  getFileFields(fileId) {
+    return this.op("MEDIA", "getFileFields", [fileId]);
+  }
+  setFileFields(fileId, values) {
+    return this.op("MEDIA", "setFileFields", [fileId, values]);
+  }
   import(request) {
     allow(this.ctx.props, "MEDIA", "import");
     const { url } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, { url: request?.url, method: "GET" });
     return this.op("MEDIA", "import", [{ url, ...request?.name !== void 0 ? { name: request.name } : {} }]);
   }
 };
+
+// worker/kernel/experience.ts
+var ANY = ["owner", "marketer", "staff"];
+var EXPERIENCE_OPS = {
+  "MEDIA.list": { binding: "MEDIA", method: "list", roles: ANY },
+  "MEDIA.get": { binding: "MEDIA", method: "get", roles: ANY },
+  "CRM.getContact": { binding: "CRM", method: "getContact", roles: ANY },
+  "CRM.findContacts": { binding: "CRM", method: "findContacts", roles: ANY },
+  "CRM.searchContacts": { binding: "CRM", method: "searchContacts", roles: ANY },
+  "STORE.list": { binding: "STORE", method: "list", roles: ANY },
+  "STORE.get": { binding: "STORE", method: "get", roles: ANY }
+};
+var isExperienceOp = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
+var EXPERIENCE_WRITES = { "CRM.updateContact": { mount: "contact.editor", scope: "crm.contacts.write" } };
+var isExperienceWrite = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_WRITES, op);
+var MAX_CHANNEL_ARGS = 4;
+var MAX_CHANNEL_BODY = 16 * 1024;
+function parseChannelCall(body) {
+  if (JSON.stringify(body).length > MAX_CHANNEL_BODY) return `A call is at most ${MAX_CHANNEL_BODY} bytes.`;
+  if (body.action !== void 0) {
+    if (typeof body.action !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(body.action)) return "action must be the name of one of the plugin's actions.";
+    const input2 = body.input ?? {};
+    if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return "input must be an object.";
+    return { kind: "action", name: body.action, input: input2 };
+  }
+  if (body.write !== void 0) {
+    if (!isExperienceWrite(body.write)) return `write must be one of ${Object.keys(EXPERIENCE_WRITES).join(", ")}.`;
+    if (typeof body.target !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(body.target)) return "target must be the id of the item the editor was opened on.";
+    const input2 = body.input ?? {};
+    if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return "input must be an object.";
+    return { kind: "write", op: body.write, target: body.target, input: input2 };
+  }
+  if (!isExperienceOp(body.op)) return `op must be one of ${Object.keys(EXPERIENCE_OPS).join(", ")}.`;
+  const args = body.args ?? [];
+  if (!Array.isArray(args) || args.length > MAX_CHANNEL_ARGS) return `args must be a list of at most ${MAX_CHANNEL_ARGS} values.`;
+  return { kind: "read", op: body.op, args };
+}
+function channelRefusal(m, experience, call, role) {
+  const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
+  if (!e3) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
+  if (call.kind === "action") {
+    if (!(e3.actions ?? []).includes(call.name)) return { status: 403, code: "experience.action", message: `The experience ${experience} may not run the action ${call.name}: the manifest does not list it for this experience.` };
+    const def = m.actions.find((a2) => a2.name === call.name);
+    if (def?.roles !== void 0 && !def.roles.includes(role)) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
+    return null;
+  }
+  if (call.kind === "write") {
+    const w = EXPERIENCE_WRITES[call.op];
+    if (e3.mount !== w.mount) return { status: 403, code: "experience.write", message: `The experience ${experience} is not an editor that may use ${call.op} (it is ${e3.mount}).` };
+    if (!effectiveScopes(m.scopes).includes(w.scope)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold ${w.scope}, which ${call.op} needs.` };
+    return null;
+  }
+  const op = EXPERIENCE_OPS[call.op];
+  const granted = bindingsFor(effectiveScopes(m.scopes).filter((s3) => READS.has(s3)));
+  if (!granted[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
+  if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
+  return null;
+}
+var READS = /* @__PURE__ */ new Set(["media.read", "crm.contacts.read", "store.read"]);
+var FILE_WRITE_ROLES = ["owner", "marketer"];
+function fileSaveRefusal(m, experience, role) {
+  const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
+  if (!e3) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
+  if (e3.mount !== "file.editor") return { status: 403, code: "experience.write", message: `The experience ${experience} is not a file editor (it is ${e3.mount}), so it cannot save files.` };
+  if (!effectiveScopes(m.scopes).includes("media.write")) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold media.write, so it cannot save files.` };
+  if (!FILE_WRITE_ROLES.includes(role)) return { status: 403, code: "experience.role", message: "Only an Owner or a Marketer saves a new version of a file." };
+  return null;
+}
+var CHANNEL_LIMIT = { calls: 120, windowMs: 6e4 };
+var CallWindow = class {
+  #hits = /* @__PURE__ */ new Map();
+  limit;
+  windowMs;
+  constructor(limit = CHANNEL_LIMIT.calls, windowMs = CHANNEL_LIMIT.windowMs) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+  }
+  // True and counted when `key` has room; false when it is over the limit.
+  admit(key, now = Date.now()) {
+    const since = now - this.windowMs;
+    const kept = (this.#hits.get(key) ?? []).filter((t4) => t4 > since);
+    if (kept.length >= this.limit) {
+      this.#hits.set(key, kept);
+      return false;
+    }
+    kept.push(now);
+    this.#hits.set(key, kept);
+    if (this.#hits.size > 1e3) {
+      for (const [k2, v] of this.#hits) if (!v.some((t4) => t4 > since)) this.#hits.delete(k2);
+    }
+    return true;
+  }
+};
+var EXPERIENCE_BOOTSTRAP = `(function () {
+  "use strict";
+  var w = window;
+  ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "RTCIceTransport", "RTCDtlsTransport", "RTCSctpTransport", "RTCSessionDescription", "RTCIceCandidate"].forEach(function (k) {
+    try { delete w[k]; } catch (e) {}
+    try { Object.defineProperty(w, k, { value: undefined, writable: false, configurable: false }); } catch (e) {}
+  });
+  // A CSP blocks a request, not the name lookup a hint or a refresh starts:
+  // links that ask the browser to reach an address early, and every
+  // <meta http-equiv>, are taken out as they appear, and the setters that
+  // would make one are refused. location itself cannot be frozen (browsers
+  // make it unforgeable); the app's frame-src and its second-load check
+  // stop the navigation.
+  var BAD_REL = /(^|\\s)(preconnect|prefetch|preload|modulepreload|dns-prefetch|prerender)(\\s|$)/i;
+  function bad(n) {
+    if (!n || n.nodeType !== 1) return false;
+    if (n.tagName === "LINK") return BAD_REL.test(n.getAttribute("rel") || "");
+    return n.tagName === "META" && n.hasAttribute("http-equiv");
+  }
+  function scrub(n) {
+    if (!n || n.nodeType !== 1) return;
+    if (bad(n)) { n.remove(); return; }
+    if (n.querySelectorAll) { var list = n.querySelectorAll("link, meta[http-equiv]"); for (var i = 0; i < list.length; i++) if (bad(list[i])) list[i].remove(); }
+  }
+  new MutationObserver(function (records) {
+    records.forEach(function (r) { if (r.type === "attributes") scrub(r.target); else r.addedNodes.forEach(scrub); });
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["rel", "http-equiv"] });
+  var setAttr = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    var n = String(name).toLowerCase();
+    if ((this.tagName === "LINK" && n === "rel" && BAD_REL.test(String(value))) || (this.tagName === "META" && n === "http-equiv")) return;
+    return setAttr.call(this, name, value);
+  };
+  try { Object.defineProperty(HTMLLinkElement.prototype, "rel", { get: function () { return this.getAttribute("rel") || ""; }, set: function (v) { this.setAttribute("rel", v); }, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(HTMLLinkElement.prototype, "relList", { get: function () { return { add: function () {}, remove: function () {}, toggle: function () { return false; }, contains: function () { return false; }, value: "" }; }, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(HTMLMetaElement.prototype, "httpEquiv", { get: function () { return ""; }, set: function () {}, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(w, "open", { value: function () { return null; }, writable: false, configurable: false }); } catch (e) {}
+  var parent = w.parent, token = null, context = null, seq = 0, waits = {}, readyQ = [], held = null;
+  function post(m) { parent.postMessage(m, "*"); }
+  function send(m) { m.token = token; post(m); }
+  function fail(message) {
+    var text = String(message == null ? "" : message).slice(0, 500);
+    if (token === null) { if (held === null) held = text; } else send({ type: "fail", message: text });
+  }
+  w.addEventListener("message", function (e) {
+    if (e.source !== parent) return;
+    var m = e.data;
+    if (!m || typeof m !== "object") return;
+    if (m.type === "init") {
+      if (token !== null || typeof m.token !== "string") return;
+      token = m.token;
+      context = Object.freeze(m.context && typeof m.context === "object" ? m.context : {});
+      if (held !== null) { send({ type: "fail", message: held }); return; }
+      readyQ.splice(0).forEach(function (r) { r(context); });
+      return;
+    }
+    if (token === null || m.token !== token) return;
+    if (m.type === "ping") { send({ type: "pong" }); return; }
+    if (m.type === "result" && typeof m.seq === "number" && waits[m.seq]) {
+      var cb = waits[m.seq];
+      delete waits[m.seq];
+      if (m.ok) cb[0](m.value); else cb[1](new Error(String(m.error || "The call was refused.")));
+    }
+  });
+  w.addEventListener("error", function (e) { fail(e && e.message ? e.message : "The script failed."); });
+  w.addEventListener("unhandledrejection", function (e) { var r = e && e.reason; fail(r && r.message ? r.message : String(r)); });
+  function request(m) {
+    return new Promise(function (resolve, reject) {
+      if (token === null) { reject(new Error("Wait for opensignoff.ready() first.")); return; }
+      m.seq = ++seq;
+      waits[m.seq] = [resolve, reject];
+      send(m);
+    });
+  }
+  var api = Object.freeze({
+    ready: function () { return new Promise(function (r) { if (context) r(context); else readyQ.push(r); }); },
+    call: function (op, args) { return request({ type: "call", op: String(op), args: Array.isArray(args) ? args : [] }); },
+    action: function (name, input) { return request({ type: "action", name: String(name), input: input && typeof input === "object" ? input : {} }); },
+    saveFile: function (data, contentType) {
+      return Promise.resolve(data && typeof data.arrayBuffer === "function" ? data.arrayBuffer() : data).then(function (bytes) {
+        return request({ type: "save", bytes: bytes, contentType: contentType == null ? String((data && data.type) || "") : String(contentType) });
+      });
+    },
+    readFile: function () {
+      return request({ type: "file" }).then(function (r) { return new Blob([r.bytes], { type: String(r.contentType || "") }); });
+    },
+    updateContact: function (patch) { return request({ type: "update", input: patch && typeof patch === "object" ? patch : {} }); },
+    mergeContacts: function (other) { return request({ type: "merge", other: String(other) }); },
+    open: function (target) { if (token !== null) send({ type: "open", target: target }); },
+    resize: function (height) { if (token !== null) send({ type: "resize", height: Number(height) }); },
+    fail: function (message) { fail(message); }
+  });
+  Object.defineProperty(w, "opensignoff", { value: api, writable: false, configurable: false, enumerable: true });
+  post({ type: "hello" });
+})();`;
+async function scriptHash(text2) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
+  let bin = "";
+  for (const b3 of digest) bin += String.fromCharCode(b3);
+  return `'sha256-${btoa(bin)}'`;
+}
+function experienceCsp(origin, hashes) {
+  return [
+    "sandbox allow-scripts",
+    "default-src 'none'",
+    `script-src ${hashes.join(" ")}`,
+    "style-src 'unsafe-inline'",
+    `img-src data: blob: ${origin}/api/files/`,
+    "font-src data:",
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "object-src 'none'",
+    "manifest-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'"
+  ].join("; ");
+}
+var EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), publickey-credentials-get=(), clipboard-read=(), clipboard-write=(), picture-in-picture=(), fullscreen=(), autoplay=(), web-share=(), screen-wake-lock=(), idle-detection=(), storage-access=(), local-fonts=(), window-management=(), publickey-credentials-create=(), otp-credentials=()";
+async function experienceResponse(o3) {
+  if (EXPERIENCE_SCRIPT_BREAK.test(o3.code)) return null;
+  const code = o3.code.replace(/\r\n?/g, "\n");
+  const hashes = [await scriptHash(EXPERIENCE_BOOTSTRAP), await scriptHash(code)];
+  const html = `<!DOCTYPE html>${o3.root}<head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${o3.style}<script>${EXPERIENCE_BOOTSTRAP}</script></head><body><script>${code}</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": experienceCsp(o3.origin, hashes),
+      "permissions-policy": EXPERIENCE_PERMISSIONS,
+      // The browser looks up no address ahead of time for this document.
+      "x-dns-prefetch-control": "off",
+      "cross-origin-resource-policy": "same-origin",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer"
+    }
+  });
+}
+var FAILURE_REASONS = { timeout: "did not start in time", crash: "stopped with an error", unresponsive: "stopped answering", navigated: "tried to leave its frame" };
+var MOUNT_WORDS = {
+  "media.view": "a view of Media",
+  "contacts.view": "a view of Contacts",
+  "kind.view": "a view of a list",
+  "file.panel": "a panel on each file",
+  "contact.panel": "a panel on each contact",
+  "thing.panel": "a panel on each item",
+  "file.editor": "an editor for files (Open with)",
+  "contact.editor": "an editor for contacts (Open with)"
+};
+
+// worker/kernel/mounts.ts
+function mountActions(installed, where) {
+  return installed.flatMap((p) => {
+    const names = p.manifest[where]?.actions ?? [];
+    const defs = new Map(p.manifest.actions.map((a2) => [a2.name, a2]));
+    return names.flatMap((n3) => {
+      const a2 = defs.get(n3);
+      if (!a2) return [];
+      const input2 = a2.input?.map((f3) => ({ ...f3, ...f3.to ? { to: f3.to.includes(".") ? f3.to : `${p.name}.${f3.to}` } : {} }));
+      return [{ plugin: p.name, displayName: p.displayName, name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {}, ...input2 ? { input: input2 } : {} }];
+    });
+  });
+}
+function mountsOf(manifest, action) {
+  const out = [];
+  if (manifest.media?.actions?.includes(action)) out.push("fileId");
+  if (manifest.contacts?.actions?.includes(action)) out.push("contactId");
+  return out;
+}
+
+// worker/kernel/contact-save.ts
+var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
+var listed = (words) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+function summary(saved, by) {
+  const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f3) => FIELD_WORDS[f3]))}`;
+  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : by.via === "editor" ? ` in the editor of plugin ${by.plugin ?? "?"}` : ""}`;
+}
+var CONTACT_INPUT_FIELDS = ["name", "email", "phone"];
+function contactInputOf(body) {
+  const unknown = Object.keys(body).find((k2) => !CONTACT_INPUT_FIELDS.includes(k2));
+  if (unknown !== void 0) throw new CrmInputError(`unknown field ${unknown}`);
+  const { name, ...rest } = body;
+  return typeof name === "string" && name.trim() === "" ? rest : body;
+}
+function addressChanges(saved) {
+  const before2 = saved.before;
+  if (before2 === null) return null;
+  const changes = {};
+  for (const k2 of ["email", "phone"]) if (saved.fields.includes(k2)) changes[k2] = { from: before2[k2], to: saved.contact[k2] };
+  return Object.keys(changes).length > 0 ? changes : null;
+}
+async function saveContactByUser(env, input2, by, how = {}) {
+  const ownersChange = by.via === "app" && by.role === "owner" && how.id !== void 0;
+  const keepsAddress = ownersChange ? void 0 : ({ contactId, channel }) => stoppedOn(env, contactId, channel);
+  const saved = how.id === void 0 ? await saveContact(env, CORE_REQUESTER, input2, null, keepsAddress) : await updateContact(env, CORE_REQUESTER, how.id, input2, null, keepsAddress);
+  await noteOnTimeline(env, saved, by);
+  return saved;
+}
+async function addContactByUser(env, input2, by) {
+  const added = await addContact(env, CORE_REQUESTER, input2);
+  await noteOnTimeline(env, added, by);
+  return added;
+}
+async function noteOnTimeline(env, saved, by) {
+  if (!saved.changed) return;
+  const changes = addressChanges(saved);
+  await appendHistory(env, CORE_REQUESTER, saved.contact.id, {
+    kind: "contact.saved",
+    summary: summary(saved, by),
+    data: { by: by.userId, via: by.via, ...by.plugin ? { plugin: by.plugin } : {}, created: saved.created, fields: saved.fields, ...changes ? { changes } : {} }
+  });
+}
 
 // node_modules/smol-toml/dist/error.js
 function getLineColFromPtr(string, ptr) {
@@ -42429,12 +43617,15 @@ export {
   RESERVED_NAMES,
   credentialWire,
   credentialPlaceholder,
+  experienceFile,
+  experienceKind,
   pageComponents,
   MAX_UNGROUPED_FIELDS,
   layoutWarnings,
   effectiveScopes,
   bindingsFor,
   validateBundle,
+  SENSITIVE_INPUT_MESSAGE,
   PAGE_MENU_MESSAGE,
   triggerText,
   missingEventScopes,
@@ -42442,6 +43633,15 @@ export {
   pagePathProblem,
   migrationFiles,
   validateUpgrade,
+  EXPERIENCE_OPS,
+  parseChannelCall,
+  channelRefusal,
+  fileSaveRefusal,
+  CHANNEL_LIMIT,
+  CallWindow,
+  experienceResponse,
+  FAILURE_REASONS,
+  MOUNT_WORDS,
   database,
   schemaRefusal,
   register,
@@ -42486,6 +43686,7 @@ export {
   isLogCursor,
   readPluginLog,
   prunePluginLog,
+  emitCoreEvent,
   causeForHandler,
   mayReceiveNow,
   CrmInputError,
@@ -42493,10 +43694,7 @@ export {
   getContacts,
   findContacts,
   AddressKept,
-  saveContact,
-  addContact,
   ContactUnknown,
-  updateContact,
   appendHistory,
   getHistory,
   suppressedText,
@@ -42518,7 +43716,6 @@ export {
   ConsentRefused,
   recordByUser,
   MCP_AGREED_ROLES,
-  stoppedOn,
   standingStop,
   recordThroughMcp,
   consentFor,
@@ -42542,6 +43739,10 @@ export {
   mediaSettings,
   setMediaSettings,
   mediaUsage,
+  statedLength,
+  saveVersion,
+  fileVersions,
+  removeVersion,
   uploadRequest,
   base64Length,
   uploadBase64,
@@ -42563,6 +43764,19 @@ export {
   appStylesheet,
   frameStyle,
   themeSample,
+  SearchInputError,
+  contactListConditions,
+  contactFilters,
+  searchContacts,
+  declaredFileFields,
+  setFileFields,
+  fileFieldsView,
+  fileFilters,
+  fileFieldConditions,
+  clearLeftoverFileFields,
+  deleteFileFieldValuesOf,
+  mountActions,
+  mountsOf,
   shellLookups,
   hiddenChars,
   PUBLISH_SCOPE,
@@ -42570,9 +43784,8 @@ export {
   getBusinessIdentity,
   setBusinessIdentity,
   livePages,
+  askRepublish,
   unpublishPage,
-  SearchInputError,
-  searchContacts,
   actionInputProblems,
   withoutEmptyInputs,
   handleUnsubscribe,
@@ -42639,6 +43852,9 @@ export {
   requestUninstall,
   withdrawLeftovers,
   deleteKeptData,
+  contactInputOf,
+  saveContactByUser,
+  addContactByUser,
   ApprovalInputError,
   checkApprovalRequest,
   CALL_LIMIT_MS,
@@ -42660,6 +43876,9 @@ export {
   isPreviewId,
   previewSupervisor,
   PREVIEW_STUB_CLASSES,
+  PREVIEW_MADE_ID,
+  previewContactExists,
+  previewFileExists,
   previewTables,
   previewOp,
   previewEffects,

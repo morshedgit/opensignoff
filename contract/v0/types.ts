@@ -504,9 +504,10 @@ export interface ActivityReport {
 // #262): the workspace's files, stored by the kernel. A plugin sees details,
 // never bytes, and refers to a file by its id or its publicPath. A page or
 // an email uses a file by linking its publicPath on the business site
-// (`<public origin>/_os/m/<id>/<name>`); the card shows every file it uses,
-// and the yes makes exactly those public. A raster image is shown in place;
-// any other file (SVG and PDF included) is a download.
+// (`<public origin>/_os/m/<id>/v<n>/<name>`); the card shows every file it
+// uses, the ask pins each to its current version, and the yes makes exactly
+// those versions public. A raster image is shown in place; any other file
+// (SVG and PDF included) is a download.
 export type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";
 export interface MediaFile {
   readonly id: string;
@@ -523,7 +524,11 @@ export interface MediaFile {
   readonly addedAt: string;
   // Same origin, for the app's screens (a signed-in person).
   readonly previewUrl: string;
-  // The path on the business site; answered once the file is public.
+  // The current version, from 1 (added since 0.7, issue #297: an editor with
+  // media.write saves new versions).
+  readonly version: number;
+  // The path on the business site, naming the current version
+  // (/_os/m/<id>/v<n>/<name>); answered once that version is public.
   readonly publicPath: string;
   readonly public: boolean;
 }
@@ -541,6 +546,21 @@ export interface MediaImport {
   // file: a newer copy is a new id, and anything that uses it needs a new
   // approval.
   import(request: { url: string; name?: string }): Promise<MediaFile>;
+}
+// media.fields (added since 0.7, issue #295): the plugin's own details on
+// files, declared in manifest.media.fields. Values by field name: text,
+// longtext, choice and date (YYYY-MM-DD) are strings, number a finite
+// number, boolean true or false, tags a list of strings. A plugin reads and
+// writes only the fields it declares.
+export type FileFieldValue = string | number | boolean | readonly string[];
+export interface MediaFields {
+  // The plugin's own values on the file (fields without a value are
+  // absent), or null when there is no such file.
+  getFileFields(fileId: string): Promise<Readonly<Record<string, FileFieldValue>> | null>;
+  // Sets each named field; null clears it. All or nothing: an undeclared
+  // field or a value that does not fit its type refuses the whole call.
+  // Returns the values after the write.
+  setFileFields(fileId: string, values: Readonly<Record<string, FileFieldValue | null>>): Promise<Readonly<Record<string, FileFieldValue>>>;
 }
 
 // The store (docs/store.md). A thing of a kind a plugin declares under
@@ -593,6 +613,10 @@ export interface ScopeBindings {
   "activity.report": { ACTIVITY: ActivityReport };
   "media.read": { MEDIA: MediaRead };
   "media.import": { MEDIA: MediaImport };
+  "media.fields": { MEDIA: MediaFields };
+  // Added since 0.7 (issue #297): no stub; editors (file.editor) save through
+  // the experience channel, as the signed-in person.
+  "media.write": {};
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -669,4 +693,92 @@ export interface Plugin<S extends ScopeName = never> {
   crons?: Record<string, CronHandler<S>["handle"]>;
   // Called when an approval this plugin caused is decided. No scope needed.
   approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Experience frames (added since 0.7, issue #296; docs/contract.md section 6b)
+//
+// A manifest experience runs experiences/<id>.js: plain JavaScript (no
+// TypeScript, no imports, no modules), run as a classic script in a frame
+// with `sandbox="allow-scripts"` and an opaque origin. Its CSP blocks
+// every request (no fetch, XHR, WebSocket, beacon, remote script, style,
+// font or image; the browser may still look up web addresses the code
+// names, which can leak small amounts of what it reads), no forms, no popups, no nested frames and no workers, and
+// the opaque origin has no cookies or storage. Images load only from data:
+// and blob: URLs and from the signed file addresses MEDIA results carry.
+// The only way to data is `window.opensignoff` below: every call goes to
+// the kernel, which checks it against this plugin's scopes and the
+// signed-in person's role, limits how many calls a person makes, and writes
+// each to the plugin log. Text in the results that a person or another
+// system wrote is wrapped as untrusted (UntrustedText): put it in the page
+// with textContent, never innerHTML.
+//
+// The app draws "From the plugin <name> (<id>)" above the frame, outside it.
+// A frame may not ask for passwords, keys or payment details (the validator
+// warns on password and card fields). If the code throws, never connects,
+// or stops answering, the app shows its own screen instead and logs the
+// failure in the plugin log.
+// ---------------------------------------------------------------------------
+
+// file.editor and contact.editor (added since 0.7, issue #297): "Open with"
+// on one file or contact; the frame may also write to it (below).
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
+
+// Where the frame is. `kind` for kind.view and thing.panel; `id` for a
+// panel or an editor: the file's, contact's or thing's id.
+export type ExperienceContext = {
+  readonly plugin: string;
+  readonly experience: string;
+  readonly mount: ExperienceMount;
+  readonly kind?: string;
+  readonly id?: string;
+  // The person's role, to show or hide controls (the kernel checks every
+  // call itself).
+  readonly role: "owner" | "marketer" | "staff";
+};
+
+// The calls a frame may make: the read methods of this plugin's own stubs,
+// with the same arguments and results. Each needs the scope it needs in
+// worker.ts (MEDIA: media.read; CRM: crm.contacts.read; STORE: store.read).
+// In MEDIA results a raster image's previewUrl is signed for 10 minutes so
+// an <img> in the frame can load it.
+export type ExperienceOp = "MEDIA.list" | "MEDIA.get" | "CRM.getContact" | "CRM.findContacts" | "CRM.searchContacts" | "STORE.list" | "STORE.get";
+
+export interface ExperienceApi {
+  // Resolves once the app has connected the frame, with where it is.
+  ready(): Promise<ExperienceContext>;
+  // One read, for example call("MEDIA.list", [{ type: "image", limit: 50 }]).
+  call(op: ExperienceOp, args: JsonValue[]): Promise<JsonValue>;
+  // Runs one of the actions the manifest lists for this experience as the
+  // signed-in person (its roles apply) and returns what it returns.
+  action(name: string, input: JsonObject): Promise<JsonValue>;
+  // Opens a core screen in the app: a file, a contact or a thing.
+  open(target: { readonly file: string } | { readonly contact: string } | { readonly kind: string; readonly id: string }): void;
+  // Asks the app for a frame this tall, in CSS pixels (120 to 4000).
+  resize(height: number): void;
+  // Gives up: the app shows its own screen and logs the message.
+  fail(message: string): void;
+  // Issue #297, a file.editor only (scope media.write; an Owner or a
+  // Marketer): saves `data` as the newest version of the file the editor
+  // was opened on, and returns the file's details. The kernel checks it as
+  // an upload (the type from the bytes, the size limits); a raster image's
+  // new version must be a raster image too, any other file keeps its type.
+  // A file nothing uses changes in place; one that a page or an email uses
+  // keeps the version that was approved until a person asks for a new
+  // sign-off. An editor never publishes.
+  saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;
+  // Issue #297, a file.editor only: the current bytes of the file the
+  // editor was opened on, read by the app and passed over the channel (the
+  // kernel sends no CORS header, so a frame cannot read an image's pixels
+  // from its address). Draw it with createImageBitmap or a blob: URL.
+  readFile(): Promise<Blob>;
+  // Issue #297, a contact.editor only (scope crm.contacts.write): changes
+  // the name, email or phone of the contact the editor was opened on, as
+  // the person, noted on its timeline with this plugin's name.
+  updateContact(patch: { readonly name?: string; readonly email?: string; readonly phone?: string }): Promise<JsonValue>;
+  // Issue #297, a contact.editor only: asks to merge the contact `otherId`
+  // into the one the editor was opened on. The app shows its own dialog with
+  // both contacts; only the person's confirmation merges them (an Owner or a
+  // Marketer). Resolves with { merged: false } when the person declines.
+  mergeContacts(otherId: string): Promise<JsonValue>;
 }

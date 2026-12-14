@@ -10,6 +10,7 @@
 //   worker.ts                required
 //   migrations/NNNN_name.sql zero or more, numbered 0001, 0002, ... with no gaps
 //   icon.svg or icon.png     optional, the plugin's icon (issue #270, icon.ts)
+//   experiences/<id>.js      one per manifest experience (issue #296)
 //
 // Every rule reports a stable `code`; tests assert on codes, and the builder
 // can show `message` to the AI so it can fix the bundle.
@@ -125,20 +126,58 @@ export type Manifest = {
   workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
   // Details the plugin keeps on contacts.
   contactFields?: ContactFieldDecl[];
+  // Issue #295 (added since 0.7): what the plugin adds to the app's Media
+  // and Contacts screens: details it keeps on files, and actions on a file
+  // or a contact.
+  media?: { fields?: FileFieldDecl[]; actions?: string[] };
+  contacts?: { actions?: string[] };
   // Its own kinds of thing in the store (docs/store.md).
   store?: StoreDecl;
   // Issue #259: design values for the app, and how the app lays out what
   // plugins add (contract/v0/theme.ts).
   theme?: ThemeDecl;
   layout?: LayoutDecl;
+  // Issue #296: the plugin's own script on core screens.
+  experiences?: ExperienceDecl[];
 };
+
+// Issue #296 (added since 0.7): an experience frame and where it mounts. A
+// view mode replaces a core list (Media, Contacts, a kind's list); a panel
+// is a tab on one file, contact or thing. Its code is experiences/<id>.js.
+// Issue #297 (added since 0.7): an editor is "Open with" on one file or
+// contact, a frame that may also write to it through the channel.
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
+export type ExperienceDecl = { id: string; title: string; description?: string; mount: ExperienceMount; kind?: string; actions?: string[] };
+export const EXPERIENCE_MOUNTS: readonly ExperienceMount[] = ["media.view", "contacts.view", "kind.view", "file.panel", "contact.panel", "thing.panel", "file.editor", "contact.editor"];
+// The scope each mount needs: without it the frame could read nothing of
+// the screen it sits on; an editor needs the write scope of what it edits.
+export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
+  "media.view": "media.read",
+  "file.panel": "media.read",
+  "contacts.view": "crm.contacts.read",
+  "contact.panel": "crm.contacts.read",
+  "kind.view": "store.read",
+  "thing.panel": "store.read",
+  "file.editor": "media.write",
+  "contact.editor": "crm.contacts.write",
+};
+export const experienceFile = (id: string): string => `experiences/${id}.js`;
+const EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
+export const MAX_EXPERIENCE_BYTES = 256 * 1024;
+// The kernel puts the code inside a <script> element: text that would end
+// it or open an HTML comment in it is refused, never rewritten.
+// NUL is refused too: the HTML parser changes it, so the script's hash in
+// the CSP would no longer match.
+export const EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
+// The kind a kind.view or thing.panel names, as its full name.
+export const experienceKind = (plugin: string, kind: string): string => (kind.includes(".") ? kind : `${plugin}.${kind}`);
 
 // The kinds a plugin declares (docs/store.md).
 // `image` (added since 0.7, issue #288): the id of a raster image in the
 // workspace's files.
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; preview?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -156,14 +195,20 @@ export type MenuDecl = { section: string; order?: number };
 // each card; `meta`, up to 3 fields (choice, date, number, link) shown as
 // chips; `people`, a json field holding contact ids (avatars) or a number
 // field (a count).
-export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView; cover?: string; meta?: string[]; people?: string };
+// Issue #301 (added since 0.7): `card`, a query action called with { ids }
+// that draws each thing's card as sanitized HTML; `empty`, a View shown when
+// the list has no things.
+export type ListDecl = { columns?: string[]; status?: string; actions?: string[]; view?: ListView; cover?: string; meta?: string[]; people?: string; card?: string; empty?: string };
 // The field types a card's meta chips show.
 export const META_FIELD_TYPES: readonly StoreFieldType[] = ["choice", "date", "number", "link"];
 // How the app lays out one thing's screen (issue #260, docs/store.md section 1):
 // summary fields first, then groups that fold, then the rest under "More".
 // Issue #289: `related`, tables of records a query action gives for the
 // thing ({ id }); `actions`, buttons on the thing's screen.
-export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[] };
+// Issue #301 (added since 0.7): `view`, a View that is the main content of a
+// saved thing's screen (the form moves behind Edit); `code`, fields in no
+// group and not in the summary, edited only behind the Code button.
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[]; view?: string; code?: string[] };
 export type RelatedDecl = { title: string; source: string; columns: { field: string; label: string; format?: "text" | "number" | "currency" | "date" | "datetime" | "badge" }[]; empty?: string };
 
 // Why a menu section label cannot be used, or null. A label may hold no
@@ -207,6 +252,54 @@ export function contactFieldProblem(field: ContactFieldDecl, value: unknown): st
       return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
     case "choice":
       return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o) => JSON.stringify(o)).join(", ")}`;
+    default:
+      return `${(field as { name: string }).name} has an unknown type`;
+  }
+}
+
+// Issue #295 (added since 0.7): a detail a plugin keeps on files, typed like
+// a store field, plus `tags` (a list of short labels) for Media's filters.
+// The kernel stores the values under "<plugin>.<name>".
+export type FileFieldType = "text" | "longtext" | "number" | "boolean" | "date" | "choice" | "tags";
+export type FileFieldDecl = { name: string; title: string; description?: string; type: FileFieldType; max?: number; min?: number; options?: string[] };
+export type FileFieldValue = string | number | boolean | string[];
+export const FILE_FIELD_DEFAULT_MAX: Partial<Record<FileFieldType, number>> = { text: 200, longtext: 2000 };
+export const FILE_FIELD_TEXT_CEILING = 5000;
+export const FILE_TAGS_MAX = 20;
+export const FILE_TAG_MAX = 40;
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+const CONTROL_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+// Why `value` cannot be stored in `field`, or null. Shared by the kernel's
+// MEDIA stub, the app's route and the preview, so a value that passes once
+// passes everywhere. A text is never empty: null clears a field.
+export function fileFieldProblem(field: FileFieldDecl, value: unknown): string | null {
+  const max = field.max ?? FILE_FIELD_DEFAULT_MAX[field.type];
+  switch (field.type) {
+    case "text":
+      return typeof value === "string" && value.trim() !== "" && value.length <= max! && !LINE_BREAK.test(value) && !CONTROL_CHAR.test(value) ? null : `${field.name} is a text field: one line of 1 to ${max} characters`;
+    case "longtext":
+      return typeof value === "string" && value.trim() !== "" && value.length <= max! && !CONTROL_CHAR.test(value.replace(/[\t\r]/g, "")) ? null : `${field.name} is a longtext field: 1 to ${max} characters`;
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${field.name} is a number field: a finite number`;
+      if (field.min !== undefined && value < field.min) return `${field.name} must be at least ${field.min}`;
+      if (field.max !== undefined && value > field.max) return `${field.name} must be at most ${field.max}`;
+      return null;
+    case "boolean":
+      return typeof value === "boolean" ? null : `${field.name} is a boolean field: true or false`;
+    case "date":
+      return typeof value === "string" && isCalendarDay(value) ? null : `${field.name} is a date field: a calendar day as YYYY-MM-DD`;
+    case "choice":
+      return typeof value === "string" && (field.options ?? []).includes(value) ? null : `${field.name} is a choice field: one of ${(field.options ?? []).map((o) => JSON.stringify(o)).join(", ")}`;
+    case "tags": {
+      const ok =
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= FILE_TAGS_MAX &&
+        value.every((t) => typeof t === "string" && t.trim() === t && t.length >= 1 && t.length <= FILE_TAG_MAX && !t.includes(",") && !LINE_BREAK.test(t) && !CONTROL_CHAR.test(t)) &&
+        new Set(value).size === value.length;
+      return ok ? null : `${field.name} is a tags field: a list of 1 to ${FILE_TAGS_MAX} different tags, each one line of 1 to ${FILE_TAG_MAX} characters with no comma and no spaces at either end`;
+    }
     default:
       return `${(field as { name: string }).name} has an unknown type`;
   }
@@ -325,8 +418,10 @@ export function validateBundle(files: Bundle): BundleReport {
       add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
     } else if (file.startsWith("migrations/")) {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
+    } else if (file.startsWith("experiences/")) {
+      if (!EXPERIENCE_FILE.test(file)) add("experience.file", file, "", "experience files are named experiences/<id>.js, after the id of one of the manifest's experiences");
     } else if (!["manifest.json", "ui.json", "worker.ts", ...ICON_FILES].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql and an optional icon.svg or icon.png");
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, and experiences/<id>.js for each of the manifest's experiences");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -357,6 +452,7 @@ export function validateBundle(files: Bundle): BundleReport {
   }
 
   checkMigrations(files, add);
+  checkExperienceFiles(files, manifestOk ? (manifest as Manifest) : undefined, add);
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
@@ -368,7 +464,47 @@ export function validateBundle(files: Bundle): BundleReport {
 // `tooLarge`: the bundle is already refused as bundle.too-large, so worker.ts
 // is not read for the page warnings (issue #287 review).
 export function bundleWarnings(files: Bundle, ui: unknown, tooLarge = false): BundleWarning[] {
-  return [...fixedStyleWarnings(files, ui), ...(tooLarge ? [] : pageDataWarnings(files, ui))];
+  return [...fixedStyleWarnings(files, ui), ...(tooLarge ? [] : pageDataWarnings(files, ui)), ...sensitiveInputWarnings(files)];
+}
+
+// Issue #296: a frame may not ask for passwords, keys or payment details.
+// The validator reads each experience's code as text and warns on the
+// obvious signs: a password input, a card or password autocomplete token,
+// and the words of a card form. A warning, shown on the install card; code
+// that builds such a field some other way is not seen.
+export const SENSITIVE_INPUT_MESSAGE = "A plugin may not ask for passwords, keys or payment details in its frames.";
+const SENSITIVE_INPUT = [
+  { re: /type\s*[=:]\s*["'`]?password\b/i, what: "a password field" },
+  { re: /\b(?:cc-number|cc-csc|cc-exp(?:-month|-year)?|cc-name|current-password|new-password|one-time-code)\b/i, what: "a card or password autocomplete value" },
+  { re: /\b(?:card\s*number|credit\s*card|cvv|cvc|card\s*security\s*code|iban|api[\s_-]*key|secret[\s_-]*key|your\s+password)\b/i, what: "words of a password, key or card form" },
+];
+export function sensitiveInputWarnings(files: Bundle): BundleWarning[] {
+  const out: BundleWarning[] = [];
+  for (const [file, text] of Object.entries(files)) {
+    if (!EXPERIENCE_FILE.test(file) || typeof text !== "string") continue;
+    // Comments say nothing about what the frame shows.
+    const code = stripJsComments(text);
+    const found = SENSITIVE_INPUT.filter((s) => s.re.test(code)).map((s) => s.what);
+    if (found.length) out.push({ code: "experience.sensitive-input", file, message: `${file} seems to ask for something secret (${found.join("; ")}). ${SENSITIVE_INPUT_MESSAGE}` });
+  }
+  return out;
+}
+
+// Issue #296: one code file per declared experience, none without one, each
+// at most MAX_EXPERIENCE_BYTES and never able to end the kernel's <script>.
+function checkExperienceFiles(files: Bundle, m: Manifest | undefined, add: Add): void {
+  const declared = new Set((m?.experiences ?? []).map((e) => e.id));
+  for (const [file, text] of Object.entries(files)) {
+    const id = EXPERIENCE_FILE.exec(file)?.[1];
+    if (id === undefined) continue;
+    if (m && !declared.has(id)) add("experience.file", file, "", `no experience in the manifest has the id "${id}"`);
+    if (new TextEncoder().encode(text).length > MAX_EXPERIENCE_BYTES) add("experience.too-large", file, "", `an experience's code is at most ${MAX_EXPERIENCE_BYTES} bytes`);
+    const brk = EXPERIENCE_SCRIPT_BREAK.exec(text);
+    if (brk) add("experience.script-break", file, `line ${text.slice(0, brk.index).split("\n").length}`, brk[0] === "\u0000" ? "the code may not contain a NUL character" : `the code may not contain "${brk[0]}": the kernel runs it inside a <script> element (write "<\\/script" or "<\\!--" in a string)`);
+  }
+  (m?.experiences ?? []).forEach((e, i) => {
+    if (typeof files[experienceFile(e.id)] !== "string") add("experience.file", "manifest.json", `/experiences/${i}/id`, `the bundle has no ${experienceFile(e.id)} for this experience`);
+  });
 }
 
 function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
@@ -382,10 +518,11 @@ function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
 
-// Issue #287: a page manages the plugin itself; what it keeps for the user
-// is a kind, edited on the kind's own screens. A ui.json page with a menu
-// is refused (ui.page-menu) with this message.
-export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. Put user data in a kind.";
+// Issues #287 and #295: a page manages the plugin itself; user data appears
+// only inside the app's own screens, through the mounts the contract
+// declares (a kind's screens, fields and actions in Media and Contacts). A
+// ui.json page with a menu is refused (ui.page-menu) with this message.
+export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. User data appears only in the app's own screens: put it in a kind, or in file or contact fields.";
 
 // How much reading the page check may do for one bundle, in characters
 // scanned. Every pass over worker.ts is linear; this bounds what nesting
@@ -401,9 +538,9 @@ export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this pl
 // name in the same file, with the kind written as a literal "<plugin>.<kind>"
 // for a read (a save or delete can only reach the plugin's own kinds, so
 // any is counted). A kind held in a variable, or a call through anything
-// else, is not seen. A View that a kind names as its preview or its approval
-// card's samples, and a Home StatCard, are the kind's own screens and are
-// not counted.
+// else, is not seen. A View that a kind names as its detail.view, its
+// list.empty or its approval card's samples, and a Home StatCard, are the
+// kind's own screens and are not counted.
 function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   let m: unknown;
@@ -417,7 +554,7 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   if (!obj(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
   const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
   if (!kinds.length) return [];
-  const exempt = new Set<unknown>(kinds.flatMap((k) => [k.preview, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
+  const exempt = new Set<unknown>(kinds.flatMap((k) => [obj(k.detail) ? k.detail.view : undefined, obj(k.list) ? k.list.empty : undefined, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
   const out: BundleWarning[] = [];
   try {
     const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
@@ -777,6 +914,34 @@ function checkManifest(m: Manifest, add: Add): void {
     add("manifest.contact-field", F, "/scopes", "crm.fields.write is declared but the manifest lists no contactFields");
   }
 
+  // Issue #295: file fields and their scope come together, as contact
+  // fields do.
+  if (m.media?.fields) {
+    needScope("media.fields", "/media/fields", "media.fields");
+    unique(m.media.fields, "/media/fields", "name");
+    m.media.fields.forEach((f, i) => {
+      const at = `/media/fields/${i}`;
+      if ((f.type === "choice") !== (f.options !== undefined)) add("manifest.file-field", F, at, "options belong to a choice field, and a choice field needs them");
+      if (f.min !== undefined && f.type !== "number") add("manifest.file-field", F, `${at}/min`, "min is only for number fields");
+      if (f.max !== undefined && !["text", "longtext", "number"].includes(f.type)) add("manifest.file-field", F, `${at}/max`, "max is only for text, longtext and number fields");
+      if (f.max !== undefined && (f.type === "text" || f.type === "longtext") && !(Number.isInteger(f.max) && f.max >= 1 && f.max <= FILE_FIELD_TEXT_CEILING)) add("manifest.file-field", F, `${at}/max`, `the most characters is a whole number from 1 to ${FILE_FIELD_TEXT_CEILING}`);
+    });
+  }
+  // Issue #295: actions on a file or a contact are the plugin's own, take
+  // the id under fileId or contactId (the app sends it), and ask for
+  // nothing under that name.
+  const mountActions = (names: string[] | undefined, path: string, key: "fileId" | "contactId", what: string) =>
+    (names ?? []).forEach((n, i) => {
+      const a = actions.get(n);
+      if (!a) return add("manifest.mount-action", F, `${path}/${i}`, `no action named "${n}"`);
+      const props = (a.inputSchema.properties ?? {}) as Record<string, unknown>;
+      if (!Object.hasOwn(props, key)) add("manifest.mount-action", F, `${path}/${i}`, `"${n}" runs on a ${what}: its inputSchema needs a ${key} property (the app sends the ${what}'s id under it)`);
+      const j = (a.input ?? []).findIndex((f) => f.name === key);
+      if (j >= 0) add("manifest.action-input", F, `/actions/${m.actions.indexOf(a)}/input/${j}/name`, `an input may not be named "${key}": the app sends the ${what}'s id under it`);
+    });
+  mountActions(m.media?.actions, "/media/actions", "fileId", "file");
+  mountActions(m.contacts?.actions, "/contacts/actions", "contactId", "contact");
+
   // Per-action roles. An Owner can always run every
   // action, so a list that leaves the Owner out is refused rather than
   // silently widened.
@@ -818,6 +983,22 @@ function checkManifest(m: Manifest, add: Add): void {
   });
   m.layout?.lists?.forEach((l, i) => {
     if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
+  });
+
+  // Issue #296: experience frames. Ids are unique, a kind is named exactly
+  // where the mount is about a kind, and the mount's read scope is held.
+  const ownKinds = new Set((m.store?.kinds ?? []).map((k) => k.name));
+  (m.experiences ?? []).forEach((e, i) => {
+    const at = `/experiences/${i}`;
+    if ((m.experiences ?? []).findIndex((o) => o.id === e.id) !== i) add("manifest.duplicate-name", F, `${at}/id`, `"${e.id}" is declared twice`);
+    const aboutKind = e.mount === "kind.view" || e.mount === "thing.panel";
+    if (aboutKind && e.kind === undefined) add("manifest.experience", F, at, `a ${e.mount} names its kind`);
+    if (!aboutKind && e.kind !== undefined) add("manifest.experience", F, `${at}/kind`, `kind belongs to kind.view and thing.panel only`);
+    if (aboutKind && e.kind !== undefined && !ownKinds.has(e.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e.kind)) add("manifest.experience", F, `${at}/kind`, `${e.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    needScope(EXPERIENCE_MOUNT_SCOPE[e.mount], `${at}/mount`, `an experience on ${e.mount}`);
+    (e.actions ?? []).forEach((name, j) => {
+      if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
+    });
   });
 }
 
@@ -866,6 +1047,15 @@ function checkStore(m: Manifest, add: Add): void {
         if (!t || !META_FIELD_TYPES.includes(t)) bad(`/kinds/${i}/list/meta/${j}`, `meta must name ${k.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n}" is not one`);
       });
       if (l.people !== undefined && typeOf(l.people) !== "json" && typeOf(l.people) !== "number") bad(`/kinds/${i}/list/people`, `people must name one of ${k.name}'s json fields (a list of contact ids) or number fields (a count)`);
+      // Issue #301: cards come from one of the plugin's own query actions,
+      // called with { ids }.
+      if (l.card !== undefined) {
+        const a = m.actions.find((x) => x.name === l.card);
+        const at = `/kinds/${i}/list/card`;
+        if (!a) bad(at, `no action named "${l.card}" in manifest.json`);
+        else if (a.kind !== "query") bad(at, `"${l.card}" is a command; cards come from a query action`);
+        else if (!Object.hasOwn((a.inputSchema.properties ?? {}) as Record<string, unknown>, "ids")) bad(at, `"${l.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
+      }
     }
     // An approvable kind: its card lists its own fields, and it names either
     // its audience (a json field) or its trigger (each time it fires, the item
@@ -908,6 +1098,13 @@ function checkStore(m: Manifest, add: Add): void {
       });
       (d.actions ?? []).forEach((a, j) => {
         if (!actionNames.has(a)) bad(`/kinds/${i}/detail/actions/${j}`, `no action named "${a}" in manifest.json`);
+      });
+      // Issue #301: code fields are the kind's own, in no group and not in
+      // the summary: they leave the form for the Code panel.
+      (d.code ?? []).forEach((f, j) => {
+        const at = `/kinds/${i}/detail/code/${j}`;
+        if (!names.has(f)) bad(at, `${k.name} has no field "${f}"`);
+        else if (named.has(f)) bad(at, `field "${f}" is in the detail summary or a group; a code field is in neither`);
       });
     }
   });
@@ -1083,11 +1280,14 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
       }
     });
   });
-  // A kind's preview names one of this plugin's Views (docs/store.md).
+  // A kind's detail.view and list.empty name this plugin's Views (docs/store.md).
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
   const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "StatCard").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
-    if (k.preview !== undefined && !views.has(k.preview)) add("manifest.store", "manifest.json", `/store/kinds/${i}/preview`, `no View with id "${k.preview}" in ui.json`);
+    // Issue #301: a kind's main view and its list's empty state are Views
+    // of this plugin's ui.json.
+    if (k.detail?.view !== undefined && !views.has(k.detail.view)) add("manifest.store", "manifest.json", `/store/kinds/${i}/detail/view`, `no View with id "${k.detail.view}" in ui.json`);
+    if (k.list?.empty !== undefined && !views.has(k.list.empty)) add("manifest.store", "manifest.json", `/store/kinds/${i}/list/empty`, `no View with id "${k.list.empty}" in ui.json`);
     // Issue #289: a kind's stats are StatCards of this plugin's ui.json.
     (k.stats ?? []).forEach((id, j) => {
       if (!statCards.has(id)) add("manifest.store", "manifest.json", `/store/kinds/${i}/stats/${j}`, `no StatCard with id "${id}" in ui.json`);
@@ -1239,20 +1439,74 @@ function importMessage(specifier: string): string {
 }
 
 // Replaces // and /* */ comments with spaces (newlines kept) while leaving
-// strings and template literals alone.
+// strings, template literals and regex literals alone (issue #282). A "/"
+// starts a regex when the last significant character is an operator or
+// punctuator, a keyword like return, or nothing; after an identifier, number,
+// ")", "]" or a string it is division. Linear: a regex scan that finds no end
+// on its line is not retried before that line ends.
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+
 export function stripJsComments(src: string): string {
-  let out = "";
+  const parts: string[] = [];
   let i = 0;
+  let last = ""; // last significant character emitted
+  let lastWord = ""; // the identifier it ended, if any
+  let noRegexBefore = 0;
+  const parens: boolean[] = []; // for each open "(": did it follow if/while/for/with
+  let afterControlParen = false; // the last significant character is the ")" of one
+  const isWordChar = (ch: string) => /[\w$]/.test(ch);
+  const regexAllowed = (): boolean => {
+    if (last === "") return true;
+    if (isWordChar(last)) return REGEX_AFTER_WORD.has(lastWord);
+    if (last === ")") return afterControlParen;
+    if (last === "]" || last === '"' || last === "'" || last === "`" || last === "/") return false;
+    return true;
+  };
   while (i < src.length) {
     const c = src[i];
     const next = src[i + 1];
     if (c === "/" && next === "/") {
-      while (i < src.length && src[i] !== "\n") (out += " "), i++;
+      let j = i;
+      while (j < src.length && src[j] !== "\n") j++;
+      parts.push(" ".repeat(j - i));
+      i = j;
     } else if (c === "/" && next === "*") {
       const end = src.indexOf("*/", i + 2);
       const stop = end === -1 ? src.length : end + 2;
-      out += src.slice(i, stop).replace(/[^\n]/g, " ");
+      parts.push(src.slice(i, stop).replace(/[^\n]/g, " "));
       i = stop;
+    } else if (c === "/" && i >= noRegexBefore && !((last === "+" || last === "-") && src[i - 1] === last && src[i - 2] === last)) {
+      // Possible regex literal: find its closing "/" on this line.
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < src.length && src[j] !== "\n") {
+        const ch = src[j];
+        if (ch === "\\") j++;
+        else if (ch === "[") inClass = true;
+        else if (ch === "]") inClass = false;
+        else if (ch === "/" && !inClass) {
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      // Where the reading is unclear (after ")" or "]" or a word), prefer the one
+      // that does not hide code: a regex whose body holds a comment opener.
+      const unclear = !regexAllowed();
+      const hidesComment = closed && (last === ")" || last === "]") && /\/\*|\/\//.test(src.slice(i + 1, j));
+      if (closed && (!unclear || hidesComment)) {
+        parts.push(src.slice(i, j + 1));
+        i = j + 1;
+        last = "/";
+        lastWord = "";
+      } else {
+        if (!closed) noRegexBefore = j;
+        parts.push(c);
+        last = c;
+        lastWord = "";
+        i++;
+      }
     } else if (c === '"' || c === "'" || c === "`") {
       let j = i + 1;
       while (j < src.length && src[j] !== c) {
@@ -1260,14 +1514,24 @@ export function stripJsComments(src: string): string {
         else if (c !== "`" && src[j] === "\n") break;
         j++;
       }
-      out += src.slice(i, j + 1);
+      parts.push(src.slice(i, j + 1));
       i = j + 1;
+      last = c;
+      lastWord = "";
     } else {
-      out += c;
+      parts.push(c);
       i++;
+      if (!/\s/.test(c)) {
+        if (c === "(") parens.push(isWordChar(last) && /^(if|while|for|with)$/.test(lastWord));
+        afterControlParen = c === ")" ? (parens.pop() ?? false) : false;
+        if (isWordChar(c)) lastWord = isWordChar(last) ? lastWord + c : c;
+        else lastWord = "";
+        if (lastWord.length > 16) lastWord = lastWord.slice(0, 16);
+        last = c;
+      }
     }
   }
-  return out;
+  return parts.join("");
 }
 
 // ---------------------------------------------------------------------------
@@ -1305,6 +1569,9 @@ export type UpgradeReport = BundleReport & {
   // Names of installed contact fields the new version no longer declares.
   // Their values are kept but not read; no consent is needed.
   removedFields: string[];
+  // Issue #295: the same for file fields (manifest.media.fields).
+  changedFileFields: string[];
+  removedFileFields: string[];
   // The store declaration (its kinds) is new, changed or removed.
   changedStore: boolean;
   needsConsent: boolean;
@@ -1367,12 +1634,18 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldFields = new Map((before?.contactFields ?? []).map((f) => [f.name, canonicalJson(f)]));
   const changedFields = (after?.contactFields ?? []).filter((f) => oldFields.get(f.name) !== canonicalJson(f)).map((f) => f.name);
   const removedFields = [...oldFields.keys()].filter((n) => !(after?.contactFields ?? []).some((f) => f.name === n));
+  const oldFileFields = new Map((before?.media?.fields ?? []).map((f) => [f.name, canonicalJson(f)]));
+  const changedFileFields = (after?.media?.fields ?? []).filter((f) => oldFileFields.get(f.name) !== canonicalJson(f)).map((f) => f.name);
+  const removedFileFields = [...oldFileFields.keys()].filter((n) => !(after?.media?.fields ?? []).some((f) => f.name === n));
   // A first install (no `before`) is not an upgrade: the install card shows
   // the whole description.
   // A kind's detail is layout only (issue #260): a change to it alone needs
   // no consent.
   // Nor is a kind's stats (issue #289): cards from queries it already has.
-  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, stats: _s, ...k }) => k) } : null);
+  // Layout only: a kind's stats and detail, except detail.view, which shows
+  // the plugin's own View as the thing's main screen (as the kind's preview
+  // did) and needs consent again when it is added or changed (issue #301).
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail, stats: _s, ...k }) => (detail?.view === undefined ? k : { ...k, detailView: detail.view })) } : null);
   const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
@@ -1391,8 +1664,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     loosenedEvents,
     changedFields,
     removedFields,
+    changedFileFields,
+    removedFileFields,
     changedStore,
-    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length > 0,
+    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length + changedFileFields.length > 0,
   };
 }
 

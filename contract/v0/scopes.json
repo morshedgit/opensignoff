@@ -295,6 +295,31 @@
       "requiresApproval": false,
       "title": "Copy files into your workspace from listed websites",
       "consent": "Copy images, PDFs and text files from the websites listed below into your workspace's files, within your file limits. A copied file is public only once a page or email that uses it is approved."
+    },
+    {
+      "name": "media.fields",
+      "binding": "MEDIA",
+      "methods": [
+        "getFileFields",
+        "setFileFields"
+      ],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Keep its own details on your files",
+      "consent": "Keep the details listed below on any of your files, and read and change them. They are shown on each file in Media under this plugin's name, and you can search and filter files by them. It cannot see or change the files themselves or other plugins' details."
+    },
+    {
+      "name": "media.write",
+      "binding": null,
+      "methods": [],
+      "implies": [
+        "media.read"
+      ],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Edit your files",
+      "consent": "Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files."
     }
   ]
 }

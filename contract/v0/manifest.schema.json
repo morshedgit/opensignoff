@@ -89,7 +89,9 @@
           "gate.publish",
           "activity.report",
           "media.read",
-          "media.import"
+          "media.import",
+          "media.fields",
+          "media.write"
         ]
       }
     },
@@ -420,6 +422,50 @@
         }
       }
     },
+    "media": {
+      "description": "Added since 0.7 (issue #295): what this plugin adds to the app's Media screen. fields: details it keeps on the workspace's files (alt text, tags, a folder), shown and edited on a file's details in Media under this plugin's name, searched and filtered there; the plugin reads and writes only its own (MEDIA.getFileFields, MEDIA.setFileFields), with the scope media.fields. actions: up to 4 of its actions, buttons on a file's details and in each file's menu, called with { fileId, ...input }.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/fileField"
+          }
+        },
+        "actions": {
+          "description": "Names of this plugin's own actions. Each inputSchema has a fileId property; an action's input fields are asked for in a dialog.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      }
+    },
+    "contacts": {
+      "description": "Added since 0.7 (issue #295): what this plugin adds to the app's Contacts screens. actions: up to 4 of its actions, buttons on a contact's page and in each contact's menu in the list, called with { contactId, ...input }.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "actions": {
+          "description": "Names of this plugin's own actions. Each inputSchema has a contactId property; an action's input fields are asked for in a dialog.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      }
+    },
     "store": {
       "description": "What this plugin keeps in the store: its own kinds of thing, named \"<plugin>.<name>\" in the store. Every kind gets list, read, save and delete in the app, over MCP and through the STORE binding, and a generic screen in the app. The Owner sees the declaration at install; a change needs consent again. Needs the scope store.write.",
       "type": "object",
@@ -457,11 +503,6 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 300
-              },
-              "preview": {
-                "description": "The id of one of this plugin's View components in ui.json. The app shows that View below a saved thing's edit form, in one sealed frame the full width of the page, and its source action gets { id } (the thing's id). The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document): no script runs there.",
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9-]{0,39}$"
               },
               "stats": {
                 "description": "Added since 0.7 (issue #289): up to 4 ids of this plugin's StatCard components in ui.json, shown as stat cards above the kind's list. Each runs its source query as the signed-in person, as on Home.",
@@ -588,6 +629,15 @@
                   "people": {
                     "description": "Added since 0.7 (issue #288): one of this kind's json fields holding a list of contact ids, shown as a stack of up to 3 avatars and +N, or a number field shown as a count.",
                     "$ref": "#/$defs/identifier"
+                  },
+                  "card": {
+                    "description": "Added since 0.7 (issue #301): one of this plugin's query actions, whose inputSchema has an ids property. It draws the kind's cards (cards and board views): the app calls it with { ids } (up to 50 thing ids, one call per page of the list) as the signed-in person, read-only, and it returns { cards: { <id>: { html } } }. The kernel checks each card: at most 20 KB; elements of text, lists, tables, details and img only (no script, event handlers, style attributes, forms, frames, base, meta or object); links only https:// or #/store/...; images only /api/files/<file id>; CSS only in <style> elements, scoped to the card, with no @import, no position fixed or sticky, url() only to /api/files/<file id>, and the theme's --os-* variables read with var() but never set. A card that fails, or a failed call, shows as the app's own text card.",
+                    "$ref": "#/$defs/identifier"
+                  },
+                  "empty": {
+                    "description": "Added since 0.7 (issue #301): the id of one of this plugin's View components in ui.json, shown in a sealed frame (no script) in place of the list when the kind has no things. Its source action gets {}.",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
                   }
                 }
               },
@@ -707,6 +757,21 @@
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/$defs/identifier"
+                    }
+                  },
+                  "view": {
+                    "description": "Added since 0.7 (issue #301): the id of one of this plugin's View components in ui.json, the main content of a saved thing's screen, right under its title and actions, in one sealed frame (no script) the full width of the page; its source action gets { id } (the thing's id). The edit form moves behind an Edit button. The View decides its own layout and any modes, with plain CSS (such as :target links to anchors in its document).",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                  },
+                  "code": {
+                    "description": "Added since 0.7 (issue #301): up to 10 of this kind's fields that are in no group and not in the summary, such as raw html or json. They leave the form and are edited only behind a </> Code button, in a monospace editor, with copy buttons for the thing's id and the ids it links to.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
                     "uniqueItems": true,
                     "items": {
                       "$ref": "#/$defs/identifier"
@@ -1082,9 +1147,125 @@
           }
         }
       }
+    },
+    "experiences": {
+      "description": "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin that can't fetch or send data (the browser may still look up web addresses its code names): it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "mount"
+        ],
+        "properties": {
+          "id": {
+            "description": "Names the code file experiences/<id>.js.",
+            "$ref": "#/$defs/identifier"
+          },
+          "title": {
+            "description": "The switcher's or the tab's label, for example \"Gallery\".",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "description": "What it shows, in plain words, for the install card.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "mount": {
+            "description": "media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read). Added since 0.7 (issue #297): file.editor: \"Open with\" on a file, an editor that may save new versions of that file (needs media.write; an Owner or a Marketer saves). contact.editor: \"Open with\" on a contact, an editor that may change that contact's details and ask for a merge the person confirms (needs crm.contacts.write).",
+            "enum": [
+              "media.view",
+              "contacts.view",
+              "kind.view",
+              "file.panel",
+              "contact.panel",
+              "thing.panel",
+              "file.editor",
+              "contact.editor"
+            ]
+          },
+          "kind": {
+            "description": "For kind.view and thing.panel only: one of this plugin's kinds by its short name, or any kind by its full name \"<plugin>.<name>\".",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90
+          },
+          "actions": {
+            "description": "This plugin's actions the frame may call (opensignoff.action). Each runs as the signed-in person, so its roles apply; a send or publish it asks for still waits for sign-off.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
+    "fileField": {
+      "description": "A detail a plugin keeps on files (issue #295), typed like a store field: text (one line, at most max characters, 200 by default), longtext (at most max, 2000 by default), number (min, max), boolean, date (YYYY-MM-DD), choice (one of options) or tags (a list of 1 to 20 tags, each one line of 1 to 40 characters). The app filters Media by choice and tags fields.",
+      "type": "object",
+      "required": [
+        "name",
+        "title",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "title": {
+          "description": "The label on the file's details and the consent screen, for example \"Alt text\".",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "type": {
+          "enum": [
+            "text",
+            "longtext",
+            "number",
+            "boolean",
+            "date",
+            "choice",
+            "tags"
+          ]
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      }
+    },
     "actionInput": {
       "description": "An input of an action (issue #289), checked as a store field of the same type: text, longtext, html, json, number, boolean, date (YYYY-MM-DD), choice (one of options), link (the id of a thing of kind to) or image (the id of a raster image in the workspace's files; added since 0.7, issue #288).",
       "type": "object",

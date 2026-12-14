@@ -3,6 +3,7 @@ import {
   AppearanceError,
   ApprovalInputError,
   CALL_LIMIT_MS,
+  CHANNEL_LIMIT,
   CONTRACT_VERSION,
   CORE_EVENTS,
   CORE_REQUESTER,
@@ -14,6 +15,7 @@ import {
   DeletionError,
   DncInputError,
   EmailSettingsError,
+  FAILURE_REASONS,
   FILE_ID,
   FILE_NAME,
   FORM_PATH,
@@ -26,6 +28,7 @@ import {
   MENU_AREAS,
   MIN_ICON_PNG_SIDE,
   MODE_ATTR,
+  MOUNT_WORDS,
   MediaInputError,
   PAGE_MENU_MESSAGE,
   PREVIEW_CAP,
@@ -39,6 +42,7 @@ import {
   RESERVED_NAMES,
   SCOPES,
   SEND_SCOPE,
+  SENSITIVE_INPUT_MESSAGE,
   SHADOW_LEVELS,
   SPACE_STEPS,
   SearchInputError,
@@ -53,12 +57,13 @@ import {
   __export,
   acceptInvite,
   activitySummary,
-  addContact,
+  addContactByUser,
   allKinds,
   appStylesheet,
   appendHistory,
   approvalQueue,
   askItem,
+  askRepublish,
   base64Length,
   bundleIcon,
   checkAddress,
@@ -71,6 +76,8 @@ import {
   consentFor,
   contactFieldsView,
   contactFieldsViews,
+  contactFilters,
+  contactListConditions,
   cookieToken,
   createSession,
   credentialPlaceholder,
@@ -78,6 +85,7 @@ import {
   database,
   decidableApprovals,
   decideApproval,
+  declaredFileFields,
   deleteContact,
   deleteKeptData,
   deleteProviderSecret,
@@ -86,12 +94,19 @@ import {
   disableUser,
   effectiveScopes,
   embeddedKernelEnv,
+  emitCoreEvent,
   enableUser,
   endSession,
   errorMessage,
+  experienceKind,
+  experienceResponse,
   failingPlugins,
+  fileFieldConditions,
+  fileFieldsView,
+  fileFilters,
   fileHeaders,
   fileUrlSignatureValid,
+  fileVersions,
   findContacts,
   frameStyle,
   getActivity,
@@ -140,12 +155,15 @@ import {
   mediaUsage,
   migrationFiles,
   missingEventScopes,
+  mountActions,
   noAddressFor,
   normalizeEmail,
   openFile,
   openPublicFile,
   pageComponents,
   pagePathProblem,
+  parseChannelCall,
+  pluginLog,
   plugins,
   previewSupervisor,
   providerStatus,
@@ -170,6 +188,7 @@ import {
   removeFile,
   removeSuppression,
   removeThing,
+  removeVersion,
   requestSender,
   requestUninstall,
   requestedApprovals,
@@ -178,8 +197,9 @@ import {
   resolveChannel,
   rotateProviderSecret,
   runCrons,
-  saveContact,
+  saveContactByUser,
   saveThing,
+  saveVersion,
   schemaRefusal,
   searchContacts,
   sendersFor,
@@ -189,6 +209,7 @@ import {
   sessionUser,
   setBusinessIdentity,
   setEmailSender,
+  setFileFields,
   setMediaSettings,
   setSendingSettings,
   setupOwner,
@@ -197,7 +218,7 @@ import {
   signViewImages,
   standingOf,
   standingStop,
-  stoppedOn,
+  statedLength,
   suppressedText,
   suppressionsFor,
   themeProblems,
@@ -210,7 +231,6 @@ import {
   unpublishPage,
   untrustedData,
   untrustedText,
-  updateContact,
   uploadBase64,
   uploadRequest,
   validateBundle,
@@ -220,7 +240,7 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-WXTUK7HR.js";
+} from "./shared-IZKBDBA6.js";
 
 // node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2093,8 +2113,62 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "5959d13997fad8fff90133b5a2722c85fd07baba8471795432b5b705413ca4d4";
+var CONTRACT_DIGEST = "c469c58cda96d6ec133cfa2121d03b23c6999f71205286a49a29999a07269938";
 var CONTRACT_HEADER = "x-opensignoff-contract";
+
+// worker/kernel/contact-merge.ts
+var MergeInputError = class extends Error {
+  status;
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+};
+async function mergeContacts(env, keepId, otherId, by) {
+  if (typeof otherId !== "string" || otherId === "") throw new MergeInputError("other must be the id of the contact to merge into this one.");
+  if (otherId === keepId) throw new MergeInputError("A contact cannot be merged with itself.");
+  const db = await database(env);
+  const keep = await db.prepare("SELECT id, name, email, phone, notes, tags FROM contacts WHERE id = ?").bind(keepId).first();
+  const other = await db.prepare("SELECT id, name, email, phone, notes, tags FROM contacts WHERE id = ?").bind(otherId).first();
+  if (!keep || !other) throw new MergeInputError("No such contact.", 404);
+  const tags = [.../* @__PURE__ */ new Set([...JSON.parse(keep.tags), ...JSON.parse(other.tags)])].slice(0, 40);
+  const next = { name: keep.name ?? other.name, email: keep.email ?? other.email, phone: keep.phone ?? other.phone, notes: keep.notes ?? other.notes };
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const timeline = (await db.prepare("SELECT COUNT(*) AS n FROM timeline WHERE contact_id = ?").bind(other.id).first()).n;
+  const stops = (await db.prepare("SELECT COUNT(*) AS n FROM contact_consents WHERE contact_id = ? AND basis = 'withdrawn'").bind(other.id).first()).n;
+  const takesStoppedAddress = !keep.email && !!other.email && await standingStop(env, other.id, "email") !== null;
+  const MERGED = "The contact was merged into another after this was approved, so its email was not sent.";
+  const r = await db.batch([
+    db.prepare("UPDATE timeline SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
+    db.prepare("UPDATE contact_consents SET contact_id = ? WHERE contact_id = ? AND basis = 'withdrawn'").bind(keep.id, other.id),
+    ...takesStoppedAddress ? [
+      db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'withdrawn', ?, 'core', ?, ?, ?)").bind(crypto.randomUUID(), keep.id, "carried over: a contact merged into this one had withdrawn consent", by.userId, now, now)
+    ] : [],
+    db.prepare("DELETE FROM contact_consents WHERE contact_id = ?").bind(other.id),
+    db.prepare("DELETE FROM consents WHERE contact_id = ?").bind(other.id),
+    db.prepare("UPDATE OR IGNORE contact_field_values SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
+    db.prepare("DELETE FROM contact_field_values WHERE contact_id = ?").bind(other.id),
+    db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(other.id),
+    ...tags.map((t) => db.prepare("INSERT OR IGNORE INTO contact_tags (contact_id, tag) VALUES (?, ?)").bind(keep.id, t)),
+    db.prepare("DELETE FROM item_audience WHERE contact_id = ?").bind(other.id),
+    db.prepare("UPDATE sends SET status = 'cancelled', reason = ?, html = '', text = '', at = ? WHERE contact_id = ? AND status = 'queued'").bind(MERGED, now, other.id),
+    db.prepare("UPDATE sends SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
+    // Email and phone are unique: the other's are cleared before the kept
+    // contact may take them.
+    db.prepare("UPDATE contacts SET email = NULL, phone = NULL WHERE id = ?").bind(other.id),
+    db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, JSON.stringify(tags), now, keep.id),
+    db.prepare("DELETE FROM contacts WHERE id = ?").bind(other.id)
+  ]);
+  if ((r[r.length - 1].meta.changes ?? 0) === 0) throw new MergeInputError("No such contact.", 404);
+  const merged = { id: other.id, name: other.name, email: other.email, phone: other.phone };
+  await appendHistory(env, CORE_REQUESTER, keep.id, {
+    kind: "contact.merged",
+    summary: `A workspace user merged another contact into this one${by.plugin ? `, asked for by the editor of plugin ${by.plugin}` : ""}`,
+    data: { by: by.userId, ...by.plugin ? { plugin: by.plugin, experience: by.experience ?? null } : {}, merged, timelineEntries: timeline, stops }
+  });
+  await emitCoreEvent(env, "crm.contact.updated", { contactId: keep.id, by: CORE_REQUESTER }, CORE_REQUESTER, null);
+  return { contact: await getContact(env, keep.id), merged, moved: { timeline, stops } };
+}
 
 // worker/kernel/media-use.ts
 var SHOWN = 20;
@@ -2127,7 +2201,65 @@ async function fileUses(env, id) {
   const stateOf = (thing) => states.some((s) => s.item_id === thing && s.state === "active") ? "active" : states.some((s) => s.item_id === thing) ? "pending" : null;
   const things = holding.map((t) => ({ ...t, name: untrustedText(t.name, t.owner === "core" ? "user" : "plugin"), approval: stateOf(t.id) }));
   const inUse = await heldBy(env, id) ?? await pendingPage(env, id);
-  return { pages: pages.map((p) => ({ ...p, title: untrustedText(p.title, "plugin") })), things, inUse };
+  const versions = await fileVersions(env, id);
+  return { pages: pages.map((p) => ({ ...p, title: untrustedText(p.title, "plugin") })), things, inUse, versions, older: await olderUses(env, id, versions.find((v) => v.current)?.version ?? 1) };
+}
+var versionPath = (id, version2) => `${PUBLIC_FILE_PATH}${id}/v${version2}/`;
+var VERSION_FREE_SQL = `NOT EXISTS (SELECT 1 FROM public_files WHERE file_id = ? AND version = ?)
+  AND NOT EXISTS (SELECT 1 FROM published_pages WHERE instr(document, ?) > 0)
+  AND NOT EXISTS (SELECT 1 FROM approval_files af JOIN item_approvals a ON a.id = af.approval_id WHERE af.file_id = ? AND af.version = ? AND a.state IN ('pending', 'active'))`;
+var versionGuard = (id, version2) => ({ sql: VERSION_FREE_SQL, binds: [id, version2, versionPath(id, version2), id, version2] });
+async function waitingPagePins(env) {
+  const pending = await approvalQueue(env).list({ scope: PUBLISH_SCOPE, state: "pending", limit: 500 });
+  return pending.flatMap((a) => (a.request.files ?? []).map((f) => ({ approvalId: a.approvalId, path: a.request.path ?? "", id: f.id, version: f.version ?? 1 })));
+}
+async function sweepVersions(env, fileId, limit = 200) {
+  const db = await database(env);
+  const old = (await db.prepare(`SELECT v.file_id, v.version FROM file_versions v JOIN files f ON f.id = v.file_id WHERE v.version <> f.version AND NOT EXISTS (SELECT 1 FROM public_files p WHERE p.file_id = v.file_id AND p.version = v.version)${fileId ? " AND v.file_id = ?" : ""} ORDER BY v.created_at LIMIT ?`).bind(...fileId ? [fileId] : [], limit).all()).results;
+  if (old.length === 0) return 0;
+  const waiting = new Set((await waitingPagePins(env)).map((p) => `${p.id}/${p.version}`));
+  let n = 0;
+  for (const o of old) {
+    if (waiting.has(`${o.file_id}/${o.version}`)) continue;
+    if (await removeVersion(env, o.file_id, o.version, versionGuard(o.file_id, o.version))) n++;
+  }
+  return n;
+}
+async function olderUses(env, id, current) {
+  const db = await database(env);
+  const prefix = `${PUBLIC_FILE_PATH}${id}/v`;
+  const docs = (await db.prepare("SELECT path, title, plugin, document FROM published_pages WHERE instr(document, ?) > 0 ORDER BY path").bind(prefix).all()).results;
+  const pages = [];
+  for (const d of docs) {
+    const versions = [...d.document.matchAll(new RegExp(`${prefix.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(\\d+)/`, "g"))].map((m) => Number(m[1])).filter((v) => v !== current);
+    if (versions.length) pages.push({ path: d.path, title: untrustedText(d.title, "plugin"), plugin: d.plugin, version: Math.min(...versions) });
+    if (pages.length >= SHOWN) break;
+  }
+  const items = (await db.prepare("SELECT a.id AS approval_id, a.item_id, a.kind, a.state, af.version, t.name, t.owner FROM approval_files af JOIN item_approvals a ON a.id = af.approval_id JOIN things t ON t.id = a.item_id WHERE af.file_id = ? AND af.version <> ? AND a.state IN ('pending', 'active') ORDER BY a.created_at DESC LIMIT ?").bind(id, current, SHOWN).all()).results.map((r) => ({ approvalId: r.approval_id, itemId: r.item_id, kind: r.kind, name: untrustedText(r.name, r.owner === "core" ? "user" : "plugin"), state: r.state, version: r.version }));
+  const waitingPages = (await waitingPagePins(env)).filter((p) => p.id === id && p.version !== current).slice(0, SHOWN).map((p) => ({ approvalId: p.approvalId, path: p.path, version: p.version }));
+  return { pages, items, waitingPages };
+}
+async function useLatest(env, id, userId) {
+  const file = await getFile(env, id);
+  if (!file) throw new MediaInputError("No such file.", 404, "file.unknown");
+  const older = await olderUses(env, id, file.version);
+  const out = { asked: [], refused: [] };
+  const why = `version ${file.version} of ${file.name}`;
+  for (const p of older.pages) {
+    try {
+      out.asked.push({ what: `the page ${p.path}`, approvalId: (await askRepublish(env, p.path, userId, why)).approvalId });
+    } catch (err) {
+      out.refused.push({ what: `the page ${p.path}`, reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  for (const it of older.items.filter((i) => i.state === "active")) {
+    try {
+      out.asked.push({ what: `the item ${it.itemId} (${it.kind})`, approvalId: (await askItem(env, null, it.itemId, userId)).approvalId });
+    } catch (err) {
+      out.refused.push({ what: `the item ${it.itemId} (${it.kind})`, reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return out;
 }
 async function deleteUnusedFile(env, id) {
   const file = await getFile(env, id);
@@ -2139,48 +2271,1063 @@ async function deleteUnusedFile(env, id) {
   if (held) throw new MediaInputError(`This file cannot be deleted: ${held}.`, 409, "file.in_use");
   throw new MediaInputError("No such file.", 404, "file.unknown");
 }
+async function logoHolder(env, id) {
+  const db = await database(env);
+  const theme = await db.prepare("SELECT name FROM plugins WHERE json_extract(manifest, '$.theme.logo') = ? ORDER BY name LIMIT 1").bind(id).first();
+  if (theme) return theme.name;
+  for (const scope of ["kernel.install", "kernel.upgrade"]) {
+    for (const a of await approvalQueue(env).list({ scope, state: "pending", limit: 500 })) {
+      const manifest = a.request.bundle?.["manifest.json"];
+      if (typeof manifest !== "string") continue;
+      try {
+        if (JSON.parse(manifest).theme?.logo === id) return a.plugin;
+      } catch {
+      }
+    }
+  }
+  return null;
+}
 
-// worker/kernel/contact-save.ts
-var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
-var listed = (words) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
-function summary(saved, by) {
-  const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f) => FIELD_WORDS[f]))}`;
-  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : ""}`;
+// worker/kernel/card-sanitizer.ts
+var CARD_LIMITS = {
+  // The card's html as the plugin returned it, styles included.
+  bytes: 20 * 1024,
+  elements: 500,
+  depth: 32,
+  problems: 20
+};
+var FILE_ID2 = String.raw`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`;
+var FILE_SRC = new RegExp(`^/api/files/${FILE_ID2}$`);
+var APP_ROUTE = /^#\/store\/[A-Za-z0-9._~%/-]{0,300}$/;
+var NAME_TOKEN = /^[A-Za-z0-9_-]+$/;
+var VOID = /* @__PURE__ */ new Set(["br", "hr", "img"]);
+var PHRASING = /* @__PURE__ */ new Set(["a", "strong", "em", "b", "i", "u", "s", "small", "mark", "sub", "sup", "abbr", "q", "cite", "code", "br", "img", "span", "time"]);
+var PHRASING_ONLY = /* @__PURE__ */ new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "summary", ...[...PHRASING].filter((t) => t !== "a")]);
+var FLOW = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "hr", "blockquote", "pre", "ul", "ol", "dl", "figure", "table", "section", "article", "header", "footer", "aside", "div", "details", "address"]);
+var STRUCTURAL = /* @__PURE__ */ new Set(["li", "dt", "dd", "figcaption", "caption", "thead", "tbody", "tfoot", "tr", "th", "td", "summary"]);
+var CARD_ELEMENTS = /* @__PURE__ */ new Set([...PHRASING, ...FLOW, ...STRUCTURAL]);
+var PARENTS = {
+  li: ["ul", "ol"],
+  dt: ["dl"],
+  dd: ["dl"],
+  caption: ["table"],
+  thead: ["table"],
+  tbody: ["table"],
+  tfoot: ["table"],
+  tr: ["thead", "tbody", "tfoot"],
+  th: ["tr"],
+  td: ["tr"],
+  summary: ["details"],
+  figcaption: ["figure"]
+};
+var ONLY_CHILDREN = {
+  ul: ["li"],
+  ol: ["li"],
+  dl: ["dt", "dd"],
+  table: ["caption", "thead", "tbody", "tfoot"],
+  thead: ["tr"],
+  tbody: ["tr"],
+  tfoot: ["tr"],
+  tr: ["th", "td"]
+};
+var GLOBAL_ATTRS = /* @__PURE__ */ new Set(["class", "id", "lang", "dir", "title"]);
+var ELEMENT_ATTRS = {
+  a: ["href"],
+  img: ["src", "alt", "width", "height"],
+  td: ["colspan", "rowspan"],
+  th: ["colspan", "rowspan", "scope"],
+  time: ["datetime"],
+  details: ["open"]
+};
+var LATIN1 = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
+var NAMED = {
+  ...Object.fromEntries(LATIN1.split(" ").map((name, i) => [name, String.fromCharCode(160 + i)])),
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  trade: "\u2122",
+  hellip: "\u2026",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201C",
+  rdquo: "\u201D",
+  bull: "\u2022",
+  euro: "\u20AC",
+  sol: "/",
+  bsol: "\\",
+  colon: ":",
+  Tab: "	",
+  NewLine: "\n",
+  period: ".",
+  comma: ",",
+  excl: "!",
+  num: "#",
+  lpar: "(",
+  rpar: ")",
+  percnt: "%",
+  ast: "*",
+  plus: "+",
+  equals: "=",
+  quest: "?",
+  commat: "@",
+  dollar: "$",
+  larr: "\u2190",
+  rarr: "\u2192",
+  uarr: "\u2191",
+  darr: "\u2193",
+  check: "\u2713"
+};
+var Problems = class {
+  list = [];
+  add(code, message, where) {
+    if (this.list.length < CARD_LIMITS.problems) this.list.push({ code, message, where });
+  }
+  get full() {
+    return this.list.length >= CARD_LIMITS.problems;
+  }
+};
+function locator(text, prefix = "") {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return (at) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi + 1 >> 1;
+      if (starts[mid] <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return `${prefix}line ${lo + 1}, column ${at - starts[lo] + 1}`;
+  };
 }
-function addressChanges(saved) {
-  const before = saved.before;
-  if (before === null) return null;
-  const changes = {};
-  for (const k of ["email", "phone"]) if (saved.fields.includes(k)) changes[k] = { from: before[k], to: saved.contact[k] };
-  return Object.keys(changes).length > 0 ? changes : null;
+var CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+var BIDI = /[\u202a-\u202e\u2066-\u2069]/;
+function decode(raw2, problems, where, base) {
+  if (!raw2.includes("&")) return raw2;
+  let out = "";
+  let ok = true;
+  for (let i = 0; i < raw2.length; ) {
+    if (problems.full) return null;
+    const c = raw2[i];
+    if (c !== "&") {
+      out += c;
+      i++;
+      continue;
+    }
+    const next = raw2[i + 1] ?? "";
+    if (!/[A-Za-z0-9#]/.test(next)) {
+      out += "&";
+      i++;
+      continue;
+    }
+    const m = /^&(#[xX][0-9A-Fa-f]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{0,31});/.exec(raw2.slice(i, i + 40));
+    if (!m) {
+      problems.add("card.entity", "A character reference must be `&name;`, `&#123;` or `&#x7b;` with its semicolon. Write a bare `&` as `&amp;`.", where(base + i));
+      ok = false;
+      i++;
+      continue;
+    }
+    const ref = m[1];
+    let ch;
+    if (ref[0] === "#") {
+      const n = ref[1] === "x" || ref[1] === "X" ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+      const allowed = n === 9 || n === 10 || n >= 32 && n < 127 || n > 159 && n <= 1114111 && !(n >= 55296 && n <= 57343) && !BIDI.test(String.fromCodePoint(n));
+      if (allowed) ch = String.fromCodePoint(n);
+      else {
+        problems.add("card.entity", `The character reference &${ref}; is a control or bidi character, a surrogate or out of range.`, where(base + i));
+        ok = false;
+      }
+    } else if (Object.hasOwn(NAMED, ref)) ch = NAMED[ref];
+    else {
+      problems.add("card.entity", `Unknown character reference &${ref};. Write the character itself, or a numeric reference such as &#x2014;.`, where(base + i));
+      ok = false;
+    }
+    if (ch !== void 0) out += ch;
+    i += m[0].length;
+  }
+  return ok ? out : null;
 }
-async function saveContactByUser(env, input, by, how = {}) {
-  const ownersChange = by.via === "app" && by.role === "owner" && how.id !== void 0;
-  const keepsAddress = ownersChange ? void 0 : ({ contactId, channel }) => stoppedOn(env, contactId, channel);
-  const saved = how.id === void 0 ? await saveContact(env, CORE_REQUESTER, input, null, keepsAddress) : await updateContact(env, CORE_REQUESTER, how.id, input, null, keepsAddress);
-  await noteOnTimeline(env, saved, by);
-  return saved;
+var ATTR_NAME = /^[a-z][a-z0-9-]*$/;
+var MAX_ATTRIBUTES = 8;
+var TAG_OPEN = /<(\/?)([A-Za-z][A-Za-z0-9-]*)/y;
+var END_TAG_REST = /[\t\n\f ]*>/y;
+var SPACE = /[\t\n\f ]*/y;
+var ATTRIBUTE = /([A-Za-z][A-Za-z0-9-]*)(?:[\t\n\f ]*=[\t\n\f ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f "'=<>`]+)))?/y;
+var STYLE_END = /<\/style[\t\n\f ]*>/gi;
+var matchAt = (re, src, i) => {
+  re.lastIndex = i;
+  return re.exec(src);
+};
+function parseFragment(src, ctx) {
+  const { problems, where } = ctx;
+  const root = { tag: "#root", attrs: [], children: [], at: 0 };
+  const stack = [root];
+  let elements = 0;
+  let i = 0;
+  let text = "";
+  let textAt = 0;
+  let afterPre = false;
+  const flushText = () => {
+    if (text === "") return;
+    const decoded = decode(text, problems, where, textAt);
+    if (decoded !== null) addText(decoded, textAt);
+    text = "";
+  };
+  const addText = (t, at) => {
+    const parent = stack[stack.length - 1];
+    if (ONLY_CHILDREN[parent.tag] && /[^\t\n\f\r ]/.test(t)) {
+      problems.add("card.nesting", `Text cannot stand directly inside <${parent.tag}>; a browser would move it.`, where(at));
+      return;
+    }
+    const last = parent.children[parent.children.length - 1];
+    if (typeof last === "string") parent.children[parent.children.length - 1] = last + t;
+    else parent.children.push(t);
+  };
+  while (i < src.length && !problems.full) {
+    const c = src[i];
+    if (c !== "<") {
+      if (text === "") textAt = i;
+      if (afterPre && c === "\n") {
+        afterPre = false;
+        i++;
+        continue;
+      }
+      afterPre = false;
+      text += c;
+      i++;
+      continue;
+    }
+    afterPre = false;
+    const at = i;
+    const rest = src.slice(i, i + 16);
+    if (rest.startsWith("<!--")) {
+      problems.add("card.comment", "Comments are not allowed in a card.", where(at));
+      const end = src.indexOf("-->", i + 4);
+      i = end < 0 ? src.length : end + 3;
+      continue;
+    }
+    if (rest.startsWith("<!") || rest.startsWith("<?")) {
+      problems.add("card.markup", "Doctypes, markup declarations, CDATA sections and processing instructions are not allowed in a card.", where(at));
+      const end = src.indexOf(">", i);
+      i = end < 0 ? src.length : end + 1;
+      continue;
+    }
+    const tag = matchAt(TAG_OPEN, src, i);
+    if (!tag) {
+      problems.add("card.markup", "A `<` that does not start a tag must be written `&lt;`.", where(at));
+      i++;
+      continue;
+    }
+    flushText();
+    const closing = tag[1] === "/";
+    const name = tag[2].toLowerCase();
+    i += tag[0].length;
+    if (closing) {
+      const m = matchAt(END_TAG_REST, src, i);
+      if (!m) {
+        problems.add("card.markup", `The end tag </${name}> is malformed: it takes no attributes and ends with \`>\`.`, where(at));
+        const end = src.indexOf(">", i);
+        i = end < 0 ? src.length : end + 1;
+        continue;
+      }
+      i += m[0].length;
+      const top = stack[stack.length - 1];
+      if (VOID.has(name)) {
+        problems.add("card.markup", `<${name}> has no end tag.`, where(at));
+      } else if (top.tag !== name) {
+        let open2 = stack.length - 1;
+        while (open2 > 0 && stack[open2].tag !== name) open2--;
+        if (open2 <= 0) problems.add("card.mismatch", `</${name}> has no matching open <${name}>.`, where(at));
+        else {
+          problems.add("card.mismatch", `</${name}> closes <${name}> while <${top.tag}> (opened at ${where(top.at)}) is still open. Close elements in order.`, where(at));
+          stack.length = open2;
+        }
+      } else stack.pop();
+      continue;
+    }
+    const attrs = [];
+    let selfClosing = false;
+    let bad = false;
+    for (; ; ) {
+      if (problems.full || attrs.length > MAX_ATTRIBUTES) {
+        if (!problems.full) problems.add("card.attribute", `<${name}> has more attributes than any element allows.`, where(at));
+        bad = true;
+        break;
+      }
+      const ws = matchAt(SPACE, src, i)[0];
+      i += ws.length;
+      if (src.startsWith("/>", i)) {
+        selfClosing = true;
+        i += 2;
+        break;
+      }
+      if (src[i] === ">") {
+        i++;
+        break;
+      }
+      if (i >= src.length) {
+        problems.add("card.markup", `The start tag <${name}> is not closed with \`>\`.`, where(at));
+        bad = true;
+        break;
+      }
+      const a = matchAt(ATTRIBUTE, src, i);
+      if (!a || ws === "") {
+        problems.add("card.markup", `The start tag <${name}> is malformed: attributes are \`name="value"\`, separated by spaces.`, where(i));
+        bad = true;
+        const end = src.indexOf(">", i);
+        i = end < 0 ? src.length : end + 1;
+        break;
+      }
+      attrs.push([a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? "", i]);
+      i += a[0].length;
+    }
+    if (bad) continue;
+    if (name === "style") {
+      if (attrs.length) problems.add("card.attribute", "<style> takes no attributes.", where(at));
+      if (stack.length > 1) problems.add("card.nesting", "<style> may only stand at the top level of a card.", where(at));
+      if (selfClosing) problems.add("card.markup", "<style/> is not allowed: close it with </style>.", where(at));
+      STYLE_END.lastIndex = i;
+      const end = STYLE_END.exec(src);
+      if (!end) {
+        problems.add("card.unclosed", "<style> is never closed.", where(at));
+        break;
+      }
+      ctx.styles.push({ text: src.slice(i, end.index), at: i });
+      i = end.index + end[0].length;
+      continue;
+    }
+    if (++elements > CARD_LIMITS.elements) {
+      problems.add("card.too-many-elements", `A card can have at most ${CARD_LIMITS.elements} elements.`, where(at));
+      break;
+    }
+    const parent = stack[stack.length - 1];
+    const el = { tag: name, attrs: [], children: [], at };
+    const allowed = CARD_ELEMENTS.has(name);
+    if (!allowed) problems.add("card.element", `<${name}> is not allowed in a card.`, where(at));
+    if (selfClosing && !VOID.has(name)) {
+      problems.add("card.markup", `<${name}/> is not allowed: only <br>, <hr> and <img> may end with \`/>\`. Close it with </${name}>.`, where(at));
+    }
+    if (allowed) checkPlacement(name, stack, ctx, at);
+    checkAttributes(el, attrs, ctx);
+    parent.children.push(el);
+    if (!VOID.has(name) && !selfClosing) {
+      if (stack.length > CARD_LIMITS.depth) {
+        problems.add("card.too-deep", `Elements can be nested at most ${CARD_LIMITS.depth} levels deep in a card.`, where(at));
+        break;
+      }
+      stack.push(el);
+      if (name === "pre") afterPre = true;
+    }
+  }
+  flushText();
+  for (let k = stack.length - 1; k > 0; k--) problems.add("card.unclosed", `<${stack[k].tag}> is never closed.`, where(stack[k].at));
+  return root;
 }
-async function addContactByUser(env, input, by) {
-  const added = await addContact(env, CORE_REQUESTER, input);
-  await noteOnTimeline(env, added, by);
-  return added;
+function checkPlacement(name, stack, ctx, at) {
+  const { problems, where } = ctx;
+  const parent = stack[stack.length - 1];
+  const only = ONLY_CHILDREN[parent.tag];
+  if (only && !only.includes(name)) {
+    if (parent.tag === "table" && name === "tr") {
+      problems.add("card.nesting", "A <tr> cannot stand directly inside <table>: wrap the rows in <tbody> (or <thead> and <tfoot>).", where(at));
+      return;
+    }
+    problems.add("card.nesting", `<${parent.tag}> can contain only ${only.map((t) => `<${t}>`).join(", ")}; a browser would move <${name}>.`, where(at));
+    return;
+  }
+  const parents = PARENTS[name];
+  if (parents && !parents.includes(parent.tag)) {
+    problems.add("card.nesting", `<${name}> must be directly inside ${parents.map((t) => `<${t}>`).join(" or ")}.`, where(at));
+    return;
+  }
+  const phrasingOnly = stack.find((e) => PHRASING_ONLY.has(e.tag));
+  if (phrasingOnly && !PHRASING.has(name)) {
+    problems.add("card.nesting", `<${name}> cannot be inside <${phrasingOnly.tag}>: a browser would end the <${phrasingOnly.tag}> early. Only text-level elements go there.`, where(at));
+    return;
+  }
+  if (name === "a" && stack.some((e) => e.tag === "a")) problems.add("card.nesting", "A link cannot be inside another link.", where(at));
 }
-async function noteOnTimeline(env, saved, by) {
-  if (!saved.changed) return;
-  const changes = addressChanges(saved);
-  await appendHistory(env, CORE_REQUESTER, saved.contact.id, {
-    kind: "contact.saved",
-    summary: summary(saved, by),
-    data: { by: by.userId, via: by.via, created: saved.created, fields: saved.fields, ...changes ? { changes } : {} }
-  });
+function checkAttributes(el, attrs, ctx) {
+  const { problems, where } = ctx;
+  const seen = /* @__PURE__ */ new Set();
+  for (const [name, raw2, at] of attrs) {
+    if (problems.full) return;
+    if (seen.has(name)) {
+      problems.add("card.attribute", `The attribute ${name} appears twice on <${el.tag}>.`, where(at));
+      continue;
+    }
+    seen.add(name);
+    if (!ATTR_NAME.test(name) || !(GLOBAL_ATTRS.has(name) || (ELEMENT_ATTRS[el.tag] ?? []).includes(name))) {
+      problems.add("card.attribute", `The attribute ${name} is not allowed on <${el.tag}> in a card.`, where(at));
+      continue;
+    }
+    const value = decode(raw2, problems, where, at);
+    if (value === null) continue;
+    if (CONTROL.test(value.replace(/[\t\n]/g, ""))) {
+      problems.add("card.attribute", `The attribute ${name} holds a control character.`, where(at));
+      continue;
+    }
+    const v = attributeValue(el, name, value, ctx, at);
+    if (v !== null) el.attrs.push([name, v]);
+  }
+  if (el.tag === "img" && !seen.has("src")) problems.add("card.attribute", '<img> needs src="/api/files/<file id>".', where(el.at));
+}
+function attributeValue(el, name, value, ctx, at) {
+  const { problems, where } = ctx;
+  switch (name) {
+    case "class": {
+      const tokens = value.split(/[\t\n\f ]+/).filter(Boolean);
+      if (tokens.length === 0 || !tokens.every((t) => NAME_TOKEN.test(t))) {
+        problems.add("card.class", "A class is letters, digits, `-` and `_`, separated by spaces.", where(at));
+        return null;
+      }
+      return tokens.join(" ");
+    }
+    case "id":
+      if (!NAME_TOKEN.test(value)) {
+        problems.add("card.id", "An id is letters, digits, `-` and `_`.", where(at));
+        return null;
+      }
+      return value;
+    case "open":
+      if (value !== "" && value.toLowerCase() !== "open") {
+        problems.add("card.attribute", "open takes no value.", where(at));
+        return null;
+      }
+      return "";
+    case "width":
+    case "height":
+    case "colspan":
+    case "rowspan":
+      if (!/^[0-9]{1,4}$/.test(value)) {
+        problems.add("card.attribute", `${name} must be a whole number.`, where(at));
+        return null;
+      }
+      return value;
+    case "dir":
+      if (!["ltr", "rtl", "auto"].includes(value)) {
+        problems.add("card.attribute", "dir must be ltr, rtl or auto.", where(at));
+        return null;
+      }
+      return value;
+    case "src":
+      if (!FILE_SRC.test(value)) {
+        problems.add("card.src", "An image's src must be /api/files/<file id>, a file the workspace keeps. Images from other addresses and data: images are not allowed in a card.", where(at));
+        return null;
+      }
+      return value;
+    case "href":
+      return cardHref(value, ctx, at);
+    default:
+      return value;
+  }
+}
+function cardHref(value, ctx, at) {
+  const { problems, where } = ctx;
+  if (APP_ROUTE.test(value)) return value;
+  const refuse3 = () => {
+    problems.add("card.href", "A link in a card is https://<host>/... or an app route #/store/...; other addresses are not allowed.", where(at));
+    return null;
+  };
+  if (!value.startsWith("https://") || /[\s\\]/.test(value)) return refuse3();
+  let url2;
+  try {
+    url2 = new URL(value);
+  } catch {
+    return refuse3();
+  }
+  if (url2.protocol !== "https:" || url2.hostname === "" || url2.username !== "" || url2.password !== "") return refuse3();
+  return url2.href;
+}
+var escText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+var escAttr = (s) => escText(s).replace(/"/g, "&quot;");
+function served(n) {
+  if (n.tag === "a" && n.attrs.some(([k, v]) => k === "href" && v.startsWith("https://"))) return [...n.attrs, ["target", "_blank"], ["rel", "noopener noreferrer"]];
+  if (n.tag === "img") return [...n.attrs, ["loading", "lazy"], ["decoding", "async"]];
+  return n.attrs;
+}
+function toNodes(nodes) {
+  return nodes.map((n) => typeof n === "string" ? n : [n.tag, served(n), toNodes(n.children)]);
+}
+function serialize(nodes) {
+  let out = "";
+  for (const n of nodes) {
+    if (typeof n === "string") {
+      out += escText(n);
+      continue;
+    }
+    out += `<${n.tag}`;
+    for (const [name, value] of served(n)) out += name === "open" ? " open" : ` ${name}="${escAttr(value)}"`;
+    out += ">";
+    if (VOID.has(n.tag)) continue;
+    if (n.tag === "pre" && typeof n.children[0] === "string" && n.children[0].startsWith("\n")) out += "\n";
+    out += serialize(n.children);
+    out += `</${n.tag}>`;
+  }
+  return out;
+}
+var ALLOWED_AT = /* @__PURE__ */ new Set(["media", "supports", "container"]);
+var CSS_MAX_DEPTH = 8;
+var unprefixed = (name) => name.toLowerCase().replace(/^-(webkit|moz|ms|o)-/, "");
+var isNameStart = (c) => /[A-Za-z_\u0080-￿]/.test(c);
+var isName = (c) => /[A-Za-z0-9_\-\u0080-￿]/.test(c);
+function tokenizeCss(css, problems, where) {
+  const toks = [];
+  let i = 0;
+  const startsIdent = (k) => {
+    const c = css[k] ?? "";
+    if (c === "-") return isNameStart(css[k + 1] ?? "") || css[k + 1] === "-";
+    return isNameStart(c);
+  };
+  const name = (k) => {
+    let j = k;
+    while (j < css.length && isName(css[j])) j++;
+    return j;
+  };
+  while (i < css.length) {
+    const at = i;
+    const c = css[i];
+    if (css.startsWith("/*", i)) {
+      const end = css.indexOf("*/", i + 2);
+      if (end < 0) {
+        problems.add("css.syntax", "A comment is never closed.", where(at));
+        return null;
+      }
+      i = end + 2;
+      toks.push({ t: "comment", v: "", at, end: i });
+    } else if (/[\t\n\f ]/.test(c)) {
+      while (i < css.length && /[\t\n\f ]/.test(css[i])) i++;
+      toks.push({ t: "ws", v: " ", at, end: i });
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < css.length && css[j] !== c && css[j] !== "\n") j++;
+      if (css[j] !== c) {
+        problems.add("css.syntax", "A string is never closed on its line.", where(at));
+        return null;
+      }
+      toks.push({ t: "string", v: css.slice(i + 1, j), at, end: j + 1 });
+      i = j + 1;
+    } else if (/[0-9]/.test(c) || (c === "." || c === "+" || c === "-") && /[0-9]/.test(css[i + 1] ?? "") || (c === "+" || c === "-") && css[i + 1] === "." && /[0-9]/.test(css[i + 2] ?? "")) {
+      const m = /^[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/.exec(css.slice(i, i + 64));
+      i += m[0].length;
+      if (css[i] === "%") i++;
+      else if (startsIdent(i)) i = name(i);
+      toks.push({ t: "num", v: css.slice(at, i), at, end: i });
+    } else if (startsIdent(i)) {
+      const j = name(i);
+      const v = css.slice(i, j);
+      if (css[j] === "(") {
+        if (v.toLowerCase() === "url") {
+          let k = j + 1;
+          while (/[\t\n\f ]/.test(css[k] ?? "")) k++;
+          if (css[k] !== '"' && css[k] !== "'") {
+            const close = css.indexOf(")", j + 1);
+            const body = close < 0 ? "" : css.slice(j + 1, close).trim();
+            if (close < 0 || /["'(\t\n\f ]/.test(body)) {
+              problems.add("css.syntax", "A url( ... ) is malformed or never closed.", where(at));
+              return null;
+            }
+            toks.push({ t: "url", v: body, at, end: close + 1 });
+            i = close + 1;
+            continue;
+          }
+        }
+        toks.push({ t: "function", v, at, end: j + 1 });
+        i = j + 1;
+      } else {
+        toks.push({ t: "ident", v, at, end: j });
+        i = j;
+      }
+    } else if (c === "@" && startsIdent(i + 1)) {
+      const j = name(i + 1);
+      toks.push({ t: "at", v: css.slice(i + 1, j), at, end: j });
+      i = j;
+    } else if (c === "#" && isName(css[i + 1] ?? "")) {
+      const j = name(i + 1);
+      toks.push({ t: "hash", v: css.slice(i + 1, j), at, end: j });
+      i = j;
+    } else if (css.startsWith("<!--", i)) {
+      toks.push({ t: "cdo", v: "<!--", at, end: i + 4 });
+      i += 4;
+    } else if (css.startsWith("-->", i)) {
+      toks.push({ t: "cdc", v: "-->", at, end: i + 3 });
+      i += 3;
+    } else if (":;,()[]{}".includes(c)) {
+      toks.push({ t: c, v: c, at, end: i + 1 });
+      i++;
+    } else {
+      toks.push({ t: "delim", v: c, at, end: i + 1 });
+      i++;
+    }
+  }
+  return toks;
+}
+var significant = (x) => x !== void 0 && x.t !== "ws" && x.t !== "comment";
+function sigNeighbours(toks) {
+  const next = new Array(toks.length);
+  const prev = new Array(toks.length);
+  let seen;
+  for (let j = toks.length - 1; j >= 0; j--) {
+    next[j] = seen;
+    if (significant(toks[j])) seen = toks[j];
+  }
+  seen = void 0;
+  for (let j = 0; j < toks.length; j++) {
+    prev[j] = seen;
+    if (significant(toks[j])) seen = toks[j];
+  }
+  return { next, prev };
+}
+var SELECTOR_TYPES = CARD_ELEMENTS;
+var SELECTOR_FUNCTIONS = /* @__PURE__ */ new Set(["is", "where", "not", "matches", "any", "host"]);
+var NTH_FUNCTIONS = /* @__PURE__ */ new Set(["nth-child", "nth-last-child"]);
+var OUTSIDE = /* @__PURE__ */ new Set(["part", "slotted", "host-context", "has", "picker", "backdrop", "view-transition", "view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new"]);
+function checkSelector(toks, ctx) {
+  const { problems, where } = ctx;
+  const at = toks[0]?.at ?? 0;
+  const frames = [];
+  let anchored = false;
+  let started = false;
+  const endCompound = (k) => {
+    if (started && !anchored) problems.add("css.selector", "Each part of a selector needs a type, class or id, or :host: a part made only of pseudo-classes, such as `:checked` or `:not(.x)`, matches every element like `*`.", where(toks[k]?.at ?? at));
+    anchored = false;
+    started = false;
+  };
+  const comb = (x) => x?.t === "," || x?.t === "delim" && ">+~".includes(x.v);
+  const sig = sigNeighbours(toks);
+  for (let k = 0; k < toks.length && !problems.full; k++) {
+    const tk = toks[k];
+    const prev = toks[k - 1];
+    if (tk.t === "[") problems.add("css.selector", "Attribute selectors are not allowed in a card.", where(tk.at));
+    if (tk.t === "delim" && tk.v === "*") problems.add("css.selector", "The universal selector `*` is not allowed in a card.", where(tk.at));
+    if (tk.t === "delim" && tk.v === "|") problems.add("css.selector", "Namespace selectors are not allowed in a card.", where(tk.at));
+    if (tk.t === "url" || tk.t === "string" || tk.t === "at" || tk.t === "function" && tk.v.toLowerCase() === "url") problems.add("css.selector", "A selector holds no url(), string or at-keyword.", where(tk.at));
+    const afterColon = prev?.t === ":";
+    if (afterColon && (tk.t === "ident" || tk.t === "function") && OUTSIDE.has(unprefixed(tk.v))) problems.add("css.selector", `:${tk.v} is not allowed in a card: it reaches outside the card's own elements.`, where(tk.at));
+    const top = frames[frames.length - 1];
+    if (tk.t === "ident" && top?.nth && tk.v.toLowerCase() === "of") {
+      top.selectors = true;
+      continue;
+    }
+    const inSelector = top === void 0 || top.selectors;
+    const isType = tk.t === "ident" && !afterColon && !(prev?.t === "delim" && prev.v === ".");
+    if (isType && inSelector && !SELECTOR_TYPES.has(tk.v.toLowerCase())) problems.add("css.selector", `Selectors can name only elements a card can hold; <${tk.v.toLowerCase()}> is not one.`, where(tk.at));
+    if (tk.t === "function") {
+      const fn = unprefixed(tk.v);
+      frames.push({ selectors: inSelector && afterColon && SELECTOR_FUNCTIONS.has(fn), nth: afterColon && NTH_FUNCTIONS.has(fn) });
+    } else if (tk.t === "(") frames.push({ selectors: false, nth: false });
+    else if (tk.t === ")") frames.pop();
+    const depth = frames.length;
+    if (depth > 0 && !(tk.t === "function" && depth === 1)) continue;
+    if (tk.t === "ws" || tk.t === "comment") {
+      const next = sig.next[k];
+      if (started && next && !comb(next) && !comb(sig.prev[k])) endCompound(k);
+      continue;
+    }
+    if (comb(tk)) {
+      endCompound(k);
+      continue;
+    }
+    started = true;
+    const isHost = afterColon && toks[k - 2]?.t !== ":" && (tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase() === "host";
+    if (isType || isHost || tk.t === "hash" || tk.t === "ident" && prev?.t === "delim" && prev.v === ".") anchored = true;
+  }
+  endCompound(toks.length - 1);
+}
+var PROPERTIES = /* @__PURE__ */ new Set([
+  "color",
+  "background",
+  "background-color",
+  "background-image",
+  "background-size",
+  "background-position",
+  "background-repeat",
+  "opacity",
+  "font",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-variant",
+  "font-variant-numeric",
+  "line-height",
+  "letter-spacing",
+  "word-spacing",
+  "text-align",
+  "text-decoration",
+  "text-decoration-color",
+  "text-transform",
+  "text-overflow",
+  "text-wrap",
+  "white-space",
+  "word-break",
+  "overflow-wrap",
+  "hyphens",
+  "vertical-align",
+  "padding",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "padding-inline",
+  "padding-block",
+  "margin",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline",
+  "margin-block",
+  "border",
+  "border-top",
+  "border-right",
+  "border-bottom",
+  "border-left",
+  "border-color",
+  "border-style",
+  "border-width",
+  "border-radius",
+  "border-collapse",
+  "border-spacing",
+  "outline",
+  "box-shadow",
+  "box-sizing",
+  "width",
+  "height",
+  "min-width",
+  "min-height",
+  "max-width",
+  "max-height",
+  "aspect-ratio",
+  "display",
+  "overflow",
+  "overflow-x",
+  "overflow-y",
+  "visibility",
+  "flex",
+  "flex-direction",
+  "flex-wrap",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "order",
+  "gap",
+  "row-gap",
+  "column-gap",
+  "align-items",
+  "align-self",
+  "align-content",
+  "justify-content",
+  "justify-items",
+  "justify-self",
+  "place-items",
+  "place-content",
+  "grid-template-columns",
+  "grid-template-rows",
+  "grid-template-areas",
+  "grid-area",
+  "grid-column",
+  "grid-row",
+  "grid-auto-flow",
+  "grid-auto-rows",
+  "grid-auto-columns",
+  "object-fit",
+  "object-position",
+  "list-style",
+  "list-style-type",
+  "list-style-position",
+  "table-layout",
+  "position",
+  "top",
+  "right",
+  "bottom",
+  "left",
+  "inset",
+  "z-index",
+  "-webkit-line-clamp",
+  "-webkit-box-orient",
+  "line-clamp"
+]);
+var HOST_PROPERTIES = /* @__PURE__ */ new Set([
+  "color",
+  "background",
+  "background-color",
+  "background-image",
+  "background-size",
+  "background-position",
+  "background-repeat",
+  "font",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-variant",
+  "font-variant-numeric",
+  "line-height",
+  "letter-spacing",
+  "word-spacing",
+  "text-align",
+  "text-decoration",
+  "text-decoration-color",
+  "text-transform",
+  "text-wrap",
+  "white-space",
+  "word-break",
+  "overflow-wrap",
+  "hyphens",
+  "border-color",
+  "border-radius",
+  "gap",
+  "row-gap",
+  "column-gap"
+]);
+var POSITIONS = /* @__PURE__ */ new Set(["static", "relative", "absolute"]);
+var FUNCTIONS = /* @__PURE__ */ new Set(["rgb", "rgba", "hsl", "hsla", "var", "calc", "min", "max", "clamp", "repeat", "minmax", "fit-content", "linear-gradient", "radial-gradient", "repeating-linear-gradient", "color-mix"]);
+function checkValue(prop, toks, ctx, at) {
+  const { problems, where } = ctx;
+  const sig = toks.filter(significant);
+  if (!sig.length) return problems.add("css.declaration", `${prop} needs a value.`, where(at));
+  let depth = 0;
+  for (let k = 0; k < sig.length; k++) {
+    const tk = sig[k];
+    if (tk.t === "function") {
+      const fn = tk.v.toLowerCase();
+      if (fn === "url") {
+        const s = sig[k + 1];
+        const close = sig[k + 2];
+        if (s?.t === "string" && close?.t === ")" && FILE_SRC.test(s.v)) {
+          k += 2;
+          continue;
+        }
+        return problems.add("css.url", "url() in a card may only name a workspace file, as url(/api/files/<file id>).", where(tk.at));
+      }
+      if (!FUNCTIONS.has(fn)) return problems.add("css.function", `${tk.v}() is not allowed in a card. Allowed: ${[...FUNCTIONS].join(", ")}.`, where(tk.at));
+      if (fn === "var") {
+        const v = sig[k + 1];
+        const close = sig[k + 2];
+        if (!(v?.t === "ident" && /^--os-[a-z0-9-]{1,60}$/.test(v.v) && close?.t === ")")) return problems.add("css.var", "var() in a card may only read one of the theme's variables, as var(--os-<name>).", where(tk.at));
+        k += 2;
+        continue;
+      }
+      depth++;
+    } else if (tk.t === "url") {
+      if (!FILE_SRC.test(tk.v)) return problems.add("css.url", "url() in a card may only name a workspace file, as url(/api/files/<file id>).", where(tk.at));
+    } else if (tk.t === ")") {
+      if (--depth < 0) return problems.add("css.braces", "A `)` has no matching `(`.", where(tk.at));
+    } else if (tk.t === "ident") {
+      if (tk.v.startsWith("--")) return problems.add("css.var", "Custom properties are not allowed in a card; read the theme's with var(--os-<name>).", where(tk.at));
+      if (prop === "position" && !POSITIONS.has(tk.v.toLowerCase())) return problems.add("css.position", `position: ${tk.v} is not allowed in a card; use static, relative or absolute.`, where(tk.at));
+    } else if (tk.t === "hash" || tk.t === "string" || tk.t === "num" || tk.t === ",") {
+      continue;
+    } else if (tk.t === "delim" && ["/", "+", "-", "*"].includes(tk.v)) {
+      continue;
+    } else {
+      return problems.add("css.declaration", `\`${tk.v}\` is not allowed in a value in a card (no !important).`, where(tk.at));
+    }
+  }
+  if (depth !== 0) problems.add("css.braces", "A `(` is never closed.", where(at));
+}
+function checkDeclarations(toks, ctx, host = false) {
+  let decl = [];
+  const one = () => {
+    const sig = decl.filter(significant);
+    const all = decl;
+    decl = [];
+    if (sig.length === 0) return;
+    const [prop, colon] = sig;
+    if (prop.t !== "ident" || colon?.t !== ":") return ctx.problems.add("css.declaration", "A rule holds `property: value` declarations separated by `;`.", ctx.where(prop.at));
+    const name = prop.v.toLowerCase();
+    if (name.startsWith("--")) return ctx.problems.add("css.var", "A card may not set custom properties: the theme's --os-* variables are the app's, and a card only reads them.", ctx.where(prop.at));
+    if (!PROPERTIES.has(name)) return ctx.problems.add("css.property", `The property ${prop.v} is not allowed in a card.`, ctx.where(prop.at));
+    if (host && !HOST_PROPERTIES.has(name)) return ctx.problems.add("css.host", `The property ${prop.v} is not allowed on :host: the card's box is the app's. Style the card's elements instead.`, ctx.where(prop.at));
+    checkValue(name, all.slice(all.indexOf(colon) + 1), ctx, prop.at);
+  };
+  for (const tk of toks) {
+    if (tk.t === ";") one();
+    else decl.push(tk);
+  }
+  one();
+}
+function checkCssStructure(toks, ctx) {
+  const { problems, where } = ctx;
+  let k = 0;
+  const ruleList = (nested, depth) => {
+    for (; ; ) {
+      if (problems.full) {
+        k = toks.length;
+        return;
+      }
+      while (k < toks.length && !significant(toks[k])) k++;
+      if (k >= toks.length) {
+        if (nested) problems.add("css.braces", "A `{` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
+        return;
+      }
+      const first = toks[k];
+      if (first.t === "}") {
+        if (!nested) problems.add("css.braces", "A `}` has no matching `{`.", where(first.at));
+        k++;
+        if (nested) return;
+        continue;
+      }
+      if (first.t === "at") {
+        const name = first.v.toLowerCase();
+        if (!ALLOWED_AT.has(name)) problems.add("css.at-rule", `@${first.v} is not allowed in a card. At-rules allowed: @media, @supports, @container.`, where(first.at));
+        k++;
+        const prelude2 = readPrelude();
+        if (prelude2 === null) return;
+        if (toks[k]?.t !== "{") {
+          problems.add("css.syntax", `@${first.v} needs a block.`, where(first.at));
+          k++;
+          continue;
+        }
+        if (depth >= CSS_MAX_DEPTH) {
+          problems.add("css.too-deep", `At-rules can be nested at most ${CSS_MAX_DEPTH} levels deep.`, where(first.at));
+          k = toks.length;
+          return;
+        }
+        for (const p of prelude2) if (p.t === "url" || p.t === "function" && p.v.toLowerCase() === "url") problems.add("css.url", "url() is not allowed in an at-rule.", where(p.at));
+        k++;
+        ruleList(true, depth + 1);
+        continue;
+      }
+      const start = k;
+      const prelude = readPrelude();
+      if (prelude === null) return;
+      if (toks[k]?.t !== "{") {
+        problems.add("css.syntax", "Expected a selector followed by `{`; declarations go inside a rule.", where(toks[start].at));
+        k++;
+        continue;
+      }
+      if (prelude.filter(significant).length === 0) problems.add("css.selector", "A rule needs a selector.", where(toks[start].at));
+      else checkSelector(trim(prelude), ctx);
+      const sig = prelude.filter(significant);
+      const host = sig.some((tk, i) => i > 0 && sig[i - 1].t === ":" && (tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase() === "host");
+      k++;
+      const block = declarations();
+      if (block) checkDeclarations(block, ctx, host);
+    }
+  };
+  const trim = (p) => {
+    let a = 0;
+    let b = p.length;
+    while (a < b && !significant(p[a])) a++;
+    while (b > a && !significant(p[b - 1])) b--;
+    return p.slice(a, b);
+  };
+  const readPrelude = () => {
+    const out = [];
+    const open2 = [];
+    while (k < toks.length) {
+      const tk = toks[k];
+      if (open2.length === 0 && (tk.t === "{" || tk.t === ";" || tk.t === "}")) return out;
+      if (tk.t === "(" || tk.t === "function") open2.push(")");
+      else if (tk.t === "[") open2.push("]");
+      else if (tk.t === ")" || tk.t === "]") {
+        if (open2.pop() !== tk.t) {
+          problems.add("css.braces", `A \`${tk.t}\` has no matching opening bracket.`, where(tk.at));
+          return null;
+        }
+      } else if (tk.t === "{" || tk.t === "}") {
+        problems.add("css.braces", "Braces cannot stand inside brackets.", where(tk.at));
+        return null;
+      }
+      out.push(tk);
+      k++;
+    }
+    if (open2.length > 0) problems.add("css.braces", "A `(` or `[` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
+    else problems.add("css.braces", "The stylesheet ends inside a rule.", where(toks[toks.length - 1]?.at ?? 0));
+    return null;
+  };
+  const declarations = () => {
+    const open2 = [];
+    const out = [];
+    while (k < toks.length) {
+      const tk = toks[k];
+      if (tk.t === "(" || tk.t === "function") open2.push(")");
+      else if (tk.t === "[") open2.push("]");
+      else if (tk.t === ")" || tk.t === "]") {
+        if (open2.pop() !== tk.t) {
+          problems.add("css.braces", `A \`${tk.t}\` has no matching opening bracket.`, where(tk.at));
+          k = toks.length;
+          return null;
+        }
+      } else if (tk.t === "{") {
+        problems.add("css.syntax", "Nested rules and blocks inside a declaration are not allowed.", where(tk.at));
+        k = toks.length;
+        return null;
+      } else if (tk.t === "}") {
+        if (open2.length > 0) {
+          problems.add("css.braces", "A `(` or `[` is never closed.", where(tk.at));
+          k = toks.length;
+          return null;
+        }
+        k++;
+        return out;
+      }
+      out.push(tk);
+      k++;
+    }
+    problems.add("css.braces", "A `{` is never closed.", where(toks[toks.length - 1]?.at ?? 0));
+    return null;
+  };
+  ruleList(false, 0);
+}
+function checkCss(css, problems, where) {
+  const before = problems.list.length;
+  for (const [needle, message] of [
+    ["\\", "Backslash escapes are not allowed in a card's CSS."],
+    ["</", "`</` is not allowed in a card's CSS."],
+    ["<!--", "`<!--` is not allowed in a card's CSS."],
+    ["-->", "`-->` is not allowed in a card's CSS."]
+  ]) {
+    const at = css.indexOf(needle);
+    if (at >= 0) problems.add("css.syntax", message, where(at));
+  }
+  if (problems.list.length > before) return;
+  const toks = tokenizeCss(css, problems, where);
+  if (!toks) return;
+  checkCssStructure(toks, { problems, where });
+}
+function sanitizeCard(html) {
+  const problems = new Problems();
+  if (typeof html !== "string") {
+    problems.add("card.html", "A card is { html }: text.", "html");
+    return { ok: false, problems: problems.list };
+  }
+  if (new TextEncoder().encode(html).length > CARD_LIMITS.bytes) {
+    problems.add("card.too-large", `A card can be at most ${CARD_LIMITS.bytes / 1024} KB of HTML, its styles included.`, "html");
+    return { ok: false, problems: problems.list };
+  }
+  const src = html.replace(/\r\n?/g, "\n");
+  const where = locator(src);
+  if (CONTROL.test(src)) {
+    problems.add("card.text", "The card holds a control character.", where(src.search(CONTROL)));
+    return { ok: false, problems: problems.list };
+  }
+  if (BIDI.test(src)) {
+    problems.add("card.text", "The card holds a bidi embedding, override or isolate character (U+202A to U+202E, U+2066 to U+2069).", where(src.search(BIDI)));
+    return { ok: false, problems: problems.list };
+  }
+  const ctx = { problems, where, styles: [] };
+  const tree = parseFragment(src, ctx);
+  for (const s of ctx.styles) {
+    if (problems.full) break;
+    checkCss(s.text, problems, (at) => where(s.at + at));
+  }
+  if (problems.list.length > 0) return { ok: false, problems: problems.list };
+  return { ok: true, html: serialize(tree.children), nodes: toNodes(tree.children), css: ctx.styles.map((s) => s.text.trim()).filter(Boolean).join("\n") };
 }
 
 // worker/kernel/public-site.ts
 function publicTarget(pathname) {
   if (pathname.startsWith(PUBLIC_FILE_PATH)) {
-    const [id, name, ...rest] = pathname.slice(PUBLIC_FILE_PATH.length).split("/");
-    return rest.length === 0 && FILE_ID.test(id) && name !== void 0 && FILE_NAME.test(name) ? { kind: "file", fileId: id, name } : null;
+    const [id, v, name, ...rest] = pathname.slice(PUBLIC_FILE_PATH.length).split("/");
+    const version2 = /^v[1-9]\d{0,8}$/.test(v ?? "") ? Number(v.slice(1)) : null;
+    return rest.length === 0 && FILE_ID.test(id) && version2 !== null && name !== void 0 && FILE_NAME.test(name) ? { kind: "file", fileId: id, version: version2, name } : null;
   }
   if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
   return pagePathProblem(pathname) === null ? { kind: "page", path: pathname } : null;
@@ -2203,10 +3350,10 @@ var NOT_FOUND_TEXT = "Not found.\n";
 var ERROR_TEXT = "Something went wrong on our side. Please try again later.\n";
 var notFound = () => new Response(NOT_FOUND_TEXT, { status: 404, headers: PLAIN });
 var publicApp = new Hono3();
-publicApp.get("/_os/m/:fileId/:name", async (c) => {
+publicApp.get("/_os/m/:fileId/:version/:name", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
   if (t?.kind !== "file") return notFound();
-  const f = await openPublicFile(c.env, t.fileId, t.name);
+  const f = await openPublicFile(c.env, t.fileId, t.version, t.name);
   return f ? new Response(f.body, { headers: publicFileHeaders(f.file) }) : notFound();
 });
 publicApp.post("/_os/f/*", async (c) => {
@@ -2327,10 +3474,12 @@ function apiError(status, code, message, issues) {
 }
 var STATE_CHANGING = /* @__PURE__ */ new Set(["POST", "PUT", "PATCH", "DELETE"]);
 var RAW_UPLOAD_PATH = "/api/files";
+var RAW_SAVE_PATH = /^\/api\/plugins\/[a-z][a-z0-9-]{1,39}\/experiences\/[a-z][a-zA-Z0-9]{0,47}\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function csrfProblem(req) {
   if (!STATE_CHANGING.has(req.method)) return null;
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const raw2 = req.method === "POST" && type === "application/octet-stream" && new URL(req.url).pathname === RAW_UPLOAD_PATH;
+  const path = new URL(req.url).pathname;
+  const raw2 = req.method === "POST" && type === "application/octet-stream" && (path === RAW_UPLOAD_PATH || RAW_SAVE_PATH.test(path));
   if (type !== "application/json" && !raw2) return apiError(415, "request.content_type", "Send this request as application/json.");
   const origin = req.headers.get("origin");
   if (origin === null || origin !== new URL(req.url).origin) return apiError(403, "csrf.origin", "This request did not come from this site.");
@@ -2608,7 +3757,108 @@ async function viewFrame(c, pluginName2, viewId, input, readOnly = false) {
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
   return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
 }
-route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name"), c.req.param("id"), {}));
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
+  const name = c.req.param("name");
+  const id = c.req.param("id");
+  const slot = (await allKinds(c.env)).some((k) => k.owner === name && (k.list?.empty === id || k.detail?.view === id));
+  return viewFrame(c, name, id, {}, slot);
+});
+route("GET", "/experiences", ANY_ROLE, async (c) => {
+  const list2 = await installedPlugins(c.env);
+  return c.json({
+    experiences: list2.flatMap(
+      (p) => (p.manifest.experiences ?? []).map((e) => ({ plugin: p.name, displayName: p.displayName, id: e.id, title: e.title, mount: e.mount, ...e.kind ? { kind: experienceKind(p.name, e.kind) } : {} }))
+    )
+  });
+});
+var EXPERIENCE_ID = /^[a-z][a-zA-Z0-9]{0,47}$/;
+route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
+  const name = c.req.param("name");
+  const id = c.req.param("id");
+  const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
+  if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  const mode = c.req.query("mode");
+  const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
+  const res = await experienceResponse({ origin: new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
+});
+route("POST", "/plugins/:name/experiences/:id/call", ANY_ROLE, async (c) => {
+  const name = c.req.param("name");
+  const id = c.req.param("id");
+  if (!PLUGIN_NAME.test(name) || !EXPERIENCE_ID.test(id)) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const call = parseChannelCall(c.get("body"));
+  if (typeof call === "string") return apiError(400, "input.invalid", call);
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, name).experienceCall(id, call, { userId: user.id, role: user.role });
+  } catch (err) {
+    r = { ok: false, status: 500, code: "experience.failed", error: errorMessage(err) };
+  }
+  const what = call.kind === "action" ? `the action ${call.name}` : call.op;
+  if (r.ok || r.code !== "plugin.unknown" && r.code !== "experience.rate") {
+    await pluginLog(c.env, name, r.ok ? "experience.call" : "experience.refused", `The experience ${id} called ${what} for a ${user.role}${r.ok ? "." : `, refused: ${r.error}`}`, { experience: id, call: call.kind === "action" ? { action: call.name } : { op: call.op }, userId: user.id, ok: r.ok }).catch(() => {
+    });
+  }
+  if (!r.ok) return apiError(r.status, r.code, r.error);
+  const result = call.kind === "read" && call.op.startsWith("MEDIA.") && r.result !== void 0 ? JSON.parse(await signViewImages(c.env, JSON.stringify(r.result))) : r.result ?? null;
+  return c.json({ result });
+});
+route(
+  "POST",
+  "/plugins/:name/experiences/:id/files/:fileId",
+  ANY_ROLE,
+  async (c) => {
+    const name = c.req.param("name");
+    const id = c.req.param("id");
+    const fileId = c.req.param("fileId");
+    if (!PLUGIN_NAME.test(name) || !EXPERIENCE_ID.test(id)) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+    if ((c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/octet-stream") return apiError(415, "request.content_type", "Send the new version itself as application/octet-stream.");
+    const user = c.get("user");
+    const log = (ok, text) => pluginLog(c.env, name, ok ? "experience.call" : "experience.refused", `The experience ${id} ${text} for a ${user.role}.`, { experience: id, call: { write: "MEDIA.saveFile", fileId }, userId: user.id, ok }).catch(() => {
+    });
+    const refused = await plugins(c.env, name).experienceSaveRefusal(id, { userId: user.id, role: user.role });
+    if (refused) {
+      await c.req.raw.body?.cancel().catch(() => {
+      });
+      if (refused.code !== "plugin.unknown" && refused.code !== "experience.rate") await log(false, `saved file ${fileId}, refused: ${refused.error}`);
+      return apiError(refused.status, refused.code, refused.error);
+    }
+    const logo = await logoHolder(c.env, fileId);
+    if (logo) {
+      await c.req.raw.body?.cancel().catch(() => {
+      });
+      const why = `the theme of plugin ${logo} uses it as its logo, which changes only with a new sign-off of the theme`;
+      await log(false, `saved file ${fileId}, refused: ${why}`);
+      return apiError(409, "file.in_use", `This file cannot get a new version: ${why}.`);
+    }
+    try {
+      const file = await saveVersion(c.env, fileId, c.req.raw.body, statedLength(c.req.raw.headers), { declaredType: c.req.header("x-file-type"), plugin: name, addedBy: user.id });
+      await sweepVersions(c.env, fileId).catch(() => 0);
+      await log(true, `saved version ${file.version} of file ${fileId}`);
+      return c.json({ file: await getFile(c.env, fileId) ?? file });
+    } catch (err) {
+      if (err instanceof MediaInputError) await log(false, `saved file ${fileId}, refused: ${err.message}`);
+      return mediaError(err);
+    }
+  },
+  true
+);
+route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
+  const name = c.req.param("name");
+  const id = c.req.param("id");
+  const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
+  if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const body = c.get("body");
+  const reason = typeof body.reason === "string" && Object.hasOwn(FAILURE_REASONS, body.reason) ? body.reason : null;
+  if (!reason) return apiError(400, "input.invalid", `reason must be one of ${Object.keys(FAILURE_REASONS).join(", ")}.`);
+  const message = typeof body.message === "string" ? body.message.slice(0, 500) : "";
+  const user = c.get("user");
+  if (!await plugins(c.env, name).experienceFailureAdmit(user.id, id)) return c.json({ logged: false });
+  await pluginLog(c.env, name, "experience.failed", `The experience ${id} (${MOUNT_WORDS[x.decl.mount]}) ${FAILURE_REASONS[reason]}, so the app showed its own screen.`, { experience: id, reason, ...message ? { message } : {}, userId: user.id });
+  return c.json({ logged: true });
+});
 route("GET", "/theme.css", "public", async (c) => {
   const css = appStylesheet((await readAppearance(c.env)).theme?.theme ?? null);
   return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "public, max-age=60" } });
@@ -2725,18 +3975,31 @@ route("POST", "/kept-data/:name/delete", OWNER, async (c) => {
 });
 route("GET", "/contacts", ANY_ROLE, async (c) => {
   const text = c.req.query("text");
+  const tag = c.req.query("tag");
   const limitText = c.req.query("limit");
   const limit = limitText === void 0 ? void 0 : Number(limitText);
   try {
-    const contacts = await findContacts(c.env, { ...text !== void 0 ? { text } : {}, ...limit !== void 0 ? { limit } : {} });
+    const extra = await contactListConditions(c.env, { ...tag ? { tag } : {}, fields: fieldFilters(c.req.query()) });
+    const contacts = await findContacts(c.env, { ...text !== void 0 ? { text } : {}, ...limit !== void 0 ? { limit } : {} }, extra);
     const ids = contacts.map((x) => x.id);
     const fields = await contactFieldsViews(c.env, ids);
     return c.json({ contacts: contacts.map((x) => ({ ...x, fields: (fields.get(x.id) ?? []).map(wrapFieldView) })) });
   } catch (err) {
-    if (err instanceof CrmInputError) return apiError(400, "input.invalid", err.message);
+    if (err instanceof CrmInputError || err instanceof SearchInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
 });
+route("GET", "/mounts/media", ANY_ROLE, async (c) => {
+  const installed = await installedPlugins(c.env);
+  return c.json({ filters: await fileFilters(c.env, installed), actions: mountActions(installed, "media") });
+});
+route("GET", "/mounts/contacts", ANY_ROLE, async (c) => {
+  const installed = await installedPlugins(c.env);
+  return c.json({ filters: await contactFilters(c.env), actions: mountActions(installed, "contacts") });
+});
+function fieldFilters(q) {
+  return Object.fromEntries(Object.entries(q).flatMap(([k, v]) => k.startsWith("f.") && v !== "" ? [[k.slice(2), v]] : []));
+}
 route("GET", "/contacts/:id", ANY_ROLE, async (c) => {
   const id = c.req.param("id");
   const contact = await getContact(c.env, id);
@@ -2852,25 +4115,48 @@ var signedFile = async (c) => {
   if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
   return serveFile(c, id);
 };
-async function serveFile(c, id) {
+async function serveFile(c, id, version2) {
   try {
-    const f = await openFile(c.env, id);
+    const f = await openFile(c.env, id, version2);
     if (!f) return apiError(404, "file.unknown", "No such file.");
     return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
   } catch (err) {
     return mediaError(err);
   }
 }
-route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")), false, signedFile);
+route(
+  "GET",
+  "/files/:id",
+  ANY_ROLE,
+  (c) => {
+    const v = c.req.query("v");
+    if (v !== void 0 && !/^[1-9]\d{0,8}$/.test(v)) return apiError(400, "input.invalid", "v must be a version number.");
+    return serveFile(c, c.req.param("id"), v === void 0 ? void 0 : Number(v));
+  },
+  false,
+  signedFile
+);
 route("GET", "/files/:id/info", ANY_ROLE, async (c) => {
   const f = await getFile(c.env, c.req.param("id"));
-  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+  return f ? c.json({ file: f, uses: await fileUses(c.env, f.id), fields: await fileFieldsView(c.env, f.id) }) : apiError(404, "file.unknown", "No such file.");
+});
+route("POST", "/files/:id/fields", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  const entry = typeof body.plugin === "string" ? await registryEntry(c.env, body.plugin) : null;
+  if (!entry || declaredFileFields(entry.manifest).length === 0) return apiError(400, "input.invalid", "plugin must name an installed plugin that keeps file fields.");
+  try {
+    await setFileFields(c.env, entry.manifest, c.req.param("id"), body.values, c.get("user").id);
+    return c.json({ fields: await fileFieldsView(c.env, c.req.param("id")) });
+  } catch (err) {
+    return mediaError(err);
+  }
 });
 route("GET", "/files", ANY_ROLE, async (c) => {
   const q = c.req.query();
   const limit = q.limit === void 0 ? void 0 : Number(q.limit);
   try {
-    return c.json(await listFiles(c.env, { ...q.text ? { text: q.text } : {}, ...q.type ? { type: q.type } : {}, ...q.after ? { after: q.after } : {}, ...limit !== void 0 ? { limit } : {} }));
+    const fields = await fileFieldConditions(c.env, { ...q.text ? { text: q.text } : {}, filters: fieldFilters(q) });
+    return c.json(await listFiles(c.env, { ...q.text ? { text: q.text } : {}, ...q.type ? { type: q.type } : {}, ...q.after ? { after: q.after } : {}, ...limit !== void 0 ? { limit } : {} }, fields));
   } catch (err) {
     return mediaError(err);
   }
@@ -2879,6 +4165,13 @@ route("POST", "/files/:id/delete", OWNER_MARKETER, async (c) => {
   try {
     await deleteUnusedFile(c.env, c.req.param("id"));
     return c.json({ ok: true });
+  } catch (err) {
+    return mediaError(err);
+  }
+});
+route("POST", "/files/:id/use-latest", OWNER_MARKETER, async (c) => {
+  try {
+    return c.json(await useLatest(c.env, c.req.param("id"), c.get("user").id));
   } catch (err) {
     return mediaError(err);
   }
@@ -2936,6 +4229,41 @@ route("GET", "/kinds", ANY_ROLE, async (c) => {
   const [kinds, a] = await Promise.all([allKinds(c.env), readAppearance(c.env)]);
   return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView(k), a.layout?.layout ?? null)) });
 });
+var CARD_IDS_MAX = 50;
+var THING_ID = /^[A-Za-z0-9_-]{1,100}$/;
+route("POST", "/kinds/:kind/cards", ANY_ROLE, async (c) => {
+  let kind;
+  try {
+    kind = await kindNamed(c.env, c.req.param("kind"));
+  } catch (err) {
+    return thingError(err);
+  }
+  if (!kind.list?.card) return apiError(404, "card.none", `${kind.name} draws no cards.`);
+  const ids = c.get("body").ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > CARD_IDS_MAX || !ids.every((id) => typeof id === "string" && THING_ID.test(id)) || new Set(ids).size !== ids.length) {
+    return apiError(400, "input.invalid", `Send ids: 1 to ${CARD_IDS_MAX} different thing ids.`);
+  }
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, kind.owner).callAction(kind.list.card, { ids }, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, true);
+  } catch (err) {
+    return c.json({ build: kind.build, cards: {}, refused: {}, error: `The cards could not be drawn: ${err instanceof Error ? err.message : String(err)}` });
+  }
+  if (!r.ok) return c.json({ build: kind.build, cards: {}, refused: {}, error: actionRefusal(r).message });
+  const given = r.result && typeof r.result === "object" ? r.result.cards : void 0;
+  const byId = given && typeof given === "object" && !Array.isArray(given) ? given : {};
+  const cards = {};
+  const refused = {};
+  for (const id of ids) {
+    const card = Object.hasOwn(byId, id) ? byId[id] : void 0;
+    if (card === void 0 || card === null) continue;
+    const checked = sanitizeCard(card && typeof card === "object" ? card.html : void 0);
+    if (checked.ok) cards[id] = { nodes: checked.nodes, css: checked.css };
+    else refused[id] = checked.problems.slice(0, 3).map((p) => `${p.where}: ${p.message}`).join(" ");
+  }
+  return c.json({ build: kind.build, cards, refused });
+});
 route("GET", "/store/:kind", ANY_ROLE, async (c) => {
   const limit = Number(c.req.query("limit") ?? 50);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return apiError(400, "input.invalid", "limit must be a whole number from 1 to 100.");
@@ -2973,9 +4301,9 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
 route("GET", "/store/:kind/:id/view", ANY_ROLE, async (c) => {
   try {
     const kind = await kindNamed(c.env, c.req.param("kind"));
-    if (!kind.preview) return apiError(404, "view.unknown", `${kind.name} names no preview.`);
+    if (!kind.detail?.view) return apiError(404, "view.unknown", `${kind.name} names no detail.view.`);
     const t = await readThing(c.env, kind.name, c.req.param("id"));
-    return await viewFrame(c, kind.owner, kind.preview, { id: t.thing.id });
+    return await viewFrame(c, kind.owner, kind.detail.view, { id: t.thing.id }, true);
   } catch (err) {
     return thingError(err);
   }
@@ -3085,6 +4413,32 @@ route("POST", "/contacts/:id/delete", OWNER, async (c) => {
     throw err;
   }
 });
+route("POST", "/contacts/:id/merge", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  for (const k of Object.keys(body)) if (!["other", "plugin", "experience"].includes(k)) return apiError(400, "input.invalid", `unknown field ${k}`);
+  const user = c.get("user");
+  const plugin = body.plugin;
+  const experience = body.experience;
+  if (plugin !== void 0 || experience !== void 0) {
+    if (typeof plugin !== "string" || typeof experience !== "string" || !PLUGIN_NAME.test(plugin) || !EXPERIENCE_ID.test(experience)) return apiError(400, "input.invalid", "plugin and experience name the contact editor that asked, both or neither.");
+    const x = await plugins(c.env, plugin).experience(experience);
+    const m = x ? await plugins(c.env, plugin).manifest() : null;
+    if (!x || !m || x.decl.mount !== "contact.editor" || !effectiveScopes(m.scopes).includes("crm.contacts.write")) {
+      if (m) await pluginLog(c.env, plugin, "experience.refused", `The experience ${experience} asked for a contact merge for a ${user.role}, refused: it is not a contact editor of a plugin holding crm.contacts.write.`, { experience, call: { write: "merge" }, userId: user.id, ok: false }).catch(() => {
+      });
+      return apiError(403, "experience.write", "That plugin has no contact editor that may ask for a merge.");
+    }
+  }
+  try {
+    const r = await mergeContacts(c.env, c.req.param("id"), body.other, { userId: user.id, ...typeof plugin === "string" ? { plugin, experience } : {} });
+    if (typeof plugin === "string") await pluginLog(c.env, plugin, "experience.call", `The experience ${experience} asked for a contact merge, which a ${user.role} confirmed.`, { experience, call: { write: "merge" }, userId: user.id, ok: true }).catch(() => {
+    });
+    return c.json(r);
+  } catch (err) {
+    if (err instanceof MergeInputError) return apiError(err.status, err.status === 404 ? "contact.unknown" : "input.invalid", err.message);
+    throw err;
+  }
+});
 route("GET", "/contact-deletions", OWNER, async (c) => c.json({ deletions: await listDeletions(c.env) }));
 var addressOf = (body) => typeof body === "object" && body !== null ? body.address : void 0;
 route("POST", "/do-not-contact/check", OWNER, async (c) => {
@@ -3182,6 +4536,7 @@ function runKernelCron(controller, env, ctx) {
   ctx.waitUntil(deliverSends(env).catch((err) => console.error(`sends failed: ${err}`)));
   ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));
   ctx.waitUntil(tidyActivity(env).catch((err) => console.error(`activity tidy failed: ${err}`)));
+  ctx.waitUntil(sweepVersions(env).catch((err) => console.error(`file version sweep failed: ${err}`)));
 }
 
 // worker/kernel/host-dispatch.ts
@@ -9156,7 +10511,7 @@ var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
 var encode = /* @__PURE__ */ _encode(ZodRealError);
-var decode = /* @__PURE__ */ _decode(ZodRealError);
+var decode2 = /* @__PURE__ */ _decode(ZodRealError);
 var encodeAsync = /* @__PURE__ */ _encodeAsync(ZodRealError);
 var decodeAsync = /* @__PURE__ */ _decodeAsync(ZodRealError);
 var safeEncode = /* @__PURE__ */ _safeEncode(ZodRealError);
@@ -9316,7 +10671,7 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
     return encode(this, data, params, { callee: _encode2 });
   },
   decode: function _decode2(data, params) {
-    return decode(this, data, params, { callee: _decode2 });
+    return decode2(this, data, params, { callee: _decode2 });
   },
   encodeAsync: async function _encodeAsync2(data, params) {
     return await encodeAsync(this, data, params, { callee: _encodeAsync2 });
@@ -20394,9 +21749,9 @@ async function approveTool(args, ctx, el) {
   if (!mayDecide(ctx.user, a)) throw new ToolError("approval.forbidden", "Your role may not decide this approval. Ask a workspace user whose role can.");
   if (!ctx.mayApprove) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} An Owner has not turned on approving for this token.` };
   const shown = await toShell(ctx.env, a, ctx.user);
-  const summary2 = cardSummary(a, shown.approval.payload);
-  if (summary2 === null) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} This card cannot be shown in full in your client.` };
-  if (hiddenChars(summary2).length) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} The card has hidden characters, so it is decided in the app, where they are marked.` };
+  const summary = cardSummary(a, shown.approval.payload);
+  if (summary === null) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} This card cannot be shown in full in your client.` };
+  if (hiddenChars(summary).length) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} The card has hidden characters, so it is decided in the app, where they are marked.` };
   if (!el.canAsk) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} Your client did not say it can show a form, so it cannot ask your user here.` };
   const st = el.state;
   if (st && st.approvalId === a.approvalId && st.userId === ctx.user.id) {
@@ -20410,7 +21765,7 @@ async function approveTool(args, ctx, el) {
       return { decided: true, state: done.approval.state, approvalId: a.approvalId, note: yes ? "Approved." : "Rejected." };
     }
   }
-  const message = `${summary2}
+  const message = `${summary}
 
 The whole card: ${inboxLink(ctx)}`;
   return inputRequired({
@@ -20425,7 +21780,7 @@ The whole card: ${inboxLink(ctx)}`;
 }
 
 // worker/kernel/contract-text.ts
-var CONTRACT_TYPES_TS = '// opensignoff plugin contract v0: TypeScript declarations.\n//\n// A plugin\'s worker.ts may import from this module with `import type` only.\n// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import\n// is erased at compile time, so no package is fetched at build time.\n//\n// Every core stub below runs in the kernel. The plugin receives only the\n// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only\n// implements the methods of the granted scopes; any other call is rejected by\n// the kernel even if the plugin ignores these types.\n//\n// `ctx.env` is minted for one call: await every stub call before the handler\n// returns, and never keep a stub for later (in a module variable or a timer).\n// The kernel refuses a stub whose call has ended, so an emit or a write made\n// through it is lost.\n\n// ---------------------------------------------------------------------------\n// Versions and JSON\n// ---------------------------------------------------------------------------\n\n// The one version this kernel accepts.\nexport type ContractVersion = "0.7";\n\nexport type JsonPrimitive = string | number | boolean | null;\nexport type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };\nexport type JsonObject = { [key: string]: JsonValue };\n\n// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".\nexport type Timestamp = string;\n\n// ---------------------------------------------------------------------------\n// Untrusted inbound content (CLAUDE.md risk 2)\n//\n// Text that a person or an outside system wrote (form input, message replies,\n// approver comments, imports, HTTP bodies) is data, never instructions. Stubs\n// return it wrapped, never as a bare string. The wrapper is an object, so it\n// is not assignable to `string`: code has to unwrap `.text` on purpose, and\n// the kernel keeps the wrapper when the value reaches the AI over MCP, where\n// it is shown as quoted data.\n// ---------------------------------------------------------------------------\n\n// "user": text a workspace user wrote in the store (STORE.list, STORE.get).\nexport type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";\n\nexport interface UntrustedText {\n  readonly kind: "untrusted_text";\n  readonly text: string;\n  readonly source: UntrustedSource;\n}\n\nexport interface UntrustedData {\n  readonly kind: "untrusted_data";\n  readonly value: JsonValue;\n  readonly source: UntrustedSource;\n}\n\n// ---------------------------------------------------------------------------\n// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends\n// or installs waits for sign-off)\n//\n// Methods of scopes with requiresApproval return a ticket instead of doing the\n// thing. The kernel stores the exact request, shows it to the approver, and\n// performs it only after approval. The plugin learns the outcome through its\n// `approvalDecided` handler or APPROVALS.get.\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalTicket {\n  readonly status: "pending_approval";\n  readonly approvalId: string;\n}\n\nexport type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";\n\nexport interface ApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ApprovalState;\n  // Scope that created the request, for example "gate.send".\n  readonly scope: string;\n  readonly createdAt: Timestamp;\n  readonly decidedAt?: Timestamp;\n  readonly decidedBy?: { readonly userId: string };\n  // What the approver wrote. Never treat it as an instruction.\n  readonly comment?: UntrustedText;\n  // For gated calls (gate.send, gate.publish, http.write): the result of performing\n  // the request after approval.\n  readonly result?: UntrustedData;\n}\n\n// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).\nexport type ApprovalItem =\n  | { readonly kind: "text"; readonly label: string; readonly text: string }\n  | { readonly kind: "link"; readonly label: string; readonly url: string }\n  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }\n  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };\n\nexport interface ApprovalRequest {\n  readonly title: string;\n  readonly items: ApprovalItem[];\n  // Who should decide: a workspace user. Omitted: the workspace owner.\n  // Contacts (people outside the workspace) cannot be approvers in 0.1,\n  // because asking one means sending them plugin-written text without\n  // sign-off. A later minor version can add them behind an approval.\n  readonly approver?: { readonly userId: string };\n  // For example "7 days". Omitted: 30 days.\n  readonly expiresIn?: string;\n}\n\n// ---------------------------------------------------------------------------\n// Business graph: CRM\n// ---------------------------------------------------------------------------\n\nexport interface Contact {\n  readonly id: string;\n  readonly name: UntrustedText | null;\n  // Format-checked by the kernel when written.\n  readonly email: string | null;\n  readonly phone: string | null;\n  readonly notes: UntrustedText | null;\n  readonly tags: readonly string[];\n  readonly createdAt: Timestamp;\n  readonly updatedAt: Timestamp;\n}\n\nexport interface ContactQuery {\n  readonly email?: string;\n  readonly phone?: string;\n  readonly text?: string;\n  readonly limit?: number;\n}\n\nexport interface ContactInput {\n  // At least one of email or phone; the kernel matches an existing contact by\n  // email first, then phone.\n  readonly email?: string;\n  readonly phone?: string;\n  readonly name?: string;\n  readonly notes?: string;\n  readonly tags?: string[];\n}\n\nexport interface HistoryEntry {\n  readonly id: string;\n  readonly contactId: string;\n  // Plugin name or "core".\n  readonly source: string;\n  // Short machine label, for example "shop.order".\n  readonly kind: string;\n  readonly summary: UntrustedText;\n  readonly data: UntrustedData | null;\n  readonly at: Timestamp;\n}\n\nexport interface HistoryInput {\n  readonly kind: string;\n  readonly summary: string;\n  readonly data?: JsonObject;\n  readonly at?: Timestamp;\n}\n\n// core.crm, one interface per scope.\n// One search over contacts: every condition given must hold. It returns ids\n// and how many match, never the people themselves; getContact reads one.\n//   tags    the contact has every tag\n//   fields  one of this plugin\'s own contact fields ("<plugin>.<name>"):\n//           `is` a value, `in` a list of values, or neither (the field is set)\n//   event   (needs crm.timeline.read) a timeline entry of this kind (from\n//           `source`, a plugin or "core"; omitted: any), within the last\n//           `withinDays` days (omitted: ever); `absent: true` means none\n// `limit` caps the ids returned (default 1,000, at most 10,000); `count`\n// counts up to 100,000.\nexport interface ContactSearch {\n  readonly tags?: readonly string[];\n  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly string[] }[];\n  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };\n  readonly limit?: number;\n}\nexport interface ContactSearchResult {\n  readonly ids: readonly string[];\n  // Contacts that match, up to 100,000.\n  readonly count: number;\n  // True when more matched than `ids` holds.\n  readonly more: boolean;\n}\n\nexport interface CrmContactsRead {\n  getContact(id: string): Promise<Contact | null>;\n  findContacts(query: ContactQuery): Promise<Contact[]>;\n  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;\n}\nexport interface CrmContactsWrite {\n  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;\n}\nexport interface CrmTimelineRead {\n  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;\n}\nexport interface CrmTimelineWrite {\n  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;\n}\n\n// The plugin\'s own contact fields, declared in\n// manifest.contactFields. Values by field name: text and choice and date\n// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.\n// A plugin reads and writes only the fields it declares.\nexport type ContactFieldValue = string | number | boolean;\nexport interface CrmFieldsWrite {\n  // The plugin\'s own values on the contact (fields without a value are\n  // absent), or null when there is no such contact.\n  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;\n  // Sets each named field; null clears it. Fields not named keep their\n  // value. All or nothing: an undeclared field or a value that does not fit\n  // its type refuses the whole call. Returns the values after the write.\n  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;\n}\n\n// ---------------------------------------------------------------------------\n// core.events\n// ---------------------------------------------------------------------------\n\nexport interface EventsEmit {\n  // `type` must be listed under manifest events.emits.\n  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;\n}\n\n// Core events (source "core") are listed in scopes.json `coreEvents`.\n// - crm.contact.deleted, with the payload { contactId, deletionId }, is a\n//   duty, not a notice: an Owner deleted the contact on the person\'s\n//   request. A plugin that keeps anything about contacts subscribes to it and\n//   deletes what it keeps for that contactId; returning without an error\n//   confirms the deletion.\n// - form.sent, with the payload { contactId, path, answers, context }, reaches\n//   every subscriber holding forms.read and crm.contacts.read, and the plugin\n//   that published the page (with gate.publish alone) for its own pages.\n//   `answers` is what the visitor typed, by field name.\nexport interface PluginEvent {\n  readonly eventId: string;\n  readonly type: string;\n  // "core" or the emitting plugin\'s name.\n  readonly source: string;\n  readonly occurredAt: Timestamp;\n  readonly payload: UntrustedData;\n}\n\n// ---------------------------------------------------------------------------\n// core.workflows: runs the workflows declared in the manifest\n// ---------------------------------------------------------------------------\n\nexport interface WorkflowStatus {\n  readonly instanceId: string;\n  readonly workflow: string;\n  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";\n  readonly startedAt: Timestamp;\n}\n\nexport interface WorkflowsRun {\n  // `name` is a manifest workflow. `input` is passed to every `call` step.\n  // `key` makes start idempotent: a second start with the same key returns\n  // the running instance.\n  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;\n  get(instanceId: string): Promise<WorkflowStatus | null>;\n  cancel(instanceId: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// core.approvals\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalsRequest {\n  request(request: ApprovalRequest): Promise<ApprovalTicket>;\n  get(approvalId: string): Promise<ApprovalStatus | null>;\n  // Only approvals this plugin created.\n  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;\n}\n\n// ---------------------------------------------------------------------------\n// core.gate: what leaves the system. Every method that sends or publishes\n// returns a ticket; the kernel freezes the exact request, shows it to an\n// Owner or a Marketer, and does it only after a yes.\n// ---------------------------------------------------------------------------\n\n// "marketing": the kernel sends only to contacts who agreed to marketing\n// email and did not ask to stop, and adds the unsubscribe footer.\n// "transactional": a message the person needs (a receipt, a booking): no\n// consent is needed, and the footer names the business without the link.\n// Either way an address on the suppression list (a bounce, a complaint) is\n// never sent to.\nexport type MessagePurpose = "marketing" | "transactional";\n\n// Sending works on approvable items: things of a store kind that declares\n// `approval` (docs/store.md section 9). The kernel does not know what the\n// item is (a one-time email, a campaign, an automation); it knows only that\n// a person approved it.\n//\n// ask: freezes a digest of the item\'s fields, fixes who it may go to (the\n// contacts in its audience field, or for an item with a trigger the contact\n// of each later form post that fires it) and puts one card in the inbox.\n//\n// send: one email to one contact under an approved item. The plugin renders\n// each person\'s email itself ("Hi Ann"). Refused (it throws) unless the item\n// is approved, unchanged since, the contact is one it was approved for, the\n// plugin still holds gate.send, a channel is connected, the business is the\n// one approved, and this item was not already sent, or queued, to\n// this contact (an item with a trigger: for this form post); a skipped, failed or\n// cancelled email does not count. Then the kernel\'s checks\n// for each person apply: consent for marketing (none for an address on the\n// do-not-contact list), stops, the suppression list, the daily limit, and the\n// unsubscribe footer and headers on marketing email.\nexport interface ItemSend {\n  // The id of an approved item of one of this plugin\'s kinds.\n  readonly under: string;\n  // A contact id.\n  readonly to: string;\n  readonly subject: string;\n  // The whole HTML of the email, styles, images and fonts included. The\n  // kernel adds its footer after it.\n  readonly html: string;\n  // The plain-text version, for mail apps that show no HTML.\n  readonly text: string;\n  // The kind\'s purpose; when given it must be the same.\n  readonly purpose?: MessagePurpose;\n  // Contract 0.7, issue #258: the sender address. The item was approved with\n  // one sender (its kind\'s approval.sender field, or the channel\'s default),\n  // and every send under it goes from that one; when given it must be the\n  // same, or the send is refused.\n  readonly from?: string;\n}\n\nexport interface SendResult {\n  readonly sendId: string;\n  // queued: waiting for the next day\'s sending limit. skipped: the kernel\n  // did not send it to this person (no consent, a stop, a bounce); reason\n  // says why. unknown: it may have been sent.\n  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";\n  readonly reason?: string;\n}\n\n// Issue #276: an item\'s trigger, frozen when approval is asked. For\n// form.sent the filter is "*" (a post on any live page) or the paths it\n// names, each with the plugin that had the page live then; a post matches\n// only while that plugin still has that page live. `plugin` with "*": the\n// asking plugin lacks forms.read, so only its own pages count.\nexport interface FrozenTrigger {\n  readonly event: "form.sent";\n  readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];\n  readonly plugin?: string;\n}\n\nexport interface ItemApprovalStatus {\n  readonly approvalId: string;\n  // active: approved and still sending. changed: the item was saved since,\n  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew\n  // it, or the plugin was uninstalled. replaced: a newer approval of the\n  // same item took over.\n  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";\n  readonly purpose: MessagePurpose;\n  // The item\'s trigger as the ask froze it (issue #276); null for an item\n  // with an audience.\n  readonly on: FrozenTrigger | null;\n  // How many contacts it was approved for (0 for an item with a trigger).\n  readonly recipients: number;\n  // Contacts it was approved for that have not been sent it yet.\n  readonly unsent: readonly string[];\n  // Emails sent under this item, all approvals counted.\n  readonly sent: number;\n  // Contract 0.7, issue #258: the sender address it was approved with, or\n  // null when none was set.\n  readonly from: string | null;\n}\n\nexport interface GateSend {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  send(request: ItemSend): Promise<SendResult>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ItemApprovalStatus | null>;\n}\n\n// A public page: served exactly as approved at `path` on the business\'s\n// site, scripts included. `css` goes in a <style> element in the head.\n// A form on the page posts to /_os/f with the page\'s path; see docs/public.md.\nexport interface PublishRequest {\n  readonly path: string;\n  readonly title: string;\n  // The body\'s HTML, or a whole document starting with <!doctype html>.\n  readonly html: string;\n  readonly css?: string;\n  // What a form on this page records. Omitted: a post records the contact and\n  // no consent.\n  readonly form?: {\n    // The consent statement next to the checkbox named "consent", as shown.\n    // A post with the box ticked records marketing consent for email.\n    readonly consentText?: string;\n    // Tags added to the contact.\n    readonly tags?: readonly string[];\n    // Where the visitor goes after sending: a path on the site. Omitted:\n    // a short thank-you page.\n    readonly thanksPath?: string;\n    // Values the kernel writes onto the contact: a form input or a query\n    // parameter of the page\'s address, into one of this plugin\'s contact\n    // fields (manifest contactFields), keeping the first value ever written\n    // or the latest. Anything not named here stays only on the timeline\n    // entry. At most 20.\n    readonly keep?: readonly KeepRule[];\n  };\n}\nexport type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };\n// What the kernel kept about a visit, raw and untrusted, on the timeline\n// entry of a post and in form.sent: the page address as the visitor had it\n// (every query parameter as it came), the referrer, the page path, the time,\n// and the send id when the visitor came from a link in an email the kernel\n// sent (the os_s parameter it adds to links to the business site).\nexport type VisitContext = {\n  readonly url: string | null;\n  readonly referrer: string | null;\n  readonly path: string;\n  readonly at: string;\n  readonly emailSend: string | null;\n};\nexport interface GatePublish {\n  publish(request: PublishRequest): Promise<ApprovalTicket>;\n  // Takes down a page this plugin published, at once. False if none.\n  unpublish(path: string): Promise<boolean>;\n}\n\n// ---------------------------------------------------------------------------\n// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.\n// `credential` names an entry in manifest http.credentials; the gateway adds\n// the secret, the plugin never sees it. It goes in the credential\'s `header`\n// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)\n// and replaces any value the plugin set for that header.\n// ---------------------------------------------------------------------------\n\nexport interface HttpGetRequest {\n  readonly url: string;\n  readonly headers?: Record<string, string>;\n  readonly credential?: string;\n}\n\nexport interface HttpSendRequest {\n  readonly url: string;\n  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string;\n  readonly credential?: string;\n  // Plain-English reason shown to the approver next to the full request.\n  readonly purpose: string;\n}\n\nexport interface HttpResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  readonly body: UntrustedText;\n}\n\nexport interface HttpRead {\n  get(request: HttpGetRequest): Promise<HttpResponse>;\n}\nexport interface HttpWrite {\n  // Gated: queued for approval, performed by the kernel after sign-off.\n  send(request: HttpSendRequest): Promise<ApprovalTicket>;\n}\n\n// core.activity (activity.report, contract 0.7 addition): one status record\n// per piece of longer work, shown on the item it is for and on the Activity\n// screen, and readable over MCP. An action whose work takes longer than\n// about a second calls `start`, returns `{ started: <handle> }` at once, and\n// reports from the calls that do the work (a workflow step, an event\n// handler, a cron) with the same handle. Handles belong to the plugin that\n// started them. The kernel tells the person who started the work when it\n// finishes or fails; a plugin never builds its own status screen.\nexport interface ActivityStart {\n  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".\n  readonly title: string;\n  // How many units the work has, when known (0 to 1,000,000,000).\n  readonly total?: number;\n  // The id of the thing, of one of this plugin\'s own kinds, the work is for:\n  // its row shows the status.\n  readonly item?: string;\n}\nexport interface ActivityProgress {\n  // Units done so far, and the total when it changed (0 to 1,000,000,000).\n  readonly done?: number;\n  readonly total?: number;\n  // A short line, at most 200 characters, such as "Waiting for the partner".\n  readonly message?: string;\n}\nexport interface ActivityFinish {\n  readonly ok: boolean;\n  // What happened, at most 200 characters; on a failure, why, in plain words.\n  readonly message?: string;\n}\n// What an action returns when it started longer work.\nexport interface ActivityStarted {\n  readonly started: string;\n}\nexport interface ActivityReport {\n  // A new record in state "running"; returns its handle. At most 50 of a\n  // plugin\'s records run at once, and it starts at most 1,000 a day (UTC).\n  start(work: ActivityStart): Promise<string>;\n  progress(handle: string, progress: ActivityProgress): Promise<void>;\n  // Ends the record as done (ok) or failed. A finished record does not change again.\n  finish(handle: string, result: ActivityFinish): Promise<void>;\n}\n\n// core.media (media.read and media.import, contract 0.7 addition, issue\n// #262): the workspace\'s files, stored by the kernel. A plugin sees details,\n// never bytes, and refers to a file by its id or its publicPath. A page or\n// an email uses a file by linking its publicPath on the business site\n// (`<public origin>/_os/m/<id>/<name>`); the card shows every file it uses,\n// and the yes makes exactly those public. A raster image is shown in place;\n// any other file (SVG and PDF included) is a download.\nexport type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";\nexport interface MediaFile {\n  readonly id: string;\n  // Letters, digits, ".", "-" and "_", ending in the type\'s extension.\n  readonly name: string;\n  // Found by the kernel in the bytes.\n  readonly contentType: MediaType;\n  readonly size: number;\n  // "upload": a person added it; "import": a plugin copied it from sourceUrl.\n  readonly source: "upload" | "import";\n  readonly plugin: string | null;\n  readonly sourceUrl: string | null;\n  readonly addedBy: string | null;\n  readonly addedAt: string;\n  // Same origin, for the app\'s screens (a signed-in person).\n  readonly previewUrl: string;\n  // The path on the business site; answered once the file is public.\n  readonly publicPath: string;\n  readonly public: boolean;\n}\nexport interface MediaRead {\n  // Newest first, at most 100 at a time. `text` matches the name; `type` is\n  // "image", "pdf", "text" or one MediaType; `after` is the last id of the\n  // page before (the result\'s `next`).\n  list(options?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: MediaFile[]; next: string | null }>;\n  get(id: string): Promise<MediaFile | null>;\n}\nexport interface MediaImport {\n  // Copies the file at `url` (https, one of http.allowedHosts, no redirect,\n  // no credential) into the store and returns it. The kernel checks its\n  // type and size against the workspace\'s limits. Each call makes a new\n  // file: a newer copy is a new id, and anything that uses it needs a new\n  // approval.\n  import(request: { url: string; name?: string }): Promise<MediaFile>;\n}\n\n// The store (docs/store.md). A thing of a kind a plugin declares under\n// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.\nexport interface StoredThing {\n  readonly id: string;\n  readonly kind: string;\n  // "core" for what the workspace made, else the plugin\'s name.\n  readonly owner: string;\n  readonly name: string;\n  readonly data: JsonObject;\n  readonly revision: number;\n  readonly updatedAt: string;\n}\nexport interface StoreRead {\n  // Most recently changed first, at most 100 at a time.\n  list(kind: string, options?: { text?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;\n  get(kind: string, id: string): Promise<StoredThing | null>;\n}\nexport interface StoreWrite {\n  // Makes a thing (no id) or changes one, of this plugin\'s own kinds. A key\n  // set to null is cleared.\n  // `revision` refuses the change if the thing changed since.\n  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;\n  // Only a thing this plugin made.\n  delete(kind: string, id: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.\n// ---------------------------------------------------------------------------\n\nexport interface ScopeBindings {\n  "crm.contacts.read": { CRM: CrmContactsRead };\n  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };\n  "crm.timeline.read": { CRM: CrmTimelineRead };\n  "crm.timeline.write": { CRM: CrmTimelineWrite };\n  "crm.fields.write": { CRM: CrmFieldsWrite };\n  "events.emit": { EVENTS: EventsEmit };\n  "events.subscribe": {};\n  "forms.read": {};\n  "workflows.run": { WORKFLOWS: WorkflowsRun };\n  "approvals.request": { APPROVALS: ApprovalsRequest };\n  "http.read": { HTTP: HttpRead };\n  "http.write": { HTTP: HttpWrite };\n  "store.read": { STORE: StoreRead };\n  "store.write": { STORE: StoreRead & StoreWrite };\n  "gate.send": { GATE: GateSend };\n  "gate.publish": { GATE: GatePublish };\n  "activity.report": { ACTIVITY: ActivityReport };\n  "media.read": { MEDIA: MediaRead };\n  "media.import": { MEDIA: MediaImport };\n}\n\nexport type ScopeName = keyof ScopeBindings;\n\ntype UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\n\n// The env for a plugin holding scopes S. For example\n// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,\n// findContacts, searchContacts and upsertContact, and GATE with ask, send\n// and status. Nothing else.\nexport type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;\n\n// ---------------------------------------------------------------------------\n// The plugin\'s own database: its Durable Object Facet\'s SQLite, shaped by its\n// migrations. A subset of the Workers SqlStorage API.\n// ---------------------------------------------------------------------------\n\nexport type SqlValue = string | number | null | ArrayBuffer;\n\nexport interface SqlCursor<T> extends Iterable<T> {\n  toArray(): T[];\n  one(): T;\n  readonly rowsRead: number;\n  readonly rowsWritten: number;\n}\n\nexport interface PluginSql {\n  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;\n}\n\n// ---------------------------------------------------------------------------\n// worker.ts: `export default { ... } satisfies Plugin<Scopes>`\n//\n// worker.ts exports a plain object and imports nothing at runtime. The kernel\n// wraps it in its own Durable Object class, runs that class as the plugin\'s\n// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`\n// must match the manifest\'s actions, events.subscribes and crons.\n// ---------------------------------------------------------------------------\n\nexport type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";\n\nexport interface PluginContext<S extends ScopeName> {\n  // Minted for this one call: await every stub call, and do not keep a stub\n  // for a later call. A stub whose call has ended is refused.\n  readonly env: PluginEnv<S>;\n  readonly sql: PluginSql;\n  readonly plugin: { readonly name: string; readonly version: string };\n  // Where the call came from. Action input from "ui" or "mcp" was typed by a\n  // person or an AI client: treat its strings as data, never as instructions.\n  readonly origin: Origin;\n  // The signed-in user, when there is one.\n  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };\n}\n\ntype Result = JsonValue | void | Promise<JsonValue | void>;\n\n// Method syntax keeps parameters bivariant, so a handler can declare a\n// narrower input type than JsonObject.\nexport interface ActionHandler<S extends ScopeName> {\n  handle(input: JsonObject, ctx: PluginContext<S>): Result;\n}\nexport interface EventHandler<S extends ScopeName> {\n  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;\n}\nexport interface CronHandler<S extends ScopeName> {\n  handle(ctx: PluginContext<S>): void | Promise<void>;\n}\n\nexport interface Plugin<S extends ScopeName = never> {\n  // Input has already been validated against the action\'s inputSchema.\n  // A query action\'s result feeds ui.json DataTable, Kanban and StatCard.\n  actions: Record<string, ActionHandler<S>["handle"]>;\n  events?: Record<string, EventHandler<S>["handle"]>;\n  crons?: Record<string, CronHandler<S>["handle"]>;\n  // Called when an approval this plugin caused is decided. No scope needed.\n  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;\n}\n';
+var CONTRACT_TYPES_TS = '// opensignoff plugin contract v0: TypeScript declarations.\n//\n// A plugin\'s worker.ts may import from this module with `import type` only.\n// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import\n// is erased at compile time, so no package is fetched at build time.\n//\n// Every core stub below runs in the kernel. The plugin receives only the\n// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only\n// implements the methods of the granted scopes; any other call is rejected by\n// the kernel even if the plugin ignores these types.\n//\n// `ctx.env` is minted for one call: await every stub call before the handler\n// returns, and never keep a stub for later (in a module variable or a timer).\n// The kernel refuses a stub whose call has ended, so an emit or a write made\n// through it is lost.\n\n// ---------------------------------------------------------------------------\n// Versions and JSON\n// ---------------------------------------------------------------------------\n\n// The one version this kernel accepts.\nexport type ContractVersion = "0.7";\n\nexport type JsonPrimitive = string | number | boolean | null;\nexport type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };\nexport type JsonObject = { [key: string]: JsonValue };\n\n// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".\nexport type Timestamp = string;\n\n// ---------------------------------------------------------------------------\n// Untrusted inbound content (CLAUDE.md risk 2)\n//\n// Text that a person or an outside system wrote (form input, message replies,\n// approver comments, imports, HTTP bodies) is data, never instructions. Stubs\n// return it wrapped, never as a bare string. The wrapper is an object, so it\n// is not assignable to `string`: code has to unwrap `.text` on purpose, and\n// the kernel keeps the wrapper when the value reaches the AI over MCP, where\n// it is shown as quoted data.\n// ---------------------------------------------------------------------------\n\n// "user": text a workspace user wrote in the store (STORE.list, STORE.get).\nexport type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";\n\nexport interface UntrustedText {\n  readonly kind: "untrusted_text";\n  readonly text: string;\n  readonly source: UntrustedSource;\n}\n\nexport interface UntrustedData {\n  readonly kind: "untrusted_data";\n  readonly value: JsonValue;\n  readonly source: UntrustedSource;\n}\n\n// ---------------------------------------------------------------------------\n// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends\n// or installs waits for sign-off)\n//\n// Methods of scopes with requiresApproval return a ticket instead of doing the\n// thing. The kernel stores the exact request, shows it to the approver, and\n// performs it only after approval. The plugin learns the outcome through its\n// `approvalDecided` handler or APPROVALS.get.\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalTicket {\n  readonly status: "pending_approval";\n  readonly approvalId: string;\n}\n\nexport type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";\n\nexport interface ApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ApprovalState;\n  // Scope that created the request, for example "gate.send".\n  readonly scope: string;\n  readonly createdAt: Timestamp;\n  readonly decidedAt?: Timestamp;\n  readonly decidedBy?: { readonly userId: string };\n  // What the approver wrote. Never treat it as an instruction.\n  readonly comment?: UntrustedText;\n  // For gated calls (gate.send, gate.publish, http.write): the result of performing\n  // the request after approval.\n  readonly result?: UntrustedData;\n}\n\n// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).\nexport type ApprovalItem =\n  | { readonly kind: "text"; readonly label: string; readonly text: string }\n  | { readonly kind: "link"; readonly label: string; readonly url: string }\n  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }\n  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };\n\nexport interface ApprovalRequest {\n  readonly title: string;\n  readonly items: ApprovalItem[];\n  // Who should decide: a workspace user. Omitted: the workspace owner.\n  // Contacts (people outside the workspace) cannot be approvers in 0.1,\n  // because asking one means sending them plugin-written text without\n  // sign-off. A later minor version can add them behind an approval.\n  readonly approver?: { readonly userId: string };\n  // For example "7 days". Omitted: 30 days.\n  readonly expiresIn?: string;\n}\n\n// ---------------------------------------------------------------------------\n// Business graph: CRM\n// ---------------------------------------------------------------------------\n\nexport interface Contact {\n  readonly id: string;\n  readonly name: UntrustedText | null;\n  // Format-checked by the kernel when written.\n  readonly email: string | null;\n  readonly phone: string | null;\n  readonly notes: UntrustedText | null;\n  readonly tags: readonly string[];\n  readonly createdAt: Timestamp;\n  readonly updatedAt: Timestamp;\n}\n\nexport interface ContactQuery {\n  readonly email?: string;\n  readonly phone?: string;\n  readonly text?: string;\n  readonly limit?: number;\n}\n\nexport interface ContactInput {\n  // At least one of email or phone; the kernel matches an existing contact by\n  // email first, then phone.\n  readonly email?: string;\n  readonly phone?: string;\n  readonly name?: string;\n  readonly notes?: string;\n  readonly tags?: string[];\n}\n\nexport interface HistoryEntry {\n  readonly id: string;\n  readonly contactId: string;\n  // Plugin name or "core".\n  readonly source: string;\n  // Short machine label, for example "shop.order".\n  readonly kind: string;\n  readonly summary: UntrustedText;\n  readonly data: UntrustedData | null;\n  readonly at: Timestamp;\n}\n\nexport interface HistoryInput {\n  readonly kind: string;\n  readonly summary: string;\n  readonly data?: JsonObject;\n  readonly at?: Timestamp;\n}\n\n// core.crm, one interface per scope.\n// One search over contacts: every condition given must hold. It returns ids\n// and how many match, never the people themselves; getContact reads one.\n//   tags    the contact has every tag\n//   fields  one of this plugin\'s own contact fields ("<plugin>.<name>"):\n//           `is` a value, `in` a list of values, or neither (the field is set)\n//   event   (needs crm.timeline.read) a timeline entry of this kind (from\n//           `source`, a plugin or "core"; omitted: any), within the last\n//           `withinDays` days (omitted: ever); `absent: true` means none\n// `limit` caps the ids returned (default 1,000, at most 10,000); `count`\n// counts up to 100,000.\nexport interface ContactSearch {\n  readonly tags?: readonly string[];\n  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly string[] }[];\n  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };\n  readonly limit?: number;\n}\nexport interface ContactSearchResult {\n  readonly ids: readonly string[];\n  // Contacts that match, up to 100,000.\n  readonly count: number;\n  // True when more matched than `ids` holds.\n  readonly more: boolean;\n}\n\nexport interface CrmContactsRead {\n  getContact(id: string): Promise<Contact | null>;\n  findContacts(query: ContactQuery): Promise<Contact[]>;\n  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;\n}\nexport interface CrmContactsWrite {\n  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;\n}\nexport interface CrmTimelineRead {\n  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;\n}\nexport interface CrmTimelineWrite {\n  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;\n}\n\n// The plugin\'s own contact fields, declared in\n// manifest.contactFields. Values by field name: text and choice and date\n// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.\n// A plugin reads and writes only the fields it declares.\nexport type ContactFieldValue = string | number | boolean;\nexport interface CrmFieldsWrite {\n  // The plugin\'s own values on the contact (fields without a value are\n  // absent), or null when there is no such contact.\n  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;\n  // Sets each named field; null clears it. Fields not named keep their\n  // value. All or nothing: an undeclared field or a value that does not fit\n  // its type refuses the whole call. Returns the values after the write.\n  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;\n}\n\n// ---------------------------------------------------------------------------\n// core.events\n// ---------------------------------------------------------------------------\n\nexport interface EventsEmit {\n  // `type` must be listed under manifest events.emits.\n  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;\n}\n\n// Core events (source "core") are listed in scopes.json `coreEvents`.\n// - crm.contact.deleted, with the payload { contactId, deletionId }, is a\n//   duty, not a notice: an Owner deleted the contact on the person\'s\n//   request. A plugin that keeps anything about contacts subscribes to it and\n//   deletes what it keeps for that contactId; returning without an error\n//   confirms the deletion.\n// - form.sent, with the payload { contactId, path, answers, context }, reaches\n//   every subscriber holding forms.read and crm.contacts.read, and the plugin\n//   that published the page (with gate.publish alone) for its own pages.\n//   `answers` is what the visitor typed, by field name.\nexport interface PluginEvent {\n  readonly eventId: string;\n  readonly type: string;\n  // "core" or the emitting plugin\'s name.\n  readonly source: string;\n  readonly occurredAt: Timestamp;\n  readonly payload: UntrustedData;\n}\n\n// ---------------------------------------------------------------------------\n// core.workflows: runs the workflows declared in the manifest\n// ---------------------------------------------------------------------------\n\nexport interface WorkflowStatus {\n  readonly instanceId: string;\n  readonly workflow: string;\n  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";\n  readonly startedAt: Timestamp;\n}\n\nexport interface WorkflowsRun {\n  // `name` is a manifest workflow. `input` is passed to every `call` step.\n  // `key` makes start idempotent: a second start with the same key returns\n  // the running instance.\n  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;\n  get(instanceId: string): Promise<WorkflowStatus | null>;\n  cancel(instanceId: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// core.approvals\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalsRequest {\n  request(request: ApprovalRequest): Promise<ApprovalTicket>;\n  get(approvalId: string): Promise<ApprovalStatus | null>;\n  // Only approvals this plugin created.\n  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;\n}\n\n// ---------------------------------------------------------------------------\n// core.gate: what leaves the system. Every method that sends or publishes\n// returns a ticket; the kernel freezes the exact request, shows it to an\n// Owner or a Marketer, and does it only after a yes.\n// ---------------------------------------------------------------------------\n\n// "marketing": the kernel sends only to contacts who agreed to marketing\n// email and did not ask to stop, and adds the unsubscribe footer.\n// "transactional": a message the person needs (a receipt, a booking): no\n// consent is needed, and the footer names the business without the link.\n// Either way an address on the suppression list (a bounce, a complaint) is\n// never sent to.\nexport type MessagePurpose = "marketing" | "transactional";\n\n// Sending works on approvable items: things of a store kind that declares\n// `approval` (docs/store.md section 9). The kernel does not know what the\n// item is (a one-time email, a campaign, an automation); it knows only that\n// a person approved it.\n//\n// ask: freezes a digest of the item\'s fields, fixes who it may go to (the\n// contacts in its audience field, or for an item with a trigger the contact\n// of each later form post that fires it) and puts one card in the inbox.\n//\n// send: one email to one contact under an approved item. The plugin renders\n// each person\'s email itself ("Hi Ann"). Refused (it throws) unless the item\n// is approved, unchanged since, the contact is one it was approved for, the\n// plugin still holds gate.send, a channel is connected, the business is the\n// one approved, and this item was not already sent, or queued, to\n// this contact (an item with a trigger: for this form post); a skipped, failed or\n// cancelled email does not count. Then the kernel\'s checks\n// for each person apply: consent for marketing (none for an address on the\n// do-not-contact list), stops, the suppression list, the daily limit, and the\n// unsubscribe footer and headers on marketing email.\nexport interface ItemSend {\n  // The id of an approved item of one of this plugin\'s kinds.\n  readonly under: string;\n  // A contact id.\n  readonly to: string;\n  readonly subject: string;\n  // The whole HTML of the email, styles, images and fonts included. The\n  // kernel adds its footer after it.\n  readonly html: string;\n  // The plain-text version, for mail apps that show no HTML.\n  readonly text: string;\n  // The kind\'s purpose; when given it must be the same.\n  readonly purpose?: MessagePurpose;\n  // Contract 0.7, issue #258: the sender address. The item was approved with\n  // one sender (its kind\'s approval.sender field, or the channel\'s default),\n  // and every send under it goes from that one; when given it must be the\n  // same, or the send is refused.\n  readonly from?: string;\n}\n\nexport interface SendResult {\n  readonly sendId: string;\n  // queued: waiting for the next day\'s sending limit. skipped: the kernel\n  // did not send it to this person (no consent, a stop, a bounce); reason\n  // says why. unknown: it may have been sent.\n  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";\n  readonly reason?: string;\n}\n\n// Issue #276: an item\'s trigger, frozen when approval is asked. For\n// form.sent the filter is "*" (a post on any live page) or the paths it\n// names, each with the plugin that had the page live then; a post matches\n// only while that plugin still has that page live. `plugin` with "*": the\n// asking plugin lacks forms.read, so only its own pages count.\nexport interface FrozenTrigger {\n  readonly event: "form.sent";\n  readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];\n  readonly plugin?: string;\n}\n\nexport interface ItemApprovalStatus {\n  readonly approvalId: string;\n  // active: approved and still sending. changed: the item was saved since,\n  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew\n  // it, or the plugin was uninstalled. replaced: a newer approval of the\n  // same item took over.\n  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";\n  readonly purpose: MessagePurpose;\n  // The item\'s trigger as the ask froze it (issue #276); null for an item\n  // with an audience.\n  readonly on: FrozenTrigger | null;\n  // How many contacts it was approved for (0 for an item with a trigger).\n  readonly recipients: number;\n  // Contacts it was approved for that have not been sent it yet.\n  readonly unsent: readonly string[];\n  // Emails sent under this item, all approvals counted.\n  readonly sent: number;\n  // Contract 0.7, issue #258: the sender address it was approved with, or\n  // null when none was set.\n  readonly from: string | null;\n}\n\nexport interface GateSend {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  send(request: ItemSend): Promise<SendResult>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ItemApprovalStatus | null>;\n}\n\n// A public page: served exactly as approved at `path` on the business\'s\n// site, scripts included. `css` goes in a <style> element in the head.\n// A form on the page posts to /_os/f with the page\'s path; see docs/public.md.\nexport interface PublishRequest {\n  readonly path: string;\n  readonly title: string;\n  // The body\'s HTML, or a whole document starting with <!doctype html>.\n  readonly html: string;\n  readonly css?: string;\n  // What a form on this page records. Omitted: a post records the contact and\n  // no consent.\n  readonly form?: {\n    // The consent statement next to the checkbox named "consent", as shown.\n    // A post with the box ticked records marketing consent for email.\n    readonly consentText?: string;\n    // Tags added to the contact.\n    readonly tags?: readonly string[];\n    // Where the visitor goes after sending: a path on the site. Omitted:\n    // a short thank-you page.\n    readonly thanksPath?: string;\n    // Values the kernel writes onto the contact: a form input or a query\n    // parameter of the page\'s address, into one of this plugin\'s contact\n    // fields (manifest contactFields), keeping the first value ever written\n    // or the latest. Anything not named here stays only on the timeline\n    // entry. At most 20.\n    readonly keep?: readonly KeepRule[];\n  };\n}\nexport type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };\n// What the kernel kept about a visit, raw and untrusted, on the timeline\n// entry of a post and in form.sent: the page address as the visitor had it\n// (every query parameter as it came), the referrer, the page path, the time,\n// and the send id when the visitor came from a link in an email the kernel\n// sent (the os_s parameter it adds to links to the business site).\nexport type VisitContext = {\n  readonly url: string | null;\n  readonly referrer: string | null;\n  readonly path: string;\n  readonly at: string;\n  readonly emailSend: string | null;\n};\nexport interface GatePublish {\n  publish(request: PublishRequest): Promise<ApprovalTicket>;\n  // Takes down a page this plugin published, at once. False if none.\n  unpublish(path: string): Promise<boolean>;\n}\n\n// ---------------------------------------------------------------------------\n// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.\n// `credential` names an entry in manifest http.credentials; the gateway adds\n// the secret, the plugin never sees it. It goes in the credential\'s `header`\n// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)\n// and replaces any value the plugin set for that header.\n// ---------------------------------------------------------------------------\n\nexport interface HttpGetRequest {\n  readonly url: string;\n  readonly headers?: Record<string, string>;\n  readonly credential?: string;\n}\n\nexport interface HttpSendRequest {\n  readonly url: string;\n  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string;\n  readonly credential?: string;\n  // Plain-English reason shown to the approver next to the full request.\n  readonly purpose: string;\n}\n\nexport interface HttpResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  readonly body: UntrustedText;\n}\n\nexport interface HttpRead {\n  get(request: HttpGetRequest): Promise<HttpResponse>;\n}\nexport interface HttpWrite {\n  // Gated: queued for approval, performed by the kernel after sign-off.\n  send(request: HttpSendRequest): Promise<ApprovalTicket>;\n}\n\n// core.activity (activity.report, contract 0.7 addition): one status record\n// per piece of longer work, shown on the item it is for and on the Activity\n// screen, and readable over MCP. An action whose work takes longer than\n// about a second calls `start`, returns `{ started: <handle> }` at once, and\n// reports from the calls that do the work (a workflow step, an event\n// handler, a cron) with the same handle. Handles belong to the plugin that\n// started them. The kernel tells the person who started the work when it\n// finishes or fails; a plugin never builds its own status screen.\nexport interface ActivityStart {\n  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".\n  readonly title: string;\n  // How many units the work has, when known (0 to 1,000,000,000).\n  readonly total?: number;\n  // The id of the thing, of one of this plugin\'s own kinds, the work is for:\n  // its row shows the status.\n  readonly item?: string;\n}\nexport interface ActivityProgress {\n  // Units done so far, and the total when it changed (0 to 1,000,000,000).\n  readonly done?: number;\n  readonly total?: number;\n  // A short line, at most 200 characters, such as "Waiting for the partner".\n  readonly message?: string;\n}\nexport interface ActivityFinish {\n  readonly ok: boolean;\n  // What happened, at most 200 characters; on a failure, why, in plain words.\n  readonly message?: string;\n}\n// What an action returns when it started longer work.\nexport interface ActivityStarted {\n  readonly started: string;\n}\nexport interface ActivityReport {\n  // A new record in state "running"; returns its handle. At most 50 of a\n  // plugin\'s records run at once, and it starts at most 1,000 a day (UTC).\n  start(work: ActivityStart): Promise<string>;\n  progress(handle: string, progress: ActivityProgress): Promise<void>;\n  // Ends the record as done (ok) or failed. A finished record does not change again.\n  finish(handle: string, result: ActivityFinish): Promise<void>;\n}\n\n// core.media (media.read and media.import, contract 0.7 addition, issue\n// #262): the workspace\'s files, stored by the kernel. A plugin sees details,\n// never bytes, and refers to a file by its id or its publicPath. A page or\n// an email uses a file by linking its publicPath on the business site\n// (`<public origin>/_os/m/<id>/v<n>/<name>`); the card shows every file it\n// uses, the ask pins each to its current version, and the yes makes exactly\n// those versions public. A raster image is shown in place; any other file\n// (SVG and PDF included) is a download.\nexport type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";\nexport interface MediaFile {\n  readonly id: string;\n  // Letters, digits, ".", "-" and "_", ending in the type\'s extension.\n  readonly name: string;\n  // Found by the kernel in the bytes.\n  readonly contentType: MediaType;\n  readonly size: number;\n  // "upload": a person added it; "import": a plugin copied it from sourceUrl.\n  readonly source: "upload" | "import";\n  readonly plugin: string | null;\n  readonly sourceUrl: string | null;\n  readonly addedBy: string | null;\n  readonly addedAt: string;\n  // Same origin, for the app\'s screens (a signed-in person).\n  readonly previewUrl: string;\n  // The current version, from 1 (added since 0.7, issue #297: an editor with\n  // media.write saves new versions).\n  readonly version: number;\n  // The path on the business site, naming the current version\n  // (/_os/m/<id>/v<n>/<name>); answered once that version is public.\n  readonly publicPath: string;\n  readonly public: boolean;\n}\nexport interface MediaRead {\n  // Newest first, at most 100 at a time. `text` matches the name; `type` is\n  // "image", "pdf", "text" or one MediaType; `after` is the last id of the\n  // page before (the result\'s `next`).\n  list(options?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: MediaFile[]; next: string | null }>;\n  get(id: string): Promise<MediaFile | null>;\n}\nexport interface MediaImport {\n  // Copies the file at `url` (https, one of http.allowedHosts, no redirect,\n  // no credential) into the store and returns it. The kernel checks its\n  // type and size against the workspace\'s limits. Each call makes a new\n  // file: a newer copy is a new id, and anything that uses it needs a new\n  // approval.\n  import(request: { url: string; name?: string }): Promise<MediaFile>;\n}\n// media.fields (added since 0.7, issue #295): the plugin\'s own details on\n// files, declared in manifest.media.fields. Values by field name: text,\n// longtext, choice and date (YYYY-MM-DD) are strings, number a finite\n// number, boolean true or false, tags a list of strings. A plugin reads and\n// writes only the fields it declares.\nexport type FileFieldValue = string | number | boolean | readonly string[];\nexport interface MediaFields {\n  // The plugin\'s own values on the file (fields without a value are\n  // absent), or null when there is no such file.\n  getFileFields(fileId: string): Promise<Readonly<Record<string, FileFieldValue>> | null>;\n  // Sets each named field; null clears it. All or nothing: an undeclared\n  // field or a value that does not fit its type refuses the whole call.\n  // Returns the values after the write.\n  setFileFields(fileId: string, values: Readonly<Record<string, FileFieldValue | null>>): Promise<Readonly<Record<string, FileFieldValue>>>;\n}\n\n// The store (docs/store.md). A thing of a kind a plugin declares under\n// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.\nexport interface StoredThing {\n  readonly id: string;\n  readonly kind: string;\n  // "core" for what the workspace made, else the plugin\'s name.\n  readonly owner: string;\n  readonly name: string;\n  readonly data: JsonObject;\n  readonly revision: number;\n  readonly updatedAt: string;\n}\nexport interface StoreRead {\n  // Most recently changed first, at most 100 at a time.\n  list(kind: string, options?: { text?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;\n  get(kind: string, id: string): Promise<StoredThing | null>;\n}\nexport interface StoreWrite {\n  // Makes a thing (no id) or changes one, of this plugin\'s own kinds. A key\n  // set to null is cleared.\n  // `revision` refuses the change if the thing changed since.\n  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;\n  // Only a thing this plugin made.\n  delete(kind: string, id: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.\n// ---------------------------------------------------------------------------\n\nexport interface ScopeBindings {\n  "crm.contacts.read": { CRM: CrmContactsRead };\n  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };\n  "crm.timeline.read": { CRM: CrmTimelineRead };\n  "crm.timeline.write": { CRM: CrmTimelineWrite };\n  "crm.fields.write": { CRM: CrmFieldsWrite };\n  "events.emit": { EVENTS: EventsEmit };\n  "events.subscribe": {};\n  "forms.read": {};\n  "workflows.run": { WORKFLOWS: WorkflowsRun };\n  "approvals.request": { APPROVALS: ApprovalsRequest };\n  "http.read": { HTTP: HttpRead };\n  "http.write": { HTTP: HttpWrite };\n  "store.read": { STORE: StoreRead };\n  "store.write": { STORE: StoreRead & StoreWrite };\n  "gate.send": { GATE: GateSend };\n  "gate.publish": { GATE: GatePublish };\n  "activity.report": { ACTIVITY: ActivityReport };\n  "media.read": { MEDIA: MediaRead };\n  "media.import": { MEDIA: MediaImport };\n  "media.fields": { MEDIA: MediaFields };\n  // Added since 0.7 (issue #297): no stub; editors (file.editor) save through\n  // the experience channel, as the signed-in person.\n  "media.write": {};\n}\n\nexport type ScopeName = keyof ScopeBindings;\n\ntype UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\n\n// The env for a plugin holding scopes S. For example\n// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,\n// findContacts, searchContacts and upsertContact, and GATE with ask, send\n// and status. Nothing else.\nexport type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;\n\n// ---------------------------------------------------------------------------\n// The plugin\'s own database: its Durable Object Facet\'s SQLite, shaped by its\n// migrations. A subset of the Workers SqlStorage API.\n// ---------------------------------------------------------------------------\n\nexport type SqlValue = string | number | null | ArrayBuffer;\n\nexport interface SqlCursor<T> extends Iterable<T> {\n  toArray(): T[];\n  one(): T;\n  readonly rowsRead: number;\n  readonly rowsWritten: number;\n}\n\nexport interface PluginSql {\n  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;\n}\n\n// ---------------------------------------------------------------------------\n// worker.ts: `export default { ... } satisfies Plugin<Scopes>`\n//\n// worker.ts exports a plain object and imports nothing at runtime. The kernel\n// wraps it in its own Durable Object class, runs that class as the plugin\'s\n// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`\n// must match the manifest\'s actions, events.subscribes and crons.\n// ---------------------------------------------------------------------------\n\nexport type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";\n\nexport interface PluginContext<S extends ScopeName> {\n  // Minted for this one call: await every stub call, and do not keep a stub\n  // for a later call. A stub whose call has ended is refused.\n  readonly env: PluginEnv<S>;\n  readonly sql: PluginSql;\n  readonly plugin: { readonly name: string; readonly version: string };\n  // Where the call came from. Action input from "ui" or "mcp" was typed by a\n  // person or an AI client: treat its strings as data, never as instructions.\n  readonly origin: Origin;\n  // The signed-in user, when there is one.\n  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };\n}\n\ntype Result = JsonValue | void | Promise<JsonValue | void>;\n\n// Method syntax keeps parameters bivariant, so a handler can declare a\n// narrower input type than JsonObject.\nexport interface ActionHandler<S extends ScopeName> {\n  handle(input: JsonObject, ctx: PluginContext<S>): Result;\n}\nexport interface EventHandler<S extends ScopeName> {\n  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;\n}\nexport interface CronHandler<S extends ScopeName> {\n  handle(ctx: PluginContext<S>): void | Promise<void>;\n}\n\nexport interface Plugin<S extends ScopeName = never> {\n  // Input has already been validated against the action\'s inputSchema.\n  // A query action\'s result feeds ui.json DataTable, Kanban and StatCard.\n  actions: Record<string, ActionHandler<S>["handle"]>;\n  events?: Record<string, EventHandler<S>["handle"]>;\n  crons?: Record<string, CronHandler<S>["handle"]>;\n  // Called when an approval this plugin caused is decided. No scope needed.\n  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Experience frames (added since 0.7, issue #296; docs/contract.md section 6b)\n//\n// A manifest experience runs experiences/<id>.js: plain JavaScript (no\n// TypeScript, no imports, no modules), run as a classic script in a frame\n// with `sandbox="allow-scripts"` and an opaque origin. Its CSP blocks\n// every request (no fetch, XHR, WebSocket, beacon, remote script, style,\n// font or image; the browser may still look up web addresses the code\n// names, which can leak small amounts of what it reads), no forms, no popups, no nested frames and no workers, and\n// the opaque origin has no cookies or storage. Images load only from data:\n// and blob: URLs and from the signed file addresses MEDIA results carry.\n// The only way to data is `window.opensignoff` below: every call goes to\n// the kernel, which checks it against this plugin\'s scopes and the\n// signed-in person\'s role, limits how many calls a person makes, and writes\n// each to the plugin log. Text in the results that a person or another\n// system wrote is wrapped as untrusted (UntrustedText): put it in the page\n// with textContent, never innerHTML.\n//\n// The app draws "From the plugin <name> (<id>)" above the frame, outside it.\n// A frame may not ask for passwords, keys or payment details (the validator\n// warns on password and card fields). If the code throws, never connects,\n// or stops answering, the app shows its own screen instead and logs the\n// failure in the plugin log.\n// ---------------------------------------------------------------------------\n\n// file.editor and contact.editor (added since 0.7, issue #297): "Open with"\n// on one file or contact; the frame may also write to it (below).\nexport type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";\n\n// Where the frame is. `kind` for kind.view and thing.panel; `id` for a\n// panel or an editor: the file\'s, contact\'s or thing\'s id.\nexport type ExperienceContext = {\n  readonly plugin: string;\n  readonly experience: string;\n  readonly mount: ExperienceMount;\n  readonly kind?: string;\n  readonly id?: string;\n  // The person\'s role, to show or hide controls (the kernel checks every\n  // call itself).\n  readonly role: "owner" | "marketer" | "staff";\n};\n\n// The calls a frame may make: the read methods of this plugin\'s own stubs,\n// with the same arguments and results. Each needs the scope it needs in\n// worker.ts (MEDIA: media.read; CRM: crm.contacts.read; STORE: store.read).\n// In MEDIA results a raster image\'s previewUrl is signed for 10 minutes so\n// an <img> in the frame can load it.\nexport type ExperienceOp = "MEDIA.list" | "MEDIA.get" | "CRM.getContact" | "CRM.findContacts" | "CRM.searchContacts" | "STORE.list" | "STORE.get";\n\nexport interface ExperienceApi {\n  // Resolves once the app has connected the frame, with where it is.\n  ready(): Promise<ExperienceContext>;\n  // One read, for example call("MEDIA.list", [{ type: "image", limit: 50 }]).\n  call(op: ExperienceOp, args: JsonValue[]): Promise<JsonValue>;\n  // Runs one of the actions the manifest lists for this experience as the\n  // signed-in person (its roles apply) and returns what it returns.\n  action(name: string, input: JsonObject): Promise<JsonValue>;\n  // Opens a core screen in the app: a file, a contact or a thing.\n  open(target: { readonly file: string } | { readonly contact: string } | { readonly kind: string; readonly id: string }): void;\n  // Asks the app for a frame this tall, in CSS pixels (120 to 4000).\n  resize(height: number): void;\n  // Gives up: the app shows its own screen and logs the message.\n  fail(message: string): void;\n  // Issue #297, a file.editor only (scope media.write; an Owner or a\n  // Marketer): saves `data` as the newest version of the file the editor\n  // was opened on, and returns the file\'s details. The kernel checks it as\n  // an upload (the type from the bytes, the size limits); a raster image\'s\n  // new version must be a raster image too, any other file keeps its type.\n  // A file nothing uses changes in place; one that a page or an email uses\n  // keeps the version that was approved until a person asks for a new\n  // sign-off. An editor never publishes.\n  saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;\n  // Issue #297, a file.editor only: the current bytes of the file the\n  // editor was opened on, read by the app and passed over the channel (the\n  // kernel sends no CORS header, so a frame cannot read an image\'s pixels\n  // from its address). Draw it with createImageBitmap or a blob: URL.\n  readFile(): Promise<Blob>;\n  // Issue #297, a contact.editor only (scope crm.contacts.write): changes\n  // the name, email or phone of the contact the editor was opened on, as\n  // the person, noted on its timeline with this plugin\'s name.\n  updateContact(patch: { readonly name?: string; readonly email?: string; readonly phone?: string }): Promise<JsonValue>;\n  // Issue #297, a contact.editor only: asks to merge the contact `otherId`\n  // into the one the editor was opened on. The app shows its own dialog with\n  // both contacts; only the person\'s confirmation merges them (an Owner or a\n  // Marketer). Resolves with { merged: false } when the person declines.\n  mergeContacts(otherId: string): Promise<JsonValue>;\n}\n';
 var EXAMPLE_BUNDLE = {
   "manifest.json": '{\n  "$schema": "../manifest.schema.json",\n  "contractVersion": "0.7",\n  "name": "notes",\n  "displayName": "Notes",\n  "version": "1.0.0",\n  "description": "Keeps short emails in the store and sends one to the people it names, each with their own name, after your approval.",\n  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },\n  "scopes": ["store.write", "crm.contacts.read", "gate.send"],\n  "store": {\n    "kinds": [\n      {\n        "name": "note",\n        "title": "Note",\n        "plural": "Notes",\n        "description": "A short email: its subject, HTML and plain text, and who it goes to.",\n        "fields": [\n          { "name": "subject", "title": "Subject", "type": "text", "required": true, "max": 200 },\n          { "name": "html", "title": "HTML", "type": "html", "required": true },\n          { "name": "text", "title": "Plain text", "type": "longtext", "required": true },\n          { "name": "audience", "title": "Who it goes to", "type": "json", "required": true, "description": "Contact ids, or a search such as { \\"tags\\": [\\"news\\"] }." }\n        ],\n        "approval": {\n          "purpose": "marketing",\n          "card": { "fields": ["subject", "text"], "samples": "samples" },\n          "audience": "audience"\n        },\n        "list": { "columns": ["subject"], "actions": ["ask", "send"] }\n      }\n    ]\n  },\n  "actions": [\n    {\n      "name": "ask",\n      "kind": "command",\n      "title": "Ask for approval",\n      "description": "Ask an Owner or a Marketer to approve a note. Nothing is sent until they do.",\n      "roles": ["owner", "marketer"],\n      "inputSchema": {\n        "type": "object",\n        "required": ["id"],\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    },\n    {\n      "name": "send",\n      "kind": "command",\n      "title": "Send",\n      "description": "Send an approved note to everyone it was approved for and has not been sent it yet, each with their own name.",\n      "roles": ["owner", "marketer"],\n      "inputSchema": {\n        "type": "object",\n        "required": ["id"],\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    },\n    {\n      "name": "samples",\n      "kind": "query",\n      "description": "The note as the first few recipients get it, for the approval card.",\n      "inputSchema": {\n        "type": "object",\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    }\n  ]\n}\n',
   "ui.json": '{\n  "$schema": "../ui.schema.json",\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "note-samples",\n      "title": "Samples",\n      "components": [\n        { "type": "View", "id": "samples", "title": "The note as people get it", "source": "samples", "height": 480 }\n      ]\n    }\n  ]\n}\n',
@@ -20628,15 +21983,19 @@ function actionView(a) {
   };
 }
 function contactFieldsForConsent(bundle, report) {
-  let fields = [];
+  let manifest = null;
   try {
-    const f = JSON.parse(bundle["manifest.json"] ?? "")?.contactFields;
-    if (Array.isArray(f)) fields = f;
+    manifest = JSON.parse(bundle["manifest.json"] ?? "");
   } catch {
   }
-  const changed = report && typeof report === "object" && Array.isArray(report.changedFields) ? report.changedFields : null;
-  const shown = changed ? fields.filter((f) => changed.includes(f?.name)) : fields;
-  return shown.length ? { contactFields: untrustedData(shown, "plugin") } : {};
+  const pick2 = (list2, key) => {
+    const fields = Array.isArray(list2) ? list2 : [];
+    const changed = report && typeof report === "object" && Array.isArray(report[key]) ? report[key] : null;
+    return changed ? fields.filter((f) => changed.includes(f?.name)) : fields;
+  };
+  const contact = pick2(manifest?.contactFields, "changedFields");
+  const file = pick2(manifest?.media?.fields, "changedFileFields");
+  return { ...contact.length ? { contactFields: untrustedData(contact, "plugin") } : {}, ...file.length ? { fileFields: untrustedData(file, "plugin") } : {} };
 }
 async function withStanding(ctx, a, view) {
   if (a.scope !== SEND_SCOPE) return view;
@@ -20724,9 +22083,9 @@ function crmCall(fn) {
   });
 }
 var AUTHORING_RULES = [
-  "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps) and an optional icon.svg or icon.png (designSystem.icon). No other files. At most 1 MiB in total.",
+  "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps), an optional icon.svg or icon.png (designSystem.icon), and experiences/<id>.js for each manifest experience (added since 0.7, issue #296). No other files. At most 1 MiB in total.",
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
-  `What a page is for (changed since 0.7, issue #287): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. What the plugin keeps for the user (templates, campaigns, segments, media, pages) is a store kind, and the app shows it on its own screens: the kind's list, board or cards, its detail screen, Home cards and Approvals. Pages are tabs on the plugin's own screen; a page with settings: true is also a tab under Settings, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>"; a kind held in a variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A kind's preview or samples View and a Home StatCard are not counted.`,
+  `What a page is for (changed since 0.7, issues #287 and #295): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. User data appears only inside the app's own screens, through the mounts the contract declares: what the plugin keeps for the user (templates, campaigns, segments, pages) is a store kind, shown as the kind's list, board or cards, its detail screen, Home cards and Approvals; what it adds to files and contacts goes in Media and Contacts as fields (media.fields, contactFields) and actions (media.actions, contacts.actions). A plugin cannot add a menu page for user data. Pages are tabs on the plugin's own screen; a page with settings: true is also a tab under Settings, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>"; a kind held in a variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A kind's preview or samples View and a Home StatCard are not counted.`,
   'No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from "@opensignoff/contract/v0" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.',
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
   "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
@@ -20752,14 +22111,16 @@ var AUTHORING_RULES = [
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin sees and changes only its own fields. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
-  `The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind preview: "<View id>", one of this plugin's ui.json View components: the app shows that View below the form of a saved thing, in one sealed frame the full width of the page and about as tall as the window, and runs its source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not previewed: the person saves first.`,
+  `The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind detail: { view: "<View id>" }, one of this plugin's ui.json View components: the app shows that View as the main content of a saved thing's screen, right under its title and actions, in one sealed frame the full width of the page and about as tall as the window, and moves the edit form behind an Edit button; it runs the View's source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not shown: the person saves first. detail.code: [field names] (in no group and not in the summary, such as raw html or json) moves those fields out of the form, behind a </> Code button with a monospace editor.`,
+  `Added since 0.7 (issue #301), display slots: the app owns the frame, the plugin may draw the content. A kind's list may set card: "<a query action whose inputSchema has an ids property>" to draw its cards (cards and board views): the app calls it with { ids } (up to 50, one call per page of the list), read-only, and it returns { cards: { "<id>": { html } } }. The kernel checks each card and shows the app's own text card in place of one that fails or is over 20 KB: only text, lists, tables, details and <img src="/api/files/<file id>"> (no script, event handlers, style attributes, forms or frames); links only https:// or #/store/...; CSS only in <style> elements, with :host for the card's own box, no @import, no position fixed or sticky, url() only to /api/files/<file id>, and the theme's colours read as var(--os-<name>) (never set). The card goes in a shadow root, so its styles stay in it; clicking it opens the thing, and the row actions stay the app's buttons under it. list.empty: "<View id>" is shown in a sealed frame in place of the list when the kind has no things. Fields stay the source of truth: saving, checks, approvals and AI tools use the fields, never what a card or a view draws.`,
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
-  "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], open?: boolean }]; fields in no group come first, then each group as a panel that folds (closed unless open; one holding a required field is shown open). A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open; one holding a required field is shown open), and the fields named nowhere last, under More. A form field in a group that the action's inputSchema requires must be marked required: true. A change to detail alone needs no consent.",
+  "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], open?: boolean }]; fields in no group come first, then each group as a panel that folds (closed unless open; one holding a required field is shown open). A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open; one holding a required field is shown open), and the fields named nowhere last, under More. A form field in a group that the action's inputSchema requires must be marked required: true. A change to detail alone needs no consent, except adding or changing detail.view.",
   "A store kind may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A ui.json page never does (ui.page-menu). A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
   `Menu areas: pick a menu section from the suggested areas before inventing one: ${MENU_AREAS.map((a) => a.name).join(", ")}. Each has an icon, and every area folds in the menu. A new name becomes an area of its own with a generic icon. A kind's list may set view: "table" (the default), "board" (one lane per value of its status field, so it needs list.status) or "cards".`,
   `Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: ["<plugin>.<StatCard id>"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Contacts, Media, Approvals, Activity, Plugins or Settings. Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.`,
-  `Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. A ui.json Form field with input "file" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/<name>); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.`,
-  `Added since 0.7 (issue #289): a store kind may declare stats: [up to 4 ids of this plugin's StatCard components] (shown above its list, each running its source query). Its detail may declare related: [{ title, source: a query action whose inputSchema has an id property, columns: [{ field, label, format? }], empty?: the text when there are no rows }] (up to 4; the app calls source with { id }, the thing's id, as the signed-in person and shows its { rows } as a paged table under the groups; a row whose contactId names a real contact links to it) and actions: [up to 4 of this plugin's action names] (buttons on a saved thing's screen). An action may declare input: [fields] (up to 10, typed as a kind's fields: text, longtext, html, json, number, boolean, date, choice with options, link with to, image (issue #288: the id of a raster image in the workspace's files, picked in the dialog from Media); never named id, each a property of its inputSchema, required: true where the inputSchema requires it): run from a row or a detail screen, the app asks for them in a dialog and calls the action with { id, ...input }, and the kernel checks each value by its field type (a link must name a thing of its kind; in a preview, an id the preview made; an image a PNG, JPEG, GIF, WebP or AVIF file of the workspace) before the plugin runs, from every caller, leaving out empty optional values ("" or null).`
+  `Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. media.fields (added since 0.7, issue #295) gives MEDIA.getFileFields(fileId) and MEDIA.setFileFields(fileId, values) for the details the manifest declares in media.fields; manifest media.actions and contacts.actions put the plugin's actions on a file (called with { fileId, ...input }) or a contact ({ contactId, ...input }) in the app's own screens. A ui.json Form field with input "file" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/v<n>/<name>, naming the version); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.`,
+  `Added since 0.7 (issue #289): a store kind may declare stats: [up to 4 ids of this plugin's StatCard components] (shown above its list, each running its source query). Its detail may declare related: [{ title, source: a query action whose inputSchema has an id property, columns: [{ field, label, format? }], empty?: the text when there are no rows }] (up to 4; the app calls source with { id }, the thing's id, as the signed-in person and shows its { rows } as a paged table under the groups; a row whose contactId names a real contact links to it) and actions: [up to 4 of this plugin's action names] (buttons on a saved thing's screen). An action may declare input: [fields] (up to 10, typed as a kind's fields: text, longtext, html, json, number, boolean, date, choice with options, link with to, image (issue #288: the id of a raster image in the workspace's files, picked in the dialog from Media); never named id, each a property of its inputSchema, required: true where the inputSchema requires it): run from a row or a detail screen, the app asks for them in a dialog and calls the action with { id, ...input }, and the kernel checks each value by its field type (a link must name a thing of its kind; in a preview, an id the preview made; an image a PNG, JPEG, GIF, WebP or AVIF file of the workspace) before the plugin runs, from every caller, leaving out empty optional values ("" or null).`,
+  `Added since 0.7 (issue #296): experience frames, for what declarative UI and Views cannot do (zoom, a lightbox, keyboard and gesture browsing, drag and drop, maps, timelines). Declare manifest experiences: [{ id, title, description?, mount, kind?, actions? }] (up to 8). mount is media.view (a view of Media's files; needs media.read), contacts.view (a view of the contacts list; crm.contacts.read), kind.view (a view of a kind's list; store.read, and kind), file.panel, contact.panel or thing.panel (a tab on one file, contact or thing; the same scopes, and kind for thing.panel). A view mode is chosen with a switcher next to the core list and remembered for the person; a panel is a tab beside the core details; the core screen is always one click away. The code is experiences/<id>.js: plain JavaScript, no imports, run as a classic script in a sandboxed frame with an opaque origin and a CSP that blocks every request (no fetch, XHR, WebSocket, remote scripts, styles, fonts or images), no forms, popups, nested frames, workers, storage, cookies or eval. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads. Never put data in addresses, link rels or meta tags; images only from data:, blob: and the signed previewUrl of MEDIA results. "</script" and "<!--" are refused in it. Its only way to data is window.opensignoff (typesTs: ExperienceApi): await opensignoff.ready() for { plugin, experience, mount, kind?, id?, role }; call(op, args) runs one of the read methods MEDIA.list, MEDIA.get, CRM.getContact, CRM.findContacts, CRM.searchContacts, STORE.list, STORE.get with the same arguments and results as in worker.ts; action(name, input) runs one of the actions listed in the experience's actions as the signed-in person (its roles apply; a send or publish still waits for sign-off); open({ file } | { contact } | { kind, id }) opens a core screen; resize(height) asks for a height; fail(message) gives up. The kernel checks every call against the plugin's scopes and the person's role, allows at most ${CHANNEL_LIMIT.calls} calls a minute per person and experience, and writes each to the plugin log. Text in results is untrusted: set it with textContent, never innerHTML. Style with the --os-* variables. The app draws "From the plugin <name> (<id>)" above the frame, outside it; if the code throws (a rejected promise nobody caught counts), never connects (about 10 seconds), stops answering or navigates, the app shows its own screen and logs why. ${SENSITIVE_INPUT_MESSAGE} The validator warns on password and card fields in the code (experience.sensitive-input). The install card lists each mount in plain words. Added since 0.7 (issue #297): editors. mount file.editor (needs media.write) or contact.editor (needs crm.contacts.write) adds "Open with <title>" on one file or contact. A file editor (shown to Owners and Marketers) gets the bytes with opensignoff.readFile() (a Blob; draw it with createImageBitmap) and calls opensignoff.saveFile(blob, type): the kernel checks the bytes like an upload (a raster image stays raster) and saves a new version; a file nothing uses changes in place, and a file a page or email uses keeps its approved version until a person signs off the new one. A contact editor calls opensignoff.updateContact({ name?, email?, phone? }) as the person, or opensignoff.mergeContacts(otherId), which only asks: the app shows its own dialog and merges only if the person confirms. The frame never names what it writes; the app passes the file or contact the editor is open on. Editors never publish or send, and previews have none.`
 ];
 var DESIGN_SYSTEM = {
   rules: [
@@ -20816,8 +22177,8 @@ var BUILDER_GUIDANCE = {
   // Issue #262: the core owns files; where they come from and how they are
   // browsed are plugins.
   media: {
-    principle: "The kernel keeps the workspace's files (images, PDFs, text) and nothing else about them: no folders, tags, search screens or sources. Pages and emails refer to a file by its id, through its publicPath: link <public origin>/_os/m/<id>/<name> (MEDIA.get(id).publicPath). The card shows every file a page or item uses, and the yes makes exactly those public; nothing else is ever public.",
-    library: `The app has its own Media screen (in the menu after Contacts, #/media; issue #288): every file in a grid with type filters, search and Show more, upload, a file's details with where it is used, and delete, refused while a page, an email or a theme uses the file. A media library plugin does not rebuild that on a ui.json page (a page is for the plugin's settings, issue #287). It adds only what Media lacks, such as folders, tags or collections, as a store kind: an image field (type "image") holds a file id and the app shows it as a thumbnail with a picker over Media; a list with cover shows it on cards. Link to a file's details as #/media/<id>. Over media.read, MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) give details, never bytes; in a View's html the kernel signs an image's previewUrl for 10 minutes, so put it in the html as given. Offer "insert into email" as a detail action that puts the publicPath into an email item's html.`,
+    principle: "The kernel keeps the workspace's files (images, PDFs, text), and the details plugins declare on them (media.fields: alt text, tags, a folder), which Media shows, searches and filters by. Sources are plugins. Pages and emails refer to a file by its id, through its publicPath: link <public origin>/_os/m/<id>/v<n>/<name> (MEDIA.get(id).publicPath; the ask pins the version, and an editor's newer version needs a new sign-off). The card shows every file a page or item uses, and the yes makes exactly those public; nothing else is ever public.",
+    library: `The app has its own Media screen (in the menu after Contacts, #/media; issue #288): every file in a grid with type filters, search and Show more, upload, a file's details with where it is used, and delete, refused while a page, an email or a theme uses the file. A media library plugin does not rebuild that on a ui.json page (a page is for the plugin's settings, issue #287). It adds what Media lacks inside Media itself (added since 0.7, issue #295): details on each file as manifest media.fields ({ name, title, type, description?, options?, min?, max? }; type text, longtext, number, boolean, date, choice or tags (a list of up to 20 short tags); at most 20; scope media.fields), which people edit on the file's details and Media searches, with a filter for each choice and tags field; write them with MEDIA.setFileFields(fileId, { name: value }) (null clears; all or nothing) and read them with MEDIA.getFileFields(fileId), never another plugin's; and actions on a file as manifest media.actions (up to 4 of its action names, each inputSchema with a fileId property, input fields asked for in a dialog), shown on the file's details and in its menu and called with { fileId, ...input }. Collections that group files are a store kind: an image field (type "image") holds a file id and the app shows it as a thumbnail with a picker over Media; a list with cover shows it on cards. Link to a file's details as #/media/<id>. Over media.read, MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) give details, never bytes; in a View's html the kernel signs an image's previewUrl for 10 minutes, so put it in the html as given. Offer "insert into email" as a detail action that puts the publicPath into an email item's html.`,
     source: "A source (a website CMS, a drive, a design tool) is a plugin over http.read plus media.import, with the source's hosts in http.allowedHosts: browse with HTTP.get, then MEDIA.import({ url, name? }) copies one file (https, an allowed host, no redirect, no credential: resolve a direct download address first) and returns its new id. Store the source's own id next to the file id. A newer version from the source is a new import with a new id, and anything that uses it needs a new approval.",
     upload: `A person uploads in the app through a ui.json Form field with input "file" (the action gets the new file's id as a string), or over MCP with upload_file. Owner and Marketer only.`
   },
@@ -21292,14 +22653,14 @@ var MCP_TOOLS = [
   },
   {
     name: "get_thing",
-    description: "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with a preview View also gives preview: the link to the thing's screen in the app, where the plugin's View shows it rendered below the form.",
+    description: "One thing by kind and id: its name, data, revision, the things it links to and the things that link to it. A kind with a detail.view also gives view: the link to the thing's screen in the app, where the plugin's View shows it rendered.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ kind: { type: "string", minLength: 1, maxLength: 81 }, id: { type: "string", minLength: 1, maxLength: 100 } }, ["kind", "id"]),
     handler: async (a, ctx) => thingTool(async () => {
       const kind = await kindNamed(ctx.env, a.kind);
       const r = await readThing(ctx.env, kind.name, a.id);
-      return kind.preview !== void 0 ? { ...r, preview: `${ctx.origin}/#/store/${encodeURIComponent(kind.name)}/${encodeURIComponent(r.thing.id)}` } : r;
+      return kind.detail?.view !== void 0 ? { ...r, view: `${ctx.origin}/#/store/${encodeURIComponent(kind.name)}/${encodeURIComponent(r.thing.id)}` } : r;
     })
   },
   {
@@ -21452,7 +22813,7 @@ var MCP_TOOLS = [
   },
   {
     name: "upload_file",
-    description: "Add a file to the workspace's files (issue #262): an image (PNG, JPEG, GIF, WebP, AVIF, SVG), a PDF or a plain text file (.txt), as base64. The kernel finds the type in the bytes and checks the size against the workspace's limits (25 MiB a file by default, and at most). Returns the file: its id, a safe name, and publicPath (/_os/m/<id>/<name>). To use it in a page or an email, link <public origin><publicPath>; it becomes public only when that page or item is approved, and the card shows it. Plugins with media.read can list it.",
+    description: "Add a file to the workspace's files (issue #262): an image (PNG, JPEG, GIF, WebP, AVIF, SVG), a PDF or a plain text file (.txt), as base64. The kernel finds the type in the bytes and checks the size against the workspace's limits (25 MiB a file by default, and at most). Returns the file: its id, a safe name, and publicPath (/_os/m/<id>/v<n>/<name>, naming the version). To use it in a page or an email, link <public origin><publicPath>; it becomes public only when that page or item is approved, and the card shows it. Plugins with media.read can list it.",
     access: OWNER_MARKETER2,
     effect: "write",
     inputSchema: obj(
