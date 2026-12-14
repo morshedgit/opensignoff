@@ -89,8 +89,7 @@ export async function getContact(env: KernelEnv, id: unknown): Promise<Contact |
   return row ? toContact(row) : null;
 }
 
-// Several contacts by id, in the order given (unknown ids are left out). For
-// a page of a segment's members (issue #158).
+// Several contacts by id, in the order given (unknown ids are left out).
 export async function getContacts(env: KernelEnv, ids: readonly string[]): Promise<Contact[]> {
   if (ids.length === 0) return [];
   const db = await database(env);

@@ -165,11 +165,11 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
     case "email_item": {
       const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
       const sample = Array.isArray(p.sample) ? (p.sample as { name?: unknown; email?: unknown }[]).map((s) => (typeof s.name === "string" && s.name ? `${s.name} <${String(s.email)}>` : String(s.email))) : [];
-      // An automation whose trigger is not in a known shape: no summary, as the
+      // An item whose trigger is not in a known shape: no summary, as the
       // shell offers no Approve on it.
       if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
-      if (p.on) lines.push(`An automation: once approved, when someone sends ${triggerText(p.on as FrozenTrigger)}, the plugin may email that person, once per post, with no further sign-off.`);
+      if (p.on) lines.push(`It sends each time its trigger fires: once approved, when someone sends ${triggerText(p.on as FrozenTrigger)}, the plugin may email that person, once per post, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);

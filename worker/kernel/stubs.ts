@@ -285,8 +285,9 @@ export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "GATE", "ask", [request]);
     return askItem(this.env, this.ctx.props.plugin, request, this.runBy());
   }
-  // One email to one contact under an approved item. The form post an
-  // automation answers comes from this call's cause, never from the input.
+  // One email to one contact under an approved item. The form post that
+  // fired an item's trigger comes from this call's cause, never from the
+  // input.
   async send(request: unknown): Promise<SendResult> {
     await admit(this.env, this.ctx.props, "GATE", "send");
     await spy(this.env, this.ctx.props, "GATE", "send", [request]);

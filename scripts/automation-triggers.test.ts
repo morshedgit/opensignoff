@@ -142,7 +142,7 @@ describe("an automation in one plugin answers a page another plugin published", 
       const r = await notes("auto-b");
       return r.length >= 2 ? r : null;
     });
-    assert.match(b.find((x) => x.startsWith(`${OTHER}|`))!, /\|refused: .*does not match the automation's trigger/);
+    assert.match(b.find((x) => x.startsWith(`${OTHER}|`))!, /\|refused: .*does not match the item's trigger/);
     assert.equal(b.find((x) => x.startsWith(`${SALE}|`)), `${SALE}|sent`);
     const mails = await outbound("auto-b");
     assert.deepEqual(mails.map((m) => m.to), [`sale${tag}@example.com`], "one email, to the visitor on the trigger's page");
@@ -235,7 +235,7 @@ describe("the send gate checks the frozen trigger when the send is made", () => 
       return r.length >= 2 ? r : null;
     });
     const down = rows.find((x) => x.startsWith(`${DOWN}|`))!;
-    assert.match(down, /down:refused .*does not match the automation's trigger.*or its page is no longer live/);
+    assert.match(down, /down:refused .*does not match the item's trigger.*or its page is no longer live/);
     assert.doesNotMatch(down, /:sent/);
     assert.match(rows.find((x) => x.startsWith(`${LIVE}|`))!, /live:sent/, "the control: a page still live sends");
     assert.equal((await postWith(DOWN, tokens.down, `down2${tag}@example.com`)).status, 404, "a post on the page taken down is not accepted");
@@ -249,7 +249,7 @@ describe("the send gate checks the frozen trigger when the send is made", () => 
     await sleep(3100);
     assert.ok([200, 303].includes((await postWith(RE, token, `re${tag}@example.com`)).status));
     const row = await until("the workflow send for the republished page", async () => (await notes(W)).find((x) => x.startsWith(`${RE}|`)) ?? null);
-    assert.match(row, /re:refused .*does not match the automation's trigger/);
+    assert.match(row, /re:refused .*does not match the item's trigger/);
     assert.doesNotMatch(row, /:sent/);
     assert.equal((await outbound(W)).filter((m) => m.to === `re${tag}@example.com`).length, 0);
     // A down note was not added by the 404 post either.

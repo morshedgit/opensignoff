@@ -108,8 +108,7 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
 // How a workspace user's statement reached the kernel, kept as the record's
 // reason: typed by them in the app (the API route above), or said by them to
 // an MCP client that records it under their name (recordThroughMcp below,
-// issue #214). A card that relies on the record shows which
-// (src/shell/approvals.ts consentText and the campaign card).
+// issue #214). The contact view shows which (src/shell/contact-view.ts).
 export const BY_USER = "recorded by a workspace user";
 export const BY_USER_MCP = "recorded by a workspace user through an MCP client";
 

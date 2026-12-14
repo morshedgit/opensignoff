@@ -580,7 +580,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.purpose !== "marketing" && p.purpose !== "transactional") out.push("The purpose of the email is missing.");
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
-      if (p.on !== null && !isTrigger(p.on)) out.push("The trigger the automation answers is not known.");
+      if (p.on !== null && !isTrigger(p.on)) out.push("The trigger it sends on is not known.");
       const sn = p.sender as unknown;
       if (sn !== undefined && sn !== null && (!isObj(sn) || !isStr(sn.address) || !strOrNull(sn.name) || !strOrNull(sn.replyTo))) out.push("Who the email is sent from is not known.");
       if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
@@ -808,8 +808,8 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     p.on
       ? h(
           "p",
-          { class: "notice", id: `automation-${approvalId}` },
-          "If you approve, this is an automation: ",
+          { class: "notice", id: `on-trigger-${approvalId}` },
+          "If you approve, this item sends each time its trigger fires: ",
           h("strong", { id: `trigger-${approvalId}` }, "when someone sends ", one(triggerText(p.on))),
           ", the plugin may email that person, once per post, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.",
         )

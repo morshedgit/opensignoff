@@ -1,19 +1,20 @@
 // The gate's send verb (contract gate.send, docs/kernel.md "The gate",
-// docs/store.md section 9). The kernel does not know what a campaign, a
-// one-time email or an automation is. A plugin's store kind declares
+// docs/store.md section 9). The kernel does not know what an item is: a
+// plugin's store kind declares
 // `approval`; an item of that kind is what a person approves, and that one
 // approval is enough for everything the plugin sends under it.
 //
 // - ask (askItem): freezes a digest of the item's name and fields, fixes
 //   who it may go to (its audience field resolved to contacts with their
-//   addresses, or for an automation the contact of each later form post
-//   that matches its trigger, frozen now), and puts one card in the inbox.
+//   addresses, or for an item with a trigger the contact of each later form
+//   post that fires it, the trigger frozen now), and puts one card in the inbox.
 // - approve (performItemApproval): the item's approval becomes active,
 //   replacing an earlier one of the same item.
 // - send (sendUnder): one email the plugin rendered, to one contact, under
 //   an active approval. The item must be unchanged since, the contact one it
 //   was approved for, the plugin still holding gate.send, and this item not
-//   already sent to this contact (an automation: for this form post). Then
+//   already sent to this contact (an item with a trigger: for this form
+//   post). Then
 //   each message goes through the per-recipient checks below.
 // - withdraw (withdrawItemApproval): an Owner or a Marketer stops it; what
 //   is still queued under it is cancelled. A save that changes the item, its
@@ -134,7 +135,7 @@ export type ItemTicket = {
   item: { id: string; kind: string; kindTitle: string; name: string };
   digest: string;
   purpose: "marketing" | "transactional";
-  // An automation's trigger, frozen now (issue #276); null for an audience.
+  // The item's trigger, frozen now (issue #276); null for an audience.
   on: FrozenTrigger | null;
   fields: CardField[];
   // The kind's samples View, shown on the card with { id }.
@@ -145,7 +146,7 @@ export type ItemTicket = {
   // Ids in the audience whose contact no longer exists: skipped.
   missing: number;
   // The contact search the audience is, as the plugin wrote it; null for a
-  // list of ids or an automation. The card shows it whatever card.fields says.
+  // list of ids or a trigger. The card shows it whatever card.fields says.
   search: unknown;
   sample: { contactId: string; name: string | null; email: string }[];
   business: Business;
@@ -186,7 +187,7 @@ async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, m
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-// Issue #276: an automation's trigger, read from the item's filter field
+// Issue #276: an item's trigger, read from its filter field
 // and frozen: "*" (any form on the site), or each path named with the
 // plugin that has a page live there now. A path with no live page, or a
 // filter of another shape, is refused: an empty field never means any form.
@@ -205,7 +206,7 @@ async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, on: Tri
     const problem = pagePathProblem(path);
     if (problem) bad(`the trigger path ${JSON.stringify(path.slice(0, 100))}: ${problem}`);
     const live = await livePage(env, path);
-    if (!live) bad(`no page is live at ${path}, so no form there could set the automation off. Publish the page first. Nothing was queued.`);
+    if (!live) bad(`no page is live at ${path}, so no form there could fire this trigger. Publish the page first. Nothing was queued.`);
     if (!readsForms && live!.plugin !== owner) bad(`the page at ${path} is published by plugin ${live!.plugin}, and plugin ${owner} does not hold forms.read and crm.contacts.read, so it never receives posts on another plugin's pages. Add those scopes, or name only its own pages. Nothing was queued.`);
     pages.push({ path, plugin: live!.plugin });
   }
@@ -490,7 +491,7 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
 
 // GATE.send: one email the plugin rendered, to one contact, under an
 // approved item. `cause`: the stub's causation chain, the only source of
-// the form post an automation answers; the post must match the trigger the
+// the form post that fired the item's trigger; the post must match the trigger the
 // ask froze (issue #276).
 export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, cause: Cause | null): Promise<SendResult> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("the send must be an object: { under, to, subject, html, text }");
@@ -535,17 +536,17 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   let eventId: string | null = null;
   const trigger = frozenTrigger(row!);
   if (trigger) {
-    // An automation: the contact of a form post that matches the frozen
+    // An item with a trigger: the contact of a form post that matches the frozen
     // trigger, made after the approval, read from the call's own causation
     // chain. The plugin must still be one that receives that post: the
     // page's own plugin, or one holding forms.read.
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at FROM events WHERE id = ?").bind(cause.rootId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string }>() : null;
-    if (!ev || ev.type !== trigger.event) bad(`this item is an automation: it sends only while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
+    if (!ev || ev.type !== trigger.event) bad(`this item sends each time its trigger fires: only while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
     const payload = JSON.parse(ev!.payload) as { contactId?: unknown; path?: unknown };
     const m = await plugins(env, plugin).manifest();
     if (!m || !(await mayReceiveNow(env, m, ev!.type, ev!.caused_by))) bad(`plugin ${plugin} does not receive this ${ev!.type} event`);
-    if (!(await triggerMatches(env, trigger, payload.path, ev!.caused_by))) bad(`this ${ev!.type} event does not match the automation's trigger (when someone sends ${triggerText(trigger)}), or its page is no longer live`);
-    if (ev!.occurred_at < row!.approved_at!) bad("this form post came before the automation was approved");
+    if (!(await triggerMatches(env, trigger, payload.path, ev!.caused_by))) bad(`this ${ev!.type} event does not match the item's trigger (when someone sends ${triggerText(trigger)}), or its page is no longer live`);
+    if (ev!.occurred_at < row!.approved_at!) bad("this form post came before the item was approved");
     if (payload.contactId !== to) bad(`to must be the contact of the ${ev!.type} event being handled`);
     const contact = await crm.getContact(env, to);
     if (!contact?.email) bad("this contact has no email address");
