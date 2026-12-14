@@ -12,7 +12,7 @@
 // once it is approved, and a plugin that is uninstalled or no longer
 // declares one leaves its slot empty.
 export { kindWithLayout } from "../../contract/v0/theme.ts";
-import { COLOR_VAR, googleFontsHref, softTint, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
+import { COLOR_VAR, googleFontsHref, OPTIONAL_COLORS, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
 import type { BundleError, Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
@@ -89,18 +89,22 @@ export async function forgetAppearance(env: KernelEnv, plugin: string): Promise<
 }
 
 // The app's stylesheet (GET /api/theme.css): the active theme's values over
-// the app's own. `:root:root` outweighs the app's `:root`, whatever order
-// the two load in. The derived names the app's stylesheet uses go along.
+// the app's own. `:root:root:root` outweighs the app's `:root` and its
+// `:root[data-mode]` rules, whatever order the two load in. The derived
+// names the app's stylesheet uses go along. The app's diff colours follow
+// too, so no fixed light tint sits under a theme's text; the waiting colour
+// (text on a soft amber without one), the strong border and the canvas are
+// --os-* names shell.css points at (issue #277).
 export function appStylesheet(theme: ThemeDecl | null): string {
   if (!theme) return "/* The app's own look: no theme is active. */\n";
-  const legacy = (mode: "light" | "dark") => {
+  const legacy = (mode: "light" | "dark"): Record<string, string> => {
     const v = themeVars(theme, mode);
-    // The app's warning and diff colours follow too, so no fixed light tint sits
-    // under a theme's text: warnings are text on a soft amber of the surface.
-    const p = theme.colors[mode];
-    return `--accent-soft: ${v["--os-accent-soft"]}; --fill: ${v["--os-fill"]}; --ok-bg: ${v["--os-success-soft"]}; --bad-bg: ${v["--os-danger-soft"]}; --edge: ${v["--os-muted"]}; --warn: ${v["--os-text"]}; --warn-bg: ${softTint("#d99a00", p.surface, 0.18, [p.text])}; --add: ${v["--os-success-soft"]}; --del: ${v["--os-danger-soft"]};`;
+    // A theme's strong border is the inputs' and buttons' border; without
+    // one they keep the plain border.
+    const strong: Record<string, string> = theme.colors[mode].borderStrong ? { "--field-line": v["--os-border-strong"] } : {};
+    return { "--accent-soft": v["--os-accent-soft"], "--fill": v["--os-fill"], "--ok-bg": v["--os-success-soft"], "--bad-bg": v["--os-danger-soft"], "--add": v["--os-success-soft"], "--del": v["--os-danger-soft"], ...strong };
   };
-  return `${themeCss(theme, ":root:root")}:root:root { ${legacy("light")} }\n@media (prefers-color-scheme: dark) { :root:root { ${legacy("dark")} } }\n`;
+  return themeCss(theme, ":root:root:root", legacy);
 }
 
 // The variables for a plugin View's frame, put in its head (api.ts): only
@@ -118,7 +122,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function themeSample(theme: ThemeDecl): string {
   const panel = (mode: "light" | "dark") => {
     const v = themeVars(theme, mode);
-    const swatches = THEME_COLORS.map((c) => `<li><span class="sw" style="background:${esc(v[COLOR_VAR[c]])}"></span>${esc(c)} <code>${esc(v[COLOR_VAR[c]])}</code></li>`).join("");
+    const swatches = [...THEME_COLORS, ...OPTIONAL_COLORS].map((c) => `<li><span class="sw" style="background:${esc(v[COLOR_VAR[c]])}"></span>${esc(c)} <code>${esc(v[COLOR_VAR[c]])}</code></li>`).join("");
     const vars = Object.entries(v).map(([k, x]) => `${k}: ${esc(x)};`).join(" ");
     return `<section class="mode" style="${vars}">
 <h2>${mode === "light" ? "Light" : "Dark"}</h2>
@@ -126,7 +130,7 @@ export function themeSample(theme: ThemeDecl): string {
 <div class="card">
 <h3>Approvals waiting</h3>
 <p>Text on a card. <span class="muted">Muted text.</span> <a href="#x">A link</a></p>
-<p><span class="danger">Something failed.</span> <span class="success">Approved.</span></p>
+<p><span class="danger">Something failed.</span> <span class="success">Approved.</span> <span class="badge">Waiting</span></p>
 <p><span class="button">Approve</span> <span class="button ghost">Request changes</span></p>
 </div>
 </section>`;
@@ -143,7 +147,8 @@ code { font-family: var(--os-font-mono); }
 .card { background: var(--os-surface); border: 1px solid var(--os-border); border-radius: var(--os-radius); padding: var(--os-space-md); box-shadow: var(--os-shadow-md); }
 .card p { margin: var(--os-space-xs) 0; }
 .muted { color: var(--os-muted); } a { color: var(--os-accent); } .danger { color: var(--os-danger); } .success { color: var(--os-success); }
-.button { display: inline-block; padding: 6px 14px; border-radius: calc(var(--os-radius) * 0.7); background: var(--os-accent); color: var(--os-on-accent); font-weight: 600; }
-.button.ghost { background: transparent; color: var(--os-text); border: 1px solid var(--os-border); }
+.button { display: inline-block; padding: 6px 14px; border-radius: calc(var(--os-radius) * 0.7); background: var(--os-primary); color: var(--os-on-primary); font-weight: 600; }
+.button.ghost { background: transparent; color: var(--os-text); border: 1px solid var(--os-border-strong); }
+.badge { display: inline-block; padding: 1px 8px; border-radius: var(--os-radius-small, 4px); background: var(--os-warning-soft); color: var(--os-warning); font-size: var(--os-size-xs); font-weight: 600; }
 </style></head><body>${panel("light")}${panel("dark")}</body></html>`;
 }

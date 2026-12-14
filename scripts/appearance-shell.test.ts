@@ -9,9 +9,10 @@ import { describe, test } from "node:test";
 import { bundleView } from "../src/shell/approvals.ts";
 import { httpClient } from "../src/shell/client.ts";
 import { areaStore } from "../src/shell/menu.ts";
+import { modeStore } from "../src/shell/appearance-view.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
 import { findAll, previewFrame, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
-import { DEFAULT_THEME, MENU_AREAS, THEME_COLORS, COLOR_VAR, fixedStyles } from "../contract/v0/theme.ts";
+import { DEFAULT_THEME, DENSITY_VARS, MENU_AREAS, THEME_COLORS, COLOR_VAR, fixedStyles } from "../contract/v0/theme.ts";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
 import { createFakeKernel, marketingBundles } from "./fixtures/fake-kernel.ts";
 
@@ -223,6 +224,77 @@ describe("the install card and Settings, Appearance", () => {
     assert.equal(changed, 1);
   });
 
+  // Issue #277: light or dark, per person and per browser.
+  const memory = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m };
+  };
+  const rootEl = () => {
+    const attrs = new Map<string, string>();
+    return { setAttribute: (k: string, v: string) => void attrs.set(k, v), removeAttribute: (k: string) => void attrs.delete(k), attrs };
+  };
+
+  test("the person's light or dark choice is remembered in this browser and put on the page's root at once", () => {
+    const storage = memory();
+    const root = rootEl();
+    const store = modeStore(storage, root);
+    assert.equal(store.get(), null);
+    assert.equal(root.attrs.has("data-mode"), false);
+    store.set("dark");
+    assert.equal(root.attrs.get("data-mode"), "dark");
+    // A new page in the same browser starts in it, before anything is drawn.
+    const again = rootEl();
+    assert.equal(modeStore(storage, again).get(), "dark");
+    assert.equal(again.attrs.get("data-mode"), "dark");
+    store.set(null);
+    assert.equal(root.attrs.has("data-mode"), false);
+    assert.equal(storage.m.size, 0);
+    // Anything else stored is ignored; no storage still works for the page.
+    storage.setItem("opensignoff.mode", "purple");
+    assert.equal(modeStore(storage, rootEl()).get(), null);
+    const bare = rootEl();
+    modeStore(null, bare).set("light");
+    assert.equal(bare.attrs.get("data-mode"), "light");
+  });
+
+  test("Settings, Appearance: every role picks light or dark for this browser, without asking the kernel; the default names the theme's mode", async () => {
+    const kernel = await createFakeKernel({ seed: false, role: "staff" });
+    kernel.installInline(themeBundle({ ...OCEAN, mode: "dark" }), {});
+    const storage = memory();
+    const root = rootEl();
+    const mode = modeStore(storage, root);
+    let drawn = 0;
+    let themeAsked = 0;
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => drawn++, undefined, { mode, themeChanged: () => themeAsked++ });
+    const page = await shell.render(parseHash("#/settings/appearance"));
+    const select = byId(page, "f-mode");
+    assert.equal(select.attrs.disabled, undefined);
+    assert.deepEqual(findAll(select, (e) => e.tag === "option").map(textContent), ["The theme's default (dark)", "Light", "Dark", "Follow this device"]);
+    // Staff cannot change the theme, and the page says only that.
+    assert.equal(byId(page, "f-theme").attrs.disabled, "");
+    assert.match(textContent(page), /Only an Owner can change the theme and the layout\./);
+    const before = kernel.requests.length;
+    const drawnBefore = drawn;
+    await (byId(page, "form-mode") as VElement & { on: { submit: (v: Record<string, string>) => void } }).on.submit({ mode: "light" });
+    assert.equal(root.attrs.get("data-mode"), "light");
+    assert.equal(storage.getItem("opensignoff.mode"), "light");
+    assert.equal(drawn, drawnBefore + 1);
+    assert.equal(themeAsked, 0);
+    assert.equal(kernel.requests.length, before);
+    const next = await shell.render(parseHash("#/settings/appearance"));
+    assert.match(textContent(next), /Light is in use in this browser\./);
+    assert.equal(findAll(byId(next, "f-mode"), (e) => e.tag === "option" && e.attrs.selected !== undefined).map(textContent).join(), "Light");
+    // The kernel's own fonts hold on this screen (issue #259).
+    assert.ok(findAll(byId(next, "appearance"), (e) => e.attrs.id === "form-mode").length);
+  });
+
+  test("the install card names the rest of the skin: dark by default, ink buttons, compact, the waiting colour", () => {
+    const skin = { ...OCEAN, mode: "dark", buttons: { primary: "ink" }, density: "compact", colors: { light: { ...OCEAN.colors.light, warning: "#8a4b00" }, dark: { ...OCEAN.colors.dark, warning: "#f2b84b" } } };
+    const card = byId(bundleView(null, themeBundle(skin)), "bundle-theme");
+    assert.match(textContent(byId(card, "theme-skin")), /^Dark by default \(each person can switch in Settings, Appearance\); primary buttons in the text colour; compact rows, buttons and inputs\.$/);
+    assert.match(textContent(byId(card, "theme-palette")), /warning#8a4b00#f2b84b/);
+  });
+
   test("a theme that becomes active elsewhere (an approved install) reloads the stylesheet at the next read of the menu", async () => {
     const kernel = await createFakeKernel({ seed: false, role: "owner" });
     let changed = 0;
@@ -247,6 +319,32 @@ describe("the app's stylesheet", () => {
     }
     assert.match(light, new RegExp(`--os-radius: ${DEFAULT_THEME.radius};`));
     assert.match(light, /--os-font: system-ui/);
+    // Issue #277: the waiting colour, the strong border and the density.
+    for (const c of ["warning", "borderStrong"] as const) {
+      assert.match(light, new RegExp(`${COLOR_VAR[c]}: ${DEFAULT_THEME.colors.light[c]};`), c);
+      assert.match(dark, new RegExp(`${COLOR_VAR[c]}: ${DEFAULT_THEME.colors.dark[c]};`), c);
+    }
+    for (const [k, v] of Object.entries(DENSITY_VARS.comfortable)) assert.match(light, new RegExp(`${k}: ${v};`), k);
+  });
+
+  test("light or dark: the person's choice (data-mode) wins over the device, and both dark blocks hold the same values", () => {
+    const blocks = [...css.matchAll(/(:root:not\(\[data-mode="light"\]\)|:root\[data-mode="dark"\]) \{([^}]*)\}/g)];
+    assert.equal(blocks.length, 2);
+    const vars = (b: string) => b.split(";").map((x) => x.trim()).filter((x) => x.startsWith("--")).sort();
+    assert.deepEqual(vars(blocks[0][2]), vars(blocks[1][2]));
+    assert.match(blocks[1][2], /color-scheme: dark;/);
+    assert.match(css, /:root\[data-mode="light"\] \{ color-scheme: light; \}/);
+    // The rules use the new names: waiting badges, the strong border, the
+    // primary button, the density and the canvas.
+    for (const [name, os] of [["--warn", "--os-warning"], ["--warn-bg", "--os-warning-soft"], ["--edge", "--os-border-strong"]]) assert.match(css, new RegExp(`${name}: var\\(${os}\\);`), name);
+    assert.match(css, /button\.primary \{ background: var\(--os-primary\); border-color: var\(--os-primary\); color: var\(--os-on-primary\);/);
+    assert.match(css, /\.ni, \.gh \{[^}]*min-height: var\(--os-row-menu\)/);
+    assert.match(css, /button, a\.button \{[^}]*min-height: var\(--os-row-button\)/);
+    assert.match(css, /input, select, textarea \{[^}]*min-height: var\(--os-row-input\)/);
+    assert.match(css, /\.table-card th, \.table-card td \{[^}]*padding: var\(--os-cell-pad\) var\(--pad\)/);
+    assert.match(css, /\.col \{[^}]*background: var\(--os-canvas\)/);
+    assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, normal\); font-variant-numeric: var\(--os-numbers, normal\);/);
+    assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 4px\)/);
   });
 
   test("the rules the approval cards and every screen use point at the theme's values", () => {

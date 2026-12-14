@@ -2,6 +2,7 @@
 // documents these routes; the kernel serves them (worker/kernel/api.ts) and
 // the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
 import type { ApprovalItem, ApprovalState, HttpSendRequest, KeepRule } from "../../contract/v0/types.ts";
+import type { ThemeMode } from "../../contract/v0/theme.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
@@ -323,7 +324,7 @@ export type KindList = { columns: readonly string[]; status?: string; actions: r
 // GET /api/appearance (issue #259): the active theme and layout (null: the
 // app's own), and the installed plugins that declare one, for the Owner.
 export type AppearanceInfo = {
-  theme: { plugin: string; displayName: string; key?: string; logo?: string } | null;
+  theme: { plugin: string; displayName: string; key?: string; logo?: string; mode?: ThemeMode } | null;
   layout: { plugin: string; displayName: string; sections?: readonly { name: string; icon?: string }[]; home?: readonly string[] } | null;
   themes: readonly { name: string; displayName: string }[];
   layouts: readonly { name: string; displayName: string }[];

@@ -3,6 +3,7 @@ import { httpClient } from "./client.ts";
 import { copier, selectText } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { mount, replaceById, showOpenTabs } from "./dom.ts";
+import { modeStore } from "./appearance-view.ts";
 import { areaStore, installMenu } from "./menu.ts";
 import { Shell, parseHash } from "./routes.ts";
 import type { VNode } from "./vdom.ts";
@@ -59,17 +60,22 @@ async function render(): Promise<void> {
   }
 }
 
-// The menu areas a person closed, per browser (issue #259).
-const areas = areaStore((() => {
+const storage = (() => {
   try {
     return window.localStorage;
   } catch {
     return null;
   }
-})());
+})();
+// Light or dark, the person's choice in this browser (issue #277): put on
+// the page's root now, before anything is drawn, signed in or not.
+const mode = modeStore(storage, document.documentElement);
+// The menu areas a person closed, per browser (issue #259).
+const areas = areaStore(storage);
 
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   areas,
+  mode,
   // Issue #259: after the Owner chooses a theme, the stylesheet is asked
   // for again.
   themeChanged: () => {

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
-import { AREA_ICONS, contrast, DEFAULT_THEME, googleFontsHref, LIST_VIEWS, themeVars, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
+import { AREA_ICONS, contrast, DEFAULT_THEME, DENSITIES, googleFontsHref, LIST_VIEWS, NUMBER_STYLES, OPTIONAL_COLORS, PRIMARY_BUTTONS, softTint, THEME_COLORS, THEME_MODES, themeCss, themeProblems, themeVars, trackingEm, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
 import { appStylesheet } from "../worker/kernel/appearance.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { startKernel, type Started } from "./harness.ts";
@@ -91,15 +91,15 @@ describe("a theme plugin", () => {
   test("installing one makes it active: colours, fonts and radius in both modes, for the app (signed out too) and every View", async () => {
     await install(themeBundle("ocean", OCEAN));
     const sheet = await css();
-    // :root:root outweighs the app's own :root, whatever loads first.
+    // :root:root:root outweighs the app's own :root and :root[data-mode], whatever loads first.
     assert.match(sheet, /^@import url\("https:\/\/fonts\.googleapis\.com\/css2\?family=Atkinson\+Hyperlegible:wght@400&display=swap"\);/);
-    assert.match(sheet, /:root:root \{[^}]*--os-bg: #f6fbff;[^}]*--os-accent: #0b5cad;[^}]*--os-font: "Atkinson Hyperlegible", system-ui, sans-serif;[^}]*--os-radius: 4px;/);
-    assert.match(sheet, /@media \(prefers-color-scheme: dark\) \{ :root:root \{[^}]*--os-bg: #07131f;[^}]*--os-accent: #7cc0ff;/);
+    assert.match(sheet, /:root:root:root \{[^}]*--os-bg: #f6fbff;[^}]*--os-accent: #0b5cad;[^}]*--os-font: "Atkinson Hyperlegible", system-ui, sans-serif;[^}]*--os-radius: 4px;/);
+    assert.match(sheet, /@media \(prefers-color-scheme: dark\) \{ :root:root:root\[data-mode="system"\], :root:root:root:not\(\[data-mode\]\) \{[^}]*--os-bg: #07131f;[^}]*--os-accent: #7cc0ff;/);
     // The names the app's rules use (approval cards included) follow.
     assert.match(sheet, /--accent-soft: #[0-9a-f]{6};/);
     const view = String((await A.get("/plugins/deals/views/look", staff)).body);
     assert.match(view, /--os-accent: #0b5cad;/);
-    assert.match(view, /prefers-color-scheme: dark\) \{ :root \{[^}]*--os-accent: #7cc0ff;/);
+    assert.match(view, /prefers-color-scheme: dark\) \{ :root\[data-mode="system"\], :root:not\(\[data-mode\]\) \{[^}]*--os-accent: #7cc0ff;/);
     const a = (await A.get("/appearance", staff)).body;
     assert.equal(a.theme.plugin, "ocean");
     assert.deepEqual(a.themes, [{ name: "ocean", displayName: "Theme ocean" }]);
@@ -177,15 +177,8 @@ describe("review fixes", () => {
       for (const mode of ["light", "dark"] as const) {
         const v = themeVars(t, mode);
         const on = (fg: string, bg: string) => assert.ok(contrast(fg, bg) >= 4.5, `${mode} ${fg} on ${bg}: ${contrast(fg, bg).toFixed(2)}`);
-        for (const [tint, fgs] of [["--os-accent-soft", ["--os-text", "--os-accent"]], ["--os-danger-soft", ["--os-text", "--os-danger"]], ["--os-success-soft", ["--os-text", "--os-success"]], ["--os-fill", ["--os-text"]]] as const) for (const fg of fgs) on(v[fg], v[tint]);
+        for (const [tint, fgs] of [["--os-accent-soft", ["--os-text", "--os-accent"]], ["--os-danger-soft", ["--os-text", "--os-danger"]], ["--os-success-soft", ["--os-text", "--os-success"]], ["--os-fill", ["--os-text"]], ["--os-warning-soft", ["--os-text", "--os-warning"]]] as const) for (const fg of fgs) on(v[fg], v[tint]);
       }
-      const warnBg = [...appStylesheet(t).matchAll(/--warn-bg: (#[0-9a-f]{6})/g)].map((m) => m[1]);
-      assert.equal(warnBg.length, 2);
-      on2(t.colors.light.text, warnBg[0]);
-      on2(t.colors.dark.text, warnBg[1]);
-    }
-    function on2(fg: string, bg: string) {
-      assert.ok(contrast(fg, bg) >= 4.5, `${fg} on ${bg}`);
     }
   });
 
@@ -241,7 +234,7 @@ describe("contrast and types", () => {
 
   test("the app's warning and diff tints follow the theme, so none is a fixed light colour under its text", () => {
     const css = appStylesheet(OCEAN);
-    for (const name of ["--warn", "--warn-bg", "--add", "--del"]) assert.match(css, new RegExp(`${name}: #[0-9a-f]{6};[^]*@media[^]*${name}: #[0-9a-f]{6};`), name);
+    for (const name of ["--os-warning", "--os-warning-soft", "--add", "--del"]) assert.match(css, new RegExp(`${name}: #[0-9a-f]{6};[^]*@media[^]*${name}: #[0-9a-f]{6};`), name);
   });
 
   test("the schema's enums and bounds are the table's: icons, list views, steps", () => {
@@ -279,5 +272,113 @@ describe("a layout plugin", () => {
     m.store.kinds[0].list.view = "board";
     const r = validateBundle({ ...boardKit, "manifest.json": JSON.stringify(m) });
     assert.ok(r.errors.some((e) => e.path === "/store/kinds/0/list/view"), JSON.stringify(r.errors));
+  });
+});
+
+// Issue #277: the rest of the skin. Every token optional; existing themes
+// validate and look as before.
+const SKIN: ThemeDecl = {
+  ...OCEAN,
+  mode: "dark",
+  colors: { light: { ...OCEAN.colors.light, warning: "#8a4b00", canvas: "#eef5fb", borderStrong: "#5b7189" }, dark: { ...OCEAN.colors.dark, warning: "#f2b84b", canvas: "#0a1a29", borderStrong: "#5d7a96" } },
+  buttons: { primary: "ink" },
+  density: "compact",
+  tracking: { heading: "-0.02em", body: "0.01em" },
+  numbers: "tabular",
+  radiusSmall: "2px",
+};
+// The rule whose selector list is `selector`, outside any media query.
+const rule = (sheet: string, selector: string) => sheet.split("\n").find((l) => l.startsWith(`${selector} {`)) ?? "";
+
+describe("the rest of the skin (issue #277)", () => {
+  test("a theme sets dark by default, ink buttons, an amber waiting colour and compact density, without any change to the app's CSS", async () => {
+    assert.deepEqual(validateBundle(themeBundle("skin", SKIN)).errors, []);
+    await install(themeBundle("skin", SKIN));
+    const sheet = await css();
+    // Dark when the person chose dark or chose nothing; light only when they chose light.
+    const dark = rule(sheet, ':root:root:root[data-mode="dark"], :root:root:root:not([data-mode])');
+    assert.match(dark, /--os-bg: #07131f;[^}]*--os-warning: #f2b84b;[^}]*--os-canvas: #0a1a29;[^}]*--os-border-strong: #5d7a96;[^}]*--os-primary: #e8f2fb;[^}]*--os-on-primary: #07131f;[^}]*--os-row-menu: 32px;[^}]*--os-row-button: 34px;[^}]*--os-row-input: 38px;[^}]*--os-cell-pad: 6px;[^}]*--os-tracking-heading: -0.02em;[^}]*--os-tracking-body: 0.01em;[^}]*--os-numbers: tabular-nums;[^}]*--os-radius-small: 2px;[^}]*--field-line: #5d7a96;[^}]*color-scheme: dark;/);
+    assert.match(rule(sheet, ":root:root:root"), /--os-bg: #f6fbff;[^}]*--os-warning: #8a4b00;[^}]*color-scheme: light;/);
+    // The device's setting counts only when the person chose to follow it.
+    assert.match(sheet, /@media \(prefers-color-scheme: dark\) \{ :root:root:root\[data-mode="system"\] \{/);
+    // A View frame is dark by default too.
+    const view = String((await A.get("/plugins/deals/views/look", staff)).body);
+    assert.match(view, /:root\[data-mode="dark"\], :root:not\(\[data-mode\]\) \{[^}]*--os-bg: #07131f;/);
+    assert.equal((await A.get("/appearance", staff)).body.theme.mode, "dark");
+    assert.equal((await A.post("/appearance", { slot: "theme", plugin: null }, owner)).status, 200);
+  });
+
+  test("mode: a light theme stays light on a dark device unless the person chose otherwise; the default follows the device", () => {
+    const light = themeCss({ ...OCEAN, mode: "light" });
+    assert.doesNotMatch(light, /:not\(\[data-mode\]\)/);
+    assert.match(light, /^:root\[data-mode="dark"\] \{/m);
+    const system = themeCss(OCEAN);
+    assert.match(system, /@media \(prefers-color-scheme: dark\) \{ :root\[data-mode="system"\], :root:not\(\[data-mode\]\) \{/);
+    assert.match(themeCss({ ...OCEAN, mode: "dark" }), /^:root\[data-mode="dark"\], :root:not\(\[data-mode\]\) \{/m);
+  });
+
+  test("existing themes validate unchanged and keep their look: text on a soft amber for waiting, the muted border, the background as canvas", () => {
+    assert.deepEqual(validateBundle(themeBundle("ocean", OCEAN)).errors, []);
+    for (const mode of ["light", "dark"] as const) {
+      const v = themeVars(OCEAN, mode);
+      const p = OCEAN.colors[mode];
+      assert.equal(v["--os-warning"], p.text);
+      assert.equal(v["--os-warning-soft"], softTint("#d99a00", p.surface, 0.18, [p.text]));
+      assert.equal(v["--os-border-strong"], p.muted);
+      assert.equal(v["--os-canvas"], p.background);
+      assert.equal(v["--os-primary"], p.accent);
+      assert.equal(v["--os-row-menu"], "44px");
+      for (const k of ["--os-tracking-heading", "--os-tracking-body", "--os-numbers", "--os-radius-small"]) assert.equal(v[k], undefined, k);
+    }
+    assert.doesNotMatch(appStylesheet(OCEAN), /--field-line/);
+    // The app's own values pass the new checks too.
+    assert.deepEqual(themeProblems(DEFAULT_THEME as unknown as ThemeDecl), []);
+  });
+
+  test("a waiting colour below AA on the background or surface is refused", () => {
+    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, warning: "#f0c000" } } };
+    const errs = validateBundle(themeBundle("low", low)).errors.filter((e) => e.code === "manifest.theme-contrast");
+    assert.deepEqual([...new Set(errs.map((e) => e.path))], ["/theme/colors/light/warning"]);
+    assert.match(errs[0].message, /warning on background in light mode has a contrast of \d\.\d\d:1/);
+  });
+
+  test("ink buttons whose pair (background on text) is below AA are refused; accent buttons are not checked for it", () => {
+    const grey = { ...OCEAN, colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, text: "#5a6b7c" } } };
+    const ink = validateBundle(themeBundle("ink", { ...grey, buttons: { primary: "ink" } })).errors;
+    const e = ink.find((x) => x.path === "/theme/buttons/primary");
+    assert.ok(e, JSON.stringify(ink));
+    assert.equal(e.code, "manifest.theme-contrast");
+    assert.match(e.message, /an ink button's label \(background on text\) in dark mode/);
+    assert.ok(!validateBundle(themeBundle("acc", grey)).errors.some((x) => x.path === "/theme/buttons/primary"));
+  });
+
+  test("the text colours must read on a canvas the theme sets", () => {
+    const dim = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, canvas: "#7a8a99" } } };
+    const errs = validateBundle(themeBundle("dim", dim)).errors.filter((e) => e.code === "manifest.theme-contrast");
+    assert.ok(errs.some((e) => /on canvas in light mode/.test(e.message)), JSON.stringify(errs));
+  });
+
+  test("the new tokens are checked by type", () => {
+    const codes = (patch: Record<string, unknown>) => validateBundle(themeBundle("bad", { ...OCEAN, ...patch })).errors.map((e) => e.code);
+    assert.ok(codes({ mode: "auto" }).some((c) => c.startsWith("schema.")));
+    assert.ok(codes({ density: "tight" }).some((c) => c.startsWith("schema.")));
+    assert.ok(codes({ numbers: "oldstyle" }).some((c) => c.startsWith("schema.")));
+    assert.ok(codes({ buttons: { primary: "ghost" } }).some((c) => c.startsWith("schema.")));
+    assert.ok(codes({ tracking: { body: "2px" } }).some((c) => c.startsWith("schema.")));
+    assert.ok(codes({ tracking: { body: "0.2em" } }).includes("manifest.theme"));
+    assert.ok(codes({ radiusSmall: "99px" }).includes("manifest.theme"));
+    assert.ok(codes({ colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, canvas: "red" } } }).some((c) => c.startsWith("schema.")));
+    assert.equal(trackingEm("-0.05em"), -0.05);
+    assert.equal(trackingEm("0.051em"), null);
+  });
+
+  test("the schema's enums are the table's", () => {
+    const schema = JSON.parse(readFileSync(new URL("../contract/v0/manifest.schema.json", import.meta.url), "utf8"));
+    const theme = schema.properties.theme.properties;
+    assert.deepEqual(theme.mode.enum, [...THEME_MODES]);
+    assert.deepEqual(theme.buttons.properties.primary.enum, [...PRIMARY_BUTTONS]);
+    assert.deepEqual(theme.density.enum, [...DENSITIES]);
+    assert.deepEqual(theme.numbers.enum, [...NUMBER_STYLES]);
+    for (const mode of ["light", "dark"]) assert.deepEqual(Object.keys(theme.colors.properties[mode].properties), [...THEME_COLORS, ...OPTIONAL_COLORS]);
   });
 });
