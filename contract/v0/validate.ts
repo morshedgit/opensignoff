@@ -10,6 +10,7 @@
 //   worker.ts                required
 //   migrations/NNNN_name.sql zero or more, numbered 0001, 0002, ... with no gaps
 //   icon.svg or icon.png     optional, the plugin's icon (issue #270, icon.ts)
+//   experiences/<id>.js      one per manifest experience (issue #296)
 //
 // Every rule reports a stable `code`; tests assert on codes, and the builder
 // can show `message` to the AI so it can fix the bundle.
@@ -136,7 +137,36 @@ export type Manifest = {
   // plugins add (contract/v0/theme.ts).
   theme?: ThemeDecl;
   layout?: LayoutDecl;
+  // Issue #296: the plugin's own script on core screens.
+  experiences?: ExperienceDecl[];
 };
+
+// Issue #296 (added since 0.7): an experience frame and where it mounts. A
+// view mode replaces a core list (Media, Contacts, a kind's list); a panel
+// is a tab on one file, contact or thing. Its code is experiences/<id>.js.
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+export type ExperienceDecl = { id: string; title: string; description?: string; mount: ExperienceMount; kind?: string; actions?: string[] };
+export const EXPERIENCE_MOUNTS: readonly ExperienceMount[] = ["media.view", "contacts.view", "kind.view", "file.panel", "contact.panel", "thing.panel"];
+// The scope each mount needs: without it the frame could read nothing of
+// the screen it sits on.
+export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
+  "media.view": "media.read",
+  "file.panel": "media.read",
+  "contacts.view": "crm.contacts.read",
+  "contact.panel": "crm.contacts.read",
+  "kind.view": "store.read",
+  "thing.panel": "store.read",
+};
+export const experienceFile = (id: string): string => `experiences/${id}.js`;
+const EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
+export const MAX_EXPERIENCE_BYTES = 256 * 1024;
+// The kernel puts the code inside a <script> element: text that would end
+// it or open an HTML comment in it is refused, never rewritten.
+// NUL is refused too: the HTML parser changes it, so the script's hash in
+// the CSP would no longer match.
+export const EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
+// The kind a kind.view or thing.panel names, as its full name.
+export const experienceKind = (plugin: string, kind: string): string => (kind.includes(".") ? kind : `${plugin}.${kind}`);
 
 // The kinds a plugin declares (docs/store.md).
 // `image` (added since 0.7, issue #288): the id of a raster image in the
@@ -378,8 +408,10 @@ export function validateBundle(files: Bundle): BundleReport {
       add("bundle.schema-sql", file, "", "contract v0 has no schema.sql; put each schema change in a new migrations/NNNN_name.sql file");
     } else if (file.startsWith("migrations/")) {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
+    } else if (file.startsWith("experiences/")) {
+      if (!EXPERIENCE_FILE.test(file)) add("experience.file", file, "", "experience files are named experiences/<id>.js, after the id of one of the manifest's experiences");
     } else if (!["manifest.json", "ui.json", "worker.ts", ...ICON_FILES].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql and an optional icon.svg or icon.png");
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, and experiences/<id>.js for each of the manifest's experiences");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -410,6 +442,7 @@ export function validateBundle(files: Bundle): BundleReport {
   }
 
   checkMigrations(files, add);
+  checkExperienceFiles(files, manifestOk ? (manifest as Manifest) : undefined, add);
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
   if (typeof files["worker.ts"] === "string") checkWorker(files["worker.ts"], add);
 
@@ -421,7 +454,47 @@ export function validateBundle(files: Bundle): BundleReport {
 // `tooLarge`: the bundle is already refused as bundle.too-large, so worker.ts
 // is not read for the page warnings (issue #287 review).
 export function bundleWarnings(files: Bundle, ui: unknown, tooLarge = false): BundleWarning[] {
-  return [...fixedStyleWarnings(files, ui), ...(tooLarge ? [] : pageDataWarnings(files, ui))];
+  return [...fixedStyleWarnings(files, ui), ...(tooLarge ? [] : pageDataWarnings(files, ui)), ...sensitiveInputWarnings(files)];
+}
+
+// Issue #296: a frame may not ask for passwords, keys or payment details.
+// The validator reads each experience's code as text and warns on the
+// obvious signs: a password input, a card or password autocomplete token,
+// and the words of a card form. A warning, shown on the install card; code
+// that builds such a field some other way is not seen.
+export const SENSITIVE_INPUT_MESSAGE = "A plugin may not ask for passwords, keys or payment details in its frames.";
+const SENSITIVE_INPUT = [
+  { re: /type\s*[=:]\s*["'`]?password\b/i, what: "a password field" },
+  { re: /\b(?:cc-number|cc-csc|cc-exp(?:-month|-year)?|cc-name|current-password|new-password|one-time-code)\b/i, what: "a card or password autocomplete value" },
+  { re: /\b(?:card\s*number|credit\s*card|cvv|cvc|card\s*security\s*code|iban|api[\s_-]*key|secret[\s_-]*key|your\s+password)\b/i, what: "words of a password, key or card form" },
+];
+export function sensitiveInputWarnings(files: Bundle): BundleWarning[] {
+  const out: BundleWarning[] = [];
+  for (const [file, text] of Object.entries(files)) {
+    if (!EXPERIENCE_FILE.test(file) || typeof text !== "string") continue;
+    // Comments say nothing about what the frame shows.
+    const code = stripJsComments(text);
+    const found = SENSITIVE_INPUT.filter((s) => s.re.test(code)).map((s) => s.what);
+    if (found.length) out.push({ code: "experience.sensitive-input", file, message: `${file} seems to ask for something secret (${found.join("; ")}). ${SENSITIVE_INPUT_MESSAGE}` });
+  }
+  return out;
+}
+
+// Issue #296: one code file per declared experience, none without one, each
+// at most MAX_EXPERIENCE_BYTES and never able to end the kernel's <script>.
+function checkExperienceFiles(files: Bundle, m: Manifest | undefined, add: Add): void {
+  const declared = new Set((m?.experiences ?? []).map((e) => e.id));
+  for (const [file, text] of Object.entries(files)) {
+    const id = EXPERIENCE_FILE.exec(file)?.[1];
+    if (id === undefined) continue;
+    if (m && !declared.has(id)) add("experience.file", file, "", `no experience in the manifest has the id "${id}"`);
+    if (new TextEncoder().encode(text).length > MAX_EXPERIENCE_BYTES) add("experience.too-large", file, "", `an experience's code is at most ${MAX_EXPERIENCE_BYTES} bytes`);
+    const brk = EXPERIENCE_SCRIPT_BREAK.exec(text);
+    if (brk) add("experience.script-break", file, `line ${text.slice(0, brk.index).split("\n").length}`, brk[0] === "\u0000" ? "the code may not contain a NUL character" : `the code may not contain "${brk[0]}": the kernel runs it inside a <script> element (write "<\\/script" or "<\\!--" in a string)`);
+  }
+  (m?.experiences ?? []).forEach((e, i) => {
+    if (typeof files[experienceFile(e.id)] !== "string") add("experience.file", "manifest.json", `/experiences/${i}/id`, `the bundle has no ${experienceFile(e.id)} for this experience`);
+  });
 }
 
 function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
@@ -900,6 +973,22 @@ function checkManifest(m: Manifest, add: Add): void {
   });
   m.layout?.lists?.forEach((l, i) => {
     if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
+  });
+
+  // Issue #296: experience frames. Ids are unique, a kind is named exactly
+  // where the mount is about a kind, and the mount's read scope is held.
+  const ownKinds = new Set((m.store?.kinds ?? []).map((k) => k.name));
+  (m.experiences ?? []).forEach((e, i) => {
+    const at = `/experiences/${i}`;
+    if ((m.experiences ?? []).findIndex((o) => o.id === e.id) !== i) add("manifest.duplicate-name", F, `${at}/id`, `"${e.id}" is declared twice`);
+    const aboutKind = e.mount === "kind.view" || e.mount === "thing.panel";
+    if (aboutKind && e.kind === undefined) add("manifest.experience", F, at, `a ${e.mount} names its kind`);
+    if (!aboutKind && e.kind !== undefined) add("manifest.experience", F, `${at}/kind`, `kind belongs to kind.view and thing.panel only`);
+    if (aboutKind && e.kind !== undefined && !ownKinds.has(e.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e.kind)) add("manifest.experience", F, `${at}/kind`, `${e.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    needScope(EXPERIENCE_MOUNT_SCOPE[e.mount], `${at}/mount`, `an experience on ${e.mount}`);
+    (e.actions ?? []).forEach((name, j) => {
+      if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
+    });
   });
 }
 

@@ -8,7 +8,9 @@ import { PLUGIN_LIMITS } from "./plugin-limits.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { bindingsFor, effectiveScopes, migrationFiles, SCOPES, roleMayRun, validateBundle, validateUpgrade, type Bundle, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { bindingsFor, effectiveScopes, experienceFile, migrationFiles, SCOPES, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CallWindow, channelRefusal, EXPERIENCE_OPS, type ChannelCall } from "./experience.ts";
+import type { Role } from "./identity.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
 import { compilePlugin, type Compiled } from "./compile.ts";
 import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
@@ -738,6 +740,59 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       }),
     );
     return { ok: true, results, supervisor: Date.now() - t0 };
+  }
+
+  // Issue #296: an experience frame's code, with the facts the frame needs.
+  // Null when the plugin or the experience is not installed.
+  experience(id: string): { name: string; displayName: string; decl: ExperienceDecl; code: string } | null {
+    const loaded = this.#current();
+    const decl = loaded?.manifest.experiences?.find((e) => e.id === id);
+    if (!loaded || !decl) return null;
+    const code = (JSON.parse(this.#row()!.bundle) as Bundle)[experienceFile(id)];
+    return typeof code === "string" ? { name: loaded.manifest.name, displayName: loaded.page.displayName, decl, code } : null;
+  }
+
+  // Issue #296: one call from an experience frame, as the signed-in person.
+  // Checked here, against the installed manifest: the experience, the
+  // allow-list, the plugin's scopes, the person's role (experience.ts
+  // channelRefusal), then the person's call budget for this plugin. A read
+  // runs through this plugin's own read stubs, minted for this call alone,
+  // so it gets exactly what worker.ts would; an action runs as callAction
+  // with the person as actor, so its roles and inputs are checked as for
+  // every action.
+  #frameCalls = new CallWindow();
+  // At most 5 failure lines a minute per person and experience, so a page
+  // that reports failures in a loop cannot flood the log.
+  #frameFailures = new CallWindow(5, 60_000);
+  experienceFailureAdmit(userId: string, experience: string): boolean {
+    return this.#frameFailures.admit(`${userId}/${experience}`);
+  }
+  async experienceCall(experience: string, call: ChannelCall, actor: { userId: string; role: Role }): Promise<{ ok: true; result: unknown } | { ok: false; status: number; code: string; error: string }> {
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { ok: false, status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
+    // Counted first, so refused calls use up the budget too and cannot
+    // flood the plugin log.
+    // Calls naming an experience the plugin does not have share one budget.
+    const known = (manifest.experiences ?? []).some((e) => e.id === experience);
+    if (!this.#frameCalls.admit(`${actor.userId}/${known ? experience : "?"}`)) return { ok: false, status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
+    const refused = channelRefusal(manifest, experience, call, actor.role);
+    if (refused) return { ok: false, status: refused.status, code: refused.code, error: refused.message };
+    if (call.kind === "action") {
+      const r = await this.callAction(call.name, call.input, { origin: "ui", actor });
+      return r.ok ? { ok: true, result: r.result } : { ok: false, status: r.status, code: r.status === 403 ? "action.forbidden" : r.status === 400 ? "input.invalid" : "action.refused", error: r.error };
+    }
+    const op = EXPERIENCE_OPS[call.op];
+    try {
+      const result = await this.#call(async (id) => {
+        const env = this.#stubs(manifest, id, null, actor.userId, null, true);
+        const stub = env[op.binding] as Record<string, (...args: unknown[]) => Promise<unknown>> | undefined;
+        if (!stub) throw new Error(`${call.op} is not granted to plugin ${manifest.name}`);
+        return await stub[op.method](...call.args);
+      });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, status: 400, code: "experience.failed", error: errorMessage(err) };
+    }
   }
 
   // Delivers one event to the plugin's `events` handler, if the installed

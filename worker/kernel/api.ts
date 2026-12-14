@@ -15,7 +15,8 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { credentialPlaceholder, credentialWire, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, experienceKind, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
+import { experienceResponse, FAILURE_REASONS, MOUNT_WORDS, parseChannelCall, type FailureReason } from "./experience.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
@@ -23,7 +24,7 @@ import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/them
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { plugins, type KernelEnv, type Refusal } from "./env.ts";
+import { errorMessage, plugins, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -61,7 +62,7 @@ import { addContactByUser, saveContactByUser } from "./contact-save.ts";
 import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
-import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
+import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
@@ -486,6 +487,84 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
 }
 
 route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name")!, c.req.param("id")!, {}));
+
+// ---------------------------------------------------------------------------
+// Experience frames (issue #296, docs/kernel.md section 28): the plugin's
+// own script on a core screen, in a frame the kernel seals (experience.ts).
+// ---------------------------------------------------------------------------
+
+// Every installed plugin's experiences, for the app's switchers and tabs.
+// Titles and names are plugin text.
+route("GET", "/experiences", ANY_ROLE, async (c) => {
+  const list = await installedPlugins(c.env);
+  return c.json({
+    experiences: list.flatMap((p) =>
+      (p.manifest.experiences ?? []).map((e) => ({ plugin: p.name, displayName: p.displayName, id: e.id, title: e.title, mount: e.mount, ...(e.kind ? { kind: experienceKind(p.name, e.kind) } : {}) })),
+    ),
+  });
+});
+
+// The frame's document. No plugin code runs on the server to make it: it is
+// the bundle's experiences/<id>.js as approved, under the frame's CSP.
+const EXPERIENCE_ID = /^[a-z][a-zA-Z0-9]{0,47}$/;
+route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
+  if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  const mode = c.req.query("mode");
+  const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
+  const res = await experienceResponse({ origin: new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
+});
+
+// One call from a frame, forwarded by the app: { op, args } for a read or
+// { action, input } for one of the plugin's actions. The supervisor checks
+// it (scopes, role, the experience's allow-list, the call budget); each
+// call is written to the plugin log, refused or not.
+route("POST", "/plugins/:name/experiences/:id/call", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  if (!PLUGIN_NAME.test(name) || !EXPERIENCE_ID.test(id)) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const call = parseChannelCall(c.get("body"));
+  if (typeof call === "string") return apiError(400, "input.invalid", call);
+  const user = c.get("user");
+  let r;
+  try {
+    r = await plugins(c.env, name).experienceCall(id, call, { userId: user.id, role: user.role });
+  } catch (err) {
+    r = { ok: false as const, status: 500, code: "experience.failed", error: errorMessage(err) };
+  }
+  const what = call.kind === "action" ? `the action ${call.name}` : call.op;
+  // A plugin that is not installed has no log to write to; a call over the
+  // budget is not logged one by one (a frame in a loop would flood it).
+  if (r.ok || (r.code !== "plugin.unknown" && r.code !== "experience.rate")) {
+    await pluginLog(c.env, name, r.ok ? "experience.call" : "experience.refused", `The experience ${id} called ${what} for a ${user.role}${r.ok ? "." : `, refused: ${r.error}`}`, { experience: id, call: call.kind === "action" ? { action: call.name } : { op: call.op }, userId: user.id, ok: r.ok }).catch(() => {});
+  }
+  if (!r.ok) return apiError(r.status, r.code, r.error);
+  // A file's preview address, signed for a short time, so an <img> in the
+  // frame (which sends no cookie) can load it (issue #278).
+  const result = call.kind === "read" && call.op.startsWith("MEDIA.") && r.result !== undefined ? JSON.parse(await signViewImages(c.env, JSON.stringify(r.result))) : (r.result ?? null);
+  return c.json({ result });
+});
+
+// The app gave up on a frame and showed its own screen: why, in the
+// plugin's log. The message is the plugin's text (its error), kept short.
+route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
+  if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+  const body = c.get("body");
+  const reason = typeof body.reason === "string" && Object.hasOwn(FAILURE_REASONS, body.reason) ? (body.reason as FailureReason) : null;
+  if (!reason) return apiError(400, "input.invalid", `reason must be one of ${Object.keys(FAILURE_REASONS).join(", ")}.`);
+  const message = typeof body.message === "string" ? body.message.slice(0, 500) : "";
+  const user = c.get("user");
+  if (!(await plugins(c.env, name).experienceFailureAdmit(user.id, id))) return c.json({ logged: false });
+  await pluginLog(c.env, name, "experience.failed", `The experience ${id} (${MOUNT_WORDS[x.decl.mount]}) ${FAILURE_REASONS[reason]}, so the app showed its own screen.`, { experience: id, reason, ...(message ? { message } : {}), userId: user.id });
+  return c.json({ logged: true });
+});
 
 // ---------------------------------------------------------------------------
 // Appearance (issue #259, docs/kernel.md section 26): the active theme and

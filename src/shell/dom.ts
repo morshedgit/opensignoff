@@ -1,10 +1,15 @@
 // Turns a shell node tree (vdom.ts) into DOM nodes. It uses createElement,
 // createTextNode, setAttribute, appendChild and addEventListener only and
 // never parses HTML, so text stays text.
-import { isPreviewPath, safeUrl, withMode, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { EXPERIENCE_SANDBOX, isExperiencePath, isPreviewPath, safeUrl, withMode, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 
 // The attributes a preview frame keeps (vdom.ts previewFrame).
 const FRAME_ATTRS = new Set(["title", "class", "referrerpolicy", "loading"]);
+
+// Issue #296: who answers an experience frame. app.ts sets it to the
+// shell's ExperienceHost; the element is handed over before its address is
+// set, so the host sees its first load.
+export const frameHooks: { experience?: (el: HTMLIFrameElement, key: string) => void } = {};
 
 // The subset of the DOM this module touches. Typed narrowly so tests can pass
 // a small fake document.
@@ -90,6 +95,18 @@ function previewFrameDom(attrs: Readonly<Record<string, string>>, doc: DocLike):
   // data-mode, set by app.ts) through its address (issue #280).
   const root = (doc as { documentElement?: { getAttribute?(n: string): string | null } }).documentElement;
   const src = withMode(attrs.src ?? "", root?.getAttribute?.("data-mode"));
+  // Issue #296: an experience frame gets scripts and nothing else, and its
+  // element goes to the channel that answers it (frameHooks.experience).
+  if (isExperiencePath(src)) {
+    const key = attrs["data-experience"] ?? "";
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(key)) return doc.createTextNode("(frame not shown: no channel)");
+    const el = doc.createElement("iframe");
+    el.setAttribute("sandbox", EXPERIENCE_SANDBOX);
+    for (const [name, value] of Object.entries(attrs)) if (FRAME_ATTRS.has(name) && name !== "loading") el.setAttribute(name, value);
+    frameHooks.experience?.(el as HTMLIFrameElement, key);
+    el.setAttribute("src", src);
+    return el;
+  }
   if (!isPreviewPath(src)) return doc.createTextNode("(preview not shown: not a page preview address)");
   const el = doc.createElement("iframe");
   el.setAttribute("sandbox", "");

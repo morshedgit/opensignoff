@@ -379,6 +379,11 @@ export type FieldFilter = { readonly plugin: string; readonly displayName: strin
 export type MediaMounts = { readonly filters: readonly FieldFilter[]; readonly actions: readonly MountAction[] };
 export type ContactMounts = { readonly filters: { readonly tags: readonly string[]; readonly fields: readonly FieldFilter[] }; readonly actions: readonly MountAction[] };
 
+// Issue #296: an experience frame of an installed plugin (GET
+// /api/experiences). Titles and names are plugin text.
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+export type ExperienceInfo = { readonly plugin: string; readonly displayName: string; readonly id: string; readonly title: string; readonly mount: ExperienceMount; readonly kind?: string };
+
 export interface KernelClient {
   // The signed-in user. Rejects with status 401 when nobody is signed in.
   me(): Promise<WorkspaceUser>;
@@ -426,6 +431,12 @@ export interface KernelClient {
   listFiles(o?: { text?: string; type?: string; after?: string; limit?: number; fields?: Readonly<Record<string, string>> }): Promise<{ files: readonly MediaFile[]; next: string | null }>;
   fileInfo(id: string): Promise<{ file: MediaFile; uses: FileUses; fields?: readonly PluginFileFields[] }>;
   deleteFile(id: string): Promise<void>;
+  // Issue #296: every installed plugin's experience frames; one call from a
+  // frame, forwarded ({ op, args } or { action, input }); and a frame the app
+  // gave up on, for the plugin's log.
+  experiences(): Promise<readonly ExperienceInfo[]>;
+  experienceCall(plugin: string, id: string, body: Record<string, unknown>): Promise<unknown>;
+  experienceFailed(plugin: string, id: string, reason: string, message: string): Promise<void>;
   // Issue #295: a person saves one plugin's fields on a file (Owner or
   // Marketer); null clears one. Resolves with every plugin's fields.
   setFileFields(id: string, plugin: string, values: Readonly<Record<string, unknown>>): Promise<readonly PluginFileFields[]>;
@@ -695,6 +706,15 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async deleteFile(id) {
       await call("POST", `/files/${seg(id)}/delete`, {});
+    },
+    async experiences() {
+      return (await call<{ experiences: ExperienceInfo[] }>("GET", "/experiences")).experiences;
+    },
+    async experienceCall(plugin, id, body) {
+      return (await call<{ result: unknown }>("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/call`, body)).result;
+    },
+    async experienceFailed(plugin, id, reason, message) {
+      await call("POST", `/plugins/${seg(plugin)}/experiences/${seg(id)}/failed`, { reason, message });
     },
     async setFileFields(id, plugin, values) {
       return (await call<{ fields: PluginFileFields[] }>("POST", `/files/${seg(id)}/fields`, { plugin, values })).fields;

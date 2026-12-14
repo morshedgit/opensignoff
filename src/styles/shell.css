@@ -597,6 +597,12 @@ time { white-space: nowrap; }
 .content:has(.thing-preview) { max-width: none; }
 .thing-preview { margin: var(--pad) 0 0; min-width: 0; }
 .thing-preview figcaption { color: var(--muted); font-size: 0.9rem; margin-bottom: 6px; }
+/* Issue #296: an experience frame. The strip is the app's, in normal flow
+   above the frame and outside its box; nothing in the frame can cover it. */
+.experience { display: flex; flex-direction: column; gap: 0; isolation: isolate; margin-top: var(--gap); }
+.experience-strip { position: relative; z-index: 1; margin: 0; padding: 6px 10px; font-size: 0.85rem; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; }
+.experience-frame { position: static; display: block; width: 100%; height: calc(100vh - 220px); min-height: 360px; border: 1px solid var(--line); border-radius: 0 0 6px 6px; background: var(--card); }
+.experience-modes { margin: 0.5rem 0; }
 .preview-frame { display: block; width: 100%; height: calc(100vh - 140px); min-height: 420px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 @media (max-width: 800px) {
   .preview-frame { height: calc(100vh - 110px); }

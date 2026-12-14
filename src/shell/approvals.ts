@@ -1359,6 +1359,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   sections.push(...fileFieldSections(c, m, installed !== null));
   sections.push(...storeSections(c, m, installed !== null));
   sections.push(...pagePlacements(next));
+  sections.push(...experienceMounts(next));
 
   // Contract 0.3 (issue #22): who may run each action that limits it. An
   // update that lets more roles run an action needs consent again.
@@ -1496,6 +1497,55 @@ export function pagePlacements(next: BundleFiles): VNode[] {
       h("h3", {}, "Its pages under Settings"),
       h("p", {}, "Each is a tab under Settings, among the plugins' tabs and named for this plugin. Only Owners and Marketers see Settings."),
       h("ul", {}, placed.map((p) => h("li", {}, one(p.title), " (", h("code", {}, one(p.id)), ")"))),
+    ),
+  ];
+}
+
+// Issue #296: each experience frame and where it mounts, in plain words,
+// and the tier: the plugin's own code runs in the person's browser.
+const MOUNT_PLACES: Record<string, string> = {
+  "media.view": "a view of Media",
+  "contacts.view": "a view of Contacts",
+  "kind.view": "a view of the list of",
+  "file.panel": "a panel on each file in Media",
+  "contact.panel": "a panel on each contact",
+  "thing.panel": "a panel on each item of",
+};
+export function experienceMounts(next: BundleFiles): VNode[] {
+  let list: unknown;
+  try {
+    list = (JSON.parse(next["manifest.json"] ?? "") as { experiences?: unknown }).experiences;
+  } catch {
+    return [];
+  }
+  const items = Array.isArray(list) ? list.filter((e): e is Record<string, unknown> => isObj(e) && isStr(e.mount)) : [];
+  if (!items.length) return [];
+  const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  return [
+    h(
+      "section",
+      { class: "consent experience-decl", id: "experience-mounts" },
+      h("h3", {}, "Its own screens inside the app's screens"),
+      h(
+        "p",
+        {},
+        "Each runs the plugin's own code in your browser, in a sealed frame marked as the plugin's. It reads only what this plugin may read and the person using it may see, each read checked by the server and written to the plugin's log. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads. The app's own screen is always one press away, and comes back if the frame fails.",
+      ),
+      h(
+        "ul",
+        {},
+        items.map((e) =>
+          h(
+            "li",
+            {},
+            `Adds ${MOUNT_PLACES[String(e.mount)] ?? one(e.mount)}`,
+            isStr(e.kind) ? [" ", h("code", {}, one(e.kind))] : null,
+            ": ",
+            byPlugin("the title and description", h("strong", {}, one(e.title)), isStr(e.description) ? [". ", one(e.description)] : null),
+            Array.isArray(e.actions) && e.actions.length ? [" It may run the actions ", e.actions.map((a, i) => [i ? ", " : "", h("code", {}, one(a))]), " as the person using it."] : null,
+          ),
+        ),
+      ),
     ),
   ];
 }

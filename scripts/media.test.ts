@@ -20,6 +20,8 @@ import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { base64Length, signFileUrl } from "../worker/kernel/media.ts";
 import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
 
+const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
 const PNG = Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex");
 const PDF = Buffer.from("%PDF-1.4\n%test\n");
 // 2 MiB that streams to R2: a PNG header, then filler.
@@ -287,7 +289,10 @@ describe("a View shows images through short-lived signed URLs (issue #278)", () 
     assert.equal((await get(good)).status, 200);
     const sig = new URL(good, k.url).searchParams.get("sig")!;
     const bad = [
-      `/api/files/${png.id}?exp=${now + 600}&sig=${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`,
+      `/api/files/${png.id}?exp=${now + 600}&sig=${sig[0] === "A" ? "B" : "A"}${sig.slice(1)}`,
+      // The same bytes spelled another way: the last character's unused
+      // low bits set differently.
+      `/api/files/${png.id}?exp=${now + 600}&sig=${sig.slice(0, -1)}${B64URL[B64URL.indexOf(sig.at(-1)!) ^ 1]}`,
       `/api/files/${png.id}?exp=${now + 601}&sig=${sig}`,
       `/api/files/${other.id}?exp=${now + 600}&sig=${sig}`,
       await signFileUrl(TEST_SECRETS, png.id, now - 1),
