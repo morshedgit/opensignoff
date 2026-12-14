@@ -435,6 +435,12 @@ describe("approval inbox", () => {
     assert.match(textContent(card), /It stays active until you withdraw it; it does not expire\./);
     assert.equal(approveButtons(card).length, 1);
     assert.match(payloadProblems({ ...exampleEmailPayload(), missing: undefined } as never).join(" "), /skipped is not known/);
+    // Issue #309: whether its links are tracked.
+    assert.match(textContent(byId(card, `links-${id}`)), /^Links are tracked: each link in the email goes through a short redirect on your site that records the click/);
+    const plain = kernel.queueGate(exampleEmailPayload({ purpose: "transactional" }));
+    const plainCard = byId(await shell.render(parseHash("#/approvals")), `approval-${plain}`);
+    assert.equal(textContent(byId(plainCard, `links-${plain}`)), "Links are not tracked: transactional email never is.");
+    assert.match(payloadProblems({ ...exampleEmailPayload(), trackClicks: undefined } as never).join(" "), /links are tracked is not known/);
   });
 
   test("a send card shows the files it uses, a thumbnail for an image and a name with its size for others (#262)", async () => {
@@ -1216,12 +1222,19 @@ describe("content frames, and the Business and Sending settings", () => {
     assert.equal(findAll(view, (e) => e.attrs.name === "dailyMessages")[0].attrs.value, "0", "what was typed is kept");
     assert.equal(kernel.sending.dailyMessages, 1000);
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000" });
-    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20 });
+    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, trackClicks: true });
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Saved\./);
     const changes = textContent(byId(view, "sending-changes"));
     assert.match(changes, /Messages per day raised from 1,000 to 1,500 by Owner/);
     assert.match(changes, /Waiting send requests per plugin lowered from 50 to 20 by Owner/);
+    // Issue #309: the link tracking box, on by default.
+    assert.equal(byId(view, "f-trackClicks").attrs.checked, true);
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", trackClicks: false });
+    assert.equal(kernel.sending.trackClicks, false);
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.equal(byId(view, "f-trackClicks").attrs.checked, false);
+    assert.match(textContent(byId(view, "sending-changes")), /Track link clicks turned off by Owner/);
 
     for (const role of ["marketer", "staff"] as const) {
       const m = await pageSetup(role);
