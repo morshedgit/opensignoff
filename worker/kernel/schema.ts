@@ -672,6 +672,39 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX approval_files_version ON approval_files (file_id, version)`,
     ],
   },
+  {
+    // Issue #309: email engagement (engagement.ts). The Owner's "track link
+    // clicks" setting (on unless turned off), and whether an item's approval
+    // was asked with it on (the card says so; delivery tracks only then).
+    // send_links keeps each tracked link of a sent email, so a click
+    // redirects only to the link that was sent (sends.html is cleared once
+    // an email is settled); send_engagement keeps the provider-reported
+    // delivery, bounce and open of a send, once each. A provider event
+    // names its message by the provider's id, sends.provider_ref.
+    name: "0046_email_engagement",
+    statements: [
+      `ALTER TABLE sending_settings ADD COLUMN track_clicks INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE item_approvals ADD COLUMN track_clicks INTEGER NOT NULL DEFAULT 0`,
+      `CREATE TABLE send_links (
+        send_id TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        clicks INTEGER NOT NULL DEFAULT 0,
+        first_clicked_at TEXT,
+        last_clicked_at TEXT,
+        PRIMARY KEY (send_id, idx)
+      )`,
+      `CREATE INDEX send_links_created ON send_links (created_at)`,
+      `CREATE TABLE send_engagement (
+        send_id TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('delivered', 'bounced', 'opened')),
+        at TEXT NOT NULL,
+        PRIMARY KEY (send_id, type)
+      )`,
+      `CREATE INDEX sends_provider_ref ON sends (provider_ref) WHERE provider_ref IS NOT NULL`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

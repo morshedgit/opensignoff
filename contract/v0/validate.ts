@@ -1137,6 +1137,16 @@ export function triggerText(t: unknown): string {
   return `the form ${(f as { path: string; plugin: string }[]).map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
 }
 
+// Issue #309: what a send card says about link tracking, frozen at the
+// ask: a marketing item asked while the Owner's setting was on has its
+// links tracked.
+export function linkTrackingText(trackClicks: boolean, purpose: unknown): string {
+  if (trackClicks) {
+    return "Links are tracked: each link in the email goes through a short redirect on your site that records the click, then opens the link as sent. The unsubscribe link is never tracked. Turning link tracking off in Settings stops it for this approval too.";
+  }
+  return purpose === "transactional" ? "Links are not tracked: transactional email never is." : "Links are not tracked: link tracking was off in Settings when this was asked.";
+}
+
 // Whether `held` includes the core event's `own` scope (issue #276).
 export function holdsOwnScope(held: readonly string[], type: string): boolean {
   const own = CORE_EVENTS.find((e) => e.type === type)?.own;

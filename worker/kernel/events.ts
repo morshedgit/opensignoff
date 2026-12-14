@@ -230,7 +230,13 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
       ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0"
       : "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0)";
     const { n } = (await db.prepare(sql).bind(causedBy, since).first<{ n: number }>())!;
-    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
+    // Issue #309: engagement with a plugin's emails (clicks, provider
+    // reports) counts in its first budget, as core events it caused.
+    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) {
+      cut = type.startsWith("email.")
+        ? `Engagement with the emails of plugin ${causedBy} (clicks and provider reports) and its CRM writes caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the click or report itself was recorded.`
+        : `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
+    }
     if (!writes && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
   await db

@@ -115,7 +115,7 @@ export type FakeKernel = {
   readonly consents: Map<string, FakeConsent>;
   readonly suppressions: { id: string; channel: "email"; address: string | null; reason: "hard_bounce" | "complaint"; source: string; createdAt: string }[];
   // Sending limits (issue #164), as GET /api/settings/sending answers them.
-  sending: { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number };
+  sending: { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number; trackClicks: boolean };
   sendingChanges: { at: string; by: string; byName: string | null; setting: string; from: number; to: number; raised: boolean }[];
   // Activity (issue #261): the records GET /api/activity lists as they are
   // (a test writes them, newest first), and the signed-in user's unread
@@ -476,7 +476,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     identity: null as FakeKernel["identity"],
     emailSender: null as FakeKernel["emailSender"],
     emailCarrier: null as FakeKernel["emailCarrier"],
-    sending: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 } as FakeKernel["sending"],
+    sending: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, trackClicks: true } as FakeKernel["sending"],
     sendingChanges: [] as FakeKernel["sendingChanges"],
     // Issue #259: which plugin gives the theme and which the layout.
     appearance: { theme: null, layout: null } as { theme: string | null; layout: string | null },
@@ -804,11 +804,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
       for (const [key, v] of Object.entries(body)) {
         if (!(key in state.sending)) return error(400, "input.invalid", `unknown field ${key}`);
-        if (!Number.isInteger(v) || (v as number) < 1) return error(400, "input.invalid", `${key} must be a whole number from 1`);
+        if (key === "trackClicks" ? typeof v !== "boolean" : !Number.isInteger(v) || (v as number) < 1) return error(400, "input.invalid", `${key} must be a whole number from 1`);
       }
-      for (const [key, v] of Object.entries(body) as [keyof FakeKernel["sending"], number][]) {
-        if (state.sending[key] !== v) state.sendingChanges.unshift({ at: iso(), by: users[0].id, byName: "Owner", setting: key, from: state.sending[key], to: v, raised: v > state.sending[key] });
-        state.sending[key] = v;
+      for (const [key, raw] of Object.entries(body) as [keyof FakeKernel["sending"], number | boolean][]) {
+        const from = Number(state.sending[key]);
+        const v = Number(raw);
+        if (from !== v) state.sendingChanges.unshift({ at: iso(), by: users[0].id, byName: "Owner", setting: key, from, to: v, raised: v > from });
+        (state.sending as Record<string, number | boolean>)[key] = raw;
       }
       return json(200, { settings: { ...state.sending, updatedAt: iso(), updatedBy: users[0].id }, sentToday: 12, changes: state.sendingChanges });
     }
@@ -1140,6 +1142,7 @@ export function exampleEmailPayload(o: { purpose?: "marketing" | "transactional"
     search: null,
     sample: o.on ? [] : [{ contactId: "contact-1", name: "Sample Client", email: "sample.client@example.com" }],
     business: { name: "Example Studio", address: "1 Example Street" },
+    trackClicks: (o.purpose ?? "marketing") === "marketing",
   };
 }
 

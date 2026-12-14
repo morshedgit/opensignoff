@@ -50,6 +50,38 @@
       ],
       "own": "gate.publish",
       "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend)."
+    },
+    {
+      "type": "email.clicked",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "own": "gate.send",
+      "description": "A person clicked a tracked link in a marketing email the kernel sent (link tracking is a workspace setting, on by default). Sent once per link of each email; later clicks only count. Mail scanners may open links too. The plugin that sent the email gets it with gate.send alone; any other plugin needs crm.contacts.read. The payload is { contactId, item, step, sendId, approvalId, link: { index, url } }; step is null until flows have steps. The best signal of engagement: use it for branches."
+    },
+    {
+      "type": "email.delivered",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "own": "gate.send",
+      "description": "The email provider reported that an email the kernel sent was delivered (a signed provider event naming its message id). Once per email. The payload is { contactId, item, step, sendId, approvalId }. Cloudflare Email Service sends no such events; a provider that does must be connected."
+    },
+    {
+      "type": "email.bounced",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "own": "gate.send",
+      "description": "The email provider reported that an email the kernel sent bounced (a signed provider event naming its message id). Once per email; a hard bounce also puts the address on the suppression list. The payload is { contactId, item, step, sendId, approvalId, bounce: \"hard\" or \"soft\" }."
+    },
+    {
+      "type": "email.opened",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "own": "gate.send",
+      "description": "The email provider reported that an email the kernel sent was opened (a signed provider event naming its message id; the kernel has no open pixel of its own). Unreliable: mail apps load images ahead of time, or never, so an open can be reported for an email nobody read and missed for one that was read. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }."
     }
   ],
   "scopes": [

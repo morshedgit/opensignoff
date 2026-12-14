@@ -8,8 +8,10 @@
 // deletes expired sessions and old login attempts (identity.ts purgeExpired),
 // old plugin log lines (events.ts prunePluginLog), ended form counter windows
 // (forms.ts purgeFormCounters), the sending counters of days that have
-// ended, and plugin activity that stopped reporting (activity.ts).
+// ended, tracked email links past their last day (engagement.ts pruneLinks),
+// and plugin activity that stopped reporting (activity.ts).
 import type { KernelEnv } from "./env.ts";
+import { pruneLinks } from "./engagement.ts";
 import { prunePluginLog } from "./events.ts";
 import { purgeFormCounters } from "./forms.ts";
 import { purgeExpired } from "./identity.ts";
@@ -32,6 +34,7 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   // send one twice; a run sends for about 50 seconds at most.
   ctx.waitUntil(deliverSends(env).catch((err) => console.error(`sends failed: ${err}`)));
   ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));
+  ctx.waitUntil(pruneLinks(env).catch((err) => console.error(`tracked link prune failed: ${err}`)));
   // Plugin work that reported nothing for a day ends as failed (issue #261).
   ctx.waitUntil(tidyActivity(env).catch((err) => console.error(`activity tidy failed: ${err}`)));
   // Issue #297: old file versions nothing pins any more.
