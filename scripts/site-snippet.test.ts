@@ -229,7 +229,7 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
   });
 
   test("/_os/* always reaches opensignoff", async () => {
-    const asset = await hit(urlA, `/_os/m/${imageId}/pic.png`);
+    const asset = await hit(urlA, `/_os/m/${imageId}/v1/pic.png`);
     assert.equal(asset.status, 200);
     assert.equal(asset.headers.get("content-type"), "image/png");
     const none = await hit(urlA, "/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/pic.png");
@@ -242,7 +242,7 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.getSetCookie().length, 0);
     assert.equal(res.headers.get("set-cookie"), null);
-    const asset = await hit(urlA, `/_os/m/${imageId}/pic.png`, { headers: { cookie: "sid=secret" } });
+    const asset = await hit(urlA, `/_os/m/${imageId}/v1/pic.png`, { headers: { cookie: "sid=secret" } });
     assert.equal(asset.status, 200);
     assert.equal(asset.headers.getSetCookie().length, 0);
   });
@@ -263,6 +263,6 @@ describe("two Workers: the site wearing the snippet, and opensignoff", () => {
     // Outside the prefix an unknown path is not forwarded, so a published page there stays hidden.
     assert.equal(await (await hit(urlP, pagePath)).text(), "site 404");
     assert.equal((await hit(urlP, "/p//deals")).status, 404);
-    assert.equal((await hit(urlP, `/_os/m/${imageId}/pic.png`)).status, 200);
+    assert.equal((await hit(urlP, `/_os/m/${imageId}/v1/pic.png`)).status, 200);
   });
 });

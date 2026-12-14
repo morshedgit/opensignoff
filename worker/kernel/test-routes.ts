@@ -12,6 +12,8 @@ import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
 import { removeFile } from "./media.ts";
+import { sweepVersions, versionGuard } from "./media-use.ts";
+import { removeVersion } from "./media.ts";
 import { b64, hashPassword } from "./identity.ts";
 import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
@@ -389,6 +391,11 @@ app.post("/previews/:id/expire", async (c) => {
 // Issue #288: a file gone between a card and its yes (a race the delete
 // guard cannot show in a test): its row goes whatever holds it.
 app.post("/files/:id/vanish", async (c) => c.json({ ok: await removeFile(c.env, c.req.param("id"), { sql: "1 = 1", binds: [] }) }));
+// Issue #297: the cron's sweep of old versions, now; and one guarded removal
+// of a version, as the sweep makes it, with no check of the approval queue
+// first (so a test sees the D1 guard alone).
+app.post("/files/sweep", async (c) => c.json({ removed: await sweepVersions(c.env) }));
+app.post("/files/:id/versions/:v/remove", async (c) => c.json({ ok: await removeVersion(c.env, c.req.param("id"), Number(c.req.param("v")), versionGuard(c.req.param("id"), Number(c.req.param("v")))) }));
 
 // Issue #76: what the pages store holds live at a path, as the public router
 // (#77) will read it.
@@ -437,6 +444,19 @@ app.post("/forms/purge", async (c) => c.json({ deleted: await purgeFormCounters(
 app.post("/consent", async (c) => {
   const { contactId, channel, basis } = await c.req.json<{ contactId: string; channel: string; basis: string }>();
   return c.json(await recordByUser(c.env, contactId, { channel, basis }, { id: "test-user", role: "owner" }));
+});
+// Issue #297: an express email agreement on a contact as stored, now,
+// whatever address it has (the app needs one; a merge test needs a contact
+// that agreed and has none).
+app.post("/consent/seed", async (c) => {
+  const { contactId } = await c.req.json<{ contactId: string }>();
+  const now = new Date().toISOString();
+  const db = await database(c.env);
+  await db
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', 'seeded by a test', 'core', NULL, ?, ?)")
+    .bind(crypto.randomUUID(), contactId, now, now)
+    .run();
+  return c.json({ ok: true });
 });
 app.get("/forms/consents", async (c) => {
   const db = await database(c.env);

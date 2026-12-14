@@ -17,6 +17,7 @@ import { purgeSendCounters } from "./send-limits.ts";
 import { deliverSends } from "./sends.ts";
 import { runCrons } from "./workflows.ts";
 import { tidyActivity } from "./activity.ts";
+import { sweepVersions } from "./media-use.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
   ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
@@ -33,4 +34,6 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   ctx.waitUntil(purgeSendCounters(env).catch((err) => console.error(`send counter purge failed: ${err}`)));
   // Plugin work that reported nothing for a day ends as failed (issue #261).
   ctx.waitUntil(tidyActivity(env).catch((err) => console.error(`activity tidy failed: ${err}`)));
+  // Issue #297: old file versions nothing pins any more.
+  ctx.waitUntil(sweepVersions(env).catch((err) => console.error(`file version sweep failed: ${err}`)));
 }

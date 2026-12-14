@@ -313,6 +313,7 @@ export class MediaView {
           )
         : h("p", { class: "muted", id: "media-uses" }, "Not used anywhere."),
       // Issue #295: each plugin's part, marked as the plugin's.
+      versionsPart(me, f, uses, () => this.useLatest(f.id)),
       parts.map((p) => this.#pluginPart(me, f.id, p, (info.fields ?? []).find((x) => x.plugin === p), actions.filter((a) => a.plugin === p))),
       this.#actions.result(detailTarget(f.id)),
       mayWrite(me)
@@ -452,4 +453,55 @@ export class MediaView {
     }
     this.#o.onChange();
   }
+
+  // Issue #297: "Use the new version in N places": each place is asked for
+  // again; nothing changes until each is signed off.
+  async useLatest(id: string): Promise<void> {
+    try {
+      const r = await this.#o.client.useLatestVersion(id);
+      this.#status = {
+        kind: r.refused.length ? "error" : "ok",
+        messages: [
+          ...(r.asked.length ? [`Asked for sign-off of ${r.asked.map((a) => a.what).join(", ")}. They keep the version they have until it is approved.`] : []),
+          ...r.refused.map((x) => `${x.what}: ${x.reason}`),
+        ],
+      };
+    } catch (err) {
+      this.#status = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
+  }
+}
+
+// Issue #297: the versions kept and the places that still use an older one.
+function versionsPart(me: WorkspaceUser, f: MediaFile, uses: FileUses, useLatest: () => Promise<void>): VNode | null {
+  const versions = uses.versions ?? [];
+  const older = uses.older;
+  const n = (older?.pages.length ?? 0) + (older?.items.filter((i) => i.state === "active").length ?? 0);
+  if (versions.length < 2 && n === 0 && !older?.items.length && !older?.waitingPages.length) return null;
+  return h(
+    "section",
+    { class: "media-versions", id: "media-versions" },
+    h("h3", {}, "Versions"),
+    h(
+      "ul",
+      { id: "media-version-list" },
+      versions.map((v) =>
+        h("li", { id: `media-version-${v.version}` }, h("a", { href: v.previewUrl, target: "_blank", rel: "noopener noreferrer" }, `Version ${v.version}`), v.current ? " (shown in Media)" : "", v.public ? [", public at ", h("code", {}, one(v.publicPath))] : "", `, ${sizeText(v.size)}`, v.plugin ? `, saved in the editor of ${pluginLabel(v.plugin) ?? v.plugin}` : ""),
+      ),
+    ),
+    older && (older.pages.length || older.items.length || older.waitingPages.length)
+      ? h(
+          "ul",
+          { class: "uses", id: "media-older-uses" },
+          older.pages.map((p) => h("li", {}, `The published page ${one(p.path)} shows version ${p.version}`)),
+          older.items.map((i) => h("li", {}, h("a", { href: storeHref(i.kind, i.itemId) }, one(plainText(i.name))), ` ${i.state === "active" ? "was approved" : "waits for sign-off"} with version ${i.version}`)),
+          older.waitingPages.map((p) => h("li", {}, `The page ${one(p.path)} waiting for sign-off shows version ${p.version}`)),
+        )
+      : null,
+    n > 0 && mayWrite(me)
+      ? hOn("button", { type: "button", id: "media-use-latest" }, { click: useLatest, busy: "Asking…" }, `Use the new version in ${n} place${n === 1 ? "" : "s"}`)
+      : null,
+    n > 0 ? h("p", { class: "muted" }, `Each asks for a new sign-off of version ${f.version ?? 1}; until then each keeps the version it was approved with.`) : null,
+  );
 }

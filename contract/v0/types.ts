@@ -504,9 +504,10 @@ export interface ActivityReport {
 // #262): the workspace's files, stored by the kernel. A plugin sees details,
 // never bytes, and refers to a file by its id or its publicPath. A page or
 // an email uses a file by linking its publicPath on the business site
-// (`<public origin>/_os/m/<id>/<name>`); the card shows every file it uses,
-// and the yes makes exactly those public. A raster image is shown in place;
-// any other file (SVG and PDF included) is a download.
+// (`<public origin>/_os/m/<id>/v<n>/<name>`); the card shows every file it
+// uses, the ask pins each to its current version, and the yes makes exactly
+// those versions public. A raster image is shown in place; any other file
+// (SVG and PDF included) is a download.
 export type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";
 export interface MediaFile {
   readonly id: string;
@@ -523,7 +524,11 @@ export interface MediaFile {
   readonly addedAt: string;
   // Same origin, for the app's screens (a signed-in person).
   readonly previewUrl: string;
-  // The path on the business site; answered once the file is public.
+  // The current version, from 1 (added since 0.7, issue #297: an editor with
+  // media.write saves new versions).
+  readonly version: number;
+  // The path on the business site, naming the current version
+  // (/_os/m/<id>/v<n>/<name>); answered once that version is public.
   readonly publicPath: string;
   readonly public: boolean;
 }
@@ -609,6 +614,9 @@ export interface ScopeBindings {
   "media.read": { MEDIA: MediaRead };
   "media.import": { MEDIA: MediaImport };
   "media.fields": { MEDIA: MediaFields };
+  // Added since 0.7 (issue #297): no stub; editors (file.editor) save through
+  // the experience channel, as the signed-in person.
+  "media.write": {};
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -712,10 +720,12 @@ export interface Plugin<S extends ScopeName = never> {
 // failure in the plugin log.
 // ---------------------------------------------------------------------------
 
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+// file.editor and contact.editor (added since 0.7, issue #297): "Open with"
+// on one file or contact; the frame may also write to it (below).
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
 
 // Where the frame is. `kind` for kind.view and thing.panel; `id` for a
-// panel: the file's, contact's or thing's id.
+// panel or an editor: the file's, contact's or thing's id.
 export type ExperienceContext = {
   readonly plugin: string;
   readonly experience: string;
@@ -748,4 +758,27 @@ export interface ExperienceApi {
   resize(height: number): void;
   // Gives up: the app shows its own screen and logs the message.
   fail(message: string): void;
+  // Issue #297, a file.editor only (scope media.write; an Owner or a
+  // Marketer): saves `data` as the newest version of the file the editor
+  // was opened on, and returns the file's details. The kernel checks it as
+  // an upload (the type from the bytes, the size limits); a raster image's
+  // new version must be a raster image too, any other file keeps its type.
+  // A file nothing uses changes in place; one that a page or an email uses
+  // keeps the version that was approved until a person asks for a new
+  // sign-off. An editor never publishes.
+  saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;
+  // Issue #297, a file.editor only: the current bytes of the file the
+  // editor was opened on, read by the app and passed over the channel (the
+  // kernel sends no CORS header, so a frame cannot read an image's pixels
+  // from its address). Draw it with createImageBitmap or a blob: URL.
+  readFile(): Promise<Blob>;
+  // Issue #297, a contact.editor only (scope crm.contacts.write): changes
+  // the name, email or phone of the contact the editor was opened on, as
+  // the person, noted on its timeline with this plugin's name.
+  updateContact(patch: { readonly name?: string; readonly email?: string; readonly phone?: string }): Promise<JsonValue>;
+  // Issue #297, a contact.editor only: asks to merge the contact `otherId`
+  // into the one the editor was opened on. The app shows its own dialog with
+  // both contacts; only the person's confirmation merges them (an Owner or a
+  // Marketer). Resolves with { merged: false } when the person declines.
+  mergeContacts(otherId: string): Promise<JsonValue>;
 }

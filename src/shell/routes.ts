@@ -395,7 +395,7 @@ export class Shell {
     this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind), copy: this.#copy });
     this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace, ...mounted });
     this.#activity = new ActivityView(this.#client);
-    this.#experiences = new Experiences({ client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
+    this.#experiences = new Experiences({ dialog: this.#dialog, client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
     this.#appearance = new AppearanceView({ client: this.#client, onChange: () => {

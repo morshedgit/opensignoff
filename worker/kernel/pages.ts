@@ -16,7 +16,7 @@ import type { ApprovalTicket, KeepRule, PublishRequest } from "../../contract/v0
 import { effectiveScopes, pagePathProblem } from "../../contract/v0/validate.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { approvalQueue, type Approval } from "./approvals.ts";
-import { filesUsed, missingFiles, missingFilesMessage, publishFiles, type FileCard } from "./media.ts";
+import { filesUsed, hiddenFileRefProblem, missingFiles, missingFilesMessage, publishFiles, stampFiles, type FileCard } from "./media.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { pluginLog } from "./events.ts";
 import { database } from "./schema.ts";
@@ -145,10 +145,30 @@ export async function askPublish(env: KernelEnv, plugin: string, input: unknown,
   for (const r of page.form.keep) if (!fields.some((d) => d.name === r.field)) bad(`form.keep: ${r.field} is not one of the contact fields this plugin declares (${fields.map((d) => d.name).join(", ") || "none"})`);
   const live = await livePage(env, page.path);
   if (live && live.plugin !== plugin) bad(`the path ${page.path} holds a page of plugin ${live.plugin}; it must be taken down first`);
-  // Issue #262: the files the page uses, for the card; exactly these become
-  // public at the yes.
-  const request: PublishTicket = { ...page, files: await filesUsed(env, [page.document]) };
-  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request, runBy, maxPending: MAX_PENDING_PUBLISH });
+  return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request: await pinned(env, page), runBy, maxPending: MAX_PENDING_PUBLISH });
+}
+
+// Issue #262: the files the page uses, for the card; exactly these become
+// public at the yes. Issue #297: each at its current version, and the
+// document's addresses of them set to that version's own address, so the
+// card, its digest and the page served all name the version approved.
+async function pinned(env: KernelEnv, page: PublishTicket): Promise<PublishTicket> {
+  const hidden = hiddenFileRefProblem([page.document]);
+  if (hidden) bad(hidden);
+  const files = await filesUsed(env, [page.document]);
+  const document = stampFiles(page.document, files);
+  if (document.length > DOCUMENT_MAX) bad(`the page is ${document.length} characters with its file addresses; the limit is ${DOCUMENT_MAX}`);
+  return { ...page, document, files };
+}
+
+// Issue #297, "Use the new version": the live page at `path` asked for again
+// by the kernel for its plugin, with its document as it is live and each file
+// at its current version. Nothing changes until an Owner's yes.
+export async function askRepublish(env: KernelEnv, path: string, runBy: string, why: string): Promise<ApprovalTicket> {
+  const live = await livePage(env, path);
+  if (!live) bad(`no page is live at ${path}`);
+  const request = await pinned(env, { path: live!.path, title: live!.title, document: live!.document, form: live!.form });
+  return approvalQueue(env).create({ plugin: live!.plugin, scope: PUBLISH_SCOPE, title: `Publish ${live!.path}: ${live!.title} (${why})`.slice(0, 200), request, runBy, maxPending: MAX_PENDING_PUBLISH });
 }
 
 const failed = (reason: string) => ({ ok: false, error: reason, reason });

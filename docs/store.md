@@ -139,7 +139,7 @@ An email that goes through the gate has both parts, written by the plugin:
 
 - **`html`**: the whole email, styles, images and fonts from any address, rendered by the plugin for one person. The kernel adds only its footer before the last `</body>`, and for marketing email the `os_s` marker (the send's id) on links to the business site (docs/kernel.md section 11).
 - **`text`**: the plain-text version, for mail apps that show no HTML. The kernel adds the same footer as text.
-- **Files** of the workspace's store are linked at `<public origin>/_os/m/<id>/<name>` (the `publicPath` that `MEDIA.get` returns); the card shows the files the item's fields use, and approving it makes exactly those public (docs/kernel.md section 25), so put every file the emails use in the item. Refer to a file by its id; files from any other address are the plugin's choice.
+- **Files** of the workspace's store are linked at `<public origin>/_os/m/<id>/v<n>/<name>` (the `publicPath` that `MEDIA.get` returns); the card shows the files the item's fields use, the ask pins each to its current version (every email sent under the approval names that version, issue #297), and approving it makes exactly those versions public (docs/kernel.md section 25), so put every file the emails use in the item. Refer to a file by its id; files from any other address are the plugin's choice.
 - **The card** shows the item's card fields as text and, when the kind names one, the plugin's samples View in a sealed frame (section 9). The digest covers the card as shown.
 
 ## 7. A plugin's view

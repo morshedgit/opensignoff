@@ -49,15 +49,18 @@ export function filesView(approvalId: string, files: unknown): VNode | null {
       "ul",
       { class: "file-list" },
       list.map((f) => {
-        // Only the kernel's own address for the file, on this origin.
-        const src = `/api/files/${f.id}`;
+        // Only the kernel's own address for the file, on this origin, at the
+        // version the ask pinned (issue #297), so the card shows the bytes
+        // being approved even after the file gets a newer version.
+        const v = (f as { version?: unknown }).version;
+        const src = `/api/files/${f.id}${typeof v === "number" && Number.isInteger(v) && v > 0 ? `?v=${v}` : ""}`;
         const name = reveal(f.name, { newlines: false });
         return h(
           "li",
           {},
           RASTER.test(f.contentType) ? h("img", { src, alt: name, class: "asset thumb", referrerpolicy: "no-referrer" }) : null,
           h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, name),
-          ` (${TYPE_LABEL[f.contentType] ?? reveal(f.contentType, { newlines: false })}, ${sizeText(f.size)})`,
+          ` (${TYPE_LABEL[f.contentType] ?? reveal(f.contentType, { newlines: false })}, ${sizeText(f.size)}${typeof v === "number" && v > 1 ? `, version ${v}` : ""})`,
         );
       }),
     ),

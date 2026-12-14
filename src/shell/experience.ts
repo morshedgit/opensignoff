@@ -16,8 +16,9 @@
 //     to the plugin's log. "Try again" brings it back.
 // View modes are remembered per person in this browser; the core screen is
 // always one press away on the switcher or the panel tabs.
-import type { ExperienceInfo, ExperienceMount, KernelClient, WorkspaceUser } from "./client.ts";
+import type { ContactSummary, ExperienceInfo, ExperienceMount, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorMessages } from "./common.ts";
+import type { DialogHost } from "./dialog.ts";
 import { experienceFrame, h, hOn, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
@@ -63,7 +64,10 @@ type Frame = {
 };
 
 export type HostDeps = {
-  client: Pick<KernelClient, "experienceCall" | "experienceFailed">;
+  client: Pick<KernelClient, "experienceCall" | "experienceFailed"> & Partial<Pick<KernelClient, "experienceSaveFile" | "fileBytes" | "mergeContacts" | "getContact">>;
+  // Issue #297: the app's own dialog for a merge an editor asks for: both
+  // contacts as the kernel has them; true only when the person confirms.
+  confirmMerge?: (keep: ContactSummary, other: ContactSummary) => Promise<boolean>;
   navigate: (hash: string) => void;
   // The page is drawn again (a frame failed: its screen falls back).
   changed: () => void;
@@ -147,6 +151,30 @@ export class ExperienceHost {
       case "action":
         if (typeof m.name === "string" && isObj(m.input)) void this.#forward(f, m.seq, { action: m.name, input: m.input });
         return;
+      // Issue #297: an editor's writes, always to the item the frame was
+      // opened on (the app's target, never an id from the frame).
+      case "save":
+        void this.#write(f, m.seq, "file.editor", (target) => {
+          const bytes = m.bytes instanceof ArrayBuffer || ArrayBuffer.isView(m.bytes) ? (m.bytes as ArrayBuffer | ArrayBufferView) : null;
+          if (!bytes || !this.#d.client.experienceSaveFile) throw new Error("saveFile takes a Blob, an ArrayBuffer or a Uint8Array.");
+          const type = typeof m.contentType === "string" && /^[a-z]+\/[a-z0-9.+-]{1,60}$/.test(m.contentType) ? m.contentType : "";
+          return this.#d.client.experienceSaveFile(f.spec.info.plugin, f.spec.info.id, target, new Blob([bytes as BlobPart], type ? { type } : {}));
+        });
+        return;
+      // The file's current bytes, read by the app (the kernel sends no CORS
+      // header, so the frame cannot read an image's pixels itself).
+      case "file":
+        void this.#write(f, m.seq, "file.editor", (target) => {
+          if (!this.#d.client.fileBytes) throw new Error("The app cannot read the file here.");
+          return this.#d.client.fileBytes(target);
+        });
+        return;
+      case "update":
+        if (isObj(m.input)) void this.#write(f, m.seq, "contact.editor", (target) => this.#d.client.experienceCall(f.spec.info.plugin, f.spec.info.id, { write: "CRM.updateContact", target, input: m.input }));
+        return;
+      case "merge":
+        void this.#write(f, m.seq, "contact.editor", (target) => this.#merge(f, target, m.other));
+        return;
       case "open":
         this.#open(m.target);
         return;
@@ -187,7 +215,7 @@ export class ExperienceHost {
     }, PING_MS);
   }
 
-  async #forward(f: Frame, seq: unknown, body: Record<string, unknown>): Promise<void> {
+  async #forward(f: Frame, seq: unknown, body: Record<string, unknown> | null, run?: () => Promise<unknown>): Promise<void> {
     if (typeof seq !== "number") return;
     const now = this.#t.now();
     f.hits = f.hits.filter((t) => t > now - FRAME_CALLS.windowMs);
@@ -199,12 +227,36 @@ export class ExperienceHost {
     f.inFlight++;
     let reply: Record<string, unknown>;
     try {
-      reply = { type: "result", seq, ok: true, value: await this.#d.client.experienceCall(f.spec.info.plugin, f.spec.info.id, body) };
+      reply = { type: "result", seq, ok: true, value: run ? await run() : await this.#d.client.experienceCall(f.spec.info.plugin, f.spec.info.id, body ?? {}) };
     } catch (err) {
       reply = { type: "result", seq, ok: false, error: errorMessages(err).join(" ") };
     }
     f.inFlight--;
     if (!f.done) this.#post(f, reply);
+  }
+
+  // An editor's write: only from an editor of that mount, on its target,
+  // within the frame's call budget.
+  async #write(f: Frame, seq: unknown, mount: ExperienceMount, run: (target: string) => Promise<unknown>): Promise<void> {
+    if (typeof seq !== "number") return;
+    const target = f.spec.target;
+    if (f.spec.info.mount !== mount || !target) {
+      this.#post(f, { type: "result", seq, ok: false, error: `Only a ${mount} may do this, on the item it was opened on.` });
+      return;
+    }
+    await this.#forward(f, seq, null, () => run(target));
+  }
+
+  // A merge the editor asks for: the app's own dialog shows both contacts
+  // as the kernel has them, and only the person's yes merges.
+  async #merge(f: Frame, keep: string, other: unknown): Promise<unknown> {
+    const c = this.#d.client;
+    if (typeof other !== "string" || !CONTACT_ID.test(other) || other === keep) throw new Error("mergeContacts takes the id of another contact.");
+    if (!c.getContact || !c.mergeContacts || !this.#d.confirmMerge) throw new Error("The app cannot ask about a merge here.");
+    const [a, b] = await Promise.all([c.getContact(keep), c.getContact(other)]);
+    if (!(await this.#d.confirmMerge(a, b))) return { merged: false };
+    const r = await c.mergeContacts(keep, other, { plugin: f.spec.info.plugin, experience: f.spec.info.id });
+    return { merged: true, ...(isObj(r) ? { contact: r.contact } : {}) };
   }
 
   // Only the app's own screens for a file, a contact or a thing.
@@ -284,6 +336,35 @@ export function viewMemory(storage: Pick<Storage, "getItem" | "setItem"> | null)
 
 const LIST_MOUNT: Record<"media" | "contacts" | "kind", ExperienceMount> = { media: "media.view", contacts: "contacts.view", kind: "kind.view" };
 const PANEL_MOUNT: Record<"file" | "contact" | "thing", ExperienceMount> = { file: "file.panel", contact: "contact.panel", thing: "thing.panel" };
+// Issue #297: editors, "Open with" beside the panels. A file editor saves
+// only for an Owner or a Marketer, so it is offered only to them.
+const EDITOR_MOUNT: Partial<Record<"file" | "contact" | "thing", ExperienceMount>> = { file: "file.editor", contact: "contact.editor" };
+const isEditor = (i: ExperienceInfo) => i.mount === "file.editor" || i.mount === "contact.editor";
+const tabLabel = (i: ExperienceInfo) => (isEditor(i) ? `Open with ${one(i.title)}` : one(i.title));
+
+// The app's own merge dialog (issue #297): both contacts, the kernel's
+// words, and the person's choice.
+export function mergeDialog(keep: ContactSummary, other: ContactSummary, choose: (yes: boolean) => void): VNode {
+  const who = (c: ContactSummary) => h("li", {}, h("strong", {}, one(c.name?.text ?? "(no name)")), ` ${c.email ?? "no email"}, ${c.phone ?? "no phone"}`);
+  return h(
+    "div",
+    { class: "modal-wrap", id: "merge-dialog" },
+    h("button", { type: "button", class: "modal-scrim", id: "dialog-scrim", tabindex: "-1", "aria-label": "Close" }),
+    h(
+      "div",
+      { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": "Merge these contacts?" },
+      h("h2", {}, "Merge these contacts?"),
+      h("p", {}, "A plugin's editor asks to merge the second contact into the first. The first stays; the second goes. Its history, tags and plugin details move to the first; its name, email, phone and notes fill only what the first has empty. A stop on marketing email moves too; an agreement does not. This cannot be undone."),
+      h("ul", { id: "merge-contacts" }, who(keep), who(other)),
+      h(
+        "div",
+        { class: "actions" },
+        hOn("button", { type: "button", class: "primary", id: "merge-confirm" }, { click: () => choose(true) }, "Merge them"),
+        hOn("button", { type: "button", id: "merge-cancel" }, { click: () => choose(false) }, "Keep both"),
+      ),
+    ),
+  );
+}
 const CORE = "core";
 const choiceOf = (i: ExperienceInfo) => `${i.plugin}/${i.id}`;
 
@@ -298,11 +379,22 @@ export class Experiences {
   // The open panel tab, by the item it is on.
   readonly #panels = new Map<string, string>();
 
-  constructor(o: { client: KernelClient; navigate: (hash: string) => void; changed: () => void; memory?: ViewMemory; timers?: Timers; token?: () => string }) {
+  constructor(o: { client: KernelClient; navigate: (hash: string) => void; changed: () => void; memory?: ViewMemory; timers?: Timers; token?: () => string; dialog?: DialogHost }) {
     this.#client = o.client;
     this.#memory = o.memory ?? viewMemory(null);
     this.#changed = o.changed;
-    this.host = new ExperienceHost({ client: o.client, navigate: o.navigate, changed: o.changed, timers: o.timers, token: o.token });
+    const dialog = o.dialog;
+    const confirmMerge = dialog
+      ? (keep: ContactSummary, other: ContactSummary) =>
+          new Promise<boolean>((resolve) => {
+            const choose = (yes: boolean) => {
+              dialog.close();
+              resolve(yes);
+            };
+            dialog.show(mergeDialog(keep, other, choose), { back: "experience-tabs", onClose: () => resolve(false) });
+          })
+      : undefined;
+    this.host = new ExperienceHost({ client: o.client, navigate: o.navigate, changed: o.changed, timers: o.timers, token: o.token, confirmMerge });
   }
 
   async #all(): Promise<readonly ExperienceInfo[]> {
@@ -352,7 +444,9 @@ export class Experiences {
   // A detail screen with its panels: tabs above, Details (the core screen)
   // first.
   async detail(me: WorkspaceUser, screen: "file" | "contact" | "thing", kind: string | undefined, target: string, core: () => Promise<VNode>): Promise<VNode> {
-    const panels = await this.#mounted(PANEL_MOUNT[screen], screen === "thing" ? kind : undefined);
+    const editorMount = EDITOR_MOUNT[screen];
+    const editors = editorMount && (screen !== "file" || me.role !== "staff") ? await this.#mounted(editorMount) : [];
+    const panels = [...(await this.#mounted(PANEL_MOUNT[screen], screen === "thing" ? kind : undefined)), ...editors];
     if (!panels.length) return core();
     const at = `${screen}/${kind ?? ""}/${target}`;
     const chosen = panels.find((p) => choiceOf(p) === this.#panels.get(at)) ?? null;
@@ -369,10 +463,10 @@ export class Experiences {
       hOn("button", { type: "button", id: "experience-tab-core", class: showFrame ? "tab" : "tab active", "aria-current": showFrame ? null : "page" }, { click: () => choose(CORE) }, "Details"),
       panels.map((p) => {
         const on = showFrame && chosen === p;
-        return hOn("button", { type: "button", id: `experience-tab-${p.plugin}-${p.id}`, class: on ? "tab active" : "tab", "aria-current": on ? "page" : null, title: `From the plugin ${one(p.displayName)}` }, { click: () => choose(choiceOf(p)) }, one(p.title));
+        return hOn("button", { type: "button", id: `experience-tab-${p.plugin}-${p.id}`, class: on ? "tab active" : "tab", "aria-current": on ? "page" : null, title: `From the plugin ${one(p.displayName)}` }, { click: () => choose(choiceOf(p)) }, tabLabel(p));
       }),
     );
-    if (showFrame) return h("div", { class: "experience-screen", id: "experience-screen" }, tabs, h("h1", {}, one(chosen!.title)), experienceBlock(this.host, spec));
+    if (showFrame) return h("div", { class: "experience-screen", id: "experience-screen" }, tabs, h("h1", {}, tabLabel(chosen!)), experienceBlock(this.host, spec));
     return h("div", { class: "experience-screen" }, tabs, spec && failed ? failedNotice(this.host, spec, failed, "the details") : null, await core());
   }
 }

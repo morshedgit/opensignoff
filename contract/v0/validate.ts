@@ -144,11 +144,13 @@ export type Manifest = {
 // Issue #296 (added since 0.7): an experience frame and where it mounts. A
 // view mode replaces a core list (Media, Contacts, a kind's list); a panel
 // is a tab on one file, contact or thing. Its code is experiences/<id>.js.
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel";
+// Issue #297 (added since 0.7): an editor is "Open with" on one file or
+// contact, a frame that may also write to it through the channel.
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
 export type ExperienceDecl = { id: string; title: string; description?: string; mount: ExperienceMount; kind?: string; actions?: string[] };
-export const EXPERIENCE_MOUNTS: readonly ExperienceMount[] = ["media.view", "contacts.view", "kind.view", "file.panel", "contact.panel", "thing.panel"];
+export const EXPERIENCE_MOUNTS: readonly ExperienceMount[] = ["media.view", "contacts.view", "kind.view", "file.panel", "contact.panel", "thing.panel", "file.editor", "contact.editor"];
 // The scope each mount needs: without it the frame could read nothing of
-// the screen it sits on.
+// the screen it sits on; an editor needs the write scope of what it edits.
 export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
   "media.view": "media.read",
   "file.panel": "media.read",
@@ -156,6 +158,8 @@ export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
   "contact.panel": "crm.contacts.read",
   "kind.view": "store.read",
   "thing.panel": "store.read",
+  "file.editor": "media.write",
+  "contact.editor": "crm.contacts.write",
 };
 export const experienceFile = (id: string): string => `experiences/${id}.js`;
 const EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;

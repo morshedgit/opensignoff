@@ -9,7 +9,9 @@ import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { bindingsFor, effectiveScopes, experienceFile, migrationFiles, SCOPES, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import { CallWindow, channelRefusal, EXPERIENCE_OPS, type ChannelCall } from "./experience.ts";
+import { CallWindow, channelRefusal, EXPERIENCE_OPS, fileSaveRefusal, type ChannelCall } from "./experience.ts";
+import { contactInputOf, saveContactByUser } from "./contact-save.ts";
+import { AddressKept, ContactUnknown } from "./crm.ts";
 import type { Role } from "./identity.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
 import { compilePlugin, type Compiled } from "./compile.ts";
@@ -767,6 +769,17 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   experienceFailureAdmit(userId: string, experience: string): boolean {
     return this.#frameFailures.admit(`${userId}/${experience}`);
   }
+  // Issue #297: an editor's file save, checked here against the installed
+  // manifest (the mount, media.write, the person's role) and counted in the
+  // same budget as the frame's calls. Null when it may go ahead.
+  experienceSaveRefusal(experience: string, actor: { userId: string; role: Role }): { status: number; code: string; error: string } | null {
+    const manifest = this.#current()?.manifest;
+    if (!manifest) return { status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
+    const known = (manifest.experiences ?? []).some((e) => e.id === experience);
+    if (!this.#frameCalls.admit(`${actor.userId}/${known ? experience : "?"}`)) return { status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
+    const refused = fileSaveRefusal(manifest, experience, actor.role);
+    return refused ? { status: refused.status, code: refused.code, error: refused.message } : null;
+  }
   async experienceCall(experience: string, call: ChannelCall, actor: { userId: string; role: Role }): Promise<{ ok: true; result: unknown } | { ok: false; status: number; code: string; error: string }> {
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
@@ -777,6 +790,19 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!this.#frameCalls.admit(`${actor.userId}/${known ? experience : "?"}`)) return { ok: false, status: 429, code: "experience.rate", error: `Too many calls from this plugin's frames: at most ${this.#frameCalls.limit} a minute.` };
     const refused = channelRefusal(manifest, experience, call, actor.role);
     if (refused) return { ok: false, status: refused.status, code: refused.code, error: refused.message };
+    if (call.kind === "write") {
+      // Issue #297: a contact editor changes the contact it was opened on, as
+      // the person, through the app's own contact save (its checks, and a
+      // timeline entry naming the person and this plugin).
+      try {
+        const saved = await saveContactByUser(this.env, contactInputOf(call.input), { userId: actor.userId, role: actor.role, via: "editor", plugin: manifest.name }, { id: call.target });
+        return { ok: true, result: { contact: saved.contact, changed: saved.changed } as unknown };
+      } catch (err) {
+        if (err instanceof AddressKept) return { ok: false, status: 409, code: "contact.stop-kept", error: "This contact asked to stop getting marketing email, and that is kept with the contact. Only an Owner, on the contact's page, can change their email address. Nothing was saved." };
+        if (err instanceof ContactUnknown) return { ok: false, status: 404, code: "contact.unknown", error: "No such contact." };
+        return { ok: false, status: 400, code: "input.invalid", error: errorMessage(err) };
+      }
+    }
     if (call.kind === "action") {
       const r = await this.callAction(call.name, call.input, { origin: "ui", actor });
       return r.ok ? { ok: true, result: r.result } : { ok: false, status: r.status, code: r.status === 403 ? "action.forbidden" : r.status === 400 ? "input.invalid" : "action.refused", error: r.error };

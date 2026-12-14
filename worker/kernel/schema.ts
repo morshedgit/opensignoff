@@ -543,8 +543,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       // - files: id, a safe file name, the type the kernel found, size, where
       //   it came from (an upload, or an import with the plugin and the URL),
       //   who added it and when.
-      // - public_files: files an approved page or email uses, public at
-      //   /_os/m/<id>/<name> from then on.
+      // - public_files: files an approved page or email uses, public from
+      //   then on (per version since 0045_file_versions).
       // - media_settings: one row, the Owner's limits (a file, the workspace).
       `CREATE TABLE files (
         id TEXT PRIMARY KEY,
@@ -627,6 +627,49 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         UPDATE contact_tag_counts SET n = n - 1 WHERE tag = OLD.tag;
         DELETE FROM contact_tag_counts WHERE tag = OLD.tag AND n <= 0;
       END`,
+    ],
+  },
+  {
+    // Issue #297 (media.ts, media-use.ts, docs/kernel.md section 25): a file
+    // id is a stable name with versions. files.version is the current one;
+    // file_versions holds each version's own name, type, size and R2 key
+    // (the first keeps the file's own key, files/<id>). public_files marks a
+    // version public, so a new version of a public file stays private until
+    // a sign-off. approval_files pins the version an item's send approval
+    // was asked with, so the delete guard of an old version reads D1 only.
+    name: "0045_file_versions",
+    statements: [
+      `ALTER TABLE files ADD COLUMN version INTEGER NOT NULL DEFAULT 1`,
+      `CREATE TABLE file_versions (
+        file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        object_key TEXT NOT NULL,
+        plugin TEXT,
+        added_by TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (file_id, version)
+      )`,
+      `INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at)
+        SELECT id, 1, name, content_type, size, 'files/' || id, plugin, added_by, created_at FROM files`,
+      `ALTER TABLE public_files RENAME TO public_files_0044`,
+      `CREATE TABLE public_files (
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        published_at TEXT NOT NULL,
+        PRIMARY KEY (file_id, version)
+      )`,
+      `INSERT INTO public_files (file_id, version, published_at) SELECT file_id, 1, published_at FROM public_files_0044`,
+      `DROP TABLE public_files_0044`,
+      `CREATE TABLE approval_files (
+        approval_id TEXT NOT NULL,
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (approval_id, file_id)
+      )`,
+      `CREATE INDEX approval_files_version ON approval_files (file_id, version)`,
     ],
   },
 ];

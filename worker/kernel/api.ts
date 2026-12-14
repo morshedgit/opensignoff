@@ -15,7 +15,7 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { credentialPlaceholder, credentialWire, experienceKind, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, effectiveScopes, experienceKind, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
 import { experienceResponse, FAILURE_REASONS, MOUNT_WORDS, parseChannelCall, type FailureReason } from "./experience.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
@@ -53,8 +53,9 @@ import { schemaRefusal } from "./schema.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
-import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, setMediaSettings, signViewImages, uploadRequest } from "./media.ts";
-import { deleteUnusedFile, fileUses } from "./media-use.ts";
+import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
+import { mergeContacts, MergeInputError } from "./contact-merge.ts";
+import { deleteUnusedFile, fileUses, logoHolder, sweepVersions, useLatest } from "./media-use.ts";
 import { sanitizeCard, type CardNode } from "./card-sanitizer.ts";
 import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
@@ -102,10 +103,14 @@ const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // sets it must pass a CORS preflight the kernel never answers; the Origin
 // check below still applies.
 export const RAW_UPLOAD_PATH = "/api/files";
+// Issue #297: an editor's save is the same: the new version's bytes, to
+// POST /api/plugins/<name>/experiences/<id>/files/<fileId>.
+export const RAW_SAVE_PATH = /^\/api\/plugins\/[a-z][a-z0-9-]{1,39}\/experiences\/[a-z][a-zA-Z0-9]{0,47}\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function csrfProblem(req: Request): Response | null {
   if (!STATE_CHANGING.has(req.method)) return null;
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const raw = req.method === "POST" && type === "application/octet-stream" && new URL(req.url).pathname === RAW_UPLOAD_PATH;
+  const path = new URL(req.url).pathname;
+  const raw = req.method === "POST" && type === "application/octet-stream" && (path === RAW_UPLOAD_PATH || RAW_SAVE_PATH.test(path));
   if (type !== "application/json" && !raw) return apiError(415, "request.content_type", "Send this request as application/json.");
   const origin = req.headers.get("origin");
   if (origin === null || origin !== new URL(req.url).origin) return apiError(403, "csrf.origin", "This request did not come from this site.");
@@ -558,6 +563,53 @@ route("POST", "/plugins/:name/experiences/:id/call", ANY_ROLE, async (c) => {
   return c.json({ result });
 });
 
+// Issue #297: an editor saves a new version of the file it was opened on.
+// The body is the bytes (application/octet-stream), checked like an upload
+// (the type from the bytes, the size limits) and of the same sort as the
+// current version (a raster image stays one). Checked first, in the
+// plugin's supervisor: the experience is a file editor, the plugin holds
+// media.write, the person is an Owner or a Marketer, and the frame's call
+// budget. Every save and refusal is written to the plugin's log. Old
+// versions nothing pins are then removed (media-use.ts sweepVersions).
+route(
+  "POST",
+  "/plugins/:name/experiences/:id/files/:fileId",
+  ANY_ROLE,
+  async (c) => {
+    const name = c.req.param("name")!;
+    const id = c.req.param("id")!;
+    const fileId = c.req.param("fileId")!;
+    if (!PLUGIN_NAME.test(name) || !EXPERIENCE_ID.test(id)) return apiError(404, "experience.unknown", "This plugin has no such experience.");
+    if ((c.req.header("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/octet-stream") return apiError(415, "request.content_type", "Send the new version itself as application/octet-stream.");
+    const user = c.get("user");
+    const log = (ok: boolean, text: string) =>
+      pluginLog(c.env, name, ok ? "experience.call" : "experience.refused", `The experience ${id} ${text} for a ${user.role}.`, { experience: id, call: { write: "MEDIA.saveFile", fileId }, userId: user.id, ok }).catch(() => {});
+    const refused = await plugins(c.env, name).experienceSaveRefusal(id, { userId: user.id, role: user.role });
+    if (refused) {
+      await c.req.raw.body?.cancel().catch(() => {});
+      if (refused.code !== "plugin.unknown" && refused.code !== "experience.rate") await log(false, `saved file ${fileId}, refused: ${refused.error}`);
+      return apiError(refused.status, refused.code, refused.error);
+    }
+    const logo = await logoHolder(c.env, fileId);
+    if (logo) {
+      await c.req.raw.body?.cancel().catch(() => {});
+      const why = `the theme of plugin ${logo} uses it as its logo, which changes only with a new sign-off of the theme`;
+      await log(false, `saved file ${fileId}, refused: ${why}`);
+      return apiError(409, "file.in_use", `This file cannot get a new version: ${why}.`);
+    }
+    try {
+      const file = await saveVersion(c.env, fileId, c.req.raw.body, statedLength(c.req.raw.headers), { declaredType: c.req.header("x-file-type"), plugin: name, addedBy: user.id });
+      await sweepVersions(c.env, fileId).catch(() => 0);
+      await log(true, `saved version ${file.version} of file ${fileId}`);
+      return c.json({ file: (await getFile(c.env, fileId)) ?? file });
+    } catch (err) {
+      if (err instanceof MediaInputError) await log(false, `saved file ${fileId}, refused: ${err.message}`);
+      return mediaError(err);
+    }
+  },
+  true,
+);
+
 // The app gave up on a frame and showed its own screen: why, in the
 // plugin's log. The message is the plugin's text (its error), kept short.
 route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
@@ -954,11 +1006,14 @@ const signedFile = async (c: C): Promise<Response | null> => {
   if (!(await fileUrlSignatureValid(c.env, id, exp ?? "", sig ?? ""))) return apiError(403, "file.signature", "This file link is not valid or has expired.");
   const f = await getFile(c.env, id);
   if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
+  // No CORS header (docs/embed.md section 5.3): a frame shows the image but
+  // cannot read its pixels. An editor gets the bytes from the app over the
+  // channel instead (opensignoff.readFile, issue #297).
   return serveFile(c, id);
 };
-async function serveFile(c: C, id: string): Promise<Response> {
+async function serveFile(c: C, id: string, version?: number): Promise<Response> {
   try {
-    const f = await openFile(c.env, id);
+    const f = await openFile(c.env, id, version);
     if (!f) return apiError(404, "file.unknown", "No such file.");
     return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
   } catch (err) {
@@ -966,7 +1021,19 @@ async function serveFile(c: C, id: string): Promise<Response> {
   }
 }
 
-route("GET", "/files/:id", ANY_ROLE, (c) => serveFile(c, c.req.param("id")!), false, signedFile);
+// `?v=<n>`: one kept version (issue #297), as an approval card shows it.
+route(
+  "GET",
+  "/files/:id",
+  ANY_ROLE,
+  (c) => {
+    const v = c.req.query("v");
+    if (v !== undefined && !/^[1-9]\d{0,8}$/.test(v)) return apiError(400, "input.invalid", "v must be a version number.");
+    return serveFile(c, c.req.param("id")!, v === undefined ? undefined : Number(v));
+  },
+  false,
+  signedFile,
+);
 
 // Issue #288: with where it is used (media-use.ts), for the Media screen.
 // Issue #295: `fields`, each installed plugin's file fields with the
@@ -1015,6 +1082,17 @@ route("POST", "/files/:id/delete", OWNER_MARKETER, async (c) => {
   try {
     await deleteUnusedFile(c.env, c.req.param("id")!);
     return c.json({ ok: true });
+  } catch (err) {
+    return mediaError(err);
+  }
+});
+
+// Issue #297, "Use the new version in N places": each live page and each
+// approved item that uses an older version is asked for again at the
+// current one. Nothing changes until each is signed off.
+route("POST", "/files/:id/use-latest", OWNER_MARKETER, async (c) => {
+  try {
+    return c.json(await useLatest(c.env, c.req.param("id")!, c.get("user").id));
   } catch (err) {
     return mediaError(err);
   }
@@ -1350,6 +1428,36 @@ route("POST", "/contacts/:id/delete", OWNER, async (c) => {
     return c.json({ deletion });
   } catch (err) {
     if (err instanceof DeletionError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
+});
+
+// Issue #297: merging another contact into this one, a core operation the
+// person confirms in the app's own dialog. A contact editor only asks for
+// it; `plugin` and `experience` then name it, and it must still be an
+// installed contact editor of a plugin holding crm.contacts.write. An Owner
+// or a Marketer; written to the plugin's log when a plugin asked.
+route("POST", "/contacts/:id/merge", OWNER_MARKETER, async (c) => {
+  const body = c.get("body");
+  for (const k of Object.keys(body)) if (!["other", "plugin", "experience"].includes(k)) return apiError(400, "input.invalid", `unknown field ${k}`);
+  const user = c.get("user");
+  const plugin = body.plugin;
+  const experience = body.experience;
+  if (plugin !== undefined || experience !== undefined) {
+    if (typeof plugin !== "string" || typeof experience !== "string" || !PLUGIN_NAME.test(plugin) || !EXPERIENCE_ID.test(experience)) return apiError(400, "input.invalid", "plugin and experience name the contact editor that asked, both or neither.");
+    const x = await plugins(c.env, plugin).experience(experience);
+    const m = x ? await plugins(c.env, plugin).manifest() : null;
+    if (!x || !m || x.decl.mount !== "contact.editor" || !effectiveScopes(m.scopes).includes("crm.contacts.write")) {
+      if (m) await pluginLog(c.env, plugin, "experience.refused", `The experience ${experience} asked for a contact merge for a ${user.role}, refused: it is not a contact editor of a plugin holding crm.contacts.write.`, { experience, call: { write: "merge" }, userId: user.id, ok: false }).catch(() => {});
+      return apiError(403, "experience.write", "That plugin has no contact editor that may ask for a merge.");
+    }
+  }
+  try {
+    const r = await mergeContacts(c.env, c.req.param("id")!, body.other, { userId: user.id, ...(typeof plugin === "string" ? { plugin, experience: experience as string } : {}) });
+    if (typeof plugin === "string") await pluginLog(c.env, plugin, "experience.call", `The experience ${experience} asked for a contact merge, which a ${user.role} confirmed.`, { experience, call: { write: "merge" }, userId: user.id, ok: true }).catch(() => {});
+    return c.json(r);
+  } catch (err) {
+    if (err instanceof MergeInputError) return apiError(err.status, err.status === 404 ? "contact.unknown" : "input.invalid", err.message);
     throw err;
   }
 });

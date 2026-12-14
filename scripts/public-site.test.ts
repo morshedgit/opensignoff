@@ -152,8 +152,8 @@ async function upload(contentType = "image/png", bytes: Buffer = PNG): Promise<s
   names.set(body.file.id, body.file.name);
   return body.file.id;
 }
-// A file's public path, /_os/m/<id>/<name>.
-const fp = (id: string) => `/_os/m/${id}/${names.get(id) ?? "pic.png"}`;
+// A file's public path, /_os/m/<id>/v<n>/<name> (issue #297).
+const fp = (id: string) => `/_os/m/${id}/v1/${names.get(id) ?? "pic.png"}`;
 
 // One page live for the tests that only read.
 let plugin: string;
@@ -182,7 +182,7 @@ describe("the route table", () => {
   test("Hono registered exactly the declared routes, the form posts among them", async () => {
     const r = (await k.get("/test/public-routes")).body as { routes: { method: string; path: string }[]; registered: { method: string; path: string }[] };
     const declared = r.routes.map((x) => `${x.method} ${x.path}`).sort();
-    assert.deepEqual(declared, ["GET /*", "GET /_os/m/:fileId/:name", "GET /_os/u/:token", "POST /_os/f/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
+    assert.deepEqual(declared, ["GET /*", "GET /_os/m/:fileId/:version/:name", "GET /_os/u/:token", "POST /_os/f/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
     assert.deepEqual(r.registered.map((x) => `${x.method} ${x.path}`).sort(), declared);
   });
 
@@ -190,8 +190,8 @@ describe("the route table", () => {
     const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
     assert.deepEqual(publicTarget("/holidays"), { kind: "page", path: "/holidays" });
     assert.deepEqual(publicTarget("/a/b-2"), { kind: "page", path: "/a/b-2" });
-    assert.deepEqual(publicTarget(`/_os/m/${id}/pic.png`), { kind: "file", fileId: id, name: "pic.png" });
-    assert.deepEqual(publicTarget(`/_os/m/${id}/Menu-2026_v2.pdf`), { kind: "file", fileId: id, name: "Menu-2026_v2.pdf" });
+    assert.deepEqual(publicTarget(`/_os/m/${id}/v1/pic.png`), { kind: "file", fileId: id, version: 1, name: "pic.png" });
+    assert.deepEqual(publicTarget(`/_os/m/${id}/v12/Menu-2026_v2.pdf`), { kind: "file", fileId: id, version: 12, name: "Menu-2026_v2.pdf" });
     for (const p of [
       "/",
       "",
@@ -225,6 +225,10 @@ describe("the route table", () => {
       `/_os/m/%30${id.slice(1)}/pic.png`,
       `/_os/m//${id}/pic.png`,
       `/_os/m/../m/${id}/pic.png`,
+      `/_os/m/${id}/pic.png`,
+      `/_os/m/${id}/v0/pic.png`,
+      `/_os/m/${id}/v01/pic.png`,
+      `/_os/m/${id}/V1/pic.png`,
       `/_os/m/${id}/pic.png/`,
       `/_os/m/${id}/pic.png/x`,
       `/_os/m/${id}/.png`,
@@ -492,7 +496,7 @@ describe("servePublic without workerd", () => {
     const orig = console.error;
     console.error = (...a: unknown[]) => void errors.push(a.join(" "));
     try {
-      for (const p of ["/holidays", `/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/pic.png`]) {
+      for (const p of ["/holidays", `/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/v1/pic.png`]) {
         const r = await servePublic(new Request(`${ORIGIN}${p}`, { headers: { cookie: "a=b" } }), env(), ctx);
         assert.equal(r.status, 500, p);
         const text = await r.text();

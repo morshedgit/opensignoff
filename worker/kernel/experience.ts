@@ -38,8 +38,20 @@ export const EXPERIENCE_OPS: Record<ExperienceOp, { binding: string; method: str
 };
 export const isExperienceOp = (op: unknown): op is ExperienceOp => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
 
-// One call from a frame: a read, or one of the plugin's own actions.
-export type ChannelCall = { kind: "read"; op: ExperienceOp; args: unknown[] } | { kind: "action"; name: string; input: Record<string, unknown> };
+// Issue #297: the writes an editor may make through the channel, besides an
+// image's bytes (their own route) and a merge (a core dialog, then a core
+// route). Each names the mount it belongs to and the scope it needs.
+export const EXPERIENCE_WRITES = { "CRM.updateContact": { mount: "contact.editor", scope: "crm.contacts.write" } } as const;
+export type ExperienceWrite = keyof typeof EXPERIENCE_WRITES;
+const isExperienceWrite = (op: unknown): op is ExperienceWrite => typeof op === "string" && Object.hasOwn(EXPERIENCE_WRITES, op);
+
+// One call from a frame: a read, one of the plugin's own actions, or an
+// editor's write to the item it was opened on (`target`, which the app
+// sets, never the frame).
+export type ChannelCall =
+  | { kind: "read"; op: ExperienceOp; args: unknown[] }
+  | { kind: "action"; name: string; input: Record<string, unknown> }
+  | { kind: "write"; op: ExperienceWrite; target: string; input: Record<string, unknown> };
 export const MAX_CHANNEL_ARGS = 4;
 export const MAX_CHANNEL_BODY = 16 * 1024;
 
@@ -51,6 +63,13 @@ export function parseChannelCall(body: Record<string, unknown>): ChannelCall | s
     const input = body.input ?? {};
     if (!input || typeof input !== "object" || Array.isArray(input)) return "input must be an object.";
     return { kind: "action", name: body.action, input: input as Record<string, unknown> };
+  }
+  if (body.write !== undefined) {
+    if (!isExperienceWrite(body.write)) return `write must be one of ${Object.keys(EXPERIENCE_WRITES).join(", ")}.`;
+    if (typeof body.target !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(body.target)) return "target must be the id of the item the editor was opened on.";
+    const input = body.input ?? {};
+    if (!input || typeof input !== "object" || Array.isArray(input)) return "input must be an object.";
+    return { kind: "write", op: body.write, target: body.target, input: input as Record<string, unknown> };
   }
   if (!isExperienceOp(body.op)) return `op must be one of ${Object.keys(EXPERIENCE_OPS).join(", ")}.`;
   const args = body.args ?? [];
@@ -72,6 +91,14 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
     if (def?.roles !== undefined && !def.roles.includes(role)) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
     return null;
   }
+  if (call.kind === "write") {
+    const w = EXPERIENCE_WRITES[call.op];
+    if (e.mount !== w.mount) return { status: 403, code: "experience.write", message: `The experience ${experience} is not an editor that may use ${call.op} (it is ${e.mount}).` };
+    if (!effectiveScopes(m.scopes).includes(w.scope)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold ${w.scope}, which ${call.op} needs.` };
+    // Every role changes a contact's details in the app, so every role may
+    // here; the save itself keeps a stopped contact's address (contact-save.ts).
+    return null;
+  }
   const op = EXPERIENCE_OPS[call.op];
   const granted = bindingsFor(effectiveScopes(m.scopes).filter((s) => READS.has(s)));
   if (!granted[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
@@ -81,6 +108,18 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
 // The read scopes a frame's reads may use; never a write, a send or the
 // network, whatever else the plugin holds.
 const READS = new Set(["media.read", "crm.contacts.read", "store.read"]);
+
+// Issue #297: who may save a new version of a file from an editor: the
+// upload's roles. Checked on the server with the mount and the scope.
+export const FILE_WRITE_ROLES: readonly Role[] = ["owner", "marketer"];
+export function fileSaveRefusal(m: Manifest, experience: string, role: Role): ChannelRefusal | null {
+  const e = (m.experiences ?? []).find((x) => x.id === experience);
+  if (!e) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
+  if (e.mount !== "file.editor") return { status: 403, code: "experience.write", message: `The experience ${experience} is not a file editor (it is ${e.mount}), so it cannot save files.` };
+  if (!effectiveScopes(m.scopes).includes("media.write")) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold media.write, so it cannot save files.` };
+  if (!FILE_WRITE_ROLES.includes(role)) return { status: 403, code: "experience.role", message: "Only an Owner or a Marketer saves a new version of a file." };
+  return null;
+}
 
 // How many calls one person's frames of one plugin may make: a frame that
 // loops is cut off and the rest of the app keeps working. Counted by the
@@ -194,6 +233,16 @@ export const EXPERIENCE_BOOTSTRAP = `(function () {
     ready: function () { return new Promise(function (r) { if (context) r(context); else readyQ.push(r); }); },
     call: function (op, args) { return request({ type: "call", op: String(op), args: Array.isArray(args) ? args : [] }); },
     action: function (name, input) { return request({ type: "action", name: String(name), input: input && typeof input === "object" ? input : {} }); },
+    saveFile: function (data, contentType) {
+      return Promise.resolve(data && typeof data.arrayBuffer === "function" ? data.arrayBuffer() : data).then(function (bytes) {
+        return request({ type: "save", bytes: bytes, contentType: contentType == null ? String((data && data.type) || "") : String(contentType) });
+      });
+    },
+    readFile: function () {
+      return request({ type: "file" }).then(function (r) { return new Blob([r.bytes], { type: String(r.contentType || "") }); });
+    },
+    updateContact: function (patch) { return request({ type: "update", input: patch && typeof patch === "object" ? patch : {} }); },
+    mergeContacts: function (other) { return request({ type: "merge", other: String(other) }); },
     open: function (target) { if (token !== null) send({ type: "open", target: target }); },
     resize: function (height) { if (token !== null) send({ type: "resize", height: Number(height) }); },
     fail: function (message) { fail(message); }
@@ -273,4 +322,6 @@ export const MOUNT_WORDS: Record<ExperienceDecl["mount"], string> = {
   "file.panel": "a panel on each file",
   "contact.panel": "a panel on each contact",
   "thing.panel": "a panel on each item",
+  "file.editor": "an editor for files (Open with)",
+  "contact.editor": "an editor for contacts (Open with)",
 };

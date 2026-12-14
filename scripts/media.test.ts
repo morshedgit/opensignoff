@@ -2,7 +2,7 @@
 // local runtime. A person uploads from the app (POST /api/files, the file
 // itself as the body) or over MCP (upload_file); a plugin with media.read
 // lists and reads the details; a plugin with media.import copies a file from
-// one of its http.allowedHosts; a file is public at /_os/m/<id>/<name> only
+// one of its http.allowedHosts; a file is public at /_os/m/<id>/v<n>/<name> only
 // once an approved page or email uses it, and the card shows it first.
 //
 // This file has its own kernel: it maps a test host to a local server and
@@ -179,7 +179,7 @@ describe("uploads land in R2 and list for a plugin with media.read", () => {
     assert.match(app.id, /^[0-9a-f-]{36}$/);
     assert.deepEqual(
       { name: app.name, contentType: app.contentType, size: app.size, source: app.source, addedBy: app.addedBy, previewUrl: app.previewUrl, publicPath: app.publicPath, public: app.public },
-      { name: "Shop-front.png", contentType: "image/png", size: PNG.length, source: "upload", addedBy: owner.user.id, previewUrl: `/api/files/${app.id}`, publicPath: `/_os/m/${app.id}/Shop-front.png`, public: false },
+      { name: "Shop-front.png", contentType: "image/png", size: PNG.length, source: "upload", addedBy: owner.user.id, previewUrl: `/api/files/${app.id}`, publicPath: `/_os/m/${app.id}/v1/Shop-front.png`, public: false },
     );
     const viaMcp = await tool(mcp, "upload_file", { name: "menu.pdf", data: PDF.toString("base64") });
     assert.equal(viaMcp.isError, false, JSON.stringify(viaMcp.value));
@@ -404,7 +404,7 @@ describe("public only once an approved page or email uses it", () => {
     assert.equal((await stubOk(LIB, "MEDIA", "get", [used.id])).public, true);
 
     assert.equal((await pub(unused.publicPath)).status, 404, "used nowhere approved");
-    assert.equal((await pub(`/_os/m/${used.id}/other.png`)).status, 404, "only under its own name");
+    assert.equal((await pub(`/_os/m/${used.id}/v1/other.png`)).status, 404, "only under its own name");
   });
 
   test("a file in an approved page becomes public; one only in a pending page does not", async () => {
