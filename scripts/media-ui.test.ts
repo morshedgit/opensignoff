@@ -212,6 +212,19 @@ describe("the files list, where a file is used, and delete", () => {
     assert.equal((await A.post(`/files/${f.id}/delete`, {}, owner)).status, 404);
   });
 
+  test("a file only a thing's image field holds is listed where it is used, can be deleted, and then shows as gone; the thing still saves", async () => {
+    const f = await uploaded(owner, PNG, "card.png");
+    const t = await A.post(`/store/${GALLERY}.post`, { name: "Card", data: { photo: f.id } }, owner);
+    const uses = (await A.get(`/files/${f.id}/info`, owner)).body.uses;
+    assert.deepEqual([uses.things.map((x: any) => [x.id, x.approval]), uses.inUse], [[[t.body.thing.id, null]], null]);
+    assert.equal((await A.post(`/files/${f.id}/delete`, {}, owner)).status, 200);
+    const read = await A.get(`/store/${GALLERY}.post/${t.body.thing.id}`, owner);
+    assert.equal(read.body.thing.data.photo, f.id, "the id stays");
+    assert.equal(read.body.refs.files[f.id], undefined, "the app shows it as gone");
+    const again = await A.post(`/store/${GALLERY}.post/${t.body.thing.id}`, { data: { status: "live" } }, owner);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+  });
+
   test("a file in a live page is refused until the page is taken down", async () => {
     const f = await uploaded(owner, PNG, "page-hero.png");
     const t = await stub(GALLERY, "GATE", "publish", [{ path: "/media-ui", title: "Hello", html: `<img src="${f.publicPath}" alt="x">` }]);

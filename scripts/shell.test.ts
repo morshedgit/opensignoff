@@ -2666,11 +2666,11 @@ describe("sidebar and Home (issue #154)", () => {
     }) as unknown as KernelClient;
   const links = (n: VNode) => findAll(n, (e) => e.tag === "a").map((a) => a.attrs.href);
 
-  test("the sections: Home, Contacts, Approvals, one entry per kind from the store, Plugins and Settings by role; kind text is text", async () => {
+  test("the sections: Home, Contacts, Media, Approvals, one entry per kind from the store, Plugins and Settings by role; kind text is text", async () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
-    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/approvals", "#/activity", "#/store/event-checkin.session", "#/plugins", "#/settings/business"]);
-    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Approvals", "Activity", "Plugins", "Settings"]);
+    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/media", "#/approvals", "#/activity", "#/store/event-checkin.session", "#/plugins", "#/settings/business"]);
+    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Media", "Approvals", "Activity", "Plugins", "Settings"]);
     // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
     assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
     const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");

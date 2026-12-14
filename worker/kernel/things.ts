@@ -113,7 +113,9 @@ export async function saveThing(env: KernelEnv, kindName: string, input: SaveInp
     const found = new Map((await getThings(env, links.map((l) => l.to))).map((x) => [x.id, x]));
     for (const l of links) if (found.get(l.to)?.kind !== l.kind) problems.push(`${l.field} must be the id of a ${l.kind} that exists`);
     // Issue #288: an image field holds a raster image the workspace keeps.
-    const images = imagesOf(kind, merged.data);
+    // Only a value this save sets is checked, so a thing whose image was
+    // deleted from Media can still be saved (the app shows it as gone).
+    const images = imagesOf(kind, merged.data).filter((i) => before?.data[i.field] !== i.id);
     const files = new Map((await getFiles(env, images.map((i) => i.id))).map((f) => [f.id, f]));
     for (const i of images) if (!RASTER_TYPES.includes(files.get(i.id)?.contentType ?? "")) problems.push(`${i.field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`);
   }
