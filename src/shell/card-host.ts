@@ -88,7 +88,7 @@ export function cardHost(content: CardContent, open: () => void, doc: Doc): Elem
     (root as ShadowRoot & { adoptedStyleSheets: CSSStyleSheet[] }).adoptedStyleSheets = sheets;
   }
   if (!buildCard(content.nodes, root, doc)) return null;
-  host.setAttribute("class", "plugin-card");
+  host.setAttribute("class", "slot-card");
   root.addEventListener("click", (event) => {
     const t = event.target as { closest?: (s: string) => unknown } | null;
     if (t && typeof t.closest === "function" && t.closest("a[href], summary")) return;

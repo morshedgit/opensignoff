@@ -109,7 +109,7 @@ function cardDom(node: VElement, doc: DocLike): Node {
   const host = content && href.startsWith("#/store/") ? cardHost(content, () => void (view ? (view.location.hash = href) : undefined), doc as Document) : null;
   if (host) return host;
   const box = doc.createElement("div");
-  box.setAttribute("class", "plugin-card-fallback");
+  box.setAttribute("class", "slot-card-fallback");
   for (const child of node.children) box.appendChild(toDom(child, doc));
   return box;
 }

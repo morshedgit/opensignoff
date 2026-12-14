@@ -770,6 +770,19 @@ const PROPERTIES = new Set([
   "position", "top", "right", "bottom", "left", "inset", "z-index",
   "-webkit-line-clamp", "-webkit-box-orient", "line-clamp",
 ]);
+// A rule that styles the card's host (`:host`, alone or in a compound) may
+// only set these: how the box looks, never where it sits or how big it is.
+// The host's own margin, offsets, size, display, stacking, overflow or
+// shadow would reach outside the box the app gives it, over the app's own
+// buttons; its children are clipped by it.
+const HOST_PROPERTIES = new Set([
+  "color", "background", "background-color", "background-image", "background-size", "background-position", "background-repeat",
+  "font", "font-family", "font-size", "font-weight", "font-style", "font-variant", "font-variant-numeric", "line-height", "letter-spacing", "word-spacing",
+  "text-align", "text-decoration", "text-decoration-color", "text-transform", "text-wrap", "white-space", "word-break", "overflow-wrap", "hyphens",
+  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left", "padding-inline", "padding-block",
+  "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-style", "border-width", "border-radius",
+  "box-sizing", "gap", "row-gap", "column-gap",
+]);
 // position: only these. fixed and sticky place the card's content relative
 // to the app's window.
 const POSITIONS = new Set(["static", "relative", "absolute"]);
@@ -828,7 +841,7 @@ function checkValue(prop: string, toks: Tok[], ctx: CssCtx, at: number): void {
 
 // A rule's block: `property: value` declarations separated by `;`, each
 // property on the allow-list.
-function checkDeclarations(toks: Tok[], ctx: CssCtx): void {
+function checkDeclarations(toks: Tok[], ctx: CssCtx, host = false): void {
   let decl: Tok[] = [];
   const one = () => {
     const sig = decl.filter(significant);
@@ -840,6 +853,7 @@ function checkDeclarations(toks: Tok[], ctx: CssCtx): void {
     const name = prop.v.toLowerCase();
     if (name.startsWith("--")) return ctx.problems.add("css.var", "A card may not set custom properties: the theme's --os-* variables are the app's, and a card only reads them.", ctx.where(prop.at));
     if (!PROPERTIES.has(name)) return ctx.problems.add("css.property", `The property ${prop.v} is not allowed in a card.`, ctx.where(prop.at));
+    if (host && !HOST_PROPERTIES.has(name)) return ctx.problems.add("css.host", `The property ${prop.v} is not allowed on :host: the card's box is the app's. Style the card's elements instead.`, ctx.where(prop.at));
     checkValue(name, all.slice(all.indexOf(colon) + 1), ctx, prop.at);
   };
   for (const tk of toks) {
@@ -904,9 +918,11 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
       }
       if (prelude.filter(significant).length === 0) problems.add("css.selector", "A rule needs a selector.", where(toks[start].at));
       else checkSelector(trim(prelude), ctx);
+      const sig = prelude.filter(significant);
+      const host = sig.some((tk, i) => i > 0 && sig[i - 1].t === ":" && (tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase() === "host");
       k++;
       const block = declarations();
-      if (block) checkDeclarations(block, ctx);
+      if (block) checkDeclarations(block, ctx, host);
     }
   };
   const trim = (p: Tok[]) => {

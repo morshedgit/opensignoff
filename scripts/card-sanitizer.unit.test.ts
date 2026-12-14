@@ -37,7 +37,7 @@ test("a plain card passes and comes back as the kernel's own serialization", () 
 });
 
 test("styles: <style> text is checked as CSS and returned apart from the markup", () => {
-  const css = ":host { display: block; padding: 8px; color: var(--os-text); background: var(--os-surface) } .t { font-weight: 600; border-radius: calc(var(--os-radius) * 2) } @media (min-width: 600px) { .t { font-size: 18px } }";
+  const css = ":host { padding: 8px; color: var(--os-text); background: var(--os-surface) } .t { font-weight: 600; border-radius: calc(var(--os-radius) * 2) } @media (min-width: 600px) { .t { font-size: 18px } }";
   const r = ok(styled(css));
   assert.equal(r.css, css);
   assert.equal(r.html, `<p class="t">x</p>`);
@@ -45,7 +45,7 @@ test("styles: <style> text is checked as CSS and returned apart from the markup"
   ok(styled(`.t { background-image: url("/api/files/${FILE}"); background-size: cover }`));
   ok(styled(`.t { background: url(/api/files/${FILE}) }`));
   ok(styled(`.t { position: relative } .t span { position: absolute; inset: 0 }`));
-  ok(styled(`:host(.x) p, :host { margin: 0 } p:not(.t) { color: red }`));
+  ok(styled(`:host(.x) p, :host { padding: 0 } p:not(.t) { color: red }`));
 });
 
 test("script and event handlers are refused", () => {
@@ -158,4 +158,28 @@ test("a card over 20 KB is refused before it is parsed", () => {
   refused([`<p>${"é".repeat(CARD_LIMITS.bytes / 2 + 1)}</p>`], /^card\.too-large$/);
   ok(`<p>${"x".repeat(CARD_LIMITS.bytes - 7)}</p>`);
   refused([42 as unknown as string], /^card\.html$/);
+});
+
+test("the card's host keeps the box the app gives it: :host may set how it looks, never where it sits or its size", () => {
+  ok(styled(":host { padding: 8px; color: var(--os-text); background: var(--os-surface); border-radius: 6px }"));
+  refused(
+    [
+      ":host { margin: -400px }",
+      ":host { top: -300px; left: -300px }",
+      ":host { inset: 0 }",
+      ":host { z-index: 9999 }",
+      ":host { width: 300vw; height: 300vh }",
+      ":host { display: contents }",
+      ":host { position: absolute }",
+      ":host { overflow: visible }",
+      ":host { box-shadow: 0 0 0 9999px black }",
+      ":host { outline: 9999px solid black }",
+      ":host(.x) { margin: -10px }",
+      "@media (min-width: 1px) { :host { margin: -400px } }",
+    ].map(styled),
+    /^css\.host$/,
+  );
+  refused([":host { transform: scale(30) }", ":host { translate: 10px }", ":host { contain: none }"].map(styled), /^css\.property$/);
+  // The card's own elements may move inside the box, which clips them.
+  ok(styled(".t { position: absolute; top: -10px; margin: -4px; z-index: 2 }"));
 });

@@ -6,6 +6,7 @@
 // the Code panel; and the plugin's empty state. Uses the fake kernel
 // (scripts/fixtures/fake-kernel.ts), which runs the kernel's own sanitizer.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { httpClient, type KindInfo } from "../src/shell/client.ts";
 import { toDom } from "../src/shell/dom.ts";
@@ -112,7 +113,7 @@ describe("plugin cards in a list (issue #301)", () => {
     const hosts: El[] = [];
     const walk = (e: El | Txt) => {
       if (e instanceof Txt) return;
-      if (e.getAttribute("class") === "plugin-card") hosts.push(e);
+      if (e.getAttribute("class") === "slot-card") hosts.push(e);
       e.childNodes.forEach(walk);
     };
     walk(toDom(view, new Doc() as unknown as Document) as unknown as El);
@@ -261,7 +262,7 @@ describe("a card in its shadow root (issue #301)", () => {
     try {
       const doc = new Doc();
       const host = toDom(pluginCard(content, "#/store/shelf.note/n-1", ["fallback"]), doc as unknown as Document) as unknown as El;
-      assert.equal(host.getAttribute("class"), "plugin-card");
+      assert.equal(host.getAttribute("class"), "slot-card");
       const root = host.shadow!;
       assert.ok(root, "a shadow root");
       assert.deepEqual((root.adoptedStyleSheets as Sheet[]).map((s) => s.text), [CARD_BASE_CSS, ".t { color: red }"]);
@@ -280,6 +281,17 @@ describe("a card in its shadow root (issue #301)", () => {
     }
   });
 
+  test("light and dark through the theme: the card's base CSS and the app's slot rules use only theme variables the app defines", () => {
+    const css = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
+    const used = [...CARD_BASE_CSS.matchAll(/var\((--os-[a-z0-9-]+)\)/g)].map((m) => m[1]);
+    assert.ok(used.length >= 2);
+    for (const v of used) assert.match(css, new RegExp(`^\\s*${v}:`, "m"), `${v} is defined by the app's theme`);
+    assert.doesNotMatch(CARD_BASE_CSS, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+    const rules = css.split("\n").filter((l) => /^\.(slot-card|kind-empty|empty-frame|code-panel|code-ids)\b/.test(l));
+    assert.ok(rules.length >= 5, "the slot rules");
+    for (const r of rules) assert.doesNotMatch(r, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|\b(white|black)\b/i, r);
+  });
+
   test("the shell checks the tree again: anything off its allow-lists, and a browser with no shadow DOM, give the text card", () => {
     const doc = new Doc();
     for (const bad of [
@@ -295,7 +307,7 @@ describe("a card in its shadow root (issue #301)", () => {
       const parent = new El("div");
       assert.equal(buildCard(bad as never, parent as never, doc as never), false, JSON.stringify(bad));
       const host = toDom(pluginCard({ nodes: bad as never, css: "" }, "#/store/shelf.note/n-1", ["The text card"]), doc as unknown as Document) as unknown as El;
-      assert.equal(host.getAttribute("class"), "plugin-card-fallback", JSON.stringify(bad));
+      assert.equal(host.getAttribute("class"), "slot-card-fallback", JSON.stringify(bad));
       assert.equal(host.text, "The text card");
     }
     // No shadow DOM: the text card.
