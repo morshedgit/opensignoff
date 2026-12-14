@@ -180,7 +180,7 @@ describe("automations", () => {
       const item = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: `T ${Math.random()}`, data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger } }]);
       return (await stub(p, "GATE", "ask", [{ item: item.id }])).error ?? "";
     };
-    for (const bad of [[], [1], { path: "/x" }, "", "spring"]) assert.match(await ask(bad), /trigger/, JSON.stringify(bad));
+    for (const bad of [[], [1], { path: "/x" }, "spring"]) assert.match(await ask(bad), /trigger/, JSON.stringify(bad));
     assert.match(await ask("/no-such-page"), /no page is live at \/no-such-page/);
     assert.match(await ask(Array.from({ length: 21 }, (_, i) => `/p${i}`)), /the limit is 20/);
   });

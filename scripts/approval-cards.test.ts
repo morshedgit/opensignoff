@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, askMail, bundle, setBusiness, type Session } from "./kit.ts";
+import { api, askMail, bundle, probeWorker, setBusiness, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -24,6 +24,7 @@ const plugin = (name: string, version = "1.0.0") =>
     scopes: ["approvals.request", "http.write", "gate.publish", "gate.send", "crm.contacts.write", "events.subscribe"],
     http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Partner key.", hosts: ["api.partner.test"] }] },
     events: { subscribes: ["form.sent"] },
+    worker: probeWorker().replace("export default {\n  actions: {", `export default {\n  events: { "form.sent"() {} },\n  actions: {`),
     mail: true,
     automation: true,
   });

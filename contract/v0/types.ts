@@ -579,6 +579,7 @@ export interface ScopeBindings {
   "crm.fields.write": { CRM: CrmFieldsWrite };
   "events.emit": { EVENTS: EventsEmit };
   "events.subscribe": {};
+  "forms.read": {};
   "workflows.run": { WORKFLOWS: WorkflowsRun };
   "approvals.request": { APPROVALS: ApprovalsRequest };
   "http.read": { HTTP: HttpRead };
