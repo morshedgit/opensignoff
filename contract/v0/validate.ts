@@ -578,9 +578,13 @@ export function eventReadScopes(type: string, emitters: readonly Manifest[]): st
 // plugin pages" or "any form on your site". Paths are checked page paths and
 // plugin names identifiers, so this is plain text.
 export const TRIGGER_PATHS_MAX = 20;
-export function triggerText(t: { filter: "*" | readonly { path: string; plugin: string }[] }): string {
-  if (t.filter === "*") return "any form on your site";
-  return `the form ${t.filter.map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
+// Total: anything else (a ticket of another shape) reads as unknown, and the
+// shell refuses Approve on it.
+export function triggerText(t: unknown): string {
+  const f = t && typeof t === "object" ? (t as { filter?: unknown }).filter : undefined;
+  if (f === "*") return "any form on your site";
+  if (!Array.isArray(f) || f.length === 0 || !f.every((p) => p && typeof p === "object" && typeof p.path === "string" && typeof p.plugin === "string")) return "a form the approval does not name (an unknown trigger)";
+  return `the form ${(f as { path: string; plugin: string }[]).map((p) => `on ${p.path}, published by plugin ${p.plugin}`).join(", or ")}`;
 }
 
 // Whether `held` includes the core event's `own` scope (issue #276).

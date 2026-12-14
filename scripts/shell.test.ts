@@ -406,6 +406,11 @@ describe("approval inbox", () => {
     const anyId = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: "*" }, purpose: "transactional", subject: "Any" }));
     const anyCard = byId(await shell.render(parseHash("#/approvals")), `approval-${anyId}`);
     assert.equal(textContent(byId(anyCard, `trigger-${anyId}`)), "when someone sends any form on your site");
+    // A ticket of the old shape (on: "form.sent") renders, without Approve.
+    const oldId = kernel.queueGate(exampleEmailPayload({ on: "form.sent", purpose: "transactional", subject: "Old" }));
+    const oldCard = byId(await shell.render(parseHash("#/approvals")), `approval-${oldId}`);
+    assert.match(textContent(byId(oldCard, `trigger-${oldId}`)), /an unknown trigger/);
+    assert.equal(approveButtons(oldCard).length, 0);
     assert.match(textContent(card), /Transactional, as the plugin labels it/);
     assert.equal(approveButtons(card).length, 1);
   });
@@ -2460,6 +2465,16 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
 describe("uninstall and kept data (issue #166)", () => {
   const uninstall = { kind: "plugin_uninstall", fromVersion: "1.0.0", deleteData: false, keepDays: 30, installedVersion: "1.0.0", sameVersion: true, livePages: ["/offers"], pendingTickets: 2, runningWorkflows: 1, activeSendApprovals: 3, credentials: ["API_KEY"] } as const;
+
+  // Issue #276: forms.read is shown plainly on the install card.
+  test("the install card of a plugin holding forms.read says it reads what visitors type into your forms", () => {
+    const next = withIconBundle("listener", "Listener");
+    const m = JSON.parse(next["manifest.json"]);
+    m.scopes = [...m.scopes, "forms.read"];
+    const text = textContent(payloadView({ kind: "plugin_install", next: { ...next, "manifest.json": JSON.stringify(m) } } as never));
+    assert.match(text, /Read what visitors type into your forms/);
+    assert.match(text, /Reads what visitors type into your forms, on any page of your site/);
+  });
 
   test("the uninstall card lists what stops and offers Approve; a changed version or missing facts withdraw it", () => {
     assert.deepEqual(payloadProblems(uninstall), []);

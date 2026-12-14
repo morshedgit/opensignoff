@@ -442,7 +442,9 @@ describe("the slim core over MCP", () => {
     const card = (await ok(ai, "get_approval", { approvalId: auto.approvalId })).approval;
     assert.deepEqual(card.request.value.on, { event: "form.sent", filter: [{ path: "/join", plugin: "site" }] });
     assert.equal(card.request.value.purpose, "transactional");
+    asked.length = 0;
     await approve(auto.approvalId);
+    assert.match(asked[0], /when someone sends the form on \/join, published by plugin site, the plugin may email that person/, "the MCP approver sees the trigger");
     const before = (await ok(ai, "list_approvals", { state: "all" })).approvals.length;
     assert.equal((await post("new2@example.com", "Ann Two")).status, 200);
     assert.equal((await post("new3@example.com", "Bob Three")).status, 200);
