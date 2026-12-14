@@ -826,7 +826,9 @@ function checkWorker(source: string, add: Add): void {
   for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
     add("worker.import", F, lineOf(m.index!), importMessage(m[2]));
   }
-  for (const m of code.matchAll(/\bimport\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index!), "dynamic import() is not allowed");
+  // A bare import( only (issue #279): MEDIA.import( is a method call. A
+  // spread (...import(x)) is still a dynamic import.
+  for (const m of code.matchAll(/(?<![\w$])(?<!(?<!\.\.)\.)import\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index!), "dynamic import() is not allowed");
   for (const m of code.matchAll(/\brequire\s*\(/g)) add("worker.require", F, lineOf(m.index!), "require() is not allowed");
   if (!/(?:^|[\s;{}])export\s+default\b/.test(code)) add("worker.default-export", F, "", "worker.ts must `export default { actions: { ... } } satisfies Plugin<Scopes>`");
 }
