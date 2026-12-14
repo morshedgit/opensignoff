@@ -168,13 +168,9 @@ export async function fileFilters(env: KernelEnv, installed?: RegistryEntry[]): 
     for (const d of declaredFileFields(p.manifest)) {
       if (d.type === "choice") out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "choice", values: d.options ?? [] });
       if (d.type === "tags") {
-        // Only tags of values the field still reads (the same type).
-        const tags = (
-          await db
-            .prepare("SELECT t.tag, COUNT(*) AS n FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.plugin = ? AND t.field = ? AND v.type = 'tags' GROUP BY t.tag ORDER BY n DESC, t.tag LIMIT 50")
-            .bind(p.name, d.name)
-            .all<{ tag: string }>()
-        ).results.map((r) => r.tag);
+        // The 50 tags most files hold, from the counts the triggers keep
+        // (schema 0044_file_fields), read through their index.
+        const tags = (await db.prepare("SELECT tag FROM file_tag_counts WHERE plugin = ? AND field = ? ORDER BY n DESC, tag LIMIT 50").bind(p.name, d.name).all<{ tag: string }>()).results.map((r) => r.tag);
         out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "tags", values: tags.sort() });
       }
     }
@@ -196,8 +192,22 @@ export async function fileFieldConditions(env: KernelEnv, q: FileFieldQuery): Pr
   for (const p of installed) for (const d of declaredFileFields(p.manifest)) declared.set(`${p.name}.${d.name}`, d);
   let text: { sql: string; binds: unknown[] } | null = null;
   if (q.text !== undefined) {
-    const keys = [...declared].filter(([, d]) => ["text", "longtext", "choice", "tags"].includes(d.type)).map(([k, d]) => `${k}:${d.type}`);
-    if (keys.length) text = { sql: "EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND (v.plugin || '.' || v.field || ':' || v.type) IN (SELECT value FROM json_each(?)) AND instr(lower(v.text_value), lower(?)) > 0)", binds: [JSON.stringify(keys), q.text] };
+    // Text, longtext and choice values by their text; a tags value by its
+    // tags (file_field_tags), never its JSON, so "[" or a quote matches
+    // nothing it should not.
+    const keys = [...declared].filter(([, d]) => ["text", "longtext", "choice"].includes(d.type)).map(([k, d]) => `${k}:${d.type}`);
+    const tagKeys = [...declared].filter(([, d]) => d.type === "tags").map(([k]) => k);
+    const parts: string[] = [];
+    const binds: unknown[] = [];
+    if (keys.length) {
+      parts.push("EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND (v.plugin || '.' || v.field || ':' || v.type) IN (SELECT value FROM json_each(?)) AND instr(lower(v.text_value), lower(?)) > 0)");
+      binds.push(JSON.stringify(keys), q.text);
+    }
+    if (tagKeys.length) {
+      parts.push("EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND v.type = 'tags' AND (t.plugin || '.' || t.field) IN (SELECT value FROM json_each(?)) AND instr(lower(t.tag), lower(?)) > 0)");
+      binds.push(JSON.stringify(tagKeys), q.text);
+    }
+    if (parts.length) text = { sql: `(${parts.join(" OR ")})`, binds };
   }
   const filters: { sql: string; binds: unknown[] }[] = [];
   const entries = Object.entries(q.filters ?? {});

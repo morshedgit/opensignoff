@@ -56,6 +56,21 @@ export const PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver
 
 export type PreviewEffect = { seq: number; binding: string; method: string; args: unknown; result: unknown; at: string };
 
+// The id of a thing a preview's store made. A preview reads no real
+// table, so a real id is never one.
+export const PREVIEW_MADE_ID = /^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// A contact or a file of the preview's own store (CRM.upsertContact or
+// MEDIA.import there), never a real one (issue #295).
+export function previewContactExists(sql: SqlStorage, id: string): boolean {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length > 0;
+}
+export function previewFileExists(sql: SqlStorage, id: string): boolean {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_files WHERE id = ?", id).toArray().length > 0;
+}
+
 // ---------------------------------------------------------------------------
 // The throwaway store, kept in the preview supervisor's own SQLite.
 // ---------------------------------------------------------------------------
@@ -65,6 +80,7 @@ export function previewTables(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS _os_pv_contacts (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, notes TEXT, tags TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
+    CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
@@ -264,7 +280,10 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       case "MEDIA.import": {
         const r = (args[0] ?? {}) as { url: string; name?: string };
         const name = (r.name ?? new URL(r.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
-        const id = `preview-${crypto.randomUUID()}`;
+        // Recorded (name only) so an action of this preview can take it as
+        // a fileId or an image input; no bytes are fetched or kept.
+        const id = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_files (id, name) VALUES (?, ?)", id, name);
         return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r.url, addedBy: null, addedAt: now, previewUrl: "", publicPath: `/_os/m/${id}/${name}`, public: false, preview: "A preview fetches and stores nothing." };
       }
       default:

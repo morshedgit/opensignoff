@@ -24,7 +24,7 @@ import { mountsOf } from "./mounts.ts";
 import { getContact } from "./crm.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
-import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
+import { PREVIEW_MADE_ID, PREVIEW_STUB_CLASSES, previewContactExists, previewFileExists, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
 
 const FACET = "app";
@@ -661,28 +661,33 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       const links = def.input.filter((f) => f.type === "link" && typeof values[f.name] === "string").map((f) => ({ name: f.name, id: values[f.name] as string, to: f.to!.includes(".") ? f.to! : `${manifest.name}.${f.to}` }));
       const problems: { path: string; message: string }[] = [];
       if (links.length && this.#preview()) {
-        for (const l of links) if (!/^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
+        for (const l of links) if (!PREVIEW_MADE_ID.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
       } else if (links.length) {
         const found = new Map((await getThings(this.env, links.map((l) => l.id))).map((t) => [t.id, t.kind]));
         for (const l of links) if (found.get(l.id) !== l.to) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} that exists` });
       }
       // Issue #288: an image input is a raster image the workspace keeps, the
-      // check of a thing's image field. Files are the workspace's, so a
-      // preview checks them too.
+      // check of a thing's image field. A preview reads no real file: there
+      // only a file the preview imported (MEDIA.import) is one.
       const images = def.input.filter((f) => f.type === "image" && typeof values[f.name] === "string").map((f) => ({ field: f.name, id: values[f.name] as string }));
-      for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
+      if (this.#preview()) {
+        for (const i of images) if (!previewFileExists(this.ctx.storage.sql, i.id)) problems.push({ path: `/${i.field}`, message: `${i.field} must be the id of an image imported in this preview` });
+      } else for (const field of await notRasterImages(this.env, images)) problems.push({ path: `/${field}`, message: notRasterMessage(field) });
       if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
     }
     // Issue #295: an action on a file or a contact (manifest media.actions,
     // contacts.actions) gets the id of one that exists, from every caller.
-    // Files are the workspace's, so a preview checks them too; a preview's
-    // contacts are its own, so there contactId is not looked up.
+    // A preview reads no real table: there a file is one the preview
+    // imported and a contact one the preview's store made.
     const ids = input as Record<string, unknown>;
+    const preview = this.#preview();
     for (const key of mountsOf(manifest, action)) {
       const v = ids[key];
       if (v === undefined) continue;
-      const found = typeof v === "string" && (key === "fileId" ? (await getFile(this.env, v)) !== null : this.#preview() || (await getContact(this.env, v)) !== null);
-      if (!found) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: [{ path: `/${key}`, message: `${key} must be the id of a ${key === "fileId" ? "file" : "contact"} that exists` }] };
+      const file = key === "fileId";
+      const found = typeof v === "string" && (preview ? (file ? previewFileExists : previewContactExists)(this.ctx.storage.sql, v) : file ? (await getFile(this.env, v)) !== null : (await getContact(this.env, v)) !== null);
+      const what = file ? (preview ? "file imported in this preview" : "file that exists") : preview ? "contact made in this preview" : "contact that exists";
+      if (!found) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: [{ path: `/${key}`, message: `${key} must be the id of a ${what}` }] };
     }
     // An action a person runs gets stubs that know who ran it, so a sign-off
     // the action asks for records that person as requester (issue #27).

@@ -256,9 +256,9 @@ export function fileFieldProblem(field: FileFieldDecl, value: unknown): string |
         Array.isArray(value) &&
         value.length >= 1 &&
         value.length <= FILE_TAGS_MAX &&
-        value.every((t) => typeof t === "string" && t.trim() === t && t.length >= 1 && t.length <= FILE_TAG_MAX && !LINE_BREAK.test(t) && !CONTROL_CHAR.test(t)) &&
+        value.every((t) => typeof t === "string" && t.trim() === t && t.length >= 1 && t.length <= FILE_TAG_MAX && !t.includes(",") && !LINE_BREAK.test(t) && !CONTROL_CHAR.test(t)) &&
         new Set(value).size === value.length;
-      return ok ? null : `${field.name} is a tags field: a list of 1 to ${FILE_TAGS_MAX} different tags, each one line of 1 to ${FILE_TAG_MAX} characters with no spaces at either end`;
+      return ok ? null : `${field.name} is a tags field: a list of 1 to ${FILE_TAGS_MAX} different tags, each one line of 1 to ${FILE_TAG_MAX} characters with no comma and no spaces at either end`;
     }
     default:
       return `${(field as { name: string }).name} has an unknown type`;

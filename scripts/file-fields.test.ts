@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import { fileFieldProblem, validateBundle, validateUpgrade, type Bundle, type FileFieldDecl } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { KernelClient, MediaFile, MountAction } from "../src/shell/client.ts";
 import { ContactsView } from "../src/shell/contacts-view.ts";
 import { MediaView } from "../src/shell/media-view.ts";
@@ -28,7 +29,8 @@ function tagger(o: Opts = {}): Bundle {
       version: "1.0.0",
       description: "Alt text, a kind and tags on files; a level on contacts.",
       author: { name: "morshedgit" },
-      scopes: o.scopes ?? ["media.fields", "crm.fields.write", "crm.contacts.write"],
+      scopes: o.scopes ?? ["media.fields", "crm.fields.write", "crm.contacts.write", "media.import"],
+      http: { allowedHosts: ["example.com"] },
       media: o.media ?? {
         fields: [
           { name: "alt", title: "Alt text", type: "text", max: 120 },
@@ -60,6 +62,14 @@ function tagger(o: Opts = {}): Bundle {
         },
         { name: "setLevel", kind: "command", description: "Sets a contact's level.", inputSchema: obj({ contactId: { type: "string" }, level: { type: "string" } }, ["contactId", "level"]) },
         { name: "tagVip", kind: "command", description: "Tags a contact vip.", inputSchema: obj({ email: { type: "string" } }, ["email"]) },
+        {
+          name: "cover",
+          kind: "command",
+          description: "Takes an image.",
+          inputSchema: obj({ image: { type: "string" } }, ["image"]),
+          input: [{ name: "image", title: "Image", type: "image", required: true }],
+        },
+        { name: "grab", kind: "command", description: "Copies a file in.", inputSchema: obj({}) },
         { name: "mine", kind: "query", description: "This plugin's values on a file.", inputSchema: obj({ fileId: { type: "string" } }, ["fileId"]) },
       ],
     }),
@@ -69,6 +79,8 @@ function tagger(o: Opts = {}): Bundle {
       async note(i: { contactId: string; word?: string }) { return "Noted " + (i.word ?? "nothing") + " for " + i.contactId + "."; },
       async setLevel(i: { contactId: string; level: string }, ctx: any) { return ctx.env.CRM.setContactFields(i.contactId, { level: i.level }); },
       async tagVip(i: { email: string }, ctx: any) { return (await ctx.env.CRM.upsertContact({ email: i.email, tags: ["vip"] })).contact.id; },
+      async cover(i: { image: string }) { return "Cover " + i.image + "."; },
+      async grab(_i: unknown, ctx: any) { return (await ctx.env.MEDIA.import({ url: "https://example.com/a.png" })).id; },
       async mine(i: { fileId: string }, ctx: any) { return ctx.env.MEDIA.getFileFields(i.fileId); },
     } };`,
   };
@@ -158,7 +170,7 @@ describe("the validator (issue #295)", () => {
   test("values are checked by type: tags are short, different and trimmed", () => {
     const tags: FileFieldDecl = { name: "tags", title: "Tags", type: "tags" };
     assert.equal(fileFieldProblem(tags, ["a", "b"]), null);
-    for (const bad of [[], ["a", "a"], [" a"], ["x".repeat(41)], "a", [1]]) assert.notEqual(fileFieldProblem(tags, bad), null, JSON.stringify(bad));
+    for (const bad of [[], ["a", "a"], [" a"], ["x".repeat(41)], ["red,blue"], "a", [1]]) assert.notEqual(fileFieldProblem(tags, bad), null, JSON.stringify(bad));
     assert.notEqual(fileFieldProblem({ name: "alt", title: "Alt", type: "text" }, "two\nlines"), null);
     assert.notEqual(fileFieldProblem({ name: "n", title: "N", type: "number", min: 0 }, -1), null);
   });
@@ -228,6 +240,12 @@ describe("the kernel (issue #295)", () => {
     assert.deepEqual(await ids("?f.tagger.kind=photo"), [fileId]);
     assert.deepEqual(await ids("?f.tagger.kind=logo"), []);
     assert.deepEqual(await ids("?text=red%20door"), [fileId]);
+    // Tags are matched as tags, never as their JSON.
+    assert.deepEqual(await ids("?text=%5B"), []);
+    assert.deepEqual(await ids("?text=%22"), []);
+    assert.deepEqual(await ids("?text=doo"), [fileId], "a tag, and the alt text");
+    // A tag with a comma is refused, so a save never splits one in two.
+    assert.equal((await A.post(`/files/${fileId}/fields`, { plugin: "tagger", values: { tags: ["red,blue"] } }, owner)).status, 400);
     assert.deepEqual((await ids("?text=window")).sort(), [otherFile]);
     assert.equal((await A.get("/files?f.tagger.alt=x", staff)).status, 400, "a text field is not a filter");
     assert.equal((await A.get("/files?f.tagger.kind=poster", staff)).status, 400);
@@ -295,6 +313,51 @@ describe("the kernel (issue #295)", () => {
     const list = ((await A.get("/contacts?tag=vip", staff)).body.contacts as { id: string }[]).map((c) => c.id);
     assert.deepEqual(list, [bob]);
     assert.deepEqual((await A.get("/mounts/contacts", staff)).body.filters.tags, ["vip"]);
+  });
+
+  test("a preview reads no real file or contact: only ids made in the preview are taken", async () => {
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "ai" }, owner);
+    assert.equal(t.status, 201, JSON.stringify(t.body));
+    const mcp = new Client({ name: "opensignoff-test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } } as never);
+    await mcp.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    try {
+      const tool = async (name: string, args: Record<string, unknown>) => {
+        const r = (await mcp.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+        return { isError: r.isError === true, value: JSON.parse(r.content.map((c) => c.text).join("")) };
+      };
+      const pv = await tool("preview_plugin", { bundle: tagger() });
+      assert.equal(pv.isError, false, JSON.stringify(pv.value));
+      const call = (action: string, input: Record<string, unknown>) => tool("preview_call_action", { previewId: pv.value.previewId, action, input });
+      const g = await call("grab", {});
+      assert.equal(g.isError, false, JSON.stringify(g.value));
+      const made = g.value.result.value ?? g.value.result.data ?? g.value.result;
+      assert.match(made, /^[0-9a-f-]{36}$/);
+      // fileId: a real file is not one in a preview, nor a made-up id; one
+      // the preview imported is.
+      assert.equal((await call("caption", { fileId: crypto.randomUUID(), text: "x" })).isError, true);
+      const real = await call("caption", { fileId, text: "x" });
+      assert.equal(real.isError, true);
+      assert.match(JSON.stringify(real.value.error), /fileId must be the id of a file imported in this preview/);
+      const ok = await call("caption", { fileId: made, text: "x" });
+      assert.equal(ok.isError, false, JSON.stringify(ok.value));
+      // An image input: the same.
+      const img = await call("cover", { image: fileId });
+      assert.equal(img.isError, true);
+      assert.match(JSON.stringify(img.value.error), /image must be the id of an image imported in this preview/);
+      const cover = await call("cover", { image: made });
+      assert.equal(cover.isError, false, JSON.stringify(cover.value));
+      // contactId: a real contact is not one; one the preview's store made is.
+      const realContact = await call("note", { contactId: ann });
+      assert.equal(realContact.isError, true);
+      assert.match(JSON.stringify(realContact.value.error), /contactId must be the id of a contact made in this preview/);
+      const c = await call("tagVip", { email: "pv@example.com" });
+      assert.equal(c.isError, false, JSON.stringify(c.value));
+      const pvContact = c.value.result.value ?? c.value.result.data ?? c.value.result;
+      const noted = await call("note", { contactId: pvContact, word: "hi" });
+      assert.equal(noted.isError, false, JSON.stringify(noted.value));
+    } finally {
+      await mcp.close().catch(() => {});
+    }
   });
 
   test("an uninstall with its data deletes the values; a fresh install starts with none", async () => {

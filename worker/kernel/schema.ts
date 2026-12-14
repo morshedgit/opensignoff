@@ -589,7 +589,6 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         updated_at TEXT NOT NULL,
         PRIMARY KEY (file_id, plugin, field)
       )`,
-      `CREATE INDEX file_field_values_text ON file_field_values (plugin, field, text_value)`,
       `CREATE TABLE file_field_tags (
         file_id TEXT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
         plugin TEXT NOT NULL,
@@ -598,6 +597,36 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         PRIMARY KEY (file_id, plugin, field, tag)
       )`,
       `CREATE INDEX file_field_tags_tag ON file_field_tags (plugin, field, tag, file_id)`,
+      // How many files and contacts hold each tag, kept by triggers on every
+      // insert and delete (a file's or a contact's cascade too), so the
+      // filters read the top 50 from an index instead of counting every tag
+      // row on each load.
+      `CREATE TABLE file_tag_counts (
+        plugin TEXT NOT NULL,
+        field TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (plugin, field, tag)
+      )`,
+      `CREATE INDEX file_tag_counts_top ON file_tag_counts (plugin, field, n DESC, tag)`,
+      `CREATE TRIGGER file_field_tags_count_in AFTER INSERT ON file_field_tags BEGIN
+        INSERT INTO file_tag_counts (plugin, field, tag, n) VALUES (NEW.plugin, NEW.field, NEW.tag, 1)
+          ON CONFLICT (plugin, field, tag) DO UPDATE SET n = n + 1;
+      END`,
+      `CREATE TRIGGER file_field_tags_count_out AFTER DELETE ON file_field_tags BEGIN
+        UPDATE file_tag_counts SET n = n - 1 WHERE plugin = OLD.plugin AND field = OLD.field AND tag = OLD.tag;
+        DELETE FROM file_tag_counts WHERE plugin = OLD.plugin AND field = OLD.field AND tag = OLD.tag AND n <= 0;
+      END`,
+      `CREATE TABLE contact_tag_counts (tag TEXT PRIMARY KEY, n INTEGER NOT NULL)`,
+      `CREATE INDEX contact_tag_counts_top ON contact_tag_counts (n DESC, tag)`,
+      `INSERT INTO contact_tag_counts (tag, n) SELECT tag, COUNT(*) FROM contact_tags GROUP BY tag`,
+      `CREATE TRIGGER contact_tags_count_in AFTER INSERT ON contact_tags BEGIN
+        INSERT INTO contact_tag_counts (tag, n) VALUES (NEW.tag, 1) ON CONFLICT (tag) DO UPDATE SET n = n + 1;
+      END`,
+      `CREATE TRIGGER contact_tags_count_out AFTER DELETE ON contact_tags BEGIN
+        UPDATE contact_tag_counts SET n = n - 1 WHERE tag = OLD.tag;
+        DELETE FROM contact_tag_counts WHERE tag = OLD.tag AND n <= 0;
+      END`,
     ],
   },
 ];

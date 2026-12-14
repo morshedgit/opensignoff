@@ -290,6 +290,37 @@
   ],
   "sql": "CREATE TABLE contact_field_values(contact_id TEXT NOT NULL REFERENCES contacts(id),plugin TEXT NOT NULL,field TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('text','number','boolean','date','choice')),text_value TEXT,num_value REAL,updated_at TEXT NOT NULL,PRIMARY KEY(contact_id,plugin,field))"
  },
+ "contact_tag_counts": {
+  "columns": [
+   ["tag", "TEXT", 0, null, 1, 0],
+   ["n", "INTEGER", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "contact_tag_counts_top",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["n", 1],
+     ["tag", 0]
+    ],
+    "sql": "CREATE INDEX contact_tag_counts_top ON contact_tag_counts(n DESC,tag)"
+   },
+   {
+    "name": "sqlite_autoindex_contact_tag_counts_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["tag", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE contact_tag_counts(tag TEXT PRIMARY KEY,n INTEGER NOT NULL)"
+ },
  "contact_tags": {
   "columns": [
    ["contact_id", "TEXT", 1, null, 1, 0],
@@ -538,18 +569,6 @@
   ],
   "indexes": [
    {
-    "name": "file_field_values_text",
-    "unique": 0,
-    "origin": "c",
-    "partial": 0,
-    "columns": [
-     ["plugin", 0],
-     ["field", 0],
-     ["text_value", 0]
-    ],
-    "sql": "CREATE INDEX file_field_values_text ON file_field_values(plugin,field,text_value)"
-   },
-   {
     "name": "sqlite_autoindex_file_field_values_1",
     "unique": 1,
     "origin": "pk",
@@ -566,6 +585,43 @@
    ["files", "file_id", "id"]
   ],
   "sql": "CREATE TABLE file_field_values(file_id TEXT NOT NULL REFERENCES files(id)ON DELETE CASCADE,plugin TEXT NOT NULL,field TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('text','longtext','number','boolean','date','choice','tags')),text_value TEXT,num_value REAL,updated_by TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(file_id,plugin,field))"
+ },
+ "file_tag_counts": {
+  "columns": [
+   ["plugin", "TEXT", 1, null, 1, 0],
+   ["field", "TEXT", 1, null, 2, 0],
+   ["tag", "TEXT", 1, null, 3, 0],
+   ["n", "INTEGER", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "file_tag_counts_top",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["field", 0],
+     ["n", 1],
+     ["tag", 0]
+    ],
+    "sql": "CREATE INDEX file_tag_counts_top ON file_tag_counts(plugin,field,n DESC,tag)"
+   },
+   {
+    "name": "sqlite_autoindex_file_tag_counts_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["field", 0],
+     ["tag", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE file_tag_counts(plugin TEXT NOT NULL,field TEXT NOT NULL,tag TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(plugin,field,tag))"
  },
  "files": {
   "columns": [

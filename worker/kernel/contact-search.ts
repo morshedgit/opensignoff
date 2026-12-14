@@ -49,7 +49,9 @@ export async function contactListConditions(env: KernelEnv, q: ContactListFilter
 export type ContactFilterInfo = { tags: string[]; fields: { plugin: string; displayName: string; field: string; title: string; values: string[] }[] };
 export async function contactFilters(env: KernelEnv): Promise<ContactFilterInfo> {
   const db = await database(env);
-  const tags = (await db.prepare("SELECT tag, COUNT(*) AS n FROM contact_tags GROUP BY tag ORDER BY n DESC, tag LIMIT 50").all<{ tag: string }>()).results.map((r) => r.tag).sort();
+  // The 50 tags most contacts hold, from the counts the triggers keep
+  // (schema 0044_file_fields), read through their index.
+  const tags = (await db.prepare("SELECT tag FROM contact_tag_counts ORDER BY n DESC, tag LIMIT 50").all<{ tag: string }>()).results.map((r) => r.tag).sort();
   const fields: ContactFilterInfo["fields"] = [];
   for (const p of await installedPlugins(env)) for (const f of p.manifest.contactFields ?? []) if (f.type === "choice") fields.push({ plugin: p.name, displayName: p.displayName, field: f.name, title: f.title, values: f.options ?? [] });
   return { tags, fields };
