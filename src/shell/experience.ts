@@ -217,6 +217,9 @@ export class ExperienceHost {
 
   #fail(f: Frame, reason: string, message: string): void {
     if (f.done) return;
+    // A frame the page no longer shows (it was drawn again, or the person
+    // went elsewhere) has not failed: it is dropped quietly.
+    if (f.el && f.el.isConnected === false) return this.#drop(f.key);
     f.done = true;
     this.#t.clear(f.timer);
     this.#failed.set(identity(f.spec), reason);

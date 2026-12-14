@@ -215,6 +215,15 @@ describe("the channel", () => {
     assert.deepEqual(s.failed.map((f) => f[2]), ["unresponsive"]);
   });
 
+  test("a frame the page no longer shows is dropped quietly, never logged as failed", () => {
+    const s = setup();
+    s.f.el.connected = false; // the page was drawn again before it said hello
+    s.run(LOAD_MS);
+    assert.equal(s.failed.length, 0);
+    assert.equal(s.changes(), 0);
+    assert.equal(s.host.failure(s.spec), null);
+  });
+
   test("a frame that loads a second document falls back", () => {
     const s = setup();
     s.from({ type: "hello" });
@@ -281,6 +290,16 @@ describe("view modes and panels", () => {
     assert.ok(findAll(page, (e) => e.attrs.class === "experience-strip").length === 1);
     // No panels on files: the core screen as it is.
     assert.ok(byId(await s.x.detail(ME, "file", undefined, "f-1", core), "core"));
+  });
+
+  test("a kind's view modes and panels are only that kind's", async () => {
+    const board: ExperienceInfo = { plugin: "maps", displayName: "Maps", id: "map", title: "Map", mount: "kind.view", kind: "maps.place" };
+    const info: ExperienceInfo = { plugin: "maps", displayName: "Maps", id: "near", title: "Nearby", mount: "thing.panel", kind: "maps.place" };
+    const s = screens([board, info]);
+    assert.ok(byId(await s.x.list(ME, "kind", "maps.place", core), "experience-mode-maps-map"));
+    assert.equal(byId(await s.x.list(ME, "kind", "shop.order", core), "experience-modes"), undefined);
+    assert.ok(byId(await s.x.detail(ME, "thing", "maps.place", "t-1", core), "experience-tab-maps-near"));
+    assert.equal(byId(await s.x.detail(ME, "thing", "shop.order", "t-1", core), "experience-tabs"), undefined);
   });
 
   test("the Media route gets the switcher when a plugin adds a view", async () => {

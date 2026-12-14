@@ -157,7 +157,9 @@ const EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
 export const MAX_EXPERIENCE_BYTES = 256 * 1024;
 // The kernel puts the code inside a <script> element: text that would end
 // it or open an HTML comment in it is refused, never rewritten.
-export const EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--/i;
+// NUL is refused too: the HTML parser changes it, so the script's hash in
+// the CSP would no longer match.
+export const EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
 // The kind a kind.view or thing.panel names, as its full name.
 export const experienceKind = (plugin: string, kind: string): string => (kind.includes(".") ? kind : `${plugin}.${kind}`);
 
@@ -435,7 +437,7 @@ function checkExperienceFiles(files: Bundle, m: Manifest | undefined, add: Add):
     if (m && !declared.has(id)) add("experience.file", file, "", `no experience in the manifest has the id "${id}"`);
     if (new TextEncoder().encode(text).length > MAX_EXPERIENCE_BYTES) add("experience.too-large", file, "", `an experience's code is at most ${MAX_EXPERIENCE_BYTES} bytes`);
     const brk = EXPERIENCE_SCRIPT_BREAK.exec(text);
-    if (brk) add("experience.script-break", file, `line ${text.slice(0, brk.index).split("\n").length}`, `the code may not contain "${brk[0]}": the kernel runs it inside a <script> element (write "<\\/script" or "<\\!--" in a string)`);
+    if (brk) add("experience.script-break", file, `line ${text.slice(0, brk.index).split("\n").length}`, brk[0] === "\u0000" ? "the code may not contain a NUL character" : `the code may not contain "${brk[0]}": the kernel runs it inside a <script> element (write "<\\/script" or "<\\!--" in a string)`);
   }
   (m?.experiences ?? []).forEach((e, i) => {
     if (typeof files[experienceFile(e.id)] !== "string") add("experience.file", "manifest.json", `/experiences/${i}/id`, `the bundle has no ${experienceFile(e.id)} for this experience`);

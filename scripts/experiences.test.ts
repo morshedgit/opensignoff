@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
-import { CallWindow, EXPERIENCE_BOOTSTRAP } from "../worker/kernel/experience.ts";
+import { CallWindow, EXPERIENCE_BOOTSTRAP, experienceResponse } from "../worker/kernel/experience.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
 
@@ -125,6 +125,15 @@ describe("the validator", () => {
   });
 });
 
+test("code with CRLF is served and hashed with LF, as the browser's parser hashes it", async () => {
+  const r = (await experienceResponse({ origin: "https://admin.example.com", code: "var a = 1;\r\nvar b = 2;\rvar c = 3;\n", style: "", root: "<html>" }))!;
+  const lf = "var a = 1;\nvar b = 2;\nvar c = 3;\n";
+  assert.ok((await r.text()).includes(`<script>${lf}</script>`));
+  assert.ok(r.headers.get("content-security-policy")!.includes(`'sha256-${createHash("sha256").update(lf).digest("base64")}'`));
+  assert.equal(await experienceResponse({ origin: "https://admin.example.com", code: "x\u0000", style: "", root: "<html>" }), null);
+  assert.ok(codes(validateBundle(gallery({ galleryJs: "var s = '\u0000';" }))).includes("experience.script-break"));
+});
+
 test("the call budget counts per key and frees up after its window", () => {
   const w = new CallWindow(3, 1000);
   assert.deepEqual([1, 2, 3, 4].map(() => w.admit("a", 0)), [true, true, true, false]);
@@ -231,6 +240,8 @@ describe("on a kernel", () => {
       const r = await call(owner, "gallery", "gallery", { op, args: [] });
       assert.equal(r.status, 400, op);
     }
+    // An action is named as in a manifest, nothing longer or stranger.
+    for (const action of ["x".repeat(200), "../count", 3]) assert.equal((await call(owner, "gallery", "gallery", { action, input: {} })).status, 400);
   });
 
   test("an action runs only when the experience lists it and the person's role may run it", async () => {

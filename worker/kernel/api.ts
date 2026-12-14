@@ -558,6 +558,7 @@ route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
   if (!reason) return apiError(400, "input.invalid", `reason must be one of ${Object.keys(FAILURE_REASONS).join(", ")}.`);
   const message = typeof body.message === "string" ? body.message.slice(0, 500) : "";
   const user = c.get("user");
+  if (!(await plugins(c.env, name).experienceFailureAdmit(user.id, id))) return c.json({ logged: false });
   await pluginLog(c.env, name, "experience.failed", `The experience ${id} (${MOUNT_WORDS[x.decl.mount]}) ${FAILURE_REASONS[reason]}, so the app showed its own screen.`, { experience: id, reason, ...(message ? { message } : {}), userId: user.id });
   return c.json({ logged: true });
 });

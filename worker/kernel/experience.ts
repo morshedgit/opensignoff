@@ -46,7 +46,8 @@ export const MAX_CHANNEL_BODY = 16 * 1024;
 // What the request body asked for, or why it is not a call.
 export function parseChannelCall(body: Record<string, unknown>): ChannelCall | string {
   if (JSON.stringify(body).length > MAX_CHANNEL_BODY) return `A call is at most ${MAX_CHANNEL_BODY} bytes.`;
-  if (typeof body.action === "string") {
+  if (body.action !== undefined) {
+    if (typeof body.action !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(body.action)) return "action must be the name of one of the plugin's actions.";
     const input = body.input ?? {};
     if (!input || typeof input !== "object" || Array.isArray(input)) return "input must be an object.";
     return { kind: "action", name: body.action, input: input as Record<string, unknown> };
@@ -210,8 +211,11 @@ export const EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(),
 // refuses such a bundle; this is the kernel's own check).
 export async function experienceResponse(o: { origin: string; code: string; style: string; root: string }): Promise<Response | null> {
   if (EXPERIENCE_SCRIPT_BREAK.test(o.code)) return null;
-  const hashes = [await scriptHash(EXPERIENCE_BOOTSTRAP), await scriptHash(o.code)];
-  const html = `<!DOCTYPE html>${o.root}<head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${o.style}<script>${EXPERIENCE_BOOTSTRAP}</script></head><body><script>${o.code}</script></body></html>`;
+  // The HTML parser turns CRLF and a lone CR into LF before the browser
+  // hashes a script, so the code is hashed and served with LF only.
+  const code = o.code.replace(/\r\n?/g, "\n");
+  const hashes = [await scriptHash(EXPERIENCE_BOOTSTRAP), await scriptHash(code)];
+  const html = `<!DOCTYPE html>${o.root}<head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${o.style}<script>${EXPERIENCE_BOOTSTRAP}</script></head><body><script>${code}</script></body></html>`;
   return new Response(html, {
     headers: {
       "content-type": "text/html; charset=utf-8",

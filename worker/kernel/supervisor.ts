@@ -735,6 +735,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // with the person as actor, so its roles and inputs are checked as for
   // every action.
   #frameCalls = new CallWindow();
+  // At most 5 failure lines a minute per person and experience, so a page
+  // that reports failures in a loop cannot flood the log.
+  #frameFailures = new CallWindow(5, 60_000);
+  experienceFailureAdmit(userId: string, experience: string): boolean {
+    return this.#frameFailures.admit(`${userId}/${experience}`);
+  }
   async experienceCall(experience: string, call: ChannelCall, actor: { userId: string; role: Role }): Promise<{ ok: true; result: unknown } | { ok: false; status: number; code: string; error: string }> {
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 404, code: "plugin.unknown", error: "This plugin is not installed." };
