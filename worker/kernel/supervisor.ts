@@ -16,7 +16,8 @@ import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { activateOnInstall } from "./appearance.ts";
 import { clearLeftoverFields, declaredFields, deleteFieldValuesOf } from "./contact-fields.ts";
-import { deletePluginThings } from "./store.ts";
+import { deletePluginThings, getThings } from "./store.ts";
+import { actionInputProblems, withoutEmptyInputs } from "./kinds.ts";
 import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_STUB_CLASSES, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -630,8 +631,32 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if ((meta.origin === "ui" || meta.origin === "mcp") && def.roles !== undefined && !(meta.actor && roleMayRun(def, meta.actor.role))) {
       return { ok: false, status: 403, error: `action ${action} of plugin ${manifest.name} may be run only by: ${def.roles.join(", ")}` };
     }
+    // Issue #289: inputs declared as fields are checked by their field type,
+    // and an empty optional one ("" or null) is left out, from every caller,
+    // before the inputSchema sees the input.
+    if (def.input) {
+      const fields = def.input.map((f) => ({ ...f, ...(f.to ? { to: f.to.includes(".") ? f.to : `${manifest.name}.${f.to}` } : {}) }));
+      const problems = actionInputProblems(fields, input);
+      if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+      input = withoutEmptyInputs(fields, input);
+    }
     const errors = validateSchema(def.inputSchema as JsonSchema, input);
     if (errors.length > 0) return { ok: false, status: 400, error: "input does not match the action's inputSchema", errors };
+    // A link input names a thing of its kind that exists. A preview reads
+    // nothing real: there only an id the preview's store gave
+    // ("preview-<uuid>") is one.
+    if (def.input) {
+      const values = input as Record<string, unknown>;
+      const links = def.input.filter((f) => f.type === "link" && typeof values[f.name] === "string").map((f) => ({ name: f.name, id: values[f.name] as string, to: f.to!.includes(".") ? f.to! : `${manifest.name}.${f.to}` }));
+      const problems: { path: string; message: string }[] = [];
+      if (links.length && this.#preview()) {
+        for (const l of links) if (!/^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(l.id)) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} made in this preview` });
+      } else if (links.length) {
+        const found = new Map((await getThings(this.env, links.map((l) => l.id))).map((t) => [t.id, t.kind]));
+        for (const l of links) if (found.get(l.id) !== l.to) problems.push({ path: `/${l.name}`, message: `${l.name} must be the id of a ${l.to} that exists` });
+      }
+      if (problems.length > 0) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: problems };
+    }
     // An action a person runs gets stubs that know who ran it, so a sign-off
     // the action asks for records that person as requester (issue #27).
     // Kernel-known, never from the input. It does not decide who may approve.
@@ -660,11 +685,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   // A page's queries in one supervisor call (issue #266): each named query
-  // action runs with `{}` as its input, side by side, each as its own call
+  // action runs with `input` (`{}` for a page; `{ id }` for a thing's related
+  // records, issue #289), side by side, each as its own call
   // with its own stubs and the same checks as callAction. Only actions of
   // kind "query" are run; a command is refused for that item alone, and one
   // item failing leaves the others. `supervisor` is the whole batch's time.
-  async callQueries(names: string[], meta: Omit<ActionMeta, "plugin">): Promise<{ ok: true; results: QueryResult[]; supervisor: number } | Refusal> {
+  async callQueries(names: string[], meta: Omit<ActionMeta, "plugin">, input: Record<string, unknown> = {}): Promise<{ ok: true; results: QueryResult[]; supervisor: number } | Refusal> {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
@@ -673,7 +699,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
         const def = manifest.actions.find((a) => a.name === name);
         if (def && def.kind !== "query") return { ok: false, status: 422, error: `action ${name} of plugin ${manifest.name} is not a query` };
         try {
-          return await this.callAction(name, {}, meta);
+          return await this.callAction(name, input, meta);
         } catch (err) {
           return { ok: false, status: 500, error: errorMessage(err) };
         }

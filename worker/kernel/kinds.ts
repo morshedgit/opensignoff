@@ -3,7 +3,7 @@
 // is a description: its fields, each with a type the store knows how to
 // check. Pure: the kernel, the preview and the tests load it without a
 // runtime.
-import type { TriggerDecl } from "../../contract/v0/validate.ts";
+import type { RelatedDecl, TriggerDecl } from "../../contract/v0/validate.ts";
 
 export type FieldType = "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json";
 export const FIELD_TYPES: readonly FieldType[] = ["text", "longtext", "html", "number", "boolean", "choice", "date", "link", "json"];
@@ -38,11 +38,16 @@ export type Kind = {
   approval?: KindApproval;
   // How the app lays out one thing's screen (issue #260, docs/store.md
   // section 1): summary fields first, then groups that fold.
-  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[] };
+  // Issue #289: `related` tables and `actions` buttons on that screen (the
+  // actions resolved as the list's are).
+  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: KindAction[] };
+  // Issue #289: StatCard ids of the plugin's ui.json, shown above the list.
+  stats?: string[];
   fields: FieldDecl[];
 };
 export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
-export type KindAction = { name: string; title: string; roles?: string[] };
+// `input` (issue #289): what a person gives when they run it, as fields.
+export type KindAction = { name: string; title: string; roles?: string[]; input?: FieldDecl[] };
 
 export const NAME_MAX = 120;
 export const DATA_MAX_BYTES = 64 * 1024;
@@ -121,6 +126,35 @@ export function mergeData(kind: Kind, before: Record<string, unknown>, patch: un
   for (const f of kind.fields) if (f.required && (data[f.name] === undefined || data[f.name] === null)) problems.push(`${f.name} is required`);
   if (problems.length === 0 && new TextEncoder().encode(JSON.stringify(data)).length > DATA_MAX_BYTES) problems.push(`a ${kind.name} may hold at most ${DATA_MAX_BYTES} bytes`);
   return { data, problems };
+}
+
+// Issue #289: an action's input against the fields it declares, before the
+// plugin is called. Each value is checked as a store field of its type; an
+// empty value ("", null or missing) is a problem only for a required field.
+// Link fields are only shaped here: the caller checks that each exists.
+export function actionInputProblems(fields: readonly FieldDecl[], input: unknown): { path: string; message: string }[] {
+  const out: { path: string; message: string }[] = [];
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+  for (const f of fields) {
+    const v = obj[f.name];
+    if (v === undefined || v === null || v === "") {
+      if (f.required) out.push({ path: `/${f.name}`, message: `${f.name} is required` });
+      continue;
+    }
+    const p = fieldProblem(f, v);
+    if (p) out.push({ path: `/${f.name}`, message: p });
+  }
+  return out;
+}
+
+// The input without its empty optional fields ("" or null), so every
+// caller hands the plugin what the app's dialog does. Call it after
+// actionInputProblems, which refuses an empty required one.
+export function withoutEmptyInputs(fields: readonly FieldDecl[], input: unknown): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const out = { ...(input as Record<string, unknown>) };
+  for (const f of fields) if (out[f.name] === "" || out[f.name] === null) delete out[f.name];
+  return out;
 }
 
 // The link fields of a thing and the ids they hold.
