@@ -401,9 +401,9 @@ describe("approval inbox", () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: [{ path: "/spring-sale", plugin: "pages" }] }, purpose: "transactional", subject: "Welcome" }));
     const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
-    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to each person who sends the form on /spring-sale, published by plugin pages, which the plugin may send each time one comes in, requested by plugin event-checkin');
+    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to the person each time someone sends the form on /spring-sale, published by plugin pages, which the plugin may send each time it happens, requested by plugin event-checkin');
     assert.equal(textContent(byId(card, `trigger-${id}`)), "when someone sends the form on /spring-sale, published by plugin pages");
-    assert.match(textContent(byId(card, `on-trigger-${id}`)), /^If you approve, this item sends each time its trigger fires: when someone sends .*the plugin may email that person, once per post, with no further sign-off/);
+    assert.match(textContent(byId(card, `on-trigger-${id}`)), /^If you approve, this item sends each time its trigger fires: when someone sends .*the plugin may email that person, once per post and at most 3 posts a day, with no further sign-off/);
     assert.doesNotMatch(textContent(card), /automation/i, "the core does not name what the plugin calls it");
     const anyId = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: "*" }, purpose: "transactional", subject: "Any" }));
     const anyCard = byId(await shell.render(parseHash("#/approvals")), `approval-${anyId}`);

@@ -121,7 +121,7 @@ describe("an automation in one plugin answers a page another plugin published", 
     const c = await card(approvalId);
     assert.deepEqual(c.payload.on, { event: "form.sent", filter: [{ path: SALE, plugin: "pages-a" }] });
     assert.deepEqual(approvalProblems(c), [], "the shell offers Approve");
-    assert.match((await k.get(`/test/approvals/${approvalId}`)).body.title, new RegExp(`an email to each person who sends the form on ${SALE}, published by plugin pages-a`));
+    assert.match((await k.get(`/test/approvals/${approvalId}`)).body.title, new RegExp(`an email to the person each time someone sends the form on ${SALE}, published by plugin pages-a`));
     await approve(approvalId);
   });
 
@@ -281,7 +281,7 @@ describe("a plugin without forms.read names only its own pages", () => {
     const c = await card(t.approvalId);
     assert.deepEqual(c.payload.on, { event: "form.sent", filter: "*", plugin: O });
     assert.deepEqual(approvalProblems(c), []);
-    assert.match((await k.get(`/test/approvals/${t.approvalId}`)).body.title, new RegExp(`an email to each person who sends any form on a page plugin ${O} publishes`));
+    assert.match((await k.get(`/test/approvals/${t.approvalId}`)).body.title, new RegExp(`an email to the person each time someone sends any form on a page plugin ${O} publishes`));
     await approve(t.approvalId);
     const token = await tokenOf(OWN);
     await sleep(3100);

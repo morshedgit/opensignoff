@@ -37,7 +37,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, knownTrigger, TRIGGER_FIRINGS_PER_DAY, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -503,7 +503,7 @@ function headlineOf(a: ShellApproval): HeadPart[] | string {
       const email = p.purpose === "marketing" || p.purpose === "transactional" ? `${p.purpose} email` : "email";
       const from = isObj(p.sender) ? `, from ${senderLine(p.sender)}` : "";
       return [...what, p.on
-        ? `: a ${email} to each person who sends ${one(triggerText(p.on))}${from}, which the plugin may send each time one comes in, requested by ${who}`
+        ? `: a ${email} to the person each time ${one(triggerText(p.on))}${from}, which the plugin may send each time it happens, requested by ${who}`
         : `: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`];
     }
     case "page_publish":
@@ -562,12 +562,9 @@ export function approvalProblems(a: ShellApproval): string[] {
   return out;
 }
 
-// Issue #276: a frozen trigger as the kernel makes it.
-function isTrigger(t: unknown): boolean {
-  if (!isObj(t) || t.event !== "form.sent" || (t.plugin !== undefined && !isStr(t.plugin))) return false;
-  const f = t.filter as unknown;
-  return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => isObj(x) && isStr(x.path) && isStr(x.plugin)));
-}
+// Issues #276 and #308: a frozen trigger as the kernel makes it, one that
+// reads in plain words.
+const isTrigger = knownTrigger;
 
 export function payloadProblems(p: ApprovalPayload): string[] {
   if (!isObj(p)) return ["The request is missing."];
@@ -810,8 +807,10 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           "p",
           { class: "notice", id: `on-trigger-${approvalId}` },
           "If you approve, this item sends each time its trigger fires: ",
-          h("strong", { id: `trigger-${approvalId}` }, "when someone sends ", one(triggerText(p.on))),
-          ", the plugin may email that person, once per post, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.",
+          h("strong", { id: `trigger-${approvalId}` }, "when ", one(triggerText(p.on))),
+          isObj(p.on) && p.on.event === "form.sent"
+            ? `, the plugin may email that person, once per post and at most ${TRIGGER_FIRINGS_PER_DAY} posts a day, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.`
+            : `, the plugin may email that person, once each time and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
     h(

@@ -29,7 +29,7 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, TRIGGER_FIRINGS_PER_DAY, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
@@ -150,13 +150,9 @@ function filesLines(files: unknown): string[] {
   return ["", "Files it uses, public on your site once approved:", ...list.map((f) => `- ${String(f.name)} (${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes)`)];
 }
 
-// Issue #276: a frozen trigger as the kernel makes it (the shell's isTrigger).
-function isFrozenTrigger(t: unknown): t is FrozenTrigger {
-  const o = t as { event?: unknown; filter?: unknown; plugin?: unknown } | null;
-  if (!o || typeof o !== "object" || o.event !== "form.sent" || (o.plugin !== undefined && typeof o.plugin !== "string")) return false;
-  const f = o.filter;
-  return f === "*" || (Array.isArray(f) && f.length > 0 && f.every((x) => !!x && typeof x === "object" && typeof x.path === "string" && typeof x.plugin === "string"));
-}
+// Issues #276 and #308: a frozen trigger as the kernel makes it, one that
+// reads in plain words (the shell's isTrigger).
+const isFrozenTrigger = (t: unknown): t is FrozenTrigger => knownTrigger(t);
 
 export function cardSummary(a: Approval, payload: Record<string, unknown>): string | null {
   const p = payload as Record<string, unknown> & { kind?: string };
@@ -169,7 +165,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       // shell offers no Approve on it.
       if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
-      if (p.on) lines.push(`It sends each time its trigger fires: once approved, when someone sends ${triggerText(p.on as FrozenTrigger)}, the plugin may email that person, once per post, with no further sign-off.`);
+      if (p.on) lines.push(`It sends each time its trigger fires: once approved, when ${triggerText(p.on)}, the plugin may email that person, once ${(p.on as FrozenTrigger).event === "form.sent" ? "per post" : "each time"} and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);

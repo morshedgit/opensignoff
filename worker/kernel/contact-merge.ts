@@ -22,13 +22,14 @@
 //   never moves: a merge never creates consent. Form consent records of
 //   `other` go with it.
 // One D1 batch, so it happens whole or not at all. Then one timeline entry
-// on `keep`, and crm.contact.updated for it.
+// on `keep`, crm.contact.updated for it, and its contact events (issue
+// #308): the tags and the fields it gained. No event is raised for the
+// other contact.
 import { CORE_REQUESTER } from "./approvals.ts";
 import { standingStop } from "./consent.ts";
 import type { Contact } from "../../contract/v0/types.ts";
 import * as crm from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { emitCoreEvent } from "./events.ts";
 import { database } from "./schema.ts";
 
 export class MergeInputError extends Error {
@@ -57,6 +58,15 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
   const stops = (await db.prepare("SELECT COUNT(*) AS n FROM contact_consents WHERE contact_id = ? AND basis = 'withdrawn'").bind(other.id).first<{ n: number }>())!.n;
   // The kept contact takes the other's address only when it has none.
   const takesStoppedAddress = !keep.email && !!other.email && (await standingStop(env, other.id, "email")) !== null;
+  // Issue #308: what `keep` gains, for its contact events: the other's
+  // plugin field values where it has none.
+  const valueKeys = (await db.prepare("SELECT contact_id, plugin, field FROM contact_field_values WHERE contact_id IN (?, ?)").bind(keep.id, other.id).all<{ contact_id: string; plugin: string; field: string }>()).results;
+  const keptKeys = new Set(valueKeys.filter((v) => v.contact_id === keep.id).map((v) => `${v.plugin}.${v.field}`));
+  const gainedFields = [
+    ...(["name", "email", "phone", "notes"] as const).filter((f) => next[f] !== keep[f]),
+    ...valueKeys.filter((v) => v.contact_id === other.id && !keptKeys.has(`${v.plugin}.${v.field}`)).map((v) => `${v.plugin}.${v.field}`),
+  ];
+  const keepTags = JSON.parse(keep.tags) as string[];
   const MERGED = "The contact was merged into another after this was approved, so its email was not sent.";
   const r = await db.batch([
     db.prepare("UPDATE timeline SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
@@ -90,6 +100,6 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
     summary: `A workspace user merged another contact into this one${by.plugin ? `, asked for by the editor of plugin ${by.plugin}` : ""}`,
     data: { by: by.userId, ...(by.plugin ? { plugin: by.plugin, experience: by.experience ?? null } : {}), merged, timelineEntries: timeline, stops },
   });
-  await emitCoreEvent(env, "crm.contact.updated", { contactId: keep.id, by: CORE_REQUESTER }, CORE_REQUESTER, null);
+  await crm.contactEvents(env, { type: "crm.contact.updated", payload: { contactId: keep.id, by: CORE_REQUESTER } }, keep.id, CORE_REQUESTER, { tagsAdded: tags.filter((t) => !keepTags.includes(t)), fields: gainedFields }, CORE_REQUESTER, null);
   return { contact: (await crm.getContact(env, keep.id))!, merged, moved: { timeline, stops } };
 }

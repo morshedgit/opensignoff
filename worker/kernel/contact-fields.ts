@@ -24,10 +24,14 @@
 //   database (uninstall with deleteData, the Owner's delete, the alarm, a
 //   clean reinstall) and come back with a restore.
 // - Deleting a contact on request deletes its values (deletion.ts).
+// - Issue #308: a write that changes values raises crm.contact.field_changed
+//   with their names. Deleting values with the plugin's database or with the
+//   contact raises none: no contact is told a field changed by an uninstall
+//   or a deletion.
 import { contactFieldProblem, type ContactFieldDecl, type ContactFieldValue, type Manifest } from "../../contract/v0/validate.ts";
-import { CrmInputError, isPlainObject } from "./crm.ts";
+import { contactEvents, CrmInputError, isPlainObject } from "./crm.ts";
 import type { KernelEnv } from "./env.ts";
-import { emitCoreEvent, type Cause } from "./events.ts";
+import type { Cause } from "./events.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 
@@ -115,7 +119,7 @@ export async function setOwnFields(env: KernelEnv, manifest: Manifest, contactId
   // A contact deleted since the check: the insert fails on its foreign key
   // and nothing is written.
   await db.batch([...stmts, db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").bind(now, contactId)]);
-  await emitCoreEvent(env, "crm.contact.updated", { contactId, by: manifest.name, fields: changed.map((n) => `${manifest.name}.${n}`) }, manifest.name, cause);
+  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId, by: manifest.name, fields: changed.map((n) => `${manifest.name}.${n}`) } }, contactId, manifest.name, { fields: changed.map((n) => `${manifest.name}.${n}`) }, manifest.name, cause);
   return ownValues(env, manifest, contactId);
 }
 
