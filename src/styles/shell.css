@@ -7,8 +7,8 @@
    Google Fonts), and the icons are the shell's own files: nothing else loads
    from another origin.
 
-   A state is never shown by colour alone: badges and notices carry a drawn
-   mark as well as their words.
+   A state is never shown by colour alone: a badge says its state in words
+   beside its dot, and a notice carries a drawn mark as well as its words.
 
    Themes (issue #259): the design values are the --os-* custom properties
    below, with the app's own look as their values (contract/v0/theme.ts

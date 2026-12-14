@@ -453,7 +453,7 @@ export class Shell {
       h("button", { type: "button", class: "scrim", id: "menu-scrim", "aria-label": "Close the menu", hidden: true }),
       // Issue #280: the page is an inset panel that scrolls on its own, the
       // top bar sticky at its top.
-      h("div", { class: "col", id: "page" }, topBar(crumbsOf(route, nav, framed, tabs), frame, this.#mac), h("main", { class: "content", id: "content" }, this.#noticesNode(), settings, framed)),
+      h("div", { class: "col", id: "page" }, topBar(crumbsOf(route, nav, framed, tabs), frame, this.#mac), h("div", { class: "content", id: "content" }, this.#noticesNode(), settings, framed)),
     );
   }
 
