@@ -483,7 +483,15 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
 }
 
-route("GET", "/plugins/:name/views/:id", ANY_ROLE, (c) => viewFrame(c, c.req.param("name")!, c.req.param("id")!, {}));
+// A View that is one of the plugin's display slots (a kind's list.empty or
+// detail.view, issue #301) runs read-only, as a card does, wherever it is
+// shown: drawing it changes nothing.
+route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
+  const name = c.req.param("name")!;
+  const id = c.req.param("id")!;
+  const slot = (await allKinds(c.env)).some((k) => k.owner === name && (k.list?.empty === id || k.detail?.view === id));
+  return viewFrame(c, name, id, {}, slot);
+});
 
 // ---------------------------------------------------------------------------
 // Appearance (issue #259, docs/kernel.md section 26): the active theme and
@@ -1047,13 +1055,13 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
 
 // The kind's main View for one thing (detail.view, issue #301), for a
 // sealed frame on its screen (docs/store.md section 8): the View's source
-// action run for this thing with { id }, as the signed-in user.
+// action run for this thing with { id }, as the signed-in user, read-only.
 route("GET", "/store/:kind/:id/view", ANY_ROLE, async (c) => {
   try {
     const kind = await kindNamed(c.env, c.req.param("kind")!);
     if (!kind.detail?.view) return apiError(404, "view.unknown", `${kind.name} names no detail.view.`);
     const t = await readThing(c.env, kind.name, c.req.param("id")!);
-    return await viewFrame(c, kind.owner, kind.detail.view, { id: t.thing.id });
+    return await viewFrame(c, kind.owner, kind.detail.view, { id: t.thing.id }, true);
   } catch (err) {
     return thingError(err);
   }

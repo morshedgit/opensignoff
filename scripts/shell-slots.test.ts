@@ -261,7 +261,11 @@ describe("a card in its shadow root (issue #301)", () => {
     g.CSSStyleSheet = Sheet;
     try {
       const doc = new Doc();
-      const host = toDom(pluginCard(content, "#/store/shelf.note/n-1", ["fallback"]), doc as unknown as Document) as unknown as El;
+      const frame = toDom(pluginCard(content, "#/store/shelf.note/n-1", ["fallback"]), doc as unknown as Document) as unknown as El;
+      // The app's frame clips the host, whatever the card's CSS does to it.
+      assert.equal(frame.getAttribute("class"), "slot-card-frame");
+      assert.equal(frame.childNodes.length, 1);
+      const host = frame.childNodes[0] as El;
       assert.equal(host.getAttribute("class"), "slot-card");
       const root = host.shadow!;
       assert.ok(root, "a shadow root");
@@ -287,6 +291,10 @@ describe("a card in its shadow root (issue #301)", () => {
     assert.ok(used.length >= 2);
     for (const v of used) assert.match(css, new RegExp(`^\\s*${v}:`, "m"), `${v} is defined by the app's theme`);
     assert.doesNotMatch(CARD_BASE_CSS, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+    // The frame clips the card's host to its place; the host cannot outgrow it.
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    for (const d of ["overflow: clip", "contain: paint", "max-width: 100%", "max-height: 32rem"]) assert.ok(rule(".slot-card-frame").includes(d), d);
+    for (const d of ["box-sizing: border-box", "max-width: 100%", "margin: 0", "inset: auto", "overflow: hidden"]) assert.ok(rule(".slot-card").includes(d), d);
     const rules = css.split("\n").filter((l) => /^\.(slot-card|kind-empty|empty-frame|code-panel|code-ids)\b/.test(l));
     assert.ok(rules.length >= 5, "the slot rules");
     for (const r of rules) assert.doesNotMatch(r, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|\b(white|black)\b/i, r);

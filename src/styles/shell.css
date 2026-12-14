@@ -310,7 +310,8 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 /* Issue #301: a plugin's card in its shadow root. The host is a box of its
    own: it clips what the card draws, keeps its stacking and layout inside,
    and a click on it opens the thing (card-host.ts). */
-.slot-card { position: relative; inset: auto; z-index: 1; display: block; width: auto; min-width: 0; margin: 0; overflow: hidden; contain: content; isolation: isolate; max-height: 32rem; border-radius: 8px; box-shadow: none; outline: none; cursor: pointer; }
+.slot-card-frame { display: block; position: relative; min-width: 0; max-width: 100%; max-height: 32rem; overflow: clip; contain: paint; border-radius: 8px; }
+.slot-card { box-sizing: border-box; max-width: 100%; position: relative; inset: auto; z-index: 1; display: block; width: auto; min-width: 0; margin: 0; overflow: hidden; contain: content; isolation: isolate; max-height: 32rem; border-radius: 8px; box-shadow: none; outline: none; cursor: pointer; }
 .kind-empty { margin: var(--pad) 0 0; }
 .empty-frame { display: block; width: 100%; height: 360px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
 .code-panel summary { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

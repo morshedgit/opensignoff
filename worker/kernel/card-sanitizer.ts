@@ -155,6 +155,10 @@ function locator(text: string, prefix = ""): (at: number) => string {
 // after CR LF and CR become LF (as the browser's input stream does).
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+// Bidi embeddings, overrides and isolates: text that reads one way and is
+// stored another (a link that shows "moc.elpmaxe"). Refused, written or as
+// a character reference.
+const BIDI = /[\u202a-\u202e\u2066-\u2069]/;
 
 // --- Character references -----------------------------------------------------
 
@@ -190,10 +194,10 @@ function decode(raw: string, problems: Problems, where: (offset: number) => stri
     let ch: string | undefined;
     if (ref[0] === "#") {
       const n = ref[1] === "x" || ref[1] === "X" ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
-      const allowed = n === 9 || n === 10 || (n >= 0x20 && n < 0x7f) || (n > 0x9f && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff));
+      const allowed = n === 9 || n === 10 || (n >= 0x20 && n < 0x7f) || (n > 0x9f && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) && !BIDI.test(String.fromCodePoint(n)));
       if (allowed) ch = String.fromCodePoint(n);
       else {
-        problems.add("card.entity", `The character reference &${ref}; is a control character, a surrogate or out of range.`, where(base + i));
+        problems.add("card.entity", `The character reference &${ref}; is a control or bidi character, a surrogate or out of range.`, where(base + i));
         ok = false;
       }
     } else if (Object.hasOwn(NAMED, ref)) ch = NAMED[ref];
@@ -673,13 +677,23 @@ function tokenizeCss(css: string, problems: Problems, where: (at: number) => str
 type CssCtx = { problems: Problems; where: (at: number) => string };
 
 const significant = (x: Tok | undefined) => x !== undefined && x.t !== "ws" && x.t !== "comment";
-function nextSig(toks: Tok[], k: number): Tok | undefined {
-  for (let j = k + 1; j < toks.length; j++) if (significant(toks[j])) return toks[j];
-  return undefined;
-}
-function prevSig(toks: Tok[], k: number): Tok | undefined {
-  for (let j = k - 1; j >= 0; j--) if (significant(toks[j])) return toks[j];
-  return undefined;
+// For each token, the nearest significant token after it and before it,
+// worked out once, so a run of whitespace and comments is checked in linear
+// time (a scan from each one was quadratic: 20 KB of `/**/` took 110 ms).
+function sigNeighbours(toks: Tok[]): { next: (Tok | undefined)[]; prev: (Tok | undefined)[] } {
+  const next: (Tok | undefined)[] = new Array(toks.length);
+  const prev: (Tok | undefined)[] = new Array(toks.length);
+  let seen: Tok | undefined;
+  for (let j = toks.length - 1; j >= 0; j--) {
+    next[j] = seen;
+    if (significant(toks[j])) seen = toks[j];
+  }
+  seen = undefined;
+  for (let j = 0; j < toks.length; j++) {
+    prev[j] = seen;
+    if (significant(toks[j])) seen = toks[j];
+  }
+  return { next, prev };
 }
 
 // Type selectors may name only what a card can hold, and :host (the card's
@@ -710,6 +724,7 @@ function checkSelector(toks: Tok[], ctx: CssCtx) {
     started = false;
   };
   const comb = (x?: Tok) => x?.t === "," || (x?.t === "delim" && ">+~".includes(x.v));
+  const sig = sigNeighbours(toks);
   for (let k = 0; k < toks.length && !problems.full; k++) {
     const tk = toks[k];
     const prev = toks[k - 1];
@@ -735,8 +750,8 @@ function checkSelector(toks: Tok[], ctx: CssCtx) {
     const depth = frames.length;
     if (depth > 0 && !(tk.t === "function" && depth === 1)) continue;
     if (tk.t === "ws" || tk.t === "comment") {
-      const next = nextSig(toks, k);
-      if (started && next && !comb(next) && !comb(prevSig(toks, k))) endCompound(k);
+      const next = sig.next[k];
+      if (started && next && !comb(next) && !comb(sig.prev[k])) endCompound(k);
       continue;
     }
     if (comb(tk)) {
@@ -772,6 +787,8 @@ const PROPERTIES = new Set([
 ]);
 // A rule that styles the card's host (`:host`, alone or in a compound) may
 // only set these: how the box looks, never where it sits or how big it is.
+// No padding or border width either: they grow the box past its width and
+// max-height (the app also clips the host, src/styles/shell.css).
 // The host's own margin, offsets, size, display, stacking, overflow or
 // shadow would reach outside the box the app gives it, over the app's own
 // buttons; its children are clipped by it.
@@ -779,9 +796,7 @@ const HOST_PROPERTIES = new Set([
   "color", "background", "background-color", "background-image", "background-size", "background-position", "background-repeat",
   "font", "font-family", "font-size", "font-weight", "font-style", "font-variant", "font-variant-numeric", "line-height", "letter-spacing", "word-spacing",
   "text-align", "text-decoration", "text-decoration-color", "text-transform", "text-wrap", "white-space", "word-break", "overflow-wrap", "hyphens",
-  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left", "padding-inline", "padding-block",
-  "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-style", "border-width", "border-radius",
-  "box-sizing", "gap", "row-gap", "column-gap",
+  "border-color", "border-radius", "gap", "row-gap", "column-gap",
 ]);
 // position: only these. fixed and sticky place the card's content relative
 // to the app's window.
@@ -1027,6 +1042,10 @@ export function sanitizeCard(html: unknown): CardResult {
   const where = locator(src);
   if (CONTROL.test(src)) {
     problems.add("card.text", "The card holds a control character.", where(src.search(CONTROL)));
+    return { ok: false, problems: problems.list };
+  }
+  if (BIDI.test(src)) {
+    problems.add("card.text", "The card holds a bidi embedding, override or isolate character (U+202A to U+202E, U+2066 to U+2069).", where(src.search(BIDI)));
     return { ok: false, problems: problems.list };
   }
   const ctx: Ctx = { problems, where, styles: [] };

@@ -407,9 +407,9 @@ export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this pl
 // name in the same file, with the kind written as a literal "<plugin>.<kind>"
 // for a read (a save or delete can only reach the plugin's own kinds, so
 // any is counted). A kind held in a variable, or a call through anything
-// else, is not seen. A View that a kind names as its preview or its approval
-// card's samples, and a Home StatCard, are the kind's own screens and are
-// not counted.
+// else, is not seen. A View that a kind names as its detail.view, its
+// list.empty or its approval card's samples, and a Home StatCard, are the
+// kind's own screens and are not counted.
 function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   let m: unknown;
@@ -1105,7 +1105,7 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
       }
     });
   });
-  // A kind's preview names one of this plugin's Views (docs/store.md).
+  // A kind's detail.view and list.empty name this plugin's Views (docs/store.md).
   const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
   const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "StatCard").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
@@ -1461,7 +1461,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // A kind's detail is layout only (issue #260): a change to it alone needs
   // no consent.
   // Nor is a kind's stats (issue #289): cards from queries it already has.
-  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail: _d, stats: _s, ...k }) => k) } : null);
+  // Layout only: a kind's stats and detail, except detail.view, which shows
+  // the plugin's own View as the thing's main screen (as the kind's preview
+  // did) and needs consent again when it is added or changed (issue #301).
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail, stats: _s, ...k }) => (detail?.view === undefined ? k : { ...k, detailView: detail.view })) } : null);
   const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {

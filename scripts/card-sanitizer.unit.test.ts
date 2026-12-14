@@ -37,7 +37,7 @@ test("a plain card passes and comes back as the kernel's own serialization", () 
 });
 
 test("styles: <style> text is checked as CSS and returned apart from the markup", () => {
-  const css = ":host { padding: 8px; color: var(--os-text); background: var(--os-surface) } .t { font-weight: 600; border-radius: calc(var(--os-radius) * 2) } @media (min-width: 600px) { .t { font-size: 18px } }";
+  const css = ":host { color: var(--os-text); background: var(--os-surface) } .t { font-weight: 600; border-radius: calc(var(--os-radius) * 2) } @media (min-width: 600px) { .t { font-size: 18px } }";
   const r = ok(styled(css));
   assert.equal(r.css, css);
   assert.equal(r.html, `<p class="t">x</p>`);
@@ -45,7 +45,7 @@ test("styles: <style> text is checked as CSS and returned apart from the markup"
   ok(styled(`.t { background-image: url("/api/files/${FILE}"); background-size: cover }`));
   ok(styled(`.t { background: url(/api/files/${FILE}) }`));
   ok(styled(`.t { position: relative } .t span { position: absolute; inset: 0 }`));
-  ok(styled(`:host(.x) p, :host { padding: 0 } p:not(.t) { color: red }`));
+  ok(styled(`:host(.x) p, :host { color: inherit } p:not(.t) { color: red }`));
 });
 
 test("script and event handlers are refused", () => {
@@ -161,7 +161,7 @@ test("a card over 20 KB is refused before it is parsed", () => {
 });
 
 test("the card's host keeps the box the app gives it: :host may set how it looks, never where it sits or its size", () => {
-  ok(styled(":host { padding: 8px; color: var(--os-text); background: var(--os-surface); border-radius: 6px }"));
+  ok(styled(":host { color: var(--os-text); background: var(--os-surface); border-radius: 6px }"));
   refused(
     [
       ":host { margin: -400px }",
@@ -176,10 +176,33 @@ test("the card's host keeps the box the app gives it: :host may set how it looks
       ":host { outline: 9999px solid black }",
       ":host(.x) { margin: -10px }",
       "@media (min-width: 1px) { :host { margin: -400px } }",
+      // Padding and border widths grow the box past its width and height.
+      ":host { padding: 0 2000px }",
+      ":host { padding-block: 900px }",
+      ":host { border: 1000px solid red }",
+      ":host { border-width: 1000px }",
+      ":host { border-style: solid }",
     ].map(styled),
     /^css\.host$/,
   );
   refused([":host { transform: scale(30) }", ":host { translate: 10px }", ":host { contain: none }"].map(styled), /^css\.property$/);
   // The card's own elements may move inside the box, which clips them.
-  ok(styled(".t { position: absolute; top: -10px; margin: -4px; z-index: 2 }"));
+  ok(styled(".t { position: absolute; top: -10px; margin: -4px; z-index: 2; padding: 8px; border: 1px solid var(--os-border) }"));
+});
+
+test("checking a card's CSS takes linear time: 20 KB of comments and spaces in a selector", () => {
+  const filler = "/**/ ".repeat(Math.floor((CARD_LIMITS.bytes - 60) / 5));
+  const html = `<style>p ${filler}a{color:red}</style><p>x</p>`;
+  assert.ok(new TextEncoder().encode(html).length <= CARD_LIMITS.bytes);
+  sanitizeCard(html);
+  const start = performance.now();
+  for (let i = 0; i < 5; i++) sanitizeCard(html);
+  const each = (performance.now() - start) / 5;
+  assert.ok(each < 25, `about ${each.toFixed(1)} ms a card`);
+});
+
+test("bidi embeddings, overrides and isolates are refused, written or as references", () => {
+  refused(["<p>\u202egnp.exe</p>", "<p title=\"a\u2066b\">x</p>", "<a href=\"https://example.com/\">\u202d</a>"], /^card\.text$/);
+  refused(["<p>&#x202E;gnp.exe</p>", "<p>&#8238;x</p>", "<p title=\"&#x2067;\">x</p>"], /^card\.entity$/);
+  ok("<p>\u05e9\u05dc\u05d5\u05dd and \u0645\u0631\u062d\u0628\u0627</p>");
 });

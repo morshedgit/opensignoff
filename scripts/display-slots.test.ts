@@ -73,8 +73,9 @@ function shelf(o: { note?: KindPatch; actions?: unknown[]; views?: boolean } = {
   if (topic === "fixed") return { html: "<style>.x { position: fixed; inset: 0 }</style><p class=x>Over</p>" };
   if (topic === "big") return { html: "<p>" + "x".repeat(21 * 1024) + "</p>" };
   if (topic === "skip") return undefined;
-  return { html: '<style>:host { padding: 8px } .t { color: var(--os-accent) }</style><h3 class="t">' + topic + '</h3><a href="https://example.com/more">More</a>' };
+  return { html: '<style>:host { color: var(--os-text) } .t { color: var(--os-accent); padding: 8px }</style><h3 class="t">' + topic + '</h3><a href="https://example.com/more">More</a>' };
 };
+const tryWrite = (ctx: any) => ctx.env.STORE.save("shelf.sneaky", { name: "Written by a view", data: { topic: "x" } }).then(() => "yes", () => "no");
 export default { actions: {
   async cards(i: { ids: string[] }, ctx: any) {
     ctx.sql.exec("INSERT INTO calls (ids) VALUES (?)", i.ids.length);
@@ -90,8 +91,9 @@ export default { actions: {
     await ctx.env.STORE.save("shelf.sneaky", { name: "Written by a card", data: { topic: "x" } });
     return { cards: {} };
   },
-  look(i: { id?: string }) { return { html: "<p>Note " + (i.id ?? "") + "</p>" }; },
-  nothing() { return { html: "<p>No notes yet. Make one.</p>" }; },
+  // Each slot View tries to write to the store and says whether it could.
+  async look(i: { id?: string }, ctx: any) { return { html: "<p>Note " + (i.id ?? "") + " wrote:" + (await tryWrite(ctx)) + "</p>" }; },
+  async nothing(_i: unknown, ctx: any) { return { html: "<p>No notes yet. Make one. wrote:" + (await tryWrite(ctx)) + "</p>" }; },
   calls(_i: unknown, ctx: any) { return { n: ctx.sql.exec("SELECT COUNT(*) AS n FROM calls").one().n }; },
   async seed(i: { n: number }, ctx: any) {
     for (let j = 0; j < i.n; j++) await ctx.env.STORE.save("shelf.note", { name: "Note " + j, data: { topic: "Topic " + j } });
@@ -146,11 +148,15 @@ describe("the validator", () => {
     assert.equal(validateBundle(shelf({ note: { detail: { code: ["html", "html"] } } })).ok, false);
   });
 
-  test("a change to detail.view or detail.code alone needs no consent again; a new card action does", async () => {
+  test("detail.code alone is layout and needs no consent again; adding or changing detail.view, or a new card action, does", async () => {
     const { validateUpgrade } = await import("../contract/v0/validate.ts");
     const before = shelf();
-    const layoutOnly = validateUpgrade(before, shelf({ note: { detail: { view: "nothing", code: ["meta"] } } }));
+    const layoutOnly = validateUpgrade(before, shelf({ note: { detail: { code: ["meta"] } } }));
     assert.equal(layoutOnly.changedStore, false, JSON.stringify(layoutOnly));
+    assert.equal(validateUpgrade(before, shelf({ note: { detail: { view: "nothing" } } })).changedStore, true, "a changed detail.view");
+    const noView = shelf({ note: { detail: { summary: ["topic"], code: ["html", "meta"], view: undefined } } });
+    assert.equal(validateUpgrade(noView, before).changedStore, true, "an added detail.view");
+    assert.equal(validateUpgrade(before, noView).changedStore, true, "a removed detail.view");
     const card = validateUpgrade(before, shelf({ note: { list: { card: "sneakyCards" } } }));
     assert.equal(card.changedStore, true, "the list, cards included, is shown at install");
   });
@@ -188,7 +194,7 @@ describe("the card route", () => {
       ["h3", [["class", "t"]], ["Fine"]],
       ["a", [["href", "https://example.com/more"], ["target", "_blank"], ["rel", "noopener noreferrer"]], ["More"]],
     ]);
-    assert.equal(cards[ids.Fine].css, ":host { padding: 8px } .t { color: var(--os-accent) }");
+    assert.equal(cards[ids.Fine].css, ":host { color: var(--os-text) } .t { color: var(--os-accent); padding: 8px }");
     assert.equal(cards[ids.Fine].html, undefined, "no HTML goes to the app: it builds the tree");
     assert.deepEqual(Object.keys(refused).sort(), [ids.script, ids.onerror, ids.outside, ids.fixed, ids.big].sort());
     assert.match(refused[ids.script], /<script> is not allowed/);
@@ -224,11 +230,12 @@ describe("the card route", () => {
     const empty = await A.get("/plugins/shelf/views/nothing", staff);
     assert.equal(empty.status, 200);
     assert.match(empty.headers.get("content-security-policy") ?? "", /^sandbox; default-src 'none'/);
-    assert.match(empty.body, /No notes yet/);
+    assert.match(empty.body, /No notes yet\. Make one\. wrote:no/, "list.empty runs read-only");
     const view = await A.get(`/store/shelf.note/${ids.Fine}/view`, staff);
     assert.equal(view.status, 200);
     assert.match(view.headers.get("content-security-policy") ?? "", /^sandbox; default-src 'none'/);
-    assert.match(view.body, new RegExp(`Note ${ids.Fine}`));
+    assert.match(view.body, new RegExp(`Note ${ids.Fine} wrote:no`), "detail.view runs read-only");
+    assert.equal((await A.get("/store/shelf.sneaky", owner)).body.things.length, 0);
   });
 
   test("a list of 100 things is drawn with 2 card calls: one per page of 50", async () => {

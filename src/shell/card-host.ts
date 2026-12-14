@@ -67,7 +67,8 @@ export function buildCard(nodes: readonly CardNode[], parent: Parent, doc: Doc, 
   return true;
 }
 
-// The card's host: a div whose closed shadow root holds the card. A click on
+// The card's host: a div whose closed shadow root holds the card, returned in
+// the app's frame (a div that clips it). A click on
 // the card that is not on one of its links opens the thing (`open`); the
 // card's own links work as links. Null when the browser has no shadow DOM or
 // the card does not pass the checks, so the caller shows its text card.
@@ -94,5 +95,12 @@ export function cardHost(content: CardContent, open: () => void, doc: Doc): Elem
     if (t && typeof t.closest === "function" && t.closest("a[href], summary")) return;
     open();
   });
-  return host;
+  // The app's own box around the host: whatever the card's CSS does to the
+  // host, the frame clips it to the card's place (overflow: clip and paint
+  // containment in shell.css), so it cannot cover the next card or take its
+  // clicks.
+  const frame = doc.createElement("div");
+  frame.setAttribute("class", "slot-card-frame");
+  frame.appendChild(host);
+  return frame;
 }
