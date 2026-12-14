@@ -460,14 +460,68 @@ function functionBody(code: string, plain: string, name: string): string | null 
     const open = mt.index! + mt[0].length - 1;
     const close = matching(plain, open, "(", ")");
     if (close < 0) continue;
-    // After the parameters: an optional return type, then { or => {.
-    const rest = /^\s*(?::[^{;=]*?)?\s*(=>\s*)?\{/.exec(plain.slice(close + 1));
-    if (!rest) continue;
-    const start = close + rest[0].length;
-    const end = matching(plain, start, "{", "}");
-    if (end > 0) return code.slice(start + 1, end);
+    const body = bodyAfter(code, plain, close + 1);
+    if (body !== null) return body;
   }
   return null;
+}
+
+// After a parameter list: an optional return type (which may hold braces,
+// as in Promise<{ rows: Row[] }>), then a { body }, or => and a body in
+// braces or one expression (up to a ; or a line end outside brackets).
+// null when what follows is not a function body (a call, say).
+function bodyAfter(code: string, plain: string, from: number): string | null {
+  let i = from;
+  const space = () => {
+    while (i < plain.length && /\s/.test(plain[i])) i++;
+  };
+  space();
+  if (plain[i] === ":") {
+    // A type: a { right after :, |, & or < opens a type literal; any other
+    // { at the top level, or =>, ends the type.
+    i++;
+    let typeStart = true;
+    while (i < plain.length) {
+      space();
+      const ch = plain[i];
+      if (ch === "=" && plain[i + 1] === ">") break;
+      if (ch === "{" && !typeStart) break;
+      if (ch === ";" || ch === undefined) return null;
+      if (ch === "{" || ch === "(" || ch === "[" || ch === "<") {
+        const end = matching(plain, i, ch, { "{": "}", "(": ")", "[": "]", "<": ">" }[ch]!);
+        if (end < 0) return null;
+        i = end + 1;
+        typeStart = false;
+      } else {
+        typeStart = ch === "|" || ch === "&" || ch === ",";
+        i++;
+      }
+    }
+  }
+  space();
+  let arrow = false;
+  if (plain[i] === "=" && plain[i + 1] === ">") {
+    arrow = true;
+    i += 2;
+    space();
+  }
+  if (plain[i] === "{") {
+    const end = matching(plain, i, "{", "}");
+    return end > 0 ? code.slice(i + 1, end) : null;
+  }
+  if (!arrow) return null;
+  // An expression body.
+  let depth = 0;
+  let j = i;
+  for (; j < plain.length; j++) {
+    const ch = plain[j];
+    if ("({[".includes(ch)) depth++;
+    else if (")}]".includes(ch)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (ch === ";" || ch === "\n" || ch === ",")) break;
+  }
+  return code.slice(i, j);
 }
 
 function matching(text: string, at: number, open: string, close: string): number {

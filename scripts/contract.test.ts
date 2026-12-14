@@ -1040,6 +1040,14 @@ describe("pages manage the plugin (issue #287)", () => {
     assert.deepEqual(warned(mutate(reads)), [`ui.page-reads-kind: The StatCard "today" on the page "front-desk" shows the kind "reminder" through visitStats. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.`]);
     // The same card on Home is the kind's own place.
     assert.deepEqual(warned(mutate((p) => (reads(p), (p.ui.pages[0].components[0].home = true)))), []);
+    // A handler with a return type that holds braces, and a helper that is
+    // an arrow with an expression body, are read too.
+    const typed = mutate((p) => {
+      p.files["worker.ts"] = p.files["worker.ts"].replace(STATS, "visitStats(_input: {}, ctx: Ctx): Promise<{ today: number }> | { today: number } {\n      void reminders(ctx);");
+      worker(p, "const reminders = async (ctx: any): Promise<unknown> => ctx.env.STORE.get(`event-checkin.reminder`, 'r-1');");
+    });
+    assert.deepEqual(validateBundle(typed).errors, []);
+    assert.deepEqual(warned(typed).map((w) => w.split(":")[0]), ["ui.page-reads-kind"]);
     // Another plugin's kind is not this plugin's data.
     assert.deepEqual(warned(mutate((p) => intoAction(p, STATS, "void ctx.env.STORE.list('other.reminder');"))), []);
   });

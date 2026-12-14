@@ -2843,8 +2843,19 @@ describe("sidebar and Home (issue #154)", () => {
     assert.deepEqual(links(tabs), ["#/plugins/audiences/overview", "#/plugins/audiences/setup"]);
   });
 
+  test("the install card shows each page warning, one notice and id apiece (issue #287)", () => {
+    const [, audiences] = marketingBundles();
+    const ui = JSON.parse(audiences.files["ui.json"]);
+    ui.pages[0].components.push({ type: "DataTable", id: "rows", source: "countSegments", columns: [{ field: "n", label: "N" }] });
+    const files = { ...audiences.files, "ui.json": JSON.stringify(ui), "worker.ts": "export default { actions: { async countSegments(_i: {}, ctx: any) { return ctx.env.STORE.list('audiences.segment'); }, async connect() { return {}; } } };" };
+    const card = bundleView(null, files);
+    const notes = findAll(card, (e) => /^warning-ui\.page-reads-kind/.test(e.attrs.id ?? ""));
+    assert.deepEqual(notes.map((n) => n.attrs.id), ["warning-ui.page-reads-kind", "warning-ui.page-reads-kind-2", "warning-ui.page-reads-kind-3"]);
+    assert.match(textContent(notes[0]), /^Warning: The StatCard "segments" on the page "overview" shows the kind "segment" through countSegments\./);
+  });
+
   test("a settings: true page is a tab under Settings, named for the plugin, for Owners and Marketers only (issue #287)", async () => {
-    const { shell } = await marketing();
+    const { kernel, shell } = await marketing();
     const page = await shell.render(parseHash("#/settings/plugin/audiences/setup"));
     const tabs = byId(page, "settings-tabs");
     assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/plugin/audiences/setup"]);
@@ -2854,6 +2865,10 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(textContent(byTag(shown, "h1")[0]), "Audiences");
     assert.equal(textContent(byTag(shown, "h2")[0]), "Connection");
     assert.match(textContent(shown), /Segments synced/);
+    // Its Form works from Settings: the action runs as the person who pressed it.
+    const before = kernel.requests.length;
+    await byId(page, "form-connect").on.submit!({ account: "main" });
+    assert.deepEqual(kernel.requests.slice(before).filter((r) => r.startsWith("POST")), ["POST /api/plugins/audiences/actions/connect"]);
     // The menu marks Settings, not a plugin section; the breadcrumb says Settings.
     assert.equal(byId(page, "nav-settings").attrs["aria-current"], "page");
     assert.match(textContent(byId(page, "crumbs")), /^SettingsAudiences$/);

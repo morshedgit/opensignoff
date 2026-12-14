@@ -1123,8 +1123,8 @@ export function examplePagePayload(o: { title?: string; document?: string; repla
 // "Marketing" section, for the shell's tests and a look in a browser.
 // campaigns: Campaigns (order 1) with a list of columns, a status and a
 // Send button, and Notes with no menu (it stays under its plugin).
-// audiences: Segments (order 2), Templates (order 3), and a page "Campaign
-// report" (order 4); its page Overview names no section.
+// audiences: Segments (order 2), Templates (order 3), a page Overview and
+// a settings page Connection with a Form (issue #287).
 // Each Send answers what a gate send answers: a ticket waiting for sign-off.
 export function marketingBundles(): { files: Bundle; actions: Record<string, (input: any, ctx: any) => unknown> }[] {
   const manifest = (name: string, displayName: string, kinds: unknown[], actions: unknown[]) =>
@@ -1168,18 +1168,29 @@ export function marketingBundles(): { files: Bundle; actions: Record<string, (in
             { name: "segment", title: "Segment", plural: "Segments", menu: { section: "Marketing", order: 2 }, list: { columns: ["rule"] }, fields: [{ name: "rule", title: "Rule", type: "text", required: true }] },
             { name: "template", title: "Template", plural: "Templates", menu: { section: "Marketing", order: 3 }, list: { columns: ["subject"] }, fields: [{ name: "subject", title: "Subject", type: "text", required: true }, { name: "html", title: "HTML", type: "html" }] },
           ],
-          [{ name: "countSegments", kind: "query", title: "Count", description: "How many segments there are.", inputSchema: none }],
+          [
+            { name: "countSegments", kind: "query", title: "Count", description: "How many segments there are.", inputSchema: none },
+            { name: "connect", kind: "command", title: "Connect", description: "Keeps the account to sync segments from.", roles: ["owner", "marketer"], inputSchema: { type: "object", additionalProperties: false, required: ["account"], properties: { account: { type: "string", maxLength: 80 } } } },
+          ],
         ),
         "ui.json": JSON.stringify({
           contractVersion: "0.7",
           pages: [
             { id: "overview", title: "Overview", components: [{ type: "StatCard", id: "segments", label: "Segments", source: "countSegments", field: "count" }] },
-            { id: "setup", title: "Connection", settings: true, components: [{ type: "StatCard", id: "setup-count", label: "Segments synced", source: "countSegments", field: "count" }] },
+            {
+              id: "setup",
+              title: "Connection",
+              settings: true,
+              components: [
+                { type: "StatCard", id: "setup-count", label: "Segments synced", source: "countSegments", field: "count" },
+                { type: "Form", id: "connect", action: "connect", submitLabel: "Connect", fields: [{ name: "account", label: "Account", input: "text", required: true }] },
+              ],
+            },
           ],
         }),
-        "worker.ts": "export default { actions: { async countSegments() { return { count: 0 }; } } };",
+        "worker.ts": "export default { actions: { async countSegments() { return { count: 0 }; }, async connect() { return { connected: true }; } } };",
       },
-      actions: { countSegments: () => ({ count: 2 }) },
+      actions: { countSegments: () => ({ count: 2 }), connect: (input: { account: string }) => ({ connected: input.account }) },
     },
   ];
 }
