@@ -166,10 +166,10 @@ describe("automations", () => {
     const item = await stubOk(p, "STORE", "save", [`${p}.thanks`, { name: "Thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: "*" } }]);
     const t = await stubOk(p, "GATE", "ask", [{ item: item.id }]);
     const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval;
-    assert.deepEqual(card.payload.on, { event: "form.sent", filter: "*" });
+    assert.deepEqual(card.payload.on, { event: "form.sent", filter: "*", plugin: p });
     assert.equal(card.payload.recipients, 0);
     await approve(t.approvalId);
-    assert.deepEqual((await stubOk(p, "GATE", "status", [item.id])).on, { event: "form.sent", filter: "*" });
+    assert.deepEqual((await stubOk(p, "GATE", "status", [item.id])).on, { event: "form.sent", filter: "*", plugin: p });
     const r = await stub(p, "GATE", "send", [{ under: item.id, to: id, subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks" }]);
     assert.equal(r.ok, false);
     assert.match(r.error!, /it sends only while handling a form\.sent event that matches its trigger/);

@@ -108,7 +108,7 @@ describe("every card the kernel makes passes the shell's checks", () => {
     assert.deepEqual(c.payload.on, { event: "form.sent", filter: [{ path, plugin: P }] });
     const any = await stub("STORE", "save", [`${P}.thanks`, { name: "Any thanks", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", trigger: "*" } }]);
     const c2 = await assertApprovable((await stub("GATE", "ask", [{ item: any.id }])).approvalId, "email_item");
-    assert.deepEqual(c2.payload.on, { event: "form.sent", filter: "*" });
+    assert.deepEqual(c2.payload.on, { event: "form.sent", filter: "*", plugin: P }, "without forms.read, \"*\" is its own pages");
   });
 
   let sendItem = "";
