@@ -440,8 +440,13 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
   // Issue #278: the frame sends no cookie, so each image's previewUrl is
-  // signed for a short time.
-  const body = typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES ? await signViewImages(c.env, html) : "<p>This view could not be shown.</p>";
+  // signed for a short time, only for a plugin that holds media.read.
+  const body =
+    typeof html === "string" && new TextEncoder().encode(html).length <= VIEW_MAX_BYTES
+      ? inst.scopes.includes("media.read")
+        ? await signViewImages(c.env, html)
+        : html
+      : "<p>This view could not be shown.</p>";
   // Issue #259: the active theme's --os-* variables (the app's own values
   // when none is active), so a View that uses them follows the theme.
   const theme = (await readAppearance(c.env)).theme?.theme ?? null;

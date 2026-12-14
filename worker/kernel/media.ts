@@ -527,8 +527,11 @@ export async function openFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string)
 // a plain previewUrl cannot load. When the kernel serves a View it adds
 // `?exp=<unix seconds>&sig=<HMAC>` to each raster image's previewUrl in the
 // View's html. The HMAC covers the id and the expiry, under a key derived
-// from VAULT_KEY (HKDF label below), so there is no new secret. The plugin
-// never sees a signed URL: it only ever gets the plain previewUrl.
+// from VAULT_KEY (HKDF label below), so there is no new secret. Only a
+// View of a plugin that holds media.read is signed. Its own code gets the
+// plain previewUrl, but its CSS in the frame (style-src *, img-src *) can
+// leak a signed URL: for up to 10 minutes, raster images only, and only to
+// a signed-off plugin that can already read every file through media.read.
 const FILE_URL_LABEL = "opensignoff-file-url-v1";
 export const SIGNED_URL_SECONDS = 10 * 60;
 const fileUrlMessage = (id: string, exp: number) => new TextEncoder().encode(`v1\n${id}\n${exp}`);

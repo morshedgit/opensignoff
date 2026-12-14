@@ -77,6 +77,24 @@ before(async () => {
   await install(VIEW_KIT);
 });
 
+// A View plugin without media.read whose html names a file's address it
+// was given: the kernel leaves it unsigned.
+const NO_READ_VIEW = "media-noread";
+const noReadViewKit = (id: string): Bundle => ({
+  "manifest.json": JSON.stringify({
+    contractVersion: "0.7",
+    name: NO_READ_VIEW,
+    displayName: "No media.read",
+    version: "1.0.0",
+    description: "A View without media.read.",
+    author: { name: "morshedgit" },
+    scopes: [],
+    actions: [{ name: "pic", kind: "query", description: "One image.", inputSchema: { type: "object", additionalProperties: false, properties: { id: { type: "string" } } } }],
+  }),
+  "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "main", title: "Main", components: [{ type: "View", id: "pic", title: "Pic", source: "pic" }] }] }),
+  "worker.ts": `export default { actions: { async pic() { return { html: '<img alt="x" src="/api/files/${id}">' }; } } };`,
+});
+
 // Issue #278: a media library's View, a grid of every file's previewUrl.
 const VIEW = "media-grid";
 const VIEW_KIT: Bundle = {
@@ -246,6 +264,14 @@ describe("a View shows images through short-lived signed URLs (issue #278)", () 
     assert.equal(res.headers.get("content-security-policy"), "default-src 'none'; sandbox");
     // The details route never takes a signature.
     assert.equal((await fetch(`${k.url.origin}/api/files/${png.id}/info${new URL(src, k.url).search}`)).status, 401);
+  });
+
+  test("negative: a View of a plugin without media.read gets the plain, unsigned URL", async () => {
+    const png = await uploaded(owner, PNG, "unread.png");
+    await install(noReadViewKit(png.id));
+    const html = String((await A.get(`/plugins/${NO_READ_VIEW}/views/pic`, staff)).body);
+    assert.match(html, new RegExp(`src="/api/files/${png.id}"`));
+    assert.doesNotMatch(html, /sig=/);
   });
 
   test("negative: no session and no signature is 401; a tampered, moved or expired signature is 403; a signed SVG is not served", async () => {
