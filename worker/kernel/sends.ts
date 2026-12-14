@@ -643,8 +643,11 @@ async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop
 // One claimed message.
 async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full"> {
   const db = await database(env);
-  const settle = (status: string, reason: string | null, ref: string | null = null) =>
-    db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, new Date().toISOString(), s.id).run();
+  // Issue #309: `provider` is the provider-events endpoint that reports on
+  // the channel the email went through, so a provider event matches only
+  // emails that provider sent (null when none reports).
+  const settle = (status: string, reason: string | null, ref: string | null = null, provider: string | null = null) =>
+    db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, provider = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, provider, new Date().toISOString(), s.id).run();
   const holds = await approvalHolds(env, s.approval_id);
   if ("stop" in holds) {
     await settle("cancelled", holds.stop);
@@ -708,7 +711,7 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     await settle(res.suppressed ? "skipped" : "failed", res.reason ?? "The channel did not send it.");
     return "next";
   }
-  await settle("sent", null, res.providerRef);
+  await settle("sent", null, res.providerRef, ch.channel.eventsFrom ?? null);
   await crm.appendHistory(env, "core", contact.id, {
     kind: "message.sent",
     summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),

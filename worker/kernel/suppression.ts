@@ -294,7 +294,7 @@ export async function handleProviderEvents(request: Request, env: KernelEnv, pro
       await addSuppression(env, { channel: ev.channel, address: ev.address, reason: ev.reason, source: provider }, now);
       acted = true;
     }
-    if (ev.engagement && ev.messageId && (await recordProviderEngagement(env, { messageId: ev.messageId, address: ev.address, what: ev.engagement }, now)) !== "unknown") acted = true;
+    if (ev.engagement && ev.messageId && (await recordProviderEngagement(env, { provider, messageId: ev.messageId, address: ev.address, what: ev.engagement }, now)) !== "unknown") acted = true;
     if (acted) accepted++;
   }
   return Response.json({ accepted, ignored: events.length - accepted }, { headers: { "cache-control": "no-store" } });

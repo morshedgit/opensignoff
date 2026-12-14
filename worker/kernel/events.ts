@@ -19,7 +19,10 @@
 //      minute (its own emits, and the core events of its CRM writes inside a
 //      chain). The core events of its CRM writes outside any chain (an
 //      import a person runs, a cron, a workflow) have their own, larger
-//      budget, WRITE_EVENT_LIMIT_PER_MINUTE (issue #23).
+//      budget, WRITE_EVENT_LIMIT_PER_MINUTE (issue #23). The engagement with
+//      its emails (email.*, issue #309) has a third budget of its own,
+//      ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, in which deliveries and opens
+//      give way first.
 // A cut event (rules 1 and 3) is stored with status "cut", written to the
 // plugin's log, and the Owners are told (at most once per plugin every 10
 // minutes). An echo (rule 2) is an expected part of a normal handler, so it
@@ -61,6 +64,17 @@ export const EMIT_LIMIT_PER_MINUTE = 60;
 // business; 1000 events a minute, each one EventWorkflow instance, still
 // bounds the cost of a plugin that writes far more than that.
 export const WRITE_EVENT_LIMIT_PER_MINUTE = 1000;
+// Issue #309: the core events of engagement with a plugin's emails (clicks
+// and provider reports, source core, depth 0, type email.*) count apart from
+// its writes, so a campaign's deliveries cannot cut its contact events. A
+// delivery or an open is the least useful (and, for opens, unreliable), so
+// once the plugin's engagement events of the last minute reach
+// ENGAGEMENT_LOW_PRIORITY_LIMIT those two are cut, and clicks and bounces
+// keep the room up to ENGAGEMENT_EVENT_LIMIT_PER_MINUTE. Only engagement
+// events that went count, so cut opens leave that room to clicks.
+export const ENGAGEMENT_EVENT_LIMIT_PER_MINUTE = 2000;
+export const ENGAGEMENT_LOW_PRIORITY_LIMIT = 1000;
+const LOW_PRIORITY_ENGAGEMENT = new Set(["email.delivered", "email.opened"]);
 
 const MAX_PAYLOAD = 64 * 1024;
 
@@ -223,21 +237,24 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   if (depth >= MAX_HOPS) cut = `The event ${type} was ${depth} handler steps away from the event that started the chain; the limit is ${MAX_HOPS}. It was not delivered.`;
   if (!cut && causedBy) {
     const since = new Date(now - 60_000).toISOString();
-    // Two budgets per plugin: core events of writes outside any chain, and
-    // everything else (its emits, and its writes inside a chain).
-    const writes = source === "core" && depth === 0;
-    const sql = writes
-      ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0"
-      : "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0)";
+    // Three budgets per plugin: core events of writes outside any chain,
+    // core events of engagement with its emails (issue #309), and everything
+    // else (its emits, and its writes inside a chain).
+    const outside = source === "core" && depth === 0;
+    const engagement = outside && type.startsWith("email.");
+    const writes = outside && !engagement;
+    const sql = engagement
+      ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0 AND type LIKE 'email.%' AND status != 'cut'"
+      : writes
+        ? "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND source = 'core' AND depth = 0 AND type NOT LIKE 'email.%'"
+        : "SELECT COUNT(*) AS n FROM events WHERE caused_by = ? AND occurred_at > ? AND NOT (source = 'core' AND depth = 0)";
     const { n } = (await db.prepare(sql).bind(causedBy, since).first<{ n: number }>())!;
-    // Issue #309: engagement with a plugin's emails (clicks, provider
-    // reports) counts in its first budget, as core events it caused.
-    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) {
-      cut = type.startsWith("email.")
-        ? `Engagement with the emails of plugin ${causedBy} (clicks and provider reports) and its CRM writes caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the click or report itself was recorded.`
-        : `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
+    if (engagement) {
+      const limit = LOW_PRIORITY_ENGAGEMENT.has(type) ? ENGAGEMENT_LOW_PRIORITY_LIMIT : ENGAGEMENT_EVENT_LIMIT_PER_MINUTE;
+      if (n >= limit) cut = `Engagement with the emails of plugin ${causedBy} (clicks and provider reports) caused more than ${limit} events in a minute. The event ${type} was not delivered; the click or report itself was recorded.${limit === ENGAGEMENT_LOW_PRIORITY_LIMIT ? " Deliveries and opens give way first, so clicks and bounces still go." : ""}`;
     }
-    if (!writes && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
+    if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `The CRM writes of plugin ${causedBy} caused more than ${WRITE_EVENT_LIMIT_PER_MINUTE} events in a minute. The event ${type} was not delivered; the write itself was saved.`;
+    if (!outside && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
   await db
     .prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")

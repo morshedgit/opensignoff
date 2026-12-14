@@ -679,8 +679,10 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // send_links keeps each tracked link of a sent email, so a click
     // redirects only to the link that was sent (sends.html is cleared once
     // an email is settled); send_engagement keeps the provider-reported
-    // delivery, bounce and open of a send, once each. A provider event
-    // names its message by the provider's id, sends.provider_ref.
+    // delivery, each kind of bounce and open of a send, once each, and the
+    // claim of its first click (one timeline entry). A provider event names
+    // its message by the provider's id, sends.provider_ref, and matches only
+    // a send whose sends.provider is that provider.
     name: "0046_email_engagement",
     statements: [
       `ALTER TABLE sending_settings ADD COLUMN track_clicks INTEGER NOT NULL DEFAULT 1`,
@@ -698,11 +700,12 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX send_links_created ON send_links (created_at)`,
       `CREATE TABLE send_engagement (
         send_id TEXT NOT NULL,
-        type TEXT NOT NULL CHECK (type IN ('delivered', 'bounced', 'opened')),
+        type TEXT NOT NULL CHECK (type IN ('delivered', 'bounced_soft', 'bounced_hard', 'opened', 'clicked')),
         at TEXT NOT NULL,
         PRIMARY KEY (send_id, type)
       )`,
-      `CREATE INDEX sends_provider_ref ON sends (provider_ref) WHERE provider_ref IS NOT NULL`,
+      `ALTER TABLE sends ADD COLUMN provider TEXT`,
+      `CREATE INDEX sends_provider_ref ON sends (provider, provider_ref) WHERE provider_ref IS NOT NULL`,
     ],
   },
 ];

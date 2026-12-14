@@ -339,7 +339,13 @@ app.get("/engagement/:sendId", async (c) => {
   const links = (await db.prepare("SELECT * FROM send_links WHERE send_id = ? ORDER BY idx").bind(id).all()).results;
   const engagement = (await db.prepare("SELECT * FROM send_engagement WHERE send_id = ? ORDER BY type").bind(id).all()).results;
   const events = (await db.prepare("SELECT type, payload, caused_by, status FROM events WHERE type LIKE 'email.%' AND instr(payload, ?) > 0 ORDER BY occurred_at, rowid").bind(id).all<{ type: string; payload: string; caused_by: string; status: string }>()).results.map((e) => ({ ...e, payload: JSON.parse(e.payload) }));
-  return c.json({ links, engagement, events });
+  const send = await db.prepare("SELECT provider FROM sends WHERE id = ?").bind(id).first<{ provider: string | null }>();
+  return c.json({ links, engagement, events, provider: send?.provider ?? null });
+});
+app.post("/engagement/:sendId/provider", async (c) => {
+  const db = await database(c.env);
+  await db.prepare("UPDATE sends SET provider = ? WHERE id = ?").bind((await c.req.json<{ provider: string }>()).provider, c.req.param("sendId")).run();
+  return c.json({ ok: true });
 });
 app.post("/engagement/prune", async (c) => c.json({ deleted: await pruneLinks(c.env, (await c.req.json<{ now: number }>()).now) }));
 

@@ -266,8 +266,10 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
       .run();
     // The first click on this link of this send, and the email went out.
     if (r.meta.changes > 0 && row.first_clicked_at === null && (row.status === "sent" || row.status === "unknown")) {
-      const firstOfSend = (await db.prepare("SELECT COUNT(*) AS n FROM send_links WHERE send_id = ? AND first_clicked_at IS NOT NULL").bind(who.sendId).first<{ n: number }>())!.n === 1;
-      if (firstOfSend) {
+      // One timeline entry per email: the first click claims it, so two
+      // first clicks on different links at once still make one.
+      const claim = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'clicked', ?)").bind(who.sendId, at).run();
+      if (claim.meta.changes > 0) {
         await appendHistory(env, "core", row.contact_id, {
           kind: "email.clicked",
           summary: `Clicked a link in the email "${row.subject}"`.slice(0, 1000),
@@ -300,18 +302,21 @@ const base = (sendId: string, s: { contact_id: string; item_id: string; approval
 export type ProviderEngagement = { type: "delivered" | "bounced" | "opened"; bounce?: "hard" | "soft" };
 export const MESSAGE_ID_MAX = 300;
 
-// One signed provider event about one email: the send whose provider
-// message id and address both match, once per send and type: "new" when
+// One signed provider event about one email: the send that provider sent
+// (sends.provider) whose provider message id and address both match, once
+// per send and type (a bounce once per kind, so a hard bounce after a soft
+// one is still reported): "new" when
 // the event was emitted, "repeat" when it was already recorded (a provider
 // retry, or a replayed request), "unknown" when no send matches.
-export async function recordProviderEngagement(env: KernelEnv, o: { messageId: string; address: string; what: ProviderEngagement }, now = Date.now()): Promise<"new" | "repeat" | "unknown"> {
+export async function recordProviderEngagement(env: KernelEnv, o: { provider: string; messageId: string; address: string; what: ProviderEngagement }, now = Date.now()): Promise<"new" | "repeat" | "unknown"> {
   const db = await database(env);
   const s = await db
-    .prepare("SELECT id, plugin, item_id, contact_id, approval_id, address FROM sends WHERE provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1")
-    .bind(o.messageId)
+    .prepare("SELECT id, plugin, item_id, contact_id, approval_id, address FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1")
+    .bind(o.provider, o.messageId)
     .first<{ id: string; plugin: string; item_id: string; contact_id: string; approval_id: string; address: string }>();
   if (!s || s.address.toLowerCase() !== o.address) return "unknown";
-  const r = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, ?, ?)").bind(s.id, o.what.type, new Date(now).toISOString()).run();
+  const key = o.what.type === "bounced" ? `bounced_${o.what.bounce ?? "soft"}` : o.what.type;
+  const r = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, ?, ?)").bind(s.id, key, new Date(now).toISOString()).run();
   if (r.meta.changes === 0) return "repeat";
   await emitCoreEvent(env, `email.${o.what.type}`, { ...base(s.id, s), ...(o.what.bounce ? { bounce: o.what.bounce } : {}) }, s.plugin, null);
   return "new";

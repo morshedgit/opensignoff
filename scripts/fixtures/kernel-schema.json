@@ -1249,7 +1249,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE send_engagement(send_id TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('delivered','bounced','opened')),at TEXT NOT NULL,PRIMARY KEY(send_id,type))"
+  "sql": "CREATE TABLE send_engagement(send_id TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('delivered','bounced_soft','bounced_hard','opened','clicked')),at TEXT NOT NULL,PRIMARY KEY(send_id,type))"
  },
  "send_links": {
   "columns": [
@@ -1394,7 +1394,8 @@
    ["provider_ref", "TEXT", 0, null, 0, 0],
    ["waiting_until", "TEXT", 0, null, 0, 0],
    ["created_at", "TEXT", 1, null, 0, 0],
-   ["at", "TEXT", 0, null, 0, 0]
+   ["at", "TEXT", 0, null, 0, 0],
+   ["provider", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -1445,9 +1446,10 @@
     "origin": "c",
     "partial": 1,
     "columns": [
+     ["provider", 0],
      ["provider_ref", 0]
     ],
-    "sql": "CREATE INDEX sends_provider_ref ON sends(provider_ref)WHERE provider_ref IS NOT NULL"
+    "sql": "CREATE INDEX sends_provider_ref ON sends(provider,provider_ref)WHERE provider_ref IS NOT NULL"
    },
    {
     "name": "sends_status",
@@ -1472,7 +1474,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE sends(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,address TEXT NOT NULL,event_id TEXT,once_key TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),subject TEXT NOT NULL,html TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('queued','sending','sent','skipped','failed','unknown','cancelled')),reason TEXT,lease TEXT,provider_ref TEXT,waiting_until TEXT,created_at TEXT NOT NULL,at TEXT)"
+  "sql": "CREATE TABLE sends(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,address TEXT NOT NULL,event_id TEXT,once_key TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),subject TEXT NOT NULL,html TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('queued','sending','sent','skipped','failed','unknown','cancelled')),reason TEXT,lease TEXT,provider_ref TEXT,waiting_until TEXT,created_at TEXT NOT NULL,at TEXT,provider TEXT)"
  },
  "sessions": {
   "columns": [

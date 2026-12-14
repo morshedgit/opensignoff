@@ -99,7 +99,7 @@ async function sendOne(contactId: string, o: { purpose?: "marketing" | "transact
   const email = log.map((e) => e.args[0]).find((a) => a.approvalId === t.approvalId);
   return { approvalId: t.approvalId, item: t.item, card, sendId: s.id, providerRef: s.provider_ref, html: email.html, text: email.text };
 }
-const engagement = async (sendId: string) => (await k.get(`/test/engagement/${sendId}`)).body as { links: any[]; engagement: any[]; events: { type: string; payload: any; caused_by: string; status: string }[] };
+const engagement = async (sendId: string) => (await k.get(`/test/engagement/${sendId}`)).body as { provider: string | null; links: any[]; engagement: any[]; events: { type: string; payload: any; caused_by: string; status: string }[] };
 const clickLinks = (html: string) => [...html.matchAll(/href="https:\/\/example\.com(\/_os\/c\/[^"]+)"/g)].map((m) => m[1]);
 // What the plugin's handlers received, once delivery caught up.
 async function received(sendId: string, count: number, plugin = P, tries = 100): Promise<{ type: string; payload: any }[]> {
@@ -187,6 +187,17 @@ describe("tracked links", () => {
     assert.deepEqual(await received(s.sendId, 1, Q, 3), [], "delivered with P's, so not still on the way");
     // One timeline entry for the email, however many links.
     const history = (await A.get(`/contacts/${c.id}`, owner)).body.history as { kind: string; summary: string }[];
+    assert.equal(history.filter((h) => h.kind === "email.clicked").length, 1);
+  });
+
+  test("first clicks on two links at once still make one timeline entry", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [sale, offer] = clickLinks(s.html);
+    const rs = await Promise.all([pub(sale), pub(offer)]);
+    assert.deepEqual(rs.map((r) => r.status), [302, 302]);
+    assert.equal((await engagement(s.sendId)).events.length, 2, "one event per link");
+    const history = (await A.get(`/contacts/${c.id}`, owner)).body.history as { kind: string }[];
     assert.equal(history.filter((h) => h.kind === "email.clicked").length, 1);
   });
 
@@ -290,7 +301,8 @@ describe("provider events", () => {
       ],
       "a repeated report emits nothing more",
     );
-    assert.deepEqual(e.engagement.map((x) => x.type).sort(), ["bounced", "delivered", "opened"]);
+    assert.deepEqual(e.engagement.map((x) => x.type).sort(), ["bounced_soft", "delivered", "opened"]);
+    assert.equal(e.provider, "generic", "the send records the provider that reports on it");
     const got = await received(s.sendId, 3);
     assert.deepEqual(got.map((g) => g.type).sort(), ["email.bounced", "email.delivered", "email.opened"]);
     // A soft bounce suppresses nothing.
@@ -304,6 +316,26 @@ describe("provider events", () => {
     const e = await engagement(s.sendId);
     assert.deepEqual(e.events.map((x) => [x.type, x.payload.bounce]), [["email.bounced", "hard"]]);
     assert.equal((await A.get(`/suppressions?address=${encodeURIComponent(c.email)}`, owner)).body.suppressions.length, 1);
+  });
+
+  test("a hard bounce after a soft one is reported too, once per kind", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const ev = (type: string) => ({ type, channel: "email", address: c.email, messageId: s.providerRef });
+    assert.deepEqual(await providerEvents([ev("soft_bounce"), ev("soft_bounce")]), { accepted: 2, ignored: 0 });
+    assert.deepEqual(await providerEvents([ev("hard_bounce"), ev("hard_bounce"), ev("soft_bounce")]), { accepted: 3, ignored: 0 });
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.events.map((x) => [x.type, x.payload.bounce]), [["email.bounced", "soft"], ["email.bounced", "hard"]]);
+    assert.deepEqual(e.engagement.map((x) => x.type).sort(), ["bounced_hard", "bounced_soft"]);
+  });
+
+  test("negative: a report matches only an email that provider sent", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    // As if this email had gone through another provider with the same message id.
+    await k.post(`/test/engagement/${s.sendId}/provider`, { provider: "other" });
+    assert.deepEqual(await providerEvents([{ type: "opened", channel: "email", address: c.email, messageId: s.providerRef }]), { accepted: 0, ignored: 1 });
+    assert.deepEqual((await engagement(s.sendId)).events, []);
   });
 
   test("negative: a report without a message id, for an unknown message, or naming another address does nothing", async () => {
