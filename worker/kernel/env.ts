@@ -1,7 +1,7 @@
 // Bindings the kernel's loader, stubs and approval queue use.
 import type { ApprovalQueue, TicketParams } from "./approvals.ts";
 import type { EventParams } from "./events.ts";
-import type { PluginRunParams } from "./workflows.ts";
+import type { PluginWorkflowParams } from "./workflows.ts";
 import type { FakeCore } from "./fake-core.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
@@ -12,7 +12,7 @@ export interface KernelEnv {
   // Workflows (workflows.ts): one per approval ticket, plugin workflow
   // runs, event delivery.
   TICKETS: Workflow<TicketParams>;
-  PLUGIN_WORKFLOWS: Workflow<PluginRunParams>;
+  PLUGIN_WORKFLOWS: Workflow<PluginWorkflowParams>;
   EVENT_DELIVERY: Workflow<EventParams>;
   // D1: identity, vault, business graph, plugin registry (schema.ts).
   DB: D1Database;

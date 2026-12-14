@@ -13,7 +13,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 
 | File | What it is |
 |------|------------|
-| `worker/kernel/schema.ts` | The D1 schema as ordered, append-only migrations (`0043_schema`, then `0044_file_fields` and `0045_file_versions`). The kernel applies them itself. |
+| `worker/kernel/schema.ts` | The D1 schema as ordered, append-only migrations (`0043_schema`, then `0044_file_fields`, `0045_file_versions` and `0046_flows`). The kernel applies them itself. |
 | `worker/kernel/identity.ts` | Users, roles, passwords, sessions, invites |
 | `worker/kernel/api.ts` | The `/api` routes, each with its access rule, and the CSRF check |
 | `worker/kernel/vault.ts` | Encrypted credentials |
@@ -45,6 +45,8 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 | `worker/kernel/uninstall.ts` | Uninstalling a plugin (section 13) |
 | `worker/kernel/time.ts` | Durations and cron matching |
 | `worker/kernel/activity.ts` | Activity: one status record per piece of background work (section 24) |
+| `worker/kernel/contact-events.ts` | The per-contact event record (section 30) |
+| `worker/kernel/flows.ts`, `flow-walk.ts` | Automation flows: starting, running and stopping them (section 30) |
 
 Tests: `scripts/slim-core.test.ts` runs the whole core over MCP (plugins for templates, segments, campaigns and a page with a form, written in the test as an AI client would write them). Others: `scripts/kernel.test.ts`, `scripts/flow.test.ts`, `scripts/approval-outcomes.test.ts`, `scripts/email-channel.test.ts`, `scripts/public-site.test.ts`, `scripts/unsubscribe.test.ts`, `scripts/contact-deletion.test.ts`, `scripts/contact-fields.test.ts`, `scripts/senders.test.ts`, and the plain Node unit tests (`*.unit.test.ts`).
 
@@ -99,6 +101,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET /api/approvals`; `GET /api/approvals/:id`; `POST /api/approvals/:id/decision` | any role | section 9 |
 | `GET /api/approvals/:id/content`, `/content/bare` | any role, who may read the ticket | the page a publish ticket would serve, in a sandboxed frame (docs/shell.md section 3) |
 | `GET /api/approvals/:id/samples` | any role, who may read the ticket | a send approval's samples View for its item, in a sandboxed frame (section 21) |
+| `GET /api/approvals/:id/flow/:step` | any role, who may read the ticket | one email of a flow, its HTML as frozen, in a sandboxed frame (section 30) |
 | `GET /api/approvals/:id/icon` | any role, who may read the ticket | the icon of the bundle an install or upgrade ticket would install, served as `GET /api/plugins/:name/icon` (issue #270) |
 | `POST /api/approvals/:id/withdraw` | owner, marketer | withdraws an active send approval; `409 approval.not_active` otherwise (section 21) |
 | `GET /api/files/:id`, `/api/files/:id/info`; `POST /api/files` | any role; owner, marketer | the workspace's files (section 25) |
@@ -389,3 +392,26 @@ Issue #297 (docs/contract.md section 6b, docs/shell.md section 3h). An editor is
 - **Theme logos.** An installed theme's logo, or one in an install or upgrade waiting for sign-off, cannot get a new version (`409 file.in_use`): the app shows a logo at its current version, and the logo changes only with a new sign-off of the theme.
 - **File addresses the kernel would not see.** A page ask, an item ask and a send under an approval are refused when a file address is written with HTML character references or as a relative path (`hiddenFileRefProblem` in `media.ts`), since such an address would load unpinned and off the card.
 - **Not verified:** a real browser drawing the bytes from `readFile` on a canvas in the frame and saving them (the tests send the bytes to the route and the channel directly).
+
+## 30. Flows and the per-contact event record
+
+Issue #307. `contact-events.ts` and `flows.ts`.
+
+### The per-contact event record
+
+`contact_events` holds what happened to a contact, one row per thing: `contact_id`, `type` (a dotted event name, the same name the trigger catalogue uses: `form.sent`, `email.sent`, `email.clicked`, `crm.contact.tagged`, ...), optionally `item_id` (the approvable item it is about: an email sent under it, a link in it clicked), `step` (the flow step that email was sent at, with its pass: `again#2`) and `event_id` (the stored event, when one was emitted), and `at`. A flow's conditions and exits read it; nothing else does, and none of it is shown as text.
+
+- **Writing.** Any part of the kernel that learns something about a contact calls `recordContactEvent(env, { contactId, type, itemId?, step?, eventId?, at? })`. A failure to record never fails the write that caused it. Writers now: a form post (`form.sent`, with its event id) and a delivered email (`email.sent`, with its item and step), and every contact write through `crm.ts` `contactEvents` (issue #308): `crm.contact.created`, `crm.contact.tagged`, `crm.contact.untagged` and `crm.contact.field_changed`, each with its event's id when it was raised (recorded even when the event was cut by a budget; `crm.contact.updated` is not recorded). Other events about a contact (email engagement) are recorded by the code that raises them, with the same call.
+- **Reading.** `contactEventSince(env, contactId, type, since, itemId?)`: whether such an event was recorded at or after `since`, optionally only one about that item.
+- **With the contact.** Deleting a contact on request deletes its rows (section 20); a merge moves them to the kept contact (section 29).
+
+### Flows
+
+An automation whose kind declares `approval.flow` (docs/contract.md section 3) is a flow: a graph of steps in one json field of the item. The kernel runs it; the plugin only writes it.
+
+- **The ask** (`sends.ts`) checks the flow (`flowProblems` in `contract/v0/flow.ts`; a field condition may name only the plugin's own contact fields), reads each send step's template (an item of one of the plugin's own kinds) and freezes its subject, html and text into the step, so a later edit to the template changes nothing approved (the frozen flow is at most 900 KiB as JSON, `FLOW_FROZEN_MAX_BYTES`, as a run loads it in one Workflow step and a step's result is at most 1 MiB), counts the most one person's run can send and wait (`flowLimits`, over every branch and every pass the loops allow), and freezes both in the ticket and in `item_approvals.flow`. The files its emails use are pinned and shown like an item's. The card (`email_item` with `flow`) shows the trigger, every step in the kernel's plain words, every email in full (subject, text, and the HTML in a sealed frame, `GET /api/approvals/:id/flow/:step`), when a run stops, and **at most N emails to each person per run (each time the trigger fires)**. The app counts N again from the flow and offers Approve only when the two agree; MCP `get_approval` shows the same.
+- **Start** (`flows.ts`, `startFlowsFor`). The event delivery (`EventWorkflow`) first starts the flows the event fires: each active flow approval whose frozen trigger the event matches (`triggers.ts` `triggerContact`, as `GATE.send` matches it: any trigger in the catalogue, issue #308), with the loop guard (an event the plugin caused itself, or on a chain its handler is on, never fires its flows; `form.sent` excepted), the event after the approval, the plugin still holding `gate.send` (and `forms.read` with `crm.contacts.read` when the page is another plugin's), and the event naming a contact. The plugin need not subscribe to the event: the kernel runs the flow, and an event no plugin subscribes to is still delivered while an active flow waits on its type (`events.ts` `anyFlowOn`). For an event other than `form.sent`, the plugin must hold the event's read scopes. A start that fails gets a `flow.start_failed` log line. One run per item, event and person: `flow_runs` is unique on the three and the Workflow instance id is derived from them, so a retried or repeated delivery starts nothing new. And one running run per item and person (`flow_runs_one`, a partial unique index on running and waiting runs): a person who sends the form again while in the flow is not started again, so the card's maximum holds per person while they are in it; after their run ends, a later post starts a new run. A running row older than the flow's most days plus 2 is stale and set to `exited` when the person is next started, so a lost run never keeps them out.
+- **The run** is a `PluginWorkflow` instance with `{ flowRun }` params (no new binding), walking the flow (`flow-walk.ts`). A wait is `step.sleep`, so it is durable and the test time scale shortens it (section 10). Each check, send and condition is its own `step.do`, named by the step's pass, so a replay after a wait does nothing twice. `flow_runs` keeps the state (`running`, `waiting`, `done`, `exited`), the step and why it stopped; the plugin log gets `flow.started`, `flow.finished`, `flow.exited` and, for an email not sent, `flow.step`. Checks and conditions are retried like any durable step; a send is not (a retry could send twice). A run that throws anywhere is marked `exited` in a `finally`, with a `flow.failed` line.
+- **Exits**, checked before every step (so after every wait): the approval no longer holds (withdrawn, changed, replaced, the plugin uninstalled or without `gate.send`, the business or sender changed; this is the pause), the contact was deleted or has no address, the address is on the suppression list (a bounce, or a complaint for marketing), the person has a standing stop (unsubscribed or withdrew), a marketing flow's person has no valid consent, or one of the flow's own exit events was recorded for them since the run started. A run that stopped never starts again.
+- **A send step** (`sendFlowStep`): the step's email as frozen, the placeholders filled from the contact's name (HTML-escaped in the HTML), files set to their pinned versions, one `sends` row with `step` set to the pass and `once_key` = item, `f`, event, contact and pass (the `sends_once` index), then delivery with all of section 21's checks. The run never sends more than the card's maximum.
+- **Not built:** flows with an audience instead of a trigger; a wait until a date or a time of day; editing a running flow (a change ends the approval; runs under it stop at their next step); a list of runs in the app.

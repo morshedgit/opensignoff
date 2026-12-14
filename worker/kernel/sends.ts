@@ -26,12 +26,14 @@
 // footer unchanged, and the daily limit (what is over it waits for the next
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
 // links to the business site get the os_s marker naming the message.
+import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
 import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
+import { recordContactEvent } from "./contact-events.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
@@ -160,7 +162,13 @@ export type ItemTicket = {
   // Issue #297: each at the version current at the ask, pinned also in
   // approval_files; every email sent under it carries that version.
   files: FileCard[];
+  // Issue #307: the item's flow, frozen now, with the most one person's run
+  // can send and wait; null for an item without one. The card shows every
+  // email in full and each step in plain words.
+  flow?: FrozenFlow | null;
 };
+
+export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number };
 
 // The audience field: contact ids, or a contact search with the plugin's
 // own search rights. At most the workspace's recipient limit.
@@ -233,7 +241,45 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     if (all.length === 0) bad("no contact in the audience exists. Nothing was queued.");
     if (reach.length === 0) bad("none of the contacts in the audience has an email address. Nothing was queued.");
   }
-  const hidden = hiddenFileRefProblem(Object.values(item.data));
+  // Issue #307: a flow is checked and frozen now; the card shows it whole.
+  let flow: FrozenFlow | null = null;
+  if (ap.flow !== undefined) {
+    const value = item.data[ap.flow];
+    const own = { plugin: owner, fields: (m!.contactFields ?? []).map((f) => f.name) };
+    const notValid = (problems: { path: string; message: string }[]) =>
+      bad(`the flow in ${ap.flow} is not valid: ${problems.slice(0, 5).map((p) => `${p.path || "/"}: ${p.message}`).join("; ")}. Nothing was queued.`);
+    const problems = flowProblems(value, { own });
+    if (problems.length) notValid(problems);
+    // Each send step's template is read now and its copy frozen into the
+    // step: the card shows it, the run sends it, and a later edit to the
+    // template changes nothing approved.
+    const written = value as Flow;
+    const copies = new Map<string, FlowEmail>();
+    const missing: { path: string; message: string }[] = [];
+    for (const [i, s] of written.steps.entries()) {
+      if (!("send" in s) || copies.has(s.send.template)) continue;
+      const t = await getThing(env, s.send.template);
+      if (!t || !t.kind.startsWith(`${owner}.`)) {
+        missing.push({ path: `/steps/${i}/send/template`, message: `${s.send.template} is not an item of one of plugin ${owner}'s own kinds` });
+        continue;
+      }
+      const copy = { subject: t.data.subject, html: t.data.html, text: t.data.text };
+      const wrong = emailProblems(copy, `/steps/${i}/send (template ${s.send.template})`);
+      if (wrong.length) missing.push(...wrong);
+      else copies.set(s.send.template, copy as FlowEmail);
+    }
+    if (missing.length) notValid(missing);
+    const frozen: FrozenFlowSteps = {
+      ...written,
+      steps: written.steps.map((s) => ("send" in s ? { ...s, send: { template: s.send.template, ...copies.get(s.send.template)! } } : s)),
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(frozen)).length;
+    if (bytes > FLOW_FROZEN_MAX_BYTES) bad(`the flow in ${ap.flow} with its emails is ${Math.ceil(bytes / 1024)} KiB, over the ${FLOW_FROZEN_MAX_BYTES / 1024} KiB a flow may be with every email in it (each send step carries its template's copy). Use shorter emails or fewer send steps. Nothing was queued.`);
+    const limits = flowLimits(frozen)!;
+    flow = { flow: frozen, maxEmails: limits.maxEmails, maxDays: limits.maxDays };
+  }
+  const texts = [...Object.values(item.data), ...(flow ? flowTexts(flow.flow) : [])];
+  const hidden = hiddenFileRefProblem(texts);
   if (hidden) bad(hidden);
   const business = (await businessNow(env))!;
   const request: ItemTicket = {
@@ -252,16 +298,19 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     business,
     sender,
     // Issue #288: an image field's file counts as used, like an address.
-    files: await filesUsed(env, [...Object.values(item.data), ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
+    files: await filesUsed(env, [...texts, ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
+    flow,
   };
-  const title = on ? `${kind.title} "${item.name}": an email to the person each time ${triggerText(on)}` :`${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
+  const title = flow && on
+    ? `${kind.title} "${item.name}": a flow of at most ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person per run (each time the trigger fires), started each time ${triggerText(on)}`
+    : on ? `${kind.title} "${item.name}": an email to the person each time ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);
   const now = new Date().toISOString();
   await db.batch([
     db
-      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
     ...chunks(reach, 200).map((part) =>
       db
         .prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
@@ -297,7 +346,7 @@ const BUSINESS_CHANGED = "The business name or address in Settings changed after
 const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; flow: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
 
 const frozenSender = (row: Pick<ApprovalRow, "sender">): FrozenSender | null => (row.sender ? (JSON.parse(row.sender) as FrozenSender | null) : null);
 const frozenTrigger = (row: Pick<ApprovalRow, "on_trigger">): FrozenTrigger | null => (row.on_trigger ? (JSON.parse(row.on_trigger) as FrozenTrigger) : null);
@@ -503,6 +552,9 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     bad("this item changed after it was approved, so its approval ended; ask for approval again");
   }
   if (!(await stillGranted(env, plugin))) bad(`plugin ${plugin} no longer holds gate.send`);
+  // Issue #307: a flow's emails are the ones on its card, and the kernel
+  // sends each at its step; nothing else goes under it.
+  if (row!.flow) bad("this item is a flow: the kernel sends each of its emails at its step, exactly as the card showed them, and the plugin sends nothing under it");
   if (purpose !== undefined && purpose !== row!.purpose) bad(`this item was approved as ${row!.purpose} email; purpose must be ${row!.purpose} or left out`);
   // Issue #258: every send under the item is from the sender it was approved
   // with; `from`, when given, must be that address.
@@ -590,11 +642,37 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   return { sendId, status: s?.status ?? "queued", ...(reason ? { reason } : {}) };
 }
 
+// Issue #307: one email of a flow, at one step pass ("again#2"), to the
+// person the run is for: the step's email exactly as the card showed it,
+// with the placeholders filled from the contact's name and the files set to
+// their pinned versions. Once per item, step pass, person and triggering
+// event (sends_once): a second call for the same pass records nothing.
+// Then it goes through delivery's checks like any email.
+export type FlowRunRef = { approvalId: string; itemId: string; plugin: string; contactId: string; eventId: string };
+export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowEmail, pass: string): Promise<{ status: SendResult["status"] | "duplicate"; reason?: string }> {
+  const db = await database(env);
+  const row = await approvalRow(env, run.approvalId);
+  if (!row || row.state !== "active") return { status: "cancelled", reason: row?.reason ?? "The approval no longer holds." };
+  const contact = await crm.getContact(env, run.contactId);
+  if (!contact?.email) return { status: "skipped", reason: "The contact was deleted or has no email address." };
+  const out = renderFlowEmail(email, { name: contact.name?.text ?? null });
+  const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all<{ id: string; version: number; name: string }>()).results;
+  const sendId = crypto.randomUUID();
+  const ins = await db
+    .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
+    .bind(sendId, row.id, run.itemId, run.plugin, contact.id, contact.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, new Date().toISOString())
+    .run();
+  if ((ins.meta.changes ?? 0) === 0) return { status: "duplicate" };
+  await deliverSends(env, { only: sendId });
+  const s = await db.prepare("SELECT status, reason FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null }>();
+  return { status: s?.status ?? "queued", ...(s?.reason ? { reason: s.reason } : {}) };
+}
+
 // ---------------------------------------------------------------------------
 // Delivery (right after a send, and the cron)
 // ---------------------------------------------------------------------------
 
-type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string };
+type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string; step: string | null };
 
 export const PER_RUN = 50;
 export const RUN_MS = 50_000;
@@ -605,7 +683,7 @@ const THREW_REASON = "The send broke off before the kernel knew how it ended, so
 // Whether the approval a message goes under still holds; kernel text when
 // it does not. The item unchanged, the plugin holding gate.send, the
 // business in the footer unchanged.
-async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null }> {
+export async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null }> {
   const row = await approvalRow(env, approvalId);
   if (!row || row.state !== "active") return { stop: row?.reason ?? "The approval this email went under no longer holds. Nothing was sent." };
   if (!(await stillGranted(env, row.plugin))) return { stop: `Plugin ${row.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.` };
@@ -693,6 +771,8 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),
     data: { channel: ch.channel.name, plugin: s.plugin, approvalId: s.approval_id, item: s.item_id, sendId: s.id, providerRef: res.providerRef },
   });
+  // The per-contact event record (issue #307): a flow's conditions read it.
+  await recordContactEvent(env, { contactId: contact.id, type: "email.sent", itemId: s.item_id, step: s.step });
   return "next";
 }
 

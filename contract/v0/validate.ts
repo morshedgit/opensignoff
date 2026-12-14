@@ -184,7 +184,7 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; sender?: string };
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 // Issue #308: any event of the trigger catalogue (triggerEntry, below).
@@ -1103,9 +1103,17 @@ function checkStore(m: Manifest, add: Add): void {
         } else if (area === m.name) {
           bad(`${at}/on/event`, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
         }
-        if (!(m.events?.subscribes ?? []).includes(ev)) bad(`${at}/on/event`, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+        // A flow's runs are started by the kernel, not by the plugin's
+        // handler, so a flow kind needs no subscription (issue #307).
+        if (ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ev)) bad(`${at}/on/event`, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
         if (k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`);
       }
+      // Issue #307: a flow runs for each person its trigger fires for, so it
+      // needs a trigger; the flow itself is data in a json field, checked
+      // when approval is asked for (contract/v0/flow.ts).
+      if (ap.flow !== undefined && ap.on === undefined) bad(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
+      if (ap.flow !== undefined && k.fields.find((f) => f.name === ap.flow)?.type !== "json") bad(`${at}/flow`, `flow must name one of ${k.name}'s json fields (the flow: { steps, exits? })`);
+      if (ap.flow !== undefined && ap.card.samples !== undefined) bad(`${at}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
     }
     // A detail layout names the kind's own fields, each at most once.
     const d = k.detail;

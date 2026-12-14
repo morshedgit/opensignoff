@@ -7,6 +7,7 @@
 import type { Contact, ContactInput, ContactQuery, HistoryEntry, HistoryInput, UntrustedSource } from "../../contract/v0/types.ts";
 import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
+import { recordContactEvent } from "./contact-events.ts";
 import { emitCoreEvent, type Cause } from "./events.ts";
 import { normalizeEmail } from "./identity.ts";
 import { normalizePhone, phoneForms } from "./phone.ts";
@@ -78,14 +79,23 @@ export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeo
 // write against the plugin's budget, and are cut when it is (events.ts).
 // Like every core event, a failure is logged and never fails the write.
 // `by`: the plugin that wrote, or "core".
+// Issue #307: each is also recorded against the contact (contact_events,
+// docs/kernel.md section 30) for flow conditions and exits, with its event's
+// id when it was raised; a record that fails is logged and never fails the
+// write either. crm.contact.updated is not recorded (the others say what
+// changed).
 export type ContactChange = { tagsAdded?: readonly string[]; tagsRemoved?: readonly string[]; fields?: readonly string[] };
 export type ContactWriteEvent = { type: "crm.contact.created" | "crm.contact.updated"; payload: Record<string, unknown> };
 export async function contactEvents(env: KernelEnv, write: ContactWriteEvent, contactId: string, by: string, change: ContactChange, causedBy: string | null, cause: Cause | null): Promise<void> {
   const follows = await emitCoreEvent(env, write.type, write.payload, causedBy, cause);
-  if (!follows) return;
-  if (change.tagsAdded?.length) await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause, follows);
-  if (change.tagsRemoved?.length) await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause, follows);
-  if (change.fields?.length) await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause, follows);
+  const record = (type: string, eventId?: string) => recordContactEvent(env, { contactId, type, eventId });
+  if (write.type === "crm.contact.created") await record(write.type, follows?.eventId);
+  const tagged = change.tagsAdded?.length && follows ? await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause, follows) : null;
+  if (change.tagsAdded?.length) await record("crm.contact.tagged", tagged?.eventId);
+  const untagged = change.tagsRemoved?.length && follows ? await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause, follows) : null;
+  if (change.tagsRemoved?.length) await record("crm.contact.untagged", untagged?.eventId);
+  const changed = change.fields?.length && follows ? await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause, follows) : null;
+  if (change.fields?.length) await record("crm.contact.field_changed", changed?.eventId);
 }
 const minus = (a: readonly string[], b: readonly string[]) => a.filter((x) => !b.includes(x));
 

@@ -126,7 +126,7 @@ export function withMode(src: string, mode: string | null | undefined): string {
   return (VIEW_PATH.test(src) || /^\/api\/plugins\/[a-z][a-z0-9-]{1,39}\/experiences\/[a-z][a-zA-Z0-9]{0,47}\/frame$/.test(src)) &&(mode === "light" || mode === "dark" || mode === "system") ? `${src}?mode=${mode}` : src;
 }
 const PREVIEW_PATH = new RegExp(
-  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples${MODE})|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}${MODE}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view${MODE}|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
+  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples${MODE}|flow\/[a-z][a-z0-9-]{0,39})|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}${MODE}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view${MODE}|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
 );
 
 export function isPreviewPath(value: string): boolean {

@@ -87,6 +87,9 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
     db.prepare("DELETE FROM item_audience WHERE contact_id = ?").bind(other.id),
     db.prepare("UPDATE sends SET status = 'cancelled', reason = ?, html = '', text = '', at = ? WHERE contact_id = ? AND status = 'queued'").bind(MERGED, now, other.id),
     db.prepare("UPDATE sends SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
+    // What happened to the other contact counts for the kept one; its
+    // flows end at their next step, as the contact is gone (issue #307).
+    db.prepare("UPDATE contact_events SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     // Email and phone are unique: the other's are cleared before the kept
     // contact may take them.
     db.prepare("UPDATE contacts SET email = NULL, phone = NULL WHERE id = ?").bind(other.id),

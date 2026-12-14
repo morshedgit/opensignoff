@@ -579,6 +579,10 @@
                       }
                     }
                   },
+                  "flow": {
+                    "description": "Added since 0.7 (issue #307): one of this kind's json fields holding a flow, { steps, exits? }, run by the kernel for each person the trigger (on) fires for. Steps: send (the email in full: subject, html, text), wait (\"2 days\"), if (a condition: { event, since?, thisFlow? }, { tag } or { field, is? | in? }; then, else), loop (back to an earlier step, with max 1 to 10), end. At most 50 steps; next, then and else name a later step; every step reachable. The card shows every email, each step in plain words and the most emails one person can get. The plugin sends nothing under a flow item itself.",
+                    "$ref": "#/$defs/identifier"
+                  },
                   "sender": {
                     "$ref": "#/$defs/identifier"
                   }

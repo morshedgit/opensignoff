@@ -187,6 +187,8 @@ What goes out is a one-time email, a campaign or an automation, and whichever it
 
 The audience field holds a list of contact ids or a contact search (`{ "tags": ["news"] }`, the `searchContacts` shape). An item that sends each time its trigger fires has `"on": { "event": "form.sent", "filter": "trigger" }` in place of `audience` (issue #276; any event of the trigger catalogue since issue #308, below): the name of one of its json fields, holding the trigger's filter.
 
+**A flow** (issue #307). An item with a trigger may also name a json field holding a flow: `"approval": { ..., "on": { ... }, "flow": "flow" }`. The flow is a small graph of steps (send an email from one of the plugin's template items, frozen at the ask, wait, branch on an event or a contact detail, loop back with a `max`, end) that the kernel runs for each person the trigger fires for and sends exactly as the card shows it; the plugin sends nothing under it. docs/contract.md section 3 (`approval.flow`) has the shape and docs/kernel.md section 30 how it runs.
+
 **The sender** (issue #258). The kind may name the field that holds who it is sent from, the same way it names the audience: `"approval": { ..., "sender": "from" }`, one of its `text` fields. The field holds the address of a sender identity (docs/kernel.md section 23): the app's form offers the ones the person may use, and an AI client reads them with `list_senders`. Empty, or with no sender field, the channel's default is used. Kinds without approval (templates, pages) have no sender, and publishing has none.
 
 **Ask.** `GATE.ask({ item })` from the plugin, or `request_send_approval { id }` over MCP. The kernel:

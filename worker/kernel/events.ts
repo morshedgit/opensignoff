@@ -265,7 +265,9 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   // Nobody to deliver to: no EventWorkflow (its cost is per instance). A
   // plugin that lists the type but lacks its read scopes still counts, so
   // the run tells the Owners it is withheld (noticeWithheld).
-  if (type !== "crm.contact.deleted" && !(await anySubscriber(env, type))) return { eventId, delivered: true };
+  // An active flow with this trigger counts too (issue #307): the delivery
+  // starts its runs, and a flow kind need not subscribe.
+  if (type !== "crm.contact.deleted" && !(await anySubscriber(env, type)) && !(await anyFlowOn(env, type))) return { eventId, delivered: true };
   await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
   return { eventId, delivered: true };
 }
@@ -274,6 +276,12 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
 // events.subscribes.
 async function anySubscriber(env: KernelEnv, type: string): Promise<boolean> {
   return (await installedPlugins(env)).some((p) => (p.manifest.events?.subscribes ?? []).includes(type) && effectiveScopes(p.manifest.scopes).includes("events.subscribe"));
+}
+
+// Whether an active flow approval's frozen trigger is `type` (flows.ts).
+async function anyFlowOn(env: KernelEnv, type: string): Promise<boolean> {
+  const db = await database(env);
+  return !!(await db.prepare("SELECT 1 AS x FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND json_extract(on_trigger, '$.event') = ? LIMIT 1").bind(type).first());
 }
 
 // Core events never fail the write that caused them; a failure is logged,

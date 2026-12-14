@@ -31,6 +31,7 @@ import { createRequestStateCodec, inputRequired, inputResponse, type RequestStat
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
 import { effectiveScopes, knownTrigger, TRIGGER_FIRINGS_PER_DAY, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
+import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
@@ -165,12 +166,23 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       // shell offers no Approve on it.
       if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
-      if (p.on) lines.push(`It sends each time its trigger fires: once approved, when ${triggerText(p.on)}, the plugin may email that person, once ${(p.on as FrozenTrigger).event === "form.sent" ? "per post" : "each time"} and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off.`);
+      // Issue #307: a flow, whole, in the same words as the app's card.
+      const flow = p.flow as { flow?: unknown; maxEmails?: unknown; maxDays?: unknown } | null | undefined;
+      if (flow) {
+        if (flowProblems(flow.flow, { frozen: true }).length || !p.on || flowLimits(flow.flow as FrozenFlowSteps)?.maxEmails !== flow.maxEmails) return null;
+        const f = flow.flow as FrozenFlowSteps;
+        lines.push(`A flow: once approved, opensignoff runs it for the person each time ${triggerText(p.on)}, and sends at most ${String(flow.maxEmails)} email(s) to each person per run (each time the trigger fires) over at most ${String(flow.maxDays)} day(s), exactly as below; a person already in the flow is not started again until their run ends. The plugin sends nothing else under it.`);
+        for (const s of f.steps) {
+          lines.push("", `Step ${s.id}: ${stepWords(s)}`);
+          if ("send" in s) lines.push(`Subject: ${s.send.subject}`, "Text:", s.send.text, "HTML:", s.send.html);
+        }
+        lines.push("", `A person's run stops when they unsubscribe or withdraw consent, their address bounces or complains, the contact is deleted, or the approval is withdrawn or ends${(f.exits ?? []).length ? `, or when ${(f.exits ?? []).map(exitWords).join(", or when ")}` : ""}.`);
+      } else if (p.on) lines.push(`It sends each time its trigger fires: once approved, when ${triggerText(p.on)}, the plugin may email that person, once ${(p.on as FrozenTrigger).event === "form.sent" ? "per post" : "each time"} and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);
       lines.push(`Purpose: ${String(p.purpose)}`);
-      lines.push("The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
+      lines.push(flow ? "The plugin wrote these emails; opensignoff sends each exactly as shown, with {{name}} and {{first_name}} filled from the contact, and checks consent and the suppression list before each." : "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
       lines.push("The approval stays active until withdrawn; it does not expire.");
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
