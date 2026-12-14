@@ -54,6 +54,7 @@ import { SendingView } from "./sending-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
 import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
+import { Experiences, type ExperienceHost, type Timers, type ViewMemory } from "./experience.ts";
 
 export type Route =
   | { kind: "home" }
@@ -279,6 +280,11 @@ export type ShellOptions = {
   mac?: boolean;
   // Issue #289: the modal dialog an action with input opens (dialog.ts).
   dialog?: DialogHost;
+  // Issue #296: where the person's choice of view is kept (this browser),
+  // and, for tests, the experience frames' timers and tokens.
+  views?: ViewMemory;
+  experienceTimers?: Timers;
+  experienceToken?: () => string;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -298,6 +304,10 @@ export class Shell {
   readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
   readonly #mac: boolean;
+  readonly #viewMemory?: ViewMemory;
+  readonly #experienceTimers?: Timers;
+  readonly #experienceToken?: () => string;
+  #experiences!: Experiences;
   // Who is signed in, for the command palette; null when nobody is.
   #me: WorkspaceUser | null = null;
   // The active theme as last read ("" for none), so a theme an Owner approved
@@ -341,6 +351,9 @@ export class Shell {
     this.#mode = opts.mode;
     this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#mac = opts.mac ?? false;
+    this.#viewMemory = opts.views;
+    this.#experienceTimers = opts.experienceTimers;
+    this.#experienceToken = opts.experienceToken;
     this.#polls = !!opts.timer;
     this.#poller = new ActivityPoller({
       client,
@@ -378,6 +391,7 @@ export class Shell {
     this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind) });
     this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace });
     this.#activity = new ActivityView(this.#client);
+    this.#experiences = new Experiences({ client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
     this.#appearance = new AppearanceView({ client: this.#client, onChange: () => {
@@ -388,6 +402,12 @@ export class Shell {
       this.#themeChanged();
       this.#rerender();
     }, mode: this.#mode, redraw: () => this.#rerender() });
+  }
+
+  // Issue #296: the channels of the experience frames on the page (app.ts
+  // hands it each frame's element and every message the window gets).
+  get experienceHost(): ExperienceHost {
+    return this.#experiences.host;
   }
 
   // Issue #288: the icon of the menu area a kind sits in, for a card with no
@@ -581,12 +601,13 @@ export class Shell {
         return this.#account.team(me);
       case "tokens":
         return this.#account.tokens(me);
+      // Issue #296: plugins' view modes and panels around the core screens.
       case "contacts":
-        return this.#contacts.render(me, route.tab);
+        return route.tab === "people" ? this.#experiences.list(me, "contacts", undefined, () => this.#contacts.render(me, route.tab)) : this.#contacts.render(me, route.tab);
       case "contact":
-        return this.#contact.render(me, route.id);
+        return this.#experiences.detail(me, "contact", undefined, route.id, () => this.#contact.render(me, route.id));
       case "media":
-        return this.#media.render(me, route.id);
+        return route.id ? this.#experiences.detail(me, "file", undefined, route.id, () => this.#media.render(me, route.id)) : this.#experiences.list(me, "media", undefined, () => this.#media.render(me));
       case "business":
         return this.#business.business(me);
       case "sending":
@@ -594,7 +615,11 @@ export class Shell {
       case "appearance":
         return this.#appearance.render(me);
       case "store":
-        return route.id ? this.#store.edit(me, route.thingKind, route.id) : this.#store.list(me, route.thingKind);
+        return route.id
+          ? route.id === "new"
+            ? this.#store.edit(me, route.thingKind, route.id)
+            : this.#experiences.detail(me, "thing", route.thingKind, route.id, () => this.#store.edit(me, route.thingKind, route.id!))
+          : this.#experiences.list(me, "kind", route.thingKind, () => this.#store.list(me, route.thingKind));
       case "home":
         return this.#home.render(me, (this.#nav?.data ?? EMPTY_NAV).cards);
       case "plugins":

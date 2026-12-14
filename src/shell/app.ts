@@ -2,7 +2,8 @@
 import { httpClient } from "./client.ts";
 import { copier, selectText } from "./clipboard.ts";
 import { errorBox, errorMessage } from "./common.ts";
-import { mount, replaceById, showOpenTabs } from "./dom.ts";
+import { frameHooks, mount, replaceById, showOpenTabs } from "./dom.ts";
+import { viewMemory } from "./experience.ts";
 import { modeStore } from "./appearance-view.ts";
 import { areaStore, installMenu } from "./menu.ts";
 import { installPalette } from "./palette.ts";
@@ -155,7 +156,14 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   visible: () => document.visibilityState === "visible",
   // Issue #289: the dialog an action with input opens.
   dialog: installDialog(document, window),
+  // Issue #296: the person's choice of view on Media, Contacts and lists.
+  views: viewMemory(storage),
 });
+// Issue #296: experience frames. dom.ts hands each frame's element to the
+// shell's host, and the host reads every message the window gets: it keeps
+// only those from a frame's own window that carry that frame's token.
+frameHooks.experience = (el, key) => shell.experienceHost.attach(el, key);
+window.addEventListener("message", (e) => shell.experienceHost.onMessage({ source: e.source, origin: e.origin, data: e.data }));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") shell.pageShown();
 });
