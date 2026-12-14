@@ -12,8 +12,11 @@
 //   page or approved item uses it. The ticket lists the files it uses when it
 //   is asked for, the card shows them, and the yes makes exactly those
 //   public. They stay public: an email is read long after it is sent.
-// - A stored file never changes. A plugin that fetches a newer copy gets a
-//   new id, so anything that uses it needs a new approval.
+// - Versions (issue #297): a file id is a stable name with versions. An
+//   editor's save (media.write) adds a version and makes it current; each
+//   older version is removed by a guarded delete once nothing pins it (an
+//   approval pins the version it was asked with), so a file nothing uses is
+//   in effect edited in place. Public addresses carry the version.
 // - Delete (issue #288, media-use.ts): an Owner or a Marketer, refused while
 //   a live page or an active email approval uses the file.
 //
@@ -70,13 +73,21 @@ export const MAX_QUOTA_BYTES = 1024 * 1024 * MIB;
 
 export const PUBLIC_FILE_PATH = "/_os/m/";
 export const previewUrl = (id: string) => `/api/files/${id}`;
-export const publicPath = (id: string, name: string) => `${PUBLIC_FILE_PATH}${id}/${name}`;
-const objectKey = (id: string) => `files/${id}`;
+// One version, for a card: the app's address of exactly the bytes approved.
+export const versionPreviewUrl = (id: string, version: number) => `/api/files/${id}?v=${version}`;
+// Issue #297: the public address carries the version, so a cache never
+// serves a changed image under an approved address.
+export const publicPath = (id: string, name: string, version: number) => `${PUBLIC_FILE_PATH}${id}/v${version}/${name}`;
+// The first version keeps the file's own key; later ones get a key of their
+// own each (file_versions.object_key), so two saves at once never share one.
+const firstKey = (id: string) => `files/${id}`;
+const versionKey = (id: string) => `files/${id}/${crypto.randomUUID()}`;
 
 export const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-// A file a text uses: its public address, with or without the name.
-const FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
+// A file a text uses: its public address, with or without the version and
+// the name. Group 1 the id, 2 the version.
+const FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/v(\d{1,9})(?=\/|[^A-Za-z0-9._-]|$))?(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})?/g;
 
 export type FileSource = "upload" | "import";
 // What the kernel tells about a file: the app, MCP and plugins (MEDIA.get).
@@ -94,19 +105,24 @@ export type FileInfo = {
   // The workspace user who uploaded it; null for an import.
   addedBy: string | null;
   addedAt: string;
+  // The current version (issue #297): 1 for a new file, one more for each
+  // save from an editor.
+  version: number;
   // Same origin, for the app (any signed-in role). In a View's html the
   // kernel signs it for a short time (issue #278, signViewImages).
   previewUrl: string;
-  // The address on the business site, answered once the file is public.
+  // The current version's address on the business site, answered once that
+  // version is public.
   publicPath: string;
   public: boolean;
 };
-// What a card shows of each file an item or page uses.
-export type FileCard = Pick<FileInfo, "id" | "name" | "contentType" | "size" | "previewUrl" | "publicPath">;
+// What a card shows of each file an item or page uses: the version the ask
+// pinned, with its own preview address (`?v=`) and public address.
+export type FileCard = Pick<FileInfo, "id" | "name" | "contentType" | "size" | "previewUrl" | "publicPath" | "version">;
 
-type FileRow = { id: string; name: string; content_type: string; size: number; source: FileSource; plugin: string | null; source_url: string | null; added_by: string | null; created_at: string; published_at?: string | null };
-const COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, p.published_at";
-const FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id";
+type FileRow = { id: string; name: string; content_type: string; size: number; source: FileSource; plugin: string | null; source_url: string | null; added_by: string | null; created_at: string; version: number; published_at?: string | null };
+const COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, f.version, p.published_at";
+const FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id AND p.version = f.version";
 
 const info = (r: FileRow): FileInfo => ({
   id: r.id,
@@ -118,11 +134,12 @@ const info = (r: FileRow): FileInfo => ({
   sourceUrl: r.source_url,
   addedBy: r.added_by,
   addedAt: r.created_at,
+  version: r.version,
   previewUrl: previewUrl(r.id),
-  publicPath: publicPath(r.id, r.name),
+  publicPath: publicPath(r.id, r.name, r.version),
   public: r.published_at != null,
 });
-export const fileCard = (f: FileInfo): FileCard => ({ id: f.id, name: f.name, contentType: f.contentType, size: f.size, previewUrl: f.previewUrl, publicPath: f.publicPath });
+export const fileCard = (f: FileInfo): FileCard => ({ id: f.id, name: f.name, contentType: f.contentType, size: f.size, version: f.version, previewUrl: versionPreviewUrl(f.id, f.version), publicPath: f.publicPath });
 
 function bucket(env: Pick<KernelEnv, "FILES">): R2Bucket {
   if (!env.FILES) return bad("The file store is not connected (no FILES binding), so files cannot be stored or read.", 503, "files.unavailable");
@@ -228,9 +245,10 @@ export async function setMediaSettings(env: Pick<KernelEnv, "DB">, input: Record
   return { maxFileBytes, quotaBytes, updatedAt: at, updatedBy: userId };
 }
 
+// Every version kept counts against the quota, not only the current one.
 export async function mediaUsage(env: Pick<KernelEnv, "DB">): Promise<{ files: number; bytes: number }> {
   const db = await database(env);
-  const r = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM files").first<{ n: number; bytes: number }>();
+  const r = await db.prepare("SELECT (SELECT COUNT(*) FROM files) AS n, (SELECT COALESCE(SUM(size), 0) FROM file_versions) AS bytes").first<{ n: number; bytes: number }>();
   return { files: r?.n ?? 0, bytes: r?.bytes ?? 0 };
 }
 
@@ -253,31 +271,45 @@ async function checkSize(env: Pick<KernelEnv, "DB">, size: number, settings?: Me
 
 export type NewFile = { bytes: Uint8Array; name?: unknown; declaredType?: unknown; source: FileSource; plugin?: string | null; sourceUrl?: string | null; addedBy: string | null };
 
-export async function storeFile(env: Pick<KernelEnv, "DB" | "FILES">, f: NewFile, settings?: MediaSettings): Promise<FileInfo> {
+// What a body turned out to be once it is in R2 under its key.
+type Received = { contentType: string; size: number; name: string };
+type Naming = { name?: unknown; declaredType?: unknown };
+
+// Bytes already held: the size and type checks, then R2 under `key`.
+async function putBytes(env: Pick<KernelEnv, "DB" | "FILES">, bytes: Uint8Array, meta: Naming, key: string, settings?: MediaSettings): Promise<Received> {
   const store = bucket(env);
-  await checkSize(env, f.bytes.length, settings);
-  const contentType = detectType(f.bytes, f.name, f.declaredType);
+  await checkSize(env, bytes.length, settings);
+  const contentType = detectType(bytes, meta.name, meta.declaredType);
   if (!contentType) bad("this is not a file type the store keeps: PNG, JPEG, GIF, WebP, AVIF, SVG, PDF or plain text (.txt)", 415, "file.type");
-  const id = crypto.randomUUID();
-  const name = safeName(f.name, contentType!);
-  await store.put(objectKey(id), f.bytes, { httpMetadata: { contentType: contentType! } });
-  return insertFile(env, { ...f, id, name, contentType: contentType!, size: f.bytes.length });
+  await store.put(key, bytes, { httpMetadata: { contentType: contentType! } });
+  return { contentType: contentType!, size: bytes.length, name: safeName(meta.name, contentType!) };
 }
 
-// The row, after the object is in R2; without the row the object is deleted.
-async function insertFile(env: Pick<KernelEnv, "DB" | "FILES">, f: { id: string; name: string; contentType: string; size: number; source: FileSource; plugin?: string | null; sourceUrl?: string | null; addedBy: string | null }): Promise<FileInfo> {
+export async function storeFile(env: Pick<KernelEnv, "DB" | "FILES">, f: NewFile, settings?: MediaSettings): Promise<FileInfo> {
+  const id = crypto.randomUUID();
+  const r = await putBytes(env, f.bytes, f, firstKey(id), settings);
+  return insertFile(env, { ...f, ...r, id });
+}
+
+// The row and its first version, after the object is in R2; without the
+// rows the object is deleted.
+async function insertFile(env: Pick<KernelEnv, "DB" | "FILES">, f: Received & { id: string; source: FileSource; plugin?: string | null; sourceUrl?: string | null; addedBy: string | null }): Promise<FileInfo> {
   const at = new Date().toISOString();
   try {
     const db = await database(env);
-    await db
-      .prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(f.id, f.name, f.contentType, f.size, f.source, f.plugin ?? null, f.sourceUrl ?? null, f.addedBy, at)
-      .run();
+    await db.batch([
+      db
+        .prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)")
+        .bind(f.id, f.name, f.contentType, f.size, f.source, f.plugin ?? null, f.sourceUrl ?? null, f.addedBy, at),
+      db
+        .prepare("INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(f.id, f.name, f.contentType, f.size, firstKey(f.id), f.plugin ?? null, f.addedBy, at),
+    ]);
   } catch (err) {
-    await bucket(env).delete(objectKey(f.id)).catch(() => {});
+    await bucket(env).delete(firstKey(f.id)).catch(() => {});
     throw err;
   }
-  return { id: f.id, name: f.name, contentType: f.contentType, size: f.size, source: f.source, plugin: f.plugin ?? null, sourceUrl: f.sourceUrl ?? null, addedBy: f.addedBy, addedAt: at, previewUrl: previewUrl(f.id), publicPath: publicPath(f.id, f.name), public: false };
+  return { id: f.id, name: f.name, contentType: f.contentType, size: f.size, source: f.source, plugin: f.plugin ?? null, sourceUrl: f.sourceUrl ?? null, addedBy: f.addedBy, addedAt: at, version: 1, previewUrl: previewUrl(f.id), publicPath: publicPath(f.id, f.name, 1), public: false };
 }
 
 // A body's stated length: a whole number, or null when none is given.
@@ -292,11 +324,12 @@ const SNIFF_BYTES = 16;
 
 type BodyMeta = Omit<NewFile, "bytes">;
 
-// Stores a body as a file, holding as little of it as it can (see
-// MAX_FILE_BYTES_CEILING): with a stated length and a type shown in the first
-// bytes it streams to R2 through a FixedLengthStream; otherwise it reads into
-// one buffer of the stated length, or of the limit, and nothing more.
-export async function storeBody(env: Pick<KernelEnv, "DB" | "FILES">, body: ReadableStream<Uint8Array> | null, length: number | null, meta: BodyMeta): Promise<FileInfo> {
+// Writes a body to R2 under `key`, holding as little of it as it can (see
+// MAX_FILE_BYTES_CEILING): with a stated length and a type shown in the
+// first bytes it streams through a FixedLengthStream; otherwise it reads
+// into one buffer of the stated length, or of the limit, and nothing more.
+// Nothing is left under `key` when it throws.
+async function receiveBody(env: Pick<KernelEnv, "DB" | "FILES">, body: ReadableStream<Uint8Array> | null, length: number | null, meta: Naming, key: string): Promise<Received> {
   const store = bucket(env);
   const settings = await mediaSettings(env);
   const max = settings.maxFileBytes;
@@ -332,11 +365,9 @@ export async function storeBody(env: Pick<KernelEnv, "DB" | "FILES">, body: Read
     } catch (err) {
       return fail(err);
     }
-    const id = crypto.randomUUID();
-    const name = safeName(meta.name, magic);
     const fixed = new FixedLengthStream(length);
     const writer = fixed.writable.getWriter();
-    const put = store.put(objectKey(id), fixed.readable, { httpMetadata: { contentType: magic } });
+    const put = store.put(key, fixed.readable, { httpMetadata: { contentType: magic } });
     try {
       await writer.write(first);
       let total = n;
@@ -354,10 +385,10 @@ export async function storeBody(env: Pick<KernelEnv, "DB" | "FILES">, body: Read
       await writer.abort(err).catch(() => {});
       await reader.cancel().catch(() => {});
       await put.catch(() => {});
-      await store.delete(objectKey(id)).catch(() => {});
+      await store.delete(key).catch(() => {});
       throw err instanceof MediaInputError ? err : new MediaInputError("the file could not be stored", 503, "files.unavailable");
     }
-    return insertFile(env, { ...meta, id, name, contentType: magic, size: length });
+    return { contentType: magic, size: length, name: safeName(meta.name, magic) };
   }
   // One buffer, filled in place.
   const buf = new Uint8Array(cap);
@@ -371,7 +402,123 @@ export async function storeBody(env: Pick<KernelEnv, "DB" | "FILES">, body: Read
     at += value.length;
   }
   if (length !== null && at !== length) bad("the file ended before its stated length");
-  return storeFile(env, { ...meta, bytes: buf.subarray(0, at) }, settings);
+  return putBytes(env, buf.subarray(0, at), meta, key, settings);
+}
+
+// Stores a body as a new file (an upload or an import).
+export async function storeBody(env: Pick<KernelEnv, "DB" | "FILES">, body: ReadableStream<Uint8Array> | null, length: number | null, meta: BodyMeta): Promise<FileInfo> {
+  const id = crypto.randomUUID();
+  const r = await receiveBody(env, body, length, meta, firstKey(id));
+  return insertFile(env, { ...meta, ...r, id });
+}
+
+// ---------------------------------------------------------------------------
+// Versions (issue #297)
+// ---------------------------------------------------------------------------
+
+// A new version must be the same sort of file: a raster image stays a
+// raster image (image fields and a theme's logo hold the id and need one);
+// any other file keeps its type.
+export function versionTypeProblem(current: string, next: string): string | null {
+  if (RASTER_TYPES.includes(current)) return RASTER_TYPES.includes(next) ? null : "this file is an image (PNG, JPEG, GIF, WebP or AVIF), so its new version must be one too";
+  return next === current ? null : `this file is ${current}, so its new version must be too`;
+}
+
+// An editor's save (media.write, POST .../experiences/:id/files/:fileId):
+// the body becomes the file's newest version, checked like an upload (the
+// type from the bytes, the size limits) and of the same sort as the current
+// one. Version numbers come from one INSERT ... SELECT MAX + 1, and files
+// moves forward only, so two saves at once each get their own version and
+// the later one is current. The older versions are then swept: one that
+// nothing pins goes at once, so a file nothing uses is in effect edited in
+// place (media-use.ts sweepVersions).
+export async function saveVersion(env: Pick<KernelEnv, "DB" | "FILES">, fileId: string, body: ReadableStream<Uint8Array> | null, length: number | null, meta: { declaredType?: unknown; plugin: string; addedBy: string }): Promise<FileInfo> {
+  const file = await getFile(env, fileId);
+  if (!file) {
+    await body?.cancel().catch(() => {});
+    return bad("No such file.", 404, "file.unknown");
+  }
+  const key = versionKey(fileId);
+  const base = file.name.replace(/\.[A-Za-z0-9]+$/, "");
+  // The name's extension follows the new bytes; the type found in them is
+  // the one kept (a declared type only tells SVG and text apart, as for an
+  // upload).
+  const r = await receiveBody(env, body, length, { name: file.name, declaredType: meta.declaredType }, key);
+  const problem = versionTypeProblem(file.contentType, r.contentType);
+  const store = bucket(env);
+  if (problem) {
+    await store.delete(key).catch(() => {});
+    bad(problem, 415, "file.type");
+  }
+  const name = safeName(`${base}.${EXTENSIONS[r.contentType]?.[0] ?? "bin"}`, r.contentType);
+  const at = new Date().toISOString();
+  const db = await database(env);
+  let version: number | null = null;
+  try {
+    const [ins] = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at)
+           SELECT ?, MAX(version) + 1, ?, ?, ?, ?, ?, ?, ? FROM file_versions WHERE file_id = ? AND EXISTS (SELECT 1 FROM files WHERE id = ?) HAVING MAX(version) IS NOT NULL
+           RETURNING version`,
+        )
+        .bind(fileId, name, r.contentType, r.size, key, meta.plugin, meta.addedBy, at, fileId, fileId),
+      db
+        .prepare(
+          `UPDATE files SET version = v.version, name = v.name, content_type = v.content_type, size = v.size
+           FROM (SELECT version, name, content_type, size FROM file_versions WHERE file_id = ? AND object_key = ?) AS v
+           WHERE files.id = ? AND files.version < v.version`,
+        )
+        .bind(fileId, key, fileId),
+    ]);
+    version = (ins.results as { version: number }[])[0]?.version ?? null;
+  } catch (err) {
+    await store.delete(key).catch(() => {});
+    throw err;
+  }
+  if (version === null) {
+    // The file was deleted while the bytes came in.
+    await store.delete(key).catch(() => {});
+    return bad("No such file.", 404, "file.unknown");
+  }
+  return (await getFile(env, fileId))!;
+}
+
+// One version's details and R2 key, or null.
+export type VersionRow = { file_id: string; version: number; name: string; content_type: string; size: number; object_key: string; plugin: string | null; added_by: string | null; created_at: string };
+export async function fileVersion(env: Pick<KernelEnv, "DB">, id: string, version: number): Promise<VersionRow | null> {
+  if (!FILE_ID.test(id) || !Number.isInteger(version) || version < 1) return null;
+  const db = await database(env);
+  return db.prepare("SELECT * FROM file_versions WHERE file_id = ? AND version = ?").bind(id, version).first<VersionRow>();
+}
+
+// Every version kept, newest first, with whether each is public.
+export type VersionInfo = { version: number; name: string; contentType: string; size: number; addedBy: string | null; plugin: string | null; addedAt: string; current: boolean; public: boolean; previewUrl: string; publicPath: string };
+export async function fileVersions(env: Pick<KernelEnv, "DB">, id: string): Promise<VersionInfo[]> {
+  const db = await database(env);
+  const rows = (
+    await db
+      .prepare("SELECT v.*, f.version AS current_version, p.published_at FROM file_versions v JOIN files f ON f.id = v.file_id LEFT JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? ORDER BY v.version DESC")
+      .bind(id)
+      .all<VersionRow & { current_version: number; published_at: string | null }>()
+  ).results;
+  return rows.map((r) => ({ version: r.version, name: r.name, contentType: r.content_type, size: r.size, addedBy: r.added_by, plugin: r.plugin, addedAt: r.created_at, current: r.version === r.current_version, public: r.published_at != null, previewUrl: versionPreviewUrl(id, r.version), publicPath: publicPath(id, r.name, r.version) }));
+}
+
+// Removes one old version (never the current one) in one statement guarded
+// by `guard` (SQL true while nothing pins it, media-use.ts), then its public
+// mark and its bytes. False when nothing was removed.
+export async function removeVersion(env: Pick<KernelEnv, "DB" | "FILES">, id: string, version: number, guard: { sql: string; binds: unknown[] }): Promise<boolean> {
+  const row = await fileVersion(env, id, version);
+  if (!row) return false;
+  const db = await database(env);
+  const [r] = await db.batch([
+    db.prepare(`DELETE FROM file_versions WHERE file_id = ? AND version = ? AND version <> (SELECT version FROM files WHERE id = ?) AND ${guard.sql}`).bind(id, version, id, ...guard.binds),
+    db.prepare("DELETE FROM public_files WHERE file_id = ? AND version = ? AND NOT EXISTS (SELECT 1 FROM file_versions WHERE file_id = ? AND version = ?)").bind(id, version, id, version),
+  ]);
+  if ((r.meta.changes ?? 0) === 0) return false;
+  await bucket(env).delete(row.object_key);
+  return true;
 }
 
 function join(parts: Uint8Array[], n: number): Uint8Array {
@@ -546,15 +693,19 @@ export function fileHeaders(f: Pick<FileInfo, "name" | "contentType" | "size">):
   };
 }
 
-// The bytes, for the app (GET /api/files/:id).
-export async function openFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string): Promise<{ file: FileInfo; body: ReadableStream } | null> {
+// The bytes, for the app (GET /api/files/:id, `?v=` for one version): the
+// current version, or the one asked for while it is kept. `file` carries
+// that version's name, type and size.
+export async function openFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, version?: number): Promise<{ file: FileInfo; body: ReadableStream } | null> {
   const file = await getFile(env, id);
   if (!file) return null;
-  const obj = await bucket(env).get(objectKey(id));
-  return obj ? { file, body: obj.body } : null;
+  const v = await fileVersion(env, id, version ?? file.version);
+  if (!v) return null;
+  const obj = await bucket(env).get(v.object_key);
+  return obj ? { file: { ...file, version: v.version, name: v.name, contentType: v.content_type, size: v.size }, body: obj.body } : null;
 }
 
-// Signed preview URLs for plugin Views (issue #278). A View renders in a
+/ Signed preview URLs for plugin Views (issue #278). A View renders in a
 // sealed frame with an opaque origin, so the session cookie is not sent and
 // a plain previewUrl cannot load. When the kernel serves a View it adds
 // `?exp=<unix seconds>&sig=<HMAC>` to each raster image's previewUrl in the
@@ -603,31 +754,42 @@ export async function signViewImages(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, h
   return html.replace(PREVIEW_REF, (whole, id: string) => signed.get(id) ?? whole);
 }
 
-// Removes a file (issue #288): its row, then its public mark and its bytes.
-// The row goes in one statement only while `guard` (SQL that is true when
-// nothing holds the file, media-use.ts) holds, so a use that starts between
-// a check and the delete still stops it. The bytes go only when the row
-// did. False when no row was deleted (no such file, or the guard failed).
+/// Removes a file (issue #288): its row, then its public marks and the bytes
+// of every version. The row goes in one statement only while `guard` (SQL
+// that is true when nothing holds the file, media-use.ts) holds, so a use
+// that starts between a check and the delete still stops it. Its versions go
+// with it (ON DELETE CASCADE). The bytes go only when the row did. False
+// when no row was deleted (no such file, or the guard failed).
 export async function removeFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, guard: { sql: string; binds: unknown[] }): Promise<boolean> {
   if (!FILE_ID.test(id)) return false;
   const store = bucket(env);
   const db = await database(env);
+  const keys = (await db.prepare("SELECT object_key FROM file_versions WHERE file_id = ?").bind(id).all<{ object_key: string }>()).results.map((r) => r.object_key);
   const [r] = await db.batch([
     db.prepare(`DELETE FROM files WHERE id = ? AND ${guard.sql}`).bind(id, ...guard.binds),
     db.prepare("DELETE FROM public_files WHERE file_id = ? AND NOT EXISTS (SELECT 1 FROM files WHERE id = ?)").bind(id, id),
   ]);
   if ((r.meta.changes ?? 0) === 0) return false;
-  await store.delete(objectKey(id));
+  // A version saved between the read of the keys and the delete: its row
+  // went with the file, and its bytes go too.
+  await store.delete([...new Set([...keys, firstKey(id)])]);
+  const more = await store.list({ prefix: `${firstKey(id)}/` });
+  if (more.objects.length) await store.delete(more.objects.map((o) => o.key));
   return true;
 }
 
-// The bytes for the public router: only a public file, and only at its
+// The bytes for the public router: only a public version, and only at its
 // exact name.
-export async function openPublicFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, name: string): Promise<{ file: FileInfo; body: ReadableStream } | null> {
-  const file = await getFile(env, id);
-  if (!file || !file.public || file.name !== name || !env.FILES) return null;
-  const obj = await env.FILES.get(objectKey(id));
-  return obj ? { file, body: obj.body } : null;
+export async function openPublicFile(env: Pick<KernelEnv, "DB" | "FILES">, id: string, version: number, name: string): Promise<{ file: Pick<FileInfo, "name" | "contentType" | "size">; body: ReadableStream } | null> {
+  if (!env.FILES) return null;
+  const db = await database(env);
+  const v = await db
+    .prepare("SELECT v.name, v.content_type, v.size, v.object_key FROM file_versions v JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? AND v.version = ?")
+    .bind(id, version)
+    .first<{ name: string; content_type: string; size: number; object_key: string }>();
+  if (!v || v.name !== name) return null;
+  const obj = await env.FILES.get(v.object_key);
+  return obj ? { file: { name: v.name, contentType: v.content_type, size: v.size }, body: obj.body } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -635,7 +797,10 @@ export async function openPublicFile(env: Pick<KernelEnv, "DB" | "FILES">, id: s
 // ---------------------------------------------------------------------------
 
 // The files these texts use, at their public address, in the order first
-// used. An id that names no file is left out (it can never become a file).
+// used, each pinned at its current version (issue #297: an ask pins the
+// version it shows; whatever version the text named, the card shows and the
+// yes makes public the current one). An id that names no file is left out
+// (it can never become a file).
 export async function filesUsed(env: Pick<KernelEnv, "DB">, texts: unknown[]): Promise<FileCard[]> {
   const ids = [...new Set(texts.filter((t): t is string => typeof t === "string").flatMap((t) => [...t.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
   if (ids.length === 0) return [];
@@ -645,24 +810,49 @@ export async function filesUsed(env: Pick<KernelEnv, "DB">, texts: unknown[]): P
   return ids.flatMap((id) => (byId.has(id) ? [fileCard(info(byId.get(id)!))] : []));
 }
 
-// The files a card showed that are no longer in the workspace (issue #288:
-// deleted after the card was drawn). A yes then publishes nothing: the
-// performers (pages.ts, sends.ts) check before and after their write.
-export async function missingFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string; name?: string }[] | undefined): Promise<string[]> {
+// A text with every address of a pinned file set to the pinned version's
+// own address (issue #297): a page's document when it is asked for, and
+// each email sent under an approval. Addresses of files not pinned are left
+// as they are.
+export function stampFiles(text: string, pins: readonly Pick<FileCard, "id" | "name" | "version">[]): string {
+  if (pins.length === 0) return text;
+  const byId = new Map(pins.map((p) => [p.id, p]));
+  return text.replace(FILE_REF, (whole, id: string) => {
+    const p = byId.get(id);
+    return p ? publicPath(p.id, p.name, p.version) : whole;
+  });
+}
+
+// The files a card showed that are no longer in the workspace at the
+// version it showed (issue #288: deleted after the card was drawn; #297: that
+// version removed). A yes then publishes nothing: the performers (pages.ts,
+// sends.ts) check before and after their write.
+export async function missingFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string; name?: string; version?: number }[] | undefined): Promise<string[]> {
   const list = files ?? [];
   if (list.length === 0) return [];
-  const have = new Set((await getFiles(env, list.map((f) => f.id))).map((f) => f.id));
-  return list.filter((f) => !have.has(f.id)).map((f) => f.name ?? f.id);
+  const db = await database(env);
+  const have = new Set(
+    (
+      await db
+        .prepare("SELECT v.file_id || '/' || v.version AS k FROM file_versions v JOIN json_each(?) j ON v.file_id = json_extract(j.value, '$[0]') AND v.version = json_extract(j.value, '$[1]')")
+        .bind(JSON.stringify(list.map((f) => [f.id, f.version ?? 1])))
+        .all<{ k: string }>()
+    ).results.map((r) => r.k),
+  );
+  return list.filter((f) => !have.has(`${f.id}/${f.version ?? 1}`)).map((f) => f.name ?? f.id);
 }
 export const missingFilesMessage = (names: readonly string[], what: string) =>
   `${names.length === 1 ? `The file ${names[0]} on the card is` : `The files ${names.join(", ")} on the card are`} no longer in Media, so ${what}. Ask for a new sign-off.`;
 
-// At an approval's yes: exactly the files its card showed become public.
-export async function publishFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string }[] | undefined): Promise<number> {
-  const ids = [...new Set((files ?? []).map((f) => f.id).filter((id) => FILE_ID.test(id)))];
-  if (ids.length === 0) return 0;
+// At an approval's yes: exactly the versions its card showed become public.
+export async function publishFiles(env: Pick<KernelEnv, "DB">, files: readonly { id: string; version?: number }[] | undefined): Promise<number> {
+  const pins = (files ?? []).filter((f) => FILE_ID.test(f.id)).map((f) => [f.id, f.version ?? 1]);
+  if (pins.length === 0) return 0;
   const db = await database(env);
   const at = new Date().toISOString();
-  const r = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, published_at) SELECT id, ? FROM files WHERE id IN (SELECT value FROM json_each(?))").bind(at, JSON.stringify(ids)).run();
+  const r = await db
+    .prepare("INSERT OR IGNORE INTO public_files (file_id, version, published_at) SELECT v.file_id, v.version, ? FROM file_versions v JOIN json_each(?) j ON v.file_id = json_extract(j.value, '$[0]') AND v.version = json_extract(j.value, '$[1]')")
+    .bind(at, JSON.stringify(pins))
+    .run();
   return r.meta.changes ?? 0;
 }
