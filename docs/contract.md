@@ -79,9 +79,23 @@ Added since 0.7 (issue #259; `contract/v0/theme.ts` holds the table the validato
 | `shadows` | `sm`, `md`, `lg`: up to 3 layers of `x y blur [spread] #colour`, px, the colour with an optional alpha |
 | `logo` | The id of an image in the workspace's files (docs/kernel.md section 25), shown at the top of the menu; it must be an existing PNG, JPEG, GIF, WebP or AVIF file when the install is asked for |
 
-Contrast: `text`, `muted`, `accent`, `danger` and `success` must each reach WCAG AA (4.5:1) on `background` and on `surface`, in both modes, and light mode must be a light background with darker text (dark mode the reverse), or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
+Also optional, added since 0.7 (issue #277):
 
-The app applies the active theme everywhere, approvals included, as CSS custom properties: `--os-bg`, `--os-surface`, `--os-text`, `--os-muted`, `--os-accent`, `--os-danger`, `--os-success`, `--os-border`, and derived `--os-on-accent` (black or white, whichever reads better on the accent), `--os-accent-soft`, `--os-fill`, `--os-danger-soft`, `--os-success-soft`; `--os-font`, `--os-font-heading`, `--os-font-mono`; `--os-size-xs` to `--os-size-xxl`; `--os-space-xs` to `--os-space-xl`; `--os-radius`; `--os-shadow-sm`, `-md`, `-lg`. The same names, with the active theme's values or the app's own, are in every View frame (section 6).
+| Key | Values | The app uses it for |
+|-----|--------|---------------------|
+| `mode` | `system` (the default), `light`, `dark` | The appearance a person sees until they choose one in Settings, Appearance (remembered per browser) |
+| `colors.<mode>.warning` | hex; must reach AA on `background`, `surface` (and `canvas`) | Waiting and pending badges and counts. Without it: the text colour on a soft amber, as before |
+| `colors.<mode>.canvas` | hex; the text colours and `warning` must reach AA on it | The content panel beside the menu (`--os-canvas`). Without it: no panel is painted, and `--os-canvas` is the surface |
+| `colors.<mode>.borderStrong` | hex | Input and button borders, and button hover borders. Without it: the plain border, and `muted` for hover (`--os-border-strong`) |
+| `buttons.primary` | `accent` (the default) or `ink` | `ink` fills primary buttons with the text colour, labelled in the background colour; that pair must reach AA |
+| `density` | `comfortable` (the default) or `compact` | Compact: 32 px menu rows, 34 px buttons, 38 px inputs, 6 px table row padding (comfortable: 44, 44, 40, 10) |
+| `tracking` | `{ heading?, body? }`, em from -0.05 to 0.05 (`-0.02em`) | Letter-spacing of headings and body text |
+| `numbers` | `proportional` or `tabular` | `font-variant-numeric` app-wide |
+| `radiusSmall` | px or rem, 0 to 32 px | Badges and inputs |
+
+Contrast: `text`, `muted`, `accent`, `danger` and `success` (and `warning`, when set) must each reach WCAG AA (4.5:1) on `background` and on `surface` (and on `canvas`, when set), in both modes; with `buttons.primary: "ink"`, `background` on `text` must too; and light mode must be a light background with darker text (dark mode the reverse), or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
+
+The app applies the active theme everywhere, approvals included, as CSS custom properties: `--os-bg`, `--os-surface`, `--os-text`, `--os-muted`, `--os-accent`, `--os-danger`, `--os-success`, `--os-border`, and derived `--os-on-accent` (black or white, whichever reads better on the accent), `--os-accent-soft`, `--os-fill`, `--os-danger-soft`, `--os-success-soft`; `--os-warning`, `--os-warning-soft`, `--os-canvas`, `--os-border-strong`, `--os-primary` and `--os-on-primary` (a primary button and its text); `--os-row-menu`, `--os-row-button`, `--os-row-input`, `--os-cell-pad` (the density); `--os-font`, `--os-font-heading`, `--os-font-mono`; `--os-size-xs` to `--os-size-xxl`; `--os-space-xs` to `--os-space-xl`; `--os-radius`; `--os-shadow-sm`, `-md`, `-lg`. Only when the theme sets them: `--os-tracking-heading`, `--os-tracking-body`, `--os-numbers` and `--os-radius-small` (write `var(--os-tracking-body, normal)`). The same names, with the active theme's values or the app's own, are in every View frame (section 6), dark or light by the theme's `mode` and the device.
 
 `layout` is data the app draws: `sections: [{ name, icon? }]`, the menu's plugin areas in this order (an `icon` is one of the app's own: `mega`, `tag`, `target`, `bars`, `search`, `pen`, `gear`, `layers`, `flow`, `case`; the kernel's own icons are not offered); `home: ["<plugin>.<StatCard id>"]`, the plugin cards on Home in this order (only those); `lists: [{ kind, view }]`, how a kind's list is shown (`table`, `board` or `cards`; docs/store.md section 1). The app's own sections (Home, Contacts, Approvals, Plugins, Settings) keep their places and nothing goes inside them. A section label follows the menu label rules (`manifest.layout`), and no area or section may be named Home, Contacts, Approvals, Activity, Plugins or Settings, in any case (`manifest.menu`, `manifest.layout`, `ui.menu`).
 
@@ -282,6 +296,7 @@ Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle tha
 - Issue #262: the scopes `media.read` and `media.import` and their stub `MEDIA` (`list`, `get`, `import`; section 5); `media.import` needs `http.allowedHosts`, like `http.read`. The Form field input `file` (section 6). A kernel of v0.7.0 or earlier refuses a bundle that uses them.
 - Issue #270, optional, so every valid bundle stays valid: the bundle's icon, `icon.svg` or `icon.png` (section 2). A kernel of v0.8.0 or earlier refuses a bundle that has one (`bundle.unknown-file`).
 - Issue #260, optional, so every valid bundle stays valid: the `ui.json` components `Summary` and `Section`, a `Form`'s `groups` (section 6), and a store kind's `detail` (section 3). A kernel or app without this addition refuses a bundle that uses them. `get_contract`'s guidance (`beforeYouBuild.layout`): lead with what matters, group the rest, fold technical details, and never show more than about 6 fields without grouping.
+- Issue #277, optional, so every valid bundle and theme stays valid: the theme's `mode`, `warning`, `canvas` and `borderStrong` colours, `buttons.primary`, `density`, `tracking`, `numbers` and `radiusSmall` (section 3), and the `--os-*` variables they set in every View frame. A kernel of v0.10.0 or earlier refuses a theme that uses them (an unknown theme field).
 
 ### What 0.7 adds
 

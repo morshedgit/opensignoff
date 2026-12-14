@@ -470,7 +470,7 @@ route("GET", "/theme.css", "public", async (c) => {
 route("GET", "/appearance", ANY_ROLE, async (c) => {
   const a = await readAppearance(c.env);
   return c.json({
-    theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...(a.theme.theme.logo ? { logo: a.theme.theme.logo } : {}) } : null,
+    theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...(a.theme.theme.logo ? { logo: a.theme.theme.logo } : {}), ...(a.theme.theme.mode ? { mode: a.theme.theme.mode } : {}) } : null,
     layout: a.layout ? { plugin: a.layout.plugin, displayName: a.layout.displayName, ...a.layout.layout } : null,
     themes: a.themes,
     layouts: a.layouts,
