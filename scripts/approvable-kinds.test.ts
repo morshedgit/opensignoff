@@ -43,8 +43,11 @@ describe("the validator", () => {
   const kind = (m: any, name: string) => m.store.kinds.find((k: { name: string }) => k.name === name);
 
   test("the probe's mail, notice and automation kinds are valid", () => assert.deepEqual(codes(() => {}), []));
-  test("an automation answers only form.sent", () => {
-    for (const event of ["mailer.ping", "crm.contact.deleted"]) assert.ok(codes((m) => (kind(m, "thanks").approval.on = { event, filter: "trigger" })).includes("schema.enum"), event);
+  // Issue #308: any event of the trigger catalogue; a core event with no
+  // trigger row, or a malformed event type, is refused.
+  test("an automation answers only an event of the trigger catalogue", () => {
+    assert.ok(codes((m) => (kind(m, "thanks").approval.on = { event: "crm.contact.deleted", filter: "trigger" })).includes("manifest.store"));
+    assert.ok(codes((m) => (kind(m, "thanks").approval.on = { event: "Not An Event", filter: "trigger" })).length > 0);
   });
   test("an automation names its trigger: an object with the event and a json filter field, not the bare event", () => {
     assert.ok(codes((m) => (kind(m, "thanks").approval.on = "form.sent")).length > 0, "the bare event name");

@@ -55,11 +55,13 @@ test("a contact the kernel saves for a workspace user names no plugin as the cau
     [
       { type: "crm.contact.created", source: "core", caused_by: null, status: "delivering" },
       { type: "crm.contact.updated", source: "core", caused_by: null, status: "delivering" },
+      { type: "crm.contact.field_changed", source: "core", caused_by: null, status: "delivering" },
       { type: "crm.contact.created", source: "core", caused_by: "a", status: "delivering" },
       { type: "crm.contact.updated", source: "core", caused_by: "a", status: "delivering" },
+      { type: "crm.contact.field_changed", source: "core", caused_by: "a", status: "delivering" },
     ],
   );
-  assert.equal(delivered.length, 4, "each event is handed to delivery");
+  assert.equal(delivered.length, 6, "each event is handed to delivery");
 });
 
 // Issue #214: the guard of a kernel contact write. The caller says whether a
