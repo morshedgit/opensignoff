@@ -5,8 +5,9 @@
 //   is asked for; the card shows every email as frozen from its template,
 //   each step and at most 4 emails per person per run; the app offers
 //   Approve; editing a template afterwards changes nothing sent;
-// - one person who clicks (an email.clicked recorded for them) gets one
-//   email and the run ends; one who does not gets 4, as many as the card says;
+// - one person who clicks (a real click on the tracked link in the first
+//   email, issue #309) gets one email and the run ends; one who does not
+//   gets 4, as many as the card says;
 // - the same event delivered again starts no second run and sends nothing
 //   more;
 // - a person who unsubscribes after the first email gets nothing more, and
@@ -26,6 +27,10 @@ import { COPY, exampleFlow, freeze } from "./fixtures/example-flow.ts";
 import type { Flow } from "../contract/v0/flow.ts";
 
 const ORIGIN = "https://example.com";
+const SALE = "https://example.com/spring-sale";
+// The welcome email has a link, which the kernel tracks (issue #309).
+const WELCOME = { ...COPY.welcome, html: `${COPY.welcome.html}<p><a href="${SALE}">The spring sale</a></p>`, text: `${COPY.welcome.text}\nThe spring sale: ${SALE}` };
+const USED: typeof COPY = { ...COPY, welcome: WELCOME };
 let k: Started;
 let A: ReturnType<typeof api>;
 let owner: Session;
@@ -101,7 +106,7 @@ describe("an automation flow (issue #307)", () => {
     await install(bundle({ name: "flow-b", scopes: ["gate.send", "forms.read", "crm.contacts.read"], flow: true }));
     // Tags contacts, as any plugin with crm.contacts.write may.
     await install(bundle({ name: "tagger-c", scopes: ["crm.contacts.write"] }));
-    for (const [name, copy] of Object.entries(COPY)) templates[name] = (await stubOk("flow-b", "STORE", "save", ["flow-b.template", { name, data: copy }])).id;
+    for (const [name, copy] of Object.entries(USED)) templates[name] = (await stubOk("flow-b", "STORE", "save", ["flow-b.template", { name, data: copy }])).id;
     flow = exampleFlow(templates as { welcome: string; again: string; offer: string });
     const html = `<form method="post" action="/_os/f${JOIN}"><input name="email" type="email"><button>Join</button></form>`;
     await approve((await stubOk("pages-a", "GATE", "publish", [{ path: JOIN, title: "Join", html }])).approvalId);
@@ -155,7 +160,7 @@ describe("an automation flow (issue #307)", () => {
     const c = await card(approvalId);
     assert.equal(c.payload.flow.maxEmails, 4);
     assert.equal(c.payload.flow.maxDays, 5);
-    assert.deepEqual(c.payload.flow.flow, freeze(flow, { [templates.welcome]: COPY.welcome, [templates.again]: COPY.again, [templates.offer]: COPY.offer }), "the whole flow, every email in full as its template was");
+    assert.deepEqual(c.payload.flow.flow, freeze(flow, { [templates.welcome]: WELCOME, [templates.again]: COPY.again, [templates.offer]: COPY.offer }), "the whole flow, every email in full as its template was");
     assert.deepEqual(approvalProblems(c), [], "the app offers Approve");
     assert.match(headline(c), /a flow of at most 4 marketing emails to each person per run \(each time the trigger fires\), started each time someone sends the form on \/join-\d+, published by plugin pages-a/);
     const frame = await A.get(`/approvals/${approvalId}/flow/offer`, owner);
@@ -184,7 +189,7 @@ describe("an automation flow (issue #307)", () => {
     // Editing a template now changes nothing approved: the approval holds,
     // and the frozen copy is what goes out.
     const t = await stubOk("flow-b", "STORE", "get", ["flow-b.template", templates.welcome]);
-    await stubOk("flow-b", "STORE", "save", ["flow-b.template", { id: templates.welcome, revision: t.revision, name: "welcome", data: { ...COPY.welcome, subject: "Edited later" } }]);
+    await stubOk("flow-b", "STORE", "save", ["flow-b.template", { id: templates.welcome, revision: t.revision, name: "welcome", data: { ...WELCOME, subject: "Edited later" } }]);
     assert.equal((await stubOk("flow-b", "GATE", "status", [item])).state, "active");
   });
 
@@ -196,7 +201,13 @@ describe("an automation flow (issue #307)", () => {
     // unsubscribes (well before the 2-day wait ends).
     const first = (email: string) => until(`the first email to ${email}`, async () => ((await mails(email)).length >= 1 ? true : null));
     await Promise.all([
-      first(people.clicks).then(() => k.post("/test/contact-events", { contactId: ids.clicks, type: "email.clicked", itemId: item, step: "welcome#1" })),
+      // A real click on the tracked link in the email (issue #309).
+      first(people.clicks).then(async () => {
+        const link = /https:\/\/example\.com(\/_os\/c\/[A-Za-z0-9._-]+)/.exec((await mails(people.clicks))[0].text);
+        assert.ok(link, "the welcome email's link is tracked");
+        const r = (await k.post("/test/public-loopback", { path: link![1], method: "GET", headers: {} })).body;
+        assert.equal(r.status, 302);
+      }),
       first(people.stops).then(() => k.post("/test/consent", { contactId: ids.stops, channel: "email", basis: "withdrawn" })),
       first(people.quiet),
     ]);
@@ -216,6 +227,11 @@ describe("an automation flow (issue #307)", () => {
     assert.match((await mails(people.quiet))[0].text, /Hi quiet, welcome/, "the placeholder is filled from the contact's name");
     assert.equal(by(ids.clicks).state, "done");
     assert.deepEqual((await mails(people.clicks)).map((m) => m.message.subject), ["welcome"]);
+    // The click was recorded against the contact with the email's item and
+    // step, and its event names the step.
+    const clickSend = ((await k.get(`/test/sends/${approvalId}`)).body.sends as { id: string; contact_id: string }[]).find((s) => s.contact_id === ids.clicks)!;
+    const clicked = (await k.get(`/test/engagement/${clickSend.id}`)).body.events as { type: string; payload: { step: string; item: string } }[];
+    assert.deepEqual(clicked.map((e) => [e.type, e.payload.item, e.payload.step]), [["email.clicked", item, "welcome#1"]]);
     assert.equal(by(ids.stops).state, "exited");
     assert.equal(by(ids.stops).reason, "the person unsubscribed or withdrew consent");
     assert.equal(by(ids.stops).step, "engaged");

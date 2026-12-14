@@ -26,6 +26,7 @@ import { addSuppression } from "./suppression.ts";
 import { contactFieldValues } from "./contact-fields.ts";
 import { searchContacts } from "./contact-search.ts";
 import { deliverSends } from "./sends.ts";
+import { pruneLinks } from "./engagement.ts";
 import { recordContactEvent, type ContactEventRecord } from "./contact-events.ts";
 import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
@@ -332,8 +333,26 @@ app.get("/sends/:approvalId", async (c) => {
   return c.json({ approval, sends });
 });
 
+// Issue #309: one send's tracked links, what the provider reported about it,
+// and the engagement events emitted for it; and the cron's prune with a
+// given clock.
+app.get("/engagement/:sendId", async (c) => {
+  const db = await database(c.env);
+  const id = c.req.param("sendId");
+  const links = (await db.prepare("SELECT * FROM send_links WHERE send_id = ? ORDER BY idx").bind(id).all()).results;
+  const engagement = (await db.prepare("SELECT * FROM send_engagement WHERE send_id = ? ORDER BY type").bind(id).all()).results;
+  const events = (await db.prepare("SELECT type, payload, caused_by, status FROM events WHERE type LIKE 'email.%' AND instr(payload, ?) > 0 ORDER BY occurred_at, rowid").bind(id).all<{ type: string; payload: string; caused_by: string; status: string }>()).results.map((e) => ({ ...e, payload: JSON.parse(e.payload) }));
+  const send = await db.prepare("SELECT provider FROM sends WHERE id = ?").bind(id).first<{ provider: string | null }>();
+  return c.json({ links, engagement, events, provider: send?.provider ?? null });
+});
+app.post("/engagement/:sendId/provider", async (c) => {
+  const db = await database(c.env);
+  await db.prepare("UPDATE sends SET provider = ? WHERE id = ?").bind((await c.req.json<{ provider: string }>()).provider, c.req.param("sendId")).run();
+  return c.json({ ok: true });
+});
+app.post("/engagement/prune", async (c) => c.json({ deleted: await pruneLinks(c.env, (await c.req.json<{ now: number }>()).now) }));
 // Issue #307: an event recorded against a contact, as the kernel's own
-// writers record it (a stand-in for engagement events not built yet); the
+// writers record it; the
 // flow runs of an item; and an event's flows started again, as a second
 // delivery of the same event would.
 app.post("/contact-events", async (c) => {
@@ -443,7 +462,8 @@ app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: pub
 app.post("/public-loopback", async (c) => {
   const { path, method = "GET", headers = {}, body: sent } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string>; body?: string }>();
   const site = (c.executionCtx as unknown as { exports: { PublicSite: Fetcher } }).exports.PublicSite;
-  const req = new Request(`https://example.com${path}`, { method, headers, body: sent });
+  // As the site snippet forwards it: a redirect comes back, not followed.
+  const req = new Request(`https://example.com${path}`, { method, headers, body: sent, redirect: "manual" });
   const res = await site.fetch(req);
   const bytes = new Uint8Array(await res.arrayBuffer());
   let body = "";

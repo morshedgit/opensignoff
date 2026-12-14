@@ -8,7 +8,9 @@
 // event in the trigger catalogue: "form.sent", "email.sent",
 // "email.clicked", "crm.contact.tagged", ...), the contact, and optionally the
 // approvable item and the flow step it is about and the stored event's id.
-// Writers so far: form posts (form.sent) and delivered emails (email.sent).
+// Writers so far: form posts (form.sent), delivered emails (email.sent),
+// contact writes, and email engagement (engagement.ts: email.clicked,
+// email.delivered, email.opened, email.bounced).
 // A failure to record never fails the write that caused it.
 //
 // Rows go with the contact: deleted with it on request (deletion.ts), moved

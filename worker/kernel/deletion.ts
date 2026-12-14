@@ -119,6 +119,10 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     // and every email to it goes, sent or queued, so nothing waiting or
     // approved later reaches it.
     db.prepare("DELETE FROM item_audience WHERE contact_id = ?").bind(contact.id),
+    // Issue #309: the links its emails carried and what the provider
+    // reported about them go with the emails.
+    db.prepare("DELETE FROM send_links WHERE send_id IN (SELECT id FROM sends WHERE contact_id = ?)").bind(contact.id),
+    db.prepare("DELETE FROM send_engagement WHERE send_id IN (SELECT id FROM sends WHERE contact_id = ?)").bind(contact.id),
     db.prepare("DELETE FROM sends WHERE contact_id = ?").bind(contact.id),
     // What happened to it, and the flows running for it (issue #307): a
     // running flow finds the contact gone at its next step and ends.

@@ -1,0 +1,126 @@
+// Issue #309: the click token and the link rewriting (engagement.ts), in
+// plain Node. The redirect, the events and the setting run in workerd in
+// scripts/engagement.test.ts.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { CLICK_PATH, CLICK_TTL_DAYS, MAX_TRACKED_LINKS, rewriteLinks, signClick, trackable, verifyClick } from "../worker/kernel/engagement.ts";
+
+const KEY = { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString("base64") };
+const OTHER = { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => 100 + i)).toString("base64") };
+const O = "https://example.com";
+const SEND = "0f8fad5b-d9cb-469f-a165-70867728950e";
+const NOW = Date.UTC(2026, 11, 14, 12);
+const TODAY = Math.floor(NOW / 86_400_000);
+
+describe("the click token", () => {
+  test("it names the send and the link, and checks out until its last day", async () => {
+    const t = await signClick(KEY, SEND, 3, TODAY + 1);
+    assert.ok(t.length <= 60, t);
+    assert.deepEqual(await verifyClick(KEY, t, NOW), { sendId: SEND, index: 3 });
+    assert.deepEqual(await verifyClick(KEY, await signClick(KEY, SEND, 0, TODAY), NOW), { sendId: SEND, index: 0 }, "it works through its last day");
+  });
+
+  test("negative: an expired token is refused", async () => {
+    assert.equal(await verifyClick(KEY, await signClick(KEY, SEND, 3, TODAY - 1), NOW), null);
+    assert.equal(await verifyClick(KEY, await signClick(KEY, SEND, 3, TODAY), NOW + 86_400_000), null);
+  });
+
+  test("negative: a token signed with another key is refused", async () => {
+    assert.equal(await verifyClick(KEY, await signClick(OTHER, SEND, 3, TODAY + 10), NOW), null);
+  });
+
+  test("negative: any edit is refused: another link, another send, a later last day, another signature, another spelling", async () => {
+    const t = await signClick(KEY, SEND, 3, TODAY + 10);
+    const [id, idx, day, sig] = t.split(".");
+    const other = await signClick(KEY, "1f8fad5b-d9cb-469f-a165-70867728950e", 3, TODAY + 10);
+    const flip = (s: string, i: number) => s.slice(0, i) + (s[i] === "A" ? "B" : "A") + s.slice(i + 1);
+    for (const bad of [
+      [id, "4", day, sig],
+      [other.split(".")[0], idx, day, sig],
+      [id, idx, String(TODAY + 9999), sig],
+      [id, idx, day, flip(sig, 0)],
+      [id, idx, day, flip(sig, 21)],
+      [flip(id, 21), idx, day, sig],
+      [id, `0${idx}`, day, sig],
+      [id, idx, `0${day}`, sig],
+      [id, idx, day],
+      [id, idx, day, sig, "x"],
+    ]) {
+      assert.equal(await verifyClick(KEY, bad.join("."), NOW), null, bad.join("."));
+    }
+    assert.equal(await verifyClick(KEY, `${t}x`, NOW), null);
+    assert.equal(await verifyClick(KEY, "", NOW), null);
+    assert.equal(await verifyClick(KEY, "x".repeat(500), NOW), null);
+  });
+});
+
+describe("rewriting an email's links", () => {
+  const rewrite = (html: string, text = "") => rewriteLinks(KEY, { sendId: SEND, origin: O, html, text, now: NOW });
+
+  test("each http(s) <a href> goes through the redirect, which names the link that was sent", async () => {
+    const r = await rewrite(`<p><a href="https://shop.example.com/sale?a=1&amp;b=2">Sale</a> <a class="x" href='http://example.org/'>Org</a></p>`);
+    assert.deepEqual(r.links, [
+      { index: 0, url: "https://shop.example.com/sale?a=1&b=2" },
+      { index: 1, url: "http://example.org/" },
+    ]);
+    const hrefs = [...r.html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    assert.equal(hrefs.length, 2);
+    for (const [i, h] of hrefs.entries()) {
+      assert.ok(h.startsWith(`${O}${CLICK_PATH}`), h);
+      assert.deepEqual(await verifyClick(KEY, h.slice(`${O}${CLICK_PATH}`.length), NOW), { sendId: SEND, index: i });
+    }
+    assert.match(r.html, /<a class="x" href="https:\/\/example\.com\/_os\/c\/[^"]+">Org<\/a>/);
+  });
+
+  test("the token works for the tracked-link window", async () => {
+    const r = await rewrite(`<a href="https://shop.example.com/">x</a>`);
+    const token = /\/_os\/c\/([^"]+)/.exec(r.html)![1];
+    assert.ok(await verifyClick(KEY, token, NOW + (CLICK_TTL_DAYS - 1) * 86_400_000));
+    assert.equal(await verifyClick(KEY, token, NOW + (CLICK_TTL_DAYS + 1) * 86_400_000), null);
+  });
+
+  test("negative: unsubscribe links, the kernel's own paths and anything not http(s) are left as written", async () => {
+    const left = [
+      `<a href="https://example.com/_os/u/v1.email.c-1.sig">Unsubscribe</a>`,
+      `<a href="https://news.example.org/unsubscribe?id=1">Stop</a>`,
+      `<a href="https://news.example.org/list?action=UnSubscribe">Stop</a>`,
+      `<a href="https://news.example.org/%75nsubscribe">Stop</a>`,
+      `<a href="https://example.com/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/v1/a.pdf">PDF</a>`,
+      `<a href="https://example.com/_os/c/abc">Already</a>`,
+      `<a href="mailto:hello@example.com">Mail</a>`,
+      `<a href="tel:+15550100">Call</a>`,
+      `<a href="#top">Top</a>`,
+      `<a href="/relative">Rel</a>`,
+      `<a href="javascript:alert(1)">JS</a>`,
+      `<a name="x">No href</a>`,
+      `<img src="https://shop.example.com/hero.png">`,
+      `<div style="background:url(https://shop.example.com/bg.png)">x</div>`,
+    ];
+    for (const html of left) {
+      const r = await rewrite(html);
+      assert.equal(r.html, html);
+      assert.deepEqual(r.links, []);
+    }
+    assert.equal(trackable("https://example.com/_os/u/x", O), null);
+    assert.equal(trackable("https://other.example/_os/u/x", O), "https://other.example/_os/u/x", "another site's path is only a path");
+  });
+
+  test("the text part gets the short redirect address in place of each link; the same link has one index in both parts", async () => {
+    const r = await rewrite(`<a href="https://shop.example.com/sale">Sale</a>`, "See https://shop.example.com/sale. Or https://example.org/info, and stop: https://example.com/_os/u/v1.email.c.s");
+    assert.deepEqual(r.links, [
+      { index: 0, url: "https://shop.example.com/sale" },
+      { index: 1, url: "https://example.org/info" },
+    ]);
+    const shorts = [...r.text.matchAll(/https:\/\/example\.com\/_os\/c\/[A-Za-z0-9_-]{22}\.\d+\.\d+\.[A-Za-z0-9_-]{22}/g)].map((m) => m[0]);
+    assert.equal(shorts.length, 2);
+    assert.ok(r.text.startsWith(`See ${shorts[0]}. Or ${shorts[1]}, and stop: https://example.com/_os/u/v1.email.c.s`), r.text);
+    assert.ok(r.html.includes(shorts[0]), "the HTML and the text share the link's redirect");
+  });
+
+  test(`at most ${MAX_TRACKED_LINKS} links are tracked; the rest are left as written`, async () => {
+    const html = Array.from({ length: MAX_TRACKED_LINKS + 5 }, (_, i) => `<a href="https://shop.example.com/p/${i}">${i}</a>`).join("");
+    const r = await rewrite(html);
+    assert.equal(r.links.length, MAX_TRACKED_LINKS);
+    assert.ok(r.html.includes(`<a href="https://shop.example.com/p/${MAX_TRACKED_LINKS}">`));
+  });
+});

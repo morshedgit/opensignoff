@@ -4,7 +4,7 @@
 // kernel's own check at delivery time, which does not rely on it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMIT_LIMIT_PER_MINUTE, emitEvent, FAILING_KINDS, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
+import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
 import { installedPlugins, register } from "../worker/kernel/registry.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
@@ -70,6 +70,42 @@ test("emitEvent: core events of writes outside a chain have their own budget; em
   const chained = await emitEvent(env, "core", "crm.contact.updated", {}, "handler", chain);
   assert.match(chained.cut!, /Plugin handler caused more than 60 events in a minute/);
   assert.equal(created.length, WRITE_EVENT_LIMIT_PER_MINUTE + 2 * EMIT_LIMIT_PER_MINUTE);
+});
+
+// Issue #309: engagement with a plugin's emails has its own budget, so a
+// campaign's provider reports cannot cut its contact events; deliveries and
+// opens give way first, so clicks and bounces still go.
+test("emitEvent: a 1,000-email run with deliveries and opens cuts neither the plugin's contact events nor its clicks", async () => {
+  let created = 0;
+  const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async () => void created++ } } as any;
+  // A subscriber, so every event that goes starts its delivery.
+  await register(env, manifest("sub", ["events.subscribe", "crm.contacts.read"], ["crm.contact.updated", "email.delivered", "email.opened", "email.clicked", "email.bounced"]), new Date().toISOString());
+  const went: Record<string, number> = {};
+  const cutBy: Record<string, number> = {};
+  const emit = async (type: string, i: number) => {
+    const r = await emitEvent(env, "core", type, { sendId: `s${i}` }, "mail", null);
+    (r.delivered ? went : cutBy)[type] = ((r.delivered ? went : cutBy)[type] ?? 0) + 1;
+    return r;
+  };
+  let openCut: string | undefined;
+  for (let i = 0; i < 1000; i++) {
+    await emit("email.delivered", i);
+    const o = await emit("email.opened", i);
+    openCut ??= o.cut;
+    await emit("crm.contact.updated", i);
+    await emit("email.clicked", i);
+  }
+  assert.equal(went["crm.contact.updated"], 1000, "every contact event went");
+  assert.equal(went["email.clicked"], 1000, "every click went");
+  const low = (went["email.delivered"] ?? 0) + (went["email.opened"] ?? 0);
+  assert.ok(low > 0 && low < ENGAGEMENT_LOW_PRIORITY_LIMIT, "deliveries and opens go while engagement is under their share");
+  assert.ok((cutBy["email.opened"] ?? 0) + (cutBy["email.delivered"] ?? 0) > 0);
+  assert.match(openCut!, /Deliveries and opens give way first/);
+  // A bounce still goes; past the whole budget, clicks are cut too.
+  assert.equal((await emit("email.bounced", 0)).delivered, true);
+  for (let i = low + 1000 + 1; i < ENGAGEMENT_EVENT_LIMIT_PER_MINUTE; i++) assert.equal((await emit("email.clicked", i)).delivered, true);
+  assert.equal((await emit("email.clicked", -1)).delivered, false);
+  assert.equal(created, 1000 + ENGAGEMENT_EVENT_LIMIT_PER_MINUTE);
 });
 
 // Issue #177: an event that needs crm.contacts.read is rechecked at the

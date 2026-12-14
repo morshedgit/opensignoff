@@ -9,6 +9,7 @@
 // - GET/HEAD /_os/m/<id>/v<n>/<name>  a file version an approved page or email uses
 // - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
 // - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
+// - GET/HEAD /_os/c/<token>  a tracked link in an email (engagement.ts)
 // - POST /_os/p/<provider>   signed provider events (suppression.ts)
 // - anything else           404, plain text
 //
@@ -21,6 +22,7 @@ import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
 import { FILE_ID, FILE_NAME, fileHeaders, openPublicFile, PUBLIC_FILE_PATH } from "./media.ts";
+import { CLICK_TARGET, handleClick } from "./engagement.ts";
 import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
 import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
@@ -36,7 +38,8 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
-  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces and complaints)" },
+  { method: "GET", path: "/_os/c/:token", serves: "a tracked link in an email: records the click and redirects to the link that was sent" },
+  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces, complaints, deliveries and opens)" },
   { method: "GET", path: "/*", serves: "the published page at exactly this path" },
 ];
 
@@ -122,6 +125,15 @@ const unsubscribe = (c: { req: { url: string; raw: Request }; env: KernelEnv }) 
 };
 publicApp.get("/_os/u/:token", (c) => unsubscribe(c));
 publicApp.post("/_os/u/:token", (c) => unsubscribe(c));
+
+// Issue #309: a tracked link. The token is checked before any database
+// read; a forged, edited, expired or unknown one is the plain 404. HEAD
+// redirects and records nothing.
+publicApp.get("/_os/c/:token", async (c) => {
+  const m = CLICK_TARGET.exec(new URL(c.req.url).pathname);
+  if (!m || !publicOrigin(c.env)) return notFound();
+  return (await handleClick(c.env, m[1], { record: c.req.raw.method === "GET" })) ?? notFound();
+});
 
 // Issue #162: provider events, signed with the Owner's per-install secret.
 const PROVIDER_TARGET = /^\/_os\/p\/([a-z][a-z0-9-]{0,39})$/;

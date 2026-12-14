@@ -29,7 +29,7 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, knownTrigger, TRIGGER_FIRINGS_PER_DAY, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, linkTrackingText, TRIGGER_FIRINGS_PER_DAY, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
@@ -165,6 +165,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       // An item whose trigger is not in a known shape: no summary, as the
       // shell offers no Approve on it.
       if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
+      if (typeof p.trackClicks !== "boolean") return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
       // Issue #307: a flow, whole, in the same words as the app's card.
       const flow = p.flow as { flow?: unknown; maxEmails?: unknown; maxDays?: unknown } | null | undefined;
@@ -182,6 +183,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);
       lines.push(`Purpose: ${String(p.purpose)}`);
+      lines.push(linkTrackingText(p.trackClicks === true, p.purpose));
       lines.push(flow ? "The plugin wrote these emails; opensignoff sends each exactly as shown, with {{name}} and {{first_name}} filled from the contact, and checks consent and the suppression list before each." : "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
       lines.push("The approval stays active until withdrawn; it does not expire.");
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {

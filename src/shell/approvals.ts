@@ -37,7 +37,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, knownTrigger, TRIGGER_FIRINGS_PER_DAY, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, TRIGGER_FIRINGS_PER_DAY, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -580,6 +580,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address the footer carries are missing.");
       if (p.on !== null && !isTrigger(p.on)) out.push("The trigger it sends on is not known.");
+      if (typeof p.trackClicks !== "boolean") out.push("Whether its links are tracked is not known.");
       const sn = p.sender as unknown;
       if (sn !== undefined && sn !== null && (!isObj(sn) || !isStr(sn.address) || !strOrNull(sn.name) || !strOrNull(sn.replyTo))) out.push("Who the email is sent from is not known.");
       if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
@@ -903,6 +904,8 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           : "No sender address is set; the channel in use sends without one.",
       ),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
+      h("dt", {}, "Links"),
+      h("dd", { id: `links-${approvalId}` }, linkTrackingText(p.trackClicks === true, p.purpose)),
     ),
     filesView(approvalId, p.files),
     flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,

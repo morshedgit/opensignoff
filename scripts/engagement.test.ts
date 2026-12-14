@@ -1,0 +1,359 @@
+// Issue #309: email engagement (docs/kernel.md section 31). Tracked links in
+// marketing email go through the signed redirect /_os/c/<token>, a click
+// emits email.clicked once per link, and signed provider events become
+// email.delivered, email.bounced and email.opened. Public requests go to the
+// PublicSite entrypoint in-process (the /test/public-loopback route), as in
+// scripts/unsubscribe.test.ts.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { payloadDigest } from "../src/shell/digest.ts";
+import { signClick } from "../worker/kernel/engagement.ts";
+import { NOT_FOUND_TEXT } from "../worker/kernel/public-site.ts";
+import { signProviderBody } from "../worker/kernel/suppression.ts";
+import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
+import { api, askMail, bundle, probeWorker, sendMail, type Mail, type Session } from "./kit.ts";
+
+const ORIGIN = "https://example.com";
+const KEYS = { VAULT_KEY: TEST_SECRETS.VAULT_KEY };
+const DAY = Math.floor(Date.now() / 86_400_000);
+const ENGAGEMENT = ["email.clicked", "email.delivered", "email.bounced", "email.opened"];
+let k: Started;
+let A: ReturnType<typeof api>;
+let owner: Session;
+let marketer: Session;
+let secret: string;
+const P = `engage-${process.pid % 1000}`;
+// Another plugin with gate.send that subscribes too: it never gets P's.
+const Q = `other-${process.pid % 1000}`;
+
+// The probe plugin, subscribed to the four events with gate.send alone (the
+// events of its own emails; it holds no contact read scope): each handler
+// keeps what it got in notes.
+const worker = probeWorker("v1").replace(
+  "  actions: {",
+  `  events: Object.fromEntries(${JSON.stringify(ENGAGEMENT)}.map((t) => [t, (event: any, ctx: any) => { ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload.value })); }])),\n  actions: {`,
+);
+
+before(async () => {
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN } });
+  A = api(k);
+  owner = await A.setup();
+  assert.equal((await A.post("/settings/business", { name: "Example Studio", address: "1 Main St, Example City" }, owner)).status, 200);
+  marketer = await A.addUser(owner, "marketer", "m@example.test");
+  for (const name of [P, Q]) {
+    const res = await k.post("/test/plugins/install", {
+      bundle: bundle({ name, scopes: ["gate.send", "events.subscribe"], mail: true, events: { subscribes: ENGAGEMENT }, worker }),
+    });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+  }
+  const s = await A.post("/settings/provider-events/generic/secret", {}, owner);
+  assert.equal(s.status, 200, JSON.stringify(s.body));
+  secret = s.body.secret;
+});
+
+after(async () => {
+  await k?.stop();
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+async function stubOk(binding: string, method: string, args: unknown[] = []) {
+  const res = await k.post(`/test/plugins/${P}/actions/call`, { input: { o: { binding, method, args } } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.result.ok, true, JSON.stringify(res.body.result));
+  return res.body.result.value;
+}
+type Pub = { status: number; headers: Record<string, string>; text: string };
+async function pub(path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Pub> {
+  const r = (await k.post("/test/public-loopback", { path, method: o.method ?? "GET", headers: o.headers ?? {}, body: o.body })).body;
+  return { status: r.status, headers: Object.fromEntries(r.headers), text: Buffer.from(r.body, "base64").toString("utf8") };
+}
+let n = 0;
+async function contact(): Promise<{ id: string; email: string }> {
+  const email = `engaged${process.pid % 1000}-${++n}@example.com`;
+  const { contact } = (await A.post("/contacts", { email, name: "Example Person" }, owner)).body;
+  assert.equal((await A.post(`/contacts/${contact.id}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+  return { id: contact.id, email };
+}
+const HTML = `<p>Hi</p><p><a href="https://shop.example.org/sale?a=1&amp;b=2">Sale</a> <a href="https://example.com/offer">Offer</a> <a href="mailto:hi@example.com">Write</a> <a href="https://shop.example.org/unsubscribe">Leave the shop list</a></p>`;
+const TEXT = "Hi. The sale: https://shop.example.org/sale?a=1&b=2. Write to hi@example.com.";
+
+type Sent = { approvalId: string; item: string; card: any; sendId: string; providerRef: string; html: string; text: string };
+// Asks for an email to one contact, approves it (after `between`), sends it,
+// and returns the card, the send and the email as the channel got it.
+async function sendOne(contactId: string, o: { purpose?: "marketing" | "transactional"; between?: () => Promise<void> } = {}): Promise<Sent> {
+  const mail: Mail = { to: [contactId], purpose: o.purpose ?? "marketing", subject: `Offer ${++n}`, html: HTML, text: TEXT };
+  const t = await askMail(stubOk, P, mail);
+  const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval;
+  await o.between?.();
+  const r = await A.post(`/approvals/${t.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const out = await sendMail(stubOk, t.item, mail);
+  assert.equal(out[contactId].status, "sent", JSON.stringify(out));
+  const s = (await k.get(`/test/sends/${t.approvalId}`)).body.sends[0];
+  const log = ((await k.get(`/test/fake-core/log?plugin=${P}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND");
+  const email = log.map((e) => e.args[0]).find((a) => a.approvalId === t.approvalId);
+  return { approvalId: t.approvalId, item: t.item, card, sendId: s.id, providerRef: s.provider_ref, html: email.html, text: email.text };
+}
+const engagement = async (sendId: string) => (await k.get(`/test/engagement/${sendId}`)).body as { provider: string | null; links: any[]; engagement: any[]; events: { type: string; payload: any; caused_by: string; status: string }[] };
+const clickLinks = (html: string) => [...html.matchAll(/href="https:\/\/example\.com(\/_os\/c\/[^"]+)"/g)].map((m) => m[1]);
+// What the plugin's handlers received, once delivery caught up.
+async function received(sendId: string, count: number, plugin = P, tries = 100): Promise<{ type: string; payload: any }[]> {
+  let got: { type: string; payload: any }[] = [];
+  for (let i = 0; i < tries; i++) {
+    const r = await k.post(`/test/plugins/${plugin}/actions/sql`, { input: { s: "SELECT body FROM notes ORDER BY id" } });
+    got = (r.body.result.value as { body: string }[]).map((x) => JSON.parse(x.body)).filter((x) => x.payload.sendId === sendId);
+    if (got.length >= count) return got;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  return got;
+}
+async function providerEvents(list: unknown[]) {
+  const raw = JSON.stringify({ events: list });
+  const ts = Math.floor(Date.now() / 1000);
+  const r = await pub("/_os/p/generic", { method: "POST", headers: { "content-type": "application/json", "x-opensignoff-timestamp": String(ts), "x-opensignoff-signature": await signProviderBody(secret, ts, raw) }, body: raw });
+  assert.equal(r.status, 200, r.text);
+  return JSON.parse(r.text) as { accepted: number; ignored: number };
+}
+const setTracking = async (on: boolean) => {
+  const r = await A.post("/settings/sending", { trackClicks: on }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.settings.trackClicks, on);
+};
+
+// ---------------------------------------------------------------------------
+// Clicks
+// ---------------------------------------------------------------------------
+
+describe("tracked links", () => {
+  test("a marketing email's links go out as signed redirects; the card says so; unsubscribe links and mailto: are left as written", async () => {
+    assert.equal((await A.get("/settings/sending", marketer)).body.settings.trackClicks, true, "on by default");
+    const c = await contact();
+    const s = await sendOne(c.id);
+    assert.equal(s.card.payload.trackClicks, true);
+    const links = clickLinks(s.html);
+    assert.equal(links.length, 2, s.html);
+    assert.ok(!s.html.includes("https://shop.example.org/sale"), "the sale link is tracked");
+    assert.ok(s.html.includes(`<a href="mailto:hi@example.com">`));
+    assert.ok(s.html.includes(`<a href="https://shop.example.org/unsubscribe">`), "a link that mentions unsubscribe is left as written");
+    assert.match(s.html, /<a href="https:\/\/example\.com\/_os\/u\/v1\.email\.[^"]+">unsubscribe<\/a>/, "the kernel's unsubscribe link is not tracked");
+    assert.match(s.text, /To stop, open https:\/\/example\.com\/_os\/u\/v1\.email\./);
+    // The text part: the short redirect, the same one as the HTML's sale link.
+    assert.ok(s.text.startsWith(`Hi. The sale: https://example.com${links[0]}. Write`), s.text);
+    const e = await engagement(s.sendId);
+    assert.deepEqual(
+      e.links.map((l) => [l.idx, l.url]),
+      [
+        [0, "https://shop.example.org/sale?a=1&b=2"],
+        [1, `https://example.com/offer?os_s=${s.sendId}`],
+      ],
+    );
+  });
+
+  test("a click is recorded, emits email.clicked once per link, and redirects with no referrer to exactly the sent link", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [sale, offer] = clickLinks(s.html);
+    const head = await pub(sale, { method: "HEAD" });
+    assert.equal(head.status, 302);
+    assert.equal((await engagement(s.sendId)).links[0].clicks, 0, "HEAD records nothing");
+    const r = await pub(sale);
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.location, "https://shop.example.org/sale?a=1&b=2");
+    assert.equal(r.headers["referrer-policy"], "no-referrer");
+    assert.equal(r.headers["cache-control"], "no-store");
+    assert.equal(r.headers["set-cookie"], undefined);
+    // Clicked again at once: redirected, not written again, no second event.
+    assert.equal((await pub(sale)).headers.location, "https://shop.example.org/sale?a=1&b=2");
+    const o = await pub(offer);
+    assert.equal(o.headers.location, `https://example.com/offer?os_s=${s.sendId}`, "the business site's link keeps its send marker");
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.links.map((l) => l.clicks), [1, 1]);
+    assert.deepEqual(
+      e.events.map((x) => [x.type, x.caused_by, x.payload]),
+      [
+        ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 0, url: "https://shop.example.org/sale" } }],
+        ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 1, url: "https://example.com/offer" } }],
+      ],
+    );
+    // The sending plugin receives them with gate.send alone; another plugin
+    // with gate.send and no contact read scope does not.
+    const got = await received(s.sendId, 2);
+    assert.deepEqual(got.map((g) => [g.type, g.payload.link.index]), [["email.clicked", 0], ["email.clicked", 1]]);
+    assert.deepEqual(await received(s.sendId, 1, Q, 3), [], "delivered with P's, so not still on the way");
+    // One timeline entry for the email, however many links.
+    const history = (await A.get(`/contacts/${c.id}`, owner)).body.history as { kind: string; summary: string }[];
+    assert.equal(history.filter((h) => h.kind === "email.clicked").length, 1);
+  });
+
+  test("first clicks on two links at once still make one timeline entry", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [sale, offer] = clickLinks(s.html);
+    const rs = await Promise.all([pub(sale), pub(offer)]);
+    assert.deepEqual(rs.map((r) => r.status), [302, 302]);
+    assert.equal((await engagement(s.sendId)).events.length, 2, "one event per link");
+    const history = (await A.get(`/contacts/${c.id}`, owner)).body.history as { kind: string }[];
+    assert.equal(history.filter((h) => h.kind === "email.clicked").length, 1);
+  });
+
+  test("negative: a forged, edited or expired token, or one naming a link that was not sent, gets the plain 404 and records nothing", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [sale] = clickLinks(s.html);
+    const token = sale.slice("/_os/c/".length);
+    const [id, idx, day, sig] = token.split(".");
+    const flip = (x: string) => (x[0] === "A" ? "B" : "A") + x.slice(1);
+    const forged = await signClick({ VAULT_KEY: Buffer.from(Array.from({ length: 32 }, () => 7)).toString("base64") }, s.sendId, 0, DAY + 10);
+    for (const bad of [
+      forged,
+      [id, "1", day, sig].join("."),
+      [id, idx, String(Number(day) + 1), sig].join("."),
+      [id, idx, day, flip(sig)].join("."),
+      [flip(id), idx, day, sig].join("."),
+      await signClick(KEYS, s.sendId, 0, DAY - 1),
+      await signClick(KEYS, s.sendId, 9, DAY + 10),
+      await signClick(KEYS, "1f8fad5b-d9cb-469f-a165-70867728950e", 0, DAY + 10),
+      `${token}/x`,
+      "",
+    ]) {
+      const r = await pub(`/_os/c/${bad}`);
+      assert.equal(r.status, 404, bad);
+      assert.equal(r.text, NOT_FOUND_TEXT, bad);
+      assert.equal(r.headers.location, undefined);
+    }
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.links.map((l) => l.clicks), [0, 0]);
+    assert.deepEqual(e.events, []);
+    // The real one still works.
+    assert.equal((await pub(sale)).status, 302);
+  });
+
+  test("with the setting off, links go as written and the card says so; turning it off after an approval stops tracking that approval too", async () => {
+    assert.equal((await A.post("/settings/sending", { trackClicks: false }, marketer)).status, 403, "only an Owner changes it");
+    assert.equal((await A.post("/settings/sending", { trackClicks: "no" }, owner)).status, 400);
+    const c = await contact();
+    // Asked with tracking on, sent after it was turned off.
+    const late = await sendOne(c.id, { between: () => setTracking(false) });
+    assert.equal(late.card.payload.trackClicks, true);
+    assert.ok(late.html.includes(`<a href="https://shop.example.org/sale?a=1&amp;b=2">`), late.html);
+    assert.deepEqual(clickLinks(late.html), []);
+    assert.deepEqual((await engagement(late.sendId)).links, []);
+    // Asked with it off: the card says links are not tracked.
+    const off = await sendOne(c.id);
+    assert.equal(off.card.payload.trackClicks, false);
+    assert.ok(off.text.includes("https://shop.example.org/sale?a=1&b=2"), off.text);
+    assert.deepEqual(clickLinks(off.html), []);
+    // Turned on again: an approval asked while it was off stays untracked.
+    await setTracking(true);
+    const changes = (await A.get("/settings/sending", owner)).body.changes as { setting: string; from: number; to: number }[];
+    assert.deepEqual(changes.slice(0, 2).map((x) => [x.setting, x.from, x.to]), [["trackClicks", 0, 1], ["trackClicks", 1, 0]]);
+  });
+
+  test("transactional email's links are never tracked", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id, { purpose: "transactional" });
+    assert.equal(s.card.payload.trackClicks, false);
+    assert.ok(s.html.includes(`<a href="https://shop.example.org/sale?a=1&amp;b=2">`));
+    assert.deepEqual((await engagement(s.sendId)).links, []);
+  });
+
+  test("deleting the contact deletes the links its emails carried: the redirect is 404", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [sale] = clickLinks(s.html);
+    assert.equal((await A.post(`/contacts/${c.id}/delete`, {}, owner)).status, 200);
+    assert.equal((await pub(sale)).status, 404);
+    assert.deepEqual((await engagement(s.sendId)).links, []);
+  });
+
+  test("the cron deletes links past their last day", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    assert.equal((await engagement(s.sendId)).links.length, 2);
+    await k.post("/test/engagement/prune", { now: Date.now() + 500 * 86_400_000 });
+    assert.deepEqual((await engagement(s.sendId)).links, []);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Provider events
+// ---------------------------------------------------------------------------
+
+describe("provider events", () => {
+  test("delivered, opened and bounced map to their events, once per email, for the send the message id names", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const ev = (type: string, extra: Record<string, unknown> = {}) => ({ type, channel: "email", address: c.email.toUpperCase(), messageId: s.providerRef, ...extra });
+    assert.deepEqual(await providerEvents([ev("delivered"), ev("opened"), ev("soft_bounce"), ev("delivered")]), { accepted: 4, ignored: 0 });
+    const base = { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId };
+    const e = await engagement(s.sendId);
+    assert.deepEqual(
+      e.events.map((x) => [x.type, x.payload]),
+      [
+        ["email.delivered", base],
+        ["email.opened", base],
+        ["email.bounced", { ...base, bounce: "soft" }],
+      ],
+      "a repeated report emits nothing more",
+    );
+    assert.deepEqual(e.engagement.map((x) => x.type).sort(), ["bounced_soft", "delivered", "opened"]);
+    assert.equal(e.provider, "generic", "the send records the provider that reports on it");
+    const got = await received(s.sendId, 3);
+    assert.deepEqual(got.map((g) => g.type).sort(), ["email.bounced", "email.delivered", "email.opened"]);
+    // A soft bounce suppresses nothing.
+    assert.equal((await A.get(`/suppressions?address=${encodeURIComponent(c.email)}`, owner)).body.suppressions.length, 0);
+  });
+
+  test("a hard bounce with a message id is email.bounced and still suppresses the address", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    assert.deepEqual(await providerEvents([{ type: "hard_bounce", channel: "email", address: c.email, messageId: s.providerRef }]), { accepted: 1, ignored: 0 });
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.events.map((x) => [x.type, x.payload.bounce]), [["email.bounced", "hard"]]);
+    assert.equal((await A.get(`/suppressions?address=${encodeURIComponent(c.email)}`, owner)).body.suppressions.length, 1);
+  });
+
+  test("a hard bounce after a soft one is reported too, once per kind", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const ev = (type: string) => ({ type, channel: "email", address: c.email, messageId: s.providerRef });
+    assert.deepEqual(await providerEvents([ev("soft_bounce"), ev("soft_bounce")]), { accepted: 2, ignored: 0 });
+    assert.deepEqual(await providerEvents([ev("hard_bounce"), ev("hard_bounce"), ev("soft_bounce")]), { accepted: 3, ignored: 0 });
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.events.map((x) => [x.type, x.payload.bounce]), [["email.bounced", "soft"], ["email.bounced", "hard"]]);
+    assert.deepEqual(e.engagement.map((x) => x.type).sort(), ["bounced_hard", "bounced_soft"]);
+  });
+
+  test("negative: a report matches only an email that provider sent", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    // As if this email had gone through another provider with the same message id.
+    await k.post(`/test/engagement/${s.sendId}/provider`, { provider: "other" });
+    assert.deepEqual(await providerEvents([{ type: "opened", channel: "email", address: c.email, messageId: s.providerRef }]), { accepted: 0, ignored: 1 });
+    assert.deepEqual((await engagement(s.sendId)).events, []);
+  });
+
+  test("negative: a report without a message id, for an unknown message, or naming another address does nothing", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const r = await providerEvents([
+      { type: "delivered", channel: "email", address: c.email },
+      { type: "opened", channel: "email", address: c.email, messageId: "no-such-message" },
+      { type: "opened", channel: "email", address: "someone.else@example.com", messageId: s.providerRef },
+      { type: "opened", channel: "email", address: c.email, messageId: "x".repeat(301) },
+      { type: "opened", channel: "sms", address: c.email, messageId: s.providerRef },
+    ]);
+    assert.deepEqual(r, { accepted: 0, ignored: 5 });
+    assert.deepEqual((await engagement(s.sendId)).events, []);
+    // Unsigned: refused before anything is read.
+    const raw = JSON.stringify({ events: [{ type: "opened", channel: "email", address: c.email, messageId: s.providerRef }] });
+    const u = await pub("/_os/p/generic", { method: "POST", headers: { "content-type": "application/json", "x-opensignoff-timestamp": String(Math.floor(Date.now() / 1000)) }, body: raw });
+    assert.equal(u.status, 401);
+    assert.deepEqual((await engagement(s.sendId)).events, []);
+  });
+});

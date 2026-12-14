@@ -28,6 +28,9 @@ export interface OutboundChannel {
   // Set by a channel that sends every email from the Owner's sender address
   // (Settings) and so sends none while that is not set.
   readonly fromEmailSender?: true;
+  // Issue #309: the provider-events endpoint (/_os/p/<name>, suppression.ts)
+  // that reports on this channel's emails, if any.
+  readonly eventsFrom?: string;
   send(to: string, message: OutMessage, ref: OutboundRef): Promise<SendResult>;
 }
 
@@ -35,6 +38,7 @@ export interface OutboundChannel {
 // footer and unsubscribe link added) in FakeCore and says it was sent.
 const testChannel = (env: KernelEnv): OutboundChannel => ({
   name: "test-email",
+  eventsFrom: "generic",
   async send(to, message, ref) {
     if (await fakeCore(env).channelFails()) return { ok: false, error: "the test channel refused the message" };
     const body = await emailBody(env, message, ref);
@@ -49,6 +53,7 @@ function guarded(env: KernelEnv, inner: OutboundChannel): OutboundChannel {
   return {
     name: inner.name,
     ...(inner.fromEmailSender ? { fromEmailSender: true as const } : {}),
+    ...(inner.eventsFrom ? { eventsFrom: inner.eventsFrom } : {}),
     async send(to, message, ref) {
       const reason = await activeSuppression(env, "email", to, ref.purpose);
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, "email")} Nothing was sent.`, suppressed: true };

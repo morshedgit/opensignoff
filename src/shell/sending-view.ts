@@ -21,6 +21,11 @@ const FIELDS: readonly { name: SendingSettingName; label: string; help: string }
   { name: "sendRecipients", label: "Recipients per email send", help: "The most contacts one email sign-off may go to." },
 ];
 
+// Issue #309.
+const TRACK_LABEL = "Track link clicks";
+const TRACK_HELP =
+  "Links in marketing email go through a short redirect on your site that records the click (the unsubscribe link never does), so automations can tell who clicked. Clicks are the reliable sign of interest; opens, which some email providers report, are not, because mail apps load images ahead of time. Each send card says whether its links are tracked; turning this off stops it at once.";
+
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: FormValues };
 
 export class SendingView {
@@ -50,7 +55,7 @@ export class SendingView {
         { class: "account" },
         h("h1", {}, "Sending limits"),
         intro,
-        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", {}, n(limits.settings[f.name]))])),
+        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", {}, n(limits.settings[f.name]))]), h("dt", {}, TRACK_LABEL), h("dd", { id: "track-clicks" }, limits.settings.trackClicks ? "On" : "Off")),
         h("p", { class: "muted" }, "Only an Owner can change these."),
       );
     }
@@ -73,6 +78,13 @@ export class SendingView {
             h("input", { id: `f-${f.name}`, name: f.name, type: "number", min: "1", step: "1", required: true, value: String(keep?.[f.name] ?? limits.settings[f.name]) }),
             h("small", { class: "muted" }, f.help),
           ),
+        ),
+        h(
+          "div",
+          { class: "field check" },
+          h("input", { id: "f-trackClicks", name: "trackClicks", type: "checkbox", checked: keep ? keep.trackClicks === true : limits.settings.trackClicks }),
+          h("label", { for: "f-trackClicks" }, TRACK_LABEL),
+          h("small", { class: "muted" }, TRACK_HELP),
         ),
         h("p", { class: "muted" }, "Every change is recorded with who made it."),
         h("button", { type: "submit", class: "primary" }, "Save"),
@@ -97,7 +109,9 @@ export class SendingView {
                 "li",
                 {},
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
-                `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
+                c.setting === "trackClicks"
+                  ? `: ${TRACK_LABEL} turned ${c.to === 1 ? "on" : "off"} by `
+                  : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
                 c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by,
               ),
             ),
@@ -108,7 +122,7 @@ export class SendingView {
 
   // Public so tests can drive it the same way the DOM applier does.
   async save(values: FormValues): Promise<void> {
-    const input: Partial<Record<SendingSettingName, number>> = {};
+    const input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean } = typeof values.trackClicks === "boolean" ? { trackClicks: values.trackClicks } : {};
     const problems: string[] = [];
     for (const f of FIELDS) {
       const raw = typeof values[f.name] === "string" ? (values[f.name] as string).trim() : "";

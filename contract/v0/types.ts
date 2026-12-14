@@ -242,6 +242,14 @@ export interface EventsEmit {
 //   the fields one write changed: name, email, phone, notes, or
 //   "<plugin>.<field>"; never values). The core raises them on every contact
 //   write, whoever made it. `by` is the plugin that wrote, or "core".
+// - email.clicked, email.delivered, email.bounced and email.opened (added
+//   since 0.7 was released, issue #309), with the payload { contactId, item,
+//   step, sendId, approvalId } (a click adds link: { index, url }, url without its query, a bounce
+//   bounce: "hard" | "soft"), reach the plugin that sent the email (with
+//   gate.send alone) and every subscriber holding crm.contacts.read. A click
+//   is on a tracked link of a marketing email, once per link; the other
+//   three are what a connected provider reports, once per email. Opens are
+//   unreliable: branch on clicks.
 export interface PluginEvent {
   readonly eventId: string;
   readonly type: string;

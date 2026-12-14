@@ -239,7 +239,7 @@ const outbound = async (pluginName: string) =>
 
 async function publicReq(path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
   const r = (await k.post("/test/public-loopback", { path, method: o.method ?? "GET", headers: o.headers ?? {}, body: o.body })).body;
-  return { status: r.status as number, body: atob(r.body as string) };
+  return { status: r.status as number, body: atob(r.body as string), headers: Object.fromEntries(r.headers as [string, string][]) };
 }
 
 async function until<T>(what: string, fn: () => Promise<T | null | undefined | false>, ms = 20_000): Promise<T> {
@@ -342,8 +342,13 @@ describe("the slim core over MCP", () => {
     assert.match(ann.html, /Example Studio/, "the footer names the business");
     assert.match(ann.html, /unsubscribe/i, "marketing email has the unsubscribe link");
     assert.ok(!out.some((m) => m.to === "dee@example.com" || m.to === "cy@example.com"));
-    // A link to the business site carries one marker naming the send.
-    emailLink = /href="(https:\/\/example\.com\/join[^"]*)"/.exec(ann.html)![1].replace(/&amp;/g, "&");
+    // Link tracking is on by default (issue #309): the link goes out as the
+    // kernel's click redirect, which leads to the link as sent. A link to
+    // the business site carries one marker naming the send.
+    const tracked = /href="https:\/\/example\.com(\/_os\/c\/[^"]+)"/.exec(ann.html)![1];
+    const click = await publicReq(tracked);
+    assert.equal(click.status, 302);
+    emailLink = click.headers.location;
     assert.match(emailLink, /^https:\/\/example\.com\/join\?utm_source=news&utm_campaign=spring&os_s=[0-9a-f-]{36}$/);
     assert.match(ann.html, /https:\/\/cdn\.example\.com\/hero\.png"/, "a link elsewhere is left as written");
     annEmail = ann;

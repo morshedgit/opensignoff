@@ -29,9 +29,13 @@
 // JSON, documented in docs/kernel.md section 19, verified with a secret the
 // Owner creates (stored in the vault, AES-GCM, under the kernel's own name
 // `_kernel`, which no plugin can have). Everything in an event is untrusted:
-// only its type, channel and address are read, the address is normalized,
-// and no text from it becomes a reason, a timeline summary or a notice.
+// only its type, channel, address and message id are read, the address is
+// normalized, and no text from it becomes a reason, a timeline summary or a
+// notice. Issue #309: a delivery, a bounce or an open that names the
+// provider's message id of a send becomes an engagement event
+// (engagement.ts recordProviderEngagement).
 import { appendHistory } from "./crm.ts";
+import { MESSAGE_ID_MAX, recordProviderEngagement, type ProviderEngagement } from "./engagement.ts";
 import { withdrawFor, type Channel } from "./consent.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { derivedKey, readCapped } from "./forms.ts";
@@ -215,17 +219,30 @@ const TS_RE = /^\d{1,12}$/;
 const fromHex = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
 
 // What one event asks for, or null when the kernel does not act on it
-// (another type, such as a soft bounce or a delivery; another channel than
-// email; an address that does not normalize).
-const ACTS: Record<string, SuppressionReason> = { hard_bounce: "hard_bounce", complaint: "complaint" };
-function eventOf(e: unknown): { channel: Channel; address: string; reason: SuppressionReason } | null {
+// (another type; another channel than email; an address that does not
+// normalize). A hard bounce or a complaint puts the address on the list; a
+// delivery, a bounce or an open with the provider's message id of a send
+// is that send's engagement (issue #309).
+const ACTS: Record<string, { reason: SuppressionReason | null; engagement: ProviderEngagement | null }> = {
+  hard_bounce: { reason: "hard_bounce", engagement: { type: "bounced", bounce: "hard" } },
+  complaint: { reason: "complaint", engagement: null },
+  soft_bounce: { reason: null, engagement: { type: "bounced", bounce: "soft" } },
+  delivered: { reason: null, engagement: { type: "delivered" } },
+  opened: { reason: null, engagement: { type: "opened" } },
+};
+type ProviderEvent = { channel: Channel; address: string; reason: SuppressionReason | null; engagement: ProviderEngagement | null; messageId: string | null };
+function eventOf(e: unknown): ProviderEvent | null {
   if (typeof e !== "object" || e === null || Array.isArray(e)) return null;
   const v = e as Record<string, unknown>;
-  const reason = typeof v.type === "string" && Object.hasOwn(ACTS, v.type) ? ACTS[v.type] : undefined;
-  if (!reason || v.channel !== "email") return null;
+  const act = typeof v.type === "string" && Object.hasOwn(ACTS, v.type) ? ACTS[v.type] : undefined;
+  if (!act || v.channel !== "email") return null;
   if (typeof v.address !== "string" || v.address.length > 320) return null;
   const address = normalizeAddress("email", v.address);
-  return address ? { channel: "email", address, reason } : null;
+  if (!address) return null;
+  const m = v.messageId;
+  const messageId = typeof m === "string" && m.length >= 1 && m.length <= MESSAGE_ID_MAX && !/[\u0000-\u001f\u007f]/.test(m) ? m : null;
+  if (!act.reason && !messageId) return null;
+  return { channel: "email", address, reason: act.reason, engagement: act.engagement, messageId };
 }
 
 // The order: provider and headers (no I/O), size with a hard cap, the
@@ -272,8 +289,13 @@ export async function handleProviderEvents(request: Request, env: KernelEnv, pro
   for (const e of events) {
     const ev = eventOf(e);
     if (!ev) continue;
-    await addSuppression(env, { ...ev, source: provider }, now);
-    accepted++;
+    let acted = false;
+    if (ev.reason) {
+      await addSuppression(env, { channel: ev.channel, address: ev.address, reason: ev.reason, source: provider }, now);
+      acted = true;
+    }
+    if (ev.engagement && ev.messageId && (await recordProviderEngagement(env, { provider, messageId: ev.messageId, address: ev.address, what: ev.engagement }, now)) !== "unknown") acted = true;
+    if (acted) accepted++;
   }
   return Response.json({ accepted, ignored: events.length - accepted }, { headers: { "cache-control": "no-store" } });
 }

@@ -51,6 +51,8 @@ const PATHS = [
   "/_os/f/",
   "/_os/u/v1.email.x.y",
   "/_os/u/",
+  "/_os/c/AAAAAAAAAAAAAAAAAAAAAA.0.21000.AAAAAAAAAAAAAAAAAAAAAA",
+  "/_os/c/",
   "/_os/p/generic",
   "/_os/p/",
   "/_os/x",
@@ -146,7 +148,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
+    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";

@@ -25,7 +25,9 @@
 // the contact's, no suppression, consent for marketing, the business in the
 // footer unchanged, and the daily limit (what is over it waits for the next
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
-// links to the business site get the os_s marker naming the message.
+// links to the business site get the os_s marker naming the message. With
+// link tracking on (issue #309, engagement.ts), its links then go through
+// the kernel's click redirect.
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
@@ -35,6 +37,7 @@ import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from 
 import { consentFor, noConsentText } from "./consent.ts";
 import { recordContactEvent } from "./contact-events.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
+import { trackedEmail } from "./engagement.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { mayReceiveNow, type Cause } from "./events.ts";
@@ -162,6 +165,11 @@ export type ItemTicket = {
   // Issue #297: each at the version current at the ask, pinned also in
   // approval_files; every email sent under it carries that version.
   files: FileCard[];
+  // Issue #309: whether the links of the emails sent under it go through
+  // the click redirect: a marketing item asked while the Owner's setting
+  // was on. Delivery tracks only when this is true and the setting is still
+  // on.
+  trackClicks: boolean;
   // Issue #307: the item's flow, frozen now, with the most one person's run
   // can send and wait; null for an item without one. The card shows every
   // email in full and each step in plain words.
@@ -230,9 +238,10 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let missing = 0;
   let search: unknown = null;
   const on = ap.on ? await frozenOn(env, owner, m!, ap.on, item.data[ap.on.filter]) : null;
+  const settings = await sendingSettings(env);
   if (ap.audience !== undefined) {
     const value = item.data[ap.audience];
-    const r = await resolveAudience(env, owner, value, (await sendingSettings(env)).sendRecipients);
+    const r = await resolveAudience(env, owner, value, settings.sendRecipients);
     const all = r.contacts;
     missing = r.missing;
     if (!Array.isArray(value)) search = value;
@@ -300,6 +309,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     // Issue #288: an image field's file counts as used, like an address.
     files: await filesUsed(env, [...texts, ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
     flow,
+    trackClicks: ap.purpose === "marketing" && settings.trackClicks,
   };
   const title = flow && on
     ? `${kind.title} "${item.name}": a flow of at most ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person per run (each time the trigger fires), started each time ${triggerText(on)}`
@@ -309,8 +319,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const now = new Date().toISOString();
   await db.batch([
     db
-      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, now),
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, track_clicks, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, Number(request.trackClicks), now),
     ...chunks(reach, 200).map((part) =>
       db
         .prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
@@ -346,7 +356,7 @@ const BUSINESS_CHANGED = "The business name or address in Settings changed after
 const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; flow: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null };
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; flow: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null; track_clicks: number };
 
 const frozenSender = (row: Pick<ApprovalRow, "sender">): FrozenSender | null => (row.sender ? (JSON.parse(row.sender) as FrozenSender | null) : null);
 const frozenTrigger = (row: Pick<ApprovalRow, "on_trigger">): FrozenTrigger | null => (row.on_trigger ? (JSON.parse(row.on_trigger) as FrozenTrigger) : null);
@@ -683,7 +693,7 @@ const THREW_REASON = "The send broke off before the kernel knew how it ended, so
 // Whether the approval a message goes under still holds; kernel text when
 // it does not. The item unchanged, the plugin holding gate.send, the
 // business in the footer unchanged.
-export async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null }> {
+export async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null; trackClicks: boolean }> {
   const row = await approvalRow(env, approvalId);
   if (!row || row.state !== "active") return { stop: row?.reason ?? "The approval this email went under no longer holds. Nothing was sent." };
   if (!(await stillGranted(env, row.plugin))) return { stop: `Plugin ${row.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.` };
@@ -703,14 +713,17 @@ export async function approvalHolds(env: KernelEnv, approvalId: string): Promise
   const sender = frozenSender(row);
   const senderGone = await senderProblem(env, sender, item);
   if (senderGone) return { stop: senderGone };
-  return { business, sender };
+  return { business, sender, trackClicks: row.track_clicks === 1 };
 }
 
 // One claimed message.
 async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full"> {
   const db = await database(env);
-  const settle = (status: string, reason: string | null, ref: string | null = null) =>
-    db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, new Date().toISOString(), s.id).run();
+  // Issue #309: `provider` is the provider-events endpoint that reports on
+  // the channel the email went through, so a provider event matches only
+  // emails that provider sent (null when none reports).
+  const settle = (status: string, reason: string | null, ref: string | null = null, provider: string | null = null) =>
+    db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, provider = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, provider, new Date().toISOString(), s.id).run();
   const holds = await approvalHolds(env, s.approval_id);
   if ("stop" in holds) {
     await settle("cancelled", holds.stop);
@@ -754,7 +767,16 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
   try {
     const marketing = s.purpose === "marketing";
     const origin = publicOrigin(env);
-    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: marketing ? markText(s.text, origin, s.id) : s.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: marketing ? markHtml(s.html, origin, s.id) : s.html, ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) });
+    // The os_s marker first, so a tracked link redirects to the marked one.
+    const body = await trackedEmail(env, {
+      sendId: s.id,
+      purpose: s.purpose,
+      approvedWithTracking: holds.trackClicks,
+      trackingOn: (await sendingSettings(env)).trackClicks,
+      html: marketing ? markHtml(s.html, origin, s.id) : s.html,
+      text: marketing ? markText(s.text, origin, s.id) : s.text,
+    });
+    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: body.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: body.html, ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) });
   } catch (err) {
     console.error(`send ${s.id}: the channel threw: ${errorMessage(err)}`);
     await settle("unknown", THREW_REASON);
@@ -765,7 +787,7 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     await settle(res.suppressed ? "skipped" : "failed", res.reason ?? "The channel did not send it.");
     return "next";
   }
-  await settle("sent", null, res.providerRef);
+  await settle("sent", null, res.providerRef, ch.channel.eventsFrom ?? null);
   await crm.appendHistory(env, "core", contact.id, {
     kind: "message.sent",
     summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),

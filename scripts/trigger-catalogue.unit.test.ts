@@ -58,7 +58,9 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
 describe("the catalogue rows", () => {
   test("every core row with a trigger names its contact and words", () => {
     const rows = CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type);
-    assert.deepEqual(rows, ["crm.contact.created", "crm.contact.tagged", "crm.contact.untagged", "crm.contact.field_changed", "form.sent"]);
+    assert.deepEqual(rows, ["crm.contact.created", "crm.contact.tagged", "crm.contact.untagged", "crm.contact.field_changed", "form.sent", "email.clicked", "email.delivered", "email.bounced", "email.opened"]);
+    // Issue #309: the email rows filter on the item whose email it is.
+    assert.equal(triggerText({ event: "email.clicked", filter: { item: ["i-1"] } }), "someone clicks a link in an email of the item \"i-1\"");
     for (const t of rows) {
       const r = triggerEntry(t, [])!;
       assert.equal(r.contact, "contactId");

@@ -1205,6 +1205,15 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
   return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name };
 }
 
+// Issue #309: what a send card says about link tracking, frozen at the
+// ask: a marketing item asked while the Owner's setting was on has its
+// links tracked.
+export function linkTrackingText(trackClicks: boolean, purpose: unknown): string {
+  if (trackClicks) {
+    return "Links are tracked: each link in the email goes through a short redirect on your site that records the click, then opens the link as sent. The unsubscribe link is never tracked. Turning link tracking off in Settings stops it for this approval too.";
+  }
+  return purpose === "transactional" ? "Links are not tracked: transactional email never is." : "Links are not tracked: link tracking was off in Settings when this was asked.";
+}
 // Issue #276: the most pages a form.sent trigger may name. Issue #308: the
 // most values one filter field may list.
 export const TRIGGER_PATHS_MAX = 20;
