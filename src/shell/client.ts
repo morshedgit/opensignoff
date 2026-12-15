@@ -354,7 +354,7 @@ export type KindInfo = { name: string; title: string; plural: string; owner: str
 // Issue #289: related records and the screen's action buttons.
 // Issue #301: `view`, the plugin's View that is a saved thing's main
 // content (the form behind Edit); `code`, the fields behind the Code button.
-export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[]; readonly related?: readonly KindRelated[]; readonly actions?: readonly KindListAction[]; readonly view?: string; readonly code?: readonly string[] };
+export type KindDetail = { readonly summary?: readonly string[]; readonly groups?: readonly { readonly title: string; readonly fields: readonly string[]; readonly open?: boolean }[]; readonly related?: readonly KindRelated[]; readonly actions?: readonly KindListAction[]; readonly view?: string; readonly panel?: string; readonly code?: readonly string[] };
 // Issue #301: a kind's cards as the kernel checked them: each card that
 // passed (the kernel's own markup and its CSS apart), why the others are
 // not shown, and the plugin install they are from.

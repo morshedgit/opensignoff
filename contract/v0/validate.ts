@@ -220,7 +220,7 @@ export const META_FIELD_TYPES: readonly StoreFieldType[] = ["choice", "date", "n
 // Issue #301 (added since 0.7): `view`, a View that is the main content of a
 // saved thing's screen (the form moves behind Edit); `code`, fields in no
 // group and not in the summary, edited only behind the Code button.
-export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[]; view?: string; code?: string[] };
+export type DetailDecl = { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: string[]; view?: string; panel?: string; code?: string[] };
 export type RelatedDecl = { title: string; source: string; columns: { field: string; label: string; format?: "text" | "number" | "currency" | "date" | "datetime" | "badge" }[]; empty?: string };
 
 // Why a menu section label cannot be used, or null. A label may hold no
@@ -1162,6 +1162,13 @@ function checkStore(m: Manifest, add: Add): void {
         if (!names.has(f)) bad(at, `${k.name} has no field "${f}"`);
         else if (named.has(f)) bad(at, `field "${f}" is in the detail summary or a group; a code field is in neither`);
       });
+      if (d.panel !== undefined) {
+        const exp = (m.experiences ?? []).find((e) => e.id === d.panel);
+        const at = `/kinds/${i}/detail/panel`;
+        if (!exp) bad(at, `no experience with id "${d.panel}" in manifest.json`);
+        else if (exp.mount !== "thing.panel") bad(at, `experience "${d.panel}" has mount "${exp.mount}"; detail.panel must name a thing.panel experience`);
+        else if (!exp.kind || experienceKind(m.name, exp.kind) !== `${m.name}.${k.name}`) bad(at, `experience "${d.panel}" is mounted on ${exp.kind ? experienceKind(m.name, exp.kind) : "nothing"}, not ${m.name}.${k.name}`);
+      }
     }
   });
 }
@@ -1791,7 +1798,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // Layout only: a kind's stats and detail, except detail.view, which shows
   // the plugin's own View as the thing's main screen (as the kind's preview
   // did) and needs consent again when it is added or changed (issue #301).
-  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail, stats: _s, ...k }) => (detail?.view === undefined ? k : { ...k, detailView: detail.view })) } : null);
+  const noLayout = (s: StoreDecl | undefined) => (s ? { ...s, kinds: s.kinds.map(({ detail, stats: _s, ...k }) => ({ ...k, ...(detail?.view !== undefined ? { detailView: detail.view } : {}), ...(detail?.panel !== undefined ? { detailPanel: detail.panel } : {}) })) } : null);
   const changedStore = !!before && canonicalJson(noLayout(before.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before || !after ? [] : (before.events?.emits ?? []).map((e) => e.type).filter((type) => (after.events?.emits ?? []).some((e) => e.type === type) && eventReadScopes(type, [before]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {

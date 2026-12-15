@@ -1521,7 +1521,7 @@ function storeSections(c: BundleChanges, m: Manifest | undefined, upgrade: boole
       "section",
       { class: "consent store-decl" },
       h("h3", {}, upgrade ? "What it keeps in your store after this update (you consent to this again)" : "What it keeps in your store"),
-      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")", typeof slot(k.detail, "view") === "string" ? [", shown on its screen by the View ", h("code", {}, one(slot(k.detail, "view")))] : null, typeof slot(k.list, "card") === "string" ? [", its cards drawn by the action ", h("code", {}, one(slot(k.list, "card")))] : null, kindPlacement(k, one))))] : null,
+      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")", typeof slot(k.detail, "view") === "string" ? [", shown on its screen by the View ", h("code", {}, one(slot(k.detail, "view")))] : null, typeof slot(k.detail, "panel") === "string" ? [", opening on panel ", h("code", {}, one(slot(k.detail, "panel")))] : null, typeof slot(k.list, "card") === "string" ? [", its cards drawn by the action ", h("code", {}, one(slot(k.list, "card")))] : null, kindPlacement(k, one))))] : null,
       fields.length ? [h("h4", {}, "Details it adds to your things"), h("ul", {}, fields.map((f) => h("li", {}, one(f.title), " on each ", one(f.kind), " (", h("code", {}, one(f.name)), ")")))] : null,
       !kinds.length && !fields.length ? h("p", {}, "Nothing: this update removes what it kept in your store. Its values are kept with its data.") : null,
     ),
