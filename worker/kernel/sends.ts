@@ -31,7 +31,7 @@
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
@@ -206,12 +206,12 @@ async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, m
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-// The item's trigger, read from its filter field and frozen (triggers.ts).
+// The item's trigger, read from its filter/trigger field and frozen (triggers.ts).
 async function frozenOn(env: KernelEnv, owner: string, m: Manifest, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
   try {
     return await freezeTrigger(env, owner, m, on, value);
   } catch (err) {
-    if (err instanceof TriggerInputError) bad(`the trigger field ${on.filter}: ${err.message}`);
+    if (err instanceof TriggerInputError) bad(`the trigger field ${triggerField(on)}: ${err.message}`);
     throw err;
   }
 }
@@ -237,7 +237,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let leftOut = 0;
   let missing = 0;
   let search: unknown = null;
-  const on = ap.on ? await frozenOn(env, owner, m!, ap.on, item.data[ap.on.filter]) : null;
+  const on = ap.on ? await frozenOn(env, owner, m!, ap.on, item.data[triggerField(ap.on)]) : null;
   const settings = await sendingSettings(env);
   if (ap.audience !== undefined) {
     const value = item.data[ap.audience];
@@ -477,29 +477,37 @@ export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<vo
 }
 
 // After an upgrade or a rollback: an approval whose kind the plugin no longer
-// declares, or declares without approval, ends, and so does everything queued
-// under it. Losing gate.send ends them all, with that reason.
+// declares, declares without approval, or no longer declares its trigger event
+// for, ends, and so does everything queued under it. Losing gate.send ends
+// them all, with that reason.
+function approvalEndReason(plugin: string, m: Manifest | null, row: { kind: string; on_trigger: string | null }): string | null {
+  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) return `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
+  const k = (m.store?.kinds ?? []).find((x) => `${plugin}.${x.name}` === row.kind && x.approval);
+  if (!k) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
+  if (row.on_trigger) {
+    const ev = (JSON.parse(row.on_trigger) as FrozenTrigger).event;
+    if (!k.approval!.on || !triggerEvents(k.approval!.on).includes(ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
+  }
+  return null;
+}
+
 // For an upgrade or rollback card: how many of the plugin's active send
 // approvals stay active under the new code, and how many it ends.
 export async function sendApprovalsAfter(env: KernelEnv, plugin: string, next: Manifest | null): Promise<{ stay: number; end: number }> {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT kind FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all<{ kind: string }>()).results;
-  const granted = !!next && effectiveScopes(next.scopes).includes(SEND_SCOPE);
-  const approvable = new Set(granted ? (next!.store?.kinds ?? []).filter((k) => k.approval).map((k) => `${plugin}.${k.name}`) : []);
-  const stay = rows.filter((r) => approvable.has(r.kind)).length;
+  const rows = (await db.prepare("SELECT kind, on_trigger FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all<{ kind: string; on_trigger: string | null }>()).results;
+  const stay = rows.filter((r) => approvalEndReason(plugin, next, r) === null).length;
   return { stay, end: rows.length - stay };
 }
 
 export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Promise<void> {
   const m = await plugins(env, plugin).manifest();
   if (!m) return;
-  const granted = effectiveScopes(m.scopes).includes(SEND_SCOPE);
-  const approvable = new Set(granted ? (m.store?.kinds ?? []).filter((k) => k.approval).map((k) => `${plugin}.${k.name}`) : []);
   const db = await database(env);
-  const open = (await db.prepare("SELECT id, kind FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all<{ id: string; kind: string }>()).results;
+  const open = (await db.prepare("SELECT id, kind, on_trigger FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all<{ id: string; kind: string; on_trigger: string | null }>()).results;
   for (const a of open) {
-    if (approvable.has(a.kind)) continue;
-    const why = granted ? `Plugin ${plugin} no longer declares ${a.kind} with approval, so nothing more is sent under it.` : `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
+    const why = approvalEndReason(plugin, m, a);
+    if (!why) continue;
     await endApprovals(env, { id: a.id }, "withdrawn", why);
   }
 }

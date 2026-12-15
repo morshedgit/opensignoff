@@ -14,7 +14,7 @@
 // - Who may use it: a plugin that receives it, so holds its read scopes
 //   (checked at the ask, and at the send, which is when the event arrived).
 import type { FrozenEventTrigger, FrozenFormTrigger, FrozenTrigger } from "../../contract/v0/types.ts";
-import { effectiveScopes, knownTrigger, pagePathProblem, TRIGGER_PATHS_MAX, TRIGGER_VALUES_MAX, triggerEntry, type Manifest, type TriggerDecl, type TriggerEntry, type TriggerValue } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, pagePathProblem, TRIGGER_PATHS_MAX, TRIGGER_VALUES_MAX, triggerEntry, triggerField, type Manifest, type TriggerDecl, type TriggerEntry, type TriggerValue } from "../../contract/v0/validate.ts";
 import { hasHidden } from "../../contract/v0/hidden.ts";
 import type { KernelEnv } from "./env.ts";
 import { livePage } from "./forms.ts";
@@ -39,16 +39,34 @@ export async function catalogueRow(env: KernelEnv, type: string, m?: Manifest): 
   return triggerEntry(type, m ? [m, ...installed.filter((x) => x.name !== m.name)] : installed);
 }
 
-// GATE.ask: the item's trigger, read from its filter field and frozen.
+// GATE.ask: the item's trigger, read from its filter/trigger field and frozen.
 export async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
-  const entry = await catalogueRow(env, on.event, m);
-  if (!entry) bad(`${on.event} is not an event of the trigger catalogue now: its plugin is not installed, or does not declare it with a contact. Nothing was queued.`);
+  let event: string;
+  let filterValue: unknown;
+  if ("events" in on) {
+    const shape = `must be { "event": "<one of ${on.events.join(", ")}>", "filter": ... }`;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return bad(shape);
+    const obj = value as Record<string, unknown>;
+    const unknown = Object.keys(obj).filter((k) => k !== "event" && k !== "filter");
+    if (unknown.length) return bad(`${shape}; unexpected ${unknown.map((k) => JSON.stringify(k.slice(0, 64))).join(", ")}`);
+    const ev = Object.hasOwn(obj, "event") ? obj.event : undefined;
+    if (typeof ev !== "string" || !ev) return bad(shape);
+    if (!on.events.includes(ev)) return bad(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${on.events.join(", ")}). Nothing was queued.`);
+    if (!Object.hasOwn(obj, "filter") || obj.filter === undefined) return bad(`${shape}: filter is missing`);
+    event = ev;
+    filterValue = obj.filter;
+  } else {
+    event = on.event;
+    filterValue = value;
+  }
+  const entry = await catalogueRow(env, event, m);
+  if (!entry) bad(`${event} is not an event of the trigger catalogue now: its plugin is not installed, or does not declare it with a contact. Nothing was queued.`);
   const held = effectiveScopes(m.scopes);
   const missing = entry!.requires.filter((s) => !held.includes(s));
-  if (on.event === FORM_SENT) return freezeForm(env, owner, missing.length === 0, value);
-  if (missing.length) bad(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${on.event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
-  const frozen: FrozenEventTrigger = { event: on.event, filter: value === "*" ? "*" : await eventFilter(env, entry!, value) };
-  if (!knownTrigger(frozen)) bad(`the trigger in ${on.filter} cannot be shown in plain words on the card. Nothing was queued.`);
+  if (event === FORM_SENT) return freezeForm(env, owner, missing.length === 0, filterValue);
+  if (missing.length) bad(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
+  const frozen: FrozenEventTrigger = { event, filter: filterValue === "*" ? "*" : await eventFilter(env, entry!, filterValue) };
+  if (!knownTrigger(frozen)) bad(`the trigger in ${triggerField(on)} cannot be shown in plain words on the card. Nothing was queued.`);
   return frozen;
 }
 
