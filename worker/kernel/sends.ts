@@ -28,14 +28,15 @@
 // links to the business site get the os_s marker naming the message. With
 // link tracking on (issue #309, engagement.ts), its links then go through
 // the kernel's click redirect.
-import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
 import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
-import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
+import { EXTERNAL_CAUSE_EVENTS, freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { recordContactEvent } from "./contact-events.ts";
+import { getOwnFields } from "./contact-fields.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import { trackedEmail } from "./engagement.ts";
 import * as crm from "./crm.ts";
@@ -43,6 +44,7 @@ import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { mayReceiveNow, type Cause } from "./events.ts";
 import { imagesOf, type Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
+import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
@@ -254,22 +256,31 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let flow: FrozenFlow | null = null;
   if (ap.flow !== undefined) {
     const value = item.data[ap.flow];
+    const scopes = effectiveScopes(m!.scopes);
     const own = { plugin: owner, fields: (m!.contactFields ?? []).map((f) => f.name) };
+    const allowedFields = scopes.includes("crm.contacts.read")
+      ? new Set((await installedPlugins(env)).flatMap((p) => (p.manifest.contactFields ?? []).map((f) => `${p.name}.${f.name}`)))
+      : new Set(own.fields.map((f) => `${owner}.${f}`));
     const notValid = (problems: { path: string; message: string }[]) =>
       bad(`the flow in ${ap.flow} is not valid: ${problems.slice(0, 5).map((p) => `${p.path || "/"}: ${p.message}`).join("; ")}. Nothing was queued.`);
-    const problems = flowProblems(value, { own });
+    const problems = flowProblems(value, { own, fields: allowedFields });
     if (problems.length) notValid(problems);
     // Each send step's template is read now and its copy frozen into the
     // step: the card shows it, the run sends it, and a later edit to the
-    // template changes nothing approved.
+    // template changes nothing approved. Holding store.read allows using
+    // another plugin's template item directly.
+    const canReadStore = scopes.includes("store.read");
     const written = value as Flow;
+    if (written.steps.some((s) => "tag" in s) && !scopes.includes("crm.contacts.write")) {
+      bad(`the flow in ${ap.flow} has a tag step, which requires the scope crm.contacts.write. Nothing was queued.`);
+    }
     const copies = new Map<string, FlowEmail>();
     const missing: { path: string; message: string }[] = [];
     for (const [i, s] of written.steps.entries()) {
       if (!("send" in s) || copies.has(s.send.template)) continue;
       const t = await getThing(env, s.send.template);
-      if (!t || !t.kind.startsWith(`${owner}.`)) {
-        missing.push({ path: `/steps/${i}/send/template`, message: `${s.send.template} is not an item of one of plugin ${owner}'s own kinds` });
+      if (!t || (!t.kind.startsWith(`${owner}.`) && !canReadStore)) {
+        missing.push({ path: `/steps/${i}/send/template`, message: !t ? `${s.send.template} is not an item in the store` : `${s.send.template} is not an item of one of plugin ${owner}'s own kinds (add store.read to use another plugin's template)` });
         continue;
       }
       const copy = { subject: t.data.subject, html: t.data.html, text: t.data.text };
@@ -605,7 +616,7 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     // no-echo rule, events.ts, already keeps those from being delivered).
     // form.sent is the exception: its caused_by is the page's plugin, and
     // the post is a visitor's.
-    if (ev && ev.type !== "form.sent" && ev.caused_by === plugin) bad(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
+    if (ev && !EXTERNAL_CAUSE_EVENTS.has(ev.type) && ev.caused_by === plugin) bad(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
     if ((JSON.parse(ev!.chain) as string[]).includes(plugin)) bad(`this ${ev!.type} event was caused by plugin ${plugin}'s own handling of an earlier event, so it does not fire its items`);
     const payload = JSON.parse(ev!.payload) as Record<string, unknown>;
     const m = await plugins(env, plugin).manifest();
@@ -673,7 +684,30 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
   if (!row || row.state !== "active") return { status: "cancelled", reason: row?.reason ?? "The approval no longer holds." };
   const contact = await crm.getContact(env, run.contactId);
   if (!contact?.email) return { status: "skipped", reason: "The contact was deleted or has no email address." };
-  const out = renderFlowEmail(email, { name: contact.name?.text ?? null });
+  const fieldRefs = new Set<string>();
+  for (const t of [email.subject, email.html, email.text]) {
+    for (const m of t.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));
+  }
+  const fields: Record<string, string | number | boolean> = {};
+  if (fieldRefs.size > 0) {
+    const rm = await plugins(env, run.plugin).manifest();
+    const canReadAll = !!rm && effectiveScopes(rm.scopes).includes("crm.contacts.read");
+    const byPlugin = new Map<string, string[]>();
+    for (const ref of fieldRefs) {
+      const dot = ref.indexOf(".");
+      if (dot <= 0) continue;
+      const fp = ref.slice(0, dot);
+      if (fp !== run.plugin && !canReadAll) continue;
+      (byPlugin.get(fp) ?? byPlugin.set(fp, []).get(fp)!).push(ref.slice(dot + 1));
+    }
+    for (const [fp, names] of byPlugin) {
+      const fm = fp === run.plugin ? rm : await plugins(env, fp).manifest();
+      if (!fm) continue;
+      const vals = (await getOwnFields(env, fm, contact.id)) ?? {};
+      for (const fn of names) if (vals[fn] !== undefined) fields[`${fp}.${fn}`] = vals[fn];
+    }
+  }
+  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields });
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all<{ id: string; version: number; name: string }>()).results;
   const sendId = crypto.randomUUID();
   const ins = await db

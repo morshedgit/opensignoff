@@ -253,15 +253,20 @@ const CONTACT_FIELDS: readonly ContactField[] = ["email", "name", "notes", "phon
 // contact is matched by email, then by phone. `how.addOnly` leaves a contact
 // that was matched as it is (addContact).
 async function upsertContactOnce(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null, how: { guard?: AddressGuard; id?: string; addOnly?: boolean } = {}): Promise<ContactWrite> {
-  const { guard, id } = how;
+  const { guard } = how;
   if (!isPlainObject(input)) return bad("input must be an object");
-  for (const k of Object.keys(input)) if (!["email", "phone", "name", "notes", "tags", "removeTags"].includes(k)) bad(`unknown field ${k}`);
+  for (const k of Object.keys(input)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k)) bad(`unknown field ${k}`);
+  const id = how.id ?? (input.id === undefined ? undefined : typeof input.id === "string" && input.id.trim() !== "" && input.id.length <= 100 ? input.id.trim() : bad("id must be a contact id"));
+  const allowNull = source !== "core";
+  const clearName = allowNull && input.name === null;
+  const clearNotes = allowNull && input.notes === null;
+  const clearPhone = allowNull && input.phone === null;
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
-  const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone) ?? bad(PHONE_BAD));
+  const phone = input.phone === undefined || clearPhone ? undefined : (normalizePhone(input.phone) ?? bad(PHONE_BAD));
   // A contact named by its id already has one of the two.
   if (id === undefined && email === undefined && phone === undefined) bad("a contact needs an email or a phone");
-  const name = optText(input.name, "name", LIMITS.name);
-  const notes = optText(input.notes, "notes", LIMITS.notes);
+  const name = clearName ? undefined : optText(input.name, "name", LIMITS.name);
+  const notes = clearNotes ? undefined : optText(input.notes, "notes", LIMITS.notes);
   const removeTags = checkTags(input.removeTags, "removeTags") ?? [];
   const tags = checkTags(input.tags)?.filter((t) => !removeTags.includes(t));
 
@@ -294,7 +299,14 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   }
   const oldTags = JSON.parse(existing.tags) as string[];
   const mergedTags = [...new Set([...oldTags, ...(tags ?? [])])].filter((t) => !removeTags.includes(t)).slice(0, LIMITS.tags * 2);
-  const next ={ name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
+  const next = {
+    name: clearName ? null : (name ?? existing.name),
+    email: email ?? existing.email,
+    phone: clearPhone ? null : (phone ?? existing.phone),
+    notes: clearNotes ? null : (notes ?? existing.notes),
+    tags: JSON.stringify(mergedTags),
+  };
+  if (next.email === null && next.phone === null) bad("a contact needs an email or a phone");
   // The guard, before anything is compared or written (saveContact above).
   if (guard && existing.email !== null && next.email !== existing.email && (await guard({ contactId: existing.id, channel: "email" }))) throw new AddressKept();
   const fields = CONTACT_FIELDS.filter((k) => next[k] !== existing[k]);

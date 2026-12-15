@@ -159,7 +159,7 @@ describe("the flow checks", () => {
   test("negative: unknown placeholders, a flow with no email, unknown keys and a bad wait", () => {
     const f = structuredClone(FROZEN) as any;
     f.steps[0].send.text = "Hi {{contact.email}}";
-    assert.match(flowProblems(f, { frozen: true }).map((p) => `${p.path}: ${p.message}`).join("\n"), /only placeholders are \{\{name\}\} and \{\{first_name\}\}/);
+    assert.match(flowProblems(f, { frozen: true }).map((p) => `${p.path}: ${p.message}`).join("\n"), /placeholders may be \{\{name\}\}, \{\{first_name\}\}/);
     assert.match(codes({ steps: [{ id: "a", wait: "1 day", next: "b" }, { id: "b", end: true }] }).join("\n"), /sends at least one email/);
     const g = structuredClone(EXAMPLE) as any;
     g.steps[1].wait = "forever";
@@ -194,5 +194,37 @@ describe("the flow checks", () => {
     assert.equal(r.text, "Hi Ada, x");
     assert.equal(renderFlowEmail(mail("x"), { name: "<i>Ada</i> L" }).html, "<p>Hi &#60;i&#62;Ada&#60;/i&#62;, x</p>");
     assert.equal(renderFlowEmail(mail("x"), { name: null }).text, "Hi there, x");
+  });
+
+  test("tag steps, compound conditions, core fields, range ops, reentry and extended placeholders", async () => {
+    const f: Flow = {
+      reentry: "once",
+      steps: [
+        { id: "a", send: { template: "t1" }, next: "t" },
+        { id: "t", tag: { add: ["welcomed"], remove: ["new"] }, next: "b" },
+        {
+          id: "b",
+          if: {
+            all: [
+              { not: { tag: "churned" } },
+              { any: [{ field: "email" }, { field: "shop.score", gte: 50 }] },
+            ],
+          },
+          then: "done",
+          else: "done",
+        },
+        { id: "done", end: true },
+      ],
+    };
+    assert.deepEqual(flowProblems(f, { fields: new Set(["shop.score"]) }), []);
+    assert.match(stepWords(f.steps[1]), /Update the contact \(add tag "welcomed" and remove tag "new"\)/);
+    assert.match(conditionWords((f.steps[2] as { if: FlowCondition }).if), /not \(the contact has the tag "churned"\).*at least 50/);
+    const rendered = renderFlowEmail(
+      { subject: "Hi {{first_name|friend}}", html: "<p>{{email}} / {{phone|none}} / {{field.shop.plan|free}}</p>", text: "{{field.shop.plan|free}}" },
+      { name: "Ada Lovelace", email: "ada@example.com", phone: null, fields: { "shop.plan": "pro" } },
+    );
+    assert.equal(rendered.subject, "Hi Ada");
+    assert.equal(rendered.html, "<p>ada@example.com / none / pro</p>");
+    assert.equal(rendered.text, "pro");
   });
 });

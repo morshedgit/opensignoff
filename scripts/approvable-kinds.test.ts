@@ -309,7 +309,7 @@ describe("sending stops with the plugin's grant", () => {
 });
 
 describe("a plugin's contact search", () => {
-  test("matches only its own contact fields, and timeline entries only with crm.timeline.read", async () => {
+  test("matches declared contact fields across plugins (with crm.contacts.read), and timeline entries only with crm.timeline.read", async () => {
     const own = "search-own";
     const other = "search-other";
     const fields = [{ name: "level", title: "Level", type: "text" }];
@@ -317,8 +317,10 @@ describe("a plugin's contact search", () => {
     await install(bundle({ name: own, scopes: ["crm.contacts.write", "crm.fields.write"], contactFields: fields }));
     const id = (await stubOk(own, "CRM", "upsertContact", [{ email: "searched@example.com" }])).contact.id;
     await stubOk(own, "CRM", "setContactFields", [id, { level: "gold" }]);
+    await stubOk(other, "CRM", "setContactFields", [id, { level: "vip" }]);
     assert.deepEqual((await stubOk(own, "CRM", "searchContacts", [{ fields: [{ field: `${own}.level`, is: "gold" }] }])).ids, [id]);
-    assert.match((await stub(own, "CRM", "searchContacts", [{ fields: [{ field: `${other}.level`, is: "gold" }] }])).error!, /not one of this plugin's contact fields/);
+    assert.deepEqual((await stubOk(own, "CRM", "searchContacts", [{ fields: [{ field: `${other}.level`, is: "vip" }] }])).ids, [id]);
+    assert.match((await stub(own, "CRM", "searchContacts", [{ fields: [{ field: `${other}.nope`, is: "vip" }] }])).error!, /no installed plugin declares the contact field/);
     assert.match((await stub(own, "CRM", "searchContacts", [{ event: { kind: "form.sent" } }])).error!, /needs the scope crm\.timeline\.read/);
   });
 
@@ -336,8 +338,12 @@ describe("a plugin's contact search", () => {
     await approve(t.approvalId);
     assert.equal((await stubOk(p, "GATE", "status", [item.id])).unsent.length, 2);
     assert.match((await stub(p, "GATE", "send", [{ under: item.id, to: later, subject: "Hi", html: "<p>Hi</p>", text: "Hi" }])).error!, /not one this item was approved for/);
-    const refused = await stubOk(p, "STORE", "save", [`${p}.notice`, { name: "Other fields", data: { subject: "Hi", html: "<p>Hi</p>", text: "Hi", to: { fields: [{ field: "search-own.level", is: "gold" }] } } }]);
-    assert.match((await stub(p, "GATE", "ask", [{ item: refused.id }])).error!, /the audience search: .*not one of this plugin's contact fields/);
+    // A cross-plugin contact field works in audience search (with crm.contacts.read); an undeclared field is refused.
+    const cross = await stubOk(p, "STORE", "save", [`${p}.notice`, { name: "Other fields", data: { subject: "Hi", html: "<p>Hi</p>", text: "Hi", to: { fields: [{ field: "search-own.level", is: "gold" }] } } }]);
+    const tCross = await stubOk(p, "GATE", "ask", [{ item: cross.id }]);
+    assert.equal((await A.get(`/approvals/${tCross.approvalId}`, owner)).body.approval.payload.recipients, 1);
+    const refused = await stubOk(p, "STORE", "save", [`${p}.notice`, { name: "Bad field", data: { subject: "Hi", html: "<p>Hi</p>", text: "Hi", to: { fields: [{ field: "search-own.nope", is: "gold" }] } } }]);
+    assert.match((await stub(p, "GATE", "ask", [{ item: refused.id }])).error!, /the audience search: .*no installed plugin declares the contact field/);
   });
 });
 

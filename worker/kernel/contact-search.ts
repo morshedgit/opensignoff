@@ -62,7 +62,7 @@ export async function contactFilters(env: KernelEnv): Promise<ContactFilterInfo>
 export async function searchContacts(env: KernelEnv, input: unknown, by?: { plugin: string; timeline: boolean }, now = Date.now()): Promise<ContactSearchResult> {
   if (!isObj(input)) bad("the search must be an object");
   const s = input as ContactSearch & Record<string, unknown>;
-  for (const k of Object.keys(s)) if (!["tags", "fields", "event", "limit"].includes(k)) bad(`unknown search field ${k}`);
+  for (const k of Object.keys(s)) if (!["tags", "excludeTags", "hasEmail", "hasPhone", "createdAfter", "createdBefore", "fields", "event", "limit"].includes(k)) bad(`unknown search field ${k}`);
   const where: string[] = [];
   const binds: unknown[] = [];
   if (s.tags !== undefined) {
@@ -72,6 +72,33 @@ export async function searchContacts(env: KernelEnv, input: unknown, by?: { plug
       binds.push(short(t, "a tag", 60));
     }
   }
+  if (s.excludeTags !== undefined) {
+    if (!Array.isArray(s.excludeTags) || s.excludeTags.length > 20) bad("excludeTags must be a list of at most 20 tags");
+    for (const t of s.excludeTags) {
+      where.push("NOT EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)");
+      binds.push(short(t, "a tag", 60));
+    }
+  }
+  if (s.hasEmail !== undefined) {
+    if (typeof s.hasEmail !== "boolean") bad("hasEmail must be true or false");
+    where.push(s.hasEmail ? "c.email IS NOT NULL AND c.email != ''" : "(c.email IS NULL OR c.email = '')");
+  }
+  if (s.hasPhone !== undefined) {
+    if (typeof s.hasPhone !== "boolean") bad("hasPhone must be true or false");
+    where.push(s.hasPhone ? "c.phone IS NOT NULL AND c.phone != ''" : "(c.phone IS NULL OR c.phone = '')");
+  }
+  if (s.createdAfter !== undefined) {
+    const ts = short(s.createdAfter, "createdAfter", 40);
+    if (!Number.isFinite(Date.parse(ts))) bad("createdAfter must be an ISO timestamp");
+    where.push("c.created_at >= ?");
+    binds.push(ts);
+  }
+  if (s.createdBefore !== undefined) {
+    const ts = short(s.createdBefore, "createdBefore", 40);
+    if (!Number.isFinite(Date.parse(ts))) bad("createdBefore must be an ISO timestamp");
+    where.push("c.created_at <= ?");
+    binds.push(ts);
+  }
   if (s.fields !== undefined) {
     if (!Array.isArray(s.fields) || s.fields.length > 10) bad("fields must be a list of at most 10 conditions");
     const declared = new Map<string, { type: string; options?: readonly string[] }>();
@@ -79,7 +106,6 @@ export async function searchContacts(env: KernelEnv, input: unknown, by?: { plug
     for (const f of s.fields) {
       if (!isObj(f)) bad("each field condition must be an object");
       const key = short(f.field, "field", 81);
-      if (by && !key.startsWith(`${by.plugin}.`)) bad(`${key} is not one of this plugin's contact fields; a plugin searches only its own (${by.plugin}.<field>)`);
       const decl = declared.get(key) ?? bad(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
       const type = decl.type;
       const dot = key.indexOf(".");
@@ -88,15 +114,28 @@ export async function searchContacts(env: KernelEnv, input: unknown, by?: { plug
       const base = `SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = ?${decl.options ? " AND v.text_value IN (SELECT value FROM json_each(?))" : ""}`;
       binds.push(key.slice(0, dot), key.slice(dot + 1), type, ...(decl.options ? [JSON.stringify(decl.options)] : []));
       const num = type === "number" || type === "boolean";
-      if (f.is !== undefined && f.in !== undefined) bad(`${key}: give is or in, not both`);
+      const col = num ? "v.num_value" : "v.text_value";
+      const cmp = (["gt", "gte", "lt", "lte"] as const).filter((op) => (f as Record<string, unknown>)[op] !== undefined);
+      if ((f.is !== undefined ? 1 : 0) + (f.in !== undefined ? 1 : 0) + (cmp.length ? 1 : 0) > 1) bad(`${key}: give is, in, or range bounds (gt/gte/lt/lte)`);
       if (f.is !== undefined) {
         if (!["string", "number", "boolean"].includes(typeof f.is)) bad(`${key}: is must be text, a number or true or false`);
-        where.push(`EXISTS (${base} AND ${num ? "v.num_value" : "v.text_value"} = ?)`);
+        where.push(`EXISTS (${base} AND ${col} = ?)`);
         binds.push(typeof f.is === "boolean" ? (f.is ? 1 : 0) : f.is);
       } else if (f.in !== undefined) {
-        if (!Array.isArray(f.in) || f.in.length < 1 || f.in.length > 50 || f.in.some((x: unknown) => typeof x !== "string")) bad(`${key}: in must be a list of 1 to 50 values`);
-        where.push(`EXISTS (${base} AND v.text_value IN (SELECT value FROM json_each(?)))`);
-        binds.push(JSON.stringify(f.in));
+        if (!Array.isArray(f.in) || f.in.length < 1 || f.in.length > 50 || f.in.some((x: unknown) => !["string", "number", "boolean"].includes(typeof x))) bad(`${key}: in must be a list of 1 to 50 values`);
+        const vals = f.in.map((x: unknown) => (typeof x === "boolean" ? (x ? 1 : 0) : x));
+        where.push(`EXISTS (${base} AND ${col} IN (SELECT value FROM json_each(?)))`);
+        binds.push(JSON.stringify(vals));
+      } else if (cmp.length) {
+        const sqlOps: Record<string, string> = { gt: ">", gte: ">=", lt: "<", lte: "<=" };
+        const clauses: string[] = [];
+        for (const op of cmp) {
+          const val = (f as Record<string, unknown>)[op];
+          if (typeof val !== "string" && !(typeof val === "number" && Number.isFinite(val))) bad(`${key}: ${op} must be a number or text`);
+          clauses.push(`${col} ${sqlOps[op]} ?`);
+          binds.push(val);
+        }
+        where.push(`EXISTS (${base} AND ${clauses.join(" AND ")})`);
       } else {
         where.push(`EXISTS (${base} AND (v.text_value IS NOT NULL OR v.num_value IS NOT NULL))`);
       }

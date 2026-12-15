@@ -135,7 +135,7 @@ describe("an automation flow (issue #307)", () => {
     const other = (await stubOk("flow-b", "STORE", "save", ["flow-b.flow", { name: "Missing", data: { trigger: JOIN, flow: g } }])).id;
     const r2 = await stub("flow-b", "GATE", "ask", [{ item: other }]);
     assert.equal(r2.ok, false);
-    assert.match(r2.error!, /\/steps\/0\/send\/template: no-such-item is not an item of one of plugin flow-b's own kinds/);
+    assert.match(r2.error!, /\/steps\/0\/send\/template: no-such-item is not an item in the store/);
     // Too heavy once frozen: 49 send steps of one template of about 20 KB
     // weigh about 1 MB with every copy, over the 900 KiB a run can load in
     // one Workflow step (results are at most 1 MiB). Refused at the ask.

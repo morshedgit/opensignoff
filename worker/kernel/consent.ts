@@ -15,6 +15,7 @@
 //
 // This is not legal advice.
 import { appendHistory } from "./crm.ts";
+import { emitCoreEvent } from "./events.ts";
 import type { KernelEnv } from "./env.ts";
 import { listedAt } from "./do-not-contact.ts";
 import { database } from "./schema.ts";
@@ -166,6 +167,7 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
     summary: w.summary(channelWords(channel)),
     data: { consentId, channel, how: w.reason, ...(recordedBy ? { recordedBy } : {}), ...(how === "byUserMcp" ? { via: "mcp" } : {}) },
   });
+  await emitCoreEvent(env, "crm.contact.unsubscribed", { contactId, channel, how: w.reason }, null, null);
   return consentId;
 }
 

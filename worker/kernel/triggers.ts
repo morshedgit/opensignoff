@@ -14,7 +14,7 @@
 // - Who may use it: a plugin that receives it, so holds its read scopes
 //   (checked at the ask, and at the send, which is when the event arrived).
 import type { FrozenEventTrigger, FrozenFormTrigger, FrozenTrigger } from "../../contract/v0/types.ts";
-import { effectiveScopes, knownTrigger, pagePathProblem, TRIGGER_PATHS_MAX, TRIGGER_VALUES_MAX, triggerEntry, triggerField, type Manifest, type TriggerDecl, type TriggerEntry, type TriggerValue } from "../../contract/v0/validate.ts";
+import { effectiveScopes, holdsOwnScope, knownTrigger, pagePathProblem, TRIGGER_PATHS_MAX, TRIGGER_VALUES_MAX, triggerEntry, triggerField, type Manifest, type TriggerDecl, type TriggerEntry, type TriggerValue } from "../../contract/v0/validate.ts";
 import { hasHidden } from "../../contract/v0/hidden.ts";
 import type { KernelEnv } from "./env.ts";
 import { livePage } from "./forms.ts";
@@ -26,6 +26,11 @@ const bad = (m: string): never => {
 };
 
 export const FORM_SENT = "form.sent";
+// Events whose `caused_by` names the plugin that published the page or sent
+// the email, while the event itself is raised by an external visitor or email
+// provider — never by the plugin's own writes/emits. They may fire the
+// plugin's own items/flows (still bounded by TRIGGER_FIRINGS_PER_DAY).
+export const EXTERNAL_CAUSE_EVENTS = new Set(["form.sent", "email.clicked", "email.delivered", "email.bounced", "email.opened"]);
 // The fields every contact has, for crm.contact.field_changed (a plugin's
 // contact field is "<plugin>.<field>").
 export const CORE_CONTACT_FIELDS = ["name", "email", "phone", "notes"];
@@ -64,7 +69,7 @@ export async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, 
   const held = effectiveScopes(m.scopes);
   const missing = entry!.requires.filter((s) => !held.includes(s));
   if (event === FORM_SENT) return freezeForm(env, owner, missing.length === 0, filterValue);
-  if (missing.length) bad(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
+  if (missing.length && !holdsOwnScope(held, event)) bad(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
   const frozen: FrozenEventTrigger = { event, filter: filterValue === "*" ? "*" : await eventFilter(env, entry!, filterValue) };
   if (!knownTrigger(frozen)) bad(`the trigger in ${triggerField(on)} cannot be shown in plain words on the card. Nothing was queued.`);
   return frozen;

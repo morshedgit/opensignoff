@@ -30,11 +30,16 @@ const ANY: readonly Role[] = ["owner", "marketer", "staff"];
 export const EXPERIENCE_OPS: Record<ExperienceOp, { binding: string; method: string; roles: readonly Role[] }> = {
   "MEDIA.list": { binding: "MEDIA", method: "list", roles: ANY },
   "MEDIA.get": { binding: "MEDIA", method: "get", roles: ANY },
+  "MEDIA.getFileFields": { binding: "MEDIA", method: "getFileFields", roles: ANY },
   "CRM.getContact": { binding: "CRM", method: "getContact", roles: ANY },
   "CRM.findContacts": { binding: "CRM", method: "findContacts", roles: ANY },
   "CRM.searchContacts": { binding: "CRM", method: "searchContacts", roles: ANY },
+  "CRM.getContactFields": { binding: "CRM", method: "getContactFields", roles: ANY },
+  "CRM.getHistory": { binding: "CRM", method: "getHistory", roles: ANY },
   "STORE.list": { binding: "STORE", method: "list", roles: ANY },
   "STORE.get": { binding: "STORE", method: "get", roles: ANY },
+  "GATE.status": { binding: "GATE", method: "status", roles: ANY },
+  "APPROVALS.list": { binding: "APPROVALS", method: "list", roles: ANY },
 };
 export const isExperienceOp = (op: unknown): op is ExperienceOp => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
 
@@ -105,9 +110,10 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
   if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
   return null;
 }
-// The read scopes a frame's reads may use; never a write, a send or the
-// network, whatever else the plugin holds.
-const READS = new Set(["media.read", "crm.contacts.read", "store.read"]);
+// The read-only scopes a frame's read ops may use; never a write, a send or
+// the network, whatever else the plugin holds (each op in EXPERIENCE_OPS is a
+// read method only).
+const READS = new Set(["media.read", "media.fields", "crm.contacts.read", "crm.fields.write", "crm.timeline.read", "store.read", "gate.send", "approvals.request"]);
 
 // Issue #297: who may save a new version of a file from an editor: the
 // upload's roles. Checked on the server with the mount and the scope.
