@@ -23,7 +23,7 @@
 // - send (sendFlowStep in sends.ts): the step's email as the card showed it.
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
-import { effectiveScopes, eventReadScopes, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, eventReadScopes, holdsOwnScope, triggerText } from "../../contract/v0/validate.ts";
 import type { FlowCondition, FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { consentFor, standingStop } from "./consent.ts";
 import { contactEventSince } from "./contact-events.ts";
@@ -35,7 +35,7 @@ import { walkFlow, type FlowOutcome } from "./flow-walk.ts";
 import { database } from "./schema.ts";
 import { installedPlugins } from "./registry.ts";
 import { approvalHolds, sendFlowStep, type FlowRunRef, type FrozenFlow } from "./sends.ts";
-import { triggerContact } from "./triggers.ts";
+import { EXTERNAL_CAUSE_EVENTS, triggerContact } from "./triggers.ts";
 import { activeSuppression } from "./suppression.ts";
 import { testSleepMs } from "./time.ts";
 
@@ -81,13 +81,14 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
       if (ev.event.type === "form.sent") {
         if (ev.causedBy !== r.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
       } else {
-        if (ev.causedBy === r.plugin || ev.chain.includes(r.plugin)) continue;
-        if (!eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s) => scopes.includes(s))) continue;
+        if (!EXTERNAL_CAUSE_EVENTS.has(ev.event.type) && (ev.causedBy === r.plugin || ev.chain.includes(r.plugin))) continue;
+        const ownAllowed = ev.causedBy === r.plugin && holdsOwnScope(scopes, ev.event.type);
+        if (!ownAllowed && !eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s) => scopes.includes(s))) continue;
       }
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
-      const maxDays = (JSON.parse(r.flow) as FrozenFlow).maxDays;
-      const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId }, trigger, maxDays);
+      const frozen = JSON.parse(r.flow) as FrozenFlow;
+      const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId }, trigger, frozen.maxDays, frozen.flow.reentry);
       if (id) started.push(id);
     } catch (err) {
       console.error(`could not start the flow of approval ${r.id}: ${errorMessage(err)}`);
@@ -100,9 +101,13 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
 // One run: the row first (unique on item, event and person, and one running
 // per item and person), then the Workflow instance. A conflict means the run
 // exists, or the person is already in this flow: null.
-export async function startFlowRun(env: KernelEnv, ref: FlowRunRef, trigger: FrozenTrigger, maxDays: number): Promise<string | null> {
+export async function startFlowRun(env: KernelEnv, ref: FlowRunRef, trigger: FrozenTrigger, maxDays: number, reentry: "active" | "once" = "active"): Promise<string | null> {
   const id = `f-${await sha256(`${ref.itemId}\n${ref.eventId}\n${ref.contactId}`)}`;
   const db = await database(env);
+  if (reentry === "once") {
+    const prior = await db.prepare("SELECT 1 AS x FROM flow_runs WHERE item_id = ? AND contact_id = ? LIMIT 1").bind(ref.itemId, ref.contactId).first();
+    if (prior) return null;
+  }
   const now = new Date().toISOString();
   const staleBefore = new Date(Date.now() - maxDays * 86_400_000 - STALE_MARGIN_MS).toISOString();
   await db
@@ -163,18 +168,49 @@ export async function stopReason(env: KernelEnv, run: RunRow, flow: FrozenFlowSt
 }
 
 // Whether a condition holds for the run's person.
-export async function conditionHolds(env: KernelEnv, run: RunRow, c: FlowCondition, since: string): Promise<boolean> {
-  if ("event" in c) return contactEventSince(env, run.contact_id, c.event, since, c.thisFlow ? run.item_id : undefined);
+export async function conditionHolds(env: KernelEnv, run: RunRow, c: FlowCondition, since: string, sinceOf?: (stepId?: string) => string): Promise<boolean> {
+  if ("not" in c) return !(await conditionHolds(env, run, c.not, since, sinceOf));
+  if ("all" in c) {
+    for (const sub of c.all) if (!(await conditionHolds(env, run, sub, since, sinceOf))) return false;
+    return true;
+  }
+  if ("any" in c) {
+    for (const sub of c.any) if (await conditionHolds(env, run, sub, since, sinceOf)) return true;
+    return false;
+  }
+  if ("event" in c) {
+    const s = sinceOf ? sinceOf(c.since) : since;
+    return contactEventSince(env, run.contact_id, c.event, s, c.thisFlow ? run.item_id : undefined);
+  }
   const contact = await crm.getContact(env, run.contact_id);
   if (!contact) return false;
   if ("tag" in c) return contact.tags.includes(c.tag);
-  const m = await plugins(env, run.plugin).manifest();
-  if (!m || !c.field.startsWith(`${run.plugin}.`)) return false;
-  const values = (await getOwnFields(env, m, contact.id)) ?? {};
-  const v = values[c.field.slice(run.plugin.length + 1)];
-  if (v === undefined || v === null) return false;
+  let v: string | number | boolean | null | undefined;
+  if (c.field === "name") v = contact.name?.text ?? null;
+  else if (c.field === "email") v = contact.email;
+  else if (c.field === "phone") v = contact.phone;
+  else if (c.field === "notes") v = contact.notes?.text ?? null;
+  else {
+    const dot = c.field.indexOf(".");
+    if (dot <= 0) return false;
+    const fieldPlugin = c.field.slice(0, dot);
+    const fieldName = c.field.slice(dot + 1);
+    if (fieldPlugin !== run.plugin) {
+      const rm = await plugins(env, run.plugin).manifest();
+      if (!rm || !effectiveScopes(rm.scopes).includes("crm.contacts.read")) return false;
+    }
+    const fm = await plugins(env, fieldPlugin).manifest();
+    if (!fm) return false;
+    const values = (await getOwnFields(env, fm, contact.id)) ?? {};
+    v = values[fieldName];
+  }
+  if (v === undefined || v === null || v === "") return false;
   if ("in" in c && c.in) return c.in.includes(v as never);
   if ("is" in c && c.is !== undefined) return v === c.is;
+  if (c.gt !== undefined && !(v > c.gt)) return false;
+  if (c.gte !== undefined && !(v >= c.gte)) return false;
+  if (c.lt !== undefined && !(v < c.lt)) return false;
+  if (c.lte !== undefined && !(v <= c.lte)) return false;
   return true;
 }
 
@@ -257,7 +293,19 @@ async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Pro
       }
       return true as never;
     },
-    holds: (c, since) => conditionHolds(env, run, c, since),
+    tag: async (action) => {
+      const m = await plugins(env, run.plugin).manifest();
+      if (!m || !effectiveScopes(m.scopes).includes("crm.contacts.write")) return;
+      const contact = await crm.getContact(env, run.contact_id);
+      if (!contact || (!contact.email && !contact.phone)) return;
+      await crm.upsertContact(
+        env,
+        run.plugin,
+        { ...(contact.email ? { email: contact.email } : { phone: contact.phone! }), ...(action.add ? { tags: action.add } : {}), ...(action.remove ? { removeTags: action.remove } : {}) },
+        null,
+      );
+    },
+    holds: (c, since, sinceOf) => conditionHolds(env, run, c, since, sinceOf),
   });
   }
   await step.do("finish", async () => {

@@ -1480,7 +1480,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
         "section",
         {},
         h("h3", {}, "Follow-up workflows"),
-        h("ul", {}, m.workflows.map((w) => h("li", {}, h("code", {}, w.name), ": ", w.steps.map((s) => ("sleep" in s ? `wait ${s.sleep}` : `run ${s.call}`)).join(", then ")))),
+        h("ul", {}, m.workflows.map((w) => h("li", {}, h("code", {}, w.name), ": ", w.steps.map((s) => ("sleep" in s ? `wait ${s.sleep}` : "sleepFrom" in s ? `wait from ${s.sleepFrom}` : `run ${s.call}`)).join(", then ")))),
       ),
     );
   }

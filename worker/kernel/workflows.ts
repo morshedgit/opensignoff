@@ -116,7 +116,7 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
 // Plugin workflows
 // ---------------------------------------------------------------------------
 
-export type Step = { sleep: string } | { call: string };
+export type Step = { sleep: string } | { sleepFrom: string } | { call: string };
 // `cause` is set when an event handler started the run: every call step then
 // carries the handler's causation chain (events.ts).
 // `startedBy` is the workspace user whose action started the run (issue
@@ -185,43 +185,60 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
     const log = (name: string, kind: string, message: string, data: Record<string, unknown> = {}) =>
       step.do(name, async () => runLog(this.env, plugin, kind, message, { instanceId: id, workflow, ...data }));
     await log("log start", "workflow.started", `Workflow ${workflow} started with ${n} steps.`);
-    for (let i = 0; i < steps.length; i++) {
-      const s = steps[i];
-      const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow, id));
-      if (blocked !== null) {
-        const out = { outcome: "stopped" as const, step: i, reason: blocked };
-        await step.do(`phase ${i} stopped`, async () => setPhase(this.env, id, "done", out));
-        await log(`log ${i} stopped`, "workflow.stopped", `${where(i)}: stopped, because ${blocked}.`, { step: i + 1 });
-        return out;
-      }
-      if ("sleep" in s) {
-        await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-        await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting ${s.sleep}.`, { step: i + 1 });
-        await step.sleep(`sleep ${i}`, testSleepMs(parseDuration(s.sleep) ?? 1000, this.env));
-        continue;
-      }
-      // A call that sends gets a gated ticket and returns; the run does not
-      // wait for the ticket's decision.
-      const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string }> => {
-        await setPhase(this.env, id, "running");
-        try {
-          const res = await plugins(this.env, plugin).callAction(s.call, input, { origin: "workflow" }, cause, startedBy);
-          return res.ok ? {} : { failed: res.error };
-        } catch (err) {
-          return { failed: errorMessage(err) };
+      let prev: unknown = undefined;
+      for (let i = 0; i < steps.length; i++) {
+        const s = steps[i];
+        const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow, id));
+        if (blocked !== null) {
+          const out = { outcome: "stopped" as const, step: i, reason: blocked };
+          await step.do(`phase ${i} stopped`, async () => setPhase(this.env, id, "done", out));
+          await log(`log ${i} stopped`, "workflow.stopped", `${where(i)}: stopped, because ${blocked}.`, { step: i + 1 });
+          return out;
         }
-      });
-      if (r.failed !== undefined) {
-        const out = { outcome: "failed" as const, step: i, error: r.failed };
-        await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
-        // The error text can come from the plugin, so it stays in the
-        // details, not in the kernel's sentence, wrapped as the plugin's text
-        // and cut (issue #25).
-        await log(`log ${i} failed`, "workflow.failed", `${where(i)}: action ${s.call} failed, so the workflow ended. The error is in the details.`, { step: i + 1, error: pluginText(r.failed) });
-        return out;
+        if ("sleep" in s) {
+          await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
+          await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting ${s.sleep}.`, { step: i + 1 });
+          await step.sleep(`sleep ${i}`, testSleepMs(parseDuration(s.sleep) ?? 1000, this.env));
+          continue;
+        }
+        if ("sleepFrom" in s) {
+          const raw = input[s.sleepFrom];
+          const ms = typeof raw === "string" ? (parseDuration(raw) ?? (Number.isFinite(Date.parse(raw)) ? Math.max(1000, Math.min(MAX_WAIT_MS, Date.parse(raw) - Date.now())) : null)) : null;
+          if (ms !== null) {
+            await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
+            await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting until ${String(raw).slice(0, 60)}.`, { step: i + 1 });
+            await step.sleep(`sleep ${i}`, testSleepMs(ms, this.env));
+          }
+          continue;
+        }
+        // A call that sends gets a gated ticket and returns; the run does not
+        // wait for the ticket's decision.
+        const stepInput = prev;
+        const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string; resultJson?: string }> => {
+          await setPhase(this.env, id, "running");
+          try {
+            const m = await plugins(this.env, plugin).manifest();
+            const act = m?.actions.find((a) => a.name === s.call);
+            const acceptsPrev = stepInput !== undefined && !!act && Object.hasOwn((act.inputSchema?.properties ?? {}) as Record<string, unknown>, "_prev");
+            const payload = acceptsPrev ? { ...input, _prev: stepInput } : input;
+            const res = await plugins(this.env, plugin).callAction(s.call, payload, { origin: "workflow" }, cause, startedBy);
+            return res.ok ? { ...(res.result !== undefined ? { resultJson: JSON.stringify(res.result) } : {}) } : { failed: res.error };
+          } catch (err) {
+            return { failed: errorMessage(err) };
+          }
+        });
+        if (r.failed !== undefined) {
+          const out = { outcome: "failed" as const, step: i, error: r.failed };
+          await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
+          // The error text can come from the plugin, so it stays in the
+          // details, not in the kernel's sentence, wrapped as the plugin's text
+          // and cut (issue #25).
+          await log(`log ${i} failed`, "workflow.failed", `${where(i)}: action ${s.call} failed, so the workflow ended. The error is in the details.`, { step: i + 1, error: pluginText(r.failed) });
+          return out;
+        }
+        prev = r.resultJson !== undefined ? JSON.parse(r.resultJson) : undefined;
+        await log(`log ${i} call`, "workflow.ran", `${where(i)}: ran action ${s.call}.`, { step: i + 1, action: s.call });
       }
-      await log(`log ${i} call`, "workflow.ran", `${where(i)}: ran action ${s.call}.`, { step: i + 1, action: s.call });
-    }
     await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
     await log("log done", "workflow.finished", `Workflow ${workflow} finished.`);
     return { outcome: "complete" };

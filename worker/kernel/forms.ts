@@ -336,7 +336,8 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   const o = request.headers.get("origin");
   if (o !== null && o !== "null" && o !== origin) return refuse("form.origin");
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data") return refuse("form.content-type");
+  if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data" && type !== "application/json") return refuse("form.content-type");
+  const wantsJson = type === "application/json" || (request.headers.get("accept") ?? "").toLowerCase().includes("application/json");
   const declared = request.headers.get("content-length");
   if (declared !== null && !(Number(declared) <= BODY_MAX_BYTES)) return refuse("form.too-large");
   const bytes = await readCapped(request);
@@ -346,7 +347,13 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   const values = new Map<string, string>();
   let params: Iterable<[string, unknown]>;
   try {
-    params = type === "multipart/form-data" ? await new Response(bytes, { headers: { "content-type": request.headers.get("content-type")! } }).formData() : new URLSearchParams(new TextDecoder().decode(bytes));
+    if (type === "application/json") {
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refuse("form.malformed");
+      params = Object.entries(parsed as Record<string, unknown>);
+    } else {
+      params = type === "multipart/form-data" ? await new Response(bytes, { headers: { "content-type": request.headers.get("content-type")! } }).formData() : new URLSearchParams(new TextDecoder().decode(bytes));
+    }
   } catch {
     return refuse("form.malformed");
   }
@@ -388,14 +395,15 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   for (const [k, v] of values) if (!KERNEL_NAMES.has(k)) answers[k] = v;
   const problems: string[] = [];
   const email = (answers.email ?? "").trim();
-  if (email === "" || !normalizeEmail(email)) problems.push("Email: fill in a valid email address.");
+  const phone = (answers.phone ?? "").trim();
+  if (email === "" && phone === "") problems.push("Email: fill in a valid email address.");
+  else if (email !== "" && !normalizeEmail(email)) problems.push("Email: fill in a valid email address.");
   const name = (answers.name ?? "").trim();
   if (name.length > 200 || /[\r\n\t]/.test(name)) problems.push("Name: one line of at most 200 characters.");
-  const phone = (answers.phone ?? "").trim();
   if (problems.length) return refuse("form.invalid", problems.map((p) => `- ${p}\n`).join(""));
   let who;
   try {
-    who = await publicFormContact(env as KernelEnv, "core", { email, ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags });
+    who = await publicFormContact(env as KernelEnv, "core", { ...(email ? { email } : {}), ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags });
   } catch (err) {
     return refuse("form.invalid", `- ${errorMessage(err)}\n`);
   }
@@ -433,6 +441,12 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
   // The per-contact event record (issue #307): a flow's conditions read it.
   await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
+  if (wantsJson) {
+    return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+    });
+  }
   return thanks(page.form.thanksPath);
 }
 

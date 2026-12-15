@@ -46,7 +46,7 @@ export async function getThings(env: Pick<KernelEnv, "DB">, ids: readonly string
   return (await db.prepare("SELECT * FROM things WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<Row>()).results.map(toThing);
 }
 
-export type ListOptions = { owner?: string; text?: string; after?: string; limit?: number; order?: "name" | "updated" };
+export type ListOptions = { owner?: string; text?: string; where?: Record<string, string | number | boolean>; linkedTo?: string; after?: string; limit?: number; order?: "name" | "updated" };
 
 // The things of a kind. `after` pages by id in name order, or by the change
 // time in "updated" order (newest first; `after` is then "<updated_at>|<id>").
@@ -62,6 +62,19 @@ export async function listThings(env: Pick<KernelEnv, "DB">, kind: string, o: Li
   if (o.text) {
     where.push("name LIKE ? ESCAPE '\\'");
     binds.push(`%${o.text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  }
+  if (o.where && typeof o.where === "object" && !Array.isArray(o.where)) {
+    const entries = Object.entries(o.where).slice(0, 5);
+    for (const [k, v] of entries) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k)) continue;
+      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
+      where.push(`json_extract(data, '$.${k}') = ?`);
+      binds.push(typeof v === "boolean" ? (v ? 1 : 0) : v);
+    }
+  }
+  if (typeof o.linkedTo === "string" && o.linkedTo) {
+    where.push("EXISTS (SELECT 1 FROM thing_links l WHERE l.from_id = things.id AND l.to_id = ?)");
+    binds.push(o.linkedTo);
   }
   let order = "name, id";
   if (o.order === "updated") {

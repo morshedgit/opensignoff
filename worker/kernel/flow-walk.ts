@@ -9,7 +9,7 @@
 // once per step pass: its durable step is named after the pass, and the
 // kernel's send row is unique on item, step pass, person and triggering
 // event. The run never sends more emails than the card's maximum.
-import { flowLimits, loopTarget, waitMs, type FlowCondition, type FrozenFlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { flowLimits, loopTarget, waitMs, type FlowCondition, type FlowTagAction, type FrozenFlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 
 export type FlowIO = {
   // A durable step: its result is kept, so a replay returns it again
@@ -23,8 +23,11 @@ export type FlowIO = {
   stopReason(step: string, since: string): Promise<string | null>;
   // Sends the step's email for this pass ("again#2").
   send(step: { id: string; send: FrozenFlowEmail }, pass: string): Promise<void>;
-  // Whether a condition holds; `since` is when the step it names last ran.
-  holds(c: FlowCondition, since: string): Promise<boolean>;
+  // Adds/removes tags on the run's contact.
+  tag?(action: FlowTagAction): Promise<void>;
+  // Whether a condition holds; `since` is when the step it names last ran,
+  // or `sinceOf` resolves per-event `since` for compound (all/any/not) conditions.
+  holds(c: FlowCondition, since: string, sinceOf?: (stepId?: string) => string): Promise<boolean>;
 };
 
 export type FlowOutcome = { outcome: "done"; sent: number } | { outcome: "exited"; step: string; reason: string; sent: number };
@@ -57,10 +60,16 @@ export async function walkFlow(flow: FrozenFlowSteps, io: FlowIO): Promise<FlowO
     } else if ("wait" in s) {
       await io.sleep(`wait ${tag}`, waitMs(s.wait)!);
       cur = s.next;
+    } else if ("tag" in s) {
+      await io.once(`tag ${tag}`, async () => {
+        if (io.tag) await io.tag(s.tag);
+      });
+      cur = s.next;
     } else if ("if" in s) {
       const c = s.if;
-      const since = "event" in c && c.since !== undefined ? (lastRan.get(c.since) ?? started) : started;
-      const yes = await io.once(`if ${tag}`, () => io.holds(c, since));
+      const sinceOf = (stepId?: string) => (stepId !== undefined ? (lastRan.get(stepId) ?? started) : started);
+      const since = "event" in c ? sinceOf(c.since) : started;
+      const yes = await io.once(`if ${tag}`, () => io.holds(c, since, sinceOf));
       cur = yes ? s.then : s.else;
     } else {
       const done = loops.get(cur) ?? 0;

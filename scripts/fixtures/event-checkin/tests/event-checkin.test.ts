@@ -43,7 +43,7 @@ describe("event-checkin: the bundle", () => {
     const calls: [string, number][] = [];
     for (const s of wf.steps) {
       if ("sleep" in s) elapsed += parseDuration(s.sleep)!;
-      else calls.push([s.call, elapsed]);
+      else if ("call" in s) calls.push([s.call, elapsed]);
     }
     assert.deepEqual(calls, [
       ["sendThanks", 1 * DAY],

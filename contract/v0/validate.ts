@@ -125,7 +125,7 @@ export type Manifest = {
   events?: { emits?: EmittedEventDecl[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
   actions: Action[];
-  workflows?: { name: string; steps: ({ sleep: string } | { call: string })[] }[];
+  workflows?: { name: string; steps: ({ sleep: string } | { sleepFrom: string } | { call: string })[] }[];
   // Details the plugin keeps on contacts.
   contactFields?: ContactFieldDecl[];
   // Issue #295 (added since 0.7): what the plugin adds to the app's Media

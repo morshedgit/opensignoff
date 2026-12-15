@@ -34,7 +34,7 @@ import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import * as things from "./things.ts";
 import { getThing, listThings } from "./store.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import type { Manifest } from "../../contract/v0/validate.ts";
+import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
@@ -348,9 +348,14 @@ async function storeCall<T>(fn: () => Promise<T>): Promise<T> {
 export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   private async plain(t: { id: string; kind: string; owner: string; name: string; revision: number; updatedAt: string } & Parameters<typeof things.plainData>[0]): Promise<StoreThing> {
     const kind = await things.kindNamed(this.env, t.kind);
-    return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind, this.ctx.props.plugin), revision: t.revision, updatedAt: t.updatedAt };
+    let canReadMedia = kind.owner === this.ctx.props.plugin;
+    if (!canReadMedia) {
+      const m = await plugins(this.env, this.ctx.props.plugin).manifest();
+      canReadMedia = !!m && effectiveScopes(m.scopes).includes("media.read");
+    }
+    return { id: t.id, kind: t.kind, owner: t.owner, name: t.name, data: things.plainData(t, kind, this.ctx.props.plugin, canReadMedia), revision: t.revision, updatedAt: t.updatedAt };
   }
-  async list(kind: string, options?: { text?: string; after?: string; limit?: number }) {
+  async list(kind: string, options?: { text?: string; where?: Record<string, string | number | boolean>; linkedTo?: string; after?: string; limit?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "list");
     await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
     return storeCall(async () => {

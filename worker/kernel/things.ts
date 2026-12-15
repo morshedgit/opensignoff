@@ -178,9 +178,9 @@ export function thingView(t: Thing, kind: Kind) {
 // The plain values of a thing, for a plugin's STORE stub: the declared
 // fields only. Issue #288: a plugin reads image fields only on its own
 // kinds (`reader`); the file behind one is MEDIA.get's, with media.read.
-export function plainData(t: Pick<Thing, "data">, kind: Kind, reader?: string): Record<string, unknown> {
+export function plainData(t: Pick<Thing, "data">, kind: Kind, reader?: string, canReadMedia = false): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const f of kind.fields) if (t.data[f.name] !== undefined && !(f.type === "image" && reader !== undefined && reader !== kind.owner)) out[f.name] = t.data[f.name];
+  for (const f of kind.fields) if (t.data[f.name] !== undefined && !(f.type === "image" && reader !== undefined && reader !== kind.owner && !canReadMedia)) out[f.name] = t.data[f.name];
   return out;
 }
 
