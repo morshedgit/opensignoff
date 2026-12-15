@@ -49,10 +49,10 @@ export async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, 
     const obj = value as Record<string, unknown>;
     const unknown = Object.keys(obj).filter((k) => k !== "event" && k !== "filter");
     if (unknown.length) return bad(`${shape}; unexpected ${unknown.map((k) => JSON.stringify(k.slice(0, 64))).join(", ")}`);
-    const ev = obj.event;
+    const ev = Object.hasOwn(obj, "event") ? obj.event : undefined;
     if (typeof ev !== "string" || !ev) return bad(shape);
     if (!on.events.includes(ev)) return bad(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${on.events.join(", ")}). Nothing was queued.`);
-    if (obj.filter === undefined) return bad(`${shape}: filter is missing`);
+    if (!Object.hasOwn(obj, "filter") || obj.filter === undefined) return bad(`${shape}: filter is missing`);
     event = ev;
     filterValue = obj.filter;
   } else {

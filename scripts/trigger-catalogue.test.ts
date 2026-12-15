@@ -380,7 +380,8 @@ describe("per-item trigger events (approval.on: { events, field })", () => {
   const FLOW_MULTI = "multi-flow";
   const events = ["crm.contact.created", "crm.contact.tagged", "crm.contact.untagged"];
 
-  function multiBundle(name: string, opts: { flow?: boolean; scopes?: string[] } = {}) {
+  function multiBundle(name: string, opts: { flow?: boolean; scopes?: string[]; events?: string[]; version?: string } = {}) {
+    const evList = opts.events ?? events;
     const fields = [
       { name: "subject", title: "Subject", type: "text", required: !opts.flow },
       { name: "html", title: "HTML", type: "html", required: !opts.flow },
@@ -399,7 +400,7 @@ describe("per-item trigger events (approval.on: { events, field })", () => {
       approval: {
         purpose: "transactional",
         card: { fields: ["trigger"] },
-        on: { events, field: "trigger" },
+        on: { events: evList, field: "trigger" },
         ...(opts.flow ? { flow: "flow" } : {}),
       },
     };
@@ -423,14 +424,15 @@ describe("per-item trigger events (approval.on: { events, field })", () => {
   }
 }
 export default {
-  events: { ${events.map((ev) => `${JSON.stringify(ev)}: on`).join(", ")} },
+  events: { ${evList.map((ev) => `${JSON.stringify(ev)}: on`).join(", ")} },
   actions: {`,
         );
     const b = bundle({
       name,
+      ...(opts.version ? { version: opts.version } : {}),
       scopes,
       actions: PROBE_ACTIONS,
-      ...(opts.flow ? {} : { events: { subscribes: events } }),
+      ...(opts.flow ? {} : { events: { subscribes: evList } }),
       worker,
     });
     const m = JSON.parse(b["manifest.json"]);
@@ -488,8 +490,30 @@ export default {
     assert.equal(res.status, 202, JSON.stringify(res.body));
     const installCard = await card(res.body.ticket.approvalId);
     assert.deepEqual(approvalProblems(installCard), []);
-    const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
-    assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+    // MCP approve elicitation summary lists the kind's trigger events.
+    const tok = await A.post("/mcp/tokens", { userId: owner.user.id, label: "multi-approve", mayApprove: true }, owner);
+    assert.equal(tok.status, 201, JSON.stringify(tok.body));
+    const asked: string[] = [];
+    const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" }, capabilities: { elicitation: {} } } as never);
+    client.setRequestHandler("elicitation/create", async (req: { params: { message: string } }) => {
+      asked.push(req.params.message);
+      return { action: "accept", content: { approve: true } };
+    });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${tok.body.token}` } } }));
+    try {
+      const r = await client.callTool({ name: "approve", arguments: { approvalId: res.body.ticket.approvalId } });
+      assert.equal((r as { isError?: boolean }).isError, undefined, JSON.stringify(r));
+    } finally {
+      await client.close();
+    }
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], /Trigger events: crm\.contact\.created, crm\.contact\.tagged, crm\.contact\.untagged/);
+    // Flow kind ticket consentItems list Trigger event: ... (not subscribed).
+    const approvedInstall = (await k.get(`/test/approvals/${res.body.ticket.approvalId}`)).body;
+    assert.equal(approvedInstall.result?.value?.ok, true, JSON.stringify(approvedInstall));
+    const labels = (approvedInstall.request?.items ?? []).map((i: { label: string }) => i.label);
+    assert.ok(labels.includes("Trigger event: crm.contact.tagged"), JSON.stringify(labels));
+    assert.ok(!labels.includes("Receives event: crm.contact.tagged"), JSON.stringify(labels));
 
     const tpl = await stubOk(FLOW_MULTI, "STORE", "save", [`${FLOW_MULTI}.tpl`, { name: "hi", data: { subject: "flow-tag", html: "<p>Hi {{first_name|there}}</p>", text: "Hi {{first_name|there}}" } }]);
     const item = await stubOk(FLOW_MULTI, "STORE", "save", [
@@ -511,5 +535,38 @@ export default {
     const email = `multiflow${tag}@example.com`;
     await stubOk(W, "CRM", "upsertContact", [{ email, name: "Sam", tags: ["flow-vip"] }]);
     await until("flow email sent", async () => (await outbound(FLOW_MULTI)).some((m) => m.to === email && m.subject === "flow-tag"));
+
+    // An upgrade that removes crm.contact.tagged from on.events reports end: 1 and ends the approval.
+    const up = await k.post(`/test/plugins/${FLOW_MULTI}/upgrade`, { bundle: multiBundle(FLOW_MULTI, { flow: true, events: ["crm.contact.created"], version: "1.1.0" }) });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    const upCard = await card(up.body.ticket.approvalId);
+    assert.deepEqual(upCard.payload.sendApprovals, { stay: 0, end: 1 });
+    const upOk = await k.post(`/test/approvals/${up.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(upOk.body.approval.result?.value?.ok, true, JSON.stringify(upOk.body));
+    const st = await stubOk(FLOW_MULTI, "GATE", "status", [item.id]);
+    assert.equal(st.state, "withdrawn");
+  });
+
+  test("form.sent own-page scoping, plugin events, and missing read scope at GATE.ask in { events, field }", async () => {
+    const OWN = "multi-own";
+    // Holds gate.publish (no forms.read, no crm.contacts.read): can freeze form.sent "*" for its own pages,
+    // but cannot freeze crm.contact.tagged or writer-w.visit at GATE.ask.
+    await install(multiBundle(OWN, { flow: true, scopes: ["store.write", "gate.send", "gate.publish"], events: ["form.sent", "crm.contact.tagged", VISIT] }));
+    const tpl = await stubOk(OWN, "STORE", "save", [`${OWN}.tpl`, { name: "hi", data: { subject: "own", html: "<p>Hi</p>", text: "Hi" } }]);
+    const flow = { steps: [{ id: "s1", send: { template: tpl.id }, next: "done" }, { id: "done", end: true }] };
+
+    const formItem = await stubOk(OWN, "STORE", "save", [`${OWN}.auto`, { name: "own-form", data: { trigger: { event: "form.sent", filter: "*" }, flow } }]);
+    const tForm = await stubOk(OWN, "GATE", "ask", [{ item: formItem.id }]);
+    assert.deepEqual((await card(tForm.approvalId)).payload.on, { event: "form.sent", filter: "*", plugin: OWN });
+
+    const tagItem = await stubOk(OWN, "STORE", "save", [`${OWN}.auto`, { name: "no-scope-tag", data: { trigger: { event: "crm.contact.tagged", filter: "vip" }, flow } }]);
+    const rTag = await stub(OWN, "GATE", "ask", [{ item: tagItem.id }]);
+    assert.equal(rTag.ok, false);
+    assert.match(rTag.error!, /does not hold crm\.contacts\.read, which crm\.contact\.tagged needs/);
+
+    const visitItem = await stubOk(OWN, "STORE", "save", [`${OWN}.auto`, { name: "no-scope-visit", data: { trigger: { event: VISIT, filter: { kind: "class" } }, flow } }]);
+    const rVisit = await stub(OWN, "GATE", "ask", [{ item: visitItem.id }]);
+    assert.equal(rVisit.ok, false);
+    assert.match(rVisit.error!, /does not hold .*which writer-w\.visit needs/);
   });
 });

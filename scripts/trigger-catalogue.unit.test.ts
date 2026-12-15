@@ -87,9 +87,17 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
     assert.ok(codes(multi(["crm.contact.tagged", "crm.contact.created"], ["crm.contacts.read"], { subscribes: ["crm.contact.tagged"] })).some((c) => c.includes("/kinds/0/approval/on/events/1") && /must subscribe to crm\.contact\.created/.test(c)));
     // Non-json field is refused.
     assert.ok(codes(multi(["crm.contact.tagged"], ["crm.contacts.read"], { flow: true, fieldType: "text" })).some((c) => c.includes("/kinds/0/approval/on/field") && /json/.test(c)));
-    // Empty events list is refused by schema.
+    // Empty events list, duplicate events, and mixed shapes are refused by schema.
     assert.ok(codes(multi([], ["crm.contacts.read"], { flow: true })).length > 0);
-    // Adding an event to on.events on upgrade needs consent (changedStore).
+    assert.ok(codes(multi(["crm.contact.tagged", "crm.contact.tagged"], ["crm.contacts.read"], { flow: true })).length > 0);
+    const mixed = multi(["crm.contact.tagged"], ["crm.contacts.read"], { flow: true });
+    const mixedM = JSON.parse(mixed["manifest.json"]);
+    mixedM.store.kinds[0].approval.on = { event: "crm.contact.tagged", events: ["crm.contact.tagged"], field: "trigger" };
+    assert.ok(codes({ ...mixed, "manifest.json": JSON.stringify(mixedM) }).length > 0);
+    const wrongKey = JSON.parse(mixed["manifest.json"]);
+    wrongKey.store.kinds[0].approval.on = { events: ["crm.contact.tagged"], filter: "trigger" };
+    assert.ok(codes({ ...mixed, "manifest.json": JSON.stringify(wrongKey) }).length > 0);
+    // Adding/removing an event in on.events or switching shapes on upgrade needs consent (changedStore).
     const v1 = multi(["form.sent"], ["crm.contacts.read", "forms.read"], { flow: true });
     const v2Raw = multi(["form.sent", "crm.contact.tagged"], ["crm.contacts.read", "forms.read"], { flow: true });
     const v2 = { ...v2Raw, "manifest.json": v2Raw["manifest.json"].replace('"version":"1.0.0"', '"version":"1.1.0"') };
@@ -97,6 +105,18 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
     assert.equal(up.ok, true, JSON.stringify(up.errors));
     assert.equal(up.changedStore, true);
     assert.equal(up.needsConsent, true);
+    const v3 = { ...v1, "manifest.json": v1["manifest.json"].replace('"version":"1.0.0"', '"version":"1.2.0"') };
+    const narrowed = validateUpgrade(v2, v3);
+    assert.equal(narrowed.ok, true, JSON.stringify(narrowed.errors));
+    assert.equal(narrowed.changedStore, true);
+    assert.equal(narrowed.needsConsent, true);
+    const fixedV1 = auto("form.sent", ["crm.contacts.read", "forms.read"]);
+    const dynV2Raw = multi(["form.sent", "crm.contact.tagged"], ["crm.contacts.read", "forms.read"], { subscribes: ["form.sent", "crm.contact.tagged"] });
+    const dynV2 = { ...dynV2Raw, "manifest.json": dynV2Raw["manifest.json"].replace('"version":"1.0.0"', '"version":"1.1.0"') };
+    const switched = validateUpgrade(fixedV1, dynV2);
+    assert.equal(switched.ok, true, JSON.stringify(switched.errors));
+    assert.equal(switched.changedStore, true);
+    assert.equal(switched.needsConsent, true);
   });
 });
 
