@@ -7099,6 +7099,11 @@ var manifest_schema_default = {
                     type: "string",
                     pattern: "^[a-z][a-z0-9-]{0,39}$"
                   },
+                  panel: {
+                    description: "The id of one of this plugin's thing.panel experiences for this kind: when a person opens a saved item, this panel opens first instead of Details (Details stays one click away as a tab, and is shown automatically if the panel fails).",
+                    type: "string",
+                    pattern: "^[a-z][a-z0-9-]{0,39}$"
+                  },
                   code: {
                     description: "Added since 0.7 (issue #301): up to 10 of this kind's fields that are in no group and not in the summary, such as raw html or json. They leave the form and are edited only behind a </> Code button, in a monospace editor, with copy buttons for the thing's id and the ids it links to.",
                     type: "array",
@@ -10428,6 +10433,13 @@ function checkStore(m, add) {
         if (!names.has(f3)) bad14(at, `${k2.name} has no field "${f3}"`);
         else if (named.has(f3)) bad14(at, `field "${f3}" is in the detail summary or a group; a code field is in neither`);
       });
+      if (d.panel !== void 0) {
+        const exp = (m.experiences ?? []).find((e3) => e3.id === d.panel);
+        const at = `/kinds/${i4}/detail/panel`;
+        if (!exp) bad14(at, `no experience with id "${d.panel}" in manifest.json`);
+        else if (exp.mount !== "thing.panel") bad14(at, `experience "${d.panel}" has mount "${exp.mount}"; detail.panel must name a thing.panel experience`);
+        else if (!exp.kind || experienceKind(m.name, exp.kind) !== `${m.name}.${k2.name}`) bad14(at, `experience "${d.panel}" is mounted on ${exp.kind ? experienceKind(m.name, exp.kind) : "nothing"}, not ${m.name}.${k2.name}`);
+      }
     }
   });
 }
@@ -10847,7 +10859,7 @@ function validateUpgrade(installed, next2) {
   const oldFileFields = new Map((before2?.media?.fields ?? []).map((f3) => [f3.name, canonicalJson(f3)]));
   const changedFileFields = (after?.media?.fields ?? []).filter((f3) => oldFileFields.get(f3.name) !== canonicalJson(f3)).map((f3) => f3.name);
   const removedFileFields = [...oldFileFields.keys()].filter((n3) => !(after?.media?.fields ?? []).some((f3) => f3.name === n3));
-  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail, stats: _s, ...k2 }) => detail?.view === void 0 ? k2 : { ...k2, detailView: detail.view }) } : null;
+  const noLayout = (s3) => s3 ? { ...s3, kinds: s3.kinds.map(({ detail, stats: _s, ...k2 }) => ({ ...k2, ...detail?.view !== void 0 ? { detailView: detail.view } : {}, ...detail?.panel !== void 0 ? { detailPanel: detail.panel } : {} })) } : null;
   const changedStore = !!before2 && canonicalJson(noLayout(before2.store)) !== canonicalJson(noLayout(after?.store));
   const loosenedEvents = !before2 || !after ? [] : (before2.events?.emits ?? []).map((e3) => e3.type).filter((type) => (after.events?.emits ?? []).some((e3) => e3.type === type) && eventReadScopes(type, [before2]).some((sc) => !eventReadScopes(type, [after]).includes(sc)));
   return {
