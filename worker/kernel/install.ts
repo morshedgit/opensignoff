@@ -4,7 +4,7 @@
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, triggerEvents, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
@@ -38,8 +38,14 @@ async function consentItems(env: KernelEnv, manifest: Manifest): Promise<Approva
       items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}.` });
     }
   }
-  for (const type of manifest.events?.subscribes ?? []) {
+  const subscribed = new Set(manifest.events?.subscribes ?? []);
+  for (const type of subscribed) {
     items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
+  }
+  const triggers = new Set((manifest.store?.kinds ?? []).flatMap((k) => (k.approval?.on ? triggerEvents(k.approval.on) : [])));
+  for (const type of triggers) {
+    if (subscribed.has(type)) continue;
+    items.push({ kind: "text", label: `Trigger event: ${type}`, text: await eventDescription(env, type) });
   }
   // Contract 0.3 (issue #12): installed plugins that subscribe to an event
   // this plugin declares readScopes for, but lack them, stop receiving it.

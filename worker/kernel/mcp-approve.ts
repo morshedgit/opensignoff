@@ -109,6 +109,16 @@ function installLines(p: Record<string, unknown>): string[] | null {
     if (!name || !ch) return null;
     credLines.push(`- ${name}, sent to ${list(ch)} in the ${str(c.header) ?? "Authorization"} header: ${str(c.description) ?? ""}`);
   }
+  const triggers: string[] = [
+    ...new Set<string>(
+      (Array.isArray(m.store?.kinds) ? (m.store.kinds as Record<string, any>[]) : []).flatMap((k): string[] => {
+        const on = k?.approval?.on;
+        if (!on || typeof on !== "object") return [];
+        if (Array.isArray(on.events)) return on.events.filter((e: unknown): e is string => typeof e === "string");
+        return typeof on.event === "string" ? [on.event] : [];
+      }),
+    ),
+  ];
   const kept = p.keptData as { choice?: unknown } | undefined;
   return [
     `Install ${String(m.displayName)} version ${String(m.version)} by ${String(m.author?.name)}.`,
@@ -116,6 +126,7 @@ function installLines(p: Record<string, unknown>): string[] | null {
     `Websites it may call: ${list(hosts)}`,
     `Keys it asks for: ${creds.length ? "" : "none"}`,
     ...credLines,
+    ...(triggers.length ? [`Trigger events: ${list(triggers)}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
     "Its code is shown in the inbox.",
   ];

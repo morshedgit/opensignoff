@@ -188,7 +188,12 @@ export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fi
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 // Issue #308: any event of the trigger catalogue (triggerEntry, below).
-export type TriggerDecl = { event: string; filter: string };
+// Either a fixed event + filter field ({ event, filter }) or a list of
+// allowed events + json field holding each item's { event, filter }
+// ({ events, field }).
+export type TriggerDecl = { event: string; filter: string } | { events: string[]; field: string };
+export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? on.events : [on.event]);
+export const triggerField = (on: TriggerDecl): string => ("field" in on ? on.field : on.filter);
 // An event a plugin declares. `contact` (issue #308): the payload property
 // holding the id of the contact the event is about; with it the event is in
 // the trigger catalogue, so it can fire an automation.
@@ -1096,17 +1101,29 @@ function checkStore(m: Manifest, add: Add): void {
       // the core event's read scopes here and a plugin event's at install.
       // The filter (issue #276) is a json field.
       if (ap.on !== undefined) {
-        const ev = ap.on.event;
-        const area = ev.split(".")[0];
-        if (RESERVED_NAMES.includes(area)) {
-          if (!CORE_EVENTS.find((e) => e.type === ev)?.trigger) bad(`${at}/on/event`, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
-        } else if (area === m.name) {
-          bad(`${at}/on/event`, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+        const events = triggerEvents(ap.on);
+        const list = "events" in ap.on;
+        events.forEach((ev, j) => {
+          const evPath = list ? `${at}/on/events/${j}` : `${at}/on/event`;
+          const area = ev.split(".")[0];
+          if (RESERVED_NAMES.includes(area)) {
+            if (!CORE_EVENTS.find((e) => e.type === ev)?.trigger) bad(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
+          } else if (area === m.name) {
+            bad(evPath, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+          }
+          // A flow's runs are started by the kernel, not by the plugin's
+          // handler, so a flow kind needs no subscription (issue #307).
+          if (ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ev)) bad(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+        });
+        const field = triggerField(ap.on);
+        if (k.fields.find((f) => f.name === field)?.type !== "json") {
+          bad(
+            list ? `${at}/on/field` : `${at}/on/filter`,
+            list
+              ? `field must name one of ${k.name}'s json fields (the item's trigger: { "event": "<one of on.events>", "filter": ... })`
+              : `filter must name one of ${k.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`,
+          );
         }
-        // A flow's runs are started by the kernel, not by the plugin's
-        // handler, so a flow kind needs no subscription (issue #307).
-        if (ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ev)) bad(`${at}/on/event`, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
-        if (k.fields.find((f) => f.name === ap.on!.filter)?.type !== "json") bad(`${at}/on/filter`, `filter must name one of ${k.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`);
       }
       // Issue #307: a flow runs for each person its trigger fires for, so it
       // needs a trigger; the flow itself is data in a json field, checked

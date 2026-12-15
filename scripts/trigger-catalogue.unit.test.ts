@@ -3,7 +3,7 @@
 // plain words the card shows.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CORE_EVENTS, knownTrigger, triggerEntry, triggerText, UNKNOWN_TRIGGER, validateBundle, type Bundle, type Manifest } from "../contract/v0/validate.ts";
+import { CORE_EVENTS, knownTrigger, triggerEntry, triggerText, UNKNOWN_TRIGGER, validateBundle, validateUpgrade, type Bundle, type Manifest } from "../contract/v0/validate.ts";
 import { bundle } from "./kit.ts";
 
 // A plugin with one automation kind "t" on `event`, subscribed to it.
@@ -52,6 +52,51 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
     assert.deepEqual(emit(VISIT), []);
     assert.ok(emit({ ...VISIT, contact: "kind", payloadSchema: { ...VISIT.payloadSchema, required: [] } }).some((c) => c.startsWith("manifest.event-contact /events/emits/0/contact")));
     assert.ok(emit({ ...VISIT, readScopes: ["crm.timeline.read"] }).some((c) => c.startsWith("manifest.event-contact /events/emits/0/readScopes")));
+  });
+
+  test("per-item triggers: approval.on accepts { events, field } for one kind across multiple trigger events", () => {
+    const multi = (events: string[], scopes: string[], opts: { subscribes?: string[]; flow?: boolean; fieldType?: string } = {}): Bundle => {
+      const b = bundle({
+        name: "auto",
+        scopes: ["gate.send", ...(opts.subscribes ? ["events.subscribe"] : []), ...scopes],
+        automation: true,
+        ...(opts.subscribes ? { events: { subscribes: opts.subscribes } } : {}),
+      });
+      const m = JSON.parse(b["manifest.json"]);
+      const k = m.store.kinds[0];
+      if (opts.fieldType) k.fields.find((f: { name: string }) => f.name === "trigger").type = opts.fieldType;
+      k.approval.on = { events, field: "trigger" };
+      if (opts.flow) {
+        k.fields.push({ name: "flow", title: "Flow", type: "json", required: true });
+        k.approval.flow = "flow";
+      }
+      return { ...b, "manifest.json": JSON.stringify(m) };
+    };
+    const core = ["form.sent", "crm.contact.tagged", "crm.contact.created", "email.clicked"];
+    assert.deepEqual(codes(multi(core, ["crm.contacts.read", "forms.read"], { subscribes: core })), []);
+    // A flow kind needs no events.subscribes.
+    assert.deepEqual(codes(multi(core, ["crm.contacts.read", "forms.read"], { flow: true })), []);
+    // Another plugin's event is accepted alongside core events.
+    assert.deepEqual(codes(multi(["crm.contact.tagged", "shop.visit"], ["crm.contacts.read"], { subscribes: ["crm.contact.tagged", "shop.visit"] })), []);
+    // A non-trigger core event in on.events is refused with its index.
+    assert.ok(codes(multi(["crm.contact.tagged", "crm.contact.deleted"], ["crm.contacts.read"], { subscribes: ["crm.contact.tagged", "crm.contact.deleted"] })).some((c) => c.includes("/kinds/0/approval/on/events/1") && /is not a trigger event/.test(c)));
+    // Own event in on.events is refused.
+    const own = multi(["crm.contact.tagged", "auto.visit"], ["crm.contacts.read", "events.emit"], { flow: true });
+    assert.ok(codes(own).some((c) => c.includes("/kinds/0/approval/on/events/1") && /is this plugin's own event/.test(c)));
+    // Missing subscription on a non-flow kind is refused.
+    assert.ok(codes(multi(["crm.contact.tagged", "crm.contact.created"], ["crm.contacts.read"], { subscribes: ["crm.contact.tagged"] })).some((c) => c.includes("/kinds/0/approval/on/events/1") && /must subscribe to crm\.contact\.created/.test(c)));
+    // Non-json field is refused.
+    assert.ok(codes(multi(["crm.contact.tagged"], ["crm.contacts.read"], { flow: true, fieldType: "text" })).some((c) => c.includes("/kinds/0/approval/on/field") && /json/.test(c)));
+    // Empty events list is refused by schema.
+    assert.ok(codes(multi([], ["crm.contacts.read"], { flow: true })).length > 0);
+    // Adding an event to on.events on upgrade needs consent (changedStore).
+    const v1 = multi(["form.sent"], ["crm.contacts.read", "forms.read"], { flow: true });
+    const v2Raw = multi(["form.sent", "crm.contact.tagged"], ["crm.contacts.read", "forms.read"], { flow: true });
+    const v2 = { ...v2Raw, "manifest.json": v2Raw["manifest.json"].replace('"version":"1.0.0"', '"version":"1.1.0"') };
+    const up = validateUpgrade(v1, v2);
+    assert.equal(up.ok, true, JSON.stringify(up.errors));
+    assert.equal(up.changedStore, true);
+    assert.equal(up.needsConsent, true);
   });
 });
 

@@ -2492,6 +2492,32 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.match(text, /Reads what visitors type into your forms, on any page of your site/);
   });
 
+  test("the install card lists the trigger events a kind declares in approval.on", () => {
+    const next = withIconBundle("multi-auto", "Automations");
+    const m = JSON.parse(next["manifest.json"]);
+    m.scopes = [...m.scopes, "store.write", "gate.send", "crm.contacts.read", "forms.read"];
+    m.store = {
+      kinds: [
+        {
+          name: "automation",
+          title: "Automation",
+          plural: "Automations",
+          fields: [
+            { name: "trigger", title: "Trigger", type: "json", required: true },
+            { name: "flow", title: "Flow", type: "json", required: true },
+          ],
+          approval: {
+            card: { fields: ["trigger"] },
+            on: { events: ["form.sent", "crm.contact.tagged", "crm.contact.created", "email.clicked"], field: "trigger" },
+            flow: "flow",
+          },
+        },
+      ],
+    };
+    const text = textContent(payloadView({ kind: "plugin_install", next: { ...next, "manifest.json": JSON.stringify(m) } } as never));
+    assert.match(text, /Triggers on form\.sent, crm\.contact\.tagged, crm\.contact\.created, email\.clicked/);
+  });
+
   test("the uninstall card lists what stops and offers Approve; a changed version or missing facts withdraw it", () => {
     assert.deepEqual(payloadProblems(uninstall), []);
     const text = textContent(payloadView(uninstall));

@@ -1537,8 +1537,13 @@ const slot = (part: unknown, name: string): unknown => (isObj(part) ? part[name]
 function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string): VNode | null {
   const menu = isObj(k.menu) && isStr(k.menu.section) ? k.menu : null;
   const list = isObj(k.list) ? k.list : null;
+  const on = isObj(k.approval) && isObj(k.approval.on) ? k.approval.on : null;
   const names = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
   const parts: (VNode | string)[] = [];
+  if (on) {
+    const events = Array.isArray(on.events) ? names(on.events) : isStr(on.event) ? [on.event] : [];
+    if (events.length) parts.push(h("li", {}, "Triggers on ", events.map((e, i) => [i ? ", " : "", h("code", {}, one(e))])));
+  }
   if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
   if (list) {
     const cols = names(list.columns);

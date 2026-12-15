@@ -31,7 +31,7 @@
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { markHtml, markText } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
@@ -206,12 +206,12 @@ async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, m
 
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-// The item's trigger, read from its filter field and frozen (triggers.ts).
+// The item's trigger, read from its filter/trigger field and frozen (triggers.ts).
 async function frozenOn(env: KernelEnv, owner: string, m: Manifest, on: TriggerDecl, value: unknown): Promise<FrozenTrigger> {
   try {
     return await freezeTrigger(env, owner, m, on, value);
   } catch (err) {
-    if (err instanceof TriggerInputError) bad(`the trigger field ${on.filter}: ${err.message}`);
+    if (err instanceof TriggerInputError) bad(`the trigger field ${triggerField(on)}: ${err.message}`);
     throw err;
   }
 }
@@ -237,7 +237,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   let leftOut = 0;
   let missing = 0;
   let search: unknown = null;
-  const on = ap.on ? await frozenOn(env, owner, m!, ap.on, item.data[ap.on.filter]) : null;
+  const on = ap.on ? await frozenOn(env, owner, m!, ap.on, item.data[triggerField(ap.on)]) : null;
   const settings = await sendingSettings(env);
   if (ap.audience !== undefined) {
     const value = item.data[ap.audience];
