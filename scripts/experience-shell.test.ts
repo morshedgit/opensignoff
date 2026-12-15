@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { bundleView } from "../src/shell/approvals.ts";
+import { validateBundle, validateUpgrade } from "../contract/v0/validate.ts";
 import { httpClient, type ExperienceInfo, type KernelClient, type WorkspaceUser } from "../src/shell/client.ts";
 import { frameHooks, toDom } from "../src/shell/dom.ts";
 import { experienceBlock, Experiences, ExperienceHost, FRAME_CALLS, LOAD_MS, PING_MS, viewMemory, type FrameElement, type FrameSpec, type Timers } from "../src/shell/experience.ts";
@@ -313,6 +314,70 @@ describe("view modes and panels", () => {
     assert.equal(byId(await s.x.list(ME, "kind", "shop.order", core), "experience-modes"), undefined);
     assert.ok(byId(await s.x.detail(ME, "thing", "maps.place", "t-1", core), "experience-tab-maps-near"));
     assert.equal(byId(await s.x.detail(ME, "thing", "shop.order", "t-1", core), "experience-tabs"), undefined);
+  });
+
+  test("a kind's defaultPanel opens straight on the panel, keeps Details one click away, and falls back if it crashes", async () => {
+    const flow: ExperienceInfo = { plugin: "auto", displayName: "Automations", id: "flowchart", title: "Flowchart", mount: "thing.panel", kind: "auto.flow" };
+    const extra: ExperienceInfo = { plugin: "auto", displayName: "Automations", id: "stats", title: "Stats", mount: "thing.panel", kind: "auto.flow" };
+    const s = screens([flow, extra]);
+    let page = await s.x.detail(ME, "thing", "auto.flow", "t-1", core, "auto/flowchart");
+    assert.equal(byId(page, "core"), undefined, "opens straight on the default panel");
+    assert.equal(findAll(page, (e) => e.tag === "iframe").length, 1);
+    assert.deepEqual(findAll(byId(page, "experience-tabs"), (e) => e.tag === "button").map(textContent), ["Flowchart", "Details", "Stats"]);
+    // Switching to Details works and stays on Details.
+    await byId(page, "experience-tab-core").on.click!();
+    page = await s.x.detail(ME, "thing", "auto.flow", "t-1", core, "auto/flowchart");
+    assert.ok(byId(page, "core"));
+    // If the default panel crashes on another item, Details is shown automatically as fallback.
+    const page2 = await s.x.detail(ME, "thing", "auto.flow", "t-2", core, "auto/flowchart");
+    const key = findAll(page2, (e) => e.tag === "iframe")[0].attrs["data-experience"];
+    const f = fakeFrame();
+    s.x.host.attach(f.el, key);
+    s.x.host.onMessage({ source: f.win, origin: "null", data: { type: "hello" } });
+    s.x.host.onMessage({ source: f.win, origin: "null", data: { type: "fail", message: "boom", token: (f.posted[0] as { token: string }).token } });
+    const after = await s.x.detail(ME, "thing", "auto.flow", "t-2", core, "auto/flowchart");
+    assert.ok(byId(after, "core"), "crashed default panel falls back to Details");
+    assert.match(textContent(byId(after, "experience-failed")), /Flowchart from the plugin Automations stopped with an error, so the details is shown/);
+  });
+
+  test("validator and install card support detail.panel and require consent on change", () => {
+    const mk = (panel: string | undefined, mount = "thing.panel", kind = "flow", version = "1.0.0") => ({
+      "manifest.json": JSON.stringify({
+        contractVersion: "0.7",
+        name: "auto",
+        displayName: "Automations",
+        version,
+        description: "Flows.",
+        author: { name: "morshedgit" },
+        scopes: ["store.write"],
+        store: {
+          kinds: [
+            {
+              name: "flow",
+              title: "Flow",
+              plural: "Flows",
+              fields: [{ name: "body", title: "Body", type: "text" }],
+              ...(panel ? { detail: { panel } } : {}),
+            },
+          ],
+        },
+        actions: [],
+        experiences: [{ id: "flowchart", title: "Flowchart", mount, kind }],
+      }),
+      "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),
+      "worker.ts": "export default { actions: {} };",
+      "experiences/flowchart.js": "opensignoff.ready();",
+    });
+    const valid = mk("flowchart");
+    assert.deepEqual(validateBundle(valid).errors, []);
+    assert.match(textContent(bundleView(null, valid)), /opening on panel flowchart/);
+    assert.ok(validateBundle(mk("missing")).errors.some((e) => /no experience with id "missing"/.test(e.message)));
+    assert.ok(validateBundle(mk("flowchart", "kind.view")).errors.some((e) => /detail\.panel must name a thing\.panel experience/.test(e.message)));
+    assert.ok(validateBundle(mk("flowchart", "thing.panel", "other.kind")).errors.some((e) => /is mounted on other\.kind, not auto\.flow/.test(e.message)));
+    const up = validateUpgrade(mk(undefined), mk("flowchart", "thing.panel", "flow", "1.1.0"));
+    assert.equal(up.ok, true);
+    assert.equal(up.changedStore, true);
+    assert.equal(up.needsConsent, true);
   });
 
   test("the Media route gets the switcher when a plugin adds a view", async () => {

@@ -812,6 +812,11 @@
                     "type": "string",
                     "pattern": "^[a-z][a-z0-9-]{0,39}$"
                   },
+                  "panel": {
+                    "description": "The id of one of this plugin's thing.panel experiences for this kind: when a person opens a saved item, this panel opens first instead of Details (Details stays one click away as a tab, and is shown automatically if the panel fails).",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                  },
                   "code": {
                     "description": "Added since 0.7 (issue #301): up to 10 of this kind's fields that are in no group and not in the summary, such as raw html or json. They leave the form and are edited only behind a </> Code button, in a monospace editor, with copy buttons for the thing's id and the ids it links to.",
                     "type": "array",

@@ -54,7 +54,7 @@ export type Kind = {
   // actions resolved as the list's are).
   // Issue #301: `view`, the View that is a saved thing's main content (the
   // form behind Edit); `code`, fields edited only behind the Code button.
-  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: KindAction[]; view?: string; code?: string[] };
+  detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; related?: RelatedDecl[]; actions?: KindAction[]; view?: string; panel?: string; code?: string[] };
   // Issue #289: StatCard ids of the plugin's ui.json, shown above the list.
   stats?: string[];
   fields: FieldDecl[];

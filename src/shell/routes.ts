@@ -618,12 +618,15 @@ export class Shell {
         return this.#sending.render(me);
       case "appearance":
         return this.#appearance.render(me);
-      case "store":
+      case "store": {
+        const kindInfo = (this.#nav?.data ?? EMPTY_NAV).kinds.find((x) => x.name === route.thingKind);
+        const defaultPanel = kindInfo?.detail?.panel ? `${kindInfo.owner}/${kindInfo.detail.panel}` : undefined;
         return route.id
           ? route.id === "new"
             ? this.#store.edit(me, route.thingKind, route.id)
-            : this.#experiences.detail(me, "thing", route.thingKind, route.id, () => this.#store.edit(me, route.thingKind, route.id!))
+            : this.#experiences.detail(me, "thing", route.thingKind, route.id, () => this.#store.edit(me, route.thingKind, route.id!), defaultPanel)
           : this.#experiences.list(me, "kind", route.thingKind, () => this.#store.list(me, route.thingKind));
+      }
       case "home":
         return this.#home.render(me, (this.#nav?.data ?? EMPTY_NAV).cards);
       case "plugins":
