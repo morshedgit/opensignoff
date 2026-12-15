@@ -830,8 +830,9 @@ function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
               ? h(
                   "div",
                   { class: "flow-email" },
-                  h("dl", { class: "meta" }, h("dt", {}, "Subject"), h("dd", {}, one(s.send.subject)), h("dt", {}, "Text"), h("dd", {}, pre(s.send.text))),
-                  h("figure", { class: "frame-box" }, h("figcaption", {}, "HTML, as written"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/flow/${encodeURIComponent(s.id)}`, `The email at step ${one(s.id)}`, "email-frame")),
+                  h("p", { class: "flow-subject" }, h("strong", {}, "Subject: "), one(s.send.subject)),
+                  h("figure", { class: "frame-box" }, h("figcaption", {}, "Email preview"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/flow/${encodeURIComponent(s.id)}`, `The email at step ${one(s.id)}`, "email-frame")),
+                  h("details", { class: "fold" }, h("summary", {}, "Plain-text version"), pre(s.send.text)),
                 )
               : null,
           ),
@@ -878,19 +879,14 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
             : `, the plugin may email that person, once each time and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
+    p.samples
+      ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
+      : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
+    filesView(approvalId, p.files),
     h(
       "dl",
       { class: "meta" },
-      h("dt", {}, "Purpose"),
-      h(
-        "dd",
-        {},
-        p.purpose === "marketing"
-          ? "Marketing. It goes only to contacts who agreed to marketing email; opensignoff checks that and the suppression list just before each send."
-          : p.purpose === "transactional"
-            ? "Transactional, as the plugin labels it: sent without checking marketing consent."
-            : "(unknown)",
-      ),
       h("dt", {}, "From"),
       h(
         "dd",
@@ -904,14 +900,19 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           : "No sender address is set; the channel in use sends without one.",
       ),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
+      h("dt", {}, "Purpose"),
+      h(
+        "dd",
+        {},
+        p.purpose === "marketing"
+          ? "Marketing. It goes only to contacts who agreed to marketing email; opensignoff checks that and the suppression list just before each send."
+          : p.purpose === "transactional"
+            ? "Transactional, as the plugin labels it: sent without checking marketing consent."
+            : "(unknown)",
+      ),
       h("dt", {}, "Links"),
       h("dd", { id: `links-${approvalId}` }, linkTrackingText(p.trackClicks === true, p.purpose)),
     ),
-    filesView(approvalId, p.files),
-    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
-    p.samples
-      ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Samples, made by the plugin"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
-      : null,
   );
   const warnings = h(
     "div",
