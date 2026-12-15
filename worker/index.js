@@ -236,6 +236,7 @@ import {
   thingsHolding,
   tidyActivity,
   toShell,
+  triggerEvents,
   triggerText,
   ui_schema_default,
   unpublishPage,
@@ -250,9 +251,9 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-BGWB2AZO.js";
+} from "./shared-QSWE62PC.js";
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/http-exception.js
+// node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
   res;
   status;
@@ -280,15 +281,15 @@ var HTTPException = class extends Error {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/request/constants.js
+// node_modules/hono/dist/request/constants.js
 var GET_MATCH_RESULT = /* @__PURE__ */ Symbol();
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/utils/buffer.js
+// node_modules/hono/dist/utils/buffer.js
 var bufferToFormData = (arrayBuffer, contentType) => {
   return new Response(arrayBuffer, { headers: { "Content-Type": contentType.replace(/^[^;]+/, (mediaType) => mediaType.toLowerCase()) } }).formData();
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/utils/body.js
+// node_modules/hono/dist/utils/body.js
 var MAX_NESTED_OBJECTS = 1e4;
 var isRawRequest = (request) => "headers" in request;
 var parseBody = async (request, options = /* @__PURE__ */ Object.create(null)) => {
@@ -352,7 +353,7 @@ var throwNestingLimitExceeded = () => {
   throw new Error("Nesting limit exceeded");
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/utils/url.js
+// node_modules/hono/dist/utils/url.js
 var splitPath = (path) => {
   const paths = path.split("/");
   if (paths[0] === "") paths.shift();
@@ -534,7 +535,7 @@ var getQueryParams = (url2, key) => {
 };
 var decodeURIComponent_ = decodeURIComponent;
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/request.js
+// node_modules/hono/dist/request.js
 var HonoRequest = class {
   /**
   * `.raw` can get the raw Request object.
@@ -804,7 +805,7 @@ var HonoRequest = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/utils/html.js
+// node_modules/hono/dist/utils/html.js
 var HtmlEscapedCallbackPhase = {
   Stringify: 1,
   BeforeStream: 2,
@@ -834,7 +835,7 @@ var resolveCallback = async (str2, phase, preserveCallbacks, context, buffer) =>
   else return resStr;
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/context.js
+// node_modules/hono/dist/context.js
 var TEXT_PLAIN = "text/plain; charset=UTF-8";
 var setDefaultContentType = (contentType, headers) => {
   return {
@@ -1212,7 +1213,7 @@ var Context = class {
   };
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/compose.js
+// node_modules/hono/dist/compose.js
 var compose = (middleware, onError, onNotFound) => {
   return (context, next) => {
     let index = -1;
@@ -1243,11 +1244,11 @@ var compose = (middleware, onError, onNotFound) => {
   };
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/helper/route/index.js
+// node_modules/hono/dist/helper/route/index.js
 var matchedRoutes = (c) => c.req[GET_MATCH_RESULT][0].map(([[, route2]]) => route2);
 var routePath = (c, index) => matchedRoutes(c).at(index ?? c.req.routeIndex)?.path ?? "";
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router.js
+// node_modules/hono/dist/router.js
 var METHODS = [
   "get",
   "post",
@@ -1261,10 +1262,10 @@ var MESSAGE_MATCHER_IS_ALREADY_BUILT = "Can not add a route since the matcher is
 var UnsupportedPathError = class extends Error {
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/utils/constants.js
+// node_modules/hono/dist/utils/constants.js
 var COMPOSED_HANDLER = "__COMPOSED_HANDLER";
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/utils/mount.js
+// node_modules/hono/dist/utils/mount.js
 var countTrailingSlashes = (path) => {
   let index = path.length;
   while (index > 0 && path.charCodeAt(index - 1) === 47) index--;
@@ -1319,7 +1320,7 @@ var createMountedRequest = (c, pathPrefix, routePath2) => {
   return new Request(url2, c.req.raw);
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/hono-base.js
+// node_modules/hono/dist/hono-base.js
 var notFoundHandler = (c) => {
   return c.text("404 Not Found", 404);
 };
@@ -1657,10 +1658,10 @@ var Hono = class Hono2 {
   };
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/utils.js
+// node_modules/hono/dist/router/utils.js
 var createNullObject = () => /* @__PURE__ */ Object.create(null);
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/reg-exp-router/matcher.js
+// node_modules/hono/dist/router/reg-exp-router/matcher.js
 var emptyParam = [];
 function match(method, path) {
   const matchers = this.buildAllMatchers();
@@ -1677,7 +1678,7 @@ function match(method, path) {
   return match2(method, path);
 }
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/reg-exp-router/node.js
+// node_modules/hono/dist/router/reg-exp-router/node.js
 var LABEL_REG_EXP_STR = "[^/]+";
 var ONLY_WILDCARD_REG_EXP_STR = "[^]*";
 var TAIL_WILDCARD_REG_EXP_STR = "(?:|/[^]*)";
@@ -1761,7 +1762,7 @@ var Node = class Node2 {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/reg-exp-router/trie.js
+// node_modules/hono/dist/router/reg-exp-router/trie.js
 var Trie = class {
   #context = { varIndex: 0 };
   #root = new Node();
@@ -1836,7 +1837,7 @@ var Trie = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/reg-exp-router/router.js
+// node_modules/hono/dist/router/reg-exp-router/router.js
 function endsWithWildcard(keys) {
   const tail = keys[keys.length - 1];
   return tail === "[^]*" || tail === "(?:|/[^]*)";
@@ -1918,7 +1919,7 @@ var RegExpRouter = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/smart-router/router.js
+// node_modules/hono/dist/router/smart-router/router.js
 var SmartRouter = class {
   name = "SmartRouter";
   #routers = [];
@@ -1965,7 +1966,7 @@ var SmartRouter = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/trie-router/node.js
+// node_modules/hono/dist/router/trie-router/node.js
 var emptyParams = createNullObject();
 var order = 0;
 var Node3 = class Node4 {
@@ -2097,7 +2098,7 @@ var Node3 = class Node4 {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/router/trie-router/router.js
+// node_modules/hono/dist/router/trie-router/router.js
 var TrieRouter = class {
   name = "TrieRouter";
   #node = new Node3();
@@ -2109,7 +2110,7 @@ var TrieRouter = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/hono/dist/hono.js
+// node_modules/hono/dist/hono.js
 var Hono3 = class extends Hono {
   /**
   * Creates an instance of the Hono class.
@@ -2123,7 +2124,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "bdf696817d9632869ec37f608ef702ef6aa7b163f0ccc57e39a107fcc39f1266";
+var CONTRACT_DIGEST = "abac302114e871962869ac8f9d45d2740904c6199b5a38e1ca60c70c27781ef5";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/contact-merge.ts
@@ -4771,7 +4772,7 @@ function createDispatcher(options) {
   };
 }
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/chunk-vYduTEsO.mjs
+// node_modules/@modelcontextprotocol/server/dist/chunk-vYduTEsO.mjs
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -4811,7 +4812,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   enumerable: true
 }) : target, mod));
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/dialects-CDpMbily.mjs
+// node_modules/@modelcontextprotocol/server/dist/dialects-CDpMbily.mjs
 var DRAFT_2020_12_URIS = /* @__PURE__ */ new Set(["https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft/2020-12/schema"]);
 var DRAFT_2019_09_URIS = /* @__PURE__ */ new Set(["https://json-schema.org/draft/2019-09/schema", "http://json-schema.org/draft/2019-09/schema"]);
 var DRAFT_07_URIS = /* @__PURE__ */ new Set(["https://json-schema.org/draft-07/schema", "http://json-schema.org/draft-07/schema"]);
@@ -4828,7 +4829,7 @@ function declaredDialect(schema, remedy) {
   throw new Error(`JSON Schema declares an unsupported dialect ("$schema": "${schema.$schema.slice(0, 200)}"). The default validator supports JSON Schema 2020-12, 2019-09, draft-07, and draft-06; ${remedy}`);
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -5684,7 +5685,7 @@ function constantCatch(value) {
   return fn;
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 var _a;
 var NEVER = /* @__PURE__ */ Object.freeze({
   status: "aborted"
@@ -5805,7 +5806,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -5920,7 +5921,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
   return fieldErrors;
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -6068,7 +6069,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][0-9a-z]{6,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
@@ -6128,7 +6129,7 @@ var _null = /^null$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -6448,7 +6449,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = [], closed = {}) {
     this.content = [];
@@ -6489,14 +6490,14 @@ ${content.join("\n")}
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 6,
   patch: 7
 };
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -8228,7 +8229,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/memoizer.js
+// node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
   constructor() {
     super(`Cannot parse a reference cycle that closes through a transform`);
@@ -8502,7 +8503,7 @@ function isBackEdge(ctx, value) {
   return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 var error = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -8627,7 +8628,7 @@ function en_default() {
   };
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 var _a2;
 var $ZodRegistry = class {
   constructor() {
@@ -8675,7 +8676,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -9228,7 +9229,7 @@ function _check(fn, params) {
   return ch;
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source of sources) {
     for (const key of Reflect.ownKeys(source)) {
@@ -9758,7 +9759,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 var narrowMin = (agg, key, value) => {
   if (agg[key] === void 0 || value > agg[key])
     agg[key] = value;
@@ -10506,7 +10507,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 var _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key, make) {
   Object.defineProperty(proto, key, {
@@ -10551,7 +10552,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
   Parent: Error
 });
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -10565,7 +10566,7 @@ var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
   if (!globalConfig.localeError)
     config(en_default());
@@ -11599,7 +11600,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/classic/compat.js
+// node_modules/zod/v4/classic/compat.js
 var ZodIssueCode = {
   invalid_type: "invalid_type",
   too_big: "too_big",
@@ -11617,7 +11618,7 @@ var ZodFirstPartyTypeKind;
 /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
 })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/classic/iso.js
+// node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -11642,7 +11643,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// ../agent-a41bb39334841af41/node_modules/zod/v4/classic/coerce.js
+// node_modules/zod/v4/classic/coerce.js
 var coerce_exports = {};
 __export(coerce_exports, {
   bigint: () => bigint2,
@@ -11667,7 +11668,7 @@ function date3(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/core/dist/schemas-DscsoNZN.mjs
+// node_modules/@modelcontextprotocol/core/dist/schemas-DscsoNZN.mjs
 var LATEST_PROTOCOL_VERSION = "2025-11-25";
 var DEFAULT_NEGOTIATED_PROTOCOL_VERSION = "2025-03-26";
 var SUPPORTED_PROTOCOL_VERSIONS = [
@@ -12457,7 +12458,7 @@ var ServerResultSchema = union([
   SubscriptionsListenResultSchema
 ]);
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/core/dist/auth-UMQCo-ad.mjs
+// node_modules/@modelcontextprotocol/core/dist/auth-UMQCo-ad.mjs
 var SafeUrlSchema = url().superRefine((val, ctx) => {
   if (!URL.canParse(val)) {
     ctx.addIssue({
@@ -12611,7 +12612,7 @@ var OAuthTokenRevocationRequestSchema = object({
   token_type_hint: string2().optional()
 }).strip();
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/src-DdvbAHrR.mjs
+// node_modules/@modelcontextprotocol/server/dist/src-DdvbAHrR.mjs
 var BRANDS = /* @__PURE__ */ Symbol.for("mcp.sdk.errorBrands");
 function stampErrorBrands(instance, ctor) {
   const brands = /* @__PURE__ */ new Set();
@@ -17579,7 +17580,7 @@ function preloadSchemas() {
   warmWireResultSchemas2026();
 }
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/cfWorkerProvider-hgYAfIZf.mjs
+// node_modules/@modelcontextprotocol/server/dist/cfWorkerProvider-hgYAfIZf.mjs
 function deepCompareStrict(a, b) {
   const typeofa = typeof a;
   if (typeofa !== typeof b) return false;
@@ -18498,10 +18499,10 @@ var CfWorkerJsonSchemaValidator = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/shimsWorkerd.mjs
+// node_modules/@modelcontextprotocol/server/dist/shimsWorkerd.mjs
 preloadSchemas();
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/mcp-oHn3ureC.mjs
+// node_modules/@modelcontextprotocol/server/dist/mcp-oHn3ureC.mjs
 var COMPLETABLE_SYMBOL = /* @__PURE__ */ Symbol.for("mcp.completable");
 function isCompletable(schema) {
   return !!schema && typeof schema === "object" && COMPLETABLE_SYMBOL in schema;
@@ -20247,7 +20248,7 @@ function unwrapOptionalSchema(schema) {
   return schema.def?.innerType ?? schema;
 }
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs
+// node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs
 var InMemoryServerEventBus = class {
   _listeners = /* @__PURE__ */ new Set();
   /**
@@ -20483,7 +20484,7 @@ data: ${JSON.stringify({
   };
 }
 
-// ../agent-a41bb39334841af41/node_modules/@modelcontextprotocol/server/dist/index.mjs
+// node_modules/@modelcontextprotocol/server/dist/index.mjs
 async function invoke(server, message, ctx) {
   const transport = new PerRequestHTTPServerTransport({
     classification: ctx.classification,
@@ -21664,6 +21665,16 @@ function installLines(p) {
     if (!name || !ch) return null;
     credLines.push(`- ${name}, sent to ${list(ch)} in the ${str(c.header) ?? "Authorization"} header: ${str(c.description) ?? ""}`);
   }
+  const triggers = [
+    ...new Set(
+      (Array.isArray(m.store?.kinds) ? m.store.kinds : []).flatMap((k) => {
+        const on = k?.approval?.on;
+        if (!on || typeof on !== "object") return [];
+        if (Array.isArray(on.events)) return on.events.filter((e) => typeof e === "string");
+        return typeof on.event === "string" ? [on.event] : [];
+      })
+    )
+  ];
   const kept = p.keptData;
   return [
     `Install ${String(m.displayName)} version ${String(m.version)} by ${String(m.author?.name)}.`,
@@ -21671,6 +21682,7 @@ function installLines(p) {
     `Websites it may call: ${list(hosts)}`,
     `Keys it asks for: ${creds.length ? "" : "none"}`,
     ...credLines,
+    ...triggers.length ? [`Trigger events: ${list(triggers)}`] : [],
     ...kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : [],
     "Its code is shown in the inbox."
   ];
@@ -21853,8 +21865,14 @@ async function consentItems(env, manifest) {
       items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}.` });
     }
   }
-  for (const type of manifest.events?.subscribes ?? []) {
+  const subscribed = new Set(manifest.events?.subscribes ?? []);
+  for (const type of subscribed) {
     items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
+  }
+  const triggers = new Set((manifest.store?.kinds ?? []).flatMap((k) => k.approval?.on ? triggerEvents(k.approval.on) : []));
+  for (const type of triggers) {
+    if (subscribed.has(type)) continue;
+    items.push({ kind: "text", label: `Trigger event: ${type}`, text: await eventDescription(env, type) });
   }
   const others = (await installedPlugins(env)).filter((p) => p.name !== manifest.name).map((p) => p.manifest);
   for (const { type, missing } of missingEventScopes(manifest, [manifest, ...others])) {
@@ -22152,12 +22170,12 @@ var AUTHORING_RULES = [
   "An upgrade must raise the semver version and keep the plugin name. Adding scopes, hosts, credentials or event subscriptions, sending a credential to a new host or in another header or scheme, or adding or changing a contact field, needs the owner's consent again; every upgrade waits for sign-off.",
   "A sign-off can be approved and still fail when the kernel performs it (for example a send that times out). In approvalDecided and APPROVALS.get, check result.value.ok, not only the state, before recording that something was sent.",
   'Workflows in the manifest are lists of { sleep: "24 hours" } and { call: "<command action>" } steps, started with ctx.env.WORKFLOWS.start. A workflow never pauses for an approval; a call that publishes or asks gets its own ticket.',
-  `Sending works on approvable items, and the kernel does not know what an item is: a one-time email, a campaign and an automation are each just a store kind that declares approval: { purpose?: "marketing" (the default) or "transactional", card: { fields: [the field names the card lists], samples?: "<View id>" }, and either audience: "<one of the kind's json fields>" or on: { event: "<an event of the trigger catalogue>", filter: "<one of the kind's json fields>" } } (needs gate.send). The audience field holds a list of contact ids or a contact search { tags?, fields?, event? } (run with this plugin's own search rights; at most the workspace's recipient limit).`,
+  `Sending works on approvable items, and the kernel does not know what an item is: a one-time email, a campaign and an automation are each just a store kind that declares approval: { purpose?: "marketing" (the default) or "transactional", card: { fields: [the field names the card lists], samples?: "<View id>" }, and either audience: "<one of the kind's json fields>" or on: { event: "<an event of the trigger catalogue>", filter: "<one of the kind's json fields>" } (one fixed trigger event) or on: { events: ["<allowed trigger events>"], field: "<one of the kind's json fields>" } (each item stores { event, filter } in that field) } (needs gate.send). The audience field holds a list of contact ids or a contact search { tags?, fields?, event? } (run with this plugin's own search rights; at most the workspace's recipient limit).`,
   "GATE.ask({ item: id }) (or request_send_approval over MCP) freezes a digest of the item's name and fields, resolves its audience to a fixed list of contacts with their addresses, and puts one card in the inbox: the card fields, the samples View in a sealed frame (its source action gets { id }, the item's id: render the email for a few real recipients there), the recipient count with a few names, and the purpose. Approve, reject and request changes work as for every ticket. Any save that changes the item ends its approval (and withdraws a pending ask): ask again. Keep everything that goes out on the item itself, because a change to another thing it links to does not end the approval.",
   `After an Owner or a Marketer approves it, GATE.send({ under: id, to: contactId, subject, html, text, purpose? }) sends one email the plugin rendered for that one person: put their own values in ("Hi Ann"), reading the contact with CRM.getContact (crm.contacts.read). The kernel refuses it (it throws) unless the item is approved, unchanged since, the contact is in the approved list, the plugin still holds gate.send, a channel is connected, the business is the one approved, and this item was not already sent or queued to this contact (a skipped, failed or cancelled email does not count, so send again after the person opts in); purpose, when given, must be the kind's. The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording. Then it checks consent (marketing; none for an address on the do-not-contact list), a stop, the suppression list and the daily limit, adds the unsubscribe footer and List-Unsubscribe headers to marketing email, and marks links to the business site with os_s. It returns { sendId, status: sent | queued (the daily limit) | skipped | failed | unknown | cancelled, reason? }. GATE.status(id) returns the latest approval: state (pending, active, rejected, expired, withdrawn, changed, replaced), purpose, on, recipients, unsent (the approved contacts not yet sent it) and sent. Keep each call short: send at most about 100 a call and let the person press Send again, or use a workflow.`,
   `Contract 0.7: who an email comes from is a sender identity of the workspace (list_senders): the default (the Owner's sender setting) or one an Owner approved, which may be limited to named users. A kind with approval may name the field that holds the sender: approval: { ..., sender: "<one of the kind's text fields>" }. A client or a person fills that field with the address of an identity the item's creator may use (list_senders gives the caller's); left empty, the channel's default is used. The ask freezes the sender and the card shows it (with its reply-to); the kernel refuses the ask when the address is not an identity or the creator may not use it (an item a plugin made may use only identities open to everyone). Every GATE.send under the item goes from that sender; GATE.send may pass from: "<address>", which must be the same, or it is refused. Changing the field is a change to the item: ask again. GATE.status gives from. Kinds without approval (templates, pages) have no sender.`,
   `An item that sends each time its trigger fires (an automation, for example) is of a kind with on: { event: "form.sent", filter: "trigger" }, naming the json field that holds its trigger's filter: a page path ("/spring-sale"), a list of up to 20 paths, or "*" for any form on the site. The ask freezes the trigger: each path must be a live page then, and the card shows it with the plugin that published it. Keep pages and automations in separate plugins: a pages plugin publishes (gate.publish), and an automations plugin subscribes to form.sent (events.subscribe, forms.read and crm.contacts.read) and names its trigger, so either can be replaced without the other. The plugin that published a page also gets the posts on its own pages with gate.publish alone. Approved once, it may send under the item to the contact of each later form post that matches the frozen trigger (a page taken down stops matching), once per post: call GATE.send({ under, to: event.payload.value.contactId, ... }) in the form.sent handler, or in a workflow that handler started (a "24 hours later" follow-up). The kernel takes the post from the call itself, never from the input, and refuses a send anywhere else or for a post the trigger does not match. Changing the trigger field is a change to the item: ask again. A transactional automation sends to whatever address a visitor types: keep it a short thank-you.`,
-  `Added since 0.7 (issue #308), the trigger catalogue: approval.on.event may be any event that resolves to one contact. The core's (coreEvents with trigger, each with its read scope): form.sent (filter: page paths, above), crm.contact.created (filter "*" only), crm.contact.tagged and crm.contact.untagged (filter: a tag or a list of tags, or "*"; payload { contactId, tags, by }), crm.contact.field_changed (filter: a field name, "name", "email", "phone", "notes" or "<plugin>.<field>", or a list; payload { contactId, fields, by }, never values). The core raises them on every contact write, whoever made it: the app, MCP, any plugin's CRM stub, form posts and merges; CRM.upsertContact takes removeTags to take tags off. A plugin's own event is a trigger when its events.emits entry names contact: the payload property holding the contact id (a required string in payloadSchema), with crm.contacts.read in readScopes; another plugin's automation then needs its readScopes and filters on the payload's top-level string, number and boolean properties: filter { "<property>": value or [values] }. The plugin subscribes to the event and its handler sends under the item to the event's contact, as for form.sent. Nothing the plugin causes itself (its own writes and emits, from any action, cron, workflow or handler) fires its own items, so its own events are not triggers for it, and one item sends one person on at most ${TRIGGER_FIRINGS_PER_DAY} events a day. The card shows the trigger in plain words.`,
+  `Added since 0.7 (issue #308), the trigger catalogue: approval.on may fix one event ({ event, filter }) or list the events the kind may use ({ events: ["form.sent", "crm.contact.tagged", ...], field: "trigger" }, where each item's field holds { event, filter }). Any event that resolves to one contact works. The core's (coreEvents with trigger, each with its read scope): form.sent (filter: page paths, above), crm.contact.created (filter "*" only), crm.contact.tagged and crm.contact.untagged (filter: a tag or a list of tags, or "*"; payload { contactId, tags, by }), crm.contact.field_changed (filter: a field name, "name", "email", "phone", "notes" or "<plugin>.<field>", or a list; payload { contactId, fields, by }, never values), and email.clicked, email.delivered, email.bounced, email.opened (filter: item id, a list, or "*"). The core raises them on every contact write, whoever made it: the app, MCP, any plugin's CRM stub, form posts and merges; CRM.upsertContact takes removeTags to take tags off. A plugin's own event is a trigger when its events.emits entry names contact: the payload property holding the contact id (a required string in payloadSchema), with crm.contacts.read in readScopes; another plugin's automation then needs its readScopes and filters on the payload's top-level string, number and boolean properties: filter { "<property>": value or [values] }. For non-flow kinds the plugin subscribes to every event in approval.on and its handler sends under the item to the event's contact, as for form.sent. Nothing the plugin causes itself (its own writes and emits, from any action, cron, workflow or handler) fires its own items, so its own events are not triggers for it, and one item sends one person on at most ${TRIGGER_FIRINGS_PER_DAY} events a day. The card shows the trigger in plain words.`,
   "An Owner or a Marketer can withdraw an approval at any time, in the inbox or with withdraw_approval; sends under it stop at once, queued ones included. Uninstalling the plugin, or an upgrade that drops gate.send, the kind or its approval, stops them too. html is full HTML with styles, images and fonts from any address.",
   `Email engagement (contract 0.7, added since): with the workspace setting "track link clicks" on (the default) when a marketing item is asked, the card says its links are tracked, and each http(s) link in its emails is sent as a short signed redirect on the business site (/_os/c/<token>) that opens the link as written; the unsubscribe link, links to /_os/ and links mentioning unsubscribe are never rewritten, and transactional email never is. Write links as plain https: addresses. The first click on each link of an email emits the core event email.clicked { contactId, item, step, sendId, approvalId, link: { index, url } } (url without its query). A connected provider's signed reports emit email.delivered, email.bounced (with bounce: "hard" or "soft") and email.opened { contactId, item, step, sendId, approvalId }, once per email; the kernel has no open pixel. The plugin that sent the email receives these with gate.send alone (subscribe to them, with events.subscribe); others need crm.contacts.read. Opens are unreliable (mail apps load images ahead of time, or never): branch on clicks.`,
   "GATE.publish({ path, title, html, css?, form?: { consentText?, tags?, thanksPath? } }) (gate.publish, Owner sign-off) serves the page at path exactly as approved, scripts included; GATE.unpublish(path) takes it down at once.",
@@ -22242,7 +22260,7 @@ var BUILDER_GUIDANCE = {
     oneTimeEmail: `A kind (for example email) with subject, html, text and an audience json field of contact ids; approval: { card: { fields: ["subject", "text"], samples: "<View id>" }, audience: "audience" }. Actions: ask ({ id }: GATE.ask) and send ({ id }: for each id in GATE.status(id).unsent, GATE.send with that person's name filled in). Put both in the kind's list actions.`,
     campaign: 'The same shape with the audience as a contact search ({ "tags": ["news"] }), so the card shows how many it reaches and a few names. Put the subject and body on the campaign itself (copy them from a template when it is made), because editing a linked template does not end the approval. The samples View renders the email for the first few recipients. Send in batches of about 100 per action call.',
     automation: `In its own plugin, apart from the pages: a kind with a json field trigger and approval.on: { event: "form.sent", filter: "trigger" }, purpose transactional for a thank-you (marketing needs the visitor's consent box). The item's trigger holds the page path (or a list, or "*"); the page must be live before the ask. The plugin subscribes to form.sent with forms.read and crm.contacts.read, and its handler finds the active automation item (STORE.list, then GATE.status state active) and calls GATE.send({ under: item.id, to: event.payload.value.contactId, ... }). A later follow-up goes in a workflow the handler starts, sending under the same item.`,
-    flow: 'A sequence over days (sign-up, email; after 2 days, if they did not click, again; then the offer) is a flow (added since 0.7, issue #307): a kind with a json field trigger and a json field flow, approval: { on: { event: "form.sent", filter: "trigger" }, flow: "flow", card: { fields: ["trigger"] } } and no samples, plus a template kind with text fields subject, html and text; no subscription or handler is needed. The flow is { steps, exits? }: steps with an id and one of send ({ template: "<the id of a template item>" }; its subject, html and text are read and frozen at the ask, so editing the template later changes nothing approved; {{name}} and {{first_name|there}} are the only placeholders), wait ("2 days"), if (a condition: { event, since?, thisFlow? } such as { event: "email.clicked", since: "<a send step>", thisFlow: true }, or { tag }, or { field: "<plugin>.<field>", is? | in? }) with then and else, loop ("<an earlier step>" with max 1 to 10), or end: true. next, then and else name a later step; at most 50 steps, every one reachable. The kernel runs it for each person and sends exactly the emails on the card; the plugin never calls GATE.send under it. The card shows the most emails one person can get in one run (each time the trigger fires). Conditions on contacts use the events crm.contact.created, crm.contact.tagged, crm.contact.untagged and crm.contact.field_changed. Every run stops on unsubscribe, bounce, deletion, or the approval ending; exits: [{ event, thisFlow? }] adds more.'
+    flow: 'A sequence over days (sign-up, email; after 2 days, if they did not click, again; then the offer) is a flow (added since 0.7, issue #307): a kind with a json field trigger and a json field flow, approval: { on: { events: ["form.sent", "crm.contact.tagged", "crm.contact.created", "email.clicked"], field: "trigger" } (or a single fixed { event, filter }), flow: "flow", card: { fields: ["trigger"] } } and no samples, plus a template kind with text fields subject, html and text; no subscription or handler is needed. When on uses events + field, each item stores { event, filter } in that field; when on uses event + filter, each item stores just the filter. The flow is { steps, exits? }: steps with an id and one of send ({ template: "<the id of a template item>" }; its subject, html and text are read and frozen at the ask, so editing the template later changes nothing approved; {{name}} and {{first_name|there}} are the only placeholders), wait ("2 days"), if (a condition: { event, since?, thisFlow? } such as { event: "email.clicked", since: "<a send step>", thisFlow: true }, or { tag }, or { field: "<plugin>.<field>", is? | in? }) with then and else, loop ("<an earlier step>" with max 1 to 10), or end: true. next, then and else name a later step; at most 50 steps, every one reachable. The kernel runs it for each person and sends exactly the emails on the card; the plugin never calls GATE.send under it. The card shows the most emails one person can get in one run (each time the trigger fires). Conditions on contacts use the events crm.contact.created, crm.contact.tagged, crm.contact.untagged and crm.contact.field_changed. Every run stops on unsubscribe, bounce, deletion, or the approval ending; exits: [{ event, thisFlow? }] adds more.'
   }
 };
 async function getContract() {

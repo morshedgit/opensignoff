@@ -32,9 +32,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/constants.js
+// node_modules/semver/internal/constants.js
 var require_constants = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/constants.js"(exports, module) {
+  "node_modules/semver/internal/constants.js"(exports, module) {
     "use strict";
     var SEMVER_SPEC_VERSION = "2.0.0";
     var MAX_LENGTH = 256;
@@ -92,9 +92,9 @@ var require_constants = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/debug.js
+// node_modules/semver/internal/debug.js
 var require_debug = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/debug.js"(exports, module) {
+  "node_modules/semver/internal/debug.js"(exports, module) {
     "use strict";
     var debug = typeof process === "object" && process.env && process.env.NODE_DEBUG && /\bsemver\b/i.test(process.env.NODE_DEBUG) ? (...args) => console.error("SEMVER", ...args) : () => {
     };
@@ -102,9 +102,9 @@ var require_debug = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/re.js
+// node_modules/semver/internal/re.js
 var require_re = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/re.js"(exports, module) {
+  "node_modules/semver/internal/re.js"(exports, module) {
     "use strict";
     var {
       MAX_SAFE_COMPONENT_LENGTH,
@@ -190,9 +190,9 @@ var require_re = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/parse-options.js
+// node_modules/semver/internal/parse-options.js
 var require_parse_options = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/parse-options.js"(exports, module) {
+  "node_modules/semver/internal/parse-options.js"(exports, module) {
     "use strict";
     var looseOption = Object.freeze({ loose: true });
     var emptyOpts = Object.freeze({});
@@ -209,9 +209,9 @@ var require_parse_options = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/identifiers.js
+// node_modules/semver/internal/identifiers.js
 var require_identifiers = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/identifiers.js"(exports, module) {
+  "node_modules/semver/internal/identifiers.js"(exports, module) {
     "use strict";
     var numeric = /^[0-9]+$/;
     var compareIdentifiers = (a2, b3) => {
@@ -234,9 +234,9 @@ var require_identifiers = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/classes/semver.js
+// node_modules/semver/classes/semver.js
 var require_semver = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/classes/semver.js"(exports, module) {
+  "node_modules/semver/classes/semver.js"(exports, module) {
     "use strict";
     var debug = require_debug();
     var { MAX_LENGTH, MAX_SAFE_INTEGER } = require_constants();
@@ -526,9 +526,9 @@ var require_semver = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/parse.js
+// node_modules/semver/functions/parse.js
 var require_parse = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/parse.js"(exports, module) {
+  "node_modules/semver/functions/parse.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var parse4 = (version, options, throwErrors = false) => {
@@ -548,9 +548,9 @@ var require_parse = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/valid.js
+// node_modules/semver/functions/valid.js
 var require_valid = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/valid.js"(exports, module) {
+  "node_modules/semver/functions/valid.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var valid = (version, options) => {
@@ -561,9 +561,9 @@ var require_valid = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/clean.js
+// node_modules/semver/functions/clean.js
 var require_clean = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/clean.js"(exports, module) {
+  "node_modules/semver/functions/clean.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var clean = (version, options) => {
@@ -574,9 +574,9 @@ var require_clean = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/inc.js
+// node_modules/semver/functions/inc.js
 var require_inc = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/inc.js"(exports, module) {
+  "node_modules/semver/functions/inc.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var inc = (version, release, options, identifier, identifierBase) => {
@@ -598,9 +598,9 @@ var require_inc = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/diff.js
+// node_modules/semver/functions/diff.js
 var require_diff = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/diff.js"(exports, module) {
+  "node_modules/semver/functions/diff.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var diff = (version1, version2) => {
@@ -642,9 +642,9 @@ var require_diff = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/major.js
+// node_modules/semver/functions/major.js
 var require_major = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/major.js"(exports, module) {
+  "node_modules/semver/functions/major.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var major = (a2, loose) => new SemVer(a2, loose).major;
@@ -652,9 +652,9 @@ var require_major = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/minor.js
+// node_modules/semver/functions/minor.js
 var require_minor = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/minor.js"(exports, module) {
+  "node_modules/semver/functions/minor.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var minor = (a2, loose) => new SemVer(a2, loose).minor;
@@ -662,9 +662,9 @@ var require_minor = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/patch.js
+// node_modules/semver/functions/patch.js
 var require_patch = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/patch.js"(exports, module) {
+  "node_modules/semver/functions/patch.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var patch = (a2, loose) => new SemVer(a2, loose).patch;
@@ -672,9 +672,9 @@ var require_patch = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/prerelease.js
+// node_modules/semver/functions/prerelease.js
 var require_prerelease = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/prerelease.js"(exports, module) {
+  "node_modules/semver/functions/prerelease.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var prerelease = (version, options) => {
@@ -685,9 +685,9 @@ var require_prerelease = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/compare.js
+// node_modules/semver/functions/compare.js
 var require_compare = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/compare.js"(exports, module) {
+  "node_modules/semver/functions/compare.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var compare = (a2, b3, loose) => new SemVer(a2, loose).compare(new SemVer(b3, loose));
@@ -695,9 +695,9 @@ var require_compare = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/rcompare.js
+// node_modules/semver/functions/rcompare.js
 var require_rcompare = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/rcompare.js"(exports, module) {
+  "node_modules/semver/functions/rcompare.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var rcompare = (a2, b3, loose) => compare(b3, a2, loose);
@@ -705,9 +705,9 @@ var require_rcompare = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/compare-loose.js
+// node_modules/semver/functions/compare-loose.js
 var require_compare_loose = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/compare-loose.js"(exports, module) {
+  "node_modules/semver/functions/compare-loose.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var compareLoose = (a2, b3) => compare(a2, b3, true);
@@ -715,9 +715,9 @@ var require_compare_loose = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/compare-build.js
+// node_modules/semver/functions/compare-build.js
 var require_compare_build = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/compare-build.js"(exports, module) {
+  "node_modules/semver/functions/compare-build.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var compareBuild = (a2, b3, loose) => {
@@ -729,9 +729,9 @@ var require_compare_build = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/sort.js
+// node_modules/semver/functions/sort.js
 var require_sort = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/sort.js"(exports, module) {
+  "node_modules/semver/functions/sort.js"(exports, module) {
     "use strict";
     var compareBuild = require_compare_build();
     var sort = (list, loose) => list.sort((a2, b3) => compareBuild(a2, b3, loose));
@@ -739,9 +739,9 @@ var require_sort = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/rsort.js
+// node_modules/semver/functions/rsort.js
 var require_rsort = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/rsort.js"(exports, module) {
+  "node_modules/semver/functions/rsort.js"(exports, module) {
     "use strict";
     var compareBuild = require_compare_build();
     var rsort = (list, loose) => list.sort((a2, b3) => compareBuild(b3, a2, loose));
@@ -749,9 +749,9 @@ var require_rsort = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/gt.js
+// node_modules/semver/functions/gt.js
 var require_gt = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/gt.js"(exports, module) {
+  "node_modules/semver/functions/gt.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var gt = (a2, b3, loose) => compare(a2, b3, loose) > 0;
@@ -759,9 +759,9 @@ var require_gt = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/lt.js
+// node_modules/semver/functions/lt.js
 var require_lt = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/lt.js"(exports, module) {
+  "node_modules/semver/functions/lt.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var lt = (a2, b3, loose) => compare(a2, b3, loose) < 0;
@@ -769,9 +769,9 @@ var require_lt = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/eq.js
+// node_modules/semver/functions/eq.js
 var require_eq = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/eq.js"(exports, module) {
+  "node_modules/semver/functions/eq.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var eq = (a2, b3, loose) => compare(a2, b3, loose) === 0;
@@ -779,9 +779,9 @@ var require_eq = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/neq.js
+// node_modules/semver/functions/neq.js
 var require_neq = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/neq.js"(exports, module) {
+  "node_modules/semver/functions/neq.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var neq = (a2, b3, loose) => compare(a2, b3, loose) !== 0;
@@ -789,9 +789,9 @@ var require_neq = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/gte.js
+// node_modules/semver/functions/gte.js
 var require_gte = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/gte.js"(exports, module) {
+  "node_modules/semver/functions/gte.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var gte = (a2, b3, loose) => compare(a2, b3, loose) >= 0;
@@ -799,9 +799,9 @@ var require_gte = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/lte.js
+// node_modules/semver/functions/lte.js
 var require_lte = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/lte.js"(exports, module) {
+  "node_modules/semver/functions/lte.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var lte = (a2, b3, loose) => compare(a2, b3, loose) <= 0;
@@ -809,9 +809,9 @@ var require_lte = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/cmp.js
+// node_modules/semver/functions/cmp.js
 var require_cmp = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/cmp.js"(exports, module) {
+  "node_modules/semver/functions/cmp.js"(exports, module) {
     "use strict";
     var eq = require_eq();
     var neq = require_neq();
@@ -859,9 +859,9 @@ var require_cmp = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/coerce.js
+// node_modules/semver/functions/coerce.js
 var require_coerce = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/coerce.js"(exports, module) {
+  "node_modules/semver/functions/coerce.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var parse4 = require_parse();
@@ -905,9 +905,9 @@ var require_coerce = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/truncate.js
+// node_modules/semver/functions/truncate.js
 var require_truncate = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/truncate.js"(exports, module) {
+  "node_modules/semver/functions/truncate.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var constants = require_constants();
@@ -946,9 +946,9 @@ var require_truncate = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/lrucache.js
+// node_modules/semver/internal/lrucache.js
 var require_lrucache = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/lrucache.js"(exports, module) {
+  "node_modules/semver/internal/lrucache.js"(exports, module) {
     "use strict";
     var LRUCache = class {
       constructor() {
@@ -984,9 +984,9 @@ var require_lrucache = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/internal/trim-comparator-whitespace.js
+// node_modules/semver/internal/trim-comparator-whitespace.js
 var require_trim_comparator_whitespace = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/internal/trim-comparator-whitespace.js"(exports, module) {
+  "node_modules/semver/internal/trim-comparator-whitespace.js"(exports, module) {
     "use strict";
     var {
       MAX_LENGTH,
@@ -1175,9 +1175,9 @@ var require_trim_comparator_whitespace = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/classes/range.js
+// node_modules/semver/classes/range.js
 var require_range = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/classes/range.js"(exports, module) {
+  "node_modules/semver/classes/range.js"(exports, module) {
     "use strict";
     var SPACE_CHARACTERS = /\s+/g;
     var Range = class _Range {
@@ -1560,9 +1560,9 @@ var require_range = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/classes/comparator.js
+// node_modules/semver/classes/comparator.js
 var require_comparator = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/classes/comparator.js"(exports, module) {
+  "node_modules/semver/classes/comparator.js"(exports, module) {
     "use strict";
     var ANY2 = /* @__PURE__ */ Symbol("SemVer ANY");
     var Comparator = class _Comparator {
@@ -1673,9 +1673,9 @@ var require_comparator = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/functions/satisfies.js
+// node_modules/semver/functions/satisfies.js
 var require_satisfies = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/functions/satisfies.js"(exports, module) {
+  "node_modules/semver/functions/satisfies.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var satisfies = (version, range, options) => {
@@ -1690,9 +1690,9 @@ var require_satisfies = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/to-comparators.js
+// node_modules/semver/ranges/to-comparators.js
 var require_to_comparators = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/to-comparators.js"(exports, module) {
+  "node_modules/semver/ranges/to-comparators.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var toComparators = (range, options) => new Range(range, options).set.map((comp) => comp.map((c2) => c2.value).join(" ").trim().split(" "));
@@ -1700,9 +1700,9 @@ var require_to_comparators = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/max-satisfying.js
+// node_modules/semver/ranges/max-satisfying.js
 var require_max_satisfying = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/max-satisfying.js"(exports, module) {
+  "node_modules/semver/ranges/max-satisfying.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Range = require_range();
@@ -1729,9 +1729,9 @@ var require_max_satisfying = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/min-satisfying.js
+// node_modules/semver/ranges/min-satisfying.js
 var require_min_satisfying = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/min-satisfying.js"(exports, module) {
+  "node_modules/semver/ranges/min-satisfying.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Range = require_range();
@@ -1758,9 +1758,9 @@ var require_min_satisfying = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/min-version.js
+// node_modules/semver/ranges/min-version.js
 var require_min_version = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/min-version.js"(exports, module) {
+  "node_modules/semver/ranges/min-version.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Range = require_range();
@@ -1817,9 +1817,9 @@ var require_min_version = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/valid.js
+// node_modules/semver/ranges/valid.js
 var require_valid2 = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/valid.js"(exports, module) {
+  "node_modules/semver/ranges/valid.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var validRange = (range, options) => {
@@ -1833,9 +1833,9 @@ var require_valid2 = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/outside.js
+// node_modules/semver/ranges/outside.js
 var require_outside = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/outside.js"(exports, module) {
+  "node_modules/semver/ranges/outside.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Comparator = require_comparator();
@@ -1902,9 +1902,9 @@ var require_outside = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/gtr.js
+// node_modules/semver/ranges/gtr.js
 var require_gtr = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/gtr.js"(exports, module) {
+  "node_modules/semver/ranges/gtr.js"(exports, module) {
     "use strict";
     var outside = require_outside();
     var gtr = (version, range, options) => outside(version, range, ">", options);
@@ -1912,9 +1912,9 @@ var require_gtr = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/ltr.js
+// node_modules/semver/ranges/ltr.js
 var require_ltr = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/ltr.js"(exports, module) {
+  "node_modules/semver/ranges/ltr.js"(exports, module) {
     "use strict";
     var outside = require_outside();
     var ltr = (version, range, options) => outside(version, range, "<", options);
@@ -1922,9 +1922,9 @@ var require_ltr = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/intersects.js
+// node_modules/semver/ranges/intersects.js
 var require_intersects = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/intersects.js"(exports, module) {
+  "node_modules/semver/ranges/intersects.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var intersects = (r1, r22, options) => {
@@ -1936,9 +1936,9 @@ var require_intersects = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/simplify.js
+// node_modules/semver/ranges/simplify.js
 var require_simplify = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/simplify.js"(exports, module) {
+  "node_modules/semver/ranges/simplify.js"(exports, module) {
     "use strict";
     var satisfies = require_satisfies();
     var compare = require_compare();
@@ -1986,9 +1986,9 @@ var require_simplify = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/ranges/subset.js
+// node_modules/semver/ranges/subset.js
 var require_subset = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/ranges/subset.js"(exports, module) {
+  "node_modules/semver/ranges/subset.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var Comparator = require_comparator();
@@ -2148,9 +2148,9 @@ var require_subset = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/semver/index.js
+// node_modules/semver/index.js
 var require_semver2 = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/semver/index.js"(exports, module) {
+  "node_modules/semver/index.js"(exports, module) {
     "use strict";
     var internalRe = require_re();
     var constants = require_constants();
@@ -2245,9 +2245,9 @@ var require_semver2 = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/esbuild-wasm/lib/browser.js
+// node_modules/esbuild-wasm/lib/browser.js
 var require_browser = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/esbuild-wasm/lib/browser.js"(exports, module) {
+  "node_modules/esbuild-wasm/lib/browser.js"(exports, module) {
     ((module2) => {
       "use strict";
       var __defProp2 = Object.defineProperty;
@@ -4976,9 +4976,9 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js
+// node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js
 var require_resolve_uri_umd = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js"(exports, module) {
+  "node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js"(exports, module) {
     (function(global, factory) {
       typeof exports === "object" && typeof module !== "undefined" ? module.exports = factory() : typeof define === "function" && define.amd ? define(factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, global.resolveURI = factory());
     })(exports, (function() {
@@ -5155,9 +5155,9 @@ var require_resolve_uri_umd = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/util.js
+// node_modules/ts-interface-checker/dist/util.js
 var require_util = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/util.js"(exports) {
+  "node_modules/ts-interface-checker/dist/util.js"(exports) {
     "use strict";
     var __extends = exports && exports.__extends || /* @__PURE__ */ (function() {
       var extendStatics = function(d, b3) {
@@ -5296,9 +5296,9 @@ var require_util = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/types.js
+// node_modules/ts-interface-checker/dist/types.js
 var require_types = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/types.js"(exports) {
+  "node_modules/ts-interface-checker/dist/types.js"(exports) {
     "use strict";
     var __extends = exports && exports.__extends || /* @__PURE__ */ (function() {
       var extendStatics = function(d, b3) {
@@ -5935,9 +5935,9 @@ var require_types = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/index.js
+// node_modules/ts-interface-checker/dist/index.js
 var require_dist = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/index.js"(exports) {
+  "node_modules/ts-interface-checker/dist/index.js"(exports) {
     "use strict";
     var __spreadArrays = exports && exports.__spreadArrays || function() {
       for (var s3 = 0, i4 = 0, il = arguments.length; i4 < il; i4++) s3 += arguments[i4].length;
@@ -6161,9 +6161,9 @@ var require_dist = __commonJS({
   }
 });
 
-// ../agent-a41bb39334841af41/node_modules/lines-and-columns/build/index.js
+// node_modules/lines-and-columns/build/index.js
 var require_build = __commonJS({
-  "../agent-a41bb39334841af41/node_modules/lines-and-columns/build/index.js"(exports) {
+  "node_modules/lines-and-columns/build/index.js"(exports) {
     "use strict";
     exports.__esModule = true;
     exports.LinesAndColumns = void 0;
@@ -6850,21 +6850,47 @@ var manifest_schema_default = {
                     $ref: "#/$defs/identifier"
                   },
                   on: {
-                    description: `The item's trigger (issue #276; any catalogue event since issue #308): the event that fires it, one of the trigger catalogue (form.sent, crm.contact.created, crm.contact.tagged, crm.contact.untagged, crm.contact.field_changed, or a plugin's event declared with a contact), and the name of one of this kind's json fields holding the filter. The filter is "*", a value or a list of values of the event's first filter field (for form.sent a page path, up to 20; for the tag events a tag; for field_changed a field name), or an object of filter fields to a value or a list. Asking freezes it, and the card shows it in plain words.`,
-                    type: "object",
-                    additionalProperties: false,
-                    required: [
-                      "event",
-                      "filter"
-                    ],
-                    properties: {
-                      event: {
-                        $ref: "#/$defs/eventType"
+                    description: `The item's trigger (issue #276; any catalogue event since issue #308): either a fixed event with its filter field ({ event, filter }) or a list of allowed trigger events with a field holding each item's { event, filter } ({ events, field }). Each event is one of the trigger catalogue (form.sent, crm.contact.created, crm.contact.tagged, crm.contact.untagged, crm.contact.field_changed, email.clicked, email.delivered, email.bounced, email.opened, or a plugin's event declared with a contact), and filter/field names one of this kind's json fields. The filter is "*", a value or a list of values of the event's first filter field (for form.sent a page path, up to 20; for the tag events a tag; for field_changed a field name; for email.* an item id), or an object of filter fields to a value or a list. Asking freezes it, and the card shows it in plain words.`,
+                    oneOf: [
+                      {
+                        type: "object",
+                        additionalProperties: false,
+                        required: [
+                          "event",
+                          "filter"
+                        ],
+                        properties: {
+                          event: {
+                            $ref: "#/$defs/eventType"
+                          },
+                          filter: {
+                            $ref: "#/$defs/identifier"
+                          }
+                        }
                       },
-                      filter: {
-                        $ref: "#/$defs/identifier"
+                      {
+                        type: "object",
+                        additionalProperties: false,
+                        required: [
+                          "events",
+                          "field"
+                        ],
+                        properties: {
+                          events: {
+                            type: "array",
+                            minItems: 1,
+                            maxItems: 32,
+                            uniqueItems: true,
+                            items: {
+                              $ref: "#/$defs/eventType"
+                            }
+                          },
+                          field: {
+                            $ref: "#/$defs/identifier"
+                          }
+                        }
                       }
-                    }
+                    ]
                   },
                   flow: {
                     description: `Added since 0.7 (issue #307): one of this kind's json fields holding a flow, { steps, exits? }, run by the kernel for each person the trigger (on) fires for. Steps: send (the email in full: subject, html, text), wait ("2 days"), if (a condition: { event, since?, thisFlow? }, { tag } or { field, is? | in? }; then, else), loop (back to an earlier step, with max 1 to 10), end. At most 50 steps; next, then and else name a later step; every step reachable. The card shows every email, each step in plain words and the most emails one person can get. The plugin sends nothing under a flow item itself.`,
@@ -9636,6 +9662,8 @@ var EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
 var MAX_EXPERIENCE_BYTES = 256 * 1024;
 var EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
 var experienceKind = (plugin, kind) => kind.includes(".") ? kind : `${plugin}.${kind}`;
+var triggerEvents = (on) => "events" in on ? on.events : [on.event];
+var triggerField = (on) => "field" in on ? on.field : on.filter;
 var META_FIELD_TYPES = ["choice", "date", "number", "link"];
 var KERNEL_SECTIONS = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
 function menuLabelProblem(label) {
@@ -10297,15 +10325,25 @@ function checkStore(m, add) {
       if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad14(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
       if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad14(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
       if (ap.on !== void 0) {
-        const ev = ap.on.event;
-        const area = ev.split(".")[0];
-        if (RESERVED_NAMES.includes(area)) {
-          if (!CORE_EVENTS.find((e3) => e3.type === ev)?.trigger) bad14(`${at}/on/event`, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e3) => e3.trigger).map((e3) => e3.type).join(", ")}, and a plugin's are the events it declares with a contact`);
-        } else if (area === m.name) {
-          bad14(`${at}/on/event`, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+        const events = triggerEvents(ap.on);
+        const list = "events" in ap.on;
+        events.forEach((ev, j) => {
+          const evPath = list ? `${at}/on/events/${j}` : `${at}/on/event`;
+          const area = ev.split(".")[0];
+          if (RESERVED_NAMES.includes(area)) {
+            if (!CORE_EVENTS.find((e3) => e3.type === ev)?.trigger) bad14(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e3) => e3.trigger).map((e3) => e3.type).join(", ")}, and a plugin's are the events it declares with a contact`);
+          } else if (area === m.name) {
+            bad14(evPath, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+          }
+          if (ap.flow === void 0 && !(m.events?.subscribes ?? []).includes(ev)) bad14(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+        });
+        const field = triggerField(ap.on);
+        if (k2.fields.find((f3) => f3.name === field)?.type !== "json") {
+          bad14(
+            list ? `${at}/on/field` : `${at}/on/filter`,
+            list ? `field must name one of ${k2.name}'s json fields (the item's trigger: { "event": "<one of on.events>", "filter": ... })` : `filter must name one of ${k2.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`
+          );
         }
-        if (ap.flow === void 0 && !(m.events?.subscribes ?? []).includes(ev)) bad14(`${at}/on/event`, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
-        if (k2.fields.find((f3) => f3.name === ap.on.filter)?.type !== "json") bad14(`${at}/on/filter`, `filter must name one of ${k2.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`);
       }
       if (ap.flow !== void 0 && ap.on === void 0) bad14(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
       if (ap.flow !== void 0 && k2.fields.find((f3) => f3.name === ap.flow)?.type !== "json") bad14(`${at}/flow`, `flow must name one of ${k2.name}'s json fields (the flow: { steps, exits? })`);
@@ -14807,14 +14845,32 @@ async function catalogueRow(env, type, m) {
   return triggerEntry(type, m ? [m, ...installed.filter((x2) => x2.name !== m.name)] : installed);
 }
 async function freezeTrigger(env, owner, m, on, value) {
-  const entry = await catalogueRow(env, on.event, m);
-  if (!entry) bad6(`${on.event} is not an event of the trigger catalogue now: its plugin is not installed, or does not declare it with a contact. Nothing was queued.`);
+  let event;
+  let filterValue;
+  if ("events" in on) {
+    const shape = `must be { "event": "<one of ${on.events.join(", ")}>", "filter": ... }`;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return bad6(shape);
+    const obj3 = value;
+    const unknown = Object.keys(obj3).filter((k2) => k2 !== "event" && k2 !== "filter");
+    if (unknown.length) return bad6(`${shape}; unexpected ${unknown.map((k2) => JSON.stringify(k2.slice(0, 64))).join(", ")}`);
+    const ev = Object.hasOwn(obj3, "event") ? obj3.event : void 0;
+    if (typeof ev !== "string" || !ev) return bad6(shape);
+    if (!on.events.includes(ev)) return bad6(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${on.events.join(", ")}). Nothing was queued.`);
+    if (!Object.hasOwn(obj3, "filter") || obj3.filter === void 0) return bad6(`${shape}: filter is missing`);
+    event = ev;
+    filterValue = obj3.filter;
+  } else {
+    event = on.event;
+    filterValue = value;
+  }
+  const entry = await catalogueRow(env, event, m);
+  if (!entry) bad6(`${event} is not an event of the trigger catalogue now: its plugin is not installed, or does not declare it with a contact. Nothing was queued.`);
   const held = effectiveScopes(m.scopes);
   const missing = entry.requires.filter((s3) => !held.includes(s3));
-  if (on.event === FORM_SENT) return freezeForm(env, owner, missing.length === 0, value);
-  if (missing.length) bad6(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${on.event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
-  const frozen = { event: on.event, filter: value === "*" ? "*" : await eventFilter(env, entry, value) };
-  if (!knownTrigger(frozen)) bad6(`the trigger in ${on.filter} cannot be shown in plain words on the card. Nothing was queued.`);
+  if (event === FORM_SENT) return freezeForm(env, owner, missing.length === 0, filterValue);
+  if (missing.length) bad6(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
+  const frozen = { event, filter: filterValue === "*" ? "*" : await eventFilter(env, entry, filterValue) };
+  if (!knownTrigger(frozen)) bad6(`the trigger in ${triggerField(on)} cannot be shown in plain words on the card. Nothing was queued.`);
   return frozen;
 }
 async function eventFilter(env, entry, value) {
@@ -15973,7 +16029,7 @@ async function frozenOn(env, owner, m, on, value) {
   try {
     return await freezeTrigger(env, owner, m, on, value);
   } catch (err2) {
-    if (err2 instanceof TriggerInputError) bad10(`the trigger field ${on.filter}: ${err2.message}`);
+    if (err2 instanceof TriggerInputError) bad10(`the trigger field ${triggerField(on)}: ${err2.message}`);
     throw err2;
   }
 }
@@ -15997,7 +16053,7 @@ async function askItem(env, plugin, input2, runBy) {
   let leftOut = 0;
   let missing = 0;
   let search = null;
-  const on = ap.on ? await frozenOn(env, owner, m, ap.on, item.data[ap.on.filter]) : null;
+  const on = ap.on ? await frozenOn(env, owner, m, ap.on, item.data[triggerField(ap.on)]) : null;
   const settings = await sendingSettings(env);
   if (ap.audience !== void 0) {
     const value = item.data[ap.audience];
@@ -16178,24 +16234,30 @@ async function activeApprovalsOf(env, plugin) {
 async function endApprovalsOf(env, plugin) {
   await endApprovals(env, { plugin }, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
 }
+function approvalEndReason(plugin, m, row) {
+  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) return `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
+  const k2 = (m.store?.kinds ?? []).find((x2) => `${plugin}.${x2.name}` === row.kind && x2.approval);
+  if (!k2) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
+  if (row.on_trigger) {
+    const ev = JSON.parse(row.on_trigger).event;
+    if (!k2.approval.on || !triggerEvents(k2.approval.on).includes(ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
+  }
+  return null;
+}
 async function sendApprovalsAfter(env, plugin, next2) {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT kind FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all()).results;
-  const granted = !!next2 && effectiveScopes(next2.scopes).includes(SEND_SCOPE);
-  const approvable = new Set(granted ? (next2.store?.kinds ?? []).filter((k2) => k2.approval).map((k2) => `${plugin}.${k2.name}`) : []);
-  const stay = rows.filter((r3) => approvable.has(r3.kind)).length;
+  const rows = (await db.prepare("SELECT kind, on_trigger FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all()).results;
+  const stay = rows.filter((r3) => approvalEndReason(plugin, next2, r3) === null).length;
   return { stay, end: rows.length - stay };
 }
 async function endUndeclaredApprovals(env, plugin) {
   const m = await plugins(env, plugin).manifest();
   if (!m) return;
-  const granted = effectiveScopes(m.scopes).includes(SEND_SCOPE);
-  const approvable = new Set(granted ? (m.store?.kinds ?? []).filter((k2) => k2.approval).map((k2) => `${plugin}.${k2.name}`) : []);
   const db = await database(env);
-  const open = (await db.prepare("SELECT id, kind FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all()).results;
+  const open = (await db.prepare("SELECT id, kind, on_trigger FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all()).results;
   for (const a2 of open) {
-    if (approvable.has(a2.kind)) continue;
-    const why = granted ? `Plugin ${plugin} no longer declares ${a2.kind} with approval, so nothing more is sent under it.` : `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
+    const why = approvalEndReason(plugin, m, a2);
+    if (!why) continue;
     await endApprovals(env, { id: a2.id }, "withdrawn", why);
   }
 }
@@ -19433,7 +19495,7 @@ async function noteOnTimeline(env, saved, by) {
   });
 }
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/error.js
+// node_modules/smol-toml/dist/error.js
 function getLineColFromPtr(string, ptr) {
   let lines = string.slice(0, ptr).split(/\r?\n/);
   return [lines.length, lines.pop().length + 1];
@@ -19477,7 +19539,7 @@ ${codeblock}`, options);
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/primitive.js
+// node_modules/smol-toml/dist/primitive.js
 function parseString(ctx) {
   let startPtr = ctx.p;
   let c2 = ctx.s.charCodeAt(ctx.p++);
@@ -19578,7 +19640,7 @@ function parseString(ctx) {
   TomlError.x("unfinished string", ctx, startPtr);
 }
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/date.js
+// node_modules/smol-toml/dist/date.js
 var DATE_TIME_RE = /^(\d{4}-\d{2}-\d{2})?[Tt ]?(?:(\d{2}):\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|z|[-+]\d{2}:\d{2})?$/i;
 var TomlDate = class _TomlDate extends Date {
   #hasDate = false;
@@ -19693,7 +19755,7 @@ var TomlDate = class _TomlDate extends Date {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/extract.js
+// node_modules/smol-toml/dist/extract.js
 function isDigit(char, base2 = 10) {
   return base2 === 16 ? char > 47 && char < 58 || char > 64 && char < 71 || char > 96 && char < 103 : char > 47 && char < 48 + base2;
 }
@@ -19902,7 +19964,7 @@ function readDate(ctx, str2, type, unsafeDelim, errPtr, temporalSuffix) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/util.js
+// node_modules/smol-toml/dist/util.js
 function skipComment(ctx) {
   for (; ctx.p < ctx.s.length; ctx.p++) {
     let c2 = ctx.s.charCodeAt(ctx.p);
@@ -19928,7 +19990,7 @@ function skipVoid(ctx, banNewLines, banComments) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/struct.js
+// node_modules/smol-toml/dist/struct.js
 function parseKey(ctx, end = 61) {
   let startPtr;
   let state2 = 0;
@@ -20045,7 +20107,7 @@ function parseArray(ctx) {
   TomlError.x("unfinished array", ctx, startPtr);
 }
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/parse.js
+// node_modules/smol-toml/dist/parse.js
 function peekTable(ctx, key, table, meta, type) {
   let t4 = table;
   let m = meta;
@@ -20188,10 +20250,10 @@ function parse(toml, options = {}) {
   return res;
 }
 
-// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/stringify.js
+// node_modules/smol-toml/dist/stringify.js
 var HAS_WELLFORMED = !!"".isWellFormed;
 
-// ../agent-a41bb39334841af41/node_modules/fflate/esm/browser.js
+// node_modules/fflate/esm/browser.js
 var u8 = Uint8Array;
 var u16 = Uint16Array;
 var i32 = Int32Array;
@@ -20665,7 +20727,7 @@ function unzipSync(data, opts) {
   return files;
 }
 
-// ../agent-a41bb39334841af41/node_modules/@cloudflare/worker-bundler/dist/installer-Dzd--DQ7.js
+// node_modules/@cloudflare/worker-bundler/dist/installer-Dzd--DQ7.js
 var semver = __toESM(require_semver2(), 1);
 var DEFAULT_TIMEOUT_MS = 3e4;
 function isTextFile(path) {
@@ -21147,10 +21209,10 @@ function hasDependencies(files) {
   return false;
 }
 
-// ../agent-a41bb39334841af41/node_modules/@cloudflare/worker-bundler/dist/index.js
+// node_modules/@cloudflare/worker-bundler/dist/index.js
 var esbuild = __toESM(require_browser(), 1);
 
-// ../agent-a41bb39334841af41/node_modules/es-module-lexer/dist/lexer.asm.js
+// node_modules/es-module-lexer/dist/lexer.asm.js
 var e;
 var a;
 var r;
@@ -23692,7 +23754,7 @@ function o() {
   throw Object.assign(Error(`Parse error ${t}:${c.slice(0, n).split("\n").length}:${n - c.lastIndexOf("\n", n - 1)}`), { idx: n });
 }
 
-// ../agent-a41bb39334841af41/node_modules/resolve.exports/dist/index.mjs
+// node_modules/resolve.exports/dist/index.mjs
 function e2(e3, n3, r3) {
   throw new Error(r3 ? `No known conditions for "${n3}" specifier in "${e3}" package` : `Missing "${n3}" specifier in "${e3}" package`);
 }
@@ -23755,7 +23817,7 @@ function s2(e3, n3, t4) {
   return "#" === (n3 = r2(e3.name, n3 || "."))[0] ? f2(e3, n3, t4) : o2(e3, n3, t4);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/keywords.js
+// node_modules/sucrase/dist/esm/parser/tokenizer/keywords.js
 var ContextualKeyword;
 (function(ContextualKeyword2) {
   const NONE = 0;
@@ -23842,7 +23904,7 @@ var ContextualKeyword;
   ContextualKeyword2[ContextualKeyword2["_using"] = _using] = "_using";
 })(ContextualKeyword || (ContextualKeyword = {}));
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/types.js
+// node_modules/sucrase/dist/esm/parser/tokenizer/types.js
 var TokenType;
 (function(TokenType2) {
   const PRECEDENCE_MASK = 15;
@@ -24319,7 +24381,7 @@ function formatTokenType(tokenType) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/state.js
+// node_modules/sucrase/dist/esm/parser/tokenizer/state.js
 var Scope = class {
   constructor(startTokenIndex, endTokenIndex, isFunctionScope) {
     this.startTokenIndex = startTokenIndex;
@@ -24449,7 +24511,7 @@ var State = class _State {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/util/charcodes.js
+// node_modules/sucrase/dist/esm/parser/util/charcodes.js
 var charCodes;
 (function(charCodes2) {
   const backSpace = 8;
@@ -24662,7 +24724,7 @@ var charCodes;
   charCodes2[charCodes2["paragraphSeparator"] = paragraphSeparator] = "paragraphSeparator";
 })(charCodes || (charCodes = {}));
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/base.js
+// node_modules/sucrase/dist/esm/parser/traverser/base.js
 var isJSXEnabled;
 var isTypeScriptEnabled;
 var isFlowEnabled;
@@ -24708,7 +24770,7 @@ function initParser(inputCode, isJSXEnabledArg, isTypeScriptEnabledArg, isFlowEn
   isFlowEnabled = isFlowEnabledArg;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/util.js
+// node_modules/sucrase/dist/esm/parser/traverser/util.js
 function isContextual(contextualKeyword) {
   return state.contextualKeyword === contextualKeyword;
 }
@@ -24773,7 +24835,7 @@ function unexpected(message3 = "Unexpected token", pos = state.start) {
   finishToken(TokenType.eof);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/util/whitespace.js
+// node_modules/sucrase/dist/esm/parser/util/whitespace.js
 var WHITESPACE_CHARS = [
   9,
   11,
@@ -24818,7 +24880,7 @@ for (const char of WHITESPACE_CHARS) {
   IS_WHITESPACE[char] = 1;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/util/identifier.js
+// node_modules/sucrase/dist/esm/parser/util/identifier.js
 function computeIsIdentifierChar(code) {
   if (code < 48) return code === 36;
   if (code < 58) return true;
@@ -24846,7 +24908,7 @@ for (let numChar = charCodes.digit0; numChar <= charCodes.digit9; numChar++) {
   IS_IDENTIFIER_START[numChar] = 0;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/readWordTree.js
+// node_modules/sucrase/dist/esm/parser/tokenizer/readWordTree.js
 var READ_WORD_TREE = new Int32Array([
   // ""
   -1,
@@ -34146,7 +34208,7 @@ var READ_WORD_TREE = new Int32Array([
   -1
 ]);
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/readWord.js
+// node_modules/sucrase/dist/esm/parser/tokenizer/readWord.js
 function readWord() {
   let treePos = 0;
   let code = 0;
@@ -34196,7 +34258,7 @@ function readWord() {
   finishToken(TokenType.name);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/index.js
+// node_modules/sucrase/dist/esm/parser/tokenizer/index.js
 var IdentifierRole;
 (function(IdentifierRole2) {
   const Access = 0;
@@ -34904,7 +34966,7 @@ function skipWord() {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getImportExportSpecifierInfo.js
+// node_modules/sucrase/dist/esm/util/getImportExportSpecifierInfo.js
 function getImportExportSpecifierInfo(tokens, index = tokens.currentIndex()) {
   let endIndex = index + 1;
   if (isSpecifierEnd(tokens, endIndex)) {
@@ -34950,7 +35012,7 @@ function isSpecifierEnd(tokens, index) {
   return token.type === TokenType.braceR || token.type === TokenType.comma;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/jsx/xhtml.js
+// node_modules/sucrase/dist/esm/parser/plugins/jsx/xhtml.js
 var xhtml_default = /* @__PURE__ */ new Map([
   ["quot", '"'],
   ["amp", "&"],
@@ -35207,7 +35269,7 @@ var xhtml_default = /* @__PURE__ */ new Map([
   ["diams", "\u2666"]
 ]);
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getJSXPragmaInfo.js
+// node_modules/sucrase/dist/esm/util/getJSXPragmaInfo.js
 function getJSXPragmaInfo(options) {
   const [base2, suffix] = splitPragma(options.jsxPragma || "React.createElement");
   const [fragmentBase, fragmentSuffix] = splitPragma(options.jsxFragmentPragma || "React.Fragment");
@@ -35221,7 +35283,7 @@ function splitPragma(pragma) {
   return [pragma.slice(0, dotIndex), pragma.slice(dotIndex)];
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/Transformer.js
+// node_modules/sucrase/dist/esm/transformers/Transformer.js
 var Transformer = class {
   // Return true if anything was processed, false otherwise.
   getPrefixCode() {
@@ -35235,7 +35297,7 @@ var Transformer = class {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/JSXTransformer.js
+// node_modules/sucrase/dist/esm/transformers/JSXTransformer.js
 var JSXTransformer = class _JSXTransformer extends Transformer {
   // State for calculating the line number of each JSX tag in development.
   __init() {
@@ -35816,7 +35878,7 @@ function isHexDigit(code) {
   return code >= charCodes.digit0 && code <= charCodes.digit9 || code >= charCodes.lowercaseA && code <= charCodes.lowercaseF || code >= charCodes.uppercaseA && code <= charCodes.uppercaseF;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getNonTypeIdentifiers.js
+// node_modules/sucrase/dist/esm/util/getNonTypeIdentifiers.js
 function getNonTypeIdentifiers(tokens, options) {
   const jsxPragmaInfo = getJSXPragmaInfo(options);
   const nonTypeIdentifiers = /* @__PURE__ */ new Set();
@@ -35842,7 +35904,7 @@ function getNonTypeIdentifiers(tokens, options) {
   return nonTypeIdentifiers;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/CJSImportProcessor.js
+// node_modules/sucrase/dist/esm/CJSImportProcessor.js
 var CJSImportProcessor = class _CJSImportProcessor {
   __init() {
     this.nonTypeIdentifiers = /* @__PURE__ */ new Set();
@@ -36194,7 +36256,7 @@ var CJSImportProcessor = class _CJSImportProcessor {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/@jridgewell/sourcemap-codec/dist/sourcemap-codec.mjs
+// node_modules/@jridgewell/sourcemap-codec/dist/sourcemap-codec.mjs
 var comma = ",".charCodeAt(0);
 var semicolon2 = ";".charCodeAt(0);
 var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -36281,10 +36343,10 @@ function encode(decoded) {
   return writer.flush();
 }
 
-// ../agent-a41bb39334841af41/node_modules/@jridgewell/gen-mapping/node_modules/@jridgewell/trace-mapping/dist/trace-mapping.mjs
+// node_modules/@jridgewell/gen-mapping/node_modules/@jridgewell/trace-mapping/dist/trace-mapping.mjs
 var import_resolve_uri = __toESM(require_resolve_uri_umd(), 1);
 
-// ../agent-a41bb39334841af41/node_modules/@jridgewell/gen-mapping/dist/gen-mapping.mjs
+// node_modules/@jridgewell/gen-mapping/dist/gen-mapping.mjs
 var SetArray = class {
   constructor() {
     this._indexes = { __proto__: null };
@@ -36439,7 +36501,7 @@ function skipSource(line, index, sourcesIndex, sourceLine, sourceColumn, namesIn
   return sourcesIndex === prev[SOURCES_INDEX] && sourceLine === prev[SOURCE_LINE] && sourceColumn === prev[SOURCE_COLUMN] && namesIndex === (prev.length === 5 ? prev[NAMES_INDEX] : NO_NAME);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/computeSourceMap.js
+// node_modules/sucrase/dist/esm/computeSourceMap.js
 function computeSourceMap({ code: generatedCode, mappings: rawMappings }, filePath, options, source, tokens) {
   const sourceColumns = computeSourceColumns(source, tokens);
   const map = new GenMapping({ file: options.compiledFilename });
@@ -36493,7 +36555,7 @@ function computeSourceColumns(code, tokens) {
   return sourceColumns;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/HelperManager.js
+// node_modules/sucrase/dist/esm/HelperManager.js
 var HELPERS = {
   require: `
     import {createRequire as CREATE_REQUIRE_NAME} from "module";
@@ -36675,7 +36737,7 @@ var HelperManager = class _HelperManager {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/identifyShadowedGlobals.js
+// node_modules/sucrase/dist/esm/identifyShadowedGlobals.js
 function identifyShadowedGlobals(tokens, scopes, globalNames) {
   if (!hasShadowedGlobals(tokens, globalNames)) {
     return;
@@ -36734,7 +36796,7 @@ function markShadowedForScope(scope, tokens, name) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getIdentifierNames.js
+// node_modules/sucrase/dist/esm/util/getIdentifierNames.js
 function getIdentifierNames(code, tokens) {
   const names = [];
   for (const token of tokens) {
@@ -36745,7 +36807,7 @@ function getIdentifierNames(code, tokens) {
   return names;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/NameManager.js
+// node_modules/sucrase/dist/esm/NameManager.js
 var NameManager = class _NameManager {
   __init() {
     this.usedNames = /* @__PURE__ */ new Set();
@@ -36772,10 +36834,10 @@ var NameManager = class _NameManager {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/Options.js
+// node_modules/sucrase/dist/esm/Options.js
 var import_ts_interface_checker = __toESM(require_dist());
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/Options-gen-types.js
+// node_modules/sucrase/dist/esm/Options-gen-types.js
 var t3 = __toESM(require_dist());
 var Transform = t3.union(
   t3.lit("jsx"),
@@ -36811,13 +36873,13 @@ var exportedTypeSuite = {
 };
 var Options_gen_types_default = exportedTypeSuite;
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/Options.js
+// node_modules/sucrase/dist/esm/Options.js
 var { Options: OptionsChecker } = (0, import_ts_interface_checker.createCheckers)(Options_gen_types_default);
 function validateOptions(options) {
   OptionsChecker.strictCheck(options);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/lval.js
+// node_modules/sucrase/dist/esm/parser/traverser/lval.js
 function parseSpread() {
   next();
   parseMaybeAssign(false);
@@ -36942,7 +37004,7 @@ function parseMaybeDefault(isBlockScope, leftAlreadyParsed = false) {
   state.tokens[eqIndex].rhsEndIndex = state.tokens.length;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/typescript.js
+// node_modules/sucrase/dist/esm/parser/plugins/typescript.js
 function tsIsIdentifier() {
   return match(TokenType.name);
 }
@@ -38203,7 +38265,7 @@ function tsParseMaybeDecoratorArguments() {
   baseParseMaybeDecoratorArguments();
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/jsx/index.js
+// node_modules/sucrase/dist/esm/parser/plugins/jsx/index.js
 function jsxReadToken() {
   let sawNewline = false;
   let sawNonWhitespace = false;
@@ -38457,7 +38519,7 @@ function nextJSXExprToken() {
   jsxReadToken();
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/types.js
+// node_modules/sucrase/dist/esm/parser/plugins/types.js
 function typedParseConditional(noIn) {
   if (match(TokenType.question)) {
     const nextType = lookaheadType();
@@ -38478,7 +38540,7 @@ function typedParseParenItem() {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/expression.js
+// node_modules/sucrase/dist/esm/parser/traverser/expression.js
 var StopState = class {
   constructor(stop) {
     this.stop = stop;
@@ -39174,7 +39236,7 @@ function parseModuleExpression() {
   parseBlockBody(TokenType.braceR);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/flow.js
+// node_modules/sucrase/dist/esm/parser/plugins/flow.js
 function isMaybeDefaultImport(lookahead) {
   return (lookahead.type === TokenType.name || !!(lookahead.type & TokenType.IS_KEYWORD)) && lookahead.contextualKeyword !== ContextualKeyword._from;
 }
@@ -40019,7 +40081,7 @@ function flowParseEnumMember() {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/statement.js
+// node_modules/sucrase/dist/esm/parser/traverser/statement.js
 function parseTopLevel() {
   parseBlockBody(TokenType.eof);
   state.scopes.push(new Scope(0, state.tokens.length, true));
@@ -40977,7 +41039,7 @@ function maybeParseImportAttributes() {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/index.js
+// node_modules/sucrase/dist/esm/parser/traverser/index.js
 function parseFile() {
   if (state.pos === 0 && input.charCodeAt(0) === charCodes.numberSign && input.charCodeAt(1) === charCodes.exclamationMark) {
     skipLineComment(2);
@@ -40986,7 +41048,7 @@ function parseFile() {
   return parseTopLevel();
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/index.js
+// node_modules/sucrase/dist/esm/parser/index.js
 var File = class {
   constructor(tokens, scopes) {
     this.tokens = tokens;
@@ -41005,7 +41067,7 @@ function parse3(input2, isJSXEnabled2, isTypeScriptEnabled2, isFlowEnabled2) {
   return result;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/isAsyncOperation.js
+// node_modules/sucrase/dist/esm/util/isAsyncOperation.js
 function isAsyncOperation(tokens) {
   let index = tokens.currentIndex();
   let depth = 0;
@@ -41028,7 +41090,7 @@ function isAsyncOperation(tokens) {
   return false;
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/TokenProcessor.js
+// node_modules/sucrase/dist/esm/TokenProcessor.js
 var TokenProcessor = class _TokenProcessor {
   __init() {
     this.resultCode = "";
@@ -41310,7 +41372,7 @@ var TokenProcessor = class _TokenProcessor {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getClassInfo.js
+// node_modules/sucrase/dist/esm/util/getClassInfo.js
 function getClassInfo(rootTransformer, tokens, nameManager, disableESTransforms) {
   const snapshot = tokens.snapshot();
   const headerInfo = processClassHeader(tokens);
@@ -41543,7 +41605,7 @@ function skipFieldName(tokens) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/elideImportEquals.js
+// node_modules/sucrase/dist/esm/util/elideImportEquals.js
 function elideImportEquals(tokens) {
   tokens.removeInitialToken();
   tokens.removeToken();
@@ -41561,7 +41623,7 @@ function elideImportEquals(tokens) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getDeclarationInfo.js
+// node_modules/sucrase/dist/esm/util/getDeclarationInfo.js
 var EMPTY_DECLARATION_INFO = {
   typeDeclarations: /* @__PURE__ */ new Set(),
   valueDeclarations: /* @__PURE__ */ new Set()
@@ -41582,7 +41644,7 @@ function getDeclarationInfo(tokens) {
   return { typeDeclarations, valueDeclarations };
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/isExportFrom.js
+// node_modules/sucrase/dist/esm/util/isExportFrom.js
 function isExportFrom(tokens) {
   let closeBraceIndex = tokens.currentIndex();
   while (!tokens.matches1AtIndex(closeBraceIndex, TokenType.braceR)) {
@@ -41591,7 +41653,7 @@ function isExportFrom(tokens) {
   return tokens.matchesContextualAtIndex(closeBraceIndex + 1, ContextualKeyword._from) && tokens.matches1AtIndex(closeBraceIndex + 2, TokenType.string);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/removeMaybeImportAttributes.js
+// node_modules/sucrase/dist/esm/util/removeMaybeImportAttributes.js
 function removeMaybeImportAttributes(tokens) {
   if (tokens.matches2(TokenType._with, TokenType.braceL) || tokens.matches2(TokenType.name, TokenType.braceL) && tokens.matchesContextual(ContextualKeyword._assert)) {
     tokens.removeToken();
@@ -41601,7 +41663,7 @@ function removeMaybeImportAttributes(tokens) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/shouldElideDefaultExport.js
+// node_modules/sucrase/dist/esm/util/shouldElideDefaultExport.js
 function shouldElideDefaultExport(isTypeScriptTransformEnabled, keepUnusedImports, tokens, declarationInfo) {
   if (!isTypeScriptTransformEnabled || keepUnusedImports) {
     return false;
@@ -41622,7 +41684,7 @@ function shouldElideDefaultExport(isTypeScriptTransformEnabled, keepUnusedImport
   return declarationInfo.typeDeclarations.has(exportedName) && !declarationInfo.valueDeclarations.has(exportedName);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/CJSImportTransformer.js
+// node_modules/sucrase/dist/esm/transformers/CJSImportTransformer.js
 var CJSImportTransformer = class _CJSImportTransformer extends Transformer {
   __init() {
     this.hadExport = false;
@@ -42350,7 +42412,7 @@ var CJSImportTransformer = class _CJSImportTransformer extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/ESMImportTransformer.js
+// node_modules/sucrase/dist/esm/transformers/ESMImportTransformer.js
 var ESMImportTransformer = class extends Transformer {
   constructor(tokens, nameManager, helperManager, reactHotLoaderTransformer, isTypeScriptTransformEnabled, isFlowTransformEnabled, keepUnusedImports, options) {
     super();
@@ -42627,7 +42689,7 @@ var ESMImportTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/FlowTransformer.js
+// node_modules/sucrase/dist/esm/transformers/FlowTransformer.js
 var FlowTransformer = class extends Transformer {
   constructor(rootTransformer, tokens, isImportsTransformEnabled) {
     super();
@@ -42781,7 +42843,7 @@ var FlowTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/JestHoistTransformer.js
+// node_modules/sucrase/dist/esm/transformers/JestHoistTransformer.js
 function _optionalChain(ops) {
   let lastAccessLHS = void 0;
   let value = ops[0];
@@ -42874,7 +42936,7 @@ var JestHoistTransformer = class _JestHoistTransformer extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/NumericSeparatorTransformer.js
+// node_modules/sucrase/dist/esm/transformers/NumericSeparatorTransformer.js
 var NumericSeparatorTransformer = class extends Transformer {
   constructor(tokens) {
     super();
@@ -42893,7 +42955,7 @@ var NumericSeparatorTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/OptionalCatchBindingTransformer.js
+// node_modules/sucrase/dist/esm/transformers/OptionalCatchBindingTransformer.js
 var OptionalCatchBindingTransformer = class extends Transformer {
   constructor(tokens, nameManager) {
     super();
@@ -42911,7 +42973,7 @@ var OptionalCatchBindingTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/OptionalChainingNullishTransformer.js
+// node_modules/sucrase/dist/esm/transformers/OptionalChainingNullishTransformer.js
 var OptionalChainingNullishTransformer = class extends Transformer {
   constructor(tokens, nameManager) {
     super();
@@ -43036,7 +43098,7 @@ var OptionalChainingNullishTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/ReactDisplayNameTransformer.js
+// node_modules/sucrase/dist/esm/transformers/ReactDisplayNameTransformer.js
 var ReactDisplayNameTransformer = class extends Transformer {
   constructor(rootTransformer, tokens, importProcessor, options) {
     super();
@@ -43150,7 +43212,7 @@ var ReactDisplayNameTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/ReactHotLoaderTransformer.js
+// node_modules/sucrase/dist/esm/transformers/ReactHotLoaderTransformer.js
 var ReactHotLoaderTransformer = class _ReactHotLoaderTransformer extends Transformer {
   __init() {
     this.extractedDefaultExportName = null;
@@ -43209,7 +43271,7 @@ ${namesToRegister.map(
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/isIdentifier.js
+// node_modules/sucrase/dist/esm/util/isIdentifier.js
 var RESERVED_WORDS = /* @__PURE__ */ new Set([
   // Reserved keywords as of ECMAScript 2015
   "break",
@@ -43276,7 +43338,7 @@ function isIdentifier(name) {
   return !RESERVED_WORDS.has(name);
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/TypeScriptTransformer.js
+// node_modules/sucrase/dist/esm/transformers/TypeScriptTransformer.js
 var TypeScriptTransformer = class extends Transformer {
   constructor(rootTransformer, tokens, isImportsTransformEnabled) {
     super();
@@ -43502,7 +43564,7 @@ var TypeScriptTransformer = class extends Transformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/RootTransformer.js
+// node_modules/sucrase/dist/esm/transformers/RootTransformer.js
 var RootTransformer = class _RootTransformer {
   __init() {
     this.transformers = [];
@@ -43883,10 +43945,10 @@ var RootTransformer = class _RootTransformer {
   }
 };
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/formatTokens.js
+// node_modules/sucrase/dist/esm/util/formatTokens.js
 var import_lines_and_columns = __toESM(require_build());
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getTSImportedNames.js
+// node_modules/sucrase/dist/esm/util/getTSImportedNames.js
 function getTSImportedNames(tokens) {
   const importedNames = /* @__PURE__ */ new Set();
   for (let i4 = 0; i4 < tokens.tokens.length; i4++) {
@@ -43940,7 +44002,7 @@ function collectNamesForNamedImport(tokens, index, importedNames) {
   }
 }
 
-// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/index.js
+// node_modules/sucrase/dist/esm/index.js
 function transform(code, options) {
   validateOptions(options);
   try {
@@ -44016,7 +44078,7 @@ function getSucraseContext(code, options) {
   return { tokenProcessor, scopes, nameManager, importProcessor, helperManager };
 }
 
-// ../agent-a41bb39334841af41/node_modules/@cloudflare/worker-bundler/dist/index.js
+// node_modules/@cloudflare/worker-bundler/dist/index.js
 var DEFAULT_EXTENSIONS = [
   ".ts",
   ".tsx",
@@ -44832,6 +44894,7 @@ export {
   credentialPlaceholder,
   experienceFile,
   experienceKind,
+  triggerEvents,
   pageComponents,
   MAX_UNGROUPED_FIELDS,
   layoutWarnings,

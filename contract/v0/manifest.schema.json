@@ -563,21 +563,47 @@
                     "$ref": "#/$defs/identifier"
                   },
                   "on": {
-                    "description": "The item's trigger (issue #276; any catalogue event since issue #308): the event that fires it, one of the trigger catalogue (form.sent, crm.contact.created, crm.contact.tagged, crm.contact.untagged, crm.contact.field_changed, or a plugin's event declared with a contact), and the name of one of this kind's json fields holding the filter. The filter is \"*\", a value or a list of values of the event's first filter field (for form.sent a page path, up to 20; for the tag events a tag; for field_changed a field name), or an object of filter fields to a value or a list. Asking freezes it, and the card shows it in plain words.",
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "event",
-                      "filter"
-                    ],
-                    "properties": {
-                      "event": {
-                        "$ref": "#/$defs/eventType"
+                    "description": "The item's trigger (issue #276; any catalogue event since issue #308): either a fixed event with its filter field ({ event, filter }) or a list of allowed trigger events with a field holding each item's { event, filter } ({ events, field }). Each event is one of the trigger catalogue (form.sent, crm.contact.created, crm.contact.tagged, crm.contact.untagged, crm.contact.field_changed, email.clicked, email.delivered, email.bounced, email.opened, or a plugin's event declared with a contact), and filter/field names one of this kind's json fields. The filter is \"*\", a value or a list of values of the event's first filter field (for form.sent a page path, up to 20; for the tag events a tag; for field_changed a field name; for email.* an item id), or an object of filter fields to a value or a list. Asking freezes it, and the card shows it in plain words.",
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "event",
+                          "filter"
+                        ],
+                        "properties": {
+                          "event": {
+                            "$ref": "#/$defs/eventType"
+                          },
+                          "filter": {
+                            "$ref": "#/$defs/identifier"
+                          }
+                        }
                       },
-                      "filter": {
-                        "$ref": "#/$defs/identifier"
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "events",
+                          "field"
+                        ],
+                        "properties": {
+                          "events": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 32,
+                            "uniqueItems": true,
+                            "items": {
+                              "$ref": "#/$defs/eventType"
+                            }
+                          },
+                          "field": {
+                            "$ref": "#/$defs/identifier"
+                          }
+                        }
                       }
-                    }
+                    ]
                   },
                   "flow": {
                     "description": "Added since 0.7 (issue #307): one of this kind's json fields holding a flow, { steps, exits? }, run by the kernel for each person the trigger (on) fires for. Steps: send (the email in full: subject, html, text), wait (\"2 days\"), if (a condition: { event, since?, thisFlow? }, { tag } or { field, is? | in? }; then, else), loop (back to an earlier step, with max 1 to 10), end. At most 50 steps; next, then and else name a later step; every step reachable. The card shows every email, each step in plain words and the most emails one person can get. The plugin sends nothing under a flow item itself.",
