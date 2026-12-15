@@ -356,6 +356,19 @@
                 {
                   "type": "object",
                   "required": [
+                    "sleepFrom"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "sleepFrom": {
+                      "description": "Input property holding a duration (such as \"2 hours\") or a future ISO-8601 timestamp to wait until (clamped to 365 days).",
+                      "$ref": "#/$defs/identifier"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": [
                     "call"
                   ],
                   "additionalProperties": false,

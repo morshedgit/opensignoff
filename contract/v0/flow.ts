@@ -58,16 +58,25 @@ export type FlowEmail = { subject: string; html: string; text: string };
 export type FlowTemplateRef = { template: string };
 // A send step as frozen at the ask: the template's copy at that moment.
 export type FrozenFlowEmail = FlowTemplateRef & FlowEmail;
-export type FlowCondition = { event: string; since?: string; thisFlow?: boolean } | { tag: string } | { field: string; is?: FlowValue; in?: FlowValue[] };
+export type FlowCondition =
+  | { event: string; since?: string; thisFlow?: boolean }
+  | { tag: string }
+  | { field: string; is?: FlowValue; in?: FlowValue[]; gt?: number | string; gte?: number | string; lt?: number | string; lte?: number | string }
+  | { not: FlowCondition }
+  | { all: FlowCondition[] }
+  | { any: FlowCondition[] };
+export type FlowTagAction = { add?: string[]; remove?: string[] };
 type FlowValue = string | number | boolean;
 export type FlowStep<S = FlowTemplateRef> =
   | { id: string; send: S; next: string }
   | { id: string; wait: string; next: string }
+  | { id: string; tag: FlowTagAction; next: string }
   | { id: string; if: FlowCondition; then: string; else: string }
   | { id: string; loop: string; max: number; next: string }
   | { id: string; end: true };
 export type FlowExit = { event: string; thisFlow?: boolean };
-export type Flow<S = FlowTemplateRef> = { steps: FlowStep<S>[]; exits?: FlowExit[] };
+export type FlowReentry = "active" | "once";
+export type Flow<S = FlowTemplateRef> = { steps: FlowStep<S>[]; exits?: FlowExit[]; reentry?: FlowReentry };
 export type FrozenFlowSteps = Flow<FrozenFlowEmail>;
 export type FlowLimits = { maxEmails: number; maxSteps: number; maxDays: number };
 export type FlowProblem = { path: string; message: string };
@@ -75,8 +84,9 @@ export type FlowProblem = { path: string; message: string };
 const STEP_ID = /^[a-z][a-z0-9-]{0,39}$/;
 const EVENT_TYPE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 const FIELD = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39}$/;
-const KINDS = ["send", "wait", "if", "loop", "end"] as const;
-export const PLACEHOLDER = /\{\{\s*(name|first_name)\s*(?:\|([^{}|]{0,40}))?\}\}/g;
+const CORE_FIELDS = new Set(["name", "email", "phone", "notes"]);
+const KINDS = ["send", "wait", "tag", "if", "loop", "end"] as const;
+export const PLACEHOLDER = /\{\{\s*(name|first_name|email|phone|field\.[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39})\s*(?:\|([^{}|]{0,40}))?\}\}/g;
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const scalar = (v: unknown): v is FlowValue => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
@@ -104,7 +114,7 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
   if (typeof e.text !== "string" || e.text.trim() === "" || e.text.length > TEXT_MAX) bad(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
   for (const k of ["subject", "html", "text"] as const) {
     const t = e[k];
-    if (typeof t === "string" && t.replace(PLACEHOLDER, "").includes("{{")) bad(`${at}/${k}`, "the only placeholders are {{name}} and {{first_name}}, each with an optional fallback such as {{first_name|there}}");
+    if (typeof t === "string" && t.replace(PLACEHOLDER, "").includes("{{")) bad(`${at}/${k}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
   }
   return out;
 }
@@ -115,12 +125,14 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
 // may name only those. Without it (the app's card) any field is accepted.
 // `frozen`: the flow as frozen at the ask, each send step with its copy
 // (the card and the run); otherwise as written, each send step a template.
-export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: readonly string[] }; frozen?: boolean } = {}): FlowProblem[] {
+export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: readonly string[] }; fields?: ReadonlySet<string>; frozen?: boolean } = {}): FlowProblem[] {
   const own = o.own;
+  const fields = o.fields;
   const out: FlowProblem[] = [];
   const bad = (path: string, message: string) => out.push({ path, message });
   if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
-  for (const k of Object.keys(v)) if (k !== "steps" && k !== "exits") bad(`/${k}`, `a flow has only steps and exits, not ${JSON.stringify(k).slice(0, 60)}`);
+  for (const k of Object.keys(v)) if (k !== "steps" && k !== "exits" && k !== "reentry") bad(`/${k}`, `a flow has only steps, exits and reentry, not ${JSON.stringify(k).slice(0, 60)}`);
+  if (v.reentry !== undefined && v.reentry !== "active" && v.reentry !== "once") bad("/reentry", 'reentry must be "active" (default) or "once"');
   const steps = v.steps;
   if (!Array.isArray(steps) || steps.length === 0) return [...out, { path: "/steps", message: "a flow needs a list of steps" }];
   if (steps.length > FLOW_STEPS_MAX) return [...out, { path: "/steps", message: `a flow has at most ${FLOW_STEPS_MAX} steps; this one has ${steps.length}` }];
@@ -143,7 +155,7 @@ export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: re
   let sends = 0;
   (steps as Record<string, unknown>[]).forEach((s, i) => {
     const kinds = KINDS.filter((k) => k in s);
-    if (kinds.length !== 1) return bad(`/steps/${i}`, "each step is exactly one of send, wait, if, loop or end");
+    if (kinds.length !== 1) return bad(`/steps/${i}`, "each step is exactly one of send, wait, tag, if, loop or end");
     const at = `/steps/${i}`;
     switch (kinds[0]) {
       case "send": {
@@ -165,9 +177,29 @@ export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: re
         if (waitMs(s.wait) === null) bad(`${at}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
         later(i, "next", s.next);
         break;
+      case "tag": {
+        allowed(s, i, ["id", "tag", "next"]);
+        const tg = s.tag;
+        if (!obj(tg)) bad(`${at}/tag`, 'tag is { add?: ["..."], remove?: ["..."] }');
+        else {
+          for (const k of Object.keys(tg)) if (k !== "add" && k !== "remove") bad(`${at}/tag/${k}`, "tag has only add and remove");
+          const checkTags = (key: "add" | "remove") => {
+            const arr = tg[key];
+            if (arr === undefined) return;
+            if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10 || arr.some((x) => typeof x !== "string" || x.trim() === "" || x.length > 40)) {
+              bad(`${at}/tag/${key}`, `${key} is a list of 1 to 10 tags (1 to 40 characters each)`);
+            }
+          };
+          checkTags("add");
+          checkTags("remove");
+          if (tg.add === undefined && tg.remove === undefined) bad(`${at}/tag`, "tag needs add, remove, or both");
+        }
+        later(i, "next", s.next);
+        break;
+      }
       case "if":
         allowed(s, i, ["id", "if", "then", "else"]);
-        conditionProblems(s.if, `${at}/if`, i, index, own).forEach((p) => out.push(p));
+        conditionProblems(s.if, `${at}/if`, i, index, own, fields).forEach((p) => out.push(p));
         later(i, "then", s.then);
         later(i, "else", s.else);
         break;
@@ -216,10 +248,22 @@ export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: re
   return out;
 }
 
-function conditionProblems(c: unknown, at: string, i: number, index: Map<string, number>, own?: { plugin: string; fields: readonly string[] }): FlowProblem[] {
-  const shape = "a condition is { event, since?, thisFlow? }, { tag } or { field, is? | in? }; nothing else";
+function conditionProblems(c: unknown, at: string, i: number, index: Map<string, number>, own?: { plugin: string; fields: readonly string[] }, fields?: ReadonlySet<string>, depth = 0): FlowProblem[] {
+  const shape = "a condition is { event, since?, thisFlow? }, { tag }, { field, is? | in? | gt? | gte? | lt? | lte? }, { not }, { all } or { any }; nothing else";
+  if (depth > 4) return [{ path: at, message: "conditions may be nested at most 4 levels deep" }];
   if (!obj(c)) return [{ path: at, message: shape }];
   const keys = Object.keys(c);
+  if ("not" in c) {
+    if (keys.length !== 1) return [{ path: at, message: shape }];
+    return conditionProblems(c.not, `${at}/not`, i, index, own, fields, depth + 1);
+  }
+  if ("all" in c || "any" in c) {
+    const key = "all" in c ? "all" : "any";
+    if (keys.length !== 1) return [{ path: at, message: shape }];
+    const arr = c[key];
+    if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10) return [{ path: `${at}/${key}`, message: `${key} is a list of 1 to 10 conditions` }];
+    return arr.flatMap((sub, j) => conditionProblems(sub, `${at}/${key}/${j}`, i, index, own, fields, depth + 1));
+  }
   if ("event" in c) {
     if (keys.some((k) => !["event", "since", "thisFlow"].includes(k))) return [{ path: at, message: shape }];
     if (typeof c.event !== "string" || !EVENT_TYPE.test(c.event) || c.event.length > 100) return [{ path: `${at}/event`, message: "event is a dotted event name such as email.clicked" }];
@@ -235,17 +279,33 @@ function conditionProblems(c: unknown, at: string, i: number, index: Map<string,
     return [];
   }
   if ("field" in c) {
-    if (keys.some((k) => !["field", "is", "in"].includes(k)) || ("is" in c && "in" in c)) return [{ path: at, message: shape }];
-    if (typeof c.field !== "string" || !FIELD.test(c.field)) return [{ path: `${at}/field`, message: "field is <plugin>.<name>, one of the plugin's own contact fields" }];
-    if (own && (!c.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c.field.slice(own.plugin.length + 1)))) return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
+    const ops = ["is", "in", "gt", "gte", "lt", "lte"];
+    if (keys.some((k) => k !== "field" && !ops.includes(k))) return [{ path: at, message: shape }];
+    if ("is" in c && ("in" in c || "gt" in c || "gte" in c || "lt" in c || "lte" in c)) return [{ path: at, message: shape }];
+    if ("in" in c && ("gt" in c || "gte" in c || "lt" in c || "lte" in c)) return [{ path: at, message: shape }];
+    if (typeof c.field !== "string" || (!CORE_FIELDS.has(c.field) && !FIELD.test(c.field))) {
+      return [{ path: `${at}/field`, message: "field is name, email, phone, notes, or <plugin>.<name>" }];
+    }
+    if (!CORE_FIELDS.has(c.field)) {
+      if (fields) {
+        if (!fields.has(c.field)) return [{ path: `${at}/field`, message: `field ${c.field} is not a declared contact field this plugin can read` }];
+      } else if (own && (!c.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c.field.slice(own.plugin.length + 1)))) {
+        return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
+      }
+    }
     if ("is" in c && !scalar(c.is)) return [{ path: `${at}/is`, message: "is is a text, number or true or false" }];
     if ("in" in c && (!Array.isArray(c.in) || c.in.length < 1 || c.in.length > 20 || !c.in.every(scalar))) return [{ path: `${at}/in`, message: "in is a list of 1 to 20 texts, numbers or true or false" }];
+    for (const op of ["gt", "gte", "lt", "lte"] as const) {
+      if (op in c && typeof c[op] !== "string" && !(typeof c[op] === "number" && Number.isFinite(c[op]))) {
+        return [{ path: `${at}/${op}`, message: `${op} is a number or text (such as a YYYY-MM-DD date)` }];
+      }
+    }
     return [];
   }
   return [{ path: at, message: shape }];
 }
 
-const successors = (s: FlowStep<unknown>): string[] => ("send" in s || "wait" in s ? [s.next] : "if" in s ? [s.then, s.else] : "loop" in s ? [s.loop, s.next] : []);
+const successors = (s: FlowStep<unknown>): string[] => ("send" in s || "wait" in s || "tag" in s ? [s.next] : "if" in s ? [s.then, s.else] : "loop" in s ? [s.loop, s.next] : []);
 
 // The step a loop leads to, and its count: a loop goes back while it has
 // gone back fewer than `max` times in this run, then on to `next`. Counts
@@ -307,6 +367,9 @@ const EVENT_WORDS: Record<string, string> = {
   "crm.contact.untagged": "had a tag removed",
   "crm.contact.field_changed": "had a contact detail changed",
   "crm.contact.created": "was added as a contact",
+  "crm.contact.updated": "had their contact details updated",
+  "crm.contact.unsubscribed": "unsubscribed from marketing",
+  "crm.timeline.appended": "had a timeline entry recorded",
 };
 export const eventWords = (type: string): string => EVENT_WORDS[type] ?? `had the event ${type}`;
 
@@ -315,6 +378,9 @@ const showValue = (v: FlowValue) => (typeof v === "string" ? JSON.stringify(v) :
 // A condition in plain words: "they clicked a link in an email of this flow
 // since step welcome".
 export function conditionWords(c: FlowCondition): string {
+  if ("not" in c) return `not (${conditionWords(c.not)})`;
+  if ("all" in c) return c.all.map((x) => `(${conditionWords(x)})`).join(" and ");
+  if ("any" in c) return c.any.map((x) => `(${conditionWords(x)})`).join(" or ");
   if ("event" in c) {
     const what = eventWords(c.event);
     const own = c.thisFlow ? (c.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)") : "";
@@ -323,6 +389,12 @@ export function conditionWords(c: FlowCondition): string {
   if ("tag" in c) return `the contact has the tag ${JSON.stringify(c.tag)}`;
   if ("in" in c && c.in) return `the contact detail ${c.field} is one of ${c.in.map(showValue).join(", ")}`;
   if ("is" in c && c.is !== undefined) return `the contact detail ${c.field} is ${showValue(c.is)}`;
+  const cmp: string[] = [];
+  if (c.gt !== undefined) cmp.push(`greater than ${showValue(c.gt)}`);
+  if (c.gte !== undefined) cmp.push(`at least ${showValue(c.gte)}`);
+  if (c.lt !== undefined) cmp.push(`less than ${showValue(c.lt)}`);
+  if (c.lte !== undefined) cmp.push(`at most ${showValue(c.lte)}`);
+  if (cmp.length) return `the contact detail ${c.field} is ${cmp.join(" and ")}`;
   return `the contact detail ${c.field} is set`;
 }
 
@@ -330,6 +402,12 @@ export function conditionWords(c: FlowCondition): string {
 export function stepWords(s: FlowStep<FlowTemplateRef>): string {
   if ("send" in s) return `Send the email below (as template ${s.send.template} read when this was asked for), then go to step ${s.next}.`;
   if ("wait" in s) return `Wait ${s.wait}, then go to step ${s.next}.`;
+  if ("tag" in s) {
+    const parts: string[] = [];
+    if (s.tag.add?.length) parts.push(`add tag${s.tag.add.length === 1 ? "" : "s"} ${s.tag.add.map((t) => JSON.stringify(t)).join(", ")}`);
+    if (s.tag.remove?.length) parts.push(`remove tag${s.tag.remove.length === 1 ? "" : "s"} ${s.tag.remove.map((t) => JSON.stringify(t)).join(", ")}`);
+    return `Update the contact (${parts.join(" and ")}), then go to step ${s.next}.`;
+  }
   if ("if" in s) return `If ${conditionWords(s.if)}, go to step ${s.then}; otherwise go to step ${s.else}.`;
   if ("loop" in s) return `Go back to step ${s.loop}, at most ${s.max} time${s.max === 1 ? "" : "s"} in one person's run; after that, go to step ${s.next}.`;
   return "End.";
@@ -338,13 +416,26 @@ export function stepWords(s: FlowStep<FlowTemplateRef>): string {
 export const exitWords = (x: FlowExit): string => `the person ${eventWords(x.event)}${x.thisFlow ? (x.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)") : ""} [event ${x.event}]`;
 
 // The email as it goes to one person: each placeholder filled with the
-// contact's name (HTML-escaped in the html), or its fallback, or nothing.
-export function renderFlowEmail(e: FlowEmail, contact: { name: string | null }): FlowEmail {
-  const name = (contact.name ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 100);
+// contact's details (HTML-escaped in the html), or its fallback, or nothing.
+export function renderFlowEmail(
+  e: FlowEmail,
+  contact: { name: string | null; email?: string | null; phone?: string | null; fields?: Readonly<Record<string, FlowValue>> },
+): FlowEmail {
+  const clean = (s: string | null | undefined) => (s ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 200);
+  const name = clean(contact.name).slice(0, 100);
   const first = name.split(" ")[0] ?? "";
   const fill = (t: string, esc: boolean) =>
     t.replace(PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
-      const v = (which === "name" ? name : first) || (fallback ?? "").trim();
+      let raw = "";
+      if (which === "name") raw = name;
+      else if (which === "first_name") raw = first;
+      else if (which === "email") raw = clean(contact.email);
+      else if (which === "phone") raw = clean(contact.phone);
+      else if (which.startsWith("field.") && contact.fields) {
+        const fv = contact.fields[which.slice(6)];
+        raw = fv === undefined || fv === null ? "" : clean(String(fv));
+      }
+      const v = raw || (fallback ?? "").trim();
       return esc ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v;
     });
   return { subject: fill(e.subject, false), html: fill(e.html, true), text: fill(e.text, false) };

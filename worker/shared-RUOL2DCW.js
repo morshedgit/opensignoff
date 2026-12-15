@@ -6643,6 +6643,19 @@ var manifest_schema_default = {
                 {
                   type: "object",
                   required: [
+                    "sleepFrom"
+                  ],
+                  additionalProperties: false,
+                  properties: {
+                    sleepFrom: {
+                      description: 'Input property holding a duration (such as "2 hours") or a future ISO-8601 timestamp to wait until (clamped to 365 days).',
+                      $ref: "#/$defs/identifier"
+                    }
+                  }
+                },
+                {
+                  type: "object",
+                  required: [
                     "call"
                   ],
                   additionalProperties: false,
@@ -8387,7 +8400,13 @@ var scopes_default = {
       requires: [
         "crm.contacts.read"
       ],
-      description: "A contact's details changed."
+      description: "A contact's details changed.",
+      trigger: {
+        contact: "contactId",
+        fields: [],
+        any: "a contact is updated",
+        emittedBy: "the core, on every contact write that changes an existing contact"
+      }
     },
     {
       type: "crm.contact.tagged",
@@ -8457,11 +8476,46 @@ var scopes_default = {
       description: "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion."
     },
     {
+      type: "crm.contact.unsubscribed",
+      requires: [
+        "crm.contacts.read"
+      ],
+      description: "A contact unsubscribed or had marketing consent withdrawn. The payload is { contactId, channel, how }.",
+      trigger: {
+        contact: "contactId",
+        fields: [
+          {
+            name: "channel",
+            type: "string"
+          }
+        ],
+        any: "a contact unsubscribes from marketing",
+        some: "a contact unsubscribes from marketing {}",
+        emittedBy: "the core, when a contact unsubscribes or marketing consent is withdrawn"
+      }
+    },
+    {
       type: "crm.timeline.appended",
       requires: [
         "crm.timeline.read"
       ],
-      description: "An entry was added to a contact's history."
+      description: "An entry was added to a contact's history.",
+      trigger: {
+        contact: "contactId",
+        fields: [
+          {
+            name: "kind",
+            type: "string"
+          },
+          {
+            name: "source",
+            type: "string"
+          }
+        ],
+        any: "an entry is added to a contact's timeline",
+        some: "a {} entry is added to a contact's timeline",
+        emittedBy: "the core, whenever an entry is added to a contact's timeline"
+      }
     },
     {
       type: "form.sent",
@@ -12649,14 +12703,19 @@ async function updateContact(env, source, id, input2, cause = null, guard) {
 }
 var CONTACT_FIELDS = ["email", "name", "notes", "phone", "tags"];
 async function upsertContactOnce(env, source, input2, cause, how = {}) {
-  const { guard, id } = how;
+  const { guard } = how;
   if (!isPlainObject(input2)) return bad("input must be an object");
-  for (const k2 of Object.keys(input2)) if (!["email", "phone", "name", "notes", "tags", "removeTags"].includes(k2)) bad(`unknown field ${k2}`);
+  for (const k2 of Object.keys(input2)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k2)) bad(`unknown field ${k2}`);
+  const id = how.id ?? (input2.id === void 0 ? void 0 : typeof input2.id === "string" && input2.id.trim() !== "" && input2.id.length <= 100 ? input2.id.trim() : bad("id must be a contact id"));
+  const allowNull = source !== "core";
+  const clearName = allowNull && input2.name === null;
+  const clearNotes = allowNull && input2.notes === null;
+  const clearPhone = allowNull && input2.phone === null;
   const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
-  const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone) ?? bad(PHONE_BAD);
+  const phone = input2.phone === void 0 || clearPhone ? void 0 : normalizePhone(input2.phone) ?? bad(PHONE_BAD);
   if (id === void 0 && email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
-  const name = optText(input2.name, "name", LIMITS.name);
-  const notes = optText(input2.notes, "notes", LIMITS.notes);
+  const name = clearName ? void 0 : optText(input2.name, "name", LIMITS.name);
+  const notes = clearNotes ? void 0 : optText(input2.notes, "notes", LIMITS.notes);
   const removeTags = checkTags(input2.removeTags, "removeTags") ?? [];
   const tags = checkTags(input2.tags)?.filter((t4) => !removeTags.includes(t4));
   const db = await database(env);
@@ -12687,7 +12746,14 @@ async function upsertContactOnce(env, source, input2, cause, how = {}) {
   }
   const oldTags = JSON.parse(existing.tags);
   const mergedTags = [.../* @__PURE__ */ new Set([...oldTags, ...tags ?? []])].filter((t4) => !removeTags.includes(t4)).slice(0, LIMITS.tags * 2);
-  const next2 = { name: name ?? existing.name, email: email ?? existing.email, phone: phone ?? existing.phone, notes: notes ?? existing.notes, tags: JSON.stringify(mergedTags) };
+  const next2 = {
+    name: clearName ? null : name ?? existing.name,
+    email: email ?? existing.email,
+    phone: clearPhone ? null : phone ?? existing.phone,
+    notes: clearNotes ? null : notes ?? existing.notes,
+    tags: JSON.stringify(mergedTags)
+  };
+  if (next2.email === null && next2.phone === null) bad("a contact needs an email or a phone");
   if (guard && existing.email !== null && next2.email !== existing.email && await guard({ contactId: existing.id, channel: "email" })) throw new AddressKept();
   const fields = CONTACT_FIELDS.filter((k2) => next2[k2] !== existing[k2]);
   const before2 = toContact(existing);
@@ -13302,6 +13368,7 @@ async function insertWithdrawal(db, env, contactId, channel, how, recordedBy) {
     summary: w.summary(channelWords(channel)),
     data: { consentId, channel, how: w.reason, ...recordedBy ? { recordedBy } : {}, ...how === "byUserMcp" ? { via: "mcp" } : {} }
   });
+  await emitCoreEvent(env, "crm.contact.unsubscribed", { contactId, channel, how: w.reason }, null, null);
   return consentId;
 }
 var MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
@@ -13697,7 +13764,8 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
   const o3 = request.headers.get("origin");
   if (o3 !== null && o3 !== "null" && o3 !== origin) return refuse2("form.origin");
   const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data") return refuse2("form.content-type");
+  if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data" && type !== "application/json") return refuse2("form.content-type");
+  const wantsJson = type === "application/json" || (request.headers.get("accept") ?? "").toLowerCase().includes("application/json");
   const declared = request.headers.get("content-length");
   if (declared !== null && !(Number(declared) <= BODY_MAX_BYTES)) return refuse2("form.too-large");
   const bytes = await readCapped(request);
@@ -13705,7 +13773,13 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
   const values = /* @__PURE__ */ new Map();
   let params;
   try {
-    params = type === "multipart/form-data" ? await new Response(bytes, { headers: { "content-type": request.headers.get("content-type") } }).formData() : new URLSearchParams(new TextDecoder().decode(bytes));
+    if (type === "application/json") {
+      const parsed = JSON.parse(new TextDecoder().decode(bytes));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refuse2("form.malformed");
+      params = Object.entries(parsed);
+    } else {
+      params = type === "multipart/form-data" ? await new Response(bytes, { headers: { "content-type": request.headers.get("content-type") } }).formData() : new URLSearchParams(new TextDecoder().decode(bytes));
+    }
   } catch {
     return refuse2("form.malformed");
   }
@@ -13739,15 +13813,16 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
   for (const [k2, v] of values) if (!KERNEL_NAMES.has(k2)) answers[k2] = v;
   const problems = [];
   const email = (answers.email ?? "").trim();
-  if (email === "" || !normalizeEmail(email)) problems.push("Email: fill in a valid email address.");
+  const phone = (answers.phone ?? "").trim();
+  if (email === "" && phone === "") problems.push("Email: fill in a valid email address.");
+  else if (email !== "" && !normalizeEmail(email)) problems.push("Email: fill in a valid email address.");
   const name = (answers.name ?? "").trim();
   if (name.length > 200 || /[\r\n\t]/.test(name)) problems.push("Name: one line of at most 200 characters.");
-  const phone = (answers.phone ?? "").trim();
   if (problems.length) return refuse2("form.invalid", problems.map((p) => `- ${p}
 `).join(""));
   let who;
   try {
-    who = await publicFormContact(env, "core", { email, ...name ? { name } : {}, ...phone ? { phone } : {}, tags: page.form.tags });
+    who = await publicFormContact(env, "core", { ...email ? { email } : {}, ...name ? { name } : {}, ...phone ? { phone } : {}, tags: page.form.tags });
   } catch (err2) {
     return refuse2("form.invalid", `- ${errorMessage(err2)}
 `);
@@ -13775,6 +13850,12 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
   await keepValues(env, page.plugin, page.form.keep ?? [], who.contactId, answers, query);
   const sent = await emitEvent(env, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
   await recordContactEvent(env, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
+  if (wantsJson) {
+    return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
+    });
+  }
   return thanks(page.form.thanksPath);
 }
 var sha256Hex = async (text2) => hex2(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
@@ -14599,8 +14680,9 @@ var WAIT_MAX_DAYS = 365;
 var STEP_ID = /^[a-z][a-z0-9-]{0,39}$/;
 var EVENT_TYPE2 = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 var FIELD = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39}$/;
-var KINDS = ["send", "wait", "if", "loop", "end"];
-var PLACEHOLDER = /\{\{\s*(name|first_name)\s*(?:\|([^{}|]{0,40}))?\}\}/g;
+var CORE_FIELDS = /* @__PURE__ */ new Set(["name", "email", "phone", "notes"]);
+var KINDS = ["send", "wait", "tag", "if", "loop", "end"];
+var PLACEHOLDER = /\{\{\s*(name|first_name|email|phone|field\.[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39})\s*(?:\|([^{}|]{0,40}))?\}\}/g;
 var obj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var scalar = (v) => typeof v === "string" || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v);
 function waitMs(text2) {
@@ -14619,16 +14701,18 @@ function emailProblems(e3, at) {
   if (typeof e3.text !== "string" || e3.text.trim() === "" || e3.text.length > TEXT_MAX) bad14(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
   for (const k2 of ["subject", "html", "text"]) {
     const t4 = e3[k2];
-    if (typeof t4 === "string" && t4.replace(PLACEHOLDER, "").includes("{{")) bad14(`${at}/${k2}`, "the only placeholders are {{name}} and {{first_name}}, each with an optional fallback such as {{first_name|there}}");
+    if (typeof t4 === "string" && t4.replace(PLACEHOLDER, "").includes("{{")) bad14(`${at}/${k2}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
   }
   return out;
 }
 function flowProblems(v, o3 = {}) {
   const own = o3.own;
+  const fields = o3.fields;
   const out = [];
   const bad14 = (path, message3) => out.push({ path, message: message3 });
   if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
-  for (const k2 of Object.keys(v)) if (k2 !== "steps" && k2 !== "exits") bad14(`/${k2}`, `a flow has only steps and exits, not ${JSON.stringify(k2).slice(0, 60)}`);
+  for (const k2 of Object.keys(v)) if (k2 !== "steps" && k2 !== "exits" && k2 !== "reentry") bad14(`/${k2}`, `a flow has only steps, exits and reentry, not ${JSON.stringify(k2).slice(0, 60)}`);
+  if (v.reentry !== void 0 && v.reentry !== "active" && v.reentry !== "once") bad14("/reentry", 'reentry must be "active" (default) or "once"');
   const steps = v.steps;
   if (!Array.isArray(steps) || steps.length === 0) return [...out, { path: "/steps", message: "a flow needs a list of steps" }];
   if (steps.length > FLOW_STEPS_MAX) return [...out, { path: "/steps", message: `a flow has at most ${FLOW_STEPS_MAX} steps; this one has ${steps.length}` }];
@@ -14650,7 +14734,7 @@ function flowProblems(v, o3 = {}) {
   let sends = 0;
   steps.forEach((s3, i4) => {
     const kinds = KINDS.filter((k2) => k2 in s3);
-    if (kinds.length !== 1) return bad14(`/steps/${i4}`, "each step is exactly one of send, wait, if, loop or end");
+    if (kinds.length !== 1) return bad14(`/steps/${i4}`, "each step is exactly one of send, wait, tag, if, loop or end");
     const at = `/steps/${i4}`;
     switch (kinds[0]) {
       case "send": {
@@ -14672,9 +14756,29 @@ function flowProblems(v, o3 = {}) {
         if (waitMs(s3.wait) === null) bad14(`${at}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
         later(i4, "next", s3.next);
         break;
+      case "tag": {
+        allowed(s3, i4, ["id", "tag", "next"]);
+        const tg = s3.tag;
+        if (!obj(tg)) bad14(`${at}/tag`, 'tag is { add?: ["..."], remove?: ["..."] }');
+        else {
+          for (const k2 of Object.keys(tg)) if (k2 !== "add" && k2 !== "remove") bad14(`${at}/tag/${k2}`, "tag has only add and remove");
+          const checkTags2 = (key) => {
+            const arr = tg[key];
+            if (arr === void 0) return;
+            if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10 || arr.some((x2) => typeof x2 !== "string" || x2.trim() === "" || x2.length > 40)) {
+              bad14(`${at}/tag/${key}`, `${key} is a list of 1 to 10 tags (1 to 40 characters each)`);
+            }
+          };
+          checkTags2("add");
+          checkTags2("remove");
+          if (tg.add === void 0 && tg.remove === void 0) bad14(`${at}/tag`, "tag needs add, remove, or both");
+        }
+        later(i4, "next", s3.next);
+        break;
+      }
       case "if":
         allowed(s3, i4, ["id", "if", "then", "else"]);
-        conditionProblems(s3.if, `${at}/if`, i4, index, own).forEach((p) => out.push(p));
+        conditionProblems(s3.if, `${at}/if`, i4, index, own, fields).forEach((p) => out.push(p));
         later(i4, "then", s3.then);
         later(i4, "else", s3.else);
         break;
@@ -14721,10 +14825,22 @@ function flowProblems(v, o3 = {}) {
   else if (limits.maxSteps > FLOW_RUN_STEPS_MAX) bad14("/steps", `one person's run could take ${limits.maxSteps} steps; the limit is ${FLOW_RUN_STEPS_MAX}`);
   return out;
 }
-function conditionProblems(c2, at, i4, index, own) {
-  const shape = "a condition is { event, since?, thisFlow? }, { tag } or { field, is? | in? }; nothing else";
+function conditionProblems(c2, at, i4, index, own, fields, depth = 0) {
+  const shape = "a condition is { event, since?, thisFlow? }, { tag }, { field, is? | in? | gt? | gte? | lt? | lte? }, { not }, { all } or { any }; nothing else";
+  if (depth > 4) return [{ path: at, message: "conditions may be nested at most 4 levels deep" }];
   if (!obj(c2)) return [{ path: at, message: shape }];
   const keys = Object.keys(c2);
+  if ("not" in c2) {
+    if (keys.length !== 1) return [{ path: at, message: shape }];
+    return conditionProblems(c2.not, `${at}/not`, i4, index, own, fields, depth + 1);
+  }
+  if ("all" in c2 || "any" in c2) {
+    const key = "all" in c2 ? "all" : "any";
+    if (keys.length !== 1) return [{ path: at, message: shape }];
+    const arr = c2[key];
+    if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10) return [{ path: `${at}/${key}`, message: `${key} is a list of 1 to 10 conditions` }];
+    return arr.flatMap((sub, j) => conditionProblems(sub, `${at}/${key}/${j}`, i4, index, own, fields, depth + 1));
+  }
   if ("event" in c2) {
     if (keys.some((k2) => !["event", "since", "thisFlow"].includes(k2))) return [{ path: at, message: shape }];
     if (typeof c2.event !== "string" || !EVENT_TYPE2.test(c2.event) || c2.event.length > 100) return [{ path: `${at}/event`, message: "event is a dotted event name such as email.clicked" }];
@@ -14740,16 +14856,32 @@ function conditionProblems(c2, at, i4, index, own) {
     return [];
   }
   if ("field" in c2) {
-    if (keys.some((k2) => !["field", "is", "in"].includes(k2)) || "is" in c2 && "in" in c2) return [{ path: at, message: shape }];
-    if (typeof c2.field !== "string" || !FIELD.test(c2.field)) return [{ path: `${at}/field`, message: "field is <plugin>.<name>, one of the plugin's own contact fields" }];
-    if (own && (!c2.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c2.field.slice(own.plugin.length + 1)))) return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
+    const ops = ["is", "in", "gt", "gte", "lt", "lte"];
+    if (keys.some((k2) => k2 !== "field" && !ops.includes(k2))) return [{ path: at, message: shape }];
+    if ("is" in c2 && ("in" in c2 || "gt" in c2 || "gte" in c2 || "lt" in c2 || "lte" in c2)) return [{ path: at, message: shape }];
+    if ("in" in c2 && ("gt" in c2 || "gte" in c2 || "lt" in c2 || "lte" in c2)) return [{ path: at, message: shape }];
+    if (typeof c2.field !== "string" || !CORE_FIELDS.has(c2.field) && !FIELD.test(c2.field)) {
+      return [{ path: `${at}/field`, message: "field is name, email, phone, notes, or <plugin>.<name>" }];
+    }
+    if (!CORE_FIELDS.has(c2.field)) {
+      if (fields) {
+        if (!fields.has(c2.field)) return [{ path: `${at}/field`, message: `field ${c2.field} is not a declared contact field this plugin can read` }];
+      } else if (own && (!c2.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c2.field.slice(own.plugin.length + 1)))) {
+        return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
+      }
+    }
     if ("is" in c2 && !scalar(c2.is)) return [{ path: `${at}/is`, message: "is is a text, number or true or false" }];
     if ("in" in c2 && (!Array.isArray(c2.in) || c2.in.length < 1 || c2.in.length > 20 || !c2.in.every(scalar))) return [{ path: `${at}/in`, message: "in is a list of 1 to 20 texts, numbers or true or false" }];
+    for (const op of ["gt", "gte", "lt", "lte"]) {
+      if (op in c2 && typeof c2[op] !== "string" && !(typeof c2[op] === "number" && Number.isFinite(c2[op]))) {
+        return [{ path: `${at}/${op}`, message: `${op} is a number or text (such as a YYYY-MM-DD date)` }];
+      }
+    }
     return [];
   }
   return [{ path: at, message: shape }];
 }
-var successors = (s3) => "send" in s3 || "wait" in s3 ? [s3.next] : "if" in s3 ? [s3.then, s3.else] : "loop" in s3 ? [s3.loop, s3.next] : [];
+var successors = (s3) => "send" in s3 || "wait" in s3 || "tag" in s3 ? [s3.next] : "if" in s3 ? [s3.then, s3.else] : "loop" in s3 ? [s3.loop, s3.next] : [];
 function loopTarget(s3, done) {
   return done < s3.max ? { to: s3.loop, back: true } : { to: s3.next, back: false };
 }
@@ -14798,11 +14930,17 @@ var EVENT_WORDS = {
   "crm.contact.tagged": "was given a tag",
   "crm.contact.untagged": "had a tag removed",
   "crm.contact.field_changed": "had a contact detail changed",
-  "crm.contact.created": "was added as a contact"
+  "crm.contact.created": "was added as a contact",
+  "crm.contact.updated": "had their contact details updated",
+  "crm.contact.unsubscribed": "unsubscribed from marketing",
+  "crm.timeline.appended": "had a timeline entry recorded"
 };
 var eventWords = (type) => EVENT_WORDS[type] ?? `had the event ${type}`;
 var showValue = (v) => typeof v === "string" ? JSON.stringify(v) : String(v);
 function conditionWords(c2) {
+  if ("not" in c2) return `not (${conditionWords(c2.not)})`;
+  if ("all" in c2) return c2.all.map((x2) => `(${conditionWords(x2)})`).join(" and ");
+  if ("any" in c2) return c2.any.map((x2) => `(${conditionWords(x2)})`).join(" or ");
   if ("event" in c2) {
     const what = eventWords(c2.event);
     const own = c2.thisFlow ? c2.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)" : "";
@@ -14811,21 +14949,43 @@ function conditionWords(c2) {
   if ("tag" in c2) return `the contact has the tag ${JSON.stringify(c2.tag)}`;
   if ("in" in c2 && c2.in) return `the contact detail ${c2.field} is one of ${c2.in.map(showValue).join(", ")}`;
   if ("is" in c2 && c2.is !== void 0) return `the contact detail ${c2.field} is ${showValue(c2.is)}`;
+  const cmp = [];
+  if (c2.gt !== void 0) cmp.push(`greater than ${showValue(c2.gt)}`);
+  if (c2.gte !== void 0) cmp.push(`at least ${showValue(c2.gte)}`);
+  if (c2.lt !== void 0) cmp.push(`less than ${showValue(c2.lt)}`);
+  if (c2.lte !== void 0) cmp.push(`at most ${showValue(c2.lte)}`);
+  if (cmp.length) return `the contact detail ${c2.field} is ${cmp.join(" and ")}`;
   return `the contact detail ${c2.field} is set`;
 }
 function stepWords(s3) {
   if ("send" in s3) return `Send the email below (as template ${s3.send.template} read when this was asked for), then go to step ${s3.next}.`;
   if ("wait" in s3) return `Wait ${s3.wait}, then go to step ${s3.next}.`;
+  if ("tag" in s3) {
+    const parts = [];
+    if (s3.tag.add?.length) parts.push(`add tag${s3.tag.add.length === 1 ? "" : "s"} ${s3.tag.add.map((t4) => JSON.stringify(t4)).join(", ")}`);
+    if (s3.tag.remove?.length) parts.push(`remove tag${s3.tag.remove.length === 1 ? "" : "s"} ${s3.tag.remove.map((t4) => JSON.stringify(t4)).join(", ")}`);
+    return `Update the contact (${parts.join(" and ")}), then go to step ${s3.next}.`;
+  }
   if ("if" in s3) return `If ${conditionWords(s3.if)}, go to step ${s3.then}; otherwise go to step ${s3.else}.`;
   if ("loop" in s3) return `Go back to step ${s3.loop}, at most ${s3.max} time${s3.max === 1 ? "" : "s"} in one person's run; after that, go to step ${s3.next}.`;
   return "End.";
 }
 var exitWords = (x2) => `the person ${eventWords(x2.event)}${x2.thisFlow ? x2.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)" : ""} [event ${x2.event}]`;
 function renderFlowEmail(e3, contact2) {
-  const name = (contact2.name ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 100);
+  const clean = (s3) => (s3 ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 200);
+  const name = clean(contact2.name).slice(0, 100);
   const first = name.split(" ")[0] ?? "";
   const fill = (t4, esc3) => t4.replace(PLACEHOLDER, (_m, which, fallback) => {
-    const v = (which === "name" ? name : first) || (fallback ?? "").trim();
+    let raw = "";
+    if (which === "name") raw = name;
+    else if (which === "first_name") raw = first;
+    else if (which === "email") raw = clean(contact2.email);
+    else if (which === "phone") raw = clean(contact2.phone);
+    else if (which.startsWith("field.") && contact2.fields) {
+      const fv = contact2.fields[which.slice(6)];
+      raw = fv === void 0 || fv === null ? "" : clean(String(fv));
+    }
+    const v = raw || (fallback ?? "").trim();
     return esc3 ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v;
   });
   return { subject: fill(e3.subject, false), html: fill(e3.html, true), text: fill(e3.text, false) };
@@ -14838,6 +14998,7 @@ var bad6 = (m) => {
   throw new TriggerInputError(m);
 };
 var FORM_SENT = "form.sent";
+var EXTERNAL_CAUSE_EVENTS = /* @__PURE__ */ new Set(["form.sent", "email.clicked", "email.delivered", "email.bounced", "email.opened"]);
 var CORE_CONTACT_FIELDS = ["name", "email", "phone", "notes"];
 var VALUE_MAX = 200;
 async function catalogueRow(env, type, m) {
@@ -14868,7 +15029,7 @@ async function freezeTrigger(env, owner, m, on, value) {
   const held = effectiveScopes(m.scopes);
   const missing = entry.requires.filter((s3) => !held.includes(s3));
   if (event === FORM_SENT) return freezeForm(env, owner, missing.length === 0, filterValue);
-  if (missing.length) bad6(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
+  if (missing.length && !holdsOwnScope(held, event)) bad6(`plugin ${owner} does not hold ${missing.join(" and ")}, which ${event} needs, so it never receives it. Add the scope through an upgrade. Nothing was queued.`);
   const frozen = { event, filter: filterValue === "*" ? "*" : await eventFilter(env, entry, filterValue) };
   if (!knownTrigger(frozen)) bad6(`the trigger in ${triggerField(on)} cannot be shown in plain words on the card. Nothing was queued.`);
   return frozen;
@@ -14981,7 +15142,7 @@ async function contactFilters(env) {
 async function searchContacts(env, input2, by, now = Date.now()) {
   if (!isObj(input2)) bad7("the search must be an object");
   const s3 = input2;
-  for (const k2 of Object.keys(s3)) if (!["tags", "fields", "event", "limit"].includes(k2)) bad7(`unknown search field ${k2}`);
+  for (const k2 of Object.keys(s3)) if (!["tags", "excludeTags", "hasEmail", "hasPhone", "createdAfter", "createdBefore", "fields", "event", "limit"].includes(k2)) bad7(`unknown search field ${k2}`);
   const where = [];
   const binds = [];
   if (s3.tags !== void 0) {
@@ -14991,6 +15152,33 @@ async function searchContacts(env, input2, by, now = Date.now()) {
       binds.push(short(t4, "a tag", 60));
     }
   }
+  if (s3.excludeTags !== void 0) {
+    if (!Array.isArray(s3.excludeTags) || s3.excludeTags.length > 20) bad7("excludeTags must be a list of at most 20 tags");
+    for (const t4 of s3.excludeTags) {
+      where.push("NOT EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)");
+      binds.push(short(t4, "a tag", 60));
+    }
+  }
+  if (s3.hasEmail !== void 0) {
+    if (typeof s3.hasEmail !== "boolean") bad7("hasEmail must be true or false");
+    where.push(s3.hasEmail ? "c.email IS NOT NULL AND c.email != ''" : "(c.email IS NULL OR c.email = '')");
+  }
+  if (s3.hasPhone !== void 0) {
+    if (typeof s3.hasPhone !== "boolean") bad7("hasPhone must be true or false");
+    where.push(s3.hasPhone ? "c.phone IS NOT NULL AND c.phone != ''" : "(c.phone IS NULL OR c.phone = '')");
+  }
+  if (s3.createdAfter !== void 0) {
+    const ts = short(s3.createdAfter, "createdAfter", 40);
+    if (!Number.isFinite(Date.parse(ts))) bad7("createdAfter must be an ISO timestamp");
+    where.push("c.created_at >= ?");
+    binds.push(ts);
+  }
+  if (s3.createdBefore !== void 0) {
+    const ts = short(s3.createdBefore, "createdBefore", 40);
+    if (!Number.isFinite(Date.parse(ts))) bad7("createdBefore must be an ISO timestamp");
+    where.push("c.created_at <= ?");
+    binds.push(ts);
+  }
   if (s3.fields !== void 0) {
     if (!Array.isArray(s3.fields) || s3.fields.length > 10) bad7("fields must be a list of at most 10 conditions");
     const declared = /* @__PURE__ */ new Map();
@@ -14998,22 +15186,34 @@ async function searchContacts(env, input2, by, now = Date.now()) {
     for (const f3 of s3.fields) {
       if (!isObj(f3)) bad7("each field condition must be an object");
       const key = short(f3.field, "field", 81);
-      if (by && !key.startsWith(`${by.plugin}.`)) bad7(`${key} is not one of this plugin's contact fields; a plugin searches only its own (${by.plugin}.<field>)`);
       const decl = declared.get(key) ?? bad7(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
       const type = decl.type;
       const dot = key.indexOf(".");
       const base2 = `SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = ?${decl.options ? " AND v.text_value IN (SELECT value FROM json_each(?))" : ""}`;
       binds.push(key.slice(0, dot), key.slice(dot + 1), type, ...decl.options ? [JSON.stringify(decl.options)] : []);
       const num = type === "number" || type === "boolean";
-      if (f3.is !== void 0 && f3.in !== void 0) bad7(`${key}: give is or in, not both`);
+      const col = num ? "v.num_value" : "v.text_value";
+      const cmp = ["gt", "gte", "lt", "lte"].filter((op) => f3[op] !== void 0);
+      if ((f3.is !== void 0 ? 1 : 0) + (f3.in !== void 0 ? 1 : 0) + (cmp.length ? 1 : 0) > 1) bad7(`${key}: give is, in, or range bounds (gt/gte/lt/lte)`);
       if (f3.is !== void 0) {
         if (!["string", "number", "boolean"].includes(typeof f3.is)) bad7(`${key}: is must be text, a number or true or false`);
-        where.push(`EXISTS (${base2} AND ${num ? "v.num_value" : "v.text_value"} = ?)`);
+        where.push(`EXISTS (${base2} AND ${col} = ?)`);
         binds.push(typeof f3.is === "boolean" ? f3.is ? 1 : 0 : f3.is);
       } else if (f3.in !== void 0) {
-        if (!Array.isArray(f3.in) || f3.in.length < 1 || f3.in.length > 50 || f3.in.some((x2) => typeof x2 !== "string")) bad7(`${key}: in must be a list of 1 to 50 values`);
-        where.push(`EXISTS (${base2} AND v.text_value IN (SELECT value FROM json_each(?)))`);
-        binds.push(JSON.stringify(f3.in));
+        if (!Array.isArray(f3.in) || f3.in.length < 1 || f3.in.length > 50 || f3.in.some((x2) => !["string", "number", "boolean"].includes(typeof x2))) bad7(`${key}: in must be a list of 1 to 50 values`);
+        const vals = f3.in.map((x2) => typeof x2 === "boolean" ? x2 ? 1 : 0 : x2);
+        where.push(`EXISTS (${base2} AND ${col} IN (SELECT value FROM json_each(?)))`);
+        binds.push(JSON.stringify(vals));
+      } else if (cmp.length) {
+        const sqlOps = { gt: ">", gte: ">=", lt: "<", lte: "<=" };
+        const clauses = [];
+        for (const op of cmp) {
+          const val = f3[op];
+          if (typeof val !== "string" && !(typeof val === "number" && Number.isFinite(val))) bad7(`${key}: ${op} must be a number or text`);
+          clauses.push(`${col} ${sqlOps[op]} ?`);
+          binds.push(val);
+        }
+        where.push(`EXISTS (${base2} AND ${clauses.join(" AND ")})`);
       } else {
         where.push(`EXISTS (${base2} AND (v.text_value IS NOT NULL OR v.num_value IS NOT NULL))`);
       }
@@ -15574,6 +15774,19 @@ async function listThings(env, kind, o3 = {}) {
     where.push("name LIKE ? ESCAPE '\\'");
     binds.push(`%${o3.text.replace(/[\\%_]/g, (c2) => `\\${c2}`)}%`);
   }
+  if (o3.where && typeof o3.where === "object" && !Array.isArray(o3.where)) {
+    const entries = Object.entries(o3.where).slice(0, 5);
+    for (const [k2, v] of entries) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k2)) continue;
+      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
+      where.push(`json_extract(data, '$.${k2}') = ?`);
+      binds.push(typeof v === "boolean" ? v ? 1 : 0 : v);
+    }
+  }
+  if (typeof o3.linkedTo === "string" && o3.linkedTo) {
+    where.push("EXISTS (SELECT 1 FROM thing_links l WHERE l.from_id = things.id AND l.to_id = ?)");
+    binds.push(o3.linkedTo);
+  }
   let order = "name, id";
   if (o3.order === "updated") {
     order = "updated_at DESC, id DESC";
@@ -15790,9 +16003,9 @@ function thingView(t4, kind) {
   }
   return { id: t4.id, kind: t4.kind, owner: t4.owner, name: untrustedText(t4.name, source), data, createdBy: t4.createdBy, createdAt: t4.createdAt, updatedBy: t4.updatedBy, updatedAt: t4.updatedAt, revision: t4.revision };
 }
-function plainData(t4, kind, reader) {
+function plainData(t4, kind, reader, canReadMedia = false) {
   const out = {};
-  for (const f3 of kind.fields) if (t4.data[f3.name] !== void 0 && !(f3.type === "image" && reader !== void 0 && reader !== kind.owner)) out[f3.name] = t4.data[f3.name];
+  for (const f3 of kind.fields) if (t4.data[f3.name] !== void 0 && !(f3.type === "image" && reader !== void 0 && reader !== kind.owner && !canReadMedia)) out[f3.name] = t4.data[f3.name];
   return out;
 }
 var PEOPLE_SHOWN = 3;
@@ -16069,18 +16282,24 @@ async function askItem(env, plugin, input2, runBy) {
   let flow = null;
   if (ap.flow !== void 0) {
     const value = item.data[ap.flow];
+    const scopes = effectiveScopes(m.scopes);
     const own = { plugin: owner, fields: (m.contactFields ?? []).map((f3) => f3.name) };
+    const allowedFields = scopes.includes("crm.contacts.read") ? new Set((await installedPlugins(env)).flatMap((p) => (p.manifest.contactFields ?? []).map((f3) => `${p.name}.${f3.name}`))) : new Set(own.fields.map((f3) => `${owner}.${f3}`));
     const notValid = (problems2) => bad10(`the flow in ${ap.flow} is not valid: ${problems2.slice(0, 5).map((p) => `${p.path || "/"}: ${p.message}`).join("; ")}. Nothing was queued.`);
-    const problems = flowProblems(value, { own });
+    const problems = flowProblems(value, { own, fields: allowedFields });
     if (problems.length) notValid(problems);
+    const canReadStore = scopes.includes("store.read");
     const written = value;
+    if (written.steps.some((s3) => "tag" in s3) && !scopes.includes("crm.contacts.write")) {
+      bad10(`the flow in ${ap.flow} has a tag step, which requires the scope crm.contacts.write. Nothing was queued.`);
+    }
     const copies = /* @__PURE__ */ new Map();
     const missing2 = [];
     for (const [i4, s3] of written.steps.entries()) {
       if (!("send" in s3) || copies.has(s3.send.template)) continue;
       const t4 = await getThing(env, s3.send.template);
-      if (!t4 || !t4.kind.startsWith(`${owner}.`)) {
-        missing2.push({ path: `/steps/${i4}/send/template`, message: `${s3.send.template} is not an item of one of plugin ${owner}'s own kinds` });
+      if (!t4 || !t4.kind.startsWith(`${owner}.`) && !canReadStore) {
+        missing2.push({ path: `/steps/${i4}/send/template`, message: !t4 ? `${s3.send.template} is not an item in the store` : `${s3.send.template} is not an item of one of plugin ${owner}'s own kinds (add store.read to use another plugin's template)` });
         continue;
       }
       const copy = { subject: t4.data.subject, html: t4.data.html, text: t4.data.text };
@@ -16319,7 +16538,7 @@ async function sendUnder(env, plugin, input2, cause) {
   if (trigger) {
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at, chain FROM events WHERE id = ?").bind(cause.eventId).first() : null;
     if (!ev || ev.type !== trigger.event) bad10(`this item sends only when its trigger fires: while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
-    if (ev && ev.type !== "form.sent" && ev.caused_by === plugin) bad10(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
+    if (ev && !EXTERNAL_CAUSE_EVENTS.has(ev.type) && ev.caused_by === plugin) bad10(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
     if (JSON.parse(ev.chain).includes(plugin)) bad10(`this ${ev.type} event was caused by plugin ${plugin}'s own handling of an earlier event, so it does not fire its items`);
     const payload = JSON.parse(ev.payload);
     const m = await plugins(env, plugin).manifest();
@@ -16368,7 +16587,30 @@ async function sendFlowStep(env, run, email, pass) {
   if (!row || row.state !== "active") return { status: "cancelled", reason: row?.reason ?? "The approval no longer holds." };
   const contact2 = await getContact(env, run.contactId);
   if (!contact2?.email) return { status: "skipped", reason: "The contact was deleted or has no email address." };
-  const out = renderFlowEmail(email, { name: contact2.name?.text ?? null });
+  const fieldRefs = /* @__PURE__ */ new Set();
+  for (const t4 of [email.subject, email.html, email.text]) {
+    for (const m of t4.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));
+  }
+  const fields = {};
+  if (fieldRefs.size > 0) {
+    const rm = await plugins(env, run.plugin).manifest();
+    const canReadAll = !!rm && effectiveScopes(rm.scopes).includes("crm.contacts.read");
+    const byPlugin = /* @__PURE__ */ new Map();
+    for (const ref of fieldRefs) {
+      const dot = ref.indexOf(".");
+      if (dot <= 0) continue;
+      const fp = ref.slice(0, dot);
+      if (fp !== run.plugin && !canReadAll) continue;
+      (byPlugin.get(fp) ?? byPlugin.set(fp, []).get(fp)).push(ref.slice(dot + 1));
+    }
+    for (const [fp, names] of byPlugin) {
+      const fm = fp === run.plugin ? rm : await plugins(env, fp).manifest();
+      if (!fm) continue;
+      const vals = await getOwnFields(env, fm, contact2.id) ?? {};
+      for (const fn of names) if (vals[fn] !== void 0) fields[`${fp}.${fn}`] = vals[fn];
+    }
+  }
+  const out = renderFlowEmail(email, { name: contact2.name?.text ?? null, email: contact2.email, phone: contact2.phone, fields });
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all()).results;
   const sendId = crypto.randomUUID();
   const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)").bind(sendId, row.id, run.itemId, run.plugin, contact2.id, contact2.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact2.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, (/* @__PURE__ */ new Date()).toISOString()).run();
@@ -16828,10 +17070,16 @@ async function walkFlow(flow, io) {
     } else if ("wait" in s3) {
       await io.sleep(`wait ${tag}`, waitMs(s3.wait));
       cur = s3.next;
+    } else if ("tag" in s3) {
+      await io.once(`tag ${tag}`, async () => {
+        if (io.tag) await io.tag(s3.tag);
+      });
+      cur = s3.next;
     } else if ("if" in s3) {
       const c2 = s3.if;
-      const since = "event" in c2 && c2.since !== void 0 ? lastRan.get(c2.since) ?? started : started;
-      const yes = await io.once(`if ${tag}`, () => io.holds(c2, since));
+      const sinceOf = (stepId) => stepId !== void 0 ? lastRan.get(stepId) ?? started : started;
+      const since = "event" in c2 ? sinceOf(c2.since) : started;
+      const yes = await io.once(`if ${tag}`, () => io.holds(c2, since, sinceOf));
       cur = yes ? s3.then : s3.else;
     } else {
       const done = loops.get(cur) ?? 0;
@@ -16863,13 +17111,14 @@ async function startFlowsFor(env, ev) {
       if (ev.event.type === "form.sent") {
         if (ev.causedBy !== r3.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
       } else {
-        if (ev.causedBy === r3.plugin || ev.chain.includes(r3.plugin)) continue;
-        if (!eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s3) => scopes.includes(s3))) continue;
+        if (!EXTERNAL_CAUSE_EVENTS.has(ev.event.type) && (ev.causedBy === r3.plugin || ev.chain.includes(r3.plugin))) continue;
+        const ownAllowed = ev.causedBy === r3.plugin && holdsOwnScope(scopes, ev.event.type);
+        if (!ownAllowed && !eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s3) => scopes.includes(s3))) continue;
       }
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
-      const maxDays = JSON.parse(r3.flow).maxDays;
-      const id = await startFlowRun(env, { approvalId: r3.id, itemId: r3.item_id, plugin: r3.plugin, contactId, eventId: ev.event.eventId }, trigger, maxDays);
+      const frozen = JSON.parse(r3.flow);
+      const id = await startFlowRun(env, { approvalId: r3.id, itemId: r3.item_id, plugin: r3.plugin, contactId, eventId: ev.event.eventId }, trigger, frozen.maxDays, frozen.flow.reentry);
       if (id) started.push(id);
     } catch (err2) {
       console.error(`could not start the flow of approval ${r3.id}: ${errorMessage(err2)}`);
@@ -16878,11 +17127,15 @@ async function startFlowsFor(env, ev) {
   }
   return started;
 }
-async function startFlowRun(env, ref, trigger, maxDays) {
+async function startFlowRun(env, ref, trigger, maxDays, reentry = "active") {
   const id = `f-${await sha256(`${ref.itemId}
 ${ref.eventId}
 ${ref.contactId}`)}`;
   const db = await database(env);
+  if (reentry === "once") {
+    const prior = await db.prepare("SELECT 1 AS x FROM flow_runs WHERE item_id = ? AND contact_id = ? LIMIT 1").bind(ref.itemId, ref.contactId).first();
+    if (prior) return null;
+  }
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const staleBefore = new Date(Date.now() - maxDays * 864e5 - STALE_MARGIN_MS).toISOString();
   await db.prepare("UPDATE flow_runs SET state = 'exited', reason = 'the run stopped without finishing (stale)', updated_at = ? WHERE item_id = ? AND contact_id = ? AND state IN ('running', 'waiting') AND started_at < ?").bind(now, ref.itemId, ref.contactId, staleBefore).run();
@@ -16927,18 +17180,49 @@ async function stopReason(env, run, flow, step, since) {
   await setRun(env, run.id, "running", step);
   return null;
 }
-async function conditionHolds(env, run, c2, since) {
-  if ("event" in c2) return contactEventSince(env, run.contact_id, c2.event, since, c2.thisFlow ? run.item_id : void 0);
+async function conditionHolds(env, run, c2, since, sinceOf) {
+  if ("not" in c2) return !await conditionHolds(env, run, c2.not, since, sinceOf);
+  if ("all" in c2) {
+    for (const sub of c2.all) if (!await conditionHolds(env, run, sub, since, sinceOf)) return false;
+    return true;
+  }
+  if ("any" in c2) {
+    for (const sub of c2.any) if (await conditionHolds(env, run, sub, since, sinceOf)) return true;
+    return false;
+  }
+  if ("event" in c2) {
+    const s3 = sinceOf ? sinceOf(c2.since) : since;
+    return contactEventSince(env, run.contact_id, c2.event, s3, c2.thisFlow ? run.item_id : void 0);
+  }
   const contact2 = await getContact(env, run.contact_id);
   if (!contact2) return false;
   if ("tag" in c2) return contact2.tags.includes(c2.tag);
-  const m = await plugins(env, run.plugin).manifest();
-  if (!m || !c2.field.startsWith(`${run.plugin}.`)) return false;
-  const values = await getOwnFields(env, m, contact2.id) ?? {};
-  const v = values[c2.field.slice(run.plugin.length + 1)];
-  if (v === void 0 || v === null) return false;
+  let v;
+  if (c2.field === "name") v = contact2.name?.text ?? null;
+  else if (c2.field === "email") v = contact2.email;
+  else if (c2.field === "phone") v = contact2.phone;
+  else if (c2.field === "notes") v = contact2.notes?.text ?? null;
+  else {
+    const dot = c2.field.indexOf(".");
+    if (dot <= 0) return false;
+    const fieldPlugin = c2.field.slice(0, dot);
+    const fieldName = c2.field.slice(dot + 1);
+    if (fieldPlugin !== run.plugin) {
+      const rm = await plugins(env, run.plugin).manifest();
+      if (!rm || !effectiveScopes(rm.scopes).includes("crm.contacts.read")) return false;
+    }
+    const fm = await plugins(env, fieldPlugin).manifest();
+    if (!fm) return false;
+    const values = await getOwnFields(env, fm, contact2.id) ?? {};
+    v = values[fieldName];
+  }
+  if (v === void 0 || v === null || v === "") return false;
   if ("in" in c2 && c2.in) return c2.in.includes(v);
   if ("is" in c2 && c2.is !== void 0) return v === c2.is;
+  if (c2.gt !== void 0 && !(v > c2.gt)) return false;
+  if (c2.gte !== void 0 && !(v >= c2.gte)) return false;
+  if (c2.lt !== void 0 && !(v < c2.lt)) return false;
+  if (c2.lte !== void 0 && !(v <= c2.lte)) return false;
   return true;
 }
 async function runFlow(env, event, step) {
@@ -16997,7 +17281,19 @@ async function runFlowSteps(env, id, step) {
         }
         return true;
       },
-      holds: (c2, since) => conditionHolds(env, run, c2, since)
+      tag: async (action) => {
+        const m = await plugins(env, run.plugin).manifest();
+        if (!m || !effectiveScopes(m.scopes).includes("crm.contacts.write")) return;
+        const contact2 = await getContact(env, run.contact_id);
+        if (!contact2 || !contact2.email && !contact2.phone) return;
+        await upsertContact(
+          env,
+          run.plugin,
+          { ...contact2.email ? { email: contact2.email } : { phone: contact2.phone }, ...action.add ? { tags: action.add } : {}, ...action.remove ? { removeTags: action.remove } : {} },
+          null
+        );
+      },
+      holds: (c2, since, sinceOf) => conditionHolds(env, run, c2, since, sinceOf)
     });
   }
   await step.do("finish", async () => {
@@ -17099,6 +17395,7 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
     const where = (i4) => `Workflow ${workflow}, step ${i4 + 1} of ${n3}`;
     const log2 = (name, kind, message3, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message3, { instanceId: id, workflow, ...data }));
     await log2("log start", "workflow.started", `Workflow ${workflow} started with ${n3} steps.`);
+    let prev = void 0;
     for (let i4 = 0; i4 < steps.length; i4++) {
       const s3 = steps[i4];
       const blocked = await step.do(`check ${i4}`, async () => stillAllowed(this.env, plugin, workflow, id));
@@ -17114,11 +17411,26 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
         await step.sleep(`sleep ${i4}`, testSleepMs(parseDuration(s3.sleep) ?? 1e3, this.env));
         continue;
       }
+      if ("sleepFrom" in s3) {
+        const raw = input2[s3.sleepFrom];
+        const ms = typeof raw === "string" ? parseDuration(raw) ?? (Number.isFinite(Date.parse(raw)) ? Math.max(1e3, Math.min(MAX_WAIT_MS, Date.parse(raw) - Date.now())) : null) : null;
+        if (ms !== null) {
+          await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
+          await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting until ${String(raw).slice(0, 60)}.`, { step: i4 + 1 });
+          await step.sleep(`sleep ${i4}`, testSleepMs(ms, this.env));
+        }
+        continue;
+      }
+      const stepInput = prev;
       const r3 = await step.do(`call ${i4} ${s3.call}`, ONCE2, async () => {
         await setPhase(this.env, id, "running");
         try {
-          const res = await plugins(this.env, plugin).callAction(s3.call, input2, { origin: "workflow" }, cause, startedBy);
-          return res.ok ? {} : { failed: res.error };
+          const m = await plugins(this.env, plugin).manifest();
+          const act = m?.actions.find((a2) => a2.name === s3.call);
+          const acceptsPrev = stepInput !== void 0 && !!act && Object.hasOwn(act.inputSchema?.properties ?? {}, "_prev");
+          const payload = acceptsPrev ? { ...input2, _prev: stepInput } : input2;
+          const res = await plugins(this.env, plugin).callAction(s3.call, payload, { origin: "workflow" }, cause, startedBy);
+          return res.ok ? { ...res.result !== void 0 ? { resultJson: JSON.stringify(res.result) } : {} } : { failed: res.error };
         } catch (err2) {
           return { failed: errorMessage(err2) };
         }
@@ -17129,6 +17441,7 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
         await log2(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} failed, so the workflow ended. The error is in the details.`, { step: i4 + 1, error: pluginText(r3.failed) });
         return out;
       }
+      prev = r3.resultJson !== void 0 ? JSON.parse(r3.resultJson) : void 0;
       await log2(`log ${i4} call`, "workflow.ran", `${where(i4)}: ran action ${s3.call}.`, { step: i4 + 1, action: s3.call });
     }
     await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
@@ -18711,7 +19024,12 @@ async function storeCall(fn) {
 var StoreStub = class extends WorkerEntrypoint {
   async plain(t4) {
     const kind = await kindNamed(this.env, t4.kind);
-    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind, this.ctx.props.plugin), revision: t4.revision, updatedAt: t4.updatedAt };
+    let canReadMedia = kind.owner === this.ctx.props.plugin;
+    if (!canReadMedia) {
+      const m = await plugins(this.env, this.ctx.props.plugin).manifest();
+      canReadMedia = !!m && effectiveScopes(m.scopes).includes("media.read");
+    }
+    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind, this.ctx.props.plugin, canReadMedia), revision: t4.revision, updatedAt: t4.updatedAt };
   }
   async list(kind, options) {
     await admit(this.env, this.ctx.props, "STORE", "list");
@@ -19192,11 +19510,16 @@ var ANY = ["owner", "marketer", "staff"];
 var EXPERIENCE_OPS = {
   "MEDIA.list": { binding: "MEDIA", method: "list", roles: ANY },
   "MEDIA.get": { binding: "MEDIA", method: "get", roles: ANY },
+  "MEDIA.getFileFields": { binding: "MEDIA", method: "getFileFields", roles: ANY },
   "CRM.getContact": { binding: "CRM", method: "getContact", roles: ANY },
   "CRM.findContacts": { binding: "CRM", method: "findContacts", roles: ANY },
   "CRM.searchContacts": { binding: "CRM", method: "searchContacts", roles: ANY },
+  "CRM.getContactFields": { binding: "CRM", method: "getContactFields", roles: ANY },
+  "CRM.getHistory": { binding: "CRM", method: "getHistory", roles: ANY },
   "STORE.list": { binding: "STORE", method: "list", roles: ANY },
-  "STORE.get": { binding: "STORE", method: "get", roles: ANY }
+  "STORE.get": { binding: "STORE", method: "get", roles: ANY },
+  "GATE.status": { binding: "GATE", method: "status", roles: ANY },
+  "APPROVALS.list": { binding: "APPROVALS", method: "list", roles: ANY }
 };
 var isExperienceOp = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
 var EXPERIENCE_WRITES = { "CRM.updateContact": { mount: "contact.editor", scope: "crm.contacts.write" } };
@@ -19244,7 +19567,7 @@ function channelRefusal(m, experience, call, role) {
   if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
   return null;
 }
-var READS = /* @__PURE__ */ new Set(["media.read", "crm.contacts.read", "store.read"]);
+var READS = /* @__PURE__ */ new Set(["media.read", "media.fields", "crm.contacts.read", "crm.fields.write", "crm.timeline.read", "store.read", "gate.send", "approvals.request"]);
 var FILE_WRITE_ROLES = ["owner", "marketer"];
 function fileSaveRefusal(m, experience, role) {
   const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);

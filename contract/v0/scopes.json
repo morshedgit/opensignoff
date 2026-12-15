@@ -33,7 +33,13 @@
       "requires": [
         "crm.contacts.read"
       ],
-      "description": "A contact's details changed."
+      "description": "A contact's details changed.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [],
+        "any": "a contact is updated",
+        "emittedBy": "the core, on every contact write that changes an existing contact"
+      }
     },
     {
       "type": "crm.contact.tagged",
@@ -103,11 +109,46 @@
       "description": "An Owner deleted a contact on the person's request. Delete everything you keep about it; handling this without an error confirms the deletion."
     },
     {
+      "type": "crm.contact.unsubscribed",
+      "requires": [
+        "crm.contacts.read"
+      ],
+      "description": "A contact unsubscribed or had marketing consent withdrawn. The payload is { contactId, channel, how }.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "channel",
+            "type": "string"
+          }
+        ],
+        "any": "a contact unsubscribes from marketing",
+        "some": "a contact unsubscribes from marketing {}",
+        "emittedBy": "the core, when a contact unsubscribes or marketing consent is withdrawn"
+      }
+    },
+    {
       "type": "crm.timeline.appended",
       "requires": [
         "crm.timeline.read"
       ],
-      "description": "An entry was added to a contact's history."
+      "description": "An entry was added to a contact's history.",
+      "trigger": {
+        "contact": "contactId",
+        "fields": [
+          {
+            "name": "kind",
+            "type": "string"
+          },
+          {
+            "name": "source",
+            "type": "string"
+          }
+        ],
+        "any": "an entry is added to a contact's timeline",
+        "some": "a {} entry is added to a contact's timeline",
+        "emittedBy": "the core, whenever an entry is added to a contact's timeline"
+      }
     },
     {
       "type": "form.sent",

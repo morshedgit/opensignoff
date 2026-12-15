@@ -129,12 +129,15 @@ export interface ContactQuery {
 }
 
 export interface ContactInput {
-  // At least one of email or phone; the kernel matches an existing contact by
-  // email first, then phone.
+  // Optional contact id to update an existing contact directly without
+  // matching by email/phone.
+  readonly id?: string;
+  // At least one of email or phone (unless id is given); the kernel matches an
+  // existing contact by email first, then phone.
   readonly email?: string;
-  readonly phone?: string;
-  readonly name?: string;
-  readonly notes?: string;
+  readonly phone?: string | null;
+  readonly name?: string | null;
+  readonly notes?: string | null;
   // Added to the contact's tags.
   readonly tags?: string[];
   // Added since 0.7 (issue #308): taken off the contact's tags, after
@@ -174,7 +177,12 @@ export interface HistoryInput {
 // counts up to 100,000.
 export interface ContactSearch {
   readonly tags?: readonly string[];
-  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly string[] }[];
+  readonly excludeTags?: readonly string[];
+  readonly hasEmail?: boolean;
+  readonly hasPhone?: boolean;
+  readonly createdAfter?: Timestamp;
+  readonly createdBefore?: Timestamp;
+  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly (string | number | boolean)[]; readonly gt?: number | string; readonly gte?: number | string; readonly lt?: number | string; readonly lte?: number | string }[];
   readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };
   readonly limit?: number;
 }
@@ -605,7 +613,7 @@ export interface StoredThing {
 }
 export interface StoreRead {
   // Most recently changed first, at most 100 at a time.
-  list(kind: string, options?: { text?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;
+  list(kind: string, options?: { text?: string; where?: Readonly<Record<string, string | number | boolean>>; linkedTo?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;
   get(kind: string, id: string): Promise<StoredThing | null>;
 }
 export interface StoreWrite {
@@ -770,7 +778,19 @@ export type ExperienceContext = {
 // worker.ts (MEDIA: media.read; CRM: crm.contacts.read; STORE: store.read).
 // In MEDIA results a raster image's previewUrl is signed for 10 minutes so
 // an <img> in the frame can load it.
-export type ExperienceOp = "MEDIA.list" | "MEDIA.get" | "CRM.getContact" | "CRM.findContacts" | "CRM.searchContacts" | "STORE.list" | "STORE.get";
+export type ExperienceOp =
+  | "MEDIA.list"
+  | "MEDIA.get"
+  | "MEDIA.getFileFields"
+  | "CRM.getContact"
+  | "CRM.findContacts"
+  | "CRM.searchContacts"
+  | "CRM.getContactFields"
+  | "CRM.getHistory"
+  | "STORE.list"
+  | "STORE.get"
+  | "GATE.status"
+  | "APPROVALS.list";
 
 export interface ExperienceApi {
   // Resolves once the app has connected the frame, with where it is.
