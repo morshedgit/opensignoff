@@ -227,6 +227,98 @@ describe("a preview keeps field values in its own store with the same checks", (
   });
 });
 
+describe("a preview's CRM and STORE behave like the real ones (issue #325)", () => {
+  test("upsert by id and null, the search filters, and STORE.list's where and linkedTo, with nothing real read", async () => {
+    const p = uniqueName();
+    const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "preview-like-live" }, owner);
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+      const text = r.content.map((c) => c.text).join("");
+      assert.notEqual(r.isError, true, text);
+      return JSON.parse(text);
+    };
+    try {
+      // A real contact with a value the search would find: the preview
+      // never sees it.
+      const host = uniqueName();
+      await install(fieldsBundle(host));
+      const real = await newContact(host, `real.${p}@example.com`, ["vip"]);
+      const pv = await tool("preview_plugin", { bundle: fieldsBundle(p, { scopes: ["crm.contacts.write", "crm.fields.write", "crm.timeline.read", "crm.timeline.write", "store.read"] }) });
+      const call = async (binding: string, method: string, ...args: unknown[]) =>
+        (await tool("preview_call_action", { previewId: pv.previewId, action: "call", input: { o: { binding, method, args } } })).result.value as { ok: boolean; value?: any; error?: string };
+      const crmOk = async (method: string, ...args: unknown[]) => {
+        const r = await call("CRM", method, ...args);
+        assert.equal(r.ok, true, JSON.stringify(r));
+        return r.value;
+      };
+
+      // Upsert by id, and null clears name, notes and phone.
+      const a = (await crmOk("upsertContact", { email: `a.${p}@example.com`, phone: "+15555550101", name: "Ana", notes: "n", tags: ["vip"] })).contact;
+      const b = (await crmOk("upsertContact", { email: `b.${p}@example.com`, tags: ["vip", "late"] })).contact;
+      const byId = await crmOk("upsertContact", { id: a.id, name: "Ana B", tags: ["new"] });
+      assert.equal(byId.created, false);
+      assert.equal(byId.contact.id, a.id);
+      assert.equal(byId.contact.name.text, "Ana B");
+      const cleared = (await crmOk("upsertContact", { id: a.id, name: null, notes: null, phone: null })).contact;
+      assert.deepEqual([cleared.name, cleared.notes, cleared.phone, cleared.email], [null, null, null, `a.${p}@example.com`]);
+      assert.match((await call("CRM", "upsertContact", { id: "no-such-contact", name: "x" })).error!, /no such contact/);
+      assert.match((await call("CRM", "upsertContact", { id: b.id, email: `a.${p}@example.com` })).error!, /another contact has this email/);
+      assert.match((await call("CRM", "upsertContact", { id: b.id, email: null })).error!, /email is not a valid address/);
+      assert.match((await call("CRM", "upsertContact", { id: a.id, email: undefined, phone: null, extra: 1 })).error!, /unknown field extra/);
+      await crmOk("upsertContact", { id: b.id, phone: "+15555550102" });
+
+      // The search filters, on the preview's own contacts only.
+      await crmOk("setContactFields", a.id, { visits: 5, tier: "gold" });
+      await crmOk("setContactFields", b.id, { visits: 2 });
+      await crmOk("appendHistory", b.id, { kind: "visit", summary: "came in" });
+      const ids = async (search: unknown) => (await crmOk("searchContacts", search)).ids as string[];
+      const both = [a.id, b.id].sort();
+      assert.deepEqual(await ids({ tags: ["vip"] }), both);
+      assert.deepEqual(await ids({ tags: ["vip"], excludeTags: ["late"] }), [a.id]);
+      assert.deepEqual(await ids({ hasPhone: true }), [b.id]);
+      assert.deepEqual(await ids({ hasPhone: false, hasEmail: true }), [a.id]);
+      assert.deepEqual(await ids({ createdAfter: "2000-01-01T00:00:00Z" }), both);
+      assert.deepEqual(await ids({ createdBefore: "2000-01-01T00:00:00Z" }), []);
+      assert.deepEqual(await ids({ fields: [{ field: `${p}.visits`, gte: 3 }] }), [a.id]);
+      assert.deepEqual(await ids({ fields: [{ field: `${p}.visits`, in: [2, 9] }] }), [b.id]);
+      assert.deepEqual(await ids({ fields: [{ field: `${p}.tier`, is: "gold" }] }), [a.id]);
+      assert.deepEqual(await ids({ fields: [{ field: `${p}.tier` }] }), [a.id]);
+      assert.deepEqual(await ids({ fields: [{ field: "other-plugin.tier", is: "gold" }] }), [], "another plugin's field is not looked up");
+      assert.deepEqual(await ids({ event: { kind: "visit" } }), [b.id]);
+      assert.deepEqual(await ids({ event: { kind: "visit", absent: true } }), [a.id]);
+      assert.deepEqual(await crmOk("searchContacts", { tags: ["vip"], limit: 1 }), { ids: [both[0]], count: 2, more: true });
+      assert.match((await call("CRM", "searchContacts", { tags: "vip" })).error!, /tags must be a list/);
+      assert.match((await call("CRM", "searchContacts", { colour: "red" })).error!, /unknown search field colour/);
+      assert.match((await call("CRM", "searchContacts", { fields: [{ field: `${p}.nope` }] })).error!, /no installed plugin declares/);
+      assert.match((await call("CRM", "searchContacts", { fields: [{ field: `${p}.visits`, is: 1, gt: 0 }] })).error!, /give is, in, or range/);
+      assert.ok(!(await ids({})).includes(real), "a real contact is never found");
+      assert.deepEqual(await ids({ fields: [{ field: `${host}.visits` }] }), [], "an installed plugin's field is not looked up either");
+
+      // STORE.list: the options are checked as a real list checks them;
+      // nothing real is read.
+      const listed = await call("STORE", "list", "any.kind", { where: { status: "open", n: 2, ok: true }, linkedTo: "thing-1" });
+      assert.deepEqual(listed, { ok: true, value: { things: [], next: null } });
+      assert.match((await call("STORE", "list", "any.kind", { where: { "a.b": 1 } })).error!, /not a data property name/);
+      assert.match((await call("STORE", "list", "any.kind", { where: { a: [1] } })).error!, /must be a text, a number or true or false/);
+      assert.match((await call("STORE", "list", "any.kind", { where: { a: 1, b: 1, c: 1, d: 1, e: 1, f: 1 } })).error!, /1 to 5 data properties/);
+      assert.match((await call("STORE", "list", "any.kind", { linkedTo: 7 })).error!, /linkedTo must be the id of a thing/);
+      assert.match((await call("STORE", "list", "any.kind", { order: "name" })).error!, /unknown list option order/);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("the real STORE.list refuses a filter it cannot apply instead of dropping it", async () => {
+    const p = uniqueName();
+    await install(fieldsBundle(p, { scopes: ["crm.contacts.write", "crm.fields.write", "store.read"] }));
+    const r = await k.post(`/test/plugins/${p}/actions/call`, { input: { o: { binding: "STORE", method: "list", args: ["any.kind", { where: { "x')--": 1 } }] } } });
+    assert.equal(r.body.result.ok, false);
+    assert.match(r.body.result.error, /store\.list-options: where: .* is not a data property name/);
+  });
+});
+
 describe("an upgrade and a rollback delete nothing; values that no longer fit are kept unread", () => {
   test("a changed type, a removed option and a removed field hide the values; a rollback brings them back", async () => {
     const p = uniqueName();
