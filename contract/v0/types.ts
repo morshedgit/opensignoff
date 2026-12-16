@@ -775,9 +775,13 @@ export type ExperienceContext = {
 
 // The calls a frame may make: the read methods of this plugin's own stubs,
 // with the same arguments and results. Each needs the scope it needs in
-// worker.ts (MEDIA: media.read; CRM: crm.contacts.read; STORE: store.read).
-// In MEDIA results a raster image's previewUrl is signed for 10 minutes so
-// an <img> in the frame can load it.
+// worker.ts (MEDIA.list, MEDIA.get: media.read; MEDIA.getFileFields:
+// media.fields; CRM.getContact, findContacts, searchContacts:
+// crm.contacts.read; CRM.getContactFields: crm.fields.write; CRM.getHistory:
+// crm.timeline.read; STORE: store.read; GATE.status: gate.send). Only these
+// reads: a frame never writes, sends or asks through them, whatever else the
+// plugin holds. In MEDIA results a raster image's previewUrl is signed for
+// 10 minutes so an <img> in the frame can load it.
 export type ExperienceOp =
   | "MEDIA.list"
   | "MEDIA.get"
@@ -789,8 +793,7 @@ export type ExperienceOp =
   | "CRM.getHistory"
   | "STORE.list"
   | "STORE.get"
-  | "GATE.status"
-  | "APPROVALS.list";
+  | "GATE.status";
 
 export interface ExperienceApi {
   // Resolves once the app has connected the frame, with where it is.

@@ -21,13 +21,16 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ContactInput, ContactQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { contactFieldProblem, fileFieldProblem, type ContactFieldDecl, type FileFieldDecl } from "../../contract/v0/validate.ts";
+import { contactFieldProblem, effectiveScopes, fileFieldProblem, type ContactFieldDecl, type FileFieldDecl } from "../../contract/v0/validate.ts";
+import { matchesSearch, parseSearch } from "./contact-search.ts";
+import { listOptionsProblem } from "./store.ts";
 import type { KernelEnv, Remote } from "./env.ts";
 import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
 import { allow, type StubProps } from "./stubs.ts";
+import { sleepFromProblem } from "./time.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
@@ -104,6 +107,9 @@ const obj = (v: unknown, what: string): Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what} must be an object`);
   return v as Record<string, unknown>;
 };
+const bad = (m: string): never => {
+  throw new Error(m);
+};
 const limitOf = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50);
 const previewTicket = () => ({ status: "pending_approval" as const, approvalId: `preview-${crypto.randomUUID()}` });
 
@@ -136,33 +142,41 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
           .slice(0, limitOf(q.limit))
           .map(contact);
       }
+      // As the real CRM: matched by `id` when given (one of this preview's
+      // own contacts), else by email, then phone; null clears name, notes
+      // or phone.
       case "CRM.upsertContact": {
-        const input = obj(args[0], "input") as ContactInput;
+        const input = obj(args[0], "input") as ContactInput & Record<string, unknown>;
+        for (const k of Object.keys(input)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k)) throw new Error(`unknown field ${k}`);
+        const id = input.id === undefined ? undefined : typeof input.id === "string" && input.id.trim() !== "" && input.id.length <= 100 ? input.id.trim() : bad("id must be a contact id");
         const email = input.email !== undefined && input.email !== "" ? normalizeEmail(input.email) : null;
         if (input.email !== undefined && input.email !== "" && !email) throw new Error("email is not a valid address");
-        const phone = input.phone !== undefined ? normalizePhone(input.phone) : null;
-        if (input.phone !== undefined && !phone) throw new Error("phone must be 7 to 15 digits");
-        if (!email && !phone) throw new Error("a contact needs an email or a phone");
-        const found =
-          (email ? sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : undefined) ??
-          (phone ? sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : undefined);
+        const phone = input.phone !== undefined && input.phone !== null ? normalizePhone(input.phone) : null;
+        if (input.phone !== undefined && input.phone !== null && !phone) throw new Error("phone must be 7 to 15 digits");
+        if (id === undefined && !email && !phone) throw new Error("a contact needs an email or a phone");
+        const byEmail = email ? sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : undefined;
+        const byPhone = phone ? sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : undefined;
+        let found = byEmail ?? byPhone;
+        if (id !== undefined) {
+          found = sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", id).toArray()[0] ?? bad("no such contact");
+          if (byEmail && byEmail.id !== id) bad("another contact has this email");
+          if (byPhone && byPhone.id !== id) bad("another contact has this phone");
+        } else if (byEmail && byPhone && byEmail.id !== byPhone.id) bad("the email and the phone belong to two different contacts");
         const tags = [...new Set([...(found ? (JSON.parse(found.tags) as string[]) : []), ...(input.tags ?? [])])].filter((t) => !(input.removeTags ?? []).includes(t));
         if (found) {
-          sql.exec(
-            "UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?",
-            input.name ?? found.name,
-            email ?? found.email,
-            phone ?? found.phone,
-            input.notes ?? found.notes,
-            JSON.stringify(tags),
-            now,
-            found.id,
-          );
+          const next = {
+            name: input.name === null ? null : (input.name ?? found.name),
+            email: email ?? found.email,
+            phone: input.phone === null ? null : (phone ?? found.phone),
+            notes: input.notes === null ? null : (input.notes ?? found.notes),
+          };
+          if (next.email === null && next.phone === null) bad("a contact needs an email or a phone");
+          sql.exec("UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?", next.name, next.email, next.phone, next.notes, JSON.stringify(tags), now, found.id);
           return { contact: contact(sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", found.id).one()), created: false };
         }
-        const id = crypto.randomUUID();
-        sql.exec("INSERT INTO _os_pv_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, input.name ?? null, email, phone, input.notes ?? null, JSON.stringify(tags), now, now);
-        return { contact: contact(sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", id).one()), created: true };
+        const made = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", made, input.name ?? null, email, phone, input.notes ?? null, JSON.stringify(tags), now, now);
+        return { contact: contact(sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", made).one()), created: true };
       }
       case "CRM.appendHistory": {
         const contactId = String(args[0]);
@@ -177,17 +191,26 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         const o = (args[1] ?? {}) as { limit?: number };
         return sql.exec<HistoryRow>("SELECT * FROM _os_pv_timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ?", String(args[0]), limitOf(o.limit)).toArray().map(history);
       }
-      // A search over the preview's stand-in contacts, by tags only: a
-      // preview keeps no timeline index or field index to search.
+      // The real search's checks (contact-search.ts parseSearch), applied
+      // to the preview's stand-in contacts, their fields and their timeline.
+      // Another plugin's contact field is not looked up (a preview reads no
+      // real registry or values), so a condition on one matches no one.
       case "CRM.searchContacts": {
-        const q = obj(args[0] ?? {}, "search") as { tags?: unknown };
-        const tags = Array.isArray(q.tags) ? q.tags.map(String) : [];
-        const ids = sql
+        const own = new Map(fields.map((f) => [`${plugin}.${f.name}`, f]));
+        const spec = parseSearch(args[0] ?? {}, (key) => own.get(key) ?? (key.startsWith(`${plugin}.`) ? undefined : null), { timeline: effectiveScopes(scopes).includes("crm.timeline.read") });
+        const matched = sql
           .exec<ContactRow>("SELECT * FROM _os_pv_contacts ORDER BY id")
           .toArray()
-          .filter((r) => tags.every((t) => (JSON.parse(r.tags) as string[]).includes(t)))
+          .filter((r) =>
+            matchesSearch(
+              spec,
+              { email: r.email, phone: r.phone, tags: JSON.parse(r.tags) as string[], createdAt: r.created_at },
+              (p) => (p === plugin ? previewFields(r.id) : {}),
+              sql.exec<HistoryRow>("SELECT * FROM _os_pv_timeline WHERE contact_id = ?", r.id).toArray(),
+            ),
+          )
           .map((r) => r.id);
-        return { ids, count: ids.length, more: false };
+        return { ids: matched.slice(0, spec.limit), count: matched.length, more: matched.length > spec.limit };
       }
       // The same field checks as the real CRM
       // (contactFieldProblem), against the previewed manifest.
@@ -237,9 +260,13 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return null;
       case "APPROVALS.list":
         return [];
-      // STORE: a preview reads nothing real and keeps nothing.
-      case "STORE.list":
+      // STORE: a preview reads nothing real and keeps nothing. Its list
+      // options (where, linkedTo) are checked like a real list's.
+      case "STORE.list": {
+        const problem = listOptionsProblem(args[1]);
+        if (problem) throw new Error(`store.list-options: ${problem}`);
         return { things: [], next: null };
+      }
       case "STORE.get":
         return null;
       case "STORE.save": {
@@ -361,10 +388,15 @@ export class PreviewEventsStub extends PreviewStub {
 }
 
 export class PreviewWorkflowsStub extends PreviewStub {
-  // Recorded, never started.
+  // Checked like a real start (time.ts sleepFromProblem), recorded, never
+  // started.
   start(name: string, input: JsonObject, options?: { key?: string }) {
     allow(this.ctx.props, "WORKFLOWS", "start");
-    if (!this.ctx.props.workflows.some((w) => w.name === name)) throw new Error(`workflow ${name} is not declared in the manifest of plugin ${this.ctx.props.plugin}`);
+    const wf = this.ctx.props.workflows.find((w) => w.name === name);
+    if (!wf) throw new Error(`workflow ${name} is not declared in the manifest of plugin ${this.ctx.props.plugin}`);
+    if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("input must be an object");
+    const waits = sleepFromProblem(wf.steps, input);
+    if (waits) throw new Error(waits);
     return this.op("WORKFLOWS", "start", [name, input, options ?? null]);
   }
   get(instanceId: string) {

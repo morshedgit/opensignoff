@@ -101,7 +101,9 @@ The receive verb. A page's form is ordinary HTML the plugin writes:
 </form>
 ```
 
-`email` is required; `name` and `phone` are optional; `consent` counts only when the page declared `form.consentText`; `_os_hp` is the honeypot. Every other field is the plugin's own.
+`email` or `phone` is required (issue #316: a form may ask for a phone number alone); an `email` that is given must be a valid address; `name` is optional; `consent` counts only when the page declared `form.consentText`; `_os_hp` is the honeypot. Every other field is the plugin's own.
+
+A page's script may also post the same fields as JSON (issue #316): `content-type: application/json`, one object whose values are all strings, with the render token `_os_t` as a field like the HTML form's. Every check below applies the same way. A post accepted as JSON, or sent with `Accept: application/json`, is answered `200` with `{ "ok": true, "thanksPath": <the page's thanksPath or null> }` instead of the thank-you redirect; refusals stay plain text with their status, and a post the honeypot or the 3-second rule drops still gets the normal thank-you.
 
 What `GATE.publish`'s `form` declares:
 
@@ -114,14 +116,14 @@ What `GATE.publish`'s `form` declares:
 
 The endpoint, cheap checks first, D1 last:
 
-1. `Origin` (absent, `null` or the business site's own), content type (`application/x-www-form-urlencoded` or `multipart/form-data`), length, and the body with a hard 16 KiB cap.
-2. The body parsed: at most 30 names, none repeated, names at most 64 characters, values at most 5,000.
+1. `Origin` (absent, `null` or the business site's own), content type (`application/x-www-form-urlencoded`, `multipart/form-data` or `application/json`), length, and the body with a hard 16 KiB cap.
+2. The body parsed: at most 30 names, none repeated, names at most 64 characters, values at most 5,000 (as JSON: an object, every value a string).
 3. The render token: signed, for this path, 3 seconds to 24 hours old. A filled honeypot or a post faster than 3 seconds gets the normal thank-you and nothing is recorded. A page that is no longer live is `404`.
 4. The Workers Rate Limiting bindings (`FORM_CLIENT_GATE`, `FORM_GATE`), a coarse front gate keyed by HMACs under this deploy's key.
 5. Fixed-window counters in D1, every key or none: per client per form 5 in 10 minutes, per client over all forms 20 an hour, posts without a client IP 30 an hour per form, per form 300 an hour and 2,000 a day, and 5,000 a day over every form of the deploy. A refused post gets `429` with `Retry-After`; the Owners get one notice per form per day when a form hits its own cap, and one per day for the deploy-wide cap.
 6. The contact is found or made from `email`, `name` and `phone`, with the page's tags. Consent is recorded when the box is ticked, the contact's email is the one typed and the contact has not asked to stop: a ticked box never lifts a stop. A `form.sent` timeline entry keeps the answers, the visit and whether consent was given. The keep rules run. Then `form.sent` goes to the page's plugin only.
 
-Refusals are plain text in the visitor's words ("This form has expired. Reload the page and try again."). A post with a bad email gets the list of answers to fix.
+Refusals are plain text in the visitor's words ("This form has expired. Reload the page and try again."). A post with a bad email, or with neither an email nor a phone, gets the list of answers to fix.
 
 ## 8. The public router
 

@@ -46,6 +46,33 @@ export async function getThings(env: Pick<KernelEnv, "DB">, ids: readonly string
   return (await db.prepare("SELECT * FROM things WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<Row>()).results.map(toThing);
 }
 
+// What is wrong with a plugin's STORE.list options, or null. `where`: up to
+// 5 data properties, each equal to a text, a number or true or false;
+// `linkedTo`: the id of a thing one of its link fields holds. A filter the
+// kernel cannot apply is refused, never dropped, so a list is never wider
+// than asked. Shared with the preview's STORE.list (preview.ts).
+export const WHERE_MAX = 5;
+export function listOptionsProblem(o: unknown): string | null {
+  if (o === undefined || o === null) return null;
+  if (typeof o !== "object" || Array.isArray(o)) return "options must be an object";
+  const x = o as Record<string, unknown>;
+  for (const k of Object.keys(x)) if (!["text", "where", "linkedTo", "after", "limit"].includes(k)) return `unknown list option ${k}; use text, where, linkedTo, after or limit`;
+  if (x.text !== undefined && (typeof x.text !== "string" || x.text.length > 200)) return "text must be text of at most 200 characters";
+  if (x.after !== undefined && (typeof x.after !== "string" || x.after.length > 200)) return "after must be the next value of the page before";
+  if (x.limit !== undefined && (!Number.isInteger(x.limit) || (x.limit as number) < 1 || (x.limit as number) > 100)) return "limit must be a whole number from 1 to 100";
+  if (x.where !== undefined) {
+    if (!x.where || typeof x.where !== "object" || Array.isArray(x.where)) return "where must be an object of data properties and values";
+    const entries = Object.entries(x.where);
+    if (entries.length < 1 || entries.length > WHERE_MAX) return `where names 1 to ${WHERE_MAX} data properties`;
+    for (const [k, v] of entries) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k)) return `where: ${k} is not a data property name`;
+      if (typeof v !== "string" && typeof v !== "boolean" && !(typeof v === "number" && Number.isFinite(v))) return `where.${k} must be a text, a number or true or false`;
+    }
+  }
+  if (x.linkedTo !== undefined && (typeof x.linkedTo !== "string" || x.linkedTo === "" || x.linkedTo.length > 100)) return "linkedTo must be the id of a thing";
+  return null;
+}
+
 export type ListOptions = { owner?: string; text?: string; where?: Record<string, string | number | boolean>; linkedTo?: string; after?: string; limit?: number; order?: "name" | "updated" };
 
 // The things of a kind. `after` pages by id in name order, or by the change
@@ -63,16 +90,14 @@ export async function listThings(env: Pick<KernelEnv, "DB">, kind: string, o: Li
     where.push("name LIKE ? ESCAPE '\\'");
     binds.push(`%${o.text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
   }
-  if (o.where && typeof o.where === "object" && !Array.isArray(o.where)) {
-    const entries = Object.entries(o.where).slice(0, 5);
-    for (const [k, v] of entries) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k)) continue;
-      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
-      where.push(`json_extract(data, '$.${k}') = ?`);
-      binds.push(typeof v === "boolean" ? (v ? 1 : 0) : v);
-    }
+  // listOptionsProblem checked a plugin's options; the name is checked again
+  // here because it goes into the SQL text.
+  for (const [k, v] of Object.entries(o.where ?? {})) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k)) throw new Error(`where: ${k} is not a data property name`);
+    where.push(`json_extract(data, '$.${k}') = ?`);
+    binds.push(typeof v === "boolean" ? (v ? 1 : 0) : v);
   }
-  if (typeof o.linkedTo === "string" && o.linkedTo) {
+  if (o.linkedTo !== undefined) {
     where.push("EXISTS (SELECT 1 FROM thing_links l WHERE l.from_id = things.id AND l.to_id = ?)");
     binds.push(o.linkedTo);
   }

@@ -24,14 +24,14 @@
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { effectiveScopes, eventReadScopes, holdsOwnScope, triggerText } from "../../contract/v0/validate.ts";
-import type { FlowCondition, FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import type { FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { consentFor, standingStop } from "./consent.ts";
 import { contactEventSince } from "./contact-events.ts";
 import { getOwnFields } from "./contact-fields.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { LINEAGE_MAX, lineageRefusal, logOnce, parseLineage, pluginLog, withPair, type StoredEvent } from "./events.ts";
-import { walkFlow, type FlowOutcome } from "./flow-walk.ts";
+import { conditionHolds, walkFlow, type ConditionReads, type FlowOutcome } from "./flow-walk.ts";
 import { database } from "./schema.ts";
 import { installedPlugins } from "./registry.ts";
 import { approvalHolds, sendFlowStep, type FlowRunRef, type FrozenFlow } from "./sends.ts";
@@ -182,50 +182,26 @@ export async function stopReason(env: KernelEnv, run: RunRow, flow: FrozenFlowSt
 }
 
 // Whether a condition holds for the run's person.
-export async function conditionHolds(env: KernelEnv, run: RunRow, c: FlowCondition, since: string, sinceOf?: (stepId?: string) => string): Promise<boolean> {
-  if ("not" in c) return !(await conditionHolds(env, run, c.not, since, sinceOf));
-  if ("all" in c) {
-    for (const sub of c.all) if (!(await conditionHolds(env, run, sub, since, sinceOf))) return false;
-    return true;
-  }
-  if ("any" in c) {
-    for (const sub of c.any) if (await conditionHolds(env, run, sub, since, sinceOf)) return true;
-    return false;
-  }
-  if ("event" in c) {
-    const s = sinceOf ? sinceOf(c.since) : since;
-    return contactEventSince(env, run.contact_id, c.event, s, c.thisFlow ? run.item_id : undefined);
-  }
-  const contact = await crm.getContact(env, run.contact_id);
-  if (!contact) return false;
-  if ("tag" in c) return contact.tags.includes(c.tag);
-  let v: string | number | boolean | null | undefined;
-  if (c.field === "name") v = contact.name?.text ?? null;
-  else if (c.field === "email") v = contact.email;
-  else if (c.field === "phone") v = contact.phone;
-  else if (c.field === "notes") v = contact.notes?.text ?? null;
-  else {
-    const dot = c.field.indexOf(".");
-    if (dot <= 0) return false;
-    const fieldPlugin = c.field.slice(0, dot);
-    const fieldName = c.field.slice(dot + 1);
-    if (fieldPlugin !== run.plugin) {
-      const rm = await plugins(env, run.plugin).manifest();
-      if (!rm || !effectiveScopes(rm.scopes).includes("crm.contacts.read")) return false;
-    }
-    const fm = await plugins(env, fieldPlugin).manifest();
-    if (!fm) return false;
-    const values = (await getOwnFields(env, fm, contact.id)) ?? {};
-    v = values[fieldName];
-  }
-  if (v === undefined || v === null || v === "") return false;
-  if ("in" in c && c.in) return c.in.includes(v as never);
-  if ("is" in c && c.is !== undefined) return v === c.is;
-  if (c.gt !== undefined && !(v > c.gt)) return false;
-  if (c.gte !== undefined && !(v >= c.gte)) return false;
-  if (c.lt !== undefined && !(v < c.lt)) return false;
-  if (c.lte !== undefined && !(v <= c.lte)) return false;
-  return true;
+// The contact, each plugin's field values and each event are read at most
+// once per evaluation (flow-walk.ts conditionHolds), so a condition of up to
+// FLOW_CONDITION_LEAVES_MAX leaves costs a few reads, not one per leaf.
+export function conditionReads(env: KernelEnv, run: RunRow): ConditionReads {
+  return {
+    async contact() {
+      const c = await crm.getContact(env, run.contact_id);
+      return c ? { name: c.name?.text ?? null, email: c.email, phone: c.phone, notes: c.notes?.text ?? null, tags: c.tags } : null;
+    },
+    async fields(plugin) {
+      if (plugin !== run.plugin) {
+        const rm = await plugins(env, run.plugin).manifest();
+        if (!rm || !effectiveScopes(rm.scopes).includes("crm.contacts.read")) return null;
+      }
+      const fm = await plugins(env, plugin).manifest();
+      if (!fm) return null;
+      return (await getOwnFields(env, fm, run.contact_id)) ?? {};
+    },
+    eventSince: (type, since, thisFlow) => contactEventSince(env, run.contact_id, type, since, thisFlow ? run.item_id : undefined),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -320,7 +296,7 @@ async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Pro
         ref.lineage,
       );
     },
-    holds: (c, since, sinceOf) => conditionHolds(env, run, c, since, sinceOf),
+    holds: (c, since, sinceOf) => conditionHolds(c, conditionReads(env, run), since, sinceOf),
   });
   }
   await step.do("finish", async () => {

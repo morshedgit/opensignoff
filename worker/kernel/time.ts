@@ -29,6 +29,38 @@ export function testSleepMs(ms: number, env: { SPIKE_ROUTES?: string; TEST_TIME_
 // Workflows accept a timeout between 1 second and 365 days.
 export const MAX_WAIT_MS = 365 * DAY_MS;
 
+// How long a workflow's `sleepFrom` step waits for the value it names in the
+// run's input: a duration ("2 hours") or an ISO-8601 time to wait until.
+// Between 1 second and MAX_WAIT_MS (a time already past waits 1 second).
+// Null when the value is neither; WORKFLOWS.start refuses that input
+// (sleepFromProblem), so a run never meets one.
+export function sleepFromMs(raw: unknown, now = Date.now()): number | null {
+  if (typeof raw !== "string") return null;
+  const d = parseDuration(raw);
+  if (d !== null) return Math.min(MAX_WAIT_MS, d);
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw);
+  if (!m) return null;
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at)) return null;
+  // An impossible date or time ("2026-02-30") parses by rolling over; read
+  // the wall-clock time back in the given offset and refuse it unless it is
+  // the one written.
+  const offsetMs = m[4] === "Z" ? 0 : (m[5] === "-" ? -1 : 1) * (Number(m[6]) * 60 + Number(m[7])) * 60_000;
+  if (new Date(at + offsetMs).toISOString().slice(0, 16) !== m[1]) return null;
+  return Math.max(1000, Math.min(MAX_WAIT_MS, at - now));
+}
+
+// Why a run's input cannot start a workflow with these steps, or null: each
+// `sleepFrom` must name an input property holding a duration or a time.
+export function sleepFromProblem(steps: readonly ({ sleep: string } | { sleepFrom: string } | { call: string })[], input: Record<string, unknown>): string | null {
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (!("sleepFrom" in s)) continue;
+    if (sleepFromMs(input[s.sleepFrom]) === null) return `step ${i + 1} waits for input.${s.sleepFrom}, which must be a duration such as "2 hours" or an ISO-8601 time such as "2026-12-24T09:00:00Z"`;
+  }
+  return null;
+}
+
 type Field = { min: number; max: number };
 const FIELDS: Field[] = [
   { min: 0, max: 59 }, // minute
