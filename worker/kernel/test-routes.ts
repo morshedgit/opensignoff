@@ -325,6 +325,12 @@ app.post("/sends/:approvalId/due", async (c) => {
   const r = await db.prepare("UPDATE sends SET waiting_until = ? WHERE approval_id = ? AND waiting_until IS NOT NULL").bind(new Date(Date.now() - 1000).toISOString(), c.req.param("approvalId")).run();
   return c.json({ changed: r.meta.changes });
 });
+// Issue #336: a send ticket as an older kernel asked it, without the field
+// it did not have yet.
+app.post("/approvals/:id/without-track-transactional", async (c) => {
+  const a = await approvalQueue(c.env).dropTrackTransactionalForTest(c.req.param("id"));
+  return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
+});
 // Every email sent (or queued) under one item approval, and the approval.
 app.get("/sends/:approvalId", async (c) => {
   const db = await database(c.env);

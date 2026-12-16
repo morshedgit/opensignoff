@@ -447,6 +447,13 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1000).toISOString(), id);
     return this.get(id);
   }
+
+  // Test routes only (issue #336): drops trackTransactional from a ticket's
+  // request, as a ticket an older kernel asked lacks it.
+  dropTrackTransactionalForTest(id: string): Approval | null {
+    this.ctx.storage.sql.exec("UPDATE approvals SET request = json_remove(request, '$.trackTransactional') WHERE id = ?", id);
+    return this.get(id);
+  }
 }
 
 export const isKernelScope = (scope: string) => scope.startsWith("kernel.");
@@ -654,7 +661,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, trackClicks: r.trackClicks, trackOpens: r.trackOpens };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
     }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:

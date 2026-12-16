@@ -3,7 +3,7 @@
 // email send. Anyone signed in can read them and how many messages went out
 // today; only an Owner changes them (the kernel enforces both), and an Owner
 // sees every change, newest first, with raises marked.
-import type { KernelClient, SendingLimits, SendingSettingName, WorkspaceUser } from "./client.ts";
+import type { KernelClient, SendingLimits, SendingSettingName, SendingSwitchName, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -36,7 +36,17 @@ const TRACK_HELP =
 const OPENS_LABEL = "Track opens";
 const OPENS_HELP =
   "HTML marketing email carries a tiny image from your site that records when the email is opened (the plain-text part has none). A rough signal: some mail apps load images ahead of time, so everything looks opened, and others block images. Each send card says whether its opens are tracked; turning this off stops it at once.";
-const SWITCH_LABEL: Record<string, string> = { trackClicks: TRACK_LABEL, trackOpens: OPENS_LABEL };
+// Issue #336.
+const TRANSACTIONAL_LABEL = "Track clicks and opens on transactional email";
+const TRANSACTIONAL_HELP =
+  "Transactional email (thank-yous, downloads, receipts) gets the same link tracking and open image as marketing email, under the two settings above. Off by default: tracking it goes beyond what a person agreed to for marketing, so it is your choice. Each send card for transactional email says whether it is tracked; turning this off stops it at once.";
+// The on/off settings, in screen order.
+const SWITCHES: readonly { name: SendingSwitchName; id: string; label: string; help: string }[] = [
+  { name: "trackClicks", id: "track-clicks", label: TRACK_LABEL, help: TRACK_HELP },
+  { name: "trackOpens", id: "track-opens", label: OPENS_LABEL, help: OPENS_HELP },
+  { name: "trackTransactional", id: "track-transactional", label: TRANSACTIONAL_LABEL, help: TRANSACTIONAL_HELP },
+];
+const SWITCH_LABEL = new Map<string, string>(SWITCHES.map((s) => [s.name, s.label]));
 
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: FormValues };
 
@@ -67,7 +77,7 @@ export class SendingView {
         { class: "account" },
         h("h1", {}, "Sending limits"),
         intro,
-        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), h("dt", {}, TRACK_LABEL), h("dd", { id: "track-clicks" }, limits.settings.trackClicks ? "On" : "Off"), h("dt", {}, OPENS_LABEL), h("dd", { id: "track-opens" }, limits.settings.trackOpens ? "On" : "Off")),
+        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), SWITCHES.map((s) => [h("dt", {}, s.label), h("dd", { id: s.id }, limits.settings[s.name] ? "On" : "Off")])),
         h("p", { class: "muted" }, "Only an Owner can change these."),
       );
     }
@@ -91,19 +101,14 @@ export class SendingView {
             h("small", { class: "muted" }, f.help),
           ),
         ),
-        h(
-          "div",
-          { class: "field check" },
-          h("input", { id: "f-trackClicks", name: "trackClicks", type: "checkbox", checked: keep ? keep.trackClicks === true : limits.settings.trackClicks }),
-          h("label", { for: "f-trackClicks" }, TRACK_LABEL),
-          h("small", { class: "muted" }, TRACK_HELP),
-        ),
-        h(
-          "div",
-          { class: "field check" },
-          h("input", { id: "f-trackOpens", name: "trackOpens", type: "checkbox", checked: keep ? keep.trackOpens === true : limits.settings.trackOpens }),
-          h("label", { for: "f-trackOpens" }, OPENS_LABEL),
-          h("small", { class: "muted" }, OPENS_HELP),
+        SWITCHES.map((s) =>
+          h(
+            "div",
+            { class: "field check" },
+            h("input", { id: `f-${s.name}`, name: s.name, type: "checkbox", checked: keep ? keep[s.name] === true : limits.settings[s.name] }),
+            h("label", { for: `f-${s.name}` }, s.label),
+            h("small", { class: "muted" }, s.help),
+          ),
         ),
         h("p", { class: "muted" }, "Every change is recorded with who made it."),
         h("button", { type: "submit", class: "primary" }, "Save"),
@@ -113,7 +118,7 @@ export class SendingView {
   }
 
   #changes(limits: SendingLimits): VNode {
-    const label = new Map(FIELDS.map((f) => [f.name, f.label]));
+    const label = new Map<string, string>(FIELDS.map((f) => [f.name, f.label]));
     const rows = limits.changes ?? [];
     return h(
       "section",
@@ -128,8 +133,8 @@ export class SendingView {
                 "li",
                 {},
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
-                c.setting === "trackClicks" || c.setting === "trackOpens"
-                  ? `: ${SWITCH_LABEL[c.setting]} turned ${c.to === 1 ? "on" : "off"} by `
+                SWITCH_LABEL.has(c.setting)
+                  ? `: ${SWITCH_LABEL.get(c.setting)} turned ${c.to === 1 ? "on" : "off"} by `
                   : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
                   ? `: ${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`} by `
                   : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
@@ -143,10 +148,11 @@ export class SendingView {
 
   // Public so tests can drive it the same way the DOM applier does.
   async save(values: FormValues): Promise<void> {
-    const input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean; trackOpens?: boolean } = {
-      ...(typeof values.trackClicks === "boolean" ? { trackClicks: values.trackClicks } : {}),
-      ...(typeof values.trackOpens === "boolean" ? { trackOpens: values.trackOpens } : {}),
-    };
+    const input: Partial<Record<SendingSettingName, number>> & Partial<Record<SendingSwitchName, boolean>> = {};
+    for (const s of SWITCHES) {
+      const v = values[s.name];
+      if (typeof v === "boolean") input[s.name] = v;
+    }
     const problems: string[] = [];
     for (const f of FIELDS) {
       // A field the form did not send is left as it is.

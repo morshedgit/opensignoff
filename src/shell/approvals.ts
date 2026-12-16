@@ -684,6 +684,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.on !== null && !isTrigger(p.on)) out.push("The trigger it sends on is not known.");
       if (typeof p.trackClicks !== "boolean") out.push("Whether its links are tracked is not known.");
       if (typeof p.trackOpens !== "boolean") out.push("Whether its opens are tracked is not known.");
+      if (typeof p.trackTransactional !== "boolean") out.push("Whether tracking on transactional email was on is not known.");
       const sn = p.sender as unknown;
       if (sn !== undefined && sn !== null && (!isObj(sn) || !isStr(sn.address) || !strOrNull(sn.name) || !strOrNull(sn.replyTo))) out.push("Who the email is sent from is not known.");
       if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
@@ -1142,9 +1143,9 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       ),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
       h("dt", {}, "Links"),
-      h("dd", { id: `links-${approvalId}` }, linkTrackingText(p.trackClicks === true, p.purpose)),
+      h("dd", { id: `links-${approvalId}` }, linkTrackingText(p.trackClicks === true, p.purpose, p.trackTransactional)),
       h("dt", {}, "Opens"),
-      h("dd", { id: `opens-${approvalId}` }, openTrackingText(p.trackOpens === true, p.purpose)),
+      h("dd", { id: `opens-${approvalId}` }, openTrackingText(p.trackOpens === true, p.purpose, p.trackTransactional)),
     ),
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))

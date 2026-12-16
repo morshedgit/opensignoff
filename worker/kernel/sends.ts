@@ -177,6 +177,12 @@ export type ItemTicket = {
   // the same way: a marketing item asked while the Owner's "track opens"
   // setting was on, and the setting still on when each email goes.
   trackOpens: boolean;
+  // Issue #336: whether the Owner's "track clicks and opens on
+  // transactional email" setting was on at the ask. A transactional item's
+  // trackClicks and trackOpens are true only when it was; delivery also
+  // needs it still on. The card says why a transactional item is not
+  // tracked.
+  trackTransactional: boolean;
   // Issue #307: the item's flow, frozen now, with the most one person's run
   // can send and wait; null for an item without one. The card shows every
   // email in full and each step in plain words.
@@ -328,8 +334,9 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     // Issue #288: an image field's file counts as used, like an address.
     files: await filesUsed(env, [...texts, ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
     flow,
-    trackClicks: ap.purpose === "marketing" && settings.trackClicks,
-    trackOpens: ap.purpose === "marketing" && settings.trackOpens,
+    trackClicks: (ap.purpose === "marketing" || settings.trackTransactional) && settings.trackClicks,
+    trackOpens: (ap.purpose === "marketing" || settings.trackTransactional) && settings.trackOpens,
+    trackTransactional: settings.trackTransactional,
   };
   const title = flow && on
     ? `${kind.title} "${item.name}": a flow of at most ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person per run (each time the trigger fires), started each time ${triggerText(on)}`
@@ -886,6 +893,8 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     const body = await trackedEmail(env, {
       sendId: s.id,
       purpose: s.purpose,
+      // Issue #336: turning it off stops transactional tracking at once.
+      transactional: settings.trackTransactional,
       clicks: holds.trackClicks && settings.trackClicks,
       opens: holds.trackOpens && settings.trackOpens,
       html: marketing ? markHtml(s.html, origin, s.id) : s.html,
