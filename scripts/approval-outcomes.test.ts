@@ -106,7 +106,7 @@ const changeBusiness = async () => assert.equal((await A.post("/settings/busines
 
 const list = async (s: Session, query: string) => (await A.get(`/approvals?${query}`, s)).body.approvals as any[];
 
-// The list leaves an email's document out, so the digest is of the full card.
+// The list is summaries (issue #331), so the digest is of the full card.
 const fullCard = async (s: Session, id: string) => (await A.get(`/approvals/${id}`, s)).body.approval;
 async function approveInShell(s: Session, id: string, query = "state=pending") {
   assert.ok((await list(s, query)).some((a) => a.approvalId === id), `${id} is not in the list of ${s.user.email}`);
@@ -147,7 +147,8 @@ describe("a Staff member follows the send their action queued, and everyone who 
   });
 
   test("the requester cannot decide it in any way", async () => {
-    const digest = await payloadDigest((await list(staff, "view=requested&state=all")).find((a) => a.approvalId === id).payload);
+    assert.ok((await list(staff, "view=requested&state=all")).some((a) => a.approvalId === id));
+    const digest = await payloadDigest((await fullCard(staff, id)).payload);
     for (const decision of ["approve", "reject", "request_changes"]) {
       const r = await A.post(`/approvals/${id}/decision`, { decision, comment: "please", shownDigest: digest }, staff);
       assert.equal(r.status, 404, `${decision}: ${JSON.stringify(r.body)}`);

@@ -345,7 +345,9 @@ describe("a site that imports the package by name", () => {
       const requested = JSON.parse(msg.result.content.map((c: { text: string }) => c.text).join(""));
       assert.equal(requested.status, "pending_approval", JSON.stringify(requested));
       const inbox = await send(`${APP}/api/approvals?state=all`, { headers: { cookie } });
-      const item = inbox.body.approvals.find((a: { approvalId: string }) => a.approvalId === requested.approvalId);
+      assert.ok(inbox.body.approvals.some((a: { approvalId: string }) => a.approvalId === requested.approvalId));
+      // The list is summaries (issue #331): the card shown is the full ticket.
+      const item = (await send(`${APP}/api/approvals/${requested.approvalId}`, { headers: { cookie } })).body.approval;
       const decided = await send(`${APP}/api/approvals/${requested.approvalId}/decision`, { body: { decision: "approve", shownDigest: await payloadDigest(item.payload) }, headers: { cookie } });
       assert.equal(decided.status, 200, JSON.stringify(decided.body));
       const plugins = await send(`${APP}/api/plugins`, { headers: { cookie } });

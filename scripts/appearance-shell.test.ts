@@ -11,6 +11,7 @@ import { httpClient } from "../src/shell/client.ts";
 import { areaStore } from "../src/shell/menu.ts";
 import { modeStore } from "../src/shell/appearance-view.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
+import { CACHE_MAX_AGE_MS, ClientCache } from "../src/shell/cache.ts";
 import { findAll, previewFrame, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { DEFAULT_THEME, DENSITY_VARS, MENU_AREAS, THEME_COLORS, COLOR_VAR, fixedStyles } from "../contract/v0/theme.ts";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
@@ -316,11 +317,17 @@ describe("the install card and Settings, Appearance", () => {
   test("a theme that becomes active elsewhere (an approved install) reloads the stylesheet at the next read of the menu", async () => {
     const kernel = await createFakeKernel({ seed: false, role: "owner" });
     let changed = 0;
-    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, undefined, { themeChanged: () => changed++ });
+    // Issue #331: the menu is read through the client cache, again once its
+    // reads are older than CACHE_MAX_AGE_MS.
+    let now = 0;
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, undefined, { themeChanged: () => changed++, cache: new ClientCache({ now: () => now }) });
     await shell.render(parseHash("#/"));
     await shell.render(parseHash("#/"));
     assert.equal(changed, 0, "nothing changed");
     kernel.installInline(themeBundle(OCEAN), {});
+    await shell.render(parseHash("#/"));
+    assert.equal(changed, 0, "the menu as read a moment ago");
+    now += CACHE_MAX_AGE_MS;
     await shell.render(parseHash("#/"));
     assert.equal(changed, 1);
   });

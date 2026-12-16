@@ -356,7 +356,9 @@ describe("the store screens (issue #289)", () => {
     // Above the list.
     const section = page as VElement;
     const ids = section.children.flatMap((c) => (c.kind === "el" && c.attrs.id ? [c.attrs.id] : []));
-    assert.ok(ids.indexOf("kind-stats") < ids.indexOf("store-list"), ids.join());
+    // The list is in its own part (issue #331), under the stats.
+    assert.ok(ids.indexOf("kind-stats") < ids.indexOf("store-body"), ids.join());
+    assert.ok(byIdIn(byIdIn(page, "store-body"), "store-list"));
   });
 
   test("with fill, the stats show busy first and fill in once loaded", async () => {
@@ -366,8 +368,10 @@ describe("the store screens (issue #289)", () => {
     const page = await view.list(me("staff"), "deals.deal");
     assert.equal(byIdIn(page, "kind-stats").attrs["aria-busy"], "true");
     await new Promise((r) => setImmediate(r));
-    assert.equal(filled.length, 1);
-    assert.equal(textContent(byIdIn(filled[0], "kind-stat-open")), "Open deals3");
+    // The stats and the list (issue #331) each fill their own part.
+    const stats = filled.filter((n) => n.kind === "el" && n.attrs.id === "kind-stats");
+    assert.equal(stats.length, 1);
+    assert.equal(textContent(byIdIn(stats[0], "kind-stat-open")), "Open deals3");
   });
 
   test("a detail screen shows related rows from the plugin's action, linking only real contacts", async () => {

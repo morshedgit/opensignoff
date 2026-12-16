@@ -53,11 +53,19 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number;
     }
   }
 
-  // Every approval the session may see, in the shell's view.
+  // Every approval the session may see, each as its card opened in the
+  // shell shows it (the list is summaries, issue #331: each ticket is read
+  // in full, side by side).
   async function approvals(as: Session = owner): Promise<any[]> {
-    const r = await A.get("/approvals?state=all", as);
+    const r = await A.get("/approvals?state=all&limit=200", as);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    return r.body.approvals;
+    return Promise.all(
+      (r.body.approvals as { approvalId: string }[]).map(async (a) => {
+        const one = await A.get(`/approvals/${encodeURIComponent(a.approvalId)}`, as);
+        assert.equal(one.status, 200, JSON.stringify(one.body));
+        return one.body.approval;
+      }),
+    );
   }
 
   // A decision as the shell sends it: with the digest of the payload shown.

@@ -36,6 +36,8 @@ async function inboxWithKernelDigest(digest: string | null) {
     return new Response(await res.text(), { status: res.status, headers });
   });
   const inbox = new ApprovalInbox({ client, onChange() {} });
+  // Each card is built when its line is opened (issue #331): open them all.
+  for (const a of findAll(await inbox.render(), (e) => e.tag === "article" && /^approval-/.test(e.attrs.id ?? ""))) inbox.openLine(String(a.attrs.id).slice("approval-".length));
   return { inbox, decisions, view: await inbox.render() };
 }
 

@@ -79,11 +79,19 @@ async function installViaTestRoute(b: Bundle) {
 }
 const allTickets = async () => (await k.get("/test/approvals")).body.approvals as { approvalId: string; plugin: string; scope: string; state: string }[];
 
+// A ticket as the shell shows it opened: in the session's list at `path`,
+// then read in full (the list is summaries, issue #331). Undefined when not
+// listed.
+async function opened(s: Session, approvalId: string, path = "/approvals"): Promise<any> {
+  const listed = (await A.get(`${path}${path.includes("?") ? "&" : "?"}limit=200`, s)).body.approvals as { approvalId: string }[];
+  if (!listed.some((a) => a.approvalId === approvalId)) return undefined;
+  return (await A.get(`/approvals/${approvalId}`, s)).body.approval;
+}
+
 // A person approves through the real API, with the digest of what the shell
 // showed.
 async function approveAsPerson(s: Session, approvalId: string, comment?: string) {
-  const list = (await A.get("/approvals?state=all", s)).body.approvals as { approvalId: string; payload: unknown }[];
-  const a = list.find((x) => x.approvalId === approvalId);
+  const a = await opened(s, approvalId, "/approvals?state=all");
   assert.ok(a, `approval ${approvalId} is not in the inbox of ${s.user.role}`);
   const r = await A.post(`/approvals/${approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(a.payload as never), ...(comment ? { comment } : {}) }, s);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -406,8 +414,7 @@ describe("builder: contract, validate, preview, request install", () => {
     const r = await ok(c, "request_install", { bundle: exampleBundle() });
     assert.equal(r.status, "pending_approval");
     assert.equal(r.inbox, `${k.url.origin}/#/approvals`);
-    const inbox = (await A.get("/approvals", owner)).body.approvals as { approvalId: string; scope: string | null; payload: { kind: string } }[];
-    const item = inbox.find((a) => a.approvalId === r.approvalId)!;
+    const item = await opened(owner, r.approvalId);
     assert.ok(item, "the ticket is in the owner's inbox");
     assert.equal(item.payload.kind, "plugin_install");
     assert.deepEqual(approvalProblems(item as never), [], "the shell offers Approve");
@@ -479,7 +486,7 @@ describe("versions and rollback", () => {
     assert.deepEqual(info.versions.map((v: { version: { text: string }; current: boolean }) => [v.version.text, v.current]).sort(), [["1.0.0", false], ["2.0.0", true]]);
 
     // A plain upgrade carries no rollback label.
-    const upInbox = (await A.get("/approvals?state=all", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === up.approvalId);
+    const upInbox = (await opened(owner, up.approvalId, "/approvals?state=all"));
     assert.equal(upInbox.payload.rollback, undefined);
     assert.match(headline(upInbox), /^Update plugin rb-probe /);
     assert.equal((await ok(c, "get_approval", { approvalId: up.approvalId })).approval.rollback, undefined);
@@ -504,7 +511,7 @@ describe("versions and rollback", () => {
     assert.deepEqual(detail.request.fromVersion, w("2.0.0"));
     // The inbox: labelled as a rollback, with the newer migration; Approve is
     // still offered (a warning, not a block).
-    const inbox = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === rb.approvalId);
+    const inbox = (await opened(owner, rb.approvalId, "/approvals"));
     assert.deepEqual(inbox.payload.rollback, { restoredVersion: "1.0.0", fromVersion: "2.0.0", newerMigrations: ["migrations/0002_m2.sql"] });
     assert.equal(headline(inbox), "Roll back plugin rb-probe: restore the code of version 1.0.0 as version 2.0.1 (installed now: 2.0.0)");
     assert.deepEqual(approvalProblems(inbox), [], "Approve is offered");
@@ -518,7 +525,7 @@ describe("versions and rollback", () => {
     const rb2 = await ok(c, "rollback_plugin", { plugin: "rb-probe", version: "2.0.0" });
     assert.deepEqual(rb2.rollback.newerMigrations.value, []);
     assert.equal(rb2.rollback.warning, undefined);
-    const inbox2 = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === rb2.approvalId);
+    const inbox2 = (await opened(owner, rb2.approvalId, "/approvals"));
     assert.deepEqual(inbox2.payload.rollback.newerMigrations, []);
     await approveAsPerson(owner, rb2.approvalId);
     assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-probe", action: "version" })).result.value, "v2");
@@ -589,8 +596,7 @@ describe("orchestrator: plugin actions, CRM reads, approvals", () => {
     assert.equal(r.approver.email, undefined, "a Marketer does not get the approver's email");
     assert.equal(r.approver.role, undefined, "nor the role");
     // The approver sees it in their inbox and the shell offers Approve.
-    const inbox = (await A.get("/approvals", designer)).body.approvals as { approvalId: string }[];
-    const item = inbox.find((a) => a.approvalId === r.approvalId);
+    const item = await opened(designer, r.approvalId);
     assert.ok(item, "the approver sees it");
     assert.deepEqual(approvalProblems(item as never), []);
     assert.equal((await A.get("/approvals", designer2)).body.approvals.length, 0, "another user does not");
@@ -649,7 +655,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     assert.equal(asked.youRanIt, undefined);
 
     // The Owner, who asked, sees it marked as theirs and is offered Approve.
-    const mine = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    const mine = (await opened(owner, r.approvalId, "/approvals"));
     assert.equal(mine.requestedBy.you, true);
     assert.equal(headline(mine), "Sign-off requested by workspace user owner@example.test (you)");
     assert.deepEqual(approvalProblems(mine), []);
@@ -658,7 +664,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
 
     // The approver sees who asked and may approve.
     const r3 = await ok(oc, "request_approval", ASK({ email: "marketer@example.test" }, "Seen by the approver"));
-    const theirs = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r3.approvalId);
+    const theirs = (await opened(marketer, r3.approvalId, "/approvals"));
     assert.deepEqual(theirs.requestedBy, { userId: owner.user.id, email: "owner@example.test", name: "Owner", role: "owner", you: false });
     assert.equal(headline(theirs), "Sign-off requested by workspace user owner@example.test");
     assert.deepEqual(approvalProblems(theirs), []);
@@ -674,7 +680,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     const pr = await ok(mc, "call_plugin_action", { plugin: "ask-probe", action: "call", input: { o: { binding: "APPROVALS", method: "request", args: [ASK({ userId: marketer.user.id })] } } });
     const pid = pr.result.value.value.approvalId;
     assert.deepEqual((await k.get(`/test/approvals/${pid}`)).body.requestedBy, { userId: marketer.user.id });
-    const card = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === pid);
+    const card = (await opened(marketer, pid, "/approvals"));
     assert.equal(card.requestedBy.you, true);
     assert.equal(headline(card), "Sign-off requested by plugin ask-probe");
     assert.deepEqual(approvalProblems(card), []);
@@ -701,7 +707,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
       if (!seen.some((n) => n.title === title)) await new Promise((res) => setTimeout(res, 100));
     }
     assert.ok(seen.some((n) => n.title === title), JSON.stringify(seen));
-    const card = (await A.get("/approvals", marketer)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    const card = (await opened(marketer, r.approvalId, "/approvals"));
     assert.equal(headline(card), title, "the notification and the card say the same");
     for (const n of seen) assert.ok(!n.title.includes("Holiday banner") && !n.body.includes("Holiday banner"), "the requester's own title is not in the notification");
   });
@@ -767,7 +773,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     const u = await A.addUser(owner, "marketer", "soon-disabled@example.test");
     const c = await connect((await token(owner, u.user.id)).token);
     const r = await ok(c, "request_approval", ASK({ userId: owner.user.id }, "From someone who leaves"));
-    const find = async () => (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === r.approvalId);
+    const find = async () => (await opened(owner, r.approvalId, "/approvals"));
     const before = await find();
     assert.equal(before.requestedBy.disabled, undefined, "an active requester carries no flag");
     assert.equal((await A.post(`/users/${u.user.id}/disable`, {}, owner)).status, 200);
@@ -854,7 +860,7 @@ describe("issue #27: approver resolution, requester, previews, roles", () => {
     const rb2 = await ok(c, "rollback_plugin", { plugin: "rb-chain", version: "2.0.1" });
     assert.deepEqual(rb2.rollback.newerMigrations.value, ["migrations/0002_m2.sql"]);
     assert.match(rb2.rollback.warning, /NOT NULL/);
-    const inbox = (await A.get("/approvals", owner)).body.approvals.find((a: { approvalId: string }) => a.approvalId === rb2.approvalId);
+    const inbox = (await opened(owner, rb2.approvalId, "/approvals"));
     assert.deepEqual(inbox.payload.rollback, { restoredVersion: "2.0.1", fromVersion: "2.0.2", newerMigrations: ["migrations/0002_m2.sql"] });
     await approveAsPerson(owner, rb2.approvalId);
     assert.equal((await ok(c, "call_plugin_action", { plugin: "rb-chain", action: "version" })).result.value, "v1");

@@ -51,7 +51,9 @@ async function runOk(s: Session, plugin: string, binding: string, method: string
   return r.body.result.value;
 }
 
-const list = async (s: Session) => (await A.get("/approvals?state=pending", s)).body.approvals as { approvalId: string; payload: never }[];
+const list = async (s: Session) => (await A.get("/approvals?state=pending", s)).body.approvals as { approvalId: string }[];
+// The list is summaries (issue #331): the card shown is the full ticket.
+const full = async (s: Session, id: string) => (await A.get(`/approvals/${id}`, s)).body.approval as { payload: never };
 const waitNotes = async (s: Session, plugin: string) => ((await A.get("/notifications", s)).body.notifications as { title: string }[]).filter((n) => n.title === `Sign-off requested by plugin ${plugin}`).length;
 const decide = (s: Session, id: string, decision: "approve" | "reject", shownDigest?: string) => A.post(`/approvals/${id}/decision`, { decision, ...(shownDigest ? { shownDigest } : {}) }, s);
 const ask = (userId: string, title: string) => ({ title, items: [{ kind: "text", label: "Note", text: "Please check" }], approver: { userId } });
@@ -78,7 +80,7 @@ describe("a sign-off a plugin action asks for", () => {
     const t = await runOk(staff, ASK, "APPROVALS", "request", [ask(staff.user.id, "Staff asks staff")]);
     const card = (await list(staff)).find((a) => a.approvalId === t.approvalId);
     assert.ok(card, "in the named approver's own list");
-    const shown = await payloadDigest(card.payload);
+    const shown = await payloadDigest((await full(staff, t.approvalId)).payload);
     assert.equal((await decide(staff2, t.approvalId, "approve", shown)).status, 404);
     assert.equal((await decide(marketer, t.approvalId, "approve", shown)).status, 404);
     const r = await decide(staff, t.approvalId, "approve", shown);
@@ -90,7 +92,7 @@ describe("a sign-off a plugin action asks for", () => {
     const t = await runOk(staff, ASK, "APPROVALS", "request", [ask(staff2.user.id, "Staff asks staff2")]);
     const card = (await list(staff2)).find((a) => a.approvalId === t.approvalId);
     assert.ok(card);
-    const shown = await payloadDigest(card.payload);
+    const shown = await payloadDigest((await full(staff2, t.approvalId)).payload);
     assert.equal((await list(staff)).some((a) => a.approvalId === t.approvalId), false, "not in the runner's decide list");
     assert.equal((await decide(staff, t.approvalId, "approve", shown)).status, 404);
     assert.equal((await decide(staff, t.approvalId, "reject")).status, 404);
