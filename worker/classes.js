@@ -26,7 +26,6 @@ import {
   PreviewMediaStub,
   PreviewStoreStub,
   PreviewWorkflowsStub,
-  SCOPES,
   STUB_CLASSES,
   StoreStub,
   TicketWorkflow,
@@ -47,7 +46,6 @@ import {
   deleteFieldValuesOf,
   deleteFileFieldValuesOf,
   deletePluginThings,
-  effectiveScopes,
   embeddedKernelEnv,
   errorMessage,
   experienceFile,
@@ -68,6 +66,7 @@ import {
   previewName,
   previewOp,
   previewTables,
+  readOnlyBindings,
   refusedCallError,
   register,
   releasePreview,
@@ -78,7 +77,7 @@ import {
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-N3EHQA3J.js";
+} from "./shared-HS3RXT65.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -630,8 +629,10 @@ var PluginSupervisor = class extends DurableObject {
   // action then gets stubs that carry the causation chain (events.ts).
   // `startedBy` (workflow steps only, issue #165): the user whose action
   // started the run; it fills run_by on gated sends and nothing else.
-  // `readOnly`: the action gets only the stubs of read scopes (no GATE, no
-  // writes, no emits, no network), for a View the kernel shows on a card.
+  // `readOnly`: the action gets only read stubs (experience.ts
+  // readOnlyBindings: the read scopes, and of GATE only `GATE.status`; no
+  // writes, no emits, no network, since a GET can carry data out), for a
+  // View the kernel shows on a card or in a display slot.
   async callAction(action, input, meta, cause = null, startedBy = null, readOnly = false) {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
@@ -889,9 +890,7 @@ var PluginSupervisor = class extends DurableObject {
     const base = fromCache ? loaded.base : stubBase(manifest);
     let bindings = fromCache ? loaded.bindings.get(readOnly) : void 0;
     if (!bindings) {
-      const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
-      bindings = bindingsFor(scopes);
-      if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+      bindings = readOnly ? readOnlyBindings(manifest.scopes) : bindingsFor(manifest.scopes);
       if (fromCache) loaded.bindings.set(readOnly, bindings);
     }
     for (const [binding, methods] of Object.entries(bindings)) {
@@ -921,7 +920,6 @@ function stubBase(manifest) {
     emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== void 0).map((e) => [e.type, e.payloadSchema]))
   };
 }
-var READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
 function shapeProblem(manifest, shape) {
   if (!shape.isObject || shape.actions === null) return "worker.ts must default-export an object with an `actions` object";
   const declared = manifest.actions.map((a) => a.name).sort();

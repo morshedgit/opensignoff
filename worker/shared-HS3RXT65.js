@@ -32,9 +32,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// node_modules/semver/internal/constants.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/constants.js
 var require_constants = __commonJS({
-  "node_modules/semver/internal/constants.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/constants.js"(exports, module) {
     "use strict";
     var SEMVER_SPEC_VERSION = "2.0.0";
     var MAX_LENGTH = 256;
@@ -92,9 +92,9 @@ var require_constants = __commonJS({
   }
 });
 
-// node_modules/semver/internal/debug.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/debug.js
 var require_debug = __commonJS({
-  "node_modules/semver/internal/debug.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/debug.js"(exports, module) {
     "use strict";
     var debug = typeof process === "object" && process.env && process.env.NODE_DEBUG && /\bsemver\b/i.test(process.env.NODE_DEBUG) ? (...args) => console.error("SEMVER", ...args) : () => {
     };
@@ -102,9 +102,9 @@ var require_debug = __commonJS({
   }
 });
 
-// node_modules/semver/internal/re.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/re.js
 var require_re = __commonJS({
-  "node_modules/semver/internal/re.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/re.js"(exports, module) {
     "use strict";
     var {
       MAX_SAFE_COMPONENT_LENGTH,
@@ -190,9 +190,9 @@ var require_re = __commonJS({
   }
 });
 
-// node_modules/semver/internal/parse-options.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/parse-options.js
 var require_parse_options = __commonJS({
-  "node_modules/semver/internal/parse-options.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/parse-options.js"(exports, module) {
     "use strict";
     var looseOption = Object.freeze({ loose: true });
     var emptyOpts = Object.freeze({});
@@ -209,9 +209,9 @@ var require_parse_options = __commonJS({
   }
 });
 
-// node_modules/semver/internal/identifiers.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/identifiers.js
 var require_identifiers = __commonJS({
-  "node_modules/semver/internal/identifiers.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/identifiers.js"(exports, module) {
     "use strict";
     var numeric = /^[0-9]+$/;
     var compareIdentifiers = (a2, b3) => {
@@ -234,9 +234,9 @@ var require_identifiers = __commonJS({
   }
 });
 
-// node_modules/semver/classes/semver.js
+// ../agent-a41bb39334841af41/node_modules/semver/classes/semver.js
 var require_semver = __commonJS({
-  "node_modules/semver/classes/semver.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/classes/semver.js"(exports, module) {
     "use strict";
     var debug = require_debug();
     var { MAX_LENGTH, MAX_SAFE_INTEGER } = require_constants();
@@ -526,9 +526,9 @@ var require_semver = __commonJS({
   }
 });
 
-// node_modules/semver/functions/parse.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/parse.js
 var require_parse = __commonJS({
-  "node_modules/semver/functions/parse.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/parse.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var parse4 = (version, options, throwErrors = false) => {
@@ -548,9 +548,9 @@ var require_parse = __commonJS({
   }
 });
 
-// node_modules/semver/functions/valid.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/valid.js
 var require_valid = __commonJS({
-  "node_modules/semver/functions/valid.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/valid.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var valid = (version, options) => {
@@ -561,9 +561,9 @@ var require_valid = __commonJS({
   }
 });
 
-// node_modules/semver/functions/clean.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/clean.js
 var require_clean = __commonJS({
-  "node_modules/semver/functions/clean.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/clean.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var clean = (version, options) => {
@@ -574,9 +574,9 @@ var require_clean = __commonJS({
   }
 });
 
-// node_modules/semver/functions/inc.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/inc.js
 var require_inc = __commonJS({
-  "node_modules/semver/functions/inc.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/inc.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var inc = (version, release, options, identifier, identifierBase) => {
@@ -598,9 +598,9 @@ var require_inc = __commonJS({
   }
 });
 
-// node_modules/semver/functions/diff.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/diff.js
 var require_diff = __commonJS({
-  "node_modules/semver/functions/diff.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/diff.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var diff = (version1, version2) => {
@@ -642,9 +642,9 @@ var require_diff = __commonJS({
   }
 });
 
-// node_modules/semver/functions/major.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/major.js
 var require_major = __commonJS({
-  "node_modules/semver/functions/major.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/major.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var major = (a2, loose) => new SemVer(a2, loose).major;
@@ -652,9 +652,9 @@ var require_major = __commonJS({
   }
 });
 
-// node_modules/semver/functions/minor.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/minor.js
 var require_minor = __commonJS({
-  "node_modules/semver/functions/minor.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/minor.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var minor = (a2, loose) => new SemVer(a2, loose).minor;
@@ -662,9 +662,9 @@ var require_minor = __commonJS({
   }
 });
 
-// node_modules/semver/functions/patch.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/patch.js
 var require_patch = __commonJS({
-  "node_modules/semver/functions/patch.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/patch.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var patch = (a2, loose) => new SemVer(a2, loose).patch;
@@ -672,9 +672,9 @@ var require_patch = __commonJS({
   }
 });
 
-// node_modules/semver/functions/prerelease.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/prerelease.js
 var require_prerelease = __commonJS({
-  "node_modules/semver/functions/prerelease.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/prerelease.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var prerelease = (version, options) => {
@@ -685,9 +685,9 @@ var require_prerelease = __commonJS({
   }
 });
 
-// node_modules/semver/functions/compare.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/compare.js
 var require_compare = __commonJS({
-  "node_modules/semver/functions/compare.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/compare.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var compare = (a2, b3, loose) => new SemVer(a2, loose).compare(new SemVer(b3, loose));
@@ -695,9 +695,9 @@ var require_compare = __commonJS({
   }
 });
 
-// node_modules/semver/functions/rcompare.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/rcompare.js
 var require_rcompare = __commonJS({
-  "node_modules/semver/functions/rcompare.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/rcompare.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var rcompare = (a2, b3, loose) => compare(b3, a2, loose);
@@ -705,9 +705,9 @@ var require_rcompare = __commonJS({
   }
 });
 
-// node_modules/semver/functions/compare-loose.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/compare-loose.js
 var require_compare_loose = __commonJS({
-  "node_modules/semver/functions/compare-loose.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/compare-loose.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var compareLoose = (a2, b3) => compare(a2, b3, true);
@@ -715,9 +715,9 @@ var require_compare_loose = __commonJS({
   }
 });
 
-// node_modules/semver/functions/compare-build.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/compare-build.js
 var require_compare_build = __commonJS({
-  "node_modules/semver/functions/compare-build.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/compare-build.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var compareBuild = (a2, b3, loose) => {
@@ -729,9 +729,9 @@ var require_compare_build = __commonJS({
   }
 });
 
-// node_modules/semver/functions/sort.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/sort.js
 var require_sort = __commonJS({
-  "node_modules/semver/functions/sort.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/sort.js"(exports, module) {
     "use strict";
     var compareBuild = require_compare_build();
     var sort = (list, loose) => list.sort((a2, b3) => compareBuild(a2, b3, loose));
@@ -739,9 +739,9 @@ var require_sort = __commonJS({
   }
 });
 
-// node_modules/semver/functions/rsort.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/rsort.js
 var require_rsort = __commonJS({
-  "node_modules/semver/functions/rsort.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/rsort.js"(exports, module) {
     "use strict";
     var compareBuild = require_compare_build();
     var rsort = (list, loose) => list.sort((a2, b3) => compareBuild(b3, a2, loose));
@@ -749,9 +749,9 @@ var require_rsort = __commonJS({
   }
 });
 
-// node_modules/semver/functions/gt.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/gt.js
 var require_gt = __commonJS({
-  "node_modules/semver/functions/gt.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/gt.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var gt = (a2, b3, loose) => compare(a2, b3, loose) > 0;
@@ -759,9 +759,9 @@ var require_gt = __commonJS({
   }
 });
 
-// node_modules/semver/functions/lt.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/lt.js
 var require_lt = __commonJS({
-  "node_modules/semver/functions/lt.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/lt.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var lt = (a2, b3, loose) => compare(a2, b3, loose) < 0;
@@ -769,9 +769,9 @@ var require_lt = __commonJS({
   }
 });
 
-// node_modules/semver/functions/eq.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/eq.js
 var require_eq = __commonJS({
-  "node_modules/semver/functions/eq.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/eq.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var eq = (a2, b3, loose) => compare(a2, b3, loose) === 0;
@@ -779,9 +779,9 @@ var require_eq = __commonJS({
   }
 });
 
-// node_modules/semver/functions/neq.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/neq.js
 var require_neq = __commonJS({
-  "node_modules/semver/functions/neq.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/neq.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var neq = (a2, b3, loose) => compare(a2, b3, loose) !== 0;
@@ -789,9 +789,9 @@ var require_neq = __commonJS({
   }
 });
 
-// node_modules/semver/functions/gte.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/gte.js
 var require_gte = __commonJS({
-  "node_modules/semver/functions/gte.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/gte.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var gte = (a2, b3, loose) => compare(a2, b3, loose) >= 0;
@@ -799,9 +799,9 @@ var require_gte = __commonJS({
   }
 });
 
-// node_modules/semver/functions/lte.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/lte.js
 var require_lte = __commonJS({
-  "node_modules/semver/functions/lte.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/lte.js"(exports, module) {
     "use strict";
     var compare = require_compare();
     var lte = (a2, b3, loose) => compare(a2, b3, loose) <= 0;
@@ -809,9 +809,9 @@ var require_lte = __commonJS({
   }
 });
 
-// node_modules/semver/functions/cmp.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/cmp.js
 var require_cmp = __commonJS({
-  "node_modules/semver/functions/cmp.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/cmp.js"(exports, module) {
     "use strict";
     var eq = require_eq();
     var neq = require_neq();
@@ -859,9 +859,9 @@ var require_cmp = __commonJS({
   }
 });
 
-// node_modules/semver/functions/coerce.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/coerce.js
 var require_coerce = __commonJS({
-  "node_modules/semver/functions/coerce.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/coerce.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var parse4 = require_parse();
@@ -905,9 +905,9 @@ var require_coerce = __commonJS({
   }
 });
 
-// node_modules/semver/functions/truncate.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/truncate.js
 var require_truncate = __commonJS({
-  "node_modules/semver/functions/truncate.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/truncate.js"(exports, module) {
     "use strict";
     var parse4 = require_parse();
     var constants = require_constants();
@@ -946,9 +946,9 @@ var require_truncate = __commonJS({
   }
 });
 
-// node_modules/semver/internal/lrucache.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/lrucache.js
 var require_lrucache = __commonJS({
-  "node_modules/semver/internal/lrucache.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/lrucache.js"(exports, module) {
     "use strict";
     var LRUCache = class {
       constructor() {
@@ -984,9 +984,9 @@ var require_lrucache = __commonJS({
   }
 });
 
-// node_modules/semver/internal/trim-comparator-whitespace.js
+// ../agent-a41bb39334841af41/node_modules/semver/internal/trim-comparator-whitespace.js
 var require_trim_comparator_whitespace = __commonJS({
-  "node_modules/semver/internal/trim-comparator-whitespace.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/internal/trim-comparator-whitespace.js"(exports, module) {
     "use strict";
     var {
       MAX_LENGTH,
@@ -1175,9 +1175,9 @@ var require_trim_comparator_whitespace = __commonJS({
   }
 });
 
-// node_modules/semver/classes/range.js
+// ../agent-a41bb39334841af41/node_modules/semver/classes/range.js
 var require_range = __commonJS({
-  "node_modules/semver/classes/range.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/classes/range.js"(exports, module) {
     "use strict";
     var SPACE_CHARACTERS = /\s+/g;
     var Range = class _Range {
@@ -1560,9 +1560,9 @@ var require_range = __commonJS({
   }
 });
 
-// node_modules/semver/classes/comparator.js
+// ../agent-a41bb39334841af41/node_modules/semver/classes/comparator.js
 var require_comparator = __commonJS({
-  "node_modules/semver/classes/comparator.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/classes/comparator.js"(exports, module) {
     "use strict";
     var ANY2 = /* @__PURE__ */ Symbol("SemVer ANY");
     var Comparator = class _Comparator {
@@ -1673,9 +1673,9 @@ var require_comparator = __commonJS({
   }
 });
 
-// node_modules/semver/functions/satisfies.js
+// ../agent-a41bb39334841af41/node_modules/semver/functions/satisfies.js
 var require_satisfies = __commonJS({
-  "node_modules/semver/functions/satisfies.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/functions/satisfies.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var satisfies = (version, range, options) => {
@@ -1690,9 +1690,9 @@ var require_satisfies = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/to-comparators.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/to-comparators.js
 var require_to_comparators = __commonJS({
-  "node_modules/semver/ranges/to-comparators.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/to-comparators.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var toComparators = (range, options) => new Range(range, options).set.map((comp) => comp.map((c2) => c2.value).join(" ").trim().split(" "));
@@ -1700,9 +1700,9 @@ var require_to_comparators = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/max-satisfying.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/max-satisfying.js
 var require_max_satisfying = __commonJS({
-  "node_modules/semver/ranges/max-satisfying.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/max-satisfying.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Range = require_range();
@@ -1729,9 +1729,9 @@ var require_max_satisfying = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/min-satisfying.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/min-satisfying.js
 var require_min_satisfying = __commonJS({
-  "node_modules/semver/ranges/min-satisfying.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/min-satisfying.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Range = require_range();
@@ -1758,9 +1758,9 @@ var require_min_satisfying = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/min-version.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/min-version.js
 var require_min_version = __commonJS({
-  "node_modules/semver/ranges/min-version.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/min-version.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Range = require_range();
@@ -1817,9 +1817,9 @@ var require_min_version = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/valid.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/valid.js
 var require_valid2 = __commonJS({
-  "node_modules/semver/ranges/valid.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/valid.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var validRange = (range, options) => {
@@ -1833,9 +1833,9 @@ var require_valid2 = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/outside.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/outside.js
 var require_outside = __commonJS({
-  "node_modules/semver/ranges/outside.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/outside.js"(exports, module) {
     "use strict";
     var SemVer = require_semver();
     var Comparator = require_comparator();
@@ -1902,9 +1902,9 @@ var require_outside = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/gtr.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/gtr.js
 var require_gtr = __commonJS({
-  "node_modules/semver/ranges/gtr.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/gtr.js"(exports, module) {
     "use strict";
     var outside = require_outside();
     var gtr = (version, range, options) => outside(version, range, ">", options);
@@ -1912,9 +1912,9 @@ var require_gtr = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/ltr.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/ltr.js
 var require_ltr = __commonJS({
-  "node_modules/semver/ranges/ltr.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/ltr.js"(exports, module) {
     "use strict";
     var outside = require_outside();
     var ltr = (version, range, options) => outside(version, range, "<", options);
@@ -1922,9 +1922,9 @@ var require_ltr = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/intersects.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/intersects.js
 var require_intersects = __commonJS({
-  "node_modules/semver/ranges/intersects.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/intersects.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var intersects = (r1, r22, options) => {
@@ -1936,9 +1936,9 @@ var require_intersects = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/simplify.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/simplify.js
 var require_simplify = __commonJS({
-  "node_modules/semver/ranges/simplify.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/simplify.js"(exports, module) {
     "use strict";
     var satisfies = require_satisfies();
     var compare = require_compare();
@@ -1986,9 +1986,9 @@ var require_simplify = __commonJS({
   }
 });
 
-// node_modules/semver/ranges/subset.js
+// ../agent-a41bb39334841af41/node_modules/semver/ranges/subset.js
 var require_subset = __commonJS({
-  "node_modules/semver/ranges/subset.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/ranges/subset.js"(exports, module) {
     "use strict";
     var Range = require_range();
     var Comparator = require_comparator();
@@ -2148,9 +2148,9 @@ var require_subset = __commonJS({
   }
 });
 
-// node_modules/semver/index.js
+// ../agent-a41bb39334841af41/node_modules/semver/index.js
 var require_semver2 = __commonJS({
-  "node_modules/semver/index.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/semver/index.js"(exports, module) {
     "use strict";
     var internalRe = require_re();
     var constants = require_constants();
@@ -2245,9 +2245,9 @@ var require_semver2 = __commonJS({
   }
 });
 
-// node_modules/esbuild-wasm/lib/browser.js
+// ../agent-a41bb39334841af41/node_modules/esbuild-wasm/lib/browser.js
 var require_browser = __commonJS({
-  "node_modules/esbuild-wasm/lib/browser.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/esbuild-wasm/lib/browser.js"(exports, module) {
     ((module2) => {
       "use strict";
       var __defProp2 = Object.defineProperty;
@@ -4976,9 +4976,9 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
   }
 });
 
-// node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js
+// ../agent-a41bb39334841af41/node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js
 var require_resolve_uri_umd = __commonJS({
-  "node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js"(exports, module) {
+  "../agent-a41bb39334841af41/node_modules/@jridgewell/resolve-uri/dist/resolve-uri.umd.js"(exports, module) {
     (function(global, factory) {
       typeof exports === "object" && typeof module !== "undefined" ? module.exports = factory() : typeof define === "function" && define.amd ? define(factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, global.resolveURI = factory());
     })(exports, (function() {
@@ -5155,9 +5155,9 @@ var require_resolve_uri_umd = __commonJS({
   }
 });
 
-// node_modules/ts-interface-checker/dist/util.js
+// ../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/util.js
 var require_util = __commonJS({
-  "node_modules/ts-interface-checker/dist/util.js"(exports) {
+  "../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/util.js"(exports) {
     "use strict";
     var __extends = exports && exports.__extends || /* @__PURE__ */ (function() {
       var extendStatics = function(d, b3) {
@@ -5296,9 +5296,9 @@ var require_util = __commonJS({
   }
 });
 
-// node_modules/ts-interface-checker/dist/types.js
+// ../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/types.js
 var require_types = __commonJS({
-  "node_modules/ts-interface-checker/dist/types.js"(exports) {
+  "../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/types.js"(exports) {
     "use strict";
     var __extends = exports && exports.__extends || /* @__PURE__ */ (function() {
       var extendStatics = function(d, b3) {
@@ -5935,9 +5935,9 @@ var require_types = __commonJS({
   }
 });
 
-// node_modules/ts-interface-checker/dist/index.js
+// ../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/index.js
 var require_dist = __commonJS({
-  "node_modules/ts-interface-checker/dist/index.js"(exports) {
+  "../agent-a41bb39334841af41/node_modules/ts-interface-checker/dist/index.js"(exports) {
     "use strict";
     var __spreadArrays = exports && exports.__spreadArrays || function() {
       for (var s3 = 0, i4 = 0, il = arguments.length; i4 < il; i4++) s3 += arguments[i4].length;
@@ -6161,9 +6161,9 @@ var require_dist = __commonJS({
   }
 });
 
-// node_modules/lines-and-columns/build/index.js
+// ../agent-a41bb39334841af41/node_modules/lines-and-columns/build/index.js
 var require_build = __commonJS({
-  "node_modules/lines-and-columns/build/index.js"(exports) {
+  "../agent-a41bb39334841af41/node_modules/lines-and-columns/build/index.js"(exports) {
     "use strict";
     exports.__esModule = true;
     exports.LinesAndColumns = void 0;
@@ -6634,7 +6634,7 @@ var manifest_schema_default = {
                   additionalProperties: false,
                   properties: {
                     sleep: {
-                      description: 'How long to wait, for example "24 hours" or "18 days".',
+                      description: 'How long to wait, for example "24 hours" or "18 days"; at most 365 days (manifest.workflow-sleep).',
                       type: "string",
                       pattern: "^[1-9][0-9]{0,3} (second|minute|hour|day|week)s?$"
                     }
@@ -6648,7 +6648,7 @@ var manifest_schema_default = {
                   additionalProperties: false,
                   properties: {
                     sleepFrom: {
-                      description: 'Input property holding a duration (such as "2 hours") or a future ISO-8601 timestamp to wait until (clamped to 365 days).',
+                      description: 'Input property holding a duration (such as "2 hours") or an ISO-8601 time to wait until (such as "2026-12-24T09:00:00Z"; a time already past waits 1 second). Either is cut to 365 days. WORKFLOWS.start refuses an input whose property holds neither.',
                       $ref: "#/$defs/identifier"
                     }
                   }
@@ -6661,7 +6661,7 @@ var manifest_schema_default = {
                   additionalProperties: false,
                   properties: {
                     call: {
-                      description: "Name of one of this plugin's command actions. It receives the workflow input.",
+                      description: "Name of one of this plugin's command actions. It receives the workflow input, and, when its inputSchema has a _prev property, the result of the call before as _prev (at most 65536 characters as JSON, or the run fails at this step).",
                       $ref: "#/$defs/identifier"
                     }
                   }
@@ -6845,8 +6845,9 @@ var manifest_schema_default = {
                     ],
                     properties: {
                       fields: {
+                        description: "The item's fields the card lists. At least one, except for a kind with approval.flow, whose card already shows the trigger in plain words and every email (added since 0.7, issue #324): it may list none.",
                         type: "array",
-                        minItems: 1,
+                        minItems: 0,
                         maxItems: 12,
                         uniqueItems: true,
                         items: {
@@ -8502,9 +8503,10 @@ var scopes_default = {
     {
       type: "crm.timeline.appended",
       requires: [
+        "crm.contacts.read",
         "crm.timeline.read"
       ],
-      description: "An entry was added to a contact's history.",
+      description: "An entry was added to a contact's history. The payload is { contactId, entryId, kind, by }; by is the plugin that wrote it, or core.",
       trigger: {
         contact: "contactId",
         fields: [
@@ -8513,7 +8515,7 @@ var scopes_default = {
             type: "string"
           },
           {
-            name: "source",
+            name: "by",
             type: "string"
           }
         ],
@@ -8529,7 +8531,7 @@ var scopes_default = {
         "crm.contacts.read"
       ],
       own: "gate.publish",
-      description: "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend).",
+      description: "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context, emailTyped }; the answers are what the visitor typed, context is the visit as it came (url with its query string, referrer, path, at, emailSend), and emailTyped says whether the contact's email address is the one typed in this post. When it is false (a phone-only post, or one that matched a contact by phone whose address is not the one typed), the post causes no email to the contact: GATE.send is refused under an item triggered by the post or by an event the post caused (the contact's tags and fields the form wrote, and what handlers did about them), and a flow started by such an event skips its email steps and still runs its other steps. The same holds while the post is still being recorded.",
       trigger: {
         contact: "contactId",
         fields: [
@@ -8637,7 +8639,7 @@ var scopes_default = {
       effect: "read",
       requiresApproval: false,
       title: "Read contacts",
-      consent: "See the names, emails, phone numbers and notes of the people in your contact list, and find them by tag, by contact details plugins keep, and by what happened to them recently."
+      consent: "See the names, emails, phone numbers and notes of the people in your contact list, and find them by tag, by contact details any plugin keeps, and by what happened to them recently. It can also use the details other plugins keep on your contacts to pick people and fill in messages."
     },
     {
       name: "crm.contacts.write",
@@ -8688,7 +8690,7 @@ var scopes_default = {
       effect: "write",
       requiresApproval: false,
       title: "Keep its own details on your contacts",
-      consent: "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
+      consent: "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. Other plugins that can read your contacts can read these details too, to pick contacts and fill in their messages. It cannot change other contact details or other plugins' details."
     },
     {
       name: "events.emit",
@@ -9206,36 +9208,36 @@ var AA = 4.5;
 var TEXT_COLORS = ["text", "muted", "accent", "danger", "success"];
 function themeProblems(t4) {
   const out = [];
-  const bad14 = (path, message3) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message3 });
+  const bad15 = (path, message3) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message3 });
   for (const mode of ["light", "dark"]) {
-    for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad14(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+    for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad15(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
     for (const c2 of OPTIONAL_COLORS) {
       const v = t4.colors[mode][c2];
-      if (v !== void 0 && !COLOR.test(v)) bad14(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
+      if (v !== void 0 && !COLOR.test(v)) bad15(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
     }
   }
   const oneOf = (path, v, values) => {
-    if (v !== void 0 && !values.includes(v)) bad14(path, `one of ${values.map((x2) => `"${x2}"`).join(", ")}`);
+    if (v !== void 0 && !values.includes(v)) bad15(path, `one of ${values.map((x2) => `"${x2}"`).join(", ")}`);
   };
   oneOf("/mode", t4.mode, THEME_MODES);
   oneOf("/buttons/primary", t4.buttons?.primary, PRIMARY_BUTTONS);
   oneOf("/density", t4.density, DENSITIES);
   oneOf("/numbers", t4.numbers, NUMBER_STYLES);
-  for (const [k2, v] of Object.entries(t4.tracking ?? {})) if (trackingEm(v) === null) bad14(`/tracking/${k2}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
+  for (const [k2, v] of Object.entries(t4.tracking ?? {})) if (trackingEm(v) === null) bad15(`/tracking/${k2}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
   for (const [k2, v] of Object.entries(t4.fonts ?? {})) {
     if (k2 === "google") {
       for (const [i4, f3] of v.entries()) {
-        if (!GOOGLE_FAMILY.test(f3)) bad14(`/fonts/google/${i4}`, "a Google Fonts family name, such as Inter or Playfair Display");
-        else if (UNREADABLE_FONT.test(f3)) bad14(`/fonts/google/${i4}`, `${f3} shows symbols or blanks instead of letters`);
+        if (!GOOGLE_FAMILY.test(f3)) bad15(`/fonts/google/${i4}`, "a Google Fonts family name, such as Inter or Playfair Display");
+        else if (UNREADABLE_FONT.test(f3)) bad15(`/fonts/google/${i4}`, `${f3} shows symbols or blanks instead of letters`);
       }
     } else {
       const p = fontStackProblem(v);
-      if (p) bad14(`/fonts/${k2}`, p);
+      if (p) bad15(`/fonts/${k2}`, p);
     }
   }
   const length = (path, v, [min, max2]) => {
     const px = toPx(v);
-    if (px === null || px < min || px > max2) bad14(path, `a length in px or rem from ${min}px to ${max2}px`);
+    if (px === null || px < min || px > max2) bad15(path, `a length in px or rem from ${min}px to ${max2}px`);
   };
   for (const [k2, v] of Object.entries(t4.type ?? {})) length(`/type/${k2}`, v, BOUNDS.type);
   for (const [k2, v] of Object.entries(t4.space ?? {})) length(`/space/${k2}`, v, BOUNDS.space);
@@ -9243,9 +9245,9 @@ function themeProblems(t4) {
   if (t4.radiusSmall !== void 0) length("/radiusSmall", t4.radiusSmall, BOUNDS.radius);
   for (const [k2, v] of Object.entries(t4.shadows ?? {})) {
     const layers = v.split(",").map((l2) => l2.trim());
-    if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad14(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
+    if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad15(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
   }
-  if (t4.logo !== void 0 && !UUID.test(t4.logo)) bad14("/logo", "the logo is the id of an uploaded image");
+  if (t4.logo !== void 0 && !UUID.test(t4.logo)) bad15("/logo", "the logo is the id of an uploaded image");
   if (out.length) return out;
   for (const mode of ["light", "dark"]) {
     const p = t4.colors[mode];
@@ -9513,17 +9515,17 @@ var SVG_FUNCTIONS = /* @__PURE__ */ new Set(["url", "matrix", "translate", "scal
 var NAMESPACES = /* @__PURE__ */ new Set(["http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"]);
 var NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 function decodeRefs(v) {
-  let bad14 = false;
+  let bad15 = false;
   const out = v.replace(/&([^;\s&]*);?/g, (all, ref) => {
-    if (!all.endsWith(";")) return bad14 = true, "";
+    if (!all.endsWith(";")) return bad15 = true, "";
     if (ref in NAMED_ENTITIES) return NAMED_ENTITIES[ref];
     const m = /^#(?:x([0-9a-f]{1,6})|([0-9]{1,7}))$/i.exec(ref);
-    if (!m) return bad14 = true, "";
+    if (!m) return bad15 = true, "";
     const cp = m[1] ? parseInt(m[1], 16) : parseInt(m[2], 10);
-    if (cp > 1114111) return bad14 = true, "";
+    if (cp > 1114111) return bad15 = true, "";
     return String.fromCodePoint(cp);
   });
-  return bad14 ? null : out;
+  return bad15 ? null : out;
 }
 var localName = (name) => name.slice(name.indexOf(":") + 1).toLowerCase();
 function svgProblems(text2) {
@@ -9717,6 +9719,9 @@ var EXPERIENCE_MOUNT_SCOPE = {
   "contact.editor": "crm.contacts.write"
 };
 var experienceFile = (id) => `experiences/${id}.js`;
+var RESERVED_EXPERIENCE_TITLES = ["details", "standard"];
+var HIDDEN_ALL = new RegExp(HIDDEN_CLASS, "gu");
+var reservedTitleKey = (title) => title.normalize("NFKC").replace(HIDDEN_ALL, "").replace(/\s+/g, " ").trim().toLowerCase();
 var EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
 var MAX_EXPERIENCE_BYTES = 256 * 1024;
 var EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
@@ -10244,6 +10249,7 @@ function checkManifest(m, add) {
   const actions = new Map(m.actions.map((a2) => [a2.name, a2]));
   (m.workflows ?? []).forEach(
     (w, i4) => w.steps.forEach((step, j) => {
+      if ("sleep" in step && sleepDays(step.sleep) > 365) add("manifest.workflow-sleep", F, `/workflows/${i4}/steps/${j}/sleep`, `"${step.sleep}" is longer than 365 days, the longest a workflow waits`);
       if (!("call" in step)) return;
       const target = actions.get(step.call);
       if (!target) add("manifest.workflow-call", F, `/workflows/${i4}/steps/${j}/call`, `no action named "${step.call}"`);
@@ -10320,6 +10326,7 @@ function checkManifest(m, add) {
     if (aboutKind && e3.kind === void 0) add("manifest.experience", F, at, `a ${e3.mount} names its kind`);
     if (!aboutKind && e3.kind !== void 0) add("manifest.experience", F, `${at}/kind`, `kind belongs to kind.view and thing.panel only`);
     if (aboutKind && e3.kind !== void 0 && !ownKinds.has(e3.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e3.kind)) add("manifest.experience", F, `${at}/kind`, `${e3.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    if (typeof e3.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(reservedTitleKey(e3.title))) add("manifest.experience", F, `${at}/title`, `"${reservedTitleKey(e3.title)}" is the app's own tab or view mode; give the experience a title that says what it shows`);
     needScope(EXPERIENCE_MOUNT_SCOPE[e3.mount], `${at}/mount`, `an experience on ${e3.mount}`);
     (e3.actions ?? []).forEach((name, j) => {
       if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
@@ -10328,21 +10335,21 @@ function checkManifest(m, add) {
 }
 function checkStore(m, add) {
   const s3 = m.store;
-  const bad14 = (path, message3) => add("manifest.store", "manifest.json", `/store${path}`, message3);
+  const bad15 = (path, message3) => add("manifest.store", "manifest.json", `/store${path}`, message3);
   const own = new Set(s3.kinds.map((k2) => k2.name));
   const actionNames = new Set(m.actions.map((a2) => a2.name));
   const kindNames = /* @__PURE__ */ new Set();
   s3.kinds.forEach((k2, i4) => {
-    if (kindNames.has(k2.name)) bad14(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
+    if (kindNames.has(k2.name)) bad15(`/kinds/${i4}/name`, `kind ${k2.name} is declared twice`);
     kindNames.add(k2.name);
     const names = /* @__PURE__ */ new Set();
     k2.fields.forEach((f3, j) => {
       const at = `/kinds/${i4}/fields/${j}`;
-      if (names.has(f3.name)) bad14(`${at}/name`, `field ${f3.name} is declared twice`);
+      if (names.has(f3.name)) bad15(`${at}/name`, `field ${f3.name} is declared twice`);
       names.add(f3.name);
-      if (f3.type === "choice" !== (f3.options !== void 0)) bad14(at, "options belong to a choice field, and a choice field needs them");
-      if (f3.type === "link" !== (f3.to !== void 0)) bad14(at, "to belongs to a link field, and a link field needs it");
-      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad14(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+      if (f3.type === "choice" !== (f3.options !== void 0)) bad15(at, "options belong to a choice field, and a choice field needs them");
+      if (f3.type === "link" !== (f3.to !== void 0)) bad15(at, "to belongs to a link field, and a link field needs it");
+      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad15(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
     if (k2.menu) {
       const problem = menuLabelProblem(k2.menu.section);
@@ -10351,26 +10358,26 @@ function checkStore(m, add) {
     const l2 = k2.list;
     if (l2) {
       (l2.columns ?? []).forEach((col, j) => {
-        if (!names.has(col)) bad14(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
+        if (!names.has(col)) bad15(`/kinds/${i4}/list/columns/${j}`, `${k2.name} has no field "${col}"`);
       });
-      if (l2.status !== void 0 && !names.has(l2.status)) bad14(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
+      if (l2.status !== void 0 && !names.has(l2.status)) bad15(`/kinds/${i4}/list/status`, `${k2.name} has no field "${l2.status}"`);
       (l2.actions ?? []).forEach((a2, j) => {
-        if (!actionNames.has(a2)) bad14(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
+        if (!actionNames.has(a2)) bad15(`/kinds/${i4}/list/actions/${j}`, `no action named "${a2}" in manifest.json`);
       });
-      if (l2.view === "board" && l2.status === void 0) bad14(`/kinds/${i4}/list/view`, "a board groups the list by its status field: give list.status");
+      if (l2.view === "board" && l2.status === void 0) bad15(`/kinds/${i4}/list/view`, "a board groups the list by its status field: give list.status");
       const typeOf2 = (n3) => k2.fields.find((f3) => f3.name === n3)?.type;
-      if (l2.cover !== void 0 && typeOf2(l2.cover) !== "image") bad14(`/kinds/${i4}/list/cover`, `cover must name one of ${k2.name}'s image fields`);
+      if (l2.cover !== void 0 && typeOf2(l2.cover) !== "image") bad15(`/kinds/${i4}/list/cover`, `cover must name one of ${k2.name}'s image fields`);
       (l2.meta ?? []).forEach((n3, j) => {
         const t4 = typeOf2(n3);
-        if (!t4 || !META_FIELD_TYPES.includes(t4)) bad14(`/kinds/${i4}/list/meta/${j}`, `meta must name ${k2.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n3}" is not one`);
+        if (!t4 || !META_FIELD_TYPES.includes(t4)) bad15(`/kinds/${i4}/list/meta/${j}`, `meta must name ${k2.name}'s ${META_FIELD_TYPES.join(", ")} fields; "${n3}" is not one`);
       });
-      if (l2.people !== void 0 && typeOf2(l2.people) !== "json" && typeOf2(l2.people) !== "number") bad14(`/kinds/${i4}/list/people`, `people must name one of ${k2.name}'s json fields (a list of contact ids) or number fields (a count)`);
+      if (l2.people !== void 0 && typeOf2(l2.people) !== "json" && typeOf2(l2.people) !== "number") bad15(`/kinds/${i4}/list/people`, `people must name one of ${k2.name}'s json fields (a list of contact ids) or number fields (a count)`);
       if (l2.card !== void 0) {
         const a2 = m.actions.find((x2) => x2.name === l2.card);
         const at = `/kinds/${i4}/list/card`;
-        if (!a2) bad14(at, `no action named "${l2.card}" in manifest.json`);
-        else if (a2.kind !== "query") bad14(at, `"${l2.card}" is a command; cards come from a query action`);
-        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "ids")) bad14(at, `"${l2.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
+        if (!a2) bad15(at, `no action named "${l2.card}" in manifest.json`);
+        else if (a2.kind !== "query") bad15(at, `"${l2.card}" is a command; cards come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "ids")) bad15(at, `"${l2.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
       }
     }
     const ap = k2.approval;
@@ -10378,42 +10385,49 @@ function checkStore(m, add) {
       const at = `/kinds/${i4}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f3, j) => {
-        if (!names.has(f3)) bad14(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
+        if (!names.has(f3)) bad15(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
       });
-      if (ap.audience === void 0 === (ap.on === void 0)) bad14(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
-      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad14(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
-      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad14(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
+      if (ap.card.fields.length === 0 && ap.flow === void 0) bad15(`${at}/card/fields`, "list at least one of the item's fields on the card (only a flow, whose card shows its trigger and every email, may list none)");
+      if (ap.audience === void 0 === (ap.on === void 0)) bad15(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
+      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad15(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
+      if (ap.audience !== void 0 && !effectiveScopes(m.scopes).includes("crm.contacts.read")) add("manifest.scope-missing", "manifest.json", `/store${at}/audience`, `a kind with an audience requires the scope "crm.contacts.read"`);
+      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad15(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
       if (ap.on !== void 0) {
+        const held = effectiveScopes(m.scopes);
         const events = triggerEvents(ap.on);
         const list = "events" in ap.on;
         events.forEach((ev, j) => {
           const evPath = list ? `${at}/on/events/${j}` : `${at}/on/event`;
           const area = ev.split(".")[0];
           if (RESERVED_NAMES.includes(area)) {
-            if (!CORE_EVENTS.find((e3) => e3.type === ev)?.trigger) bad14(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e3) => e3.trigger).map((e3) => e3.type).join(", ")}, and a plugin's are the events it declares with a contact`);
-          } else if (area === m.name) {
-            bad14(evPath, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+            const core = CORE_EVENTS.find((e3) => e3.type === ev);
+            if (!core?.trigger) bad15(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e3) => e3.trigger).map((e3) => e3.type).join(", ")}, and a plugin's are the events it declares with a contact`);
+            else if (!(core.own && held.includes(core.own)) && !(m.events?.subscribes ?? []).includes(ev)) {
+              for (const r3 of core.requires) if (!held.includes(r3)) add("manifest.scope-missing", "manifest.json", `/store${evPath}`, `triggering on ${ev}${core.own ? ` (or, for its own pages only, "${core.own}")` : ""} requires the scope "${r3}"`);
+            }
+          } else if (area === m.name && !m.events?.emits?.find((e3) => e3.type === ev && e3.contact !== void 0)) {
+            bad15(evPath, `${ev} is this plugin's own event, and it does not declare it with a contact in events.emits, so it cannot be a trigger`);
           }
-          if (ap.flow === void 0 && !(m.events?.subscribes ?? []).includes(ev)) bad14(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+          if (ap.flow === void 0 && !(m.events?.subscribes ?? []).includes(ev)) bad15(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
         });
         const field = triggerField(ap.on);
         if (k2.fields.find((f3) => f3.name === field)?.type !== "json") {
-          bad14(
+          bad15(
             list ? `${at}/on/field` : `${at}/on/filter`,
             list ? `field must name one of ${k2.name}'s json fields (the item's trigger: { "event": "<one of on.events>", "filter": ... })` : `filter must name one of ${k2.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`
           );
         }
       }
-      if (ap.flow !== void 0 && ap.on === void 0) bad14(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
-      if (ap.flow !== void 0 && k2.fields.find((f3) => f3.name === ap.flow)?.type !== "json") bad14(`${at}/flow`, `flow must name one of ${k2.name}'s json fields (the flow: { steps, exits? })`);
-      if (ap.flow !== void 0 && ap.card.samples !== void 0) bad14(`${at}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
+      if (ap.flow !== void 0 && ap.on === void 0) bad15(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
+      if (ap.flow !== void 0 && k2.fields.find((f3) => f3.name === ap.flow)?.type !== "json") bad15(`${at}/flow`, `flow must name one of ${k2.name}'s json fields (the flow: { steps, exits? })`);
+      if (ap.flow !== void 0 && ap.card.samples !== void 0) bad15(`${at}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
     }
     const d = k2.detail;
     if (d) {
       const named = /* @__PURE__ */ new Set();
       const name = (f3, path) => {
-        if (!names.has(f3)) bad14(path, `${k2.name} has no field "${f3}"`);
-        else if (named.has(f3)) bad14(path, `field "${f3}" is named twice in the detail layout`);
+        if (!names.has(f3)) bad15(path, `${k2.name} has no field "${f3}"`);
+        else if (named.has(f3)) bad15(path, `field "${f3}" is named twice in the detail layout`);
         named.add(f3);
       };
       (d.summary ?? []).forEach((f3, j) => name(f3, `/kinds/${i4}/detail/summary/${j}`));
@@ -10421,24 +10435,24 @@ function checkStore(m, add) {
       (d.related ?? []).forEach((r3, j) => {
         const a2 = m.actions.find((x2) => x2.name === r3.source);
         const at = `/kinds/${i4}/detail/related/${j}/source`;
-        if (!a2) bad14(at, `no action named "${r3.source}" in manifest.json`);
-        else if (a2.kind !== "query") bad14(at, `"${r3.source}" is a command; related records come from a query action`);
-        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad14(at, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
+        if (!a2) bad15(at, `no action named "${r3.source}" in manifest.json`);
+        else if (a2.kind !== "query") bad15(at, `"${r3.source}" is a command; related records come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad15(at, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
       });
       (d.actions ?? []).forEach((a2, j) => {
-        if (!actionNames.has(a2)) bad14(`/kinds/${i4}/detail/actions/${j}`, `no action named "${a2}" in manifest.json`);
+        if (!actionNames.has(a2)) bad15(`/kinds/${i4}/detail/actions/${j}`, `no action named "${a2}" in manifest.json`);
       });
       (d.code ?? []).forEach((f3, j) => {
         const at = `/kinds/${i4}/detail/code/${j}`;
-        if (!names.has(f3)) bad14(at, `${k2.name} has no field "${f3}"`);
-        else if (named.has(f3)) bad14(at, `field "${f3}" is in the detail summary or a group; a code field is in neither`);
+        if (!names.has(f3)) bad15(at, `${k2.name} has no field "${f3}"`);
+        else if (named.has(f3)) bad15(at, `field "${f3}" is in the detail summary or a group; a code field is in neither`);
       });
       if (d.panel !== void 0) {
         const exp = (m.experiences ?? []).find((e3) => e3.id === d.panel);
         const at = `/kinds/${i4}/detail/panel`;
-        if (!exp) bad14(at, `no experience with id "${d.panel}" in manifest.json`);
-        else if (exp.mount !== "thing.panel") bad14(at, `experience "${d.panel}" has mount "${exp.mount}"; detail.panel must name a thing.panel experience`);
-        else if (!exp.kind || experienceKind(m.name, exp.kind) !== `${m.name}.${k2.name}`) bad14(at, `experience "${d.panel}" is mounted on ${exp.kind ? experienceKind(m.name, exp.kind) : "nothing"}, not ${m.name}.${k2.name}`);
+        if (!exp) bad15(at, `no experience with id "${d.panel}" in manifest.json`);
+        else if (exp.mount !== "thing.panel") bad15(at, `experience "${d.panel}" has mount "${exp.mount}"; detail.panel must name a thing.panel experience`);
+        else if (!exp.kind || experienceKind(m.name, exp.kind) !== `${m.name}.${k2.name}`) bad15(at, `experience "${d.panel}" is mounted on ${exp.kind ? experienceKind(m.name, exp.kind) : "nothing"}, not ${m.name}.${k2.name}`);
       }
     }
   });
@@ -10473,7 +10487,6 @@ function linkTrackingText(trackClicks, purpose) {
 }
 var TRIGGER_PATHS_MAX = 20;
 var TRIGGER_VALUES_MAX = 20;
-var TRIGGER_FIRINGS_PER_DAY = 3;
 var UNKNOWN_TRIGGER = "something the approval does not name (an unknown trigger)";
 var EVENT_TYPE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9_]*)+$/;
 var isScalar = (v) => typeof v === "string" || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v);
@@ -10507,6 +10520,7 @@ function triggerText(t4) {
   return `plugin ${area} reports ${event} about a contact, where ${entries.map(([k2, vs]) => `${k2} is ${listed2(vs)}`).join(" and ")}`;
 }
 var knownTrigger = (t4) => triggerText(t4) !== UNKNOWN_TRIGGER;
+var triggerEventText = (type) => knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type;
 function holdsOwnScope(held, type) {
   const own = CORE_EVENTS.find((e3) => e3.type === type)?.own;
   return !!own && held.includes(own);
@@ -10542,6 +10556,10 @@ function hostCovers(allowed, host) {
   if (!allowed.startsWith("*.")) return false;
   const base2 = allowed.slice(2);
   return host === base2 || host.endsWith(`.${base2}`);
+}
+function sleepDays(text2) {
+  const m = /^([1-9][0-9]{0,3}) (second|minute|hour|day|week)s?$/.exec(text2);
+  return m ? Number(m[1]) * { second: 1, minute: 60, hour: 3600, day: 86400, week: 604800 }[m[2]] / 86400 : 0;
 }
 var CRON_FIELDS = [
   ["minute", 0, 59],
@@ -10684,8 +10702,8 @@ function checkMigrations(files, add) {
     const reserved = RESERVED_SQL_NAME.exec(sql);
     if (reserved) add("migrations.reserved", file, "", `"${reserved[1]}" uses a reserved prefix (_os_, _cf_, sqlite_)`);
     for (const s3 of statements) {
-      const bad14 = FORBIDDEN_SQL.exec(s3);
-      if (bad14) add("migrations.statement", file, "", `${bad14[1].toUpperCase()} is not allowed in a migration`);
+      const bad15 = FORBIDDEN_SQL.exec(s3);
+      if (bad15) add("migrations.statement", file, "", `${bad15[1].toUpperCase()} is not allowed in a migration`);
     }
   });
 }
@@ -11668,6 +11686,35 @@ var KERNEL_MIGRATIONS = [
       `ALTER TABLE sends ADD COLUMN provider TEXT`,
       `CREATE INDEX sends_provider_ref ON sends (provider, provider_ref) WHERE provider_ref IS NOT NULL`
     ]
+  },
+  {
+    // Issue #323: consent stays with the address. contact_consents.address is
+    // the contact's email address the record was made for: express consent
+    // counts only while the contact still has that address (consent.ts
+    // decide), so a changed address starts as "not yet agreed". A withdrawal
+    // keeps the address too, for the record; it counts for the contact
+    // whatever its address.
+    name: "0048_consent_address",
+    statements: [`ALTER TABLE contact_consents ADD COLUMN address TEXT`]
+  },
+  {
+    // Issue #322: cycle detection (events.ts, "Lineage"). `lineage` is the
+    // list of "<item>|<contact>" pairs already on an event's cause chain: the
+    // flow runs and sends that led to it. An event, a run and a send each
+    // keep theirs, so a run or send of the same item to the same person is
+    // refused further down the chain. per_person_daily is the Owner's
+    // ceiling on emails to one person in 24 hours (0: off; 20 by default).
+    // sends_event finds a handler's own sends for the events it raises.
+    // Numbered after 0048_consent_address (issue #323).
+    name: "0049_cause_lineage",
+    statements: [
+      `ALTER TABLE events ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE sends ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE flow_runs ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE sending_settings ADD COLUMN per_person_daily INTEGER NOT NULL DEFAULT 20`,
+      `CREATE INDEX sends_contact_at ON sends (contact_id, at) WHERE status IN ('sending', 'sent', 'unknown')`,
+      `CREATE INDEX sends_event ON sends (event_id, plugin) WHERE event_id IS NOT NULL`
+    ]
   }
 ];
 var BASELINE = "0043_schema";
@@ -12077,6 +12124,24 @@ async function keptPluginData(env) {
 // worker/kernel/events.ts
 var EventInputError = class extends Error {
 };
+var lineageKey = (item, contact2) => `${item}|${contact2}`;
+var LINEAGE_MAX = 32;
+function lineageRefusal(lineage, item, contact2) {
+  if (lineage.includes(lineageKey(item, contact2))) return "cycle";
+  return lineage.length >= LINEAGE_MAX ? "runaway" : null;
+}
+var withPair = (lineage, item, contact2) => {
+  const k2 = lineageKey(item, contact2);
+  return lineage.includes(k2) ? [...lineage] : [...lineage, k2];
+};
+function parseLineage(text2) {
+  try {
+    const v = JSON.parse(text2 ?? "[]");
+    return Array.isArray(v) ? v.filter((x2) => typeof x2 === "string") : [];
+  } catch {
+    return [];
+  }
+}
 var MAX_HOPS = 5;
 var EMIT_LIMIT_PER_MINUTE = 60;
 var WRITE_EVENT_LIMIT_PER_MINUTE = 1e3;
@@ -12093,6 +12158,15 @@ function emitLimit(env) {
 async function pluginLog(env, plugin, kind, message3, data) {
   const db = await database(env);
   await db.prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), plugin, (/* @__PURE__ */ new Date()).toISOString(), kind, message3, data === void 0 ? null : JSON.stringify(data)).run();
+}
+async function logOnce(env, plugin, kind, message3, data) {
+  try {
+    const db = await database(env);
+    const told = await db.prepare("SELECT 1 AS x FROM plugin_log WHERE plugin = ? AND kind = ? AND data = ? LIMIT 1").bind(plugin, kind, JSON.stringify(data)).first();
+    if (!told) await pluginLog(env, plugin, kind, message3, data);
+  } catch (err2) {
+    console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
+  }
 }
 var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"];
 var FAILING_KINDS = ["workflow.failed", "approval.failed"];
@@ -12164,12 +12238,12 @@ async function recordCut(env, plugin, reason, data) {
     console.error(`could not record a cut event chain for ${plugin}: ${errorMessage(err2)}`);
   }
 }
-async function emitEvent(env, source, type, payload, causedBy, cause, follows) {
+async function emitEvent(env, source, type, payload, causedBy, cause, follows, lineage, id) {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new EventInputError("payload must be an object");
   const text2 = JSON.stringify(payload);
   if (text2.length > MAX_PAYLOAD) throw new EventInputError(`payload must be at most ${MAX_PAYLOAD} characters as JSON`);
   const db = await database(env);
-  const eventId = crypto.randomUUID();
+  const eventId = id ?? crypto.randomUUID();
   const now = Date.now();
   const depth = cause ? cause.depth + 1 : 0;
   const chain = cause?.chain ?? [];
@@ -12190,14 +12264,33 @@ async function emitEvent(env, source, type, payload, causedBy, cause, follows) {
     if (writes && n3 >= WRITE_EVENT_LIMIT_PER_MINUTE) cut2 = `Plugin ${causedBy} made more than ${WRITE_EVENT_LIMIT_PER_MINUTE} CRM writes in a minute. The event ${type} was not delivered; the write itself was saved.`;
     if (!outside && n3 >= emitLimit(env)) cut2 = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
-  await db.prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(eventId, type, source, text2, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut2 ? "cut" : "delivering").run();
+  let lin = [...lineage ?? cause?.lineage ?? []];
+  if (cause && causedBy && lineage === void 0) {
+    const own = (await db.prepare("SELECT item_id, contact_id FROM sends WHERE event_id = ? AND plugin = ?").bind(cause.eventId, causedBy).all()).results;
+    for (const s3 of own) lin = withPair(lin, s3.item_id, s3.contact_id);
+  }
+  await db.prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(eventId, type, source, text2, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut2 ? "cut" : "delivering", JSON.stringify(lin)).run();
   if (cut2) {
     if (!follows?.cut) await recordCut(env, causedBy ?? source, cut2, { eventId, type, depth, chain, rootId: cause?.rootId ?? eventId });
     return { eventId, delivered: false, cut: cut2 };
   }
   if (type !== "crm.contact.deleted" && !await anySubscriber(env, type) && !await anyFlowOn(env, type)) return { eventId, delivered: true };
-  await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
+  if (cause?.hold) cause.hold.push(eventId);
+  else await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
   return { eventId, delivered: true };
+}
+async function releasingHeld(env, cause, work) {
+  try {
+    return await work();
+  } finally {
+    for (const eventId of cause.hold?.splice(0) ?? []) {
+      try {
+        await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
+      } catch (err2) {
+        console.error(`event ${eventId}: its held delivery did not start: ${err2 instanceof Error ? err2.message : String(err2)}`);
+      }
+    }
+  }
 }
 async function anySubscriber(env, type) {
   return (await installedPlugins(env)).some((p) => (p.manifest.events?.subscribes ?? []).includes(type) && effectiveScopes(p.manifest.scopes).includes("events.subscribe"));
@@ -12206,9 +12299,9 @@ async function anyFlowOn(env, type) {
   const db = await database(env);
   return !!await db.prepare("SELECT 1 AS x FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND json_extract(on_trigger, '$.event') = ? LIMIT 1").bind(type).first();
 }
-async function emitCoreEvent(env, type, payload, causedBy, cause, follows) {
+async function emitCoreEvent(env, type, payload, causedBy, cause, follows, lineage) {
   try {
-    return await emitEvent(env, "core", type, payload, causedBy, cause, follows);
+    return await emitEvent(env, "core", type, payload, causedBy, cause, follows, lineage);
   } catch (err2) {
     console.error(`core event ${type} was not emitted: ${errorMessage(err2)}`);
     return null;
@@ -12223,10 +12316,11 @@ async function loadEvent(env, eventId) {
     rootId: r3.root_id,
     depth: r3.depth,
     chain: JSON.parse(r3.chain),
-    causedBy: r3.caused_by
+    causedBy: r3.caused_by,
+    lineage: parseLineage(r3.lineage)
   };
 }
-var causeForHandler = (ev, plugin) => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin], eventId: ev.event.eventId });
+var causeForHandler = (ev, plugin) => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin], eventId: ev.event.eventId, lineage: [...ev.lineage] });
 async function subscribersOf(env, type, chain = [], causedBy = null) {
   const installed = await installedPlugins(env);
   const needs = eventReadScopes(type, installed.map((p) => p.manifest));
@@ -12620,15 +12714,15 @@ function tagStatements(db, contactId, tags) {
   return [db.prepare("DELETE FROM contact_tags WHERE contact_id = ?").bind(contactId), ...tags.map((t4) => db.prepare("INSERT OR IGNORE INTO contact_tags (contact_id, tag) VALUES (?, ?)").bind(contactId, t4))];
 }
 var isPlainObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-async function contactEvents(env, write, contactId, by, change, causedBy, cause) {
-  const follows = await emitCoreEvent(env, write.type, write.payload, causedBy, cause);
+async function contactEvents(env, write, contactId, by, change, causedBy, cause, lineage) {
+  const follows = await emitCoreEvent(env, write.type, write.payload, causedBy, cause, void 0, lineage);
   const record = (type, eventId) => recordContactEvent(env, { contactId, type, eventId });
   if (write.type === "crm.contact.created") await record(write.type, follows?.eventId);
-  const tagged = change.tagsAdded?.length && follows ? await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause, follows) : null;
+  const tagged = change.tagsAdded?.length && follows ? await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause, follows, lineage) : null;
   if (change.tagsAdded?.length) await record("crm.contact.tagged", tagged?.eventId);
-  const untagged = change.tagsRemoved?.length && follows ? await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause, follows) : null;
+  const untagged = change.tagsRemoved?.length && follows ? await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause, follows, lineage) : null;
   if (change.tagsRemoved?.length) await record("crm.contact.untagged", untagged?.eventId);
-  const changed = change.fields?.length && follows ? await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause, follows) : null;
+  const changed = change.fields?.length && follows ? await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause, follows, lineage) : null;
   if (change.fields?.length) await record("crm.contact.field_changed", changed?.eventId);
 }
 var minus = (a2, b3) => a2.filter((x2) => !b3.includes(x2));
@@ -12681,8 +12775,8 @@ async function findContacts(env, query, extra = []) {
   const sql = `SELECT c.* FROM contacts c ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY c.updated_at DESC, c.id LIMIT ${limit}`;
   return (await db.prepare(sql).bind(...args).all()).results.map(toContact);
 }
-async function upsertContact(env, source, input2, cause = null) {
-  const { contact: contact2, created } = await saveContact(env, source, input2, cause);
+async function upsertContact(env, source, input2, cause = null, lineage) {
+  const { contact: contact2, created } = await onceMore(() => upsertContactOnce(env, source, input2, cause, { lineage }));
   return { contact: contact2, created };
 }
 var AddressKept = class extends Error {
@@ -12752,7 +12846,7 @@ async function upsertContactOnce(env, source, input2, cause, how = {}) {
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id2, name ?? null, email ?? null, phone ?? null, notes ?? null, JSON.stringify(tags ?? []), source, now, now),
       ...tagStatements(db, id2, tags ?? [])
     ]);
-    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id2, by: source } }, id2, source, { tagsAdded: tags ?? [] }, causedBy, cause);
+    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id2, by: source } }, id2, source, { tagsAdded: tags ?? [] }, causedBy, cause, how.lineage);
     const given = { email: email !== void 0, name: name !== void 0, notes: notes !== void 0, phone: phone !== void 0, tags: (tags ?? []).length > 0 };
     return { contact: await getContact(env, id2), created: true, changed: true, fields: CONTACT_FIELDS.filter((k2) => given[k2]), before: null, matched };
   }
@@ -12774,18 +12868,18 @@ async function upsertContactOnce(env, source, input2, cause, how = {}) {
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next2.name, next2.email, next2.phone, next2.notes, next2.tags, now, existing.id),
     ...next2.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []
   ]);
-  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: source } }, existing.id, source, { tagsAdded: minus(mergedTags, oldTags), tagsRemoved: minus(oldTags, mergedTags), fields: fields.filter((f3) => f3 !== "tags") }, causedBy, cause);
+  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: source } }, existing.id, source, { tagsAdded: minus(mergedTags, oldTags), tagsRemoved: minus(oldTags, mergedTags), fields: fields.filter((f3) => f3 !== "tags") }, causedBy, cause, how.lineage);
   return { contact: toContact({ ...existing, ...next2, updated_at: now }), created: false, changed: true, fields, before: before2, matched };
 }
-async function publicFormContact(env, plugin, input2) {
+async function publicFormContact(env, plugin, input2, cause = null) {
   try {
-    return await publicFormContactOnce(env, plugin, input2);
+    return await publicFormContactOnce(env, plugin, input2, cause);
   } catch (err2) {
     if (err2 instanceof CrmInputError || !/UNIQUE/i.test(String(err2))) throw err2;
-    return publicFormContactOnce(env, plugin, input2);
+    return publicFormContactOnce(env, plugin, input2, cause);
   }
 }
-async function publicFormContactOnce(env, plugin, input2) {
+async function publicFormContactOnce(env, plugin, input2, cause) {
   const email = input2.email === void 0 ? void 0 : normalizeEmail(input2.email) ?? bad("email is not a valid address");
   const phone = input2.phone === void 0 ? void 0 : normalizePhone(input2.phone) ?? bad(PHONE_BAD);
   if (email === void 0 && phone === void 0) bad("a contact needs an email or a phone");
@@ -12802,7 +12896,7 @@ async function publicFormContactOnce(env, plugin, input2) {
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now),
       ...tagStatements(db, id, tags)
     ]);
-    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: plugin } }, id, plugin, { tagsAdded: tags }, plugin, null);
+    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: plugin } }, id, plugin, { tagsAdded: tags }, plugin, cause);
     return { contactId: id, created: true, differences: [] };
   }
   const differences = [];
@@ -12824,7 +12918,7 @@ async function publicFormContactOnce(env, plugin, input2) {
       ...mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []
     ]);
     const oldTags = JSON.parse(existing.tags);
-    await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: plugin } }, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, null);
+    await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: plugin } }, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, cause);
   }
   return { contactId: existing.id, created: false, differences };
 }
@@ -12840,7 +12934,8 @@ var toHistory = (r3) => {
     at: r3.at
   };
 };
-async function appendHistory(env, source, contactId, entry, cause = null, origin = null) {
+async function appendHistory(env, source, contactId, entry, cause = null, how = {}) {
+  const origin = how.origin ?? null;
   if (typeof contactId !== "string") return bad("contactId must be a string");
   if (!isPlainObject(entry)) return bad("entry must be an object");
   for (const k2 of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k2)) bad(`unknown field ${k2}`);
@@ -12856,7 +12951,7 @@ async function appendHistory(env, source, contactId, entry, cause = null, origin
   const id = crypto.randomUUID();
   await db.prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq, origin) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline), ?)").bind(id, contactId, source, entry.kind, entry.summary, data, at, origin).run();
   const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first();
-  await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, source === "core" ? null : source, cause);
+  await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, how.causedBy ?? (source === "core" ? null : source), cause, void 0, how.lineage);
   return toHistory(row);
 }
 async function getHistory(env, contactId, options) {
@@ -13011,7 +13106,7 @@ async function handleClick(env, token, o3) {
   if (!who) return null;
   const db = await database(env);
   const row = await db.prepare(
-    "SELECT l.url, l.first_clicked_at, l.last_clicked_at, s.plugin, s.item_id, s.contact_id, s.approval_id, s.step, s.status, s.subject FROM send_links l JOIN sends s ON s.id = l.send_id WHERE l.send_id = ? AND l.idx = ?"
+    "SELECT l.url, l.first_clicked_at, l.last_clicked_at, s.plugin, s.item_id, s.contact_id, s.approval_id, s.step, s.status, s.subject, s.lineage FROM send_links l JOIN sends s ON s.id = l.send_id WHERE l.send_id = ? AND l.idx = ?"
   ).bind(who.sendId, who.index).first();
   if (!row) return null;
   const res = new Response(null, { status: 302, headers: redirectHeaders(row.url) });
@@ -13022,13 +13117,20 @@ async function handleClick(env, token, o3) {
     if (r3.meta.changes > 0 && row.first_clicked_at === null && (row.status === "sent" || row.status === "unknown")) {
       const claim = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'clicked', ?)").bind(who.sendId, at).run();
       if (claim.meta.changes > 0) {
-        await appendHistory(env, "core", row.contact_id, {
-          kind: "email.clicked",
-          summary: `Clicked a link in the email "${row.subject}"`.slice(0, 1e3),
-          data: { sendId: who.sendId, item: row.item_id, approvalId: row.approval_id, link: who.index }
-        });
+        await appendHistory(
+          env,
+          "core",
+          row.contact_id,
+          {
+            kind: "email.clicked",
+            summary: `Clicked a link in the email "${row.subject}"`.slice(0, 1e3),
+            data: { sendId: who.sendId, item: row.item_id, approvalId: row.approval_id, link: who.index }
+          },
+          null,
+          { lineage: parseLineage(row.lineage) }
+        );
       }
-      const ev = await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null);
+      const ev = await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null, void 0, parseLineage(row.lineage));
       await recordAgainst(env, "email.clicked", row, ev?.eventId ?? null, at);
     }
   } catch (err2) {
@@ -13045,12 +13147,12 @@ var recordAgainst = (env, type, s3, eventId, at) => recordContactEvent(env, { co
 var MESSAGE_ID_MAX = 300;
 async function recordProviderEngagement(env, o3, now = Date.now()) {
   const db = await database(env);
-  const s3 = await db.prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, address FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1").bind(o3.provider, o3.messageId).first();
+  const s3 = await db.prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, address, lineage FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1").bind(o3.provider, o3.messageId).first();
   if (!s3 || s3.address.toLowerCase() !== o3.address) return "unknown";
   const key = o3.what.type === "bounced" ? `bounced_${o3.what.bounce ?? "soft"}` : o3.what.type;
   const r3 = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, ?, ?)").bind(s3.id, key, new Date(now).toISOString()).run();
   if (r3.meta.changes === 0) return "repeat";
-  const ev = await emitCoreEvent(env, `email.${o3.what.type}`, { ...base(s3.id, s3), ...o3.what.bounce ? { bounce: o3.what.bounce } : {} }, s3.plugin, null);
+  const ev = await emitCoreEvent(env, `email.${o3.what.type}`, { ...base(s3.id, s3), ...o3.what.bounce ? { bounce: o3.what.bounce } : {} }, s3.plugin, null, void 0, parseLineage(s3.lineage));
   await recordAgainst(env, `email.${o3.what.type}`, s3, ev?.eventId ?? null, new Date(now).toISOString());
   return "new";
 }
@@ -13291,7 +13393,7 @@ async function removeAddress(env, address, by) {
     for (const r3 of (await db.prepare("SELECT DISTINCT purpose FROM contact_consents WHERE contact_id = ? AND channel = ?").bind(c2.id, channel).all()).results) purposes.add(r3.purpose);
     for (const purpose of purposes) {
       statements.push(
-        db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, ?, ?, 'withdrawn', 'removed from the do-not-contact list', 'core', ?, ?, ?)").bind(crypto.randomUUID(), c2.id, purpose, channel, by.userId, now, now)
+        db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, ?, ?, 'withdrawn', 'removed from the do-not-contact list', 'core', ?, ?, ?, ?)").bind(crypto.randomUUID(), c2.id, purpose, channel, by.userId, now, now, normalizeAddress(channel, value))
       );
     }
   }
@@ -13331,30 +13433,28 @@ async function recordByUser(env, contactId, input2, user) {
   if (i4.basis !== "express" && i4.basis !== "withdrawn") bad2("basis must be express or withdrawn");
   const db = await database(env);
   const id = await contactExists(db, contactId);
-  if (i4.basis === "express") {
-    if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
-    const now = await consentFor(env, id, channel);
-    if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
-    if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
-      throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again.`);
-    }
-    const contact2 = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(id).first();
-    const why = noAddressFor(channel, contact2?.email ?? null);
-    if (why !== null) throw new ConsentRefused(why);
-  }
   if (i4.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
-  const consentId = await insertExpress(db, env, id, channel, user.id, "app");
+  if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
+  const now = await consentFor(env, id, channel);
+  if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
+  if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
+    throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again.`);
+  }
+  const address = await addressOf(db, id);
+  const why = noAddressFor(channel, address);
+  if (why !== null) throw new ConsentRefused(why);
+  const consentId = await insertExpress(db, env, id, channel, address, user.id, "app");
   if (consentId === null) throw new Error("the consent record was not written");
   return { consentId };
 }
 var BY_USER = "recorded by a workspace user";
 var BY_USER_MCP = "recorded by a workspace user through an MCP client";
-async function insertExpress(db, env, contactId, channel, userId, via) {
+async function insertExpress(db, env, contactId, channel, address, userId, via) {
   const consentId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const insert2 = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at)";
-  const row = "?, ?, 'marketing', ?, 'express', ?, 'core', ?, ?, ?";
-  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now];
+  const insert2 = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address)";
+  const row = "?, ?, 'marketing', ?, 'express', ?, 'core', ?, ?, ?, ?";
+  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now, address];
   const written = via === "mcp" ? await db.prepare(`${insert2} SELECT ${row} WHERE NOT EXISTS (SELECT 1 FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ? AND basis = 'withdrawn')`).bind(...values, contactId, channel).run() : await db.prepare(`${insert2} VALUES (${row})`).bind(...values).run();
   if (written.meta.changes !== 1) return null;
   await appendHistory(env, "core", contactId, {
@@ -13374,7 +13474,7 @@ async function insertWithdrawal(db, env, contactId, channel, how, recordedBy) {
   const w = WITHDRAWAL[how];
   const consentId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, 'core', ?, ?, ?)").bind(consentId, contactId, channel, w.reason, recordedBy, now, now).run();
+  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, 'core', ?, ?, ?, (SELECT email FROM contacts WHERE id = ?))").bind(consentId, contactId, channel, w.reason, recordedBy, now, now, contactId).run();
   await appendHistory(env, "core", contactId, {
     kind: "consent.withdrawn",
     summary: w.summary(channelWords(channel)),
@@ -13385,11 +13485,10 @@ async function insertWithdrawal(db, env, contactId, channel, how, recordedBy) {
 }
 var MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
 var MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
-async function ownRows(db, contactId, channel) {
-  return (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all()).results;
-}
+var addressOf = async (db, contactId) => (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first())?.email ?? null;
 async function ownRecords(db, contactId, channel) {
-  return decide(await ownRows(db, contactId, channel), Date.now());
+  const rows = (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all()).results;
+  return decide(rows, Date.now(), await addressOf(db, contactId));
 }
 async function stoppedOn(env, contactId, channel) {
   const now = await ownRecords(await database(env), contactId, channel);
@@ -13398,7 +13497,7 @@ async function stoppedOn(env, contactId, channel) {
 async function standingStop(env, contactId, channel) {
   const db = await database(env);
   const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = 'marketing' AND cc.channel = ?").bind(contactId, channel).all()).results;
-  const now = decide(rows, Date.now());
+  const now = decide(rows, Date.now(), await addressOf(db, contactId));
   if (now.valid || now.status !== "withdrawn") return null;
   const last = rows.filter((r3) => r3.basis === "withdrawn").sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
   return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
@@ -13427,7 +13526,7 @@ async function recordThroughMcp(env, contactId, channel, statement, user) {
     if (why !== null) throw new ConsentRefused(why);
   }
   if (now.valid && now.basis === "express") return { consentId: now.consentId, already: true };
-  const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
+  const consentId = await insertExpress(db, env, contactId, channel, address, user.id, "mcp");
   if (consentId === null) throw new ConsentRefused(`This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`);
   return { consentId, already: false };
 }
@@ -13439,12 +13538,13 @@ async function withdrawFor(env, contactId, channel, how) {
   return insertWithdrawal(db, env, contactId, channel, how, null);
 }
 var recorder = (r3) => r3.recorded_by ? { userId: r3.recorded_by, name: r3.recorder_name ?? null } : null;
-function decide(rows, now) {
+function decide(rows, now, address) {
   const withdrawals = rows.filter((r3) => r3.basis === "withdrawn").map((r3) => r3.given_at).sort();
   const lastWithdrawal = withdrawals.at(-1) ?? null;
-  const express = rows.filter((r3) => r3.basis === "express" && (lastWithdrawal === null || r3.given_at > lastWithdrawal)).sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
+  const after = rows.filter((r3) => r3.basis === "express" && (lastWithdrawal === null || r3.given_at > lastWithdrawal));
+  const express = after.filter((r3) => address !== null && r3.address === address).sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
   if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", recordedBy: recorder(express) };
-  if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
+  if (lastWithdrawal !== null && after.length === 0) return { valid: false, status: "withdrawn", at: lastWithdrawal };
   return { valid: false, status: "none", at: null };
 }
 async function consentFor(env, contactId, channel, purpose = "marketing", now = Date.now()) {
@@ -13453,7 +13553,7 @@ async function consentFor(env, contactId, channel, purpose = "marketing", now = 
   const listed2 = contact2 ? await listedAt(env, channel, contact2.email) : null;
   if (listed2 !== null) return { valid: false, status: "do_not_contact", at: listed2 };
   const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?").bind(contactId, purpose, channel).all()).results;
-  return decide(rows, now);
+  return decide(rows, now, contact2?.email ?? null);
 }
 var channelWords = (_channel) => "email";
 function noConsentText(c2, channel) {
@@ -13832,43 +13932,53 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
   if (name.length > 200 || /[\r\n\t]/.test(name)) problems.push("Name: one line of at most 200 characters.");
   if (problems.length) return refuse2("form.invalid", problems.map((p) => `- ${p}
 `).join(""));
-  let who;
-  try {
-    who = await publicFormContact(env, "core", { ...email ? { email } : {}, ...name ? { name } : {}, ...phone ? { phone } : {}, tags: page.form.tags });
-  } catch (err2) {
-    return refuse2("form.invalid", `- ${errorMessage(err2)}
+  const postId = crypto.randomUUID();
+  const postCause = { rootId: postId, depth: -1, chain: [], eventId: postId, lineage: [], hold: [] };
+  return releasingHeld(env, postCause, async () => {
+    let who;
+    try {
+      who = await publicFormContact(env, "core", { ...email ? { email } : {}, ...name ? { name } : {}, ...phone ? { phone } : {}, tags: page.form.tags }, postCause);
+    } catch (err2) {
+      return refuse2("form.invalid", `- ${errorMessage(err2)}
 `);
-  }
-  const pageUrl = cut(values.get("_os_u"));
-  let query = null;
-  try {
-    query = pageUrl ? new URL(pageUrl).searchParams : null;
-  } catch {
-  }
-  const context = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t4).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
-  const consented = page.form.consentText !== null && answers.consent !== void 0 && answers.consent !== "";
-  await appendHistory(env, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, ...who.differences.length ? { differences: who.differences.map((d) => d.note) } : {} } }, null, "form");
-  if (consented) {
-    const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first())?.email ?? null;
-    if (stored !== null && stored === normalizeEmail(email) && !await stoppedOn(env, who.contactId, "email")) {
-      const id = crypto.randomUUID();
-      const iso = new Date(t4).toISOString();
-      await db.batch([
-        db.prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)").bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText), page.plugin, path, page.approvalId, iso),
-        db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?)").bind(id, who.contactId, page.plugin, iso, iso)
-      ]);
     }
-  }
-  await keepValues(env, page.plugin, page.form.keep ?? [], who.contactId, answers, query);
-  const sent = await emitEvent(env, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context }, page.plugin, null);
-  await recordContactEvent(env, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
-  if (wantsJson) {
-    return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
-      status: 200,
-      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
-    });
-  }
-  return thanks(page.form.thanksPath);
+    const pageUrl = cut(values.get("_os_u"));
+    let query = null;
+    try {
+      query = pageUrl ? new URL(pageUrl).searchParams : null;
+    } catch {
+    }
+    const context = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t4).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
+    const consented = page.form.consentText !== null && answers.consent !== void 0 && answers.consent !== "";
+    const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first())?.email ?? null;
+    const emailTyped = stored !== null && stored === normalizeEmail(email);
+    await appendHistory(env, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...who.differences.length ? { differences: who.differences.map((d) => d.note) } : {} } }, postCause, { origin: "form" });
+    if (consented) {
+      if (emailTyped && !await stoppedOn(env, who.contactId, "email")) {
+        const id = crypto.randomUUID();
+        const iso = new Date(t4).toISOString();
+        await db.batch([
+          db.prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)").bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText), page.plugin, path, page.approvalId, iso),
+          db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?, ?)").bind(id, who.contactId, page.plugin, iso, iso, stored)
+        ]);
+      }
+    }
+    await keepValues(env, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
+    const sent = await emitEvent(env, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, void 0, void 0, postId);
+    await recordContactEvent(env, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
+    if (wantsJson) {
+      return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
+      });
+    }
+    return thanks(page.form.thanksPath);
+  });
+}
+function typedAddress(payload) {
+  if (payload.emailTyped !== true) return null;
+  const answers = payload.answers;
+  return normalizeEmail(answers?.email) ?? null;
 }
 var sha256Hex = async (text2) => hex2(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
 async function overLimit(env, db, keys, path, now) {
@@ -13907,7 +14017,7 @@ async function overLimit(env, db, keys, path, now) {
   }
   return refuse2("form.rate", "", { "retry-after": String(retry) });
 }
-async function keepValues(env, plugin, rules, contactId, answers, params) {
+async function keepValues(env, plugin, rules, contactId, answers, params, cause) {
   if (rules.length === 0) return;
   try {
     const manifest = await plugins(env, plugin).manifest();
@@ -13923,7 +14033,7 @@ async function keepValues(env, plugin, rules, contactId, answers, params) {
       const v = decl.type === "number" ? Number(raw) : decl.type === "boolean" ? raw === "true" || raw === "on" || raw === "yes" : raw;
       if (contactFieldProblem(decl, v) === null) out[r3.field] = v;
     }
-    if (Object.keys(out).length) await setOwnFields(env, manifest, contactId, out);
+    if (Object.keys(out).length) await setOwnFields(env, manifest, contactId, out, cause);
   } catch (err2) {
     console.error(`form keep rules of ${plugin}: ${errorMessage(err2)}`);
   }
@@ -14682,6 +14792,7 @@ async function unpublishAllOf(env, plugin) {
 var FLOW_STEPS_MAX = 50;
 var FLOW_LOOP_MAX = 10;
 var FLOW_EXITS_MAX = 10;
+var FLOW_CONDITION_LEAVES_MAX = 50;
 var FLOW_RUN_STEPS_MAX = 300;
 var FLOW_FROZEN_MAX_BYTES = 900 * 1024;
 var STATES_MAX = 2e4;
@@ -14707,13 +14818,13 @@ function waitMs(text2) {
 var TEMPLATE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 function emailProblems(e3, at) {
   const out = [];
-  const bad14 = (path, message3) => out.push({ path, message: message3 });
-  if (typeof e3.subject !== "string" || e3.subject.trim() === "" || e3.subject.length > SUBJECT_MAX || /[\r\n]/.test(e3.subject)) bad14(`${at}/subject`, `the subject is one line of 1 to ${SUBJECT_MAX} characters`);
-  if (typeof e3.html !== "string" || e3.html.trim() === "" || e3.html.length > HTML_MAX) bad14(`${at}/html`, `the html is 1 to ${HTML_MAX} characters`);
-  if (typeof e3.text !== "string" || e3.text.trim() === "" || e3.text.length > TEXT_MAX) bad14(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
+  const bad15 = (path, message3) => out.push({ path, message: message3 });
+  if (typeof e3.subject !== "string" || e3.subject.trim() === "" || e3.subject.length > SUBJECT_MAX || /[\r\n]/.test(e3.subject)) bad15(`${at}/subject`, `the subject is one line of 1 to ${SUBJECT_MAX} characters`);
+  if (typeof e3.html !== "string" || e3.html.trim() === "" || e3.html.length > HTML_MAX) bad15(`${at}/html`, `the html is 1 to ${HTML_MAX} characters`);
+  if (typeof e3.text !== "string" || e3.text.trim() === "" || e3.text.length > TEXT_MAX) bad15(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
   for (const k2 of ["subject", "html", "text"]) {
     const t4 = e3[k2];
-    if (typeof t4 === "string" && t4.replace(PLACEHOLDER, "").includes("{{")) bad14(`${at}/${k2}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
+    if (typeof t4 === "string" && t4.replace(PLACEHOLDER, "").includes("{{")) bad15(`${at}/${k2}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
   }
   return out;
 }
@@ -14721,32 +14832,32 @@ function flowProblems(v, o3 = {}) {
   const own = o3.own;
   const fields = o3.fields;
   const out = [];
-  const bad14 = (path, message3) => out.push({ path, message: message3 });
+  const bad15 = (path, message3) => out.push({ path, message: message3 });
   if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
-  for (const k2 of Object.keys(v)) if (k2 !== "steps" && k2 !== "exits" && k2 !== "reentry") bad14(`/${k2}`, `a flow has only steps, exits and reentry, not ${JSON.stringify(k2).slice(0, 60)}`);
-  if (v.reentry !== void 0 && v.reentry !== "active" && v.reentry !== "once") bad14("/reentry", 'reentry must be "active" (default) or "once"');
+  for (const k2 of Object.keys(v)) if (k2 !== "steps" && k2 !== "exits" && k2 !== "reentry") bad15(`/${k2}`, `a flow has only steps, exits and reentry, not ${JSON.stringify(k2).slice(0, 60)}`);
+  if (v.reentry !== void 0 && v.reentry !== "active" && v.reentry !== "once") bad15("/reentry", 'reentry must be "active" (default) or "once"');
   const steps = v.steps;
   if (!Array.isArray(steps) || steps.length === 0) return [...out, { path: "/steps", message: "a flow needs a list of steps" }];
   if (steps.length > FLOW_STEPS_MAX) return [...out, { path: "/steps", message: `a flow has at most ${FLOW_STEPS_MAX} steps; this one has ${steps.length}` }];
   const index = /* @__PURE__ */ new Map();
   steps.forEach((s3, i4) => {
-    if (!obj(s3) || typeof s3.id !== "string" || !STEP_ID.test(s3.id)) return bad14(`/steps/${i4}/id`, "each step needs an id: lowercase letters, digits and hyphens, starting with a letter, up to 40");
-    if (index.has(s3.id)) return bad14(`/steps/${i4}/id`, `two steps are named ${s3.id}`);
+    if (!obj(s3) || typeof s3.id !== "string" || !STEP_ID.test(s3.id)) return bad15(`/steps/${i4}/id`, "each step needs an id: lowercase letters, digits and hyphens, starting with a letter, up to 40");
+    if (index.has(s3.id)) return bad15(`/steps/${i4}/id`, `two steps are named ${s3.id}`);
     index.set(s3.id, i4);
   });
   if (out.length) return out;
   const later = (i4, key, target) => {
     const j = typeof target === "string" ? index.get(target) : void 0;
-    if (j === void 0) bad14(`/steps/${i4}/${key}`, `${key} must name a step of this flow`);
-    else if (j <= i4) bad14(`/steps/${i4}/${key}`, `${key} must name a later step; only a loop goes back`);
+    if (j === void 0) bad15(`/steps/${i4}/${key}`, `${key} must name a step of this flow`);
+    else if (j <= i4) bad15(`/steps/${i4}/${key}`, `${key} must name a later step; only a loop goes back`);
   };
   const allowed = (s3, i4, keys) => {
-    for (const k2 of Object.keys(s3)) if (!keys.includes(k2)) bad14(`/steps/${i4}/${k2}`, `a ${keys[1]} step has no ${JSON.stringify(k2).slice(0, 60)}`);
+    for (const k2 of Object.keys(s3)) if (!keys.includes(k2)) bad15(`/steps/${i4}/${k2}`, `a ${keys[1]} step has no ${JSON.stringify(k2).slice(0, 60)}`);
   };
   let sends = 0;
   steps.forEach((s3, i4) => {
     const kinds = KINDS.filter((k2) => k2 in s3);
-    if (kinds.length !== 1) return bad14(`/steps/${i4}`, "each step is exactly one of send, wait, tag, if, loop or end");
+    if (kinds.length !== 1) return bad15(`/steps/${i4}`, "each step is exactly one of send, wait, tag, if, loop or end");
     const at = `/steps/${i4}`;
     switch (kinds[0]) {
       case "send": {
@@ -14754,10 +14865,10 @@ function flowProblems(v, o3 = {}) {
         allowed(s3, i4, ["id", "send", "next"]);
         const e3 = s3.send;
         const keys = o3.frozen ? ["template", "subject", "html", "text"] : ["template"];
-        if (!obj(e3)) bad14(`${at}/send`, o3.frozen ? "a frozen send is { template, subject, html, text }" : `send names a template: { template: "<the id of one of the plugin's own items>" }`);
+        if (!obj(e3)) bad15(`${at}/send`, o3.frozen ? "a frozen send is { template, subject, html, text }" : `send names a template: { template: "<the id of one of the plugin's own items>" }`);
         else {
-          for (const k2 of Object.keys(e3)) if (!keys.includes(k2)) bad14(`${at}/send/${k2}`, o3.frozen ? "a frozen send has only template, subject, html and text" : `send has only template: { template: "<item id>" }; the email is that item's subject, html and text`);
-          if (typeof e3.template !== "string" || !TEMPLATE_ID.test(e3.template)) bad14(`${at}/send/template`, "template is the id of one of the plugin's own items");
+          for (const k2 of Object.keys(e3)) if (!keys.includes(k2)) bad15(`${at}/send/${k2}`, o3.frozen ? "a frozen send has only template, subject, html and text" : `send has only template: { template: "<item id>" }; the email is that item's subject, html and text`);
+          if (typeof e3.template !== "string" || !TEMPLATE_ID.test(e3.template)) bad15(`${at}/send/template`, "template is the id of one of the plugin's own items");
           if (o3.frozen) emailProblems(e3, `${at}/send`).forEach((p) => out.push(p));
         }
         later(i4, "next", s3.next);
@@ -14765,57 +14876,61 @@ function flowProblems(v, o3 = {}) {
       }
       case "wait":
         allowed(s3, i4, ["id", "wait", "next"]);
-        if (waitMs(s3.wait) === null) bad14(`${at}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
+        if (waitMs(s3.wait) === null) bad15(`${at}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
         later(i4, "next", s3.next);
         break;
       case "tag": {
         allowed(s3, i4, ["id", "tag", "next"]);
         const tg = s3.tag;
-        if (!obj(tg)) bad14(`${at}/tag`, 'tag is { add?: ["..."], remove?: ["..."] }');
+        if (!obj(tg)) bad15(`${at}/tag`, 'tag is { add?: ["..."], remove?: ["..."] }');
         else {
-          for (const k2 of Object.keys(tg)) if (k2 !== "add" && k2 !== "remove") bad14(`${at}/tag/${k2}`, "tag has only add and remove");
+          for (const k2 of Object.keys(tg)) if (k2 !== "add" && k2 !== "remove") bad15(`${at}/tag/${k2}`, "tag has only add and remove");
           const checkTags2 = (key) => {
             const arr = tg[key];
             if (arr === void 0) return;
             if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10 || arr.some((x2) => typeof x2 !== "string" || x2.trim() === "" || x2.length > 40)) {
-              bad14(`${at}/tag/${key}`, `${key} is a list of 1 to 10 tags (1 to 40 characters each)`);
+              bad15(`${at}/tag/${key}`, `${key} is a list of 1 to 10 tags (1 to 40 characters each)`);
             }
           };
           checkTags2("add");
           checkTags2("remove");
-          if (tg.add === void 0 && tg.remove === void 0) bad14(`${at}/tag`, "tag needs add, remove, or both");
+          if (tg.add === void 0 && tg.remove === void 0) bad15(`${at}/tag`, "tag needs add, remove, or both");
         }
         later(i4, "next", s3.next);
         break;
       }
-      case "if":
+      case "if": {
         allowed(s3, i4, ["id", "if", "then", "else"]);
-        conditionProblems(s3.if, `${at}/if`, i4, index, own, fields).forEach((p) => out.push(p));
+        const problems = conditionProblems(s3.if, `${at}/if`, i4, index, own, fields);
+        problems.forEach((p) => out.push(p));
+        const n3 = problems.length ? 0 : conditionLeaves(s3.if);
+        if (n3 > FLOW_CONDITION_LEAVES_MAX) bad15(`${at}/if`, `this condition checks ${n3} things; at most ${FLOW_CONDITION_LEAVES_MAX}, so a person can read it on the card`);
         later(i4, "then", s3.then);
         later(i4, "else", s3.else);
         break;
+      }
       case "loop": {
         allowed(s3, i4, ["id", "loop", "max", "next"]);
         const j = typeof s3.loop === "string" ? index.get(s3.loop) : void 0;
-        if (j === void 0) bad14(`${at}/loop`, "loop must name a step of this flow");
-        else if (j >= i4) bad14(`${at}/loop`, "a loop goes back to an earlier step");
-        if (s3.max === void 0) bad14(`${at}/max`, `every loop needs max: how many times at most it goes back, 1 to ${FLOW_LOOP_MAX}`);
-        else if (!Number.isInteger(s3.max) || s3.max < 1 || s3.max > FLOW_LOOP_MAX) bad14(`${at}/max`, `max is a whole number from 1 to ${FLOW_LOOP_MAX}`);
+        if (j === void 0) bad15(`${at}/loop`, "loop must name a step of this flow");
+        else if (j >= i4) bad15(`${at}/loop`, "a loop goes back to an earlier step");
+        if (s3.max === void 0) bad15(`${at}/max`, `every loop needs max: how many times at most it goes back, 1 to ${FLOW_LOOP_MAX}`);
+        else if (!Number.isInteger(s3.max) || s3.max < 1 || s3.max > FLOW_LOOP_MAX) bad15(`${at}/max`, `max is a whole number from 1 to ${FLOW_LOOP_MAX}`);
         later(i4, "next", s3.next);
         break;
       }
       case "end":
         allowed(s3, i4, ["id", "end"]);
-        if (s3.end !== true) bad14(`${at}/end`, "end is true");
+        if (s3.end !== true) bad15(`${at}/end`, "end is true");
         break;
     }
   });
-  if (sends === 0) bad14("/steps", "a flow sends at least one email");
+  if (sends === 0) bad15("/steps", "a flow sends at least one email");
   if (v.exits !== void 0) {
-    if (!Array.isArray(v.exits) || v.exits.length > FLOW_EXITS_MAX) bad14("/exits", `exits is a list of up to ${FLOW_EXITS_MAX} events: { event, thisFlow? }`);
+    if (!Array.isArray(v.exits) || v.exits.length > FLOW_EXITS_MAX) bad15("/exits", `exits is a list of up to ${FLOW_EXITS_MAX} events: { event, thisFlow? }`);
     else
       v.exits.forEach((x2, j) => {
-        if (!obj(x2) || typeof x2.event !== "string" || !EVENT_TYPE2.test(x2.event) || x2.event.length > 100 || Object.keys(x2).some((k2) => k2 !== "event" && k2 !== "thisFlow") || x2.thisFlow !== void 0 && typeof x2.thisFlow !== "boolean") bad14(`/exits/${j}`, "an exit is { event, thisFlow? }: a dotted event name such as email.clicked");
+        if (!obj(x2) || typeof x2.event !== "string" || !EVENT_TYPE2.test(x2.event) || x2.event.length > 100 || Object.keys(x2).some((k2) => k2 !== "event" && k2 !== "thisFlow") || x2.thisFlow !== void 0 && typeof x2.thisFlow !== "boolean") bad15(`/exits/${j}`, "an exit is { event, thisFlow? }: a dotted event name such as email.clicked");
       });
   }
   if (out.length) return out;
@@ -14829,12 +14944,12 @@ function flowProblems(v, o3 = {}) {
     todo.push(...successors(byId.get(id)));
   }
   steps.forEach((s3, i4) => {
-    if (!seen.has(s3.id)) bad14(`/steps/${i4}`, `step ${s3.id} can never be reached from the first step`);
+    if (!seen.has(s3.id)) bad15(`/steps/${i4}`, `step ${s3.id} can never be reached from the first step`);
   });
   if (out.length) return out;
   const limits = flowLimits(v);
-  if (!limits) bad14("/steps", "the loops of this flow are too intricate to count what it can send; use fewer loops or lower max values");
-  else if (limits.maxSteps > FLOW_RUN_STEPS_MAX) bad14("/steps", `one person's run could take ${limits.maxSteps} steps; the limit is ${FLOW_RUN_STEPS_MAX}`);
+  if (!limits) bad15("/steps", "the loops of this flow are too intricate to count what it can send; use fewer loops or lower max values");
+  else if (limits.maxSteps > FLOW_RUN_STEPS_MAX) bad15("/steps", `one person's run could take ${limits.maxSteps} steps; the limit is ${FLOW_RUN_STEPS_MAX}`);
   return out;
 }
 function conditionProblems(c2, at, i4, index, own, fields, depth = 0) {
@@ -14893,6 +15008,7 @@ function conditionProblems(c2, at, i4, index, own, fields, depth = 0) {
   }
   return [{ path: at, message: shape }];
 }
+var conditionLeaves = (c2) => "not" in c2 ? conditionLeaves(c2.not) : "all" in c2 ? c2.all.reduce((n3, x2) => n3 + conditionLeaves(x2), 0) : "any" in c2 ? c2.any.reduce((n3, x2) => n3 + conditionLeaves(x2), 0) : 1;
 var successors = (s3) => "send" in s3 || "wait" in s3 || "tag" in s3 ? [s3.next] : "if" in s3 ? [s3.then, s3.else] : "loop" in s3 ? [s3.loop, s3.next] : [];
 function loopTarget(s3, done) {
   return done < s3.max ? { to: s3.loop, back: true } : { to: s3.next, back: false };
@@ -14900,11 +15016,11 @@ function loopTarget(s3, done) {
 function flowLimits(flow) {
   const byId = new Map(flow.steps.map((s3) => [s3.id, s3]));
   const loops = flow.steps.filter((s3) => "loop" in s3).map((s3) => s3.id);
-  const memo = /* @__PURE__ */ new Map();
+  const memo2 = /* @__PURE__ */ new Map();
   let states = 0;
   const walk = (id, counts3) => {
     const key = `${id}|${counts3.join(",")}`;
-    const hit = memo.get(key);
+    const hit = memo2.get(key);
     if (hit) return hit;
     if (++states > STATES_MAX) return null;
     const s3 = byId.get(id);
@@ -14925,7 +15041,7 @@ function flowLimits(flow) {
     }
     if (!best) return null;
     const own = { maxEmails: best.maxEmails + ("send" in s3 ? 1 : 0), maxSteps: best.maxSteps + 1, maxDays: best.maxDays + ("wait" in s3 ? (waitMs(s3.wait) ?? 0) / 864e5 : 0) };
-    memo.set(key, own);
+    memo2.set(key, own);
     return own;
   };
   const r3 = walk(flow.steps[0].id, loops.map(() => 0));
@@ -15010,7 +15126,6 @@ var bad6 = (m) => {
   throw new TriggerInputError(m);
 };
 var FORM_SENT = "form.sent";
-var EXTERNAL_CAUSE_EVENTS = /* @__PURE__ */ new Set(["form.sent", "email.clicked", "email.delivered", "email.bounced", "email.opened"]);
 var CORE_CONTACT_FIELDS = ["name", "email", "phone", "notes"];
 var VALUE_MAX = 200;
 async function catalogueRow(env, type, m) {
@@ -15151,111 +15266,174 @@ async function contactFilters(env) {
   for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) if (f3.type === "choice") fields.push({ plugin: p.name, displayName: p.displayName, field: f3.name, title: f3.title, values: f3.options ?? [] });
   return { tags, fields };
 }
-async function searchContacts(env, input2, by, now = Date.now()) {
+function parseSearch(input2, declOf, by, now = Date.now()) {
   if (!isObj(input2)) bad7("the search must be an object");
   const s3 = input2;
   for (const k2 of Object.keys(s3)) if (!["tags", "excludeTags", "hasEmail", "hasPhone", "createdAfter", "createdBefore", "fields", "event", "limit"].includes(k2)) bad7(`unknown search field ${k2}`);
-  const where = [];
-  const binds = [];
+  const out = { tags: [], excludeTags: [], fields: [], limit: SEARCH_DEFAULT_IDS };
   if (s3.tags !== void 0) {
     if (!Array.isArray(s3.tags) || s3.tags.length > 20) bad7("tags must be a list of at most 20 tags");
-    for (const t4 of s3.tags) {
-      where.push("EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)");
-      binds.push(short(t4, "a tag", 60));
-    }
+    out.tags = s3.tags.map((t4) => short(t4, "a tag", 60));
   }
   if (s3.excludeTags !== void 0) {
     if (!Array.isArray(s3.excludeTags) || s3.excludeTags.length > 20) bad7("excludeTags must be a list of at most 20 tags");
-    for (const t4 of s3.excludeTags) {
-      where.push("NOT EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)");
-      binds.push(short(t4, "a tag", 60));
-    }
+    out.excludeTags = s3.excludeTags.map((t4) => short(t4, "a tag", 60));
   }
   if (s3.hasEmail !== void 0) {
     if (typeof s3.hasEmail !== "boolean") bad7("hasEmail must be true or false");
-    where.push(s3.hasEmail ? "c.email IS NOT NULL AND c.email != ''" : "(c.email IS NULL OR c.email = '')");
+    out.hasEmail = s3.hasEmail;
   }
   if (s3.hasPhone !== void 0) {
     if (typeof s3.hasPhone !== "boolean") bad7("hasPhone must be true or false");
-    where.push(s3.hasPhone ? "c.phone IS NOT NULL AND c.phone != ''" : "(c.phone IS NULL OR c.phone = '')");
+    out.hasPhone = s3.hasPhone;
   }
-  if (s3.createdAfter !== void 0) {
-    const ts = short(s3.createdAfter, "createdAfter", 40);
-    if (!Number.isFinite(Date.parse(ts))) bad7("createdAfter must be an ISO timestamp");
-    where.push("c.created_at >= ?");
-    binds.push(ts);
-  }
-  if (s3.createdBefore !== void 0) {
-    const ts = short(s3.createdBefore, "createdBefore", 40);
-    if (!Number.isFinite(Date.parse(ts))) bad7("createdBefore must be an ISO timestamp");
-    where.push("c.created_at <= ?");
-    binds.push(ts);
+  for (const k2 of ["createdAfter", "createdBefore"]) {
+    if (s3[k2] === void 0) continue;
+    const ts = short(s3[k2], k2, 40);
+    if (!Number.isFinite(Date.parse(ts))) bad7(`${k2} must be an ISO timestamp`);
+    out[k2] = ts;
   }
   if (s3.fields !== void 0) {
     if (!Array.isArray(s3.fields) || s3.fields.length > 10) bad7("fields must be a list of at most 10 conditions");
-    const declared = /* @__PURE__ */ new Map();
-    for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) declared.set(`${p.name}.${f3.name}`, f3);
     for (const f3 of s3.fields) {
       if (!isObj(f3)) bad7("each field condition must be an object");
       const key = short(f3.field, "field", 81);
-      const decl = declared.get(key) ?? bad7(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
-      const type = decl.type;
       const dot = key.indexOf(".");
-      const base2 = `SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = ?${decl.options ? " AND v.text_value IN (SELECT value FROM json_each(?))" : ""}`;
-      binds.push(key.slice(0, dot), key.slice(dot + 1), type, ...decl.options ? [JSON.stringify(decl.options)] : []);
-      const num = type === "number" || type === "boolean";
-      const col = num ? "v.num_value" : "v.text_value";
+      const found = declOf(key);
+      if (found === void 0 || dot <= 0) bad7(`no installed plugin declares the contact field ${key}; name it as <plugin>.<field>`);
+      const decl = found ?? null;
+      const one = { plugin: key.slice(0, dot), field: key.slice(dot + 1), decl, range: [] };
       const cmp = ["gt", "gte", "lt", "lte"].filter((op) => f3[op] !== void 0);
       if ((f3.is !== void 0 ? 1 : 0) + (f3.in !== void 0 ? 1 : 0) + (cmp.length ? 1 : 0) > 1) bad7(`${key}: give is, in, or range bounds (gt/gte/lt/lte)`);
       if (f3.is !== void 0) {
         if (!["string", "number", "boolean"].includes(typeof f3.is)) bad7(`${key}: is must be text, a number or true or false`);
-        where.push(`EXISTS (${base2} AND ${col} = ?)`);
-        binds.push(typeof f3.is === "boolean" ? f3.is ? 1 : 0 : f3.is);
+        one.is = f3.is;
       } else if (f3.in !== void 0) {
         if (!Array.isArray(f3.in) || f3.in.length < 1 || f3.in.length > 50 || f3.in.some((x2) => !["string", "number", "boolean"].includes(typeof x2))) bad7(`${key}: in must be a list of 1 to 50 values`);
-        const vals = f3.in.map((x2) => typeof x2 === "boolean" ? x2 ? 1 : 0 : x2);
-        where.push(`EXISTS (${base2} AND ${col} IN (SELECT value FROM json_each(?)))`);
-        binds.push(JSON.stringify(vals));
-      } else if (cmp.length) {
-        const sqlOps = { gt: ">", gte: ">=", lt: "<", lte: "<=" };
-        const clauses = [];
+        one.in = [...f3.in];
+      } else {
         for (const op of cmp) {
           const val = f3[op];
           if (typeof val !== "string" && !(typeof val === "number" && Number.isFinite(val))) bad7(`${key}: ${op} must be a number or text`);
-          clauses.push(`${col} ${sqlOps[op]} ?`);
-          binds.push(val);
+          one.range.push({ op, value: val });
         }
-        where.push(`EXISTS (${base2} AND ${clauses.join(" AND ")})`);
-      } else {
-        where.push(`EXISTS (${base2} AND (v.text_value IS NOT NULL OR v.num_value IS NOT NULL))`);
       }
+      out.fields.push(one);
     }
   }
   if (s3.event !== void 0) {
     const e3 = s3.event;
     if (!isObj(e3)) bad7("event must be an object");
     if (by && !by.timeline) bad7("searching by timeline entries needs the scope crm.timeline.read");
-    let sql = "SELECT 1 FROM timeline t WHERE t.contact_id = c.id AND t.kind = ?";
-    binds.push(short(e3.kind, "event.kind"));
-    if (e3.source !== void 0) {
-      sql += " AND t.source = ?";
-      binds.push(short(e3.source, "event.source", 40));
-    }
+    const ev = { kind: short(e3.kind, "event.kind"), absent: false };
+    if (e3.source !== void 0) ev.source = short(e3.source, "event.source", 40);
     if (e3.withinDays !== void 0) {
       if (!Number.isInteger(e3.withinDays) || e3.withinDays < 1 || e3.withinDays > 3650) bad7("event.withinDays must be a whole number from 1 to 3650");
-      sql += " AND t.at >= ?";
-      binds.push(new Date(now - e3.withinDays * DAY_MS2).toISOString());
+      ev.since = new Date(now - e3.withinDays * DAY_MS2).toISOString();
     }
     if (e3.absent !== void 0 && e3.absent !== true) bad7("event.absent can only be true");
-    where.push(`${e3.absent ? "NOT " : ""}EXISTS (${sql})`);
+    ev.absent = e3.absent === true;
+    out.event = ev;
   }
   const limit = s3.limit ?? SEARCH_DEFAULT_IDS;
   if (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_MAX_IDS) bad7(`limit must be a whole number from 1 to ${SEARCH_MAX_IDS}`);
+  out.limit = limit;
+  return out;
+}
+async function searchContacts(env, input2, by, now = Date.now()) {
+  let declared;
+  if (isObj(input2) && input2.fields !== void 0) {
+    declared = /* @__PURE__ */ new Map();
+    for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) declared.set(`${p.name}.${f3.name}`, f3);
+  }
+  const spec = parseSearch(input2, (key) => declared?.get(key), by, now);
+  const where = [];
+  const binds = [];
+  for (const t4 of spec.tags) {
+    where.push("EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)");
+    binds.push(t4);
+  }
+  for (const t4 of spec.excludeTags) {
+    where.push("NOT EXISTS (SELECT 1 FROM contact_tags g WHERE g.contact_id = c.id AND g.tag = ?)");
+    binds.push(t4);
+  }
+  if (spec.hasEmail !== void 0) where.push(spec.hasEmail ? "c.email IS NOT NULL AND c.email != ''" : "(c.email IS NULL OR c.email = '')");
+  if (spec.hasPhone !== void 0) where.push(spec.hasPhone ? "c.phone IS NOT NULL AND c.phone != ''" : "(c.phone IS NULL OR c.phone = '')");
+  if (spec.createdAfter !== void 0) {
+    where.push("c.created_at >= ?");
+    binds.push(spec.createdAfter);
+  }
+  if (spec.createdBefore !== void 0) {
+    where.push("c.created_at <= ?");
+    binds.push(spec.createdBefore);
+  }
+  for (const f3 of spec.fields) {
+    const decl = f3.decl;
+    const base2 = `SELECT 1 FROM contact_field_values v WHERE v.contact_id = c.id AND v.plugin = ? AND v.field = ? AND v.type = ?${decl.options ? " AND v.text_value IN (SELECT value FROM json_each(?))" : ""}`;
+    binds.push(f3.plugin, f3.field, decl.type, ...decl.options ? [JSON.stringify(decl.options)] : []);
+    const col = decl.type === "number" || decl.type === "boolean" ? "v.num_value" : "v.text_value";
+    const num = (x2) => typeof x2 === "boolean" ? x2 ? 1 : 0 : x2;
+    if (f3.is !== void 0) {
+      where.push(`EXISTS (${base2} AND ${col} = ?)`);
+      binds.push(num(f3.is));
+    } else if (f3.in !== void 0) {
+      where.push(`EXISTS (${base2} AND ${col} IN (SELECT value FROM json_each(?)))`);
+      binds.push(JSON.stringify(f3.in.map(num)));
+    } else if (f3.range.length) {
+      const sqlOps = { gt: ">", gte: ">=", lt: "<", lte: "<=" };
+      where.push(`EXISTS (${base2} AND ${f3.range.map((r3) => `${col} ${sqlOps[r3.op]} ?`).join(" AND ")})`);
+      binds.push(...f3.range.map((r3) => r3.value));
+    } else {
+      where.push(`EXISTS (${base2} AND (v.text_value IS NOT NULL OR v.num_value IS NOT NULL))`);
+    }
+  }
+  if (spec.event) {
+    const e3 = spec.event;
+    let sql = "SELECT 1 FROM timeline t WHERE t.contact_id = c.id AND t.kind = ?";
+    binds.push(e3.kind);
+    if (e3.source !== void 0) {
+      sql += " AND t.source = ?";
+      binds.push(e3.source);
+    }
+    if (e3.since !== void 0) {
+      sql += " AND t.at >= ?";
+      binds.push(e3.since);
+    }
+    where.push(`${e3.absent ? "NOT " : ""}EXISTS (${sql})`);
+  }
+  const limit = spec.limit;
   const db = await database(env);
   const cond = where.length ? where.join(" AND ") : "1";
   const ids = (await db.prepare(`SELECT c.id FROM contacts c WHERE ${cond} ORDER BY c.id LIMIT ?`).bind(...binds, limit + 1).all()).results.map((r3) => r3.id);
   const count2 = (await db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM contacts c WHERE ${cond} LIMIT ?)`).bind(...binds, SEARCH_MAX_COUNT).first())?.n ?? 0;
   return { ids: ids.slice(0, limit), count: count2, more: ids.length > limit };
+}
+function matchesSearch(spec, c2, fieldsOf, entries) {
+  if (!spec.tags.every((t4) => c2.tags.includes(t4))) return false;
+  if (spec.excludeTags.some((t4) => c2.tags.includes(t4))) return false;
+  if (spec.hasEmail !== void 0 && spec.hasEmail !== !!c2.email) return false;
+  if (spec.hasPhone !== void 0 && spec.hasPhone !== !!c2.phone) return false;
+  if (spec.createdAfter !== void 0 && !(c2.createdAt >= spec.createdAfter)) return false;
+  if (spec.createdBefore !== void 0 && !(c2.createdAt <= spec.createdBefore)) return false;
+  for (const f3 of spec.fields) {
+    if (!f3.decl) return false;
+    const v = fieldsOf(f3.plugin)[f3.field];
+    if (v === void 0 || v === null) return false;
+    const x2 = v;
+    if (f3.is !== void 0 && x2 !== f3.is) return false;
+    if (f3.in !== void 0 && !f3.in.includes(x2)) return false;
+    const n3 = typeof x2 === "boolean" ? x2 ? 1 : 0 : x2;
+    for (const r3 of f3.range) {
+      const ok = r3.op === "gt" ? n3 > r3.value : r3.op === "gte" ? n3 >= r3.value : r3.op === "lt" ? n3 < r3.value : n3 <= r3.value;
+      if (!ok) return false;
+    }
+  }
+  if (spec.event) {
+    const e3 = spec.event;
+    const has = entries.some((t4) => t4.kind === e3.kind && (e3.source === void 0 || t4.source === e3.source) && (e3.since === void 0 || t4.at >= e3.since));
+    if (has === e3.absent) return false;
+  }
+  return true;
 }
 
 // worker/kernel/kinds.ts
@@ -15618,10 +15796,12 @@ async function resolveChannel(env) {
 var NO_CHANNEL_REASON = "No email channel is connected yet, so nothing was sent.";
 
 // worker/kernel/send-limits.ts
-var SETTING_NAMES = ["sendRecipients", "dailyMessages", "pendingPerPlugin"];
+var SETTING_NAMES = ["sendRecipients", "dailyMessages", "pendingPerPlugin", "perPersonDaily"];
 var DEFAULT_TRACK_CLICKS = true;
-var DEFAULT_SENDING_SETTINGS = { sendRecipients: 2e3, dailyMessages: 1e3, pendingPerPlugin: 50 };
-var SETTING_MAX = { sendRecipients: 1e6, dailyMessages: 1e6, pendingPerPlugin: 1e4 };
+var DEFAULT_SENDING_SETTINGS = { sendRecipients: 2e3, dailyMessages: 1e3, pendingPerPlugin: 50, perPersonDaily: 20 };
+var SETTING_MAX = { sendRecipients: 1e6, dailyMessages: 1e6, pendingPerPlugin: 1e4, perPersonDaily: 1e3 };
+var SETTING_MIN = { sendRecipients: 1, dailyMessages: 1, pendingPerPlugin: 1, perPersonDaily: 0 };
+var ceilingText = (n3) => `This person was already sent ${n3.toLocaleString("en-US")} email${n3 === 1 ? "" : "s"} in the last 24 hours, the most the Owner allows for one person (Settings, Sending limits).`;
 var SEND_SCOPES = ["gate.send", "http.write"];
 var SendingInputError = class extends Error {
 };
@@ -15633,16 +15813,20 @@ var utcDay = (now) => Math.floor(now / DAY_MS3) * DAY_MS3;
 var nextUtcDay = (now) => utcDay(now) + DAY_MS3;
 async function sendingSettings(env) {
   const db = await database(env);
-  const r3 = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, track_clicks, updated_at, updated_by FROM sending_settings WHERE id = 1").first();
+  const r3 = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, updated_at, updated_by FROM sending_settings WHERE id = 1").first();
   if (!r3) return { ...DEFAULT_SENDING_SETTINGS, trackClicks: DEFAULT_TRACK_CLICKS, updatedAt: null, updatedBy: null };
-  return { sendRecipients: r3.send_recipients, dailyMessages: r3.daily_messages, pendingPerPlugin: r3.pending_per_plugin, trackClicks: r3.track_clicks === 1, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
+  return { sendRecipients: r3.send_recipients, dailyMessages: r3.daily_messages, pendingPerPlugin: r3.pending_per_plugin, perPersonDaily: r3.per_person_daily, trackClicks: r3.track_clicks === 1, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
 }
 async function limitChanges(env, limit = 20) {
   const db = await database(env);
   const rows = (await db.prepare("SELECT c.at, c.by, u.name AS by_name, c.setting, c.from_value, c.to_value FROM sending_limit_changes c LEFT JOIN users u ON u.id = c.by ORDER BY c.at DESC, c.id DESC LIMIT ?").bind(limit).all()).results;
-  return rows.map((r3) => ({ at: r3.at, by: r3.by, byName: r3.by_name, setting: r3.setting, from: r3.from_value, to: r3.to_value, raised: r3.to_value > r3.from_value }));
+  return rows.map((r3) => ({ at: r3.at, by: r3.by, byName: r3.by_name, setting: r3.setting, from: r3.from_value, to: r3.to_value, raised: isRaise(r3.setting, r3.from_value, r3.to_value) }));
 }
-var whole = (v, name) => Number.isInteger(v) && v >= 1 && v <= SETTING_MAX[name] ? v : bad8(`${name} must be a whole number from 1 to ${SETTING_MAX[name].toLocaleString("en-US")}`);
+function isRaise(setting, from, to) {
+  if (setting === "perPersonDaily" && (from === 0 || to === 0)) return to === 0 && from !== 0;
+  return to > from;
+}
+var whole = (v, name) => Number.isInteger(v) && v >= SETTING_MIN[name] && v <= SETTING_MAX[name] ? v : bad8(`${name} must be a whole number from ${SETTING_MIN[name]} to ${SETTING_MAX[name].toLocaleString("en-US")}`);
 async function setSendingSettings(env, input2, userId) {
   if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad8("settings must be an object");
   const i4 = input2;
@@ -15659,14 +15843,14 @@ async function setSendingSettings(env, input2, userId) {
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.batch([
     db.prepare(
-      "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, track_clicks, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, track_clicks = excluded.track_clicks, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-    ).bind(next2.sendRecipients, next2.dailyMessages, next2.pendingPerPlugin, Number(next2.trackClicks), now, userId),
+      "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, per_person_daily = excluded.per_person_daily, track_clicks = excluded.track_clicks, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+    ).bind(next2.sendRecipients, next2.dailyMessages, next2.pendingPerPlugin, next2.perPersonDaily, Number(next2.trackClicks), now, userId),
     ...changed.map((n3) => db.prepare("INSERT INTO sending_limit_changes (id, at, by, setting, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), now, userId, n3, num(before2, n3), num(next2, n3)))
   ]);
-  for (const n3 of changed) if (num(next2, n3) > num(before2, n3)) console.log(`sending limit ${n3} raised from ${num(before2, n3)} to ${num(next2, n3)} by ${userId}`);
+  for (const n3 of changed) if (isRaise(n3, num(before2, n3), num(next2, n3))) console.log(`sending limit ${n3} raised from ${num(before2, n3)} to ${num(next2, n3)} by ${userId}`);
   return {
     settings: { ...next2, updatedAt: now, updatedBy: userId },
-    changes: changed.map((n3) => ({ at: now, by: userId, byName: null, setting: n3, from: num(before2, n3), to: num(next2, n3), raised: num(next2, n3) > num(before2, n3) }))
+    changes: changed.map((n3) => ({ at: now, by: userId, byName: null, setting: n3, from: num(before2, n3), to: num(next2, n3), raised: isRaise(n3, num(before2, n3), num(next2, n3)) }))
   };
 }
 var pendingCapText = (plugin, cap) => `Plugin ${plugin} already has ${cap.toLocaleString("en-US")} send requests waiting for sign-off, the most an Owner allows for one plugin. Nothing was queued. Ask again once some are decided.`;
@@ -15773,6 +15957,27 @@ async function getThings(env, ids) {
   const db = await database(env);
   return (await db.prepare("SELECT * FROM things WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all()).results.map(toThing);
 }
+var WHERE_MAX = 5;
+function listOptionsProblem(o3) {
+  if (o3 === void 0 || o3 === null) return null;
+  if (typeof o3 !== "object" || Array.isArray(o3)) return "options must be an object";
+  const x2 = o3;
+  for (const k2 of Object.keys(x2)) if (!["text", "where", "linkedTo", "after", "limit"].includes(k2)) return `unknown list option ${k2}; use text, where, linkedTo, after or limit`;
+  if (x2.text !== void 0 && (typeof x2.text !== "string" || x2.text.length > 200)) return "text must be text of at most 200 characters";
+  if (x2.after !== void 0 && (typeof x2.after !== "string" || x2.after.length > 200)) return "after must be the next value of the page before";
+  if (x2.limit !== void 0 && (!Number.isInteger(x2.limit) || x2.limit < 1 || x2.limit > 100)) return "limit must be a whole number from 1 to 100";
+  if (x2.where !== void 0) {
+    if (!x2.where || typeof x2.where !== "object" || Array.isArray(x2.where)) return "where must be an object of data properties and values";
+    const entries = Object.entries(x2.where);
+    if (entries.length < 1 || entries.length > WHERE_MAX) return `where names 1 to ${WHERE_MAX} data properties`;
+    for (const [k2, v] of entries) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k2)) return `where: ${k2} is not a data property name`;
+      if (typeof v !== "string" && typeof v !== "boolean" && !(typeof v === "number" && Number.isFinite(v))) return `where.${k2} must be a text, a number or true or false`;
+    }
+  }
+  if (x2.linkedTo !== void 0 && (typeof x2.linkedTo !== "string" || x2.linkedTo === "" || x2.linkedTo.length > 100)) return "linkedTo must be the id of a thing";
+  return null;
+}
 async function listThings(env, kind, o3 = {}) {
   const db = await database(env);
   const limit = Math.max(1, Math.min(o3.limit ?? MAX_PER_KIND, MAX_PER_KIND));
@@ -15786,16 +15991,12 @@ async function listThings(env, kind, o3 = {}) {
     where.push("name LIKE ? ESCAPE '\\'");
     binds.push(`%${o3.text.replace(/[\\%_]/g, (c2) => `\\${c2}`)}%`);
   }
-  if (o3.where && typeof o3.where === "object" && !Array.isArray(o3.where)) {
-    const entries = Object.entries(o3.where).slice(0, 5);
-    for (const [k2, v] of entries) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k2)) continue;
-      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
-      where.push(`json_extract(data, '$.${k2}') = ?`);
-      binds.push(typeof v === "boolean" ? v ? 1 : 0 : v);
-    }
+  for (const [k2, v] of Object.entries(o3.where ?? {})) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k2)) throw new Error(`where: ${k2} is not a data property name`);
+    where.push(`json_extract(data, '$.${k2}') = ?`);
+    binds.push(typeof v === "boolean" ? v ? 1 : 0 : v);
   }
-  if (typeof o3.linkedTo === "string" && o3.linkedTo) {
+  if (o3.linkedTo !== void 0) {
     where.push("EXISTS (SELECT 1 FROM thing_links l WHERE l.from_id = things.id AND l.to_id = ?)");
     binds.push(o3.linkedTo);
   }
@@ -16034,7 +16235,12 @@ async function refsFor(env, kind, list) {
   for (const c2 of contacts) refs.contacts[c2.id] = { name: c2.name };
   return refs;
 }
-async function readThing(env, kindName, id) {
+async function approvalOfThing(env, id) {
+  const db = await database(env);
+  const row = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).first();
+  return row ? { state: row.state } : null;
+}
+async function readThing(env, kindName, id, o3 = {}) {
   const kind = await kindNamed(env, kindName);
   const t4 = await getThing(env, id, kind.name);
   if (!t4) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
@@ -16044,7 +16250,8 @@ async function readThing(env, kindName, id) {
     thing: thingView(t4, kind),
     refs: await refsFor(env, kind, [t4]),
     links: links.map((l2) => ({ field: l2.field, id: l2.to, kind: l2.kind, name: targets.get(l2.to) ? untrustedText(targets.get(l2.to).name, targets.get(l2.to).owner === "core" ? "user" : "plugin") : null })),
-    linkedFrom: (await linkedFrom(env, t4.id)).map((l2) => ({ id: l2.id, kind: l2.kind, field: l2.field }))
+    linkedFrom: (await linkedFrom(env, t4.id)).map((l2) => ({ id: l2.id, kind: l2.kind, field: l2.field })),
+    ...o3.withApproval && kind.approval ? { approval: await approvalOfThing(env, t4.id) } : {}
   };
 }
 async function listThingViews(env, kindName, o3 = {}) {
@@ -16229,16 +16436,17 @@ async function approvableItem(env, plugin, id) {
 }
 async function resolveAudience(env, plugin, value, max2) {
   if (value === void 0) bad10("the audience field is empty: give contact ids or a contact search");
+  const m = await plugins(env, plugin).manifest();
+  if (!m || !effectiveScopes(m.scopes).includes("crm.contacts.read")) bad10(`an audience needs the scope crm.contacts.read, and plugin ${plugin} does not hold it. Nothing was queued.`);
   let ids;
   if (Array.isArray(value)) {
     if (value.length < 1 || value.some((x2) => typeof x2 !== "string")) bad10("the audience must be a list of contact ids, or a contact search");
     ids = [...new Set(value)];
     if (ids.length > max2) bad10(`the audience names ${ids.length} contacts; the limit is ${max2.toLocaleString("en-US")}`);
   } else {
-    const m = await plugins(env, plugin).manifest();
     const limit = Math.min(max2, SEARCH_MAX_IDS);
     try {
-      const r3 = await searchContacts(env, { ...value, limit }, { plugin, timeline: !!m && effectiveScopes(m.scopes).includes("crm.timeline.read") });
+      const r3 = await searchContacts(env, { ...value, limit }, { plugin, timeline: effectiveScopes(m.scopes).includes("crm.timeline.read") });
       if (r3.more) bad10(`the audience search matches more than ${limit.toLocaleString("en-US")} contacts, the limit`);
       ids = [...r3.ids];
     } catch (err2) {
@@ -16548,10 +16756,8 @@ async function sendUnder(env, plugin, input2, cause) {
   let eventId = null;
   const trigger = frozenTrigger(row);
   if (trigger) {
-    const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at, chain FROM events WHERE id = ?").bind(cause.eventId).first() : null;
+    const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at, chain, root_id FROM events WHERE id = ?").bind(cause.eventId).first() : null;
     if (!ev || ev.type !== trigger.event) bad10(`this item sends only when its trigger fires: while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
-    if (ev && !EXTERNAL_CAUSE_EVENTS.has(ev.type) && ev.caused_by === plugin) bad10(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
-    if (JSON.parse(ev.chain).includes(plugin)) bad10(`this ${ev.type} event was caused by plugin ${plugin}'s own handling of an earlier event, so it does not fire its items`);
     const payload = JSON.parse(ev.payload);
     const m = await plugins(env, plugin).manifest();
     if (!m || !await mayReceiveNow(env, m, ev.type, ev.caused_by)) bad10(`plugin ${plugin} does not receive this ${ev.type} event`);
@@ -16561,6 +16767,7 @@ async function sendUnder(env, plugin, input2, cause) {
     if (about !== to) bad10(`to must be the contact of the ${ev.type} event being handled`);
     const contact2 = await getContact(env, to);
     if (!contact2?.email) bad10("this contact has no email address");
+    if (await postRefuses(db, ev, contact2.email)) bad10(NOT_TYPED);
     address = contact2.email;
     eventId = ev.id;
     onceKey = `${item.id}|e|${ev.id}`;
@@ -16570,6 +16777,13 @@ async function sendUnder(env, plugin, input2, cause) {
     address = a2.address;
     onceKey = `${item.id}|${to}`;
   }
+  const lineage = cause?.lineage ?? [];
+  const refused2 = lineageRefusal(lineage, item.id, to);
+  if (refused2) {
+    const why = refused2 === "cycle" ? "the event that would send it was caused by this item's own earlier email or run for the same person, so sending it would start a loop" : `the event that would send it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway`;
+    await logOnce(env, plugin, "send.cycle", `An email of item ${item.id} to a contact was not sent: ${why}.`, { item: item.id, contactId: to, eventId: cause?.eventId ?? null });
+    bad10(why);
+  }
   const hiddenRef = hiddenFileRefProblem([html, text2]);
   if (hiddenRef) bad10(hiddenRef);
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all()).results;
@@ -16577,21 +16791,18 @@ async function sendUnder(env, plugin, input2, cause) {
   const sendText = stampFiles(text2, pins);
   const sendId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const since = new Date(Date.now() - 24 * 36e5).toISOString();
-  const ins = await db.prepare(
-    `INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?
-       WHERE ? IS NULL OR (SELECT COUNT(DISTINCT event_id) FROM sends WHERE item_id = ? AND contact_id = ? AND event_id IS NOT NULL AND event_id <> ? AND created_at > ? AND status IN (${ONCE_STATUSES})) < ?`
-  ).bind(sendId, row.id, item.id, plugin, to, address, eventId, onceKey, row.purpose, subject, sendHtml, sendText, now, eventId, item.id, to, eventId ?? "", since, TRIGGER_FIRINGS_PER_DAY).run();
-  if ((ins.meta.changes ?? 0) === 0) {
-    const once = await db.prepare(`SELECT 1 FROM sends WHERE once_key = ? AND status IN (${ONCE_STATUSES})`).bind(onceKey).first();
-    if (once || !trigger) bad10(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
-    bad10(`this item already went to this contact for ${TRIGGER_FIRINGS_PER_DAY} events in the last 24 hours, the most one item with a trigger sends one person in a day`);
-  }
+  const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)").bind(sendId, row.id, item.id, plugin, to, address, eventId, onceKey, row.purpose, subject, sendHtml, sendText, now, JSON.stringify(withPair(lineage, item.id, to))).run();
+  if ((ins.meta.changes ?? 0) === 0) bad10(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s3 = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first();
   const reason = s3?.reason ?? (s3?.status === "queued" && s3.waiting_until ? `The daily sending limit is reached; it goes from ${s3.waiting_until}.` : null);
   return { sendId, status: s3?.status ?? "queued", ...reason ? { reason } : {} };
+}
+var NOT_TYPED = "the form was sent without this contact's email address (with a phone number only, or with another address), so nothing it causes is emailed to the stored address";
+async function postRefuses(db, ev, address) {
+  const root = ev.root_id === ev.id ? ev : await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(ev.root_id).first();
+  if (!root) return true;
+  return root.type === FORM_SENT_EVENT && typedAddress(JSON.parse(root.payload)) !== address;
 }
 async function sendFlowStep(env, run, email, pass) {
   const db = await database(env);
@@ -16599,6 +16810,8 @@ async function sendFlowStep(env, run, email, pass) {
   if (!row || row.state !== "active") return { status: "cancelled", reason: row?.reason ?? "The approval no longer holds." };
   const contact2 = await getContact(env, run.contactId);
   if (!contact2?.email) return { status: "skipped", reason: "The contact was deleted or has no email address." };
+  const ev = await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(run.eventId).first();
+  if (ev && await postRefuses(db, ev, contact2.email)) return { status: "skipped", reason: `Not sent: ${NOT_TYPED}.` };
   const fieldRefs = /* @__PURE__ */ new Set();
   for (const t4 of [email.subject, email.html, email.text]) {
     for (const m of t4.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));
@@ -16625,11 +16838,23 @@ async function sendFlowStep(env, run, email, pass) {
   const out = renderFlowEmail(email, { name: contact2.name?.text ?? null, email: contact2.email, phone: contact2.phone, fields });
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all()).results;
   const sendId = crypto.randomUUID();
-  const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)").bind(sendId, row.id, run.itemId, run.plugin, contact2.id, contact2.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact2.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, (/* @__PURE__ */ new Date()).toISOString()).run();
+  const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)").bind(sendId, row.id, run.itemId, run.plugin, contact2.id, contact2.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact2.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, (/* @__PURE__ */ new Date()).toISOString(), JSON.stringify(withPair(run.lineage, run.itemId, contact2.id))).run();
   if ((ins.meta.changes ?? 0) === 0) return { status: "duplicate" };
   await deliverSends(env, { only: sendId });
   const s3 = await db.prepare("SELECT status, reason FROM sends WHERE id = ?").bind(sendId).first();
   return { status: s3?.status ?? "queued", ...s3?.reason ? { reason: s3.reason } : {} };
+}
+async function logCycle(env, plugin, kind, message3, data) {
+  try {
+    await pluginLog(env, plugin, kind, message3, data);
+  } catch (err2) {
+    console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
+  }
+}
+async function sentToPersonToday(env, contactId, self2) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE contact_id = ? AND status IN ('sending', 'sent', 'unknown') AND id <> ? AND COALESCE(at, lease) > ?").bind(contactId, self2, new Date(Date.now() - 864e5).toISOString()).first();
+  return r3?.n ?? 0;
 }
 var PER_RUN = 50;
 var RUN_MS = 5e4;
@@ -16691,6 +16916,13 @@ async function sendOne(env, s3) {
     await settle("cancelled", ch.reason);
     return "next";
   }
+  const ceiling = (await sendingSettings(env)).perPersonDaily;
+  if (ceiling > 0 && await sentToPersonToday(env, contact2.id, s3.id) >= ceiling) {
+    const why = ceilingText(ceiling);
+    await settle("skipped", why);
+    await logCycle(env, s3.plugin, "send.ceiling", `An email of item ${s3.item_id} to a contact was not sent. ${why}`, { item: s3.item_id, sendId: s3.id, contactId: contact2.id, ceiling });
+    return "next";
+  }
   let slot;
   try {
     slot = await takeSendSlot(env, ch.channel);
@@ -16726,11 +16958,18 @@ async function sendOne(env, s3) {
     return "next";
   }
   await settle("sent", null, res.providerRef, ch.channel.eventsFrom ?? null);
-  await appendHistory(env, "core", contact2.id, {
-    kind: "message.sent",
-    summary: `Email "${s3.subject}" sent to ${s3.address}, under approval ${s3.approval_id}`.slice(0, 1e3),
-    data: { channel: ch.channel.name, plugin: s3.plugin, approvalId: s3.approval_id, item: s3.item_id, sendId: s3.id, providerRef: res.providerRef }
-  });
+  await appendHistory(
+    env,
+    "core",
+    contact2.id,
+    {
+      kind: "message.sent",
+      summary: `Email "${s3.subject}" sent to ${s3.address}, under approval ${s3.approval_id}`.slice(0, 1e3),
+      data: { channel: ch.channel.name, plugin: s3.plugin, approvalId: s3.approval_id, item: s3.item_id, sendId: s3.id, providerRef: res.providerRef }
+    },
+    null,
+    { causedBy: s3.plugin, lineage: parseLineage(s3.lineage) }
+  );
   await recordContactEvent(env, { contactId: contact2.id, type: "email.sent", itemId: s3.item_id, step: s3.step });
   return "next";
 }
@@ -16770,6 +17009,26 @@ function testSleepMs(ms, env) {
   return Math.max(1e3, Math.round(ms / scale));
 }
 var MAX_WAIT_MS = 365 * DAY_MS4;
+function sleepFromMs(raw, now = Date.now()) {
+  if (typeof raw !== "string") return null;
+  const d = parseDuration(raw);
+  if (d !== null) return Math.min(MAX_WAIT_MS, d);
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw);
+  if (!m) return null;
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at)) return null;
+  const offsetMs = m[4] === "Z" ? 0 : (m[5] === "-" ? -1 : 1) * (Number(m[6]) * 60 + Number(m[7])) * 6e4;
+  if (new Date(at + offsetMs).toISOString().slice(0, 16) !== m[1]) return null;
+  return Math.max(1e3, Math.min(MAX_WAIT_MS, at - now));
+}
+function sleepFromProblem(steps, input2) {
+  for (let i4 = 0; i4 < steps.length; i4++) {
+    const s3 = steps[i4];
+    if (!("sleepFrom" in s3)) continue;
+    if (sleepFromMs(input2[s3.sleepFrom]) === null) return `step ${i4 + 1} waits for input.${s3.sleepFrom}, which must be a duration such as "2 hours" or an ISO-8601 time such as "2026-12-24T09:00:00Z"`;
+  }
+  return null;
+}
 var FIELDS = [
   { min: 0, max: 59 },
   // minute
@@ -17101,6 +17360,58 @@ async function walkFlow(flow, io) {
     }
   }
 }
+var memo = (fn) => {
+  let p;
+  return () => p ??= fn();
+};
+async function conditionHolds(c2, reads, since, sinceOf) {
+  const contact2 = memo(() => reads.contact());
+  const fields = /* @__PURE__ */ new Map();
+  const fieldsOf = (plugin) => {
+    if (!fields.has(plugin)) fields.set(plugin, memo(() => reads.fields(plugin)));
+    return fields.get(plugin)();
+  };
+  const events = /* @__PURE__ */ new Map();
+  const leaf = async (c3) => {
+    if ("not" in c3) return !await leaf(c3.not);
+    if ("all" in c3) {
+      for (const sub of c3.all) if (!await leaf(sub)) return false;
+      return true;
+    }
+    if ("any" in c3) {
+      for (const sub of c3.any) if (await leaf(sub)) return true;
+      return false;
+    }
+    if ("event" in c3) {
+      const s3 = sinceOf ? sinceOf(c3.since) : since;
+      const key = `${c3.event}
+${s3}
+${c3.thisFlow ? 1 : 0}`;
+      if (!events.has(key)) events.set(key, memo(() => reads.eventSince(c3.event, s3, !!c3.thisFlow)));
+      return events.get(key)();
+    }
+    const person = await contact2();
+    if (!person) return false;
+    if ("tag" in c3) return person.tags.includes(c3.tag);
+    let v;
+    if (c3.field === "name" || c3.field === "email" || c3.field === "phone" || c3.field === "notes") v = person[c3.field];
+    else {
+      const dot = c3.field.indexOf(".");
+      if (dot <= 0) return false;
+      v = (await fieldsOf(c3.field.slice(0, dot)))?.[c3.field.slice(dot + 1)];
+    }
+    if (v === void 0 || v === null || v === "") return false;
+    const x2 = v;
+    if (c3.in) return c3.in.includes(x2);
+    if (c3.is !== void 0) return x2 === c3.is;
+    if (c3.gt !== void 0 && !(x2 > c3.gt)) return false;
+    if (c3.gte !== void 0 && !(x2 >= c3.gte)) return false;
+    if (c3.lt !== void 0 && !(x2 < c3.lt)) return false;
+    if (c3.lte !== void 0 && !(x2 <= c3.lte)) return false;
+    return true;
+  };
+  return leaf(c2);
+}
 
 // worker/kernel/flows.ts
 var ONCE = { retries: { limit: 0, delay: 1e3 } };
@@ -17123,14 +17434,18 @@ async function startFlowsFor(env, ev) {
       if (ev.event.type === "form.sent") {
         if (ev.causedBy !== r3.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
       } else {
-        if (!EXTERNAL_CAUSE_EVENTS.has(ev.event.type) && (ev.causedBy === r3.plugin || ev.chain.includes(r3.plugin))) continue;
         const ownAllowed = ev.causedBy === r3.plugin && holdsOwnScope(scopes, ev.event.type);
         if (!ownAllowed && !eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s3) => scopes.includes(s3))) continue;
       }
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
+      const refused2 = lineageRefusal(ev.lineage, r3.item_id, contactId);
+      if (refused2) {
+        await logRefusedStart(env, refused2, r3.plugin, r3.item_id, contactId, ev.event.eventId, ev.event.type);
+        continue;
+      }
       const frozen = JSON.parse(r3.flow);
-      const id = await startFlowRun(env, { approvalId: r3.id, itemId: r3.item_id, plugin: r3.plugin, contactId, eventId: ev.event.eventId }, trigger, frozen.maxDays, frozen.flow.reentry);
+      const id = await startFlowRun(env, { approvalId: r3.id, itemId: r3.item_id, plugin: r3.plugin, contactId, eventId: ev.event.eventId, lineage: withPair(ev.lineage, r3.item_id, contactId) }, trigger, frozen.maxDays, frozen.flow.reentry);
       if (id) started.push(id);
     } catch (err2) {
       console.error(`could not start the flow of approval ${r3.id}: ${errorMessage(err2)}`);
@@ -17138,6 +17453,10 @@ async function startFlowsFor(env, ev) {
     }
   }
   return started;
+}
+async function logRefusedStart(env, why, plugin, item, contactId, eventId, type) {
+  const message3 = why === "cycle" ? `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.` : `A flow did not start for a contact: the ${type} event that would start it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway.`;
+  await logOnce(env, plugin, "flow.cycle", message3, { item, contactId, eventId });
 }
 async function startFlowRun(env, ref, trigger, maxDays, reentry = "active") {
   const id = `f-${await sha256(`${ref.itemId}
@@ -17151,7 +17470,7 @@ ${ref.contactId}`)}`;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const staleBefore = new Date(Date.now() - maxDays * 864e5 - STALE_MARGIN_MS).toISOString();
   await db.prepare("UPDATE flow_runs SET state = 'exited', reason = 'the run stopped without finishing (stale)', updated_at = ? WHERE item_id = ? AND contact_id = ? AND state IN ('running', 'waiting') AND started_at < ?").bind(now, ref.itemId, ref.contactId, staleBefore).run();
-  const ins = await db.prepare("INSERT OR IGNORE INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)").bind(id, ref.approvalId, ref.itemId, ref.plugin, ref.contactId, ref.eventId, now, now).run();
+  const ins = await db.prepare("INSERT OR IGNORE INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, started_at, updated_at, lineage) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)").bind(id, ref.approvalId, ref.itemId, ref.plugin, ref.contactId, ref.eventId, now, now, JSON.stringify(ref.lineage)).run();
   if ((ins.meta.changes ?? 0) === 0) return null;
   try {
     await env.PLUGIN_WORKFLOWS.create({ id, params: { flowRun: id } });
@@ -17192,50 +17511,23 @@ async function stopReason(env, run, flow, step, since) {
   await setRun(env, run.id, "running", step);
   return null;
 }
-async function conditionHolds(env, run, c2, since, sinceOf) {
-  if ("not" in c2) return !await conditionHolds(env, run, c2.not, since, sinceOf);
-  if ("all" in c2) {
-    for (const sub of c2.all) if (!await conditionHolds(env, run, sub, since, sinceOf)) return false;
-    return true;
-  }
-  if ("any" in c2) {
-    for (const sub of c2.any) if (await conditionHolds(env, run, sub, since, sinceOf)) return true;
-    return false;
-  }
-  if ("event" in c2) {
-    const s3 = sinceOf ? sinceOf(c2.since) : since;
-    return contactEventSince(env, run.contact_id, c2.event, s3, c2.thisFlow ? run.item_id : void 0);
-  }
-  const contact2 = await getContact(env, run.contact_id);
-  if (!contact2) return false;
-  if ("tag" in c2) return contact2.tags.includes(c2.tag);
-  let v;
-  if (c2.field === "name") v = contact2.name?.text ?? null;
-  else if (c2.field === "email") v = contact2.email;
-  else if (c2.field === "phone") v = contact2.phone;
-  else if (c2.field === "notes") v = contact2.notes?.text ?? null;
-  else {
-    const dot = c2.field.indexOf(".");
-    if (dot <= 0) return false;
-    const fieldPlugin = c2.field.slice(0, dot);
-    const fieldName = c2.field.slice(dot + 1);
-    if (fieldPlugin !== run.plugin) {
-      const rm = await plugins(env, run.plugin).manifest();
-      if (!rm || !effectiveScopes(rm.scopes).includes("crm.contacts.read")) return false;
-    }
-    const fm = await plugins(env, fieldPlugin).manifest();
-    if (!fm) return false;
-    const values = await getOwnFields(env, fm, contact2.id) ?? {};
-    v = values[fieldName];
-  }
-  if (v === void 0 || v === null || v === "") return false;
-  if ("in" in c2 && c2.in) return c2.in.includes(v);
-  if ("is" in c2 && c2.is !== void 0) return v === c2.is;
-  if (c2.gt !== void 0 && !(v > c2.gt)) return false;
-  if (c2.gte !== void 0 && !(v >= c2.gte)) return false;
-  if (c2.lt !== void 0 && !(v < c2.lt)) return false;
-  if (c2.lte !== void 0 && !(v <= c2.lte)) return false;
-  return true;
+function conditionReads(env, run) {
+  return {
+    async contact() {
+      const c2 = await getContact(env, run.contact_id);
+      return c2 ? { name: c2.name?.text ?? null, email: c2.email, phone: c2.phone, notes: c2.notes?.text ?? null, tags: c2.tags } : null;
+    },
+    async fields(plugin) {
+      if (plugin !== run.plugin) {
+        const rm = await plugins(env, run.plugin).manifest();
+        if (!rm || !effectiveScopes(rm.scopes).includes("crm.contacts.read")) return null;
+      }
+      const fm = await plugins(env, plugin).manifest();
+      if (!fm) return null;
+      return await getOwnFields(env, fm, run.contact_id) ?? {};
+    },
+    eventSince: (type, since, thisFlow) => contactEventSince(env, run.contact_id, type, since, thisFlow ? run.item_id : void 0)
+  };
 }
 async function runFlow(env, event, step) {
   const id = event.payload.flowRun;
@@ -17266,7 +17558,7 @@ async function runFlowSteps(env, id, step) {
   });
   if (!loaded) return { outcome: "exited", step: "", reason: "the run or its approval is gone", sent: 0 };
   const { run, flow } = JSON.parse(loaded);
-  const ref = { approvalId: run.approval_id, itemId: run.item_id, plugin: run.plugin, contactId: run.contact_id, eventId: run.event_id };
+  const ref = { approvalId: run.approval_id, itemId: run.item_id, plugin: run.plugin, contactId: run.contact_id, eventId: run.event_id, lineage: parseLineage(run.lineage) };
   let out;
   try {
     out = await walk();
@@ -17302,10 +17594,11 @@ async function runFlowSteps(env, id, step) {
           env,
           run.plugin,
           { ...contact2.email ? { email: contact2.email } : { phone: contact2.phone }, ...action.add ? { tags: action.add } : {}, ...action.remove ? { removeTags: action.remove } : {} },
-          null
+          null,
+          ref.lineage
         );
       },
-      holds: (c2, since, sinceOf) => conditionHolds(env, run, c2, since, sinceOf)
+      holds: (c2, since, sinceOf) => conditionHolds(c2, conditionReads(env, run), since, sinceOf)
     });
   }
   await step.do("finish", async () => {
@@ -17374,6 +17667,7 @@ var TicketWorkflow = class extends WorkflowEntrypoint {
     return { state: state2 };
   }
 };
+var PREV_MAX_CHARS = 64 * 1024;
 async function setPhase(env, id, phase, outcome) {
   const db = await database(env);
   await db.prepare(`UPDATE workflow_runs SET phase = ?, outcome = COALESCE(?, outcome), updated_at = ? WHERE instance_id = ?${phase === "done" ? "" : " AND phase != 'done'"}`).bind(phase, outcome === void 0 ? null : JSON.stringify(outcome), (/* @__PURE__ */ new Date()).toISOString(), id).run();
@@ -17408,6 +17702,7 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
     const log2 = (name, kind, message3, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message3, { instanceId: id, workflow, ...data }));
     await log2("log start", "workflow.started", `Workflow ${workflow} started with ${n3} steps.`);
     let prev = void 0;
+    let prevTooLarge = 0;
     for (let i4 = 0; i4 < steps.length; i4++) {
       const s3 = steps[i4];
       const blocked = await step.do(`check ${i4}`, async () => stillAllowed(this.env, plugin, workflow, id));
@@ -17420,33 +17715,43 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
       if ("sleep" in s3) {
         await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
         await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${s3.sleep}.`, { step: i4 + 1 });
-        await step.sleep(`sleep ${i4}`, testSleepMs(parseDuration(s3.sleep) ?? 1e3, this.env));
+        await step.sleep(`sleep ${i4}`, testSleepMs(Math.min(MAX_WAIT_MS, parseDuration(s3.sleep) ?? 1e3), this.env));
         continue;
       }
       if ("sleepFrom" in s3) {
         const raw = input2[s3.sleepFrom];
-        const ms = typeof raw === "string" ? parseDuration(raw) ?? (Number.isFinite(Date.parse(raw)) ? Math.max(1e3, Math.min(MAX_WAIT_MS, Date.parse(raw) - Date.now())) : null) : null;
-        if (ms !== null) {
-          await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-          await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting until ${String(raw).slice(0, 60)}.`, { step: i4 + 1 });
-          await step.sleep(`sleep ${i4}`, testSleepMs(ms, this.env));
-        }
+        const ms = await step.do(`wait ${i4}`, async () => sleepFromMs(raw) ?? 1e3);
+        await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
+        await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${parseDuration(raw) !== null ? String(raw) : `until ${String(raw)}`}${ms === MAX_WAIT_MS ? " (365 days at most)" : ""}.`, { step: i4 + 1 });
+        await step.sleep(`sleep ${i4}`, testSleepMs(ms, this.env));
         continue;
       }
       const stepInput = prev;
+      const tooLarge2 = prevTooLarge;
       const r3 = await step.do(`call ${i4} ${s3.call}`, ONCE2, async () => {
         await setPhase(this.env, id, "running");
         try {
           const m = await plugins(this.env, plugin).manifest();
           const act = m?.actions.find((a2) => a2.name === s3.call);
-          const acceptsPrev = stepInput !== void 0 && !!act && Object.hasOwn(act.inputSchema?.properties ?? {}, "_prev");
-          const payload = acceptsPrev ? { ...input2, _prev: stepInput } : input2;
+          const declaresPrev = !!act && Object.hasOwn(act.inputSchema?.properties ?? {}, "_prev");
+          if (declaresPrev && tooLarge2 > 0) return { prevRefused: true };
+          const payload = declaresPrev && stepInput !== void 0 ? { ...input2, _prev: stepInput } : input2;
           const res = await plugins(this.env, plugin).callAction(s3.call, payload, { origin: "workflow" }, cause, startedBy);
-          return res.ok ? { ...res.result !== void 0 ? { resultJson: JSON.stringify(res.result) } : {} } : { failed: res.error };
+          if (!res.ok) return { failed: res.error };
+          if (res.result === void 0) return {};
+          const json = JSON.stringify(res.result);
+          return json.length > PREV_MAX_CHARS ? { resultTooLarge: json.length } : { resultJson: json };
         } catch (err2) {
           return { failed: errorMessage(err2) };
         }
       });
+      if (r3.prevRefused) {
+        const error = `the step before returned ${tooLarge2} characters as JSON, more than the ${PREV_MAX_CHARS} a workflow passes on as _prev`;
+        const out = { outcome: "failed", step: i4, error };
+        await step.do(`phase ${i4} failed`, async () => setPhase(this.env, id, "done", out));
+        await log2(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} did not run, so the workflow ended: ${error}.`, { step: i4 + 1 });
+        return out;
+      }
       if (r3.failed !== void 0) {
         const out = { outcome: "failed", step: i4, error: r3.failed };
         await step.do(`phase ${i4} failed`, async () => setPhase(this.env, id, "done", out));
@@ -17454,6 +17759,7 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
         return out;
       }
       prev = r3.resultJson !== void 0 ? JSON.parse(r3.resultJson) : void 0;
+      prevTooLarge = r3.resultTooLarge ?? 0;
       await log2(`log ${i4} call`, "workflow.ran", `${where(i4)}: ran action ${s3.call}.`, { step: i4 + 1, action: s3.call });
     }
     await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
@@ -17468,6 +17774,8 @@ async function startRun(env, plugin, declared, name, input2, options, cause = nu
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
   if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new WorkflowInputError("input must be an object");
   if (JSON.stringify(input2).length > 16384) throw new WorkflowInputError("input must be at most 16384 characters as JSON");
+  const waits = sleepFromProblem(wf.steps, input2);
+  if (waits) throw new WorkflowInputError(waits);
   if (options?.key !== void 0 && (typeof options.key !== "string" || options.key === "" || options.key.length > 200)) throw new WorkflowInputError("key must be 1 to 200 characters");
   const instanceId = options?.key !== void 0 ? `w-${await sha256(`${plugin}
 ${name}
@@ -19046,6 +19354,8 @@ var StoreStub = class extends WorkerEntrypoint {
   async list(kind, options) {
     await admit(this.env, this.ctx.props, "STORE", "list");
     await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
+    const problem = listOptionsProblem(options);
+    if (problem) throw new Error(`store.list-options: ${problem}`);
     return storeCall(async () => {
       await kindNamed(this.env, kind);
       const r3 = await listThings(this.env, kind, { order: "updated", ...options ?? {}, limit: Math.min(options?.limit ?? 50, 100) });
@@ -19189,6 +19499,9 @@ var obj2 = (v, what) => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what} must be an object`);
   return v;
 };
+var bad14 = (m) => {
+  throw new Error(m);
+};
 var limitOf = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50;
 var previewTicket = () => ({ status: "pending_approval", approvalId: `preview-${crypto.randomUUID()}` });
 function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [], fileFields = []) {
@@ -19211,31 +19524,41 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [],
         const text2 = typeof q.text === "string" ? q.text.toLowerCase() : void 0;
         return rows.filter((r3) => (email === void 0 || r3.email === email) && (phone === void 0 || r3.phone === phone) && (text2 === void 0 || `${r3.name ?? ""} ${r3.email ?? ""}`.toLowerCase().includes(text2))).slice(0, limitOf(q.limit)).map(contact);
       }
+      // As the real CRM: matched by `id` when given (one of this preview's
+      // own contacts), else by email, then phone; null clears name, notes
+      // or phone.
       case "CRM.upsertContact": {
         const input2 = obj2(args[0], "input");
+        for (const k2 of Object.keys(input2)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k2)) throw new Error(`unknown field ${k2}`);
+        const id = input2.id === void 0 ? void 0 : typeof input2.id === "string" && input2.id.trim() !== "" && input2.id.length <= 100 ? input2.id.trim() : bad14("id must be a contact id");
         const email = input2.email !== void 0 && input2.email !== "" ? normalizeEmail(input2.email) : null;
         if (input2.email !== void 0 && input2.email !== "" && !email) throw new Error("email is not a valid address");
-        const phone = input2.phone !== void 0 ? normalizePhone(input2.phone) : null;
-        if (input2.phone !== void 0 && !phone) throw new Error("phone must be 7 to 15 digits");
-        if (!email && !phone) throw new Error("a contact needs an email or a phone");
-        const found = (email ? sql.exec("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : void 0) ?? (phone ? sql.exec("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : void 0);
+        const phone = input2.phone !== void 0 && input2.phone !== null ? normalizePhone(input2.phone) : null;
+        if (input2.phone !== void 0 && input2.phone !== null && !phone) throw new Error("phone must be 7 to 15 digits");
+        if (id === void 0 && !email && !phone) throw new Error("a contact needs an email or a phone");
+        const byEmail = email ? sql.exec("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : void 0;
+        const byPhone = phone ? sql.exec("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : void 0;
+        let found = byEmail ?? byPhone;
+        if (id !== void 0) {
+          found = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", id).toArray()[0] ?? bad14("no such contact");
+          if (byEmail && byEmail.id !== id) bad14("another contact has this email");
+          if (byPhone && byPhone.id !== id) bad14("another contact has this phone");
+        } else if (byEmail && byPhone && byEmail.id !== byPhone.id) bad14("the email and the phone belong to two different contacts");
         const tags = [.../* @__PURE__ */ new Set([...found ? JSON.parse(found.tags) : [], ...input2.tags ?? []])].filter((t4) => !(input2.removeTags ?? []).includes(t4));
         if (found) {
-          sql.exec(
-            "UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?",
-            input2.name ?? found.name,
-            email ?? found.email,
-            phone ?? found.phone,
-            input2.notes ?? found.notes,
-            JSON.stringify(tags),
-            now,
-            found.id
-          );
+          const next2 = {
+            name: input2.name === null ? null : input2.name ?? found.name,
+            email: email ?? found.email,
+            phone: input2.phone === null ? null : phone ?? found.phone,
+            notes: input2.notes === null ? null : input2.notes ?? found.notes
+          };
+          if (next2.email === null && next2.phone === null) bad14("a contact needs an email or a phone");
+          sql.exec("UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?", next2.name, next2.email, next2.phone, next2.notes, JSON.stringify(tags), now, found.id);
           return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", found.id).one()), created: false };
         }
-        const id = crypto.randomUUID();
-        sql.exec("INSERT INTO _os_pv_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, input2.name ?? null, email, phone, input2.notes ?? null, JSON.stringify(tags), now, now);
-        return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", id).one()), created: true };
+        const made = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", made, input2.name ?? null, email, phone, input2.notes ?? null, JSON.stringify(tags), now, now);
+        return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", made).one()), created: true };
       }
       case "CRM.appendHistory": {
         const contactId = String(args[0]);
@@ -19250,13 +19573,22 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [],
         const o3 = args[1] ?? {};
         return sql.exec("SELECT * FROM _os_pv_timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ?", String(args[0]), limitOf(o3.limit)).toArray().map(history);
       }
-      // A search over the preview's stand-in contacts, by tags only: a
-      // preview keeps no timeline index or field index to search.
+      // The real search's checks (contact-search.ts parseSearch), applied
+      // to the preview's stand-in contacts, their fields and their timeline.
+      // Another plugin's contact field is not looked up (a preview reads no
+      // real registry or values), so a condition on one matches no one.
       case "CRM.searchContacts": {
-        const q = obj2(args[0] ?? {}, "search");
-        const tags = Array.isArray(q.tags) ? q.tags.map(String) : [];
-        const ids = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY id").toArray().filter((r3) => tags.every((t4) => JSON.parse(r3.tags).includes(t4))).map((r3) => r3.id);
-        return { ids, count: ids.length, more: false };
+        const own = new Map(fields.map((f3) => [`${plugin}.${f3.name}`, f3]));
+        const spec = parseSearch(args[0] ?? {}, (key2) => own.get(key2) ?? (key2.startsWith(`${plugin}.`) ? void 0 : null), { timeline: effectiveScopes(scopes).includes("crm.timeline.read") });
+        const matched = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY id").toArray().filter(
+          (r3) => matchesSearch(
+            spec,
+            { email: r3.email, phone: r3.phone, tags: JSON.parse(r3.tags), createdAt: r3.created_at },
+            (p) => p === plugin ? previewFields(r3.id) : {},
+            sql.exec("SELECT * FROM _os_pv_timeline WHERE contact_id = ?", r3.id).toArray()
+          )
+        ).map((r3) => r3.id);
+        return { ids: matched.slice(0, spec.limit), count: matched.length, more: matched.length > spec.limit };
       }
       // The same field checks as the real CRM
       // (contactFieldProblem), against the previewed manifest.
@@ -19306,9 +19638,13 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [],
         return null;
       case "APPROVALS.list":
         return [];
-      // STORE: a preview reads nothing real and keeps nothing.
-      case "STORE.list":
+      // STORE: a preview reads nothing real and keeps nothing. Its list
+      // options (where, linkedTo) are checked like a real list's.
+      case "STORE.list": {
+        const problem = listOptionsProblem(args[1]);
+        if (problem) throw new Error(`store.list-options: ${problem}`);
         return { things: [], next: null };
+      }
       case "STORE.get":
         return null;
       case "STORE.save": {
@@ -19411,10 +19747,15 @@ var PreviewEventsStub = class extends PreviewStub {
   }
 };
 var PreviewWorkflowsStub = class extends PreviewStub {
-  // Recorded, never started.
+  // Checked like a real start (time.ts sleepFromProblem), recorded, never
+  // started.
   start(name, input2, options) {
     allow(this.ctx.props, "WORKFLOWS", "start");
-    if (!this.ctx.props.workflows.some((w) => w.name === name)) throw new Error(`workflow ${name} is not declared in the manifest of plugin ${this.ctx.props.plugin}`);
+    const wf = this.ctx.props.workflows.find((w) => w.name === name);
+    if (!wf) throw new Error(`workflow ${name} is not declared in the manifest of plugin ${this.ctx.props.plugin}`);
+    if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new Error("input must be an object");
+    const waits = sleepFromProblem(wf.steps, input2);
+    if (waits) throw new Error(waits);
     return this.op("WORKFLOWS", "start", [name, input2, options ?? null]);
   }
   get(instanceId) {
@@ -19530,8 +19871,7 @@ var EXPERIENCE_OPS = {
   "CRM.getHistory": { binding: "CRM", method: "getHistory", roles: ANY },
   "STORE.list": { binding: "STORE", method: "list", roles: ANY },
   "STORE.get": { binding: "STORE", method: "get", roles: ANY },
-  "GATE.status": { binding: "GATE", method: "status", roles: ANY },
-  "APPROVALS.list": { binding: "APPROVALS", method: "list", roles: ANY }
+  "GATE.status": { binding: "GATE", method: "status", roles: ANY }
 };
 var isExperienceOp = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
 var EXPERIENCE_WRITES = { "CRM.updateContact": { mount: "contact.editor", scope: "crm.contacts.write" } };
@@ -19574,12 +19914,25 @@ function channelRefusal(m, experience, call, role) {
     return null;
   }
   const op = EXPERIENCE_OPS[call.op];
-  const granted = bindingsFor(effectiveScopes(m.scopes).filter((s3) => READS.has(s3)));
-  if (!granted[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
+  if (!readOnlyBindings(m.scopes)[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
   if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
   return null;
 }
-var READS = /* @__PURE__ */ new Set(["media.read", "media.fields", "crm.contacts.read", "crm.fields.write", "crm.timeline.read", "store.read", "gate.send", "approvals.request"]);
+var READ_SCOPES = new Set(SCOPES.filter((s3) => s3.effect === "read" && s3.binding !== "HTTP").map((s3) => s3.name));
+var READ_HALVES = {
+  "gate.send": ["GATE", "status"],
+  "crm.fields.write": ["CRM", "getContactFields"],
+  "media.fields": ["MEDIA", "getFileFields"]
+};
+function readOnlyBindings(scopes) {
+  const held = effectiveScopes(scopes);
+  const out = bindingsFor(held.filter((s3) => READ_SCOPES.has(s3)));
+  for (const s3 of held) {
+    const half = READ_HALVES[s3];
+    if (half) out[half[0]] = [.../* @__PURE__ */ new Set([...out[half[0]] ?? [], half[1]])].sort();
+  }
+  return out;
+}
 var FILE_WRITE_ROLES = ["owner", "marketer"];
 function fileSaveRefusal(m, experience, role) {
   const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
@@ -19830,7 +20183,7 @@ async function noteOnTimeline(env, saved, by) {
   });
 }
 
-// node_modules/smol-toml/dist/error.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/error.js
 function getLineColFromPtr(string, ptr) {
   let lines = string.slice(0, ptr).split(/\r?\n/);
   return [lines.length, lines.pop().length + 1];
@@ -19874,7 +20227,7 @@ ${codeblock}`, options);
   }
 };
 
-// node_modules/smol-toml/dist/primitive.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/primitive.js
 function parseString(ctx) {
   let startPtr = ctx.p;
   let c2 = ctx.s.charCodeAt(ctx.p++);
@@ -19975,7 +20328,7 @@ function parseString(ctx) {
   TomlError.x("unfinished string", ctx, startPtr);
 }
 
-// node_modules/smol-toml/dist/date.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/date.js
 var DATE_TIME_RE = /^(\d{4}-\d{2}-\d{2})?[Tt ]?(?:(\d{2}):\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|z|[-+]\d{2}:\d{2})?$/i;
 var TomlDate = class _TomlDate extends Date {
   #hasDate = false;
@@ -20090,7 +20443,7 @@ var TomlDate = class _TomlDate extends Date {
   }
 };
 
-// node_modules/smol-toml/dist/extract.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/extract.js
 function isDigit(char, base2 = 10) {
   return base2 === 16 ? char > 47 && char < 58 || char > 64 && char < 71 || char > 96 && char < 103 : char > 47 && char < 48 + base2;
 }
@@ -20299,7 +20652,7 @@ function readDate(ctx, str2, type, unsafeDelim, errPtr, temporalSuffix) {
   }
 }
 
-// node_modules/smol-toml/dist/util.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/util.js
 function skipComment(ctx) {
   for (; ctx.p < ctx.s.length; ctx.p++) {
     let c2 = ctx.s.charCodeAt(ctx.p);
@@ -20325,7 +20678,7 @@ function skipVoid(ctx, banNewLines, banComments) {
   }
 }
 
-// node_modules/smol-toml/dist/struct.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/struct.js
 function parseKey(ctx, end = 61) {
   let startPtr;
   let state2 = 0;
@@ -20442,7 +20795,7 @@ function parseArray(ctx) {
   TomlError.x("unfinished array", ctx, startPtr);
 }
 
-// node_modules/smol-toml/dist/parse.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/parse.js
 function peekTable(ctx, key, table, meta, type) {
   let t4 = table;
   let m = meta;
@@ -20585,10 +20938,10 @@ function parse(toml, options = {}) {
   return res;
 }
 
-// node_modules/smol-toml/dist/stringify.js
+// ../agent-a41bb39334841af41/node_modules/smol-toml/dist/stringify.js
 var HAS_WELLFORMED = !!"".isWellFormed;
 
-// node_modules/fflate/esm/browser.js
+// ../agent-a41bb39334841af41/node_modules/fflate/esm/browser.js
 var u8 = Uint8Array;
 var u16 = Uint16Array;
 var i32 = Int32Array;
@@ -21062,7 +21415,7 @@ function unzipSync(data, opts) {
   return files;
 }
 
-// node_modules/@cloudflare/worker-bundler/dist/installer-Dzd--DQ7.js
+// ../agent-a41bb39334841af41/node_modules/@cloudflare/worker-bundler/dist/installer-Dzd--DQ7.js
 var semver = __toESM(require_semver2(), 1);
 var DEFAULT_TIMEOUT_MS = 3e4;
 function isTextFile(path) {
@@ -21544,10 +21897,10 @@ function hasDependencies(files) {
   return false;
 }
 
-// node_modules/@cloudflare/worker-bundler/dist/index.js
+// ../agent-a41bb39334841af41/node_modules/@cloudflare/worker-bundler/dist/index.js
 var esbuild = __toESM(require_browser(), 1);
 
-// node_modules/es-module-lexer/dist/lexer.asm.js
+// ../agent-a41bb39334841af41/node_modules/es-module-lexer/dist/lexer.asm.js
 var e;
 var a;
 var r;
@@ -24089,7 +24442,7 @@ function o() {
   throw Object.assign(Error(`Parse error ${t}:${c.slice(0, n).split("\n").length}:${n - c.lastIndexOf("\n", n - 1)}`), { idx: n });
 }
 
-// node_modules/resolve.exports/dist/index.mjs
+// ../agent-a41bb39334841af41/node_modules/resolve.exports/dist/index.mjs
 function e2(e3, n3, r3) {
   throw new Error(r3 ? `No known conditions for "${n3}" specifier in "${e3}" package` : `Missing "${n3}" specifier in "${e3}" package`);
 }
@@ -24152,7 +24505,7 @@ function s2(e3, n3, t4) {
   return "#" === (n3 = r2(e3.name, n3 || "."))[0] ? f2(e3, n3, t4) : o2(e3, n3, t4);
 }
 
-// node_modules/sucrase/dist/esm/parser/tokenizer/keywords.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/keywords.js
 var ContextualKeyword;
 (function(ContextualKeyword2) {
   const NONE = 0;
@@ -24239,7 +24592,7 @@ var ContextualKeyword;
   ContextualKeyword2[ContextualKeyword2["_using"] = _using] = "_using";
 })(ContextualKeyword || (ContextualKeyword = {}));
 
-// node_modules/sucrase/dist/esm/parser/tokenizer/types.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/types.js
 var TokenType;
 (function(TokenType2) {
   const PRECEDENCE_MASK = 15;
@@ -24716,7 +25069,7 @@ function formatTokenType(tokenType) {
   }
 }
 
-// node_modules/sucrase/dist/esm/parser/tokenizer/state.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/state.js
 var Scope = class {
   constructor(startTokenIndex, endTokenIndex, isFunctionScope) {
     this.startTokenIndex = startTokenIndex;
@@ -24846,7 +25199,7 @@ var State = class _State {
   }
 };
 
-// node_modules/sucrase/dist/esm/parser/util/charcodes.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/util/charcodes.js
 var charCodes;
 (function(charCodes2) {
   const backSpace = 8;
@@ -25059,7 +25412,7 @@ var charCodes;
   charCodes2[charCodes2["paragraphSeparator"] = paragraphSeparator] = "paragraphSeparator";
 })(charCodes || (charCodes = {}));
 
-// node_modules/sucrase/dist/esm/parser/traverser/base.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/base.js
 var isJSXEnabled;
 var isTypeScriptEnabled;
 var isFlowEnabled;
@@ -25105,7 +25458,7 @@ function initParser(inputCode, isJSXEnabledArg, isTypeScriptEnabledArg, isFlowEn
   isFlowEnabled = isFlowEnabledArg;
 }
 
-// node_modules/sucrase/dist/esm/parser/traverser/util.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/util.js
 function isContextual(contextualKeyword) {
   return state.contextualKeyword === contextualKeyword;
 }
@@ -25170,7 +25523,7 @@ function unexpected(message3 = "Unexpected token", pos = state.start) {
   finishToken(TokenType.eof);
 }
 
-// node_modules/sucrase/dist/esm/parser/util/whitespace.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/util/whitespace.js
 var WHITESPACE_CHARS = [
   9,
   11,
@@ -25215,7 +25568,7 @@ for (const char of WHITESPACE_CHARS) {
   IS_WHITESPACE[char] = 1;
 }
 
-// node_modules/sucrase/dist/esm/parser/util/identifier.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/util/identifier.js
 function computeIsIdentifierChar(code) {
   if (code < 48) return code === 36;
   if (code < 58) return true;
@@ -25243,7 +25596,7 @@ for (let numChar = charCodes.digit0; numChar <= charCodes.digit9; numChar++) {
   IS_IDENTIFIER_START[numChar] = 0;
 }
 
-// node_modules/sucrase/dist/esm/parser/tokenizer/readWordTree.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/readWordTree.js
 var READ_WORD_TREE = new Int32Array([
   // ""
   -1,
@@ -34543,7 +34896,7 @@ var READ_WORD_TREE = new Int32Array([
   -1
 ]);
 
-// node_modules/sucrase/dist/esm/parser/tokenizer/readWord.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/readWord.js
 function readWord() {
   let treePos = 0;
   let code = 0;
@@ -34593,7 +34946,7 @@ function readWord() {
   finishToken(TokenType.name);
 }
 
-// node_modules/sucrase/dist/esm/parser/tokenizer/index.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/tokenizer/index.js
 var IdentifierRole;
 (function(IdentifierRole2) {
   const Access = 0;
@@ -35301,7 +35654,7 @@ function skipWord() {
   }
 }
 
-// node_modules/sucrase/dist/esm/util/getImportExportSpecifierInfo.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getImportExportSpecifierInfo.js
 function getImportExportSpecifierInfo(tokens, index = tokens.currentIndex()) {
   let endIndex = index + 1;
   if (isSpecifierEnd(tokens, endIndex)) {
@@ -35347,7 +35700,7 @@ function isSpecifierEnd(tokens, index) {
   return token.type === TokenType.braceR || token.type === TokenType.comma;
 }
 
-// node_modules/sucrase/dist/esm/parser/plugins/jsx/xhtml.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/jsx/xhtml.js
 var xhtml_default = /* @__PURE__ */ new Map([
   ["quot", '"'],
   ["amp", "&"],
@@ -35604,7 +35957,7 @@ var xhtml_default = /* @__PURE__ */ new Map([
   ["diams", "\u2666"]
 ]);
 
-// node_modules/sucrase/dist/esm/util/getJSXPragmaInfo.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getJSXPragmaInfo.js
 function getJSXPragmaInfo(options) {
   const [base2, suffix] = splitPragma(options.jsxPragma || "React.createElement");
   const [fragmentBase, fragmentSuffix] = splitPragma(options.jsxFragmentPragma || "React.Fragment");
@@ -35618,7 +35971,7 @@ function splitPragma(pragma) {
   return [pragma.slice(0, dotIndex), pragma.slice(dotIndex)];
 }
 
-// node_modules/sucrase/dist/esm/transformers/Transformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/Transformer.js
 var Transformer = class {
   // Return true if anything was processed, false otherwise.
   getPrefixCode() {
@@ -35632,7 +35985,7 @@ var Transformer = class {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/JSXTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/JSXTransformer.js
 var JSXTransformer = class _JSXTransformer extends Transformer {
   // State for calculating the line number of each JSX tag in development.
   __init() {
@@ -36213,7 +36566,7 @@ function isHexDigit(code) {
   return code >= charCodes.digit0 && code <= charCodes.digit9 || code >= charCodes.lowercaseA && code <= charCodes.lowercaseF || code >= charCodes.uppercaseA && code <= charCodes.uppercaseF;
 }
 
-// node_modules/sucrase/dist/esm/util/getNonTypeIdentifiers.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getNonTypeIdentifiers.js
 function getNonTypeIdentifiers(tokens, options) {
   const jsxPragmaInfo = getJSXPragmaInfo(options);
   const nonTypeIdentifiers = /* @__PURE__ */ new Set();
@@ -36239,7 +36592,7 @@ function getNonTypeIdentifiers(tokens, options) {
   return nonTypeIdentifiers;
 }
 
-// node_modules/sucrase/dist/esm/CJSImportProcessor.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/CJSImportProcessor.js
 var CJSImportProcessor = class _CJSImportProcessor {
   __init() {
     this.nonTypeIdentifiers = /* @__PURE__ */ new Set();
@@ -36591,7 +36944,7 @@ var CJSImportProcessor = class _CJSImportProcessor {
   }
 };
 
-// node_modules/@jridgewell/sourcemap-codec/dist/sourcemap-codec.mjs
+// ../agent-a41bb39334841af41/node_modules/@jridgewell/sourcemap-codec/dist/sourcemap-codec.mjs
 var comma = ",".charCodeAt(0);
 var semicolon2 = ";".charCodeAt(0);
 var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -36678,10 +37031,10 @@ function encode(decoded) {
   return writer.flush();
 }
 
-// node_modules/@jridgewell/gen-mapping/node_modules/@jridgewell/trace-mapping/dist/trace-mapping.mjs
+// ../agent-a41bb39334841af41/node_modules/@jridgewell/gen-mapping/node_modules/@jridgewell/trace-mapping/dist/trace-mapping.mjs
 var import_resolve_uri = __toESM(require_resolve_uri_umd(), 1);
 
-// node_modules/@jridgewell/gen-mapping/dist/gen-mapping.mjs
+// ../agent-a41bb39334841af41/node_modules/@jridgewell/gen-mapping/dist/gen-mapping.mjs
 var SetArray = class {
   constructor() {
     this._indexes = { __proto__: null };
@@ -36836,7 +37189,7 @@ function skipSource(line, index, sourcesIndex, sourceLine, sourceColumn, namesIn
   return sourcesIndex === prev[SOURCES_INDEX] && sourceLine === prev[SOURCE_LINE] && sourceColumn === prev[SOURCE_COLUMN] && namesIndex === (prev.length === 5 ? prev[NAMES_INDEX] : NO_NAME);
 }
 
-// node_modules/sucrase/dist/esm/computeSourceMap.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/computeSourceMap.js
 function computeSourceMap({ code: generatedCode, mappings: rawMappings }, filePath, options, source, tokens) {
   const sourceColumns = computeSourceColumns(source, tokens);
   const map = new GenMapping({ file: options.compiledFilename });
@@ -36890,7 +37243,7 @@ function computeSourceColumns(code, tokens) {
   return sourceColumns;
 }
 
-// node_modules/sucrase/dist/esm/HelperManager.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/HelperManager.js
 var HELPERS = {
   require: `
     import {createRequire as CREATE_REQUIRE_NAME} from "module";
@@ -37072,7 +37425,7 @@ var HelperManager = class _HelperManager {
   }
 };
 
-// node_modules/sucrase/dist/esm/identifyShadowedGlobals.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/identifyShadowedGlobals.js
 function identifyShadowedGlobals(tokens, scopes, globalNames) {
   if (!hasShadowedGlobals(tokens, globalNames)) {
     return;
@@ -37131,7 +37484,7 @@ function markShadowedForScope(scope, tokens, name) {
   }
 }
 
-// node_modules/sucrase/dist/esm/util/getIdentifierNames.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getIdentifierNames.js
 function getIdentifierNames(code, tokens) {
   const names = [];
   for (const token of tokens) {
@@ -37142,7 +37495,7 @@ function getIdentifierNames(code, tokens) {
   return names;
 }
 
-// node_modules/sucrase/dist/esm/NameManager.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/NameManager.js
 var NameManager = class _NameManager {
   __init() {
     this.usedNames = /* @__PURE__ */ new Set();
@@ -37169,10 +37522,10 @@ var NameManager = class _NameManager {
   }
 };
 
-// node_modules/sucrase/dist/esm/Options.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/Options.js
 var import_ts_interface_checker = __toESM(require_dist());
 
-// node_modules/sucrase/dist/esm/Options-gen-types.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/Options-gen-types.js
 var t3 = __toESM(require_dist());
 var Transform = t3.union(
   t3.lit("jsx"),
@@ -37208,13 +37561,13 @@ var exportedTypeSuite = {
 };
 var Options_gen_types_default = exportedTypeSuite;
 
-// node_modules/sucrase/dist/esm/Options.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/Options.js
 var { Options: OptionsChecker } = (0, import_ts_interface_checker.createCheckers)(Options_gen_types_default);
 function validateOptions(options) {
   OptionsChecker.strictCheck(options);
 }
 
-// node_modules/sucrase/dist/esm/parser/traverser/lval.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/lval.js
 function parseSpread() {
   next();
   parseMaybeAssign(false);
@@ -37339,7 +37692,7 @@ function parseMaybeDefault(isBlockScope, leftAlreadyParsed = false) {
   state.tokens[eqIndex].rhsEndIndex = state.tokens.length;
 }
 
-// node_modules/sucrase/dist/esm/parser/plugins/typescript.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/typescript.js
 function tsIsIdentifier() {
   return match(TokenType.name);
 }
@@ -38600,7 +38953,7 @@ function tsParseMaybeDecoratorArguments() {
   baseParseMaybeDecoratorArguments();
 }
 
-// node_modules/sucrase/dist/esm/parser/plugins/jsx/index.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/jsx/index.js
 function jsxReadToken() {
   let sawNewline = false;
   let sawNonWhitespace = false;
@@ -38854,7 +39207,7 @@ function nextJSXExprToken() {
   jsxReadToken();
 }
 
-// node_modules/sucrase/dist/esm/parser/plugins/types.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/types.js
 function typedParseConditional(noIn) {
   if (match(TokenType.question)) {
     const nextType = lookaheadType();
@@ -38875,7 +39228,7 @@ function typedParseParenItem() {
   }
 }
 
-// node_modules/sucrase/dist/esm/parser/traverser/expression.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/expression.js
 var StopState = class {
   constructor(stop) {
     this.stop = stop;
@@ -39571,7 +39924,7 @@ function parseModuleExpression() {
   parseBlockBody(TokenType.braceR);
 }
 
-// node_modules/sucrase/dist/esm/parser/plugins/flow.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/plugins/flow.js
 function isMaybeDefaultImport(lookahead) {
   return (lookahead.type === TokenType.name || !!(lookahead.type & TokenType.IS_KEYWORD)) && lookahead.contextualKeyword !== ContextualKeyword._from;
 }
@@ -40416,7 +40769,7 @@ function flowParseEnumMember() {
   }
 }
 
-// node_modules/sucrase/dist/esm/parser/traverser/statement.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/statement.js
 function parseTopLevel() {
   parseBlockBody(TokenType.eof);
   state.scopes.push(new Scope(0, state.tokens.length, true));
@@ -41374,7 +41727,7 @@ function maybeParseImportAttributes() {
   }
 }
 
-// node_modules/sucrase/dist/esm/parser/traverser/index.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/traverser/index.js
 function parseFile() {
   if (state.pos === 0 && input.charCodeAt(0) === charCodes.numberSign && input.charCodeAt(1) === charCodes.exclamationMark) {
     skipLineComment(2);
@@ -41383,7 +41736,7 @@ function parseFile() {
   return parseTopLevel();
 }
 
-// node_modules/sucrase/dist/esm/parser/index.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/parser/index.js
 var File = class {
   constructor(tokens, scopes) {
     this.tokens = tokens;
@@ -41402,7 +41755,7 @@ function parse3(input2, isJSXEnabled2, isTypeScriptEnabled2, isFlowEnabled2) {
   return result;
 }
 
-// node_modules/sucrase/dist/esm/util/isAsyncOperation.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/isAsyncOperation.js
 function isAsyncOperation(tokens) {
   let index = tokens.currentIndex();
   let depth = 0;
@@ -41425,7 +41778,7 @@ function isAsyncOperation(tokens) {
   return false;
 }
 
-// node_modules/sucrase/dist/esm/TokenProcessor.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/TokenProcessor.js
 var TokenProcessor = class _TokenProcessor {
   __init() {
     this.resultCode = "";
@@ -41707,7 +42060,7 @@ var TokenProcessor = class _TokenProcessor {
   }
 };
 
-// node_modules/sucrase/dist/esm/util/getClassInfo.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getClassInfo.js
 function getClassInfo(rootTransformer, tokens, nameManager, disableESTransforms) {
   const snapshot = tokens.snapshot();
   const headerInfo = processClassHeader(tokens);
@@ -41940,7 +42293,7 @@ function skipFieldName(tokens) {
   }
 }
 
-// node_modules/sucrase/dist/esm/util/elideImportEquals.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/elideImportEquals.js
 function elideImportEquals(tokens) {
   tokens.removeInitialToken();
   tokens.removeToken();
@@ -41958,7 +42311,7 @@ function elideImportEquals(tokens) {
   }
 }
 
-// node_modules/sucrase/dist/esm/util/getDeclarationInfo.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getDeclarationInfo.js
 var EMPTY_DECLARATION_INFO = {
   typeDeclarations: /* @__PURE__ */ new Set(),
   valueDeclarations: /* @__PURE__ */ new Set()
@@ -41979,7 +42332,7 @@ function getDeclarationInfo(tokens) {
   return { typeDeclarations, valueDeclarations };
 }
 
-// node_modules/sucrase/dist/esm/util/isExportFrom.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/isExportFrom.js
 function isExportFrom(tokens) {
   let closeBraceIndex = tokens.currentIndex();
   while (!tokens.matches1AtIndex(closeBraceIndex, TokenType.braceR)) {
@@ -41988,7 +42341,7 @@ function isExportFrom(tokens) {
   return tokens.matchesContextualAtIndex(closeBraceIndex + 1, ContextualKeyword._from) && tokens.matches1AtIndex(closeBraceIndex + 2, TokenType.string);
 }
 
-// node_modules/sucrase/dist/esm/util/removeMaybeImportAttributes.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/removeMaybeImportAttributes.js
 function removeMaybeImportAttributes(tokens) {
   if (tokens.matches2(TokenType._with, TokenType.braceL) || tokens.matches2(TokenType.name, TokenType.braceL) && tokens.matchesContextual(ContextualKeyword._assert)) {
     tokens.removeToken();
@@ -41998,7 +42351,7 @@ function removeMaybeImportAttributes(tokens) {
   }
 }
 
-// node_modules/sucrase/dist/esm/util/shouldElideDefaultExport.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/shouldElideDefaultExport.js
 function shouldElideDefaultExport(isTypeScriptTransformEnabled, keepUnusedImports, tokens, declarationInfo) {
   if (!isTypeScriptTransformEnabled || keepUnusedImports) {
     return false;
@@ -42019,7 +42372,7 @@ function shouldElideDefaultExport(isTypeScriptTransformEnabled, keepUnusedImport
   return declarationInfo.typeDeclarations.has(exportedName) && !declarationInfo.valueDeclarations.has(exportedName);
 }
 
-// node_modules/sucrase/dist/esm/transformers/CJSImportTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/CJSImportTransformer.js
 var CJSImportTransformer = class _CJSImportTransformer extends Transformer {
   __init() {
     this.hadExport = false;
@@ -42747,7 +43100,7 @@ var CJSImportTransformer = class _CJSImportTransformer extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/ESMImportTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/ESMImportTransformer.js
 var ESMImportTransformer = class extends Transformer {
   constructor(tokens, nameManager, helperManager, reactHotLoaderTransformer, isTypeScriptTransformEnabled, isFlowTransformEnabled, keepUnusedImports, options) {
     super();
@@ -43024,7 +43377,7 @@ var ESMImportTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/FlowTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/FlowTransformer.js
 var FlowTransformer = class extends Transformer {
   constructor(rootTransformer, tokens, isImportsTransformEnabled) {
     super();
@@ -43178,7 +43531,7 @@ var FlowTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/JestHoistTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/JestHoistTransformer.js
 function _optionalChain(ops) {
   let lastAccessLHS = void 0;
   let value = ops[0];
@@ -43271,7 +43624,7 @@ var JestHoistTransformer = class _JestHoistTransformer extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/NumericSeparatorTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/NumericSeparatorTransformer.js
 var NumericSeparatorTransformer = class extends Transformer {
   constructor(tokens) {
     super();
@@ -43290,7 +43643,7 @@ var NumericSeparatorTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/OptionalCatchBindingTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/OptionalCatchBindingTransformer.js
 var OptionalCatchBindingTransformer = class extends Transformer {
   constructor(tokens, nameManager) {
     super();
@@ -43308,7 +43661,7 @@ var OptionalCatchBindingTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/OptionalChainingNullishTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/OptionalChainingNullishTransformer.js
 var OptionalChainingNullishTransformer = class extends Transformer {
   constructor(tokens, nameManager) {
     super();
@@ -43433,7 +43786,7 @@ var OptionalChainingNullishTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/ReactDisplayNameTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/ReactDisplayNameTransformer.js
 var ReactDisplayNameTransformer = class extends Transformer {
   constructor(rootTransformer, tokens, importProcessor, options) {
     super();
@@ -43547,7 +43900,7 @@ var ReactDisplayNameTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/ReactHotLoaderTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/ReactHotLoaderTransformer.js
 var ReactHotLoaderTransformer = class _ReactHotLoaderTransformer extends Transformer {
   __init() {
     this.extractedDefaultExportName = null;
@@ -43606,7 +43959,7 @@ ${namesToRegister.map(
   }
 };
 
-// node_modules/sucrase/dist/esm/util/isIdentifier.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/isIdentifier.js
 var RESERVED_WORDS = /* @__PURE__ */ new Set([
   // Reserved keywords as of ECMAScript 2015
   "break",
@@ -43673,7 +44026,7 @@ function isIdentifier(name) {
   return !RESERVED_WORDS.has(name);
 }
 
-// node_modules/sucrase/dist/esm/transformers/TypeScriptTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/TypeScriptTransformer.js
 var TypeScriptTransformer = class extends Transformer {
   constructor(rootTransformer, tokens, isImportsTransformEnabled) {
     super();
@@ -43899,7 +44252,7 @@ var TypeScriptTransformer = class extends Transformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/transformers/RootTransformer.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/transformers/RootTransformer.js
 var RootTransformer = class _RootTransformer {
   __init() {
     this.transformers = [];
@@ -44280,10 +44633,10 @@ var RootTransformer = class _RootTransformer {
   }
 };
 
-// node_modules/sucrase/dist/esm/util/formatTokens.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/formatTokens.js
 var import_lines_and_columns = __toESM(require_build());
 
-// node_modules/sucrase/dist/esm/util/getTSImportedNames.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/util/getTSImportedNames.js
 function getTSImportedNames(tokens) {
   const importedNames = /* @__PURE__ */ new Set();
   for (let i4 = 0; i4 < tokens.tokens.length; i4++) {
@@ -44337,7 +44690,7 @@ function collectNamesForNamedImport(tokens, index, importedNames) {
   }
 }
 
-// node_modules/sucrase/dist/esm/index.js
+// ../agent-a41bb39334841af41/node_modules/sucrase/dist/esm/index.js
 function transform(code, options) {
   validateOptions(options);
   try {
@@ -44413,7 +44766,7 @@ function getSucraseContext(code, options) {
   return { tokenProcessor, scopes, nameManager, importProcessor, helperManager };
 }
 
-// node_modules/@cloudflare/worker-bundler/dist/index.js
+// ../agent-a41bb39334841af41/node_modules/@cloudflare/worker-bundler/dist/index.js
 var DEFAULT_EXTENSIONS = [
   ".ts",
   ".tsx",
@@ -45239,9 +45592,9 @@ export {
   SENSITIVE_INPUT_MESSAGE,
   PAGE_MENU_MESSAGE,
   linkTrackingText,
-  TRIGGER_FIRINGS_PER_DAY,
   triggerText,
   knownTrigger,
+  triggerEventText,
   missingEventScopes,
   roleMayRun,
   pagePathProblem,
@@ -45250,6 +45603,7 @@ export {
   EXPERIENCE_OPS,
   parseChannelCall,
   channelRefusal,
+  readOnlyBindings,
   fileSaveRefusal,
   CHANNEL_LIMIT,
   CallWindow,
