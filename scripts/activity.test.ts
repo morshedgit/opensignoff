@@ -88,7 +88,7 @@ describe("a plugin reports its work through ACTIVITY", () => {
   let othersItem: string;
   before(async () => {
     await install(bundle({ name: p, scopes: ["activity.report", "gate.send", "crm.contacts.write"], mail: true }));
-    await install(bundle({ name: other, scopes: ["activity.report", "gate.send"], mail: true }));
+    await install(bundle({ name: other, scopes: ["activity.report", "gate.send", "crm.contacts.read"], mail: true }));
     await install(bundle({ name: "no-report", scopes: [] }));
     item1 = await thing(p, "Import one");
     itemMcp = await thing(p, "Import for MCP");

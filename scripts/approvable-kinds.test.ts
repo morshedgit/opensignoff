@@ -31,7 +31,7 @@ import { api, askMail, bundle, probeWorker, sendMail, setBusiness, type Mail, ty
 // ---------------------------------------------------------------------------
 
 describe("the validator", () => {
-  const base = () => bundle({ name: "mailer", scopes: ["gate.send", "gate.publish", "events.subscribe"], mail: true, automation: true, events: { subscribes: ["form.sent"] } });
+  const base = () => bundle({ name: "mailer", scopes: ["gate.send", "gate.publish", "events.subscribe", "crm.contacts.read"], mail: true, automation: true, events: { subscribes: ["form.sent"] } });
   const codes = (change: (m: any) => void, ui?: unknown) => {
     const b = base();
     const m = JSON.parse(b["manifest.json"]);

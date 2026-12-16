@@ -51,7 +51,11 @@ export type EventParams = { eventId: string };
 // `chain` lists the plugins whose handlers are on the path, oldest first.
 // `eventId`: the event whose handler this call is, or whose handler started
 // the workflow (issue #308: the event an automation's send answers).
-export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string };
+// `hold` (issue #323): when set, an event on this cause is stored but its
+// delivery is not started; its id is pushed here for the caller to start
+// later (a form post starts its own events' deliveries once its form.sent is
+// written, so nothing checks the post before it is recorded).
+export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string; hold?: string[] };
 
 // Five hops: enough for a check-in that emits an event, a subscriber that
 // writes the contact, and a few more plugins reacting, while bounding the
@@ -241,13 +245,14 @@ export async function recordCut(env: KernelEnv, plugin: string, reason: string, 
 // event); `cause` is set when that call ran inside a handler or in a workflow
 // started from one. A cut event is stored but not delivered. `follows`: the
 // result of the event this one follows (FOLLOW_ON_EVENTS), which settled the
-// budget for both.
-export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult): Promise<EmitResult> {
+// budget for both. `id`: the event's id when the caller minted it first (a
+// form post, whose own writes are rooted at it, issue #323).
+export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult, id?: string): Promise<EmitResult> {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new EventInputError("payload must be an object");
   const text = JSON.stringify(payload);
   if (text.length > MAX_PAYLOAD) throw new EventInputError(`payload must be at most ${MAX_PAYLOAD} characters as JSON`);
   const db = await database(env);
-  const eventId = crypto.randomUUID();
+  const eventId = id ?? crypto.randomUUID();
   const now = Date.now();
   const depth = cause ? cause.depth + 1 : 0;
   const chain = cause?.chain ?? [];
@@ -291,8 +296,28 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   // An active flow with this trigger counts too (issue #307): the delivery
   // starts its runs, and a flow kind need not subscribe.
   if (type !== "crm.contact.deleted" && !(await anySubscriber(env, type)) && !(await anyFlowOn(env, type))) return { eventId, delivered: true };
-  await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
+  if (cause?.hold) cause.hold.push(eventId);
+  else await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
   return { eventId, delivered: true };
+}
+
+// Issue #323: runs `work` on a holding cause, then starts every held
+// delivery, also when `work` throws or returns early. A held event never
+// stays undelivered: if the post's form.sent was never written, the send
+// gate refuses any email it causes (sends.ts postRefuses). One failed start
+// does not stop the others.
+export async function releasingHeld<T>(env: KernelEnv, cause: Cause, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    for (const eventId of cause.hold?.splice(0) ?? []) {
+      try {
+        await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
+      } catch (err) {
+        console.error(`event ${eventId}: its held delivery did not start: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
 }
 
 // Whether any installed plugin holding events.subscribe lists `type` in

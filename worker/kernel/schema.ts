@@ -759,6 +759,16 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX sends_provider_ref ON sends (provider, provider_ref) WHERE provider_ref IS NOT NULL`,
     ],
   },
+  {
+    // Issue #323: consent stays with the address. contact_consents.address is
+    // the contact's email address the record was made for: express consent
+    // counts only while the contact still has that address (consent.ts
+    // decide), so a changed address starts as "not yet agreed". A withdrawal
+    // keeps the address too, for the record; it counts for the contact
+    // whatever its address.
+    name: "0048_consent_address",
+    statements: [`ALTER TABLE contact_consents ADD COLUMN address TEXT`],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names
