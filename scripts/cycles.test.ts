@@ -38,7 +38,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // A plugin with the kit's mail and flow kinds, and a flow kind whose items
 // each name their trigger event: { event, filter }.
 function cyclePlugin(name: string): Record<string, string> {
-  const b = bundle({ name, scopes: ["gate.send", "crm.contacts.read", "crm.contacts.write", "crm.timeline.read"], mail: true, flow: true });
+  const b = bundle({ name, scopes: ["gate.send", "crm.contacts.read", "crm.contacts.write", "crm.timeline.read", "forms.read"], mail: true, flow: true });
   const m = JSON.parse(b["manifest.json"]);
   m.store.kinds.push({
     name: "evflow",
@@ -75,7 +75,7 @@ export default {
   events: { "email.delivered": on },
   actions: {`,
   );
-  const b = bundle({ name: H, scopes: ["gate.send", "events.subscribe"], mail: true, events: { subscribes: ["email.delivered"] }, worker });
+  const b = bundle({ name: H, scopes: ["gate.send", "events.subscribe", "crm.contacts.read"], mail: true, events: { subscribes: ["email.delivered"] }, worker });
   const m = JSON.parse(b["manifest.json"]);
   m.store.kinds.push({
     name: "ondeliv",
