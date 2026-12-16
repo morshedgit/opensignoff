@@ -303,7 +303,7 @@ describe("tracked links", () => {
     assert.deepEqual(changes.slice(0, 2).map((x) => [x.setting, x.from, x.to]), [["trackClicks", 0, 1], ["trackClicks", 1, 0]]);
   });
 
-  test("transactional email's links are never tracked", async () => {
+  test("transactional email's links are not tracked while tracking on transactional email is off (the default)", async () => {
     const c = await contact();
     const s = await sendOne(c.id, { purpose: "transactional" });
     assert.equal(s.card.payload.trackClicks, false);
@@ -510,11 +510,99 @@ describe("the open image", () => {
     assert.deepEqual(changes.slice(0, 2).map((x) => [x.setting, x.from, x.to]), [["trackOpens", 0, 1], ["trackOpens", 1, 0]]);
   });
 
-  test("transactional email never carries it", async () => {
+  test("transactional email does not carry it while tracking on transactional email is off (the default)", async () => {
     const c = await contact();
     const s = await sendOne(c.id, { purpose: "transactional" });
     assert.equal(s.card.payload.trackOpens, false);
     assert.ok(!s.html.includes("/_os/o/"));
+  });
+});
+
+// Issue #336: the Owner's "track clicks and opens on transactional email",
+// off by default. Each test turns it back off, as the kernel is shared.
+describe("tracking on transactional email", () => {
+  const openPaths = (html: string) => [...html.matchAll(/<img src="https:\/\/example\.com(\/_os\/o\/[^"]+)" width="1" height="1" alt=""/g)].map((m) => m[1]);
+  const setTx = async (on: boolean) => {
+    const r = await A.post("/settings/sending", { trackTransactional: on }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.settings.trackTransactional, on);
+  };
+
+  test("off by default, and only an Owner turns it on; the change is recorded", async () => {
+    assert.equal((await A.get("/settings/sending", marketer)).body.settings.trackTransactional, false, "off by default");
+    assert.equal((await A.post("/settings/sending", { trackTransactional: true }, marketer)).status, 403, "only an Owner changes it");
+    assert.equal((await A.post("/settings/sending", { trackTransactional: "yes" }, owner)).status, 400);
+    assert.equal((await A.get("/settings/sending", owner)).body.settings.trackTransactional, false);
+    try {
+      await setTx(true);
+    } finally {
+      await setTx(false);
+    }
+    const changes = (await A.get("/settings/sending", owner)).body.changes as { setting: string; from: number; to: number }[];
+    assert.deepEqual(changes.slice(0, 2).map((x) => [x.setting, x.from, x.to]), [["trackTransactional", 1, 0], ["trackTransactional", 0, 1]]);
+  });
+
+  test("off: a transactional email goes as written and its card says it is not tracked", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id, { purpose: "transactional" });
+    assert.deepEqual([s.card.payload.trackClicks, s.card.payload.trackOpens, s.card.payload.trackTransactional], [false, false, false]);
+    assert.ok(!/\/_os\/[co]\//.test(s.html), s.html);
+    assert.ok(!s.text.includes("/_os/c/"), s.text);
+    assert.deepEqual((await engagement(s.sendId)).links, []);
+  });
+
+  test("on: its links are tracked and it carries the open image; following them records email.clicked and email.opened", async () => {
+    const c = await contact();
+    let s: Sent;
+    try {
+      await setTx(true);
+      s = await sendOne(c.id, { purpose: "transactional" });
+    } finally {
+      await setTx(false);
+    }
+    assert.deepEqual([s.card.payload.trackClicks, s.card.payload.trackOpens, s.card.payload.trackTransactional], [true, true, true], "the card says both are tracked");
+    const links = clickLinks(s.html);
+    assert.equal(links.length, 2, s.html);
+    assert.ok(s.html.includes(`<a href="mailto:hi@example.com">`) && s.html.includes(`<a href="https://shop.example.org/unsubscribe">`), "control and unsubscribe links stay as written");
+    assert.match(s.text, /https:\/\/example\.com\/_os\/c\//, "the text part's link is the redirect");
+    const [img, ...more] = openPaths(s.html);
+    assert.ok(img, s.html);
+    assert.deepEqual(more, []);
+    // The setting is off again now: what already went still records.
+    const r = await pub(links[0]);
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.location, "https://shop.example.org/sale?a=1&b=2");
+    await pub(img);
+    const base = { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId };
+    const e = await engagement(s.sendId);
+    assert.deepEqual(
+      e.events.map((x) => [x.type, x.caused_by, x.payload]),
+      [
+        ["email.clicked", P, { ...base, link: { index: 0, url: "https://shop.example.org/sale" } }],
+        ["email.opened", P, base],
+      ],
+    );
+    assert.deepEqual((await received(s.sendId, 2)).map((g) => g.type), ["email.clicked", "email.opened"]);
+  });
+
+  test("turning it off after an approval stops it for that approval; one asked while it was off stays untracked after it is turned on", async () => {
+    const c = await contact();
+    try {
+      await setTx(true);
+      const late = await sendOne(c.id, { purpose: "transactional", between: () => setTx(false) });
+      assert.deepEqual([late.card.payload.trackClicks, late.card.payload.trackOpens], [true, true]);
+      assert.ok(!/\/_os\/[co]\//.test(late.html), late.html);
+      assert.ok(!late.text.includes("/_os/c/"), late.text);
+      const early = await sendOne(c.id, { purpose: "transactional", between: () => setTx(true) });
+      assert.deepEqual([early.card.payload.trackClicks, early.card.payload.trackOpens, early.card.payload.trackTransactional], [false, false, false]);
+      assert.ok(!/\/_os\/[co]\//.test(early.html), early.html);
+      // Marketing email is tracked as before, whatever this setting.
+      const m = await sendOne(c.id);
+      assert.equal(m.card.payload.trackTransactional, true);
+      assert.equal(clickLinks(m.html).length, 2);
+    } finally {
+      await setTx(false);
+    }
   });
 });
 

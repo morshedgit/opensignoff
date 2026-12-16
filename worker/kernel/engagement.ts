@@ -29,6 +29,12 @@
 //   again, or a scanner opening every link, is redirected without more
 //   writes or events. HEAD redirects and records nothing.
 //
+// Transactional email (issue #336). Tracked the same way, clicks under
+// "track link clicks" and opens under "track opens", only while the Owner's
+// "track clicks and opens on transactional email" setting is on (off by
+// default) and was on when the item's approval was asked. Turning it off
+// stops it at once, for approvals already given too.
+//
 // Provider events (suppression.ts handleProviderEvents, only signed ones):
 // a `delivered`, `soft_bounce`, `hard_bounce` or `opened` event that names
 // the provider's message id of a send, and that send's address, becomes
@@ -276,17 +282,19 @@ export async function storeLinks(env: Pick<KernelEnv, "DB">, sendId: string, lin
 }
 
 // Whether this email's links are tracked, and whether its HTML gets the
-// open image: a marketing email, `clicks` or `opens` (an approval asked with
-// that setting on, and the setting still on), and a working route
+// open image: a marketing email, or a transactional one while the Owner's
+// `trackTransactional` setting is on (`transactional`, issue #336), `clicks`
+// or `opens` (an approval asked with that setting on, and the setting still
+// on), and a working route
 // (PUBLIC_ORIGIN, https: or a localhost http:, and VAULT_KEY). Then the
 // HTML and text to send. A failure here sends the email as written, never a
 // broken one.
 export async function trackedEmail(
   env: KernelEnv,
-  o: { sendId: string; purpose: "marketing" | "transactional"; clicks: boolean; opens: boolean; html: string; text: string; now?: number },
+  o: { sendId: string; purpose: "marketing" | "transactional"; transactional: boolean; clicks: boolean; opens: boolean; html: string; text: string; now?: number },
 ): Promise<{ html: string; text: string }> {
   const origin = publicOrigin(env);
-  if (o.purpose !== "marketing" || !origin || !env.VAULT_KEY?.trim()) return { html: o.html, text: o.text };
+  if ((o.purpose !== "marketing" && !o.transactional) || !origin || !env.VAULT_KEY?.trim()) return { html: o.html, text: o.text };
   let out = { html: o.html, text: o.text };
   if (o.clicks) {
     try {

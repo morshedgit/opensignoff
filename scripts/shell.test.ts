@@ -484,12 +484,20 @@ describe("approval inbox", () => {
     assert.match(textContent(byId(card, `links-${id}`)), /^Links are tracked: each link in the email goes through a short redirect on your site that records the click/);
     const plain = kernel.queueGate(exampleEmailPayload({ purpose: "transactional" }));
     const plainCard = byId(await openAll(shell, "#/approvals"), `approval-${plain}`);
-    assert.equal(textContent(byId(plainCard, `links-${plain}`)), "Links are not tracked: transactional email never is.");
+    assert.equal(textContent(byId(plainCard, `links-${plain}`)), "Links are not tracked on this transactional email: tracking on transactional email was off in Settings when this was asked.");
     assert.match(payloadProblems({ ...exampleEmailPayload(), trackClicks: undefined } as never).join(" "), /links are tracked is not known/);
     // Issue #335: the card says whether opens are tracked, and why not.
     assert.match(textContent(byId(card, `opens-${id}`)), /^Opens are tracked: the HTML email carries a tiny image from your site .* It is a rough signal/);
-    assert.equal(textContent(byId(plainCard, `opens-${plain}`)), "Opens are not tracked: transactional email never is.");
+    assert.equal(textContent(byId(plainCard, `opens-${plain}`)), "Opens are not tracked on this transactional email: tracking on transactional email was off in Settings when this was asked.");
     assert.match(payloadProblems({ ...exampleEmailPayload(), trackOpens: undefined } as never).join(" "), /opens are tracked is not known/);
+    // Issue #336: a transactional item asked with the Owner's transactional
+    // setting on says it is tracked; with it on but open tracking off, why not.
+    const tx = kernel.queueGate({ ...exampleEmailPayload({ purpose: "transactional" }), trackClicks: true, trackOpens: false, trackTransactional: true });
+    const txCard = byId(await openAll(shell, "#/approvals"), `approval-${tx}`);
+    assert.match(textContent(byId(txCard, `links-${tx}`)), /^Links are tracked on this transactional email: .* Turning link tracking, or tracking on transactional email, off in Settings stops it for this approval too\.$/);
+    assert.equal(textContent(byId(txCard, `opens-${tx}`)), "Opens are not tracked on this transactional email: open tracking was off in Settings when this was asked.");
+    assert.equal(approveButtons(txCard).length, 1);
+    assert.match(payloadProblems({ ...exampleEmailPayload(), trackTransactional: undefined } as never).join(" "), /tracking on transactional email was on is not known/);
   });
 
   test("a send card shows the files it uses, a thumbnail for an image and a name with its size for others (#262)", async () => {
@@ -1280,7 +1288,7 @@ describe("content frames, and the Business and Sending settings", () => {
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Emails to one person per day must be a whole number of at least 0\./);
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "4" });
-    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, perPersonDaily: 4, trackClicks: true, trackOpens: true });
+    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, perPersonDaily: 4, trackClicks: true, trackOpens: true, trackTransactional: false });
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "0" });
     assert.equal(kernel.sending.perPersonDaily, 0);
     view = await shell.render(parseHash("#/settings/sending"));
@@ -1304,6 +1312,13 @@ describe("content frames, and the Business and Sending settings", () => {
     view = await shell.render(parseHash("#/settings/sending"));
     assert.ok(byId(view, "f-trackOpens").attrs.checked === undefined || byId(view, "f-trackOpens").attrs.checked === false, "off now");
     assert.match(textContent(byId(view, "sending-changes")), /Track opens turned off by Owner/);
+    // Issue #336: tracking on transactional email, off by default.
+    assert.ok(byId(view, "f-trackTransactional").attrs.checked === undefined || byId(view, "f-trackTransactional").attrs.checked === false, "off by default");
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", trackClicks: false, trackOpens: false, trackTransactional: true });
+    assert.equal(kernel.sending.trackTransactional, true);
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.ok(byId(view, "f-trackTransactional").attrs.checked !== undefined && byId(view, "f-trackTransactional").attrs.checked !== false, "on now");
+    assert.match(textContent(byId(view, "sending-changes")), /Track clicks and opens on transactional email turned on by Owner/);
 
     for (const role of ["marketer", "staff"] as const) {
       const m = await pageSetup(role);
@@ -1312,6 +1327,7 @@ describe("content frames, and the Business and Sending settings", () => {
       assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per email send.*2,000/s);
       assert.equal(textContent(byId(mv, "limit-perPersonDaily")), "20", role);
       assert.equal(textContent(byId(mv, "track-opens")), "On", role);
+      assert.equal(textContent(byId(mv, "track-transactional")), "Off", role);
     }
   });
 

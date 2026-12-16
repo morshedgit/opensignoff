@@ -70,7 +70,7 @@ describe("the open token and image (issue #335)", () => {
 
   test("trackedEmail: the HTML part gets the image, the text part never does, and an email without HTML gets none", async () => {
     const env = { ...KEY, PUBLIC_ORIGIN: O } as unknown as Parameters<typeof trackedEmail>[0];
-    const o = { sendId: SEND, purpose: "marketing" as const, clicks: false, opens: true, text: `See ${O}/x`, now: NOW };
+    const o = { sendId: SEND, purpose: "marketing" as const, transactional: false, clicks: false, opens: true, text: `See ${O}/x`, now: NOW };
     const r = await trackedEmail(env, { ...o, html: "<p>Hi</p>" });
     const token = /\/_os\/o\/([^"]+)"/.exec(r.html)![1];
     assert.equal(await verifyOpen(KEY, token, NOW), SEND);
@@ -78,6 +78,9 @@ describe("the open token and image (issue #335)", () => {
     assert.deepEqual(await trackedEmail(env, { ...o, html: "" }), { html: "", text: o.text });
     assert.deepEqual(await trackedEmail(env, { ...o, html: "<p>Hi</p>", opens: false }), { html: "<p>Hi</p>", text: o.text });
     assert.deepEqual(await trackedEmail(env, { ...o, html: "<p>Hi</p>", purpose: "transactional" }), { html: "<p>Hi</p>", text: o.text });
+    // Issue #336: with the Owner's transactional setting on, it is tracked too.
+    const t = await trackedEmail(env, { ...o, html: "<p>Hi</p>", purpose: "transactional", transactional: true });
+    assert.equal(await verifyOpen(KEY, /\/_os\/o\/([^"]+)"/.exec(t.html)![1], NOW), SEND);
   });
 
   test("the image goes just before </body>, or at the end; its address is a control route, never a tracked link", async () => {

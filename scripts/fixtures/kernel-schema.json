@@ -1500,11 +1500,12 @@
    ["updated_by", "TEXT", 1, null, 0, 0],
    ["track_clicks", "INTEGER", 1, "1", 0, 0],
    ["per_person_daily", "INTEGER", 1, "20", 0, 0],
-   ["track_opens", "INTEGER", 1, "1", 0, 0]
+   ["track_opens", "INTEGER", 1, "1", 0, 0],
+   ["track_transactional", "INTEGER", 1, "0", 0, 0]
   ],
   "indexes": [],
   "foreignKeys": [],
-  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,track_clicks INTEGER NOT NULL DEFAULT 1,per_person_daily INTEGER NOT NULL DEFAULT 20,track_opens INTEGER NOT NULL DEFAULT 1)"
+  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,track_clicks INTEGER NOT NULL DEFAULT 1,per_person_daily INTEGER NOT NULL DEFAULT 20,track_opens INTEGER NOT NULL DEFAULT 1,track_transactional INTEGER NOT NULL DEFAULT 0)"
  },
  "sends": {
   "columns": [

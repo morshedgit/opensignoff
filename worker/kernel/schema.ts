@@ -800,6 +800,14 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `ALTER TABLE item_approvals ADD COLUMN track_opens INTEGER NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    // Issue #336: the Owner's "track clicks and opens on transactional
+    // email" setting, off unless turned on. Whether an item was asked with
+    // it on is kept in its ticket (and in item_approvals.track_clicks and
+    // track_opens, as for marketing email).
+    name: "0051_track_transactional",
+    statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names
