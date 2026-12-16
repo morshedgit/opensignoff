@@ -329,7 +329,11 @@ describe("the loop guard", () => {
     await approve(t.approvalId);
     const email = `cap${tag}@example.com`;
     const CEILING = 2;
-    assert.equal((await A.post("/settings/sending", { perPersonDaily: CEILING }, owner)).status, 200);
+    // The contact first: the "created" item emails every new contact, and
+    // that email counts toward the ceiling too.
+    await stubOk(W, "CRM", "upsertContact", [{ email }]);
+    await until("the created email", async () => (await outbound(AU)).some((m) => m.to === email && m.subject === "created"));
+    assert.equal((await A.post("/settings/sending", { perPersonDaily: CEILING + 1 }, owner)).status, 200);
     try {
       for (let i = 0; i <= CEILING; i++) {
         await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["cap"] }]);
@@ -344,7 +348,7 @@ describe("the loop guard", () => {
       const log = (await A.get(`/plugins/${AU}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
       const held = log.filter((l) => l.kind === "send.ceiling" && l.data?.item === t.item);
       assert.equal(held.length, 1, JSON.stringify(log.slice(0, 5)));
-      assert.match(held[0].message, new RegExp(`^An email of item ${t.item} to a contact was not sent\\. This person was already sent 2 emails in the last 24 hours, the most the Owner allows for one person \\(Settings, Sending limits\\)\\.$`));
+      assert.match(held[0].message, new RegExp(`^An email of item ${t.item} to a contact was not sent\\. This person was already sent 3 emails in the last 24 hours, the most the Owner allows for one person \\(Settings, Sending limits\\)\\.$`));
     } finally {
       assert.equal((await A.post("/settings/sending", { perPersonDaily: 0 }, owner)).status, 200);
     }
