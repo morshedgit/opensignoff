@@ -18,17 +18,23 @@
 //
 // The run starts at the first step. `next`, `then` and `else` name a later
 // step in the list; only a loop goes back, and every loop has a `max`, so a
-// flow always ends. Conditions are of two kinds only, never code:
+// flow always ends. Conditions are data, never code:
 //   { event, since?, thisFlow? }  an event of that type was recorded for the
 //                                 person since step `since` last ran (or since
 //                                 the run started); `thisFlow`: only one about
 //                                 this item (an email of this flow clicked)
-//   { tag } | { field, is? | in? } the contact has the tag; a contact field
-//                                 (the plugin's own, or with crm.contacts.read
-//                                 any plugin's) is the value, one of the
-//                                 list, or (neither) set at all
-// Placeholders in an email: {{name}} and {{first_name}}, each with an
-// optional fallback ({{first_name|there}}); nothing else.
+//   { tag }                       the contact has the tag
+//   { field, is? | in? | gt?, gte?, lt?, lte? }
+//                                 a core detail (name, email, phone, notes) or
+//                                 a declared contact field (<plugin>.<name>)
+//                                 is the value, one of the list, in the range,
+//                                 or (none given) set at all
+//   { not } | { all } | { any }   combined, up to 4 levels deep, lists of 1 to
+//                                 10, and at most FLOW_CONDITION_LEAVES_MAX
+//                                 simple conditions in one `if`
+// Placeholders in an email: {{name}}, {{first_name}}, {{email}}, {{phone}}
+// and {{field.<plugin>.<name>}}, each with an optional fallback
+// ({{first_name|there}}); nothing else.
 //
 // At the ask the kernel reads each template and freezes its subject, html
 // and text into the step (send: { template, subject, html, text }): the
@@ -38,6 +44,9 @@
 export const FLOW_STEPS_MAX = 50;
 export const FLOW_LOOP_MAX = 10;
 export const FLOW_EXITS_MAX = 10;
+// The most simple conditions one `if` may combine with all, any and not: as
+// many as a person can read on the card (nesting alone would allow 10,000).
+export const FLOW_CONDITION_LEAVES_MAX = 50;
 // The most steps one person's run may take, counting each pass of a loop.
 // Each costs up to 3 durable Workflow steps. A Workflow instance may take
 // 1,024 steps on Workers Free; Workers Paid allows 10,000 by default
@@ -198,12 +207,16 @@ export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: re
         later(i, "next", s.next);
         break;
       }
-      case "if":
+      case "if": {
         allowed(s, i, ["id", "if", "then", "else"]);
-        conditionProblems(s.if, `${at}/if`, i, index, own, fields).forEach((p) => out.push(p));
+        const problems = conditionProblems(s.if, `${at}/if`, i, index, own, fields);
+        problems.forEach((p) => out.push(p));
+        const n = problems.length ? 0 : conditionLeaves(s.if as FlowCondition);
+        if (n > FLOW_CONDITION_LEAVES_MAX) bad(`${at}/if`, `this condition checks ${n} things; at most ${FLOW_CONDITION_LEAVES_MAX}, so a person can read it on the card`);
         later(i, "then", s.then);
         later(i, "else", s.else);
         break;
+      }
       case "loop": {
         allowed(s, i, ["id", "loop", "max", "next"]);
         const j = typeof s.loop === "string" ? index.get(s.loop) : undefined;
@@ -305,6 +318,9 @@ function conditionProblems(c: unknown, at: string, i: number, index: Map<string,
   }
   return [{ path: at, message: shape }];
 }
+
+// How many simple conditions (event, tag, field) a condition holds.
+export const conditionLeaves = (c: FlowCondition): number => ("not" in c ? conditionLeaves(c.not) : "all" in c ? c.all.reduce((n, x) => n + conditionLeaves(x), 0) : "any" in c ? c.any.reduce((n, x) => n + conditionLeaves(x), 0) : 1);
 
 const successors = (s: FlowStep<unknown>): string[] => ("send" in s || "wait" in s || "tag" in s ? [s.next] : "if" in s ? [s.then, s.else] : "loop" in s ? [s.loop, s.next] : []);
 

@@ -79,3 +79,72 @@ export async function walkFlow(flow: FrozenFlowSteps, io: FlowIO): Promise<FlowO
     }
   }
 }
+
+// What a condition reads about the run's person. The kernel gives the real
+// reads (flows.ts); `conditionHolds` asks for each at most once per
+// evaluation, however many leaves name it.
+export type ConditionReads = {
+  // The person's core details, or null when the contact is gone.
+  contact(): Promise<{ name: string | null; email: string | null; phone: string | null; notes: string | null; tags: readonly string[] } | null>;
+  // One plugin's contact field values for the person (null: that plugin is
+  // not installed, or the run's plugin may not read them).
+  fields(plugin: string): Promise<Record<string, unknown> | null>;
+  // Whether an event of `type` was recorded for the person since `since`
+  // (only those about the flow's own item with `thisFlow`).
+  eventSince(type: string, since: string, thisFlow: boolean): Promise<boolean>;
+};
+
+const memo = <T>(fn: () => Promise<T>): (() => Promise<T>) => {
+  let p: Promise<T> | undefined;
+  return () => (p ??= fn());
+};
+
+// Whether a condition holds for the run's person. `since`: when the step a
+// lone event condition names last ran; `sinceOf` resolves the `since` of
+// each event leaf in a compound condition.
+export async function conditionHolds(c: FlowCondition, reads: ConditionReads, since: string, sinceOf?: (stepId?: string) => string): Promise<boolean> {
+  const contact = memo(() => reads.contact());
+  const fields = new Map<string, () => Promise<Record<string, unknown> | null>>();
+  const fieldsOf = (plugin: string) => {
+    if (!fields.has(plugin)) fields.set(plugin, memo(() => reads.fields(plugin)));
+    return fields.get(plugin)!();
+  };
+  const events = new Map<string, () => Promise<boolean>>();
+  const leaf = async (c: FlowCondition): Promise<boolean> => {
+    if ("not" in c) return !(await leaf(c.not));
+    if ("all" in c) {
+      for (const sub of c.all) if (!(await leaf(sub))) return false;
+      return true;
+    }
+    if ("any" in c) {
+      for (const sub of c.any) if (await leaf(sub)) return true;
+      return false;
+    }
+    if ("event" in c) {
+      const s = sinceOf ? sinceOf(c.since) : since;
+      const key = `${c.event}\n${s}\n${c.thisFlow ? 1 : 0}`;
+      if (!events.has(key)) events.set(key, memo(() => reads.eventSince(c.event, s, !!c.thisFlow)));
+      return events.get(key)!();
+    }
+    const person = await contact();
+    if (!person) return false;
+    if ("tag" in c) return person.tags.includes(c.tag);
+    let v: unknown;
+    if (c.field === "name" || c.field === "email" || c.field === "phone" || c.field === "notes") v = person[c.field];
+    else {
+      const dot = c.field.indexOf(".");
+      if (dot <= 0) return false;
+      v = (await fieldsOf(c.field.slice(0, dot)))?.[c.field.slice(dot + 1)];
+    }
+    if (v === undefined || v === null || v === "") return false;
+    const x = v as string | number | boolean;
+    if (c.in) return c.in.includes(x);
+    if (c.is !== undefined) return x === c.is;
+    if (c.gt !== undefined && !(x > c.gt)) return false;
+    if (c.gte !== undefined && !(x >= c.gte)) return false;
+    if (c.lt !== undefined && !(x < c.lt)) return false;
+    if (c.lte !== undefined && !(x <= c.lte)) return false;
+    return true;
+  };
+  return leaf(c);
+}

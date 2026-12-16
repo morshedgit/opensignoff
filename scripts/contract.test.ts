@@ -276,6 +276,11 @@ describe("manifest.json cross-field rules", () => {
   test("cron with six fields", () =>
     expectOnly(mutate((p) => (p.manifest.crons = [{ name: "digest", schedule: "0 0 9 * * 1", description: "Daily digest" }])), "manifest.cron-schedule"));
   test("workflow calls an unknown action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "sendPostcard" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
+  test("a workflow sleep over 365 days is refused (issue #325)", () => {
+    expectOnly(mutate((p) => (p.manifest.workflows[0].steps[0] = { sleep: "53 weeks" })), "manifest.workflow-sleep", { path: "/workflows/0/steps/0/sleep" });
+    expectOnly(mutate((p) => (p.manifest.workflows[0].steps[0] = { sleep: "9999 hours" })), "manifest.workflow-sleep", { path: "/workflows/0/steps/0/sleep" });
+    assert.deepEqual(validateBundle(mutate((p) => (p.manifest.workflows[0].steps[0] = { sleep: "365 days" }))).errors, []);
+  });
   test("workflow calls a query action", () => expectOnly(mutate((p) => (p.manifest.workflows[0].steps[1] = { call: "listVisits" })), "manifest.workflow-call", { path: "/workflows/0/steps/1/call" }));
 });
 

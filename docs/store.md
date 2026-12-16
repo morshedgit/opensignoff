@@ -17,7 +17,7 @@ A kind is declared in a plugin's manifest under `store.kinds` (docs/contract.md 
 
 Each kind has a title, a plural, an optional description and up to 30 fields. Field types: `text`, `longtext`, `html`, `json`, `number`, `boolean`, `date`, `choice`, `link`, `image`. Every write is checked against the kind as installed now: required fields, types, lengths, choices, that a link points at an existing thing of the right kind, and that an image field holds the id of a raster image the workspace keeps.
 
-**Image fields** (added since 0.7, issue #288). The value is a file's id (docs/kernel.md section 25), and only a PNG, JPEG, GIF, WebP or AVIF image is accepted. The app's form shows the image, a picker over the workspace's images with a search by name, an upload (the file is uploaded first, as a plugin form's file field does, and its id saved), and Remove; a thing's summary and a list column show it as a thumbnail. `STORE.get` gives the id and `MEDIA.get` resolves it (scope `media.read`). A plugin reads image fields only on its own kinds: `STORE.get` and `STORE.list` leave them out of other plugins' things. Showing them needs no scope, because the app shows them. When an item of an approvable kind is asked for, the files its image fields hold are on the card with the files its text uses, and the yes makes them public.
+**Image fields** (added since 0.7, issue #288). The value is a file's id (docs/kernel.md section 25), and only a PNG, JPEG, GIF, WebP or AVIF image is accepted. The app's form shows the image, a picker over the workspace's images with a search by name, an upload (the file is uploaded first, as a plugin form's file field does, and its id saved), and Remove; a thing's summary and a list column show it as a thumbnail. `STORE.get` gives the id and `MEDIA.get` resolves it (scope `media.read`). A plugin reads image fields on its own kinds, and on other plugins' kinds only while it holds `media.read` (issue #316): without it, `STORE.get` and `STORE.list` leave them out of other plugins' things. Showing them needs no scope, because the app shows them. When an item of an approvable kind is asked for, the files its image fields hold are on the card with the files its text uses, and the yes makes them public.
 
 ### Where a kind appears, and what its list shows
 
@@ -81,6 +81,17 @@ Text a plugin wrote leaves the kernel wrapped as `untrusted_text` with source `p
 | `POST /api/store/:kind` | owner, marketer | `{ name, data }` |
 | `POST /api/store/:kind/:id` | owner, marketer | `{ name?, data, revision? }`; `data` replaces the fields given, keeps the rest, and a key set to null is cleared |
 | `POST /api/store/:kind/:id/delete` | owner, marketer | |
+
+### The STORE binding
+
+`STORE.list(kind, options?)` gives a kind's things, most recently changed first, with `next` to page on. Its options (`store.ts` `listOptionsProblem`):
+
+- `text`: part of the name, at most 200 characters.
+- `where` (issue #316): 1 to 5 data properties, each equal to a text, a number or true or false (`{ "status": "open", "featured": true }`). A property name is a plain identifier (a letter, then letters, digits or `_`, at most 40).
+- `linkedTo` (issue #316): the id of a thing one of the kind's link fields holds.
+- `after`: the `next` of the page before. `limit`: 1 to 100, 50 when left out.
+
+Any other option, or one of these out of shape, is refused (`store.list-options: ...`), never dropped, so a list is never wider than the plugin asked for (issue #325). A preview's `STORE.list` checks the same options and reads nothing. `STORE.get(kind, id)` gives one thing or null.
 
 ### MCP
 
