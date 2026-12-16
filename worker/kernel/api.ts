@@ -24,7 +24,7 @@ import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/them
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { errorMessage, plugins, type KernelEnv, type Refusal } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -50,6 +50,7 @@ import { declaredFileFields, fileFieldConditions, fileFieldsView, fileFilters, s
 import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
+import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
 import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
@@ -141,7 +142,15 @@ api.use("*", async (c, next) => {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
     return refused;
   }
+  // Test-only (issue #331): count what this request asks of D1 and of the
+  // Durable Objects (query-count.ts).
+  const counts: Counts | null = testMode(c.env) && c.req.header(COUNT_HEADER) === "1" ? { d1: 0, objects: 0 } : null;
+  if (counts) c.env = countingEnv(c.env, counts);
   await next();
+  if (counts) {
+    c.res.headers.set("x-test-d1", String(counts.d1));
+    c.res.headers.set("x-test-objects", String(counts.objects));
+  }
   // Only the theme's stylesheet may be kept a minute (the same for everyone).
   if (!c.res.headers.get("cache-control")?.startsWith("public")) c.res.headers.set("cache-control", "no-store");
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);

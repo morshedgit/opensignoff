@@ -872,6 +872,13 @@ export async function database(env: Pick<KernelEnv, "DB">): Promise<D1Database> 
   return env.DB;
 }
 
+// Test-only (query-count.ts): a wrapper of a binding whose schema is
+// applied counts as applied, so wrapping runs no migration.
+export function shareReadiness(from: D1Database, to: D1Database): void {
+  const p = ready.get(from);
+  if (p) ready.set(to, p);
+}
+
 export const SCHEMA_AHEAD_TEXT = "opensignoff is unavailable: its database is newer than this version. Please try again later.\n";
 export const SCHEMA_BEHIND_TEXT = "This database is from before 0.11.0. Update to 0.12.0 first, or start a new database.\n";
 
