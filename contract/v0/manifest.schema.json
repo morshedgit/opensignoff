@@ -347,7 +347,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "sleep": {
-                      "description": "How long to wait, for example \"24 hours\" or \"18 days\".",
+                      "description": "How long to wait, for example \"24 hours\" or \"18 days\"; at most 365 days (manifest.workflow-sleep).",
                       "type": "string",
                       "pattern": "^[1-9][0-9]{0,3} (second|minute|hour|day|week)s?$"
                     }
@@ -361,7 +361,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "sleepFrom": {
-                      "description": "Input property holding a duration (such as \"2 hours\") or a future ISO-8601 timestamp to wait until (clamped to 365 days).",
+                      "description": "Input property holding a duration (such as \"2 hours\") or an ISO-8601 time to wait until (such as \"2026-12-24T09:00:00Z\"; a time already past waits 1 second). Either is cut to 365 days. WORKFLOWS.start refuses an input whose property holds neither.",
                       "$ref": "#/$defs/identifier"
                     }
                   }
@@ -374,7 +374,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "call": {
-                      "description": "Name of one of this plugin's command actions. It receives the workflow input.",
+                      "description": "Name of one of this plugin's command actions. It receives the workflow input, and, when its inputSchema has a _prev property, the result of the call before as _prev (at most 65536 characters as JSON, or the run fails at this step).",
                       "$ref": "#/$defs/identifier"
                     }
                   }

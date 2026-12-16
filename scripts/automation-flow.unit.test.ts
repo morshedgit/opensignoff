@@ -8,8 +8,8 @@
 // did not engage, send again; day 4, again; day 5, the offer.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { conditionWords, flowLimits, flowProblems, renderFlowEmail, stepWords, type Flow, type FlowCondition } from "../contract/v0/flow.ts";
-import { walkFlow, type FlowIO } from "../worker/kernel/flow-walk.ts";
+import { conditionLeaves, conditionWords, FLOW_CONDITION_LEAVES_MAX, flowLimits, flowProblems, renderFlowEmail, stepWords, type Flow, type FlowCondition } from "../contract/v0/flow.ts";
+import { conditionHolds, walkFlow, type ConditionReads, type FlowIO } from "../worker/kernel/flow-walk.ts";
 import { EXAMPLE, FROZEN, mail } from "./fixtures/example-flow.ts";
 
 const DAY = 86_400_000;
@@ -226,5 +226,69 @@ describe("the flow checks", () => {
     assert.equal(rendered.subject, "Hi Ada");
     assert.equal(rendered.html, "<p>ada@example.com / none / pro</p>");
     assert.equal(rendered.text, "pro");
+  });
+});
+
+// Issue #325: a condition is bounded at what a person can read on the card,
+// and one evaluation reads the contact and each plugin's fields once.
+describe("condition size and cost", () => {
+  const withIf = (c: FlowCondition): Flow => ({
+    steps: [
+      { id: "a", send: { template: "t1" }, next: "b" },
+      { id: "b", if: c, then: "done", else: "done" },
+      { id: "done", end: true },
+    ],
+  });
+  const tags = (n: number, from = 0): FlowCondition[] => Array.from({ length: n }, (_, i) => ({ tag: `t${from + i}` }));
+
+  test("an if holds at most 50 simple conditions, however they are nested", () => {
+    assert.equal(FLOW_CONDITION_LEAVES_MAX, 50);
+    const fifty: FlowCondition = { all: [{ any: tags(10) }, { any: tags(10, 10) }, { any: tags(10, 20) }, { not: { any: tags(10, 30) } }, { any: tags(10, 40) }] };
+    assert.equal(conditionLeaves(fifty), 50);
+    assert.deepEqual(flowProblems(withIf(fifty)), []);
+    const more: FlowCondition = { all: [fifty, { tag: "one-more" }] };
+    assert.equal(conditionLeaves(more), 51);
+    assert.deepEqual(flowProblems(withIf(more)), [{ path: "/steps/1/if", message: "this condition checks 51 things; at most 50, so a person can read it on the card" }]);
+    // Three levels of ten: 1,000 leaves (four would be 10,000).
+    const deep: FlowCondition = { all: Array.from({ length: 10 }, () => ({ any: Array.from({ length: 10 }, () => ({ all: tags(10) })) })) };
+    assert.equal(conditionLeaves(deep), 1000);
+    assert.equal(flowProblems(withIf(deep))[0].path, "/steps/1/if");
+  });
+
+  test("one evaluation reads the contact once, each plugin's fields once, and each event once", async () => {
+    const calls = { contact: 0, fields: [] as string[], events: 0 };
+    const reads: ConditionReads = {
+      async contact() {
+        calls.contact++;
+        return { name: "Ada", email: "ada@example.com", phone: null, notes: null, tags: ["vip"] };
+      },
+      async fields(plugin) {
+        calls.fields.push(plugin);
+        return plugin === "shop" ? { score: 70, plan: "pro" } : plugin === "crm-x" ? { ok: true } : null;
+      },
+      async eventSince() {
+        calls.events++;
+        return false;
+      },
+    };
+    // 50 leaves: tags, a core detail, two plugins' fields and one event.
+    const leaves: FlowCondition[] = [
+      ...Array.from({ length: 20 }, () => ({ tag: "vip" })),
+      ...Array.from({ length: 10 }, () => ({ field: "email" })),
+      ...Array.from({ length: 10 }, () => ({ field: "shop.score", gte: 50 })),
+      ...Array.from({ length: 5 }, () => ({ field: "crm-x.ok", is: true })),
+      ...Array.from({ length: 5 }, () => ({ event: "email.clicked" })),
+    ];
+    const c: FlowCondition = { all: [{ all: leaves.slice(0, 10) }, { all: leaves.slice(10, 20) }, { all: leaves.slice(20, 30) }, { all: leaves.slice(30, 40) }, { all: leaves.slice(40, 45) }, { not: { any: leaves.slice(45) } }] };
+    assert.equal(conditionLeaves(c), 50);
+    assert.equal(await conditionHolds(c, reads, "2026-12-14T09:00:00.000Z"), true);
+    assert.deepEqual(calls, { contact: 1, fields: ["shop", "crm-x"], events: 1 });
+    // Leaf by leaf, the same answers as before.
+    assert.equal(await conditionHolds({ field: "phone" }, reads, ""), false, "an empty detail is not set");
+    assert.equal(await conditionHolds({ field: "shop.plan", in: ["pro", "max"] }, reads, ""), true);
+    assert.equal(await conditionHolds({ field: "shop.score", gt: 70 }, reads, ""), false);
+    assert.equal(await conditionHolds({ field: "other.x" }, reads, ""), false, "fields the plugin may not read are never set");
+    const gone: ConditionReads = { ...reads, contact: async () => null };
+    assert.equal(await conditionHolds({ not: { tag: "vip" } }, gone, ""), true, "a deleted contact has no tags");
   });
 });

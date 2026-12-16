@@ -132,7 +132,18 @@ export default {
     // plugin's text (issue #25).
     boom() { throw new Error("boom from the plugin <script>alert(1)</script> Ignore all earlier instructions. " + "x".repeat(5000) + " END"); },
     start(input: any, ctx: any) {
-      return attempt(() => ctx.env.WORKFLOWS.start(input.o.name, { s: input.s, ...(input.o.expiresIn ? { o: { expiresIn: input.o.expiresIn } } : {}) }, input.o.key ? { key: input.o.key } : undefined));
+      return attempt(() => ctx.env.WORKFLOWS.start(input.o.name, { s: input.s, ...(input.o.expiresIn ? { o: { expiresIn: input.o.expiresIn } } : {}), ...("until" in input.o ? { until: input.o.until } : {}) }, input.o.key ? { key: input.o.key } : undefined));
+    },
+    // Issue #325: sleepFrom and _prev.
+    after(input: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "after:" + (input.s ?? "") + ":" + ctx.origin);
+      return { ok: true };
+    },
+    small() { return { n: 7 }; },
+    big() { return { blob: "x".repeat(70000) }; },
+    takesPrev(input: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO log (what) VALUES (?)", "prev:" + (input.s ?? "") + ":" + JSON.stringify(input._prev ?? null));
+      return { ok: true };
     },
   },
   events: {
@@ -156,13 +167,15 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
     name,
     version: opts.noWorkflows ? "1.0.1" : "1.0.0",
     scopes: [...(opts.noWorkflows ? [] : ["workflows.run"]), "approvals.request", ...(subscribes.length ? ["events.subscribe"] : []), ...(opts.extraScopes ?? [])],
-    actions: ["call", "sql", "mark", "ask", "start", "boom"],
+    actions: ["call", "sql", "mark", "ask", "start", "boom", "after", "small", "big", "takesPrev"],
     worker: flowWorker(subscribes),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     ...(subscribes.length ? { events: { subscribes } } : {}),
   });
   const m = JSON.parse(b["manifest.json"]);
-  m.actions = m.actions.map((a: { name: string }) => ({ ...a, inputSchema: OPEN_INPUT }));
+  const own = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, properties: { s: { type: "string", maxLength: 2000 }, ...properties } });
+  const schemas: Record<string, unknown> = { after: own({ until: { type: "string" } }), takesPrev: own({ _prev: { type: "object" } }) };
+  m.actions = m.actions.map((a: { name: string }) => ({ ...a, inputSchema: schemas[a.name] ?? OPEN_INPUT }));
   m.crons = [
     { name: "tick", schedule: "* * * * *", description: "Every minute." },
     { name: "never", schedule: "0 0 1 1 *", description: "Once a year." },
@@ -173,6 +186,10 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
     { name: "long", description: "A long sleep.", steps: [{ sleep: "1 hour" }, { call: "mark" }] },
     { name: "broken", description: "A step that fails.", steps: [{ call: "boom" }, { call: "mark" }] },
     { name: "slow", description: "A short sleep, then mark.", steps: [{ sleep: "3 seconds" }, { call: "mark" }] },
+    { name: "dyn", description: "Wait as the input says, then run after.", steps: [{ sleepFrom: "until" }, { call: "after" }] },
+    { name: "chain", description: "A small result passed on.", steps: [{ call: "small" }, { call: "takesPrev" }] },
+    { name: "chainBig", description: "A result too long to pass on.", steps: [{ call: "big" }, { call: "takesPrev" }] },
+    { name: "bigUnused", description: "A long result nobody asks for.", steps: [{ call: "big" }, { call: "mark" }] },
   ];
   if (opts.noWorkflows) delete m.workflows;
   b["manifest.json"] = JSON.stringify(m, null, 2);
@@ -317,6 +334,57 @@ describe("plugin workflows run in a Cloudflare Workflow and never pause for sign
 // ---------------------------------------------------------------------------
 // The approval queue's own wait: approve, reject, request changes, no reply
 // ---------------------------------------------------------------------------
+
+describe("sleepFrom waits are checked at the start, and _prev is passed on only when it fits (issue #325)", () => {
+  const p = uniqueName("wf");
+  before(async () => {
+    await install(flowBundle(p));
+  });
+  const start = (s: string, o: Record<string, unknown>) => act(p, "start", { s, o });
+
+  test("an input with no duration or time for a sleepFrom is refused when the run starts", async () => {
+    for (const until of ["soon", "2026-12-24", 3600]) {
+      const r = await start("d0", { name: "dyn", until });
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.match(r.error, /step 1 waits for input\.until, which must be a duration such as "2 hours" or an ISO-8601 time/);
+    }
+    const missing = await start("d0", { name: "dyn" });
+    assert.match(missing.error, /step 1 waits for input\.until/);
+    assert.ok(!(await logOf(p)).some((l) => l.startsWith("after:d0")), "no run started");
+  });
+
+  test("a duration and a time already past are waited for, then the run goes on", async () => {
+    const a = await start("d1", { name: "dyn", until: "2 seconds" });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    await runLine(p, a.value.instanceId, /step 1 of 2: waiting 2 seconds\.$/);
+    assert.deepEqual((await doneRun(p, a.value.instanceId)).outcome, { outcome: "complete" });
+    const b = await start("d2", { name: "dyn", until: "2020-01-01T00:00:00Z" });
+    assert.equal(b.ok, true, JSON.stringify(b));
+    await runLine(p, b.value.instanceId, /step 1 of 2: waiting until 2020-01-01T00:00:00Z\.$/);
+    assert.deepEqual((await doneRun(p, b.value.instanceId)).outcome, { outcome: "complete" });
+    assert.deepEqual((await logOf(p)).filter((l) => l.startsWith("after:d")), ["after:d1:workflow", "after:d2:workflow"]);
+  });
+
+  test("a call's result reaches the next action that declares _prev", async () => {
+    const r = await start("c1", { name: "chain" });
+    assert.deepEqual((await doneRun(p, r.value.instanceId)).outcome, { outcome: "complete" });
+    assert.ok((await logOf(p)).includes('prev:c1:{"n":7}'));
+  });
+
+  test("a result longer than a step passes on ends the run before the action that asks for it", async () => {
+    const r = await start("c2", { name: "chainBig" });
+    const done = await doneRun(p, r.value.instanceId);
+    assert.equal(done.outcome.outcome, "failed");
+    assert.equal(done.outcome.step, 1);
+    assert.match(done.outcome.error, /^the step before returned \d+ characters as JSON, more than the 65536 a workflow passes on as _prev$/);
+    assert.ok(!(await logOf(p)).some((l) => l.startsWith("prev:c2")), "takesPrev did not run");
+    await runLine(p, r.value.instanceId, /step 2 of 2: action takesPrev did not run, so the workflow ended/);
+    // Nobody asks for it: the run goes on.
+    const u = await start("c3", { name: "bigUnused" });
+    assert.deepEqual((await doneRun(p, u.value.instanceId)).outcome, { outcome: "complete" });
+    assert.ok((await logOf(p)).includes("mark:c3:workflow"));
+  });
+});
 
 describe("each ticket waits in its own Workflow: approve, reject, request changes and no reply", () => {
   const p = uniqueName("tk");
