@@ -37,7 +37,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, TRIGGER_FIRINGS_PER_DAY, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -875,8 +875,8 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           "If you approve, this item sends each time its trigger fires: ",
           h("strong", { id: `trigger-${approvalId}` }, "when ", one(triggerText(p.on))),
           isObj(p.on) && p.on.event === "form.sent"
-            ? `, the plugin may email that person, once per post and at most ${TRIGGER_FIRINGS_PER_DAY} posts a day, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.`
-            : `, the plugin may email that person, once each time and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
+            ? `, the plugin may email that person, once per post, with no further sign-off. A page taken down stops it; changing the trigger needs a new approval.`
+            : `, the plugin may email that person, once each time, with no further sign-off; never again for an event this item's own email set off for them. Changing the trigger needs a new approval.`,
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
     p.samples

@@ -45,7 +45,7 @@ test("subscribersOf: a plugin event declaring readScopes skips subscribers witho
 test("emitEvent: core events of writes outside a chain have their own budget; emits and chained writes keep the plugin limit", async () => {
   const created: string[] = [];
   const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async (o: { id: string }) => void created.push(o.id) } } as any;
-  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"], eventId: "root-1" };
+  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"], eventId: "root-1", lineage: [] };
   // An event nobody subscribes to starts no EventWorkflow (issue #308).
   assert.equal((await emitEvent(env, "core", "crm.contact.created", {}, null, null)).delivered, true);
   assert.equal(created.length, 0, "no subscriber, no EventWorkflow");

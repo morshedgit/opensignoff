@@ -30,18 +30,18 @@ import { contactEventSince } from "./contact-events.ts";
 import { getOwnFields } from "./contact-fields.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { pluginLog, type StoredEvent } from "./events.ts";
+import { lineageKey, parseLineage, pluginLog, withPair, type Cause, type StoredEvent } from "./events.ts";
 import { walkFlow, type FlowOutcome } from "./flow-walk.ts";
 import { database } from "./schema.ts";
 import { installedPlugins } from "./registry.ts";
 import { approvalHolds, sendFlowStep, type FlowRunRef, type FrozenFlow } from "./sends.ts";
-import { EXTERNAL_CAUSE_EVENTS, triggerContact } from "./triggers.ts";
+import { triggerContact } from "./triggers.ts";
 import { activeSuppression } from "./suppression.ts";
 import { testSleepMs } from "./time.ts";
 
 export type FlowRunParams = { flowRun: string };
 
-type RunRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; event_id: string; state: string };
+type RunRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; event_id: string; state: string; lineage: string };
 
 const ONCE: WorkflowStepConfig = { retries: { limit: 0, delay: 1000 } };
 // A running run older than its flow's longest path plus this is stale: its
@@ -60,9 +60,10 @@ const STALE_MARGIN_MS = 2 * 86_400_000;
 // gives the contact. The plugin need not subscribe: the kernel runs the
 // flow. It must still be one that could receive the event: for form.sent,
 // the page's own plugin or one holding forms.read and crm.contacts.read;
-// otherwise the event's read scopes. And the loop guard (issue #308): an
-// event the plugin caused itself, or one on a chain its own handler is on,
-// never fires its flows (form.sent excepted: the post is a visitor's).
+// otherwise the event's read scopes. Any trigger may start it, its own
+// plugin's events included; cycle detection (issue #322, events.ts
+// "Lineage") refuses only a run of this item for a person whose run or
+// email of this item is already on the event's cause chain.
 export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<string[]> {
   const db = await database(env);
   const rows = (await db.prepare("SELECT id, item_id, plugin, on_trigger, flow, approved_at FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND on_trigger IS NOT NULL").all<{ id: string; item_id: string; plugin: string; on_trigger: string; flow: string; approved_at: string }>()).results;
@@ -81,14 +82,17 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
       if (ev.event.type === "form.sent") {
         if (ev.causedBy !== r.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
       } else {
-        if (!EXTERNAL_CAUSE_EVENTS.has(ev.event.type) && (ev.causedBy === r.plugin || ev.chain.includes(r.plugin))) continue;
         const ownAllowed = ev.causedBy === r.plugin && holdsOwnScope(scopes, ev.event.type);
         if (!ownAllowed && !eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s) => scopes.includes(s))) continue;
       }
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
+      if (ev.lineage.includes(lineageKey(r.item_id, contactId))) {
+        await logCycleOnce(env, r.plugin, r.item_id, contactId, ev.event.eventId, ev.event.type);
+        continue;
+      }
       const frozen = JSON.parse(r.flow) as FrozenFlow;
-      const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId }, trigger, frozen.maxDays, frozen.flow.reentry);
+      const id = await startFlowRun(env, { approvalId: r.id, itemId: r.item_id, plugin: r.plugin, contactId, eventId: ev.event.eventId, lineage: withPair(ev.lineage, r.item_id, contactId) }, trigger, frozen.maxDays, frozen.flow.reentry);
       if (id) started.push(id);
     } catch (err) {
       console.error(`could not start the flow of approval ${r.id}: ${errorMessage(err)}`);
@@ -96,6 +100,30 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
     }
   }
   return started;
+}
+
+// The Cause of a tag step's write (issue #322): the triggering event's chain
+// with the run's plugin on it, and the run's lineage, so the tag events it
+// raises keep the chain (another flow they start, and one that tags back,
+// is seen as the cycle it is).
+async function tagCause(env: KernelEnv, run: RunRow, lineage: string[]): Promise<Cause> {
+  const db = await database(env);
+  const ev = await db.prepare("SELECT root_id, depth, chain FROM events WHERE id = ?").bind(run.event_id).first<{ root_id: string; depth: number; chain: string }>();
+  const chain = ev ? (JSON.parse(ev.chain) as string[]) : [];
+  return { rootId: ev?.root_id ?? run.event_id, depth: ev?.depth ?? 0, chain: chain.includes(run.plugin) ? chain : [...chain, run.plugin], eventId: run.event_id, lineage };
+}
+
+// One plain line per refused start; an event delivered twice logs it once.
+async function logCycleOnce(env: KernelEnv, plugin: string, item: string, contactId: string, eventId: string, type: string): Promise<void> {
+  try {
+    const db = await database(env);
+    const data = { item, contactId, eventId };
+    const told = await db.prepare("SELECT 1 AS x FROM plugin_log WHERE plugin = ? AND kind = 'flow.cycle' AND data = ? LIMIT 1").bind(plugin, JSON.stringify(data)).first();
+    if (told) return;
+    await log(env, plugin, "flow.cycle", `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.`, data);
+  } catch (err) {
+    console.error(`could not log a refused flow start of ${plugin}: ${errorMessage(err)}`);
+  }
 }
 
 // One run: the row first (unique on item, event and person, and one running
@@ -115,8 +143,8 @@ export async function startFlowRun(env: KernelEnv, ref: FlowRunRef, trigger: Fro
     .bind(now, ref.itemId, ref.contactId, staleBefore)
     .run();
   const ins = await db
-    .prepare("INSERT OR IGNORE INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-    .bind(id, ref.approvalId, ref.itemId, ref.plugin, ref.contactId, ref.eventId, now, now)
+    .prepare("INSERT OR IGNORE INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, started_at, updated_at, lineage) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+    .bind(id, ref.approvalId, ref.itemId, ref.plugin, ref.contactId, ref.eventId, now, now, JSON.stringify(ref.lineage))
     .run();
   if ((ins.meta.changes ?? 0) === 0) return null;
   try {
@@ -261,7 +289,7 @@ async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Pro
   });
   if (!loaded) return { outcome: "exited", step: "", reason: "the run or its approval is gone", sent: 0 };
   const { run, flow } = JSON.parse(loaded) as { run: RunRow; flow: FrozenFlowSteps };
-  const ref: FlowRunRef = { approvalId: run.approval_id, itemId: run.item_id, plugin: run.plugin, contactId: run.contact_id, eventId: run.event_id };
+  const ref: FlowRunRef = { approvalId: run.approval_id, itemId: run.item_id, plugin: run.plugin, contactId: run.contact_id, eventId: run.event_id, lineage: parseLineage(run.lineage) };
   // A send is never retried (a retry could send twice); a check or a
   // condition is, as plugin workflows retry their own checks. A run that
   // fails anyway is recorded as stopped, with a line that needs attention.
@@ -302,7 +330,7 @@ async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Pro
         env,
         run.plugin,
         { ...(contact.email ? { email: contact.email } : { phone: contact.phone! }), ...(action.add ? { tags: action.add } : {}), ...(action.remove ? { removeTags: action.remove } : {}) },
-        null,
+        await tagCause(env, run, ref.lineage),
       );
     },
     holds: (c, since, sinceOf) => conditionHolds(env, run, c, since, sinceOf),

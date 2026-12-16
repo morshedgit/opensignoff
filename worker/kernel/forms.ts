@@ -415,7 +415,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   } catch {}
   const context: VisitContext = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
   const consented = page.form.consentText !== null && answers.consent !== undefined && answers.consent !== "";
-  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, null, "form");
+  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, null, { origin: "form" });
   if (consented) {
     // Express consent to marketing email, with the exact statement shown,
     // when the contact's email is the one typed. A ticked box never lifts a

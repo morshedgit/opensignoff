@@ -412,7 +412,11 @@ const toHistory = (r: HistoryRow): HistoryEntry => {
 // Append only. `source` is the plugin name (set by the kernel from the stub's
 // props, never from the input) or "core". `origin` "form" marks an entry the
 // kernel wrote from a public form submission (forms.ts); no stub can set it.
-export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput, cause: Cause | null = null, origin: "form" | null = null): Promise<HistoryEntry> {
+// `causedBy` and `lineage` (issue #322): for an entry the kernel writes
+// about a plugin's email (message.sent), the sending plugin and the send's
+// lineage (events.ts), so its crm.timeline.appended keeps the cause chain.
+export async function appendHistory(env: KernelEnv, source: string, contactId: unknown, entry: HistoryInput, cause: Cause | null = null, how: { origin?: "form"; causedBy?: string; lineage?: readonly string[] } = {}): Promise<HistoryEntry> {
+  const origin = how.origin ?? null;
   if (typeof contactId !== "string") return bad("contactId must be a string");
   if (!isPlainObject(entry)) return bad("entry must be an object");
   for (const k of Object.keys(entry)) if (!["kind", "summary", "data", "at"].includes(k)) bad(`unknown field ${k}`);
@@ -433,7 +437,7 @@ export async function appendHistory(env: KernelEnv, source: string, contactId: u
     .bind(id, contactId, source, entry.kind, entry.summary, data, at, origin)
     .run();
   const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first<HistoryRow>();
-  await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, source === "core" ? null : source, cause);
+  await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, how.causedBy ?? (source === "core" ? null : source), cause, undefined, how.lineage);
   return toHistory(row!);
 }
 

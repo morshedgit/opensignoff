@@ -22,9 +22,9 @@ import { fakeD1 } from "./fake-d1.ts";
 const env = () => ({ DB: fakeD1() }) as any;
 const NOON = Date.parse("2026-12-11T12:00:00Z");
 
-test("defaults: 2,000 recipients per send, 1,000 messages a day, 50 waiting send requests per plugin, link tracking on", async () => {
+test("defaults: 2,000 recipients per send, 1,000 messages a day, 50 waiting send requests per plugin, no per-person ceiling, link tracking on", async () => {
   const e = env();
-  assert.deepEqual(DEFAULT_SENDING_SETTINGS, { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50 });
+  assert.deepEqual(DEFAULT_SENDING_SETTINGS, { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, perPersonDaily: 0 });
   assert.deepEqual(await sendingSettings(e), { ...DEFAULT_SENDING_SETTINGS, trackClicks: true, updatedAt: null, updatedBy: null });
   assert.deepEqual(await limitChanges(e), []);
 });
@@ -51,10 +51,25 @@ test("an Owner's change keeps unnamed fields and records every changed value, ra
 
 test("negative: unknown fields, zero, negatives, fractions, text and huge values are refused", async () => {
   const e = env();
-  for (const bad of [null, [], "x", { dailyLimit: 5 }, { dailyMessages: 0 }, { dailyMessages: -1 }, { dailyMessages: 1.5 }, { dailyMessages: "10" }, { pendingPerPlugin: 10_001 }, { sendRecipients: 1_000_001 }]) {
+  for (const bad of [null, [], "x", { dailyLimit: 5 }, { dailyMessages: 0 }, { dailyMessages: -1 }, { dailyMessages: 1.5 }, { dailyMessages: "10" }, { pendingPerPlugin: 10_001 }, { sendRecipients: 1_000_001 }, { perPersonDaily: -1 }, { perPersonDaily: 1.5 }, { perPersonDaily: 1001 }]) {
     await assert.rejects(setSendingSettings(e, bad, "owner-1"), SendingInputError, JSON.stringify(bad));
   }
   assert.deepEqual(await limitChanges(e), []);
+});
+
+// Issue #322: the per-person ceiling may be 0 (off), and its changes are
+// recorded like any other.
+test("the per-person ceiling: set, recorded, and turned off again with 0", async () => {
+  const e = env();
+  assert.equal((await setSendingSettings(e, { perPersonDaily: 3 }, "owner-1")).settings.perPersonDaily, 3);
+  assert.equal((await setSendingSettings(e, { perPersonDaily: 0 }, "owner-1")).settings.perPersonDaily, 0);
+  assert.deepEqual(
+    (await limitChanges(e)).map((c) => [c.setting, c.from, c.to]).sort(),
+    [
+      ["perPersonDaily", 0, 3],
+      ["perPersonDaily", 3, 0],
+    ],
+  );
 });
 
 test("the daily counter: places up to the limit, then SendDeferred until the next UTC midnight; a released place is reused", async () => {

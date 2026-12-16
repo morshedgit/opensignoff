@@ -1094,12 +1094,12 @@ function checkStore(m: Manifest, add: Add): void {
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
       // Issue #308: the event is one of the trigger catalogue: a core event
-      // with a trigger row, or another plugin's event about a contact (checked
-      // when the item is asked for, against the emitter installed then); never
-      // the plugin's own, as what it causes itself never fires its own items
-      // (the loop guard, sends.ts). The plugin must subscribe to it, which also checks
-      // the core event's read scopes here and a plugin event's at install.
-      // The filter (issue #276) is a json field.
+      // with a trigger row, or a plugin's event about a contact, its own
+      // included (issue #322: cycle detection, not a ban on own events, keeps
+      // an item from setting itself off; checked when the item is asked for,
+      // against the emitter installed then). The plugin must subscribe to it,
+      // which also checks the core event's read scopes here and a plugin
+      // event's at install. The filter (issue #276) is a json field.
       if (ap.on !== undefined) {
         const events = triggerEvents(ap.on);
         const list = "events" in ap.on;
@@ -1108,8 +1108,8 @@ function checkStore(m: Manifest, add: Add): void {
           const area = ev.split(".")[0];
           if (RESERVED_NAMES.includes(area)) {
             if (!CORE_EVENTS.find((e) => e.type === ev)?.trigger) bad(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
-          } else if (area === m.name) {
-            bad(evPath, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
+          } else if (area === m.name && !m.events?.emits?.find((e) => e.type === ev && e.contact !== undefined)) {
+            bad(evPath, `${ev} is this plugin's own event, and it does not declare it with a contact in events.emits, so it cannot be a trigger`);
           }
           // A flow's runs are started by the kernel, not by the plugin's
           // handler, so a flow kind needs no subscription (issue #307).
@@ -1242,11 +1242,6 @@ export function linkTrackingText(trackClicks: boolean, purpose: unknown): string
 // most values one filter field may list.
 export const TRIGGER_PATHS_MAX = 20;
 export const TRIGGER_VALUES_MAX = 20;
-// The loop guard's cap: the most events one item with a trigger sends one
-// person under in 24 hours, whatever the events. Working assumption: a
-// person who sends a form or is tagged more often than that in a day is a
-// loop or a mistake, not a reason to email them again.
-export const TRIGGER_FIRINGS_PER_DAY = 3;
 export type TriggerValue = string | number | boolean;
 
 // What a frozen trigger says on its card, after "when": "someone sends the

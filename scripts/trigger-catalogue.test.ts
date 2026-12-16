@@ -7,10 +7,10 @@
 //   plain words; an event outside the filter does not;
 // - a missing read scope is refused at install, at the ask, and at
 //   delivery (an emitter upgraded to need a scope the automation lacks);
-// - nothing the automation causes itself fires it: its own action's tag,
-//   and the tag writes made from its handler through a workflow; the same
-//   event sent twice goes once (#194); a person is sent one item at most
-//   TRIGGER_FIRINGS_PER_DAY times a day.
+// - the tag writes made from its handler through a workflow do not fire it
+//   again (no echo); its own action's tag does (issue #322: own events are
+//   triggers too); the same event sent twice goes once (#194); the Owner's
+//   per-person ceiling skips what goes over it and logs it (issue #322).
 // Each negative is checked after a later positive arrived, so it cannot pass
 // only because delivery had not happened yet.
 import assert from "node:assert/strict";
@@ -18,7 +18,6 @@ import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
-import { TRIGGER_FIRINGS_PER_DAY } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, PROBE_ACTIONS, probeWorker, setBusiness, type Session } from "./kit.ts";
 
@@ -291,24 +290,22 @@ describe("the loop guard", () => {
     assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "loop").length, 2);
   });
 
-  test("what the plugin causes itself, from an action outside any handler, never fires its own items", async () => {
+  // Issue #322: a plugin's own events are triggers like any other; only a
+  // real cycle (this item already on the event's cause chain for this
+  // person) is refused.
+  test("the plugin's own tag, from an action outside any handler, fires its own item", async () => {
     const t = await ask(AU, "tagged", "self", "self");
     await approve(t.approvalId);
     const email = `self${tag}@example.com`;
-    // The automation's own action tags the contact: delivered to it (no chain),
-    // and its send is refused.
     await stubOk(AU, "CRM", "upsertContact", [{ email, tags: ["self"] }]);
-    await until("the own tag at the automation", async () => (await notes(AU)).some((s) => s.startsWith("crm.contact.tagged|self|")));
-    // An outside tag still fires it (and shows delivery has caught up).
     await stubOk(AU, "CRM", "upsertContact", [{ email, removeTags: ["self"] }]);
     await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["self"] }]);
-    const n = await until("the outside tag", async () => {
+    const n = await until("both tags", async () => {
       const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|self|"));
       return x.length >= 2 ? x : null;
     });
-    assert.match(n[0], new RegExp(`^crm\\.contact\\.tagged\\|self\\|refused: .*caused by plugin ${AU} itself, so it does not fire its items`));
-    assert.equal(n[1], "crm.contact.tagged|self|sent");
-    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "self").length, 1);
+    assert.deepEqual(n, ["crm.contact.tagged|self|sent", "crm.contact.tagged|self|sent"]);
+    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "self").length, 2);
   });
 
   test("a crm.contact.tagged event delivered twice sends once (#194)", async () => {
@@ -325,21 +322,32 @@ describe("the loop guard", () => {
     assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "twice").length, 1);
   });
 
-  test(`one item goes to one person for at most ${TRIGGER_FIRINGS_PER_DAY} events a day`, async () => {
+  // Issue #322: no per-item cap; the Owner's ceiling (emails to one person
+  // in 24 hours, over everything) is the backstop, and it is logged.
+  test("the Owner's per-person ceiling skips the emails over it, and the plugin's log says so", async () => {
     const t = await ask(AU, "tagged", "cap", "cap");
     await approve(t.approvalId);
     const email = `cap${tag}@example.com`;
-    for (let i = 0; i <= TRIGGER_FIRINGS_PER_DAY; i++) {
-      await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["cap"] }]);
-      await stubOk(W, "CRM", "upsertContact", [{ email, removeTags: ["cap"] }]);
+    const CEILING = 2;
+    assert.equal((await A.post("/settings/sending", { perPersonDaily: CEILING }, owner)).status, 200);
+    try {
+      for (let i = 0; i <= CEILING; i++) {
+        await stubOk(W, "CRM", "upsertContact", [{ email, tags: ["cap"] }]);
+        await stubOk(W, "CRM", "upsertContact", [{ email, removeTags: ["cap"] }]);
+      }
+      const n = await until("every tag at the automation", async () => {
+        const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|cap|"));
+        return x.length > CEILING ? x : null;
+      });
+      assert.deepEqual([...n].sort(), [...Array(CEILING).fill("crm.contact.tagged|cap|sent"), "crm.contact.tagged|cap|skipped"]);
+      assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "cap").length, CEILING);
+      const log = (await A.get(`/plugins/${AU}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
+      const held = log.filter((l) => l.kind === "send.ceiling" && l.data?.item === t.item);
+      assert.equal(held.length, 1, JSON.stringify(log.slice(0, 5)));
+      assert.match(held[0].message, new RegExp(`^An email of item ${t.item} to a contact was not sent\\. This person was already sent 2 emails in the last 24 hours, the most the Owner allows for one person \\(Settings, Sending limits\\)\\.$`));
+    } finally {
+      assert.equal((await A.post("/settings/sending", { perPersonDaily: 0 }, owner)).status, 200);
     }
-    const n = await until("every tag at the automation", async () => {
-      const x = (await notes(AU)).filter((s) => s.startsWith("crm.contact.tagged|cap|"));
-      return x.length > TRIGGER_FIRINGS_PER_DAY ? x : null;
-    });
-    assert.equal(n.filter((s) => s.endsWith("|sent")).length, TRIGGER_FIRINGS_PER_DAY);
-    assert.match(n.find((s) => s.includes("refused"))!, new RegExp(`already went to this contact for ${TRIGGER_FIRINGS_PER_DAY} events in the last 24 hours`));
-    assert.equal((await outbound(AU)).filter((m) => m.to === email && m.subject === "cap").length, TRIGGER_FIRINGS_PER_DAY);
   });
 });
 
