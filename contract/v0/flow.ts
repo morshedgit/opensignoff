@@ -23,8 +23,9 @@
 //                                 person since step `since` last ran (or since
 //                                 the run started); `thisFlow`: only one about
 //                                 this item (an email of this flow clicked)
-//   { tag } | { field, is? | in? } the contact has the tag; one of the plugin's
-//                                 own contact fields is the value, one of the
+//   { tag } | { field, is? | in? } the contact has the tag; a contact field
+//                                 (the plugin's own, or with crm.contacts.read
+//                                 any plugin's) is the value, one of the
 //                                 list, or (neither) set at all
 // Placeholders in an email: {{name}} and {{first_name}}, each with an
 // optional fallback ({{first_name|there}}); nothing else.

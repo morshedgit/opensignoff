@@ -158,8 +158,10 @@ export async function findContacts(env: KernelEnv, query: ContactQuery | undefin
   return (await db.prepare(sql).bind(...args).all<ContactRow>()).results.map(toContact);
 }
 
-// Matches an existing contact by email first, then phone (contract
-// ContactInput). Given fields replace stored ones; tags are added.
+// Matches an existing contact by email first, then phone, or names it by
+// `id` (contract ContactInput). Given fields replace stored ones; tags are
+// added. A changed email address keeps no consent: what was recorded for
+// the old address does not count for the new one (consent.ts, issue #323).
 // `cause` is set when the call runs inside an event handler (or a workflow
 // started from one); the core event it raises carries it (events.ts).
 export async function upsertContact(env: KernelEnv, source: string, input: ContactInput, cause: Cause | null = null): Promise<{ contact: Contact; created: boolean }> {
@@ -191,7 +193,9 @@ export async function upsertContact(env: KernelEnv, source: string, input: Conta
 // is kept with the contact). When it must, the whole write is refused
 // (AddressKept) and nothing is written. A contact with no email can be given
 // one, and a write without a guard (a plugin's, through the stub; an
-// Owner's, on the contact's page in the app) changes addresses as before.
+// Owner's, on the contact's page in the app) changes the address. Either way, consent recorded for the old address does not
+// count for the new one, which starts as "not yet agreed", and a stop still
+// counts (consent.ts, issue #323).
 export type ContactField = "email" | "name" | "notes" | "phone" | "tags";
 export type ContactWrite = { contact: Contact; created: boolean; changed: boolean; fields: ContactField[]; before: Contact | null; matched: ("email" | "phone")[] };
 export type AddressChange = { contactId: string; channel: "email" };
@@ -230,12 +234,13 @@ async function onceMore<T>(write: () => Promise<T>): Promise<T> {
 }
 
 // The same write for one contact named by its id (issue #218, the contact's
-// page in the app): the same checks, the same guard and the same event, but
-// the contact is never matched by an address. An email or a phone that
-// another contact has is refused, never merged, and a field left out keeps
-// what is stored. Kernel-only: the id is an argument, not a field of the
-// input, so no plugin stub reaches it. Throws ContactUnknown for an id no
-// contact has.
+// page in the app, MCP save_contact, a contact editor): the same checks,
+// the same guard and the same event, but the contact is never matched by an
+// address. An email or a phone that another contact has is refused, never
+// merged, and a field left out keeps what is stored. A plugin's
+// CRM.upsertContact with `id` (issue #316) takes the same path without the
+// guard. A new email address starts with no consent (consent.ts, issue
+// #323). Throws ContactUnknown for an id no contact has.
 export class ContactUnknown extends CrmInputError {
   constructor() {
     super("no such contact");

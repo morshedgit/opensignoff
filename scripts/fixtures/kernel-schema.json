@@ -181,7 +181,8 @@
    ["source", "TEXT", 1, null, 0, 0],
    ["recorded_by", "TEXT", 0, null, 0, 0],
    ["given_at", "TEXT", 1, null, 0, 0],
-   ["created_at", "TEXT", 1, null, 0, 0]
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["address", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -210,7 +211,7 @@
   "foreignKeys": [
    ["contacts", "contact_id", "id"]
   ],
-  "sql": "CREATE TABLE contact_consents(id TEXT PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),purpose TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel = 'email'),basis TEXT NOT NULL CHECK(basis IN('express','withdrawn')),reason TEXT,source TEXT NOT NULL,recorded_by TEXT,given_at TEXT NOT NULL,created_at TEXT NOT NULL)"
+  "sql": "CREATE TABLE contact_consents(id TEXT PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),purpose TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel = 'email'),basis TEXT NOT NULL CHECK(basis IN('express','withdrawn')),reason TEXT,source TEXT NOT NULL,recorded_by TEXT,given_at TEXT NOT NULL,created_at TEXT NOT NULL,address TEXT)"
  },
  "contact_deletion_plugins": {
   "columns": [

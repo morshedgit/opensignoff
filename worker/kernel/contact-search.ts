@@ -57,8 +57,10 @@ export async function contactFilters(env: KernelEnv): Promise<ContactFilterInfo>
   return { tags, fields };
 }
 
-// `by`: a plugin's call (CRM.searchContacts). It may match only its own
-// contact fields, and timeline entries only with crm.timeline.read.
+// `by`: a plugin's call (CRM.searchContacts, or an item's audience; both
+// need crm.contacts.read). It may match any installed plugin's contact
+// fields (issue #316; the crm.fields.write consent text says so, issue
+// #323), and timeline entries only with crm.timeline.read.
 export async function searchContacts(env: KernelEnv, input: unknown, by?: { plugin: string; timeline: boolean }, now = Date.now()): Promise<ContactSearchResult> {
   if (!isObj(input)) bad("the search must be an object");
   const s = input as ContactSearch & Record<string, unknown>;

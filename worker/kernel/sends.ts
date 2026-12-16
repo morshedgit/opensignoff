@@ -29,7 +29,7 @@
 // link tracking on (issue #309, engagement.ts), its links then go through
 // the kernel's click redirect.
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
-import { markHtml, markText } from "./forms.ts";
+import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
 import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { EXTERNAL_CAUSE_EVENTS, freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
@@ -181,19 +181,22 @@ export type ItemTicket = {
 export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number };
 
 // The audience field: contact ids, or a contact search with the plugin's
-// own search rights. At most the workspace's recipient limit.
+// own search rights. At most the workspace's recipient limit. Either way it
+// needs crm.contacts.read (issue #323): an audience reads who the contacts
+// are, and a search may match any plugin's contact fields.
 async function resolveAudience(env: KernelEnv, plugin: string, value: unknown, max: number): Promise<{ contacts: Contact[]; missing: number }> {
   if (value === undefined) bad("the audience field is empty: give contact ids or a contact search");
+  const m = await plugins(env, plugin).manifest();
+  if (!m || !effectiveScopes(m.scopes).includes("crm.contacts.read")) bad(`an audience needs the scope crm.contacts.read, and plugin ${plugin} does not hold it. Nothing was queued.`);
   let ids: string[];
   if (Array.isArray(value)) {
     if (value.length < 1 || value.some((x) => typeof x !== "string")) bad("the audience must be a list of contact ids, or a contact search");
     ids = [...new Set(value as string[])];
     if (ids.length > max) bad(`the audience names ${ids.length} contacts; the limit is ${max.toLocaleString("en-US")}`);
   } else {
-    const m = await plugins(env, plugin).manifest();
     const limit = Math.min(max, SEARCH_MAX_IDS);
     try {
-      const r = await searchContacts(env, { ...(value as object), limit }, { plugin, timeline: !!m && effectiveScopes(m.scopes).includes("crm.timeline.read") });
+      const r = await searchContacts(env, { ...(value as object), limit }, { plugin, timeline: effectiveScopes(m!.scopes).includes("crm.timeline.read") });
       if (r.more) bad(`the audience search matches more than ${limit.toLocaleString("en-US")} contacts, the limit`);
       ids = [...r.ids];
     } catch (err) {
@@ -627,6 +630,8 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     if (about !== to) bad(`to must be the contact of the ${ev!.type} event being handled`);
     const contact = await crm.getContact(env, to);
     if (!contact?.email) bad("this contact has no email address");
+    // Issue #323: a post emails only the address typed in it.
+    if (ev!.type === FORM_SENT_EVENT && typedAddress(payload) !== contact!.email) bad(NOT_TYPED);
     address = contact!.email!;
     eventId = ev!.id;
     onceKey = `${item.id}|e|${ev!.id}`;
@@ -678,12 +683,17 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
 // event (sends_once): a second call for the same pass records nothing.
 // Then it goes through delivery's checks like any email.
 export type FlowRunRef = { approvalId: string; itemId: string; plugin: string; contactId: string; eventId: string };
+const NOT_TYPED = "the form was sent without this contact's email address (with a phone number only, or with another address), so nothing it causes is emailed to the stored address";
 export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowEmail, pass: string): Promise<{ status: SendResult["status"] | "duplicate"; reason?: string }> {
   const db = await database(env);
   const row = await approvalRow(env, run.approvalId);
   if (!row || row.state !== "active") return { status: "cancelled", reason: row?.reason ?? "The approval no longer holds." };
   const contact = await crm.getContact(env, run.contactId);
   if (!contact?.email) return { status: "skipped", reason: "The contact was deleted or has no email address." };
+  // Issue #323: a run a post started emails only the address typed in it;
+  // its other steps (tags) still run.
+  const ev = await db.prepare("SELECT type, payload FROM events WHERE id = ?").bind(run.eventId).first<{ type: string; payload: string }>();
+  if (ev?.type === FORM_SENT_EVENT && typedAddress(JSON.parse(ev.payload)) !== contact.email) return { status: "skipped", reason: `Not sent: ${NOT_TYPED}.` };
   const fieldRefs = new Set<string>();
   for (const t of [email.subject, email.html, email.text]) {
     for (const m of t.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));

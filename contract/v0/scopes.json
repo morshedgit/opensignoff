@@ -157,7 +157,7 @@
         "crm.contacts.read"
       ],
       "own": "gate.publish",
-      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context }; the answers are what the visitor typed, and context is the visit as it came (url with its query string, referrer, path, at, emailSend).",
+      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context, emailTyped }; the answers are what the visitor typed, context is the visit as it came (url with its query string, referrer, path, at, emailSend), and emailTyped says whether the contact's email address is the one typed in this post. When it is false (a phone-only post, or one that matched a contact with another address), nothing the post causes is emailed: an item it triggers and a flow it starts send no email, and the rest (tags, other steps) still runs.",
       "trigger": {
         "contact": "contactId",
         "fields": [
@@ -265,7 +265,7 @@
       "effect": "read",
       "requiresApproval": false,
       "title": "Read contacts",
-      "consent": "See the names, emails, phone numbers and notes of the people in your contact list, and find them by tag, by contact details plugins keep, and by what happened to them recently."
+      "consent": "See the names, emails, phone numbers and notes of the people in your contact list, and find them by tag, by contact details any plugin keeps, and by what happened to them recently. It can also use the details other plugins keep on your contacts to pick people and fill in messages."
     },
     {
       "name": "crm.contacts.write",
@@ -316,7 +316,7 @@
       "effect": "write",
       "requiresApproval": false,
       "title": "Keep its own details on your contacts",
-      "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. It cannot see or change other contact details or other plugins' details."
+      "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. Other plugins that can read your contacts can read these details too, to pick contacts and fill in their messages. It cannot change other contact details or other plugins' details."
     },
     {
       "name": "events.emit",

@@ -13,6 +13,14 @@
 // withdrew; a Marketer cannot, and a public form's box never does
 // (forms.ts).
 //
+// Consent stays with the address (issue #323): each record keeps the email
+// address the contact had when it was made, and an express consent counts
+// only while the contact still has that address. A contact whose address
+// changes, by any path (a plugin's CRM.upsertContact, by id or by phone, the
+// app, MCP, a merge, an import), starts as "not yet agreed" at the new one.
+// A withdrawal counts for the contact whatever its address: a person who
+// asked to stop stays stopped.
+//
 // This is not legal advice.
 import { appendHistory } from "./crm.ts";
 import { emitCoreEvent } from "./events.ts";
@@ -42,6 +50,8 @@ export type ConsentRow = {
   reason: string | null;
   source: string;
   recorded_by: string | null;
+  // The contact's email address when the record was made (issue #323).
+  address: string | null;
   // The recorder's name (users.name), joined in by consentFor.
   recorder_name?: string | null;
   given_at: string;
@@ -84,24 +94,22 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
   if (i.basis !== "express" && i.basis !== "withdrawn") bad("basis must be express or withdrawn");
   const db = await database(env);
   const id = await contactExists(db, contactId);
-  if (i.basis === "express") {
-    if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
-    const now = await consentFor(env, id, channel);
-    // Only the Owner's removal of the address (issue #189) lifts the
-    // do-not-contact list (issue #163), so recording consent that could never
-    // count is refused, for every role.
-    if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
-    if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
-      throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again.`);
-    }
-    // After the role's refusals, so a Marketer is told about a stop first,
-    // as on the contact's page.
-    const contact = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(id).first<{ email: string | null }>();
-    const why = noAddressFor(channel, contact?.email ?? null);
-    if (why !== null) throw new ConsentRefused(why);
-  }
   if (i.basis === "withdrawn") return { consentId: await insertWithdrawal(db, env, id, channel, "byUser", user.id) };
-  const consentId = await insertExpress(db, env, id, channel, user.id, "app");
+  if (user.role !== "owner" && user.role !== "marketer") throw new ConsentRefused("Only an Owner or a Marketer can record that a contact asked for marketing messages.");
+  const now = await consentFor(env, id, channel);
+  // Only the Owner's removal of the address (issue #189) lifts the
+  // do-not-contact list (issue #163), so recording consent that could never
+  // count is refused, for every role.
+  if (!now.valid && now.status === "do_not_contact") throw new ConsentRefused(noConsentText(now, channel));
+  if (user.role !== "owner" && !now.valid && now.status === "withdrawn") {
+    throw new ConsentRefused(`This contact withdrew consent to marketing ${channelWords(channel)}. Only an Owner can record that they asked for these messages again.`);
+  }
+  // After the role's refusals, so a Marketer is told about a stop first,
+  // as on the contact's page.
+  const address = await addressOf(db, id);
+  const why = noAddressFor(channel, address);
+  if (why !== null) throw new ConsentRefused(why);
+  const consentId = await insertExpress(db, env, id, channel, address!, user.id, "app");
   if (consentId === null) throw new Error("the consent record was not written");
   return { consentId };
 }
@@ -113,18 +121,20 @@ export async function recordByUser(env: KernelEnv, contactId: unknown, input: un
 export const BY_USER = "recorded by a workspace user";
 export const BY_USER_MCP = "recorded by a workspace user through an MCP client";
 
-// Writes a workspace user's express consent and its timeline entry. Through
+// Writes a workspace user's express consent for `address`, the contact's
+// email address the user was shown (issue #323: should it change meanwhile,
+// the record does not count for the new one), and its timeline entry. Through
 // an MCP client the row is written only while the contact has no withdrawal
 // on the channel, in one statement. That statement is what refuses "agreed"
 // for a contact who asked to stop (recordThroughMcp): with a stop already
 // written when it runs, also one written after recordThroughMcp read the
 // contact's records, nothing is written and the answer is null.
-async function insertExpress(db: D1Database, env: KernelEnv, contactId: string, channel: Channel, userId: string, via: "app" | "mcp"): Promise<string | null> {
+async function insertExpress(db: D1Database, env: KernelEnv, contactId: string, channel: Channel, address: string, userId: string, via: "app" | "mcp"): Promise<string | null> {
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
-  const insert = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at)";
-  const row = "?, ?, 'marketing', ?, 'express', ?, 'core', ?, ?, ?";
-  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now];
+  const insert = "INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address)";
+  const row = "?, ?, 'marketing', ?, 'express', ?, 'core', ?, ?, ?, ?";
+  const values = [consentId, contactId, channel, via === "mcp" ? BY_USER_MCP : BY_USER, userId, now, now, address];
   const written =
     via === "mcp"
       ? await db
@@ -159,8 +169,8 @@ async function insertWithdrawal(db: D1Database, env: KernelEnv, contactId: strin
   const consentId = crypto.randomUUID();
   const now = new Date().toISOString();
   await db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, 'core', ?, ?, ?)")
-    .bind(consentId, contactId, channel, w.reason, recordedBy, now, now)
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, 'core', ?, ?, ?, (SELECT email FROM contacts WHERE id = ?))")
+    .bind(consentId, contactId, channel, w.reason, recordedBy, now, now, contactId)
     .run();
   await appendHistory(env, "core", contactId, {
     kind: "consent.withdrawn",
@@ -191,15 +201,15 @@ export type McpStatement = "agreed" | "asked_to_stop";
 export const MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
 const MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
 
-// The contact's own records for the channel.
-async function ownRows(db: D1Database, contactId: string, channel: Channel): Promise<ConsentRow[]> {
-  return (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all<ConsentRow>()).results;
-}
+// The contact's email address now, which an express consent must have been
+// recorded for to count (decide).
+const addressOf = async (db: D1Database, contactId: string) => (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null }>())?.email ?? null;
 
-// What those records say, whatever the lists say: a withdrawal no express
-// consent has lifted stands (decide).
+// What the contact's own records for the channel say, whatever the lists
+// say: a withdrawal no express consent has lifted stands (decide).
 async function ownRecords(db: D1Database, contactId: string, channel: Channel): Promise<ConsentBasis> {
-  return decide(await ownRows(db, contactId, channel), Date.now());
+  const rows = (await db.prepare("SELECT * FROM contact_consents WHERE contact_id = ? AND purpose = 'marketing' AND channel = ?").bind(contactId, channel).all<ConsentRow>()).results;
+  return decide(rows, Date.now(), await addressOf(db, contactId));
 }
 
 // True while the contact has asked to stop marketing on the channel and no
@@ -227,7 +237,7 @@ export async function standingStop(env: Pick<KernelEnv, "DB">, contactId: string
       .bind(contactId, channel)
       .all<ConsentRow>()
   ).results;
-  const now = decide(rows, Date.now());
+  const now = decide(rows, Date.now(), await addressOf(db, contactId));
   if (now.valid || now.status !== "withdrawn") return null;
   const last = rows.filter((r) => r.basis === "withdrawn").sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
   return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
@@ -264,7 +274,7 @@ export async function recordThroughMcp(env: KernelEnv, contactId: string, channe
   // statement that also sees a stop written since the records were read
   // above (insertExpress): with a withdrawal on record and no express
   // consent counting after it (the answer above), nothing is written.
-  const consentId = await insertExpress(db, env, contactId, channel, user.id, "mcp");
+  const consentId = await insertExpress(db, env, contactId, channel, address, user.id, "mcp");
   if (consentId === null) throw new ConsentRefused(`This contact asked to stop getting marketing ${ch}. ${MCP_NO_LIFT}`);
   return { consentId, already: false };
 }
@@ -298,11 +308,14 @@ export type ConsentBasis =
 
 const recorder = (r: ConsentRow): RecordedBy => (r.recorded_by ? { userId: r.recorded_by, name: r.recorder_name ?? null } : null);
 
-export function decide(rows: readonly ConsentRow[], now: number): ConsentBasis {
+// `address`: the contact's email address now. An express consent counts
+// only when it was recorded for that address (issue #323); a withdrawal
+// counts whatever address it was recorded for.
+export function decide(rows: readonly ConsentRow[], now: number, address: string | null): ConsentBasis {
   const withdrawals = rows.filter((r) => r.basis === "withdrawn").map((r) => r.given_at).sort();
   const lastWithdrawal = withdrawals.at(-1) ?? null;
   const express = rows
-    .filter((r) => r.basis === "express" && (lastWithdrawal === null || r.given_at > lastWithdrawal))
+    .filter((r) => r.basis === "express" && address !== null && r.address === address && (lastWithdrawal === null || r.given_at > lastWithdrawal))
     .sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
   if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", recordedBy: recorder(express) };
   if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
@@ -324,7 +337,7 @@ export async function consentFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, conta
       .bind(contactId, purpose, channel)
       .all<ConsentRow>()
   ).results;
-  return decide(rows, now);
+  return decide(rows, now, contact?.email ?? null);
 }
 
 // Kernel words for a marketing message that may not go out.

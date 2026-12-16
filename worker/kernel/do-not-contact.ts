@@ -103,8 +103,8 @@ export async function removeAddress(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, ad
     for (const purpose of purposes) {
       statements.push(
         db
-          .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, ?, ?, 'withdrawn', 'removed from the do-not-contact list', 'core', ?, ?, ?)")
-          .bind(crypto.randomUUID(), c.id, purpose, channel, by.userId, now, now),
+          .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, ?, ?, 'withdrawn', 'removed from the do-not-contact list', 'core', ?, ?, ?, ?)")
+          .bind(crypto.randomUUID(), c.id, purpose, channel, by.userId, now, now, normalizeAddress(channel, value)),
       );
     }
   }

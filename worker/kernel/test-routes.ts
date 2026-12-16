@@ -295,7 +295,7 @@ app.post("/contacts/seed", async (c) => {
       db.prepare("INSERT INTO contacts (id, name, email, tags, created_by, created_at, updated_at) SELECT json_extract(value, '$.id'), json_extract(value, '$.name'), json_extract(value, '$.email'), json_array(?), 'test', ?, ? FROM json_each(?)").bind(tag, now, now, part),
       db.prepare("INSERT INTO contact_tags (contact_id, tag) SELECT json_extract(value, '$.id'), ? FROM json_each(?)").bind(tag, part),
       db
-        .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) SELECT json_extract(value, '$.id') || '-consent', json_extract(value, '$.id'), 'marketing', 'email', 'express', 'recorded by a workspace user', 'core', ?, ?, ? FROM json_each(?)")
+        .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) SELECT json_extract(value, '$.id') || '-consent', json_extract(value, '$.id'), 'marketing', 'email', 'express', 'recorded by a workspace user', 'core', ?, ?, ?, json_extract(value, '$.email') FROM json_each(?)")
         .bind(recordedBy, now, now, part),
     ]);
   }
@@ -496,16 +496,17 @@ app.post("/consent", async (c) => {
   const { contactId, channel, basis } = await c.req.json<{ contactId: string; channel: string; basis: string }>();
   return c.json(await recordByUser(c.env, contactId, { channel, basis }, { id: "test-user", role: "owner" }));
 });
-// Issue #297: an express email agreement on a contact as stored, now,
+// Issue #297: an express email agreement on a contact as stored, now, for
 // whatever address it has (the app needs one; a merge test needs a contact
-// that agreed and has none).
+// that agreed and has none). Issue #323: it counts only while the contact
+// keeps that address.
 app.post("/consent/seed", async (c) => {
   const { contactId } = await c.req.json<{ contactId: string }>();
   const now = new Date().toISOString();
   const db = await database(c.env);
   await db
-    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'express', 'seeded by a test', 'core', NULL, ?, ?)")
-    .bind(crypto.randomUUID(), contactId, now, now)
+    .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'express', 'seeded by a test', 'core', NULL, ?, ?, (SELECT email FROM contacts WHERE id = ?))")
+    .bind(crypto.randomUUID(), contactId, now, now, contactId)
     .run();
   return c.json({ ok: true });
 });
