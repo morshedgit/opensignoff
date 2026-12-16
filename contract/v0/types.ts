@@ -264,8 +264,10 @@ export interface EventsEmit {
 //   bounce: "hard" | "soft"), reach the plugin that sent the email (with
 //   gate.send alone) and every subscriber holding crm.contacts.read. A click
 //   is on a tracked link of a marketing email, once per link; the other
-//   three are what a connected provider reports, once per email. Opens are
-//   unreliable: branch on clicks.
+//   three are what a connected provider reports, once per email, and an
+//   open is also the kernel's open image loading in an HTML marketing email
+//   (issue #335), once per email either way. Opens are a rough signal:
+//   branch on clicks.
 export interface PluginEvent {
   readonly eventId: string;
   readonly type: string;

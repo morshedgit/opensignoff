@@ -18,11 +18,13 @@ import {
   KERNEL_CRON,
   NOT_FOUND_TEXT,
   PUBLIC_HOST_ROUTES,
+  PUBLIC_PREFIXES,
   SHELL_HEADERS,
   type LocalHosts,
   withLocalOrigin,
 } from "../worker/kernel/host-dispatch.ts";
 import { EMBED_PREFIX, embeddedKernelEnv, KERNEL_ENV_NAMES, TEST_ENV_NAMES } from "../worker/kernel/env.ts";
+import { PUBLIC_ROUTES } from "../worker/kernel/public-routes.ts";
 
 const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const APP = "app.example.com";
@@ -53,6 +55,8 @@ const PATHS = [
   "/_os/u/",
   "/_os/c/AAAAAAAAAAAAAAAAAAAAAA.0.21000.AAAAAAAAAAAAAAAAAAAAAA",
   "/_os/c/",
+  "/_os/o/AAAAAAAAAAAAAAAAAAAAAA.21000.AAAAAAAAAAAAAAAAAAAAAA",
+  "/_os/o/",
   "/_os/p/generic",
   "/_os/p/",
   "/_os/x",
@@ -148,7 +152,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
+    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";
@@ -243,6 +247,12 @@ describe("the route table: every method on every path on each host kind", () => 
     const reg = (app: { routes: { method: string; path: string }[] }) => app.routes.map((r) => `${r.method} ${r.path}`).sort();
     assert.deepEqual(reg(s.d.admin), ADMIN_HOST_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
     assert.deepEqual(reg(s.d.public), PUBLIC_HOST_ROUTES.map((r) => `${r.method} ${r.path}`).sort());
+  });
+
+  test("the public host forwards exactly the public router's /_os/ prefixes (public-routes.ts)", () => {
+    const fromRouter = [...new Set(PUBLIC_ROUTES.map((r) => r.path.replace(/[:*].*$/, "")).filter((p) => p.startsWith("/_os/")))].sort();
+    assert.deepEqual([...PUBLIC_PREFIXES].sort(), fromRouter);
+    assert.deepEqual(PUBLIC_HOST_ROUTES.map((r) => r.path.replace(/\*$/, "")).sort(), fromRouter);
   });
 });
 

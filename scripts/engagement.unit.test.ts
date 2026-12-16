@@ -3,7 +3,8 @@
 // scripts/engagement.test.ts.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CLICK_PATH, CLICK_TTL_DAYS, MAX_TRACKED_LINKS, rewriteLinks, signClick, trackable, verifyClick } from "../worker/kernel/engagement.ts";
+import { CLICK_PATH, CLICK_TTL_DAYS, MAX_TRACKED_LINKS, openImage, rewriteLinks, signClick, signOpen, trackable, trackedEmail, verifyClick, verifyOpen, withOpenImage } from "../worker/kernel/engagement.ts";
+import { CONTROL_PREFIXES } from "../worker/kernel/public-routes.ts";
 
 const KEY = { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString("base64") };
 const OTHER = { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => 100 + i)).toString("base64") };
@@ -54,6 +55,42 @@ describe("the click token", () => {
   });
 });
 
+describe("the open token and image (issue #335)", () => {
+  test("it names the send and checks out until its last day; any edit, another key or a click token is refused", async () => {
+    const t = await signOpen(KEY, SEND, TODAY + 1);
+    assert.equal(await verifyOpen(KEY, t, NOW), SEND);
+    assert.equal(await verifyOpen(KEY, await signOpen(KEY, SEND, TODAY - 1), NOW), null, "expired");
+    assert.equal(await verifyOpen(OTHER, t, NOW), null, "another key");
+    const [id, day, sig] = t.split(".");
+    const flip = (s: string) => (s[0] === "A" ? "B" : "A") + s.slice(1);
+    for (const bad of [[id, String(TODAY + 99), sig], [id, day, flip(sig)], [flip(id), day, sig], [id, `0${day}`, sig], [id, day]]) assert.equal(await verifyOpen(KEY, bad.join("."), NOW), null, bad.join("."));
+    assert.equal(await verifyOpen(KEY, await signClick(KEY, SEND, 0, TODAY + 1), NOW), null, "a click token is not an open token");
+    assert.equal(await verifyClick(KEY, `${id}.0.${day}.${sig}`, NOW), null, "nor the other way round");
+  });
+
+  test("trackedEmail: the HTML part gets the image, the text part never does, and an email without HTML gets none", async () => {
+    const env = { ...KEY, PUBLIC_ORIGIN: O } as unknown as Parameters<typeof trackedEmail>[0];
+    const o = { sendId: SEND, purpose: "marketing" as const, clicks: false, opens: true, text: `See ${O}/x`, now: NOW };
+    const r = await trackedEmail(env, { ...o, html: "<p>Hi</p>" });
+    const token = /\/_os\/o\/([^"]+)"/.exec(r.html)![1];
+    assert.equal(await verifyOpen(KEY, token, NOW), SEND);
+    assert.equal(r.text, o.text);
+    assert.deepEqual(await trackedEmail(env, { ...o, html: "" }), { html: "", text: o.text });
+    assert.deepEqual(await trackedEmail(env, { ...o, html: "<p>Hi</p>", opens: false }), { html: "<p>Hi</p>", text: o.text });
+    assert.deepEqual(await trackedEmail(env, { ...o, html: "<p>Hi</p>", purpose: "transactional" }), { html: "<p>Hi</p>", text: o.text });
+  });
+
+  test("the image goes just before </body>, or at the end; its address is a control route, never a tracked link", async () => {
+    const img = openImage(O, "tok");
+    assert.equal(img, `<img src="${O}/_os/o/tok" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`);
+    assert.equal(withOpenImage("<html><body><p>Hi</p></BODY></html>", img), `<html><body><p>Hi</p>${img}</BODY></html>`);
+    assert.equal(withOpenImage("<p>Hi</p>", img), `<p>Hi</p>${img}`);
+    // Text that grows when lowercased ("İ" becomes two code units) does not move the cut.
+    assert.equal(withOpenImage("İİİ<p>x</p></body></body>", img), `İİİ<p>x</p></body>${img}</body>`);
+    assert.equal(trackable(`${O}/_os/o/tok`, O), null);
+  });
+});
+
 describe("rewriting an email's links", () => {
   const rewrite = (html: string, text = "") => rewriteLinks(KEY, { sendId: SEND, origin: O, html, text, now: NOW });
 
@@ -85,8 +122,11 @@ describe("rewriting an email's links", () => {
       `<a href="https://news.example.org/unsubscribe?id=1">Stop</a>`,
       `<a href="https://news.example.org/list?action=UnSubscribe">Stop</a>`,
       `<a href="https://news.example.org/%75nsubscribe">Stop</a>`,
-      `<a href="https://example.com/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/v1/a.pdf">PDF</a>`,
       `<a href="https://example.com/_os/c/abc">Already</a>`,
+      `<a href="https://example.com/_os/f/holidays">Form</a>`,
+      `<a href="https://example.com/_os/p/generic">Provider</a>`,
+      `<a href="https://example.com/_os/%75/v1.email.c-1.sig">Encoded</a>`,
+      `<a href="https://example.com/_os/c%2Fabc">Encoded slash</a>`,
       `<a href="mailto:hello@example.com">Mail</a>`,
       `<a href="tel:+15550100">Call</a>`,
       `<a href="#top">Top</a>`,
@@ -103,6 +143,20 @@ describe("rewriting an email's links", () => {
     }
     assert.equal(trackable("https://example.com/_os/u/x", O), null);
     assert.equal(trackable("https://other.example/_os/u/x", O), "https://other.example/_os/u/x", "another site's path is only a path");
+  });
+
+  test("a file the workspace serves is content, so its link is tracked with its version and query intact (issue #335)", async () => {
+    const file = `${O}/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/v3/Menu-2026.pdf`;
+    const r = await rewrite(`<a href="${file}?os_s=${SEND}">PDF</a> <a href="${file}">Again</a>`, `The menu: ${file}?os_s=${SEND}.`);
+    assert.deepEqual(r.links, [
+      { index: 0, url: `${file}?os_s=${SEND}` },
+      { index: 1, url: file },
+    ]);
+    assert.ok(!r.html.includes("/_os/m/") && !r.text.includes("/_os/m/"), r.html + r.text);
+    const short = /https:\/\/example\.com\/_os\/c\/[^"]+/.exec(r.html)![0];
+    assert.equal(r.text, `The menu: ${short}.`, "the same link has one redirect in both parts");
+    for (const p of ["/_os/m/x", "/_os/app/", "/_os", "/_os/", "/_os/unknown/x"]) assert.equal(trackable(`${O}${p}`, O), `${O}${p}`, `${p} is not a control route`);
+    assert.deepEqual([...CONTROL_PREFIXES].sort(), ["/_os/c/", "/_os/f/", "/_os/o/", "/_os/p/", "/_os/u/"], "the control routes come from the public router's table");
   });
 
   test("the text part gets the short redirect address in place of each link; the same link has one index in both parts", async () => {

@@ -110,6 +110,8 @@ export type EmailItemPayload = {
   readonly files?: readonly CardFile[];
   // Issue #309: whether its emails' links go through the click redirect.
   readonly trackClicks: boolean;
+  // Issue #335: whether its HTML emails carry the open image.
+  readonly trackOpens: boolean;
   // Issue #307: the item's flow as the ask froze it, with the most emails one
   // person can get and the most days it waits; null without one. The card
   // shows every email in full and each step in plain words.
@@ -240,10 +242,11 @@ export type ContactDeletionInfo = {
 // hours over everything; 0 is off.
 export type SendingSettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin" | "perPersonDaily";
 // `trackClicks` (issue #309): links in marketing email go through the click
-// redirect; a change to it is recorded as 1 (on) or 0 (off).
-export type SendingLimitChange = { readonly at: string; readonly by: string; readonly byName: string | null; readonly setting: SendingSettingName | "trackClicks"; readonly from: number; readonly to: number; readonly raised: boolean };
+// redirect; `trackOpens` (issue #335): HTML marketing email carries the
+// open image. A change to either is recorded as 1 (on) or 0 (off).
+export type SendingLimitChange = { readonly at: string; readonly by: string; readonly byName: string | null; readonly setting: SendingSettingName | "trackClicks" | "trackOpens"; readonly from: number; readonly to: number; readonly raised: boolean };
 export type SendingLimits = {
-  readonly settings: Readonly<Record<SendingSettingName, number>> & { readonly trackClicks: boolean; readonly updatedAt: string | null; readonly updatedBy: string | null };
+  readonly settings: Readonly<Record<SendingSettingName, number>> & { readonly trackClicks: boolean; readonly trackOpens: boolean; readonly updatedAt: string | null; readonly updatedBy: string | null };
   readonly sentToday: number;
   readonly changes?: readonly SendingLimitChange[];
 };
@@ -596,7 +599,7 @@ export interface KernelClient {
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
-  setSendingLimits(input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean }): Promise<SendingLimits>;
+  setSendingLimits(input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean; trackOpens?: boolean }): Promise<SendingLimits>;
   // Issue #259: the active theme and layout; an Owner chooses them (null:
   // the app's own).
   getAppearance(): Promise<AppearanceInfo>;

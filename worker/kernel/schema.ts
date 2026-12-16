@@ -788,6 +788,18 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX sends_event ON sends (event_id, plugin) WHERE event_id IS NOT NULL`,
     ],
   },
+  {
+    // Issue #335: the Owner's "track opens" setting (on unless turned off),
+    // and whether an item's approval was asked with it on (the card says
+    // so; delivery adds the open image only then). An open from the image
+    // is kept in send_engagement as 'opened', like a provider's, so a send
+    // is reported opened once whichever comes first.
+    name: "0050_open_tracking",
+    statements: [
+      `ALTER TABLE sending_settings ADD COLUMN track_opens INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE item_approvals ADD COLUMN track_opens INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

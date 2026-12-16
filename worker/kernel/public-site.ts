@@ -10,6 +10,7 @@
 // - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
 // - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
 // - GET/HEAD /_os/c/<token>  a tracked link in an email (engagement.ts)
+// - GET/HEAD /_os/o/<token>  the open image in an HTML email (engagement.ts)
 // - POST /_os/p/<provider>   signed provider events (suppression.ts)
 // - anything else           404, plain text
 //
@@ -22,26 +23,16 @@ import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
 import { FILE_ID, FILE_NAME, fileHeaders, openPublicFile, PUBLIC_FILE_PATH } from "./media.ts";
-import { CLICK_TARGET, handleClick } from "./engagement.ts";
+import { CLICK_TARGET, handleClick, handleOpen, OPEN_TARGET, openImageResponse } from "./engagement.ts";
 import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
 import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
 import { handleUnsubscribe } from "./unsubscribe.ts";
 
-export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string };
-
-// The route table. HEAD is answered by Hono from the GET handler (same
-// status and headers, no body). A test compares this with what Hono
-// registered (scripts/public-site.test.ts).
-export const PUBLIC_ROUTES: PublicRoute[] = [
-  { method: "GET", path: "/_os/m/:fileId/:version/:name", serves: "a file version an approved page or email uses" },
-  { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path" },
-  { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)" },
-  { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target" },
-  { method: "GET", path: "/_os/c/:token", serves: "a tracked link in an email: records the click and redirects to the link that was sent" },
-  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces, complaints, deliveries and opens)" },
-  { method: "GET", path: "/*", serves: "the published page at exactly this path" },
-];
+// The route table, each route marked content or control (public-routes.ts,
+// issue #335). A test compares it with what Hono registered
+// (scripts/public-site.test.ts).
+export { PUBLIC_ROUTES, type PublicRoute } from "./public-routes.ts";
 
 export type PublicTarget = { kind: "page"; path: string } | { kind: "file"; fileId: string; version: number; name: string } | null;
 
@@ -133,6 +124,15 @@ publicApp.get("/_os/c/:token", async (c) => {
   const m = CLICK_TARGET.exec(new URL(c.req.url).pathname);
   if (!m || !publicOrigin(c.env)) return notFound();
   return (await handleClick(c.env, m[1], { record: c.req.raw.method === "GET" })) ?? notFound();
+});
+
+// Issue #335: the open image. The same transparent image whatever the
+// token, so a mail app never shows a broken one and a forged token learns
+// nothing; only a valid GET records. HEAD records nothing.
+publicApp.get("/_os/o/:token", async (c) => {
+  const m = OPEN_TARGET.exec(new URL(c.req.url).pathname);
+  if (m && c.req.raw.method === "GET" && publicOrigin(c.env)) await handleOpen(c.env, m[1]);
+  return openImageResponse();
 });
 
 // Issue #162: provider events, signed with the Owner's per-install secret.
