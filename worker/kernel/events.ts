@@ -301,6 +301,25 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   return { eventId, delivered: true };
 }
 
+// Issue #323: runs `work` on a holding cause, then starts every held
+// delivery, also when `work` throws or returns early. A held event never
+// stays undelivered: if the post's form.sent was never written, the send
+// gate refuses any email it causes (sends.ts postRefuses). One failed start
+// does not stop the others.
+export async function releasingHeld<T>(env: KernelEnv, cause: Cause, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    for (const eventId of cause.hold?.splice(0) ?? []) {
+      try {
+        await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
+      } catch (err) {
+        console.error(`event ${eventId}: its held delivery did not start: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+}
+
 // Whether any installed plugin holding events.subscribe lists `type` in
 // events.subscribes.
 async function anySubscriber(env: KernelEnv, type: string): Promise<boolean> {

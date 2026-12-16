@@ -28,7 +28,7 @@ import { stoppedOn } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { recordContactEvent } from "./contact-events.ts";
-import { emitEvent, type Cause } from "./events.ts";
+import { emitEvent, releasingHeld, type Cause } from "./events.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
 import type { LivePage } from "./pages.ts";
@@ -412,58 +412,61 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   // Their deliveries are held until form.sent is written (below), so a
   // handler or a flow they start always finds the post.
   const postCause: Cause = { rootId: postId, depth: -1, chain: [], eventId: postId, hold: [] };
-  let who;
-  try {
-    who = await publicFormContact(env as KernelEnv, "core", { ...(email ? { email } : {}), ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags }, postCause);
-  } catch (err) {
-    return refuse("form.invalid", `- ${errorMessage(err)}\n`);
-  }
-  // The visit as it came: never read for meaning, only kept.
-  const pageUrl = cut(values.get("_os_u"));
-  let query: URLSearchParams | null = null;
-  try {
-    query = pageUrl ? new URL(pageUrl).searchParams : null;
-  } catch {}
-  const context: VisitContext = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
-  const consented = page.form.consentText !== null && answers.consent !== undefined && answers.consent !== "";
-  // Issue #323: whether the contact's address is the one typed in this post.
-  // A phone-only post, or one whose email is not the contact's (it matched
-  // by phone), is not: nothing it causes emails the stored address.
-  const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null;
-  const emailTyped = stored !== null && stored === normalizeEmail(email);
-  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, postCause, "form");
-  if (consented) {
-    // Express consent to marketing email, with the exact statement shown,
-    // when the contact's email is the one typed. A ticked box never lifts a
-    // stop: anyone can post a form with someone else's address, so a contact
-    // who asked to stop stays stopped (the post is still on the timeline).
-    if (emailTyped && !(await stoppedOn(env, who.contactId, "email"))) {
-      const id = crypto.randomUUID();
-      const iso = new Date(t).toISOString();
-      await db.batch([
-        db
-          .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)")
-          .bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText!), page.plugin, path, page.approvalId, iso),
-        db
-          .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?, ?)")
-          .bind(id, who.contactId, page.plugin, iso, iso, stored),
-      ]);
+  // Every held delivery starts once this is done, also when it throws or
+  // refuses (events.ts releasingHeld).
+  return releasingHeld(env as KernelEnv, postCause, async () => {
+    let who;
+    try {
+      who = await publicFormContact(env as KernelEnv, "core", { ...(email ? { email } : {}), ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags }, postCause);
+    } catch (err) {
+      return refuse("form.invalid", `- ${errorMessage(err)}\n`);
     }
-  }
-  await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
-  // To every subscriber holding forms.read and crm.contacts.read, and to the
-  // page's plugin with gate.publish alone (events.ts: caused_by names it).
-  const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, postId);
-  for (const eventId of postCause.hold!) await (env as KernelEnv).EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
-  // The per-contact event record (issue #307): a flow's conditions read it.
-  await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
-  if (wantsJson) {
-    return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
-      status: 200,
-      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
-    });
-  }
-  return thanks(page.form.thanksPath);
+    // The visit as it came: never read for meaning, only kept.
+    const pageUrl = cut(values.get("_os_u"));
+    let query: URLSearchParams | null = null;
+    try {
+      query = pageUrl ? new URL(pageUrl).searchParams : null;
+    } catch {}
+    const context: VisitContext = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
+    const consented = page.form.consentText !== null && answers.consent !== undefined && answers.consent !== "";
+    // Issue #323: whether the contact's address is the one typed in this post.
+    // A phone-only post, or one whose email is not the contact's (it matched
+    // by phone), is not: nothing it causes emails the stored address.
+    const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null;
+    const emailTyped = stored !== null && stored === normalizeEmail(email);
+    await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, postCause, "form");
+    if (consented) {
+      // Express consent to marketing email, with the exact statement shown,
+      // when the contact's email is the one typed. A ticked box never lifts a
+      // stop: anyone can post a form with someone else's address, so a contact
+      // who asked to stop stays stopped (the post is still on the timeline).
+      if (emailTyped && !(await stoppedOn(env, who.contactId, "email"))) {
+        const id = crypto.randomUUID();
+        const iso = new Date(t).toISOString();
+        await db.batch([
+          db
+            .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)")
+            .bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText!), page.plugin, path, page.approvalId, iso),
+          db
+            .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?, ?)")
+            .bind(id, who.contactId, page.plugin, iso, iso, stored),
+        ]);
+      }
+    }
+    await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
+    // To every subscriber holding forms.read and crm.contacts.read, and to the
+    // page's plugin with gate.publish alone (events.ts: caused_by names it).
+    const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, postId);
+    // The per-contact event record (issue #307): a flow's conditions read it.
+    await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
+    if (wantsJson) {
+      return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
+      });
+    }
+    return thanks(page.form.thanksPath);
+  });
 }
 
 // Issue #323: the address a form.sent event allows email to, or null. An
