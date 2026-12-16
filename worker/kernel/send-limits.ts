@@ -15,7 +15,7 @@
 //   through the kernel's click redirect. On unless an Owner turns it off;
 //   kept as 1 or 0 in the same change record.
 // - perPersonDaily (issue #322): the most emails one person is sent in 24
-//   hours, over every plugin and item; 0 (the default) is off. The backstop
+//   hours, over every plugin and item; 20 by default, 0 is off. The backstop
 //   for a chain cycle detection cannot see (events.ts, "Lineage"). An email
 //   over it is skipped, and the sending plugin's log says so (sends.ts).
 import { errorMessage, type KernelEnv } from "./env.ts";
@@ -26,7 +26,7 @@ export type SendingSettings = { sendRecipients: number; dailyMessages: number; p
 export type SettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin" | "perPersonDaily";
 export const SETTING_NAMES: readonly SettingName[] = ["sendRecipients", "dailyMessages", "pendingPerPlugin", "perPersonDaily"];
 export const DEFAULT_TRACK_CLICKS = true;
-export const DEFAULT_SENDING_SETTINGS: Record<SettingName, number> = { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, perPersonDaily: 0 };
+export const DEFAULT_SENDING_SETTINGS: Record<SettingName, number> = { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, perPersonDaily: 20 };
 // Bounds a setting must stay within. Zero is not allowed for the first
 // three: an Owner who wants no sends rejects them, or removes the plugin.
 // Zero turns the per-person ceiling off.
@@ -73,7 +73,14 @@ export async function limitChanges(env: Pick<KernelEnv, "DB">, limit = 20): Prom
       .bind(limit)
       .all<{ at: string; by: string; by_name: string | null; setting: LimitChange["setting"]; from_value: number; to_value: number }>()
   ).results;
-  return rows.map((r) => ({ at: r.at, by: r.by, byName: r.by_name, setting: r.setting, from: r.from_value, to: r.to_value, raised: r.to_value > r.from_value }));
+  return rows.map((r) => ({ at: r.at, by: r.by, byName: r.by_name, setting: r.setting, from: r.from_value, to: r.to_value, raised: isRaise(r.setting, r.from_value, r.to_value) }));
+}
+
+// Whether a change raises a limit. For perPersonDaily, 0 means no ceiling,
+// so turning it off is the largest raise and setting it from 0 lowers it.
+export function isRaise(setting: string, from: number, to: number): boolean {
+  if (setting === "perPersonDaily" && (from === 0 || to === 0)) return to === 0 && from !== 0;
+  return to > from;
 }
 
 const whole = (v: unknown, name: SettingName): number =>
@@ -106,10 +113,10 @@ export async function setSendingSettings(env: Pick<KernelEnv, "DB">, input: unkn
       .bind(next.sendRecipients, next.dailyMessages, next.pendingPerPlugin, next.perPersonDaily, Number(next.trackClicks), now, userId),
     ...changed.map((n) => db.prepare("INSERT INTO sending_limit_changes (id, at, by, setting, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), now, userId, n, num(before, n), num(next, n))),
   ]);
-  for (const n of changed) if (num(next, n) > num(before, n)) console.log(`sending limit ${n} raised from ${num(before, n)} to ${num(next, n)} by ${userId}`);
+  for (const n of changed) if (isRaise(n, num(before, n), num(next, n))) console.log(`sending limit ${n} raised from ${num(before, n)} to ${num(next, n)} by ${userId}`);
   return {
     settings: { ...next, updatedAt: now, updatedBy: userId },
-    changes: changed.map((n) => ({ at: now, by: userId, byName: null, setting: n, from: num(before, n), to: num(next, n), raised: num(next, n) > num(before, n) })),
+    changes: changed.map((n) => ({ at: now, by: userId, byName: null, setting: n, from: num(before, n), to: num(next, n), raised: isRaise(n, num(before, n), num(next, n)) })),
   };
 }
 

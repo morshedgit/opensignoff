@@ -1221,13 +1221,17 @@ describe("content frames, and the Business and Sending settings", () => {
     assert.match(textContent(view), /Messages per day must be a whole number of at least 1\./);
     assert.equal(findAll(view, (e) => e.attrs.name === "dailyMessages")[0].attrs.value, "0", "what was typed is kept");
     assert.equal(kernel.sending.dailyMessages, 1000);
-    // Issue #322: the per-person ceiling, off (0) by default.
+    // Issue #322: the per-person ceiling, 20 by default; 0 turns it off.
     assert.equal(findAll(view, (e) => e.attrs.name === "perPersonDaily")[0].attrs.min, "0");
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "-1" });
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Emails to one person per day must be a whole number of at least 0\./);
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "4" });
     assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, perPersonDaily: 4, trackClicks: true });
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "0" });
+    assert.equal(kernel.sending.perPersonDaily, 0);
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.match(textContent(byId(view, "sending-changes")), /Emails to one person per day turned off \(was 4\) by Owner/);
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Saved\./);
     const changes = textContent(byId(view, "sending-changes"));
@@ -1246,7 +1250,7 @@ describe("content frames, and the Business and Sending settings", () => {
       const mv = await m.shell.render(parseHash("#/settings/sending"));
       assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-sending").length, 0, role);
       assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per email send.*2,000/s);
-      assert.equal(textContent(byId(mv, "limit-perPersonDaily")), "Off", role);
+      assert.equal(textContent(byId(mv, "limit-perPersonDaily")), "20", role);
     }
   });
 

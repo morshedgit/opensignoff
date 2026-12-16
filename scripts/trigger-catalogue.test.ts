@@ -350,7 +350,7 @@ describe("the loop guard", () => {
       assert.equal(held.length, 1, JSON.stringify(log.slice(0, 5)));
       assert.match(held[0].message, new RegExp(`^An email of item ${t.item} to a contact was not sent\\. This person was already sent 3 emails in the last 24 hours, the most the Owner allows for one person \\(Settings, Sending limits\\)\\.$`));
     } finally {
-      assert.equal((await A.post("/settings/sending", { perPersonDaily: 0 }, owner)).status, 200);
+      assert.equal((await A.post("/settings/sending", { perPersonDaily: 20 }, owner)).status, 200);
     }
   });
 });

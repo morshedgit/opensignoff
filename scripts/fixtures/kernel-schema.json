@@ -1497,11 +1497,11 @@
    ["updated_at", "TEXT", 1, null, 0, 0],
    ["updated_by", "TEXT", 1, null, 0, 0],
    ["track_clicks", "INTEGER", 1, "1", 0, 0],
-   ["per_person_daily", "INTEGER", 1, "0", 0, 0]
+   ["per_person_daily", "INTEGER", 1, "20", 0, 0]
   ],
   "indexes": [],
   "foreignKeys": [],
-  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,track_clicks INTEGER NOT NULL DEFAULT 1,per_person_daily INTEGER NOT NULL DEFAULT 0)"
+  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,track_clicks INTEGER NOT NULL DEFAULT 1,per_person_daily INTEGER NOT NULL DEFAULT 20)"
  },
  "sends": {
   "columns": [
@@ -1566,7 +1566,18 @@
      ["contact_id", 0],
      ["at", 0]
     ],
-    "sql": "CREATE INDEX sends_contact_at ON sends(contact_id,at)WHERE status IN('sent','unknown')"
+    "sql": "CREATE INDEX sends_contact_at ON sends(contact_id,at)WHERE status IN('sending','sent','unknown')"
+   },
+   {
+    "name": "sends_event",
+    "unique": 0,
+    "origin": "c",
+    "partial": 1,
+    "columns": [
+     ["event_id", 0],
+     ["plugin", 0]
+    ],
+    "sql": "CREATE INDEX sends_event ON sends(event_id,plugin)WHERE event_id IS NOT NULL"
    },
    {
     "name": "sends_item",

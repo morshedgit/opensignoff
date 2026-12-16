@@ -30,7 +30,7 @@ import { contactEventSince } from "./contact-events.ts";
 import { getOwnFields } from "./contact-fields.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
-import { lineageKey, parseLineage, pluginLog, withPair, type Cause, type StoredEvent } from "./events.ts";
+import { LINEAGE_MAX, lineageRefusal, logOnce, parseLineage, pluginLog, withPair, type StoredEvent } from "./events.ts";
 import { walkFlow, type FlowOutcome } from "./flow-walk.ts";
 import { database } from "./schema.ts";
 import { installedPlugins } from "./registry.ts";
@@ -87,8 +87,9 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
       }
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
-      if (ev.lineage.includes(lineageKey(r.item_id, contactId))) {
-        await logCycleOnce(env, r.plugin, r.item_id, contactId, ev.event.eventId, ev.event.type);
+      const refused = lineageRefusal(ev.lineage, r.item_id, contactId);
+      if (refused) {
+        await logRefusedStart(env, refused, r.plugin, r.item_id, contactId, ev.event.eventId, ev.event.type);
         continue;
       }
       const frozen = JSON.parse(r.flow) as FrozenFlow;
@@ -102,28 +103,13 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
   return started;
 }
 
-// The Cause of a tag step's write (issue #322): the triggering event's chain
-// with the run's plugin on it, and the run's lineage, so the tag events it
-// raises keep the chain (another flow they start, and one that tags back,
-// is seen as the cycle it is).
-async function tagCause(env: KernelEnv, run: RunRow, lineage: string[]): Promise<Cause> {
-  const db = await database(env);
-  const ev = await db.prepare("SELECT root_id, depth, chain FROM events WHERE id = ?").bind(run.event_id).first<{ root_id: string; depth: number; chain: string }>();
-  const chain = ev ? (JSON.parse(ev.chain) as string[]) : [];
-  return { rootId: ev?.root_id ?? run.event_id, depth: ev?.depth ?? 0, chain: chain.includes(run.plugin) ? chain : [...chain, run.plugin], eventId: run.event_id, lineage };
-}
-
 // One plain line per refused start; an event delivered twice logs it once.
-async function logCycleOnce(env: KernelEnv, plugin: string, item: string, contactId: string, eventId: string, type: string): Promise<void> {
-  try {
-    const db = await database(env);
-    const data = { item, contactId, eventId };
-    const told = await db.prepare("SELECT 1 AS x FROM plugin_log WHERE plugin = ? AND kind = 'flow.cycle' AND data = ? LIMIT 1").bind(plugin, JSON.stringify(data)).first();
-    if (told) return;
-    await log(env, plugin, "flow.cycle", `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.`, data);
-  } catch (err) {
-    console.error(`could not log a refused flow start of ${plugin}: ${errorMessage(err)}`);
-  }
+async function logRefusedStart(env: KernelEnv, why: "cycle" | "runaway", plugin: string, item: string, contactId: string, eventId: string, type: string): Promise<void> {
+  const message =
+    why === "cycle"
+      ? `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.`
+      : `A flow did not start for a contact: the ${type} event that would start it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway.`;
+  await logOnce(env, plugin, "flow.cycle", message, { item, contactId, eventId });
 }
 
 // One run: the row first (unique on item, event and person, and one running
@@ -330,7 +316,8 @@ async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Pro
         env,
         run.plugin,
         { ...(contact.email ? { email: contact.email } : { phone: contact.phone! }), ...(action.add ? { tags: action.add } : {}), ...(action.remove ? { removeTags: action.remove } : {}) },
-        await tagCause(env, run, ref.lineage),
+        null,
+        ref.lineage,
       );
     },
     holds: (c, since, sinceOf) => conditionHolds(env, run, c, since, sinceOf),

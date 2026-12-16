@@ -41,7 +41,7 @@ import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-sear
 import { trackedEmail } from "./engagement.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
-import { lineageKey, mayReceiveNow, parseLineage, pluginLog, withPair, type Cause } from "./events.ts";
+import { LINEAGE_MAX, lineageRefusal, logOnce, mayReceiveNow, parseLineage, pluginLog, withPair, type Cause } from "./events.ts";
 import { imagesOf, type Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
 import { installedPlugins } from "./registry.ts";
@@ -630,11 +630,17 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   }
   // Cycle detection (issue #322, events.ts "Lineage"): a send of this item
   // to this person is refused when the event that caused it was itself set
-  // off by this item for this person (its own email, or what that led to).
+  // off by this item for this person (its own email, or what that led to),
+  // or when the chain is a runaway (LINEAGE_MAX). One log line per event.
   const lineage = cause?.lineage ?? [];
-  if (lineage.includes(lineageKey(item.id, to as string))) {
-    await logCycle(env, plugin, "send.cycle", `An email of item ${item.id} to a contact was not sent: the event that would send it was caused by this item's own earlier email or run for the same person, so sending it would start a loop.`, { item: item.id, contactId: to, eventId: cause?.eventId ?? null });
-    bad("this event was caused by this item's own earlier email or run for this contact, so sending it again would start a loop");
+  const refused = lineageRefusal(lineage, item.id, to as string);
+  if (refused) {
+    const why =
+      refused === "cycle"
+        ? "the event that would send it was caused by this item's own earlier email or run for the same person, so sending it would start a loop"
+        : `the event that would send it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway`;
+    await logOnce(env, plugin, "send.cycle", `An email of item ${item.id} to a contact was not sent: ${why}.`, { item: item.id, contactId: to, eventId: cause?.eventId ?? null });
+    bad(why);
   }
   // Issue #297: every address of a file the approval pinned names the
   // version it was approved with, whatever version the plugin wrote; one
@@ -725,10 +731,15 @@ export async function logCycle(env: KernelEnv, plugin: string, kind: string, mes
 }
 
 // The Owner's ceiling (issue #322, send-limits.ts perPersonDaily): emails
-// sent to this contact in the last 24 hours, over every plugin and item.
-async function sentToPersonToday(env: KernelEnv, contactId: string): Promise<number> {
+// sent to this contact in the last 24 hours, over every plugin and item,
+// and those being sent right now (another delivery run's claimed email,
+// timed by its lease), this one left out.
+async function sentToPersonToday(env: KernelEnv, contactId: string, self: string): Promise<number> {
   const db = await database(env);
-  const r = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE contact_id = ? AND status IN ('sent', 'unknown') AND at > ?").bind(contactId, new Date(Date.now() - 86_400_000).toISOString()).first<{ n: number }>();
+  const r = await db
+    .prepare("SELECT COUNT(*) AS n FROM sends WHERE contact_id = ? AND status IN ('sending', 'sent', 'unknown') AND id <> ? AND COALESCE(at, lease) > ?")
+    .bind(contactId, self, new Date(Date.now() - 86_400_000).toISOString())
+    .first<{ n: number }>();
   return r?.n ?? 0;
 }
 
@@ -804,7 +815,7 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
   // not held for the next day: what a runaway chain would send is not
   // worth sending late.
   const ceiling = (await sendingSettings(env)).perPersonDaily;
-  if (ceiling > 0 && (await sentToPersonToday(env, contact.id)) >= ceiling) {
+  if (ceiling > 0 && (await sentToPersonToday(env, contact.id, s.id)) >= ceiling) {
     const why = ceilingText(ceiling);
     await settle("skipped", why);
     await logCycle(env, s.plugin, "send.ceiling", `An email of item ${s.item_id} to a contact was not sent. ${why}`, { item: s.item_id, sendId: s.id, contactId: contact.id, ceiling });

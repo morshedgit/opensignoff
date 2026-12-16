@@ -65,6 +65,17 @@ export type Cause = { rootId: string; depth: number; chain: string[]; eventId: s
 // no-echo rule and the budgets: an event raised by a send (its timeline
 // entry, the engagement with it) carries the send's lineage with no Cause.
 export const lineageKey = (item: string, contact: string): string => `${item}|${contact}`;
+// The most pairs one lineage holds. A chain longer than this, with no pair
+// repeated, is a runaway (many items setting each other off): the next run
+// or send is refused like a cycle. Working assumption: a real business
+// chain is a handful of steps (at least MAX_HOPS handler hops fit).
+export const LINEAGE_MAX = 32;
+// Why a run or send of `item` to `contact` under this lineage is refused:
+// "cycle" (the pair is already on it), "runaway" (it is full), or null.
+export function lineageRefusal(lineage: readonly string[], item: string, contact: string): "cycle" | "runaway" | null {
+  if (lineage.includes(lineageKey(item, contact))) return "cycle";
+  return lineage.length >= LINEAGE_MAX ? "runaway" : null;
+}
 export const withPair = (lineage: readonly string[], item: string, contact: string): string[] => {
   const k = lineageKey(item, contact);
   return lineage.includes(k) ? [...lineage] : [...lineage, k];
@@ -133,6 +144,19 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
     .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(crypto.randomUUID(), plugin, new Date().toISOString(), kind, message, data === undefined ? null : JSON.stringify(data))
     .run();
+}
+
+// One log line per (plugin, kind, data): a refusal met again when an event
+// is delivered twice is not logged twice (issue #322). A failure to write
+// it never changes the refusal.
+export async function logOnce(env: KernelEnv, plugin: string, kind: string, message: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    const db = await database(env);
+    const told = await db.prepare("SELECT 1 AS x FROM plugin_log WHERE plugin = ? AND kind = ? AND data = ? LIMIT 1").bind(plugin, kind, JSON.stringify(data)).first();
+    if (!told) await pluginLog(env, plugin, kind, message, data);
+  } catch (err) {
+    console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err)}`);
+  }
 }
 
 // Plugin log kinds the Owner needs to find later: a cut event chain and a
@@ -302,9 +326,16 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
     if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `Plugin ${causedBy} made more than ${WRITE_EVENT_LIMIT_PER_MINUTE} CRM writes in a minute. The event ${type} was not delivered; the write itself was saved.`;
     if (!outside && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
+  // A handler's own sends in this call (issue #322): the emails it sent
+  // while handling the event are on the chain of what it raises next.
+  let lin = [...(lineage ?? cause?.lineage ?? [])];
+  if (cause && causedBy && lineage === undefined) {
+    const own = (await db.prepare("SELECT item_id, contact_id FROM sends WHERE event_id = ? AND plugin = ?").bind(cause.eventId, causedBy).all<{ item_id: string; contact_id: string }>()).results;
+    for (const s of own) lin = withPair(lin, s.item_id, s.contact_id);
+  }
   await db
     .prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(eventId, type, source, text, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut ? "cut" : "delivering", JSON.stringify(lineage ?? cause?.lineage ?? []))
+    .bind(eventId, type, source, text, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut ? "cut" : "delivering", JSON.stringify(lin))
     .run();
   if (cut) {
     // The event a follower follows was already recorded and told.

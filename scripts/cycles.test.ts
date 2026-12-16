@@ -21,7 +21,7 @@ import { payloadDigest } from "../src/shell/digest.ts";
 import { signProviderBody } from "../worker/kernel/suppression.ts";
 import type { Flow } from "../contract/v0/flow.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, askMail, bundle, sendMail, setBusiness, type Mail, type Session } from "./kit.ts";
+import { api, askMail, bundle, probeWorker, sendMail, setBusiness, type Mail, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
 const tag = process.pid % 1000;
@@ -53,6 +53,45 @@ function cyclePlugin(name: string): Record<string, string> {
   return { ...b, "manifest.json": JSON.stringify(m) };
 }
 
+// A plugin whose handler sends under every active item of its kind
+// "ondeliv" (on email.delivered) to the event's contact, twice per event (a
+// second try, as a retried handler would), noting "<item name>|<result>".
+const H = `cyc-h${tag}`;
+function handlerPlugin(): Record<string, string> {
+  const worker = probeWorker().replace(
+    "export default {\n  actions: {",
+    `async function on(e: any, ctx: any) {
+  const p = e.payload.value;
+  for (const t of (await ctx.env.STORE.list("${H}.ondeliv")).things) {
+    const s = await ctx.env.GATE.status(t.id);
+    if (s?.state !== "active") continue;
+    for (let i = 0; i < 2; i++) {
+      const out = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: t.name, html: "<p>Hi</p>", text: "Hi" }).then((r: any) => r.status, (err: any) => "refused: " + err.message);
+      ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", t.name + "|" + out);
+    }
+  }
+}
+export default {
+  events: { "email.delivered": on },
+  actions: {`,
+  );
+  const b = bundle({ name: H, scopes: ["gate.send", "events.subscribe"], mail: true, events: { subscribes: ["email.delivered"] }, worker });
+  const m = JSON.parse(b["manifest.json"]);
+  m.store.kinds.push({
+    name: "ondeliv",
+    title: "On delivery",
+    plural: "On deliveries",
+    fields: [
+      { name: "subject", title: "Subject", type: "text", required: true },
+      { name: "html", title: "HTML", type: "longtext", required: true },
+      { name: "text", title: "Text", type: "longtext", required: true },
+      { name: "trigger", title: "Trigger", type: "json", required: true },
+    ],
+    approval: { purpose: "marketing", card: { fields: ["subject", "text"] }, on: { event: "email.delivered", filter: "trigger" } },
+  });
+  return { ...b, "manifest.json": JSON.stringify(m) };
+}
+
 before(async () => {
   k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN } });
   A = api(k);
@@ -61,7 +100,7 @@ before(async () => {
   const s = await A.post("/settings/provider-events/generic/secret", {}, owner);
   assert.equal(s.status, 200, JSON.stringify(s.body));
   secret = s.body.secret;
-  for (const b of [cyclePlugin(P), cyclePlugin(Q), bundle({ name: TAGGER, scopes: ["crm.contacts.write"] })]) {
+  for (const b of [cyclePlugin(P), cyclePlugin(Q), handlerPlugin(), bundle({ name: TAGGER, scopes: ["crm.contacts.write"] })]) {
     const res = await k.post("/test/plugins/install", { bundle: b });
     assert.equal(res.status, 202, JSON.stringify(res.body));
     const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
@@ -190,6 +229,31 @@ describe("cycle detection (issue #322)", () => {
     await sleep(1000);
     assert.deepEqual((await subjects(P, c.email)).filter((s) => s === "Glad it arrived").length, 2, "once per triggering event");
     assert.equal((await runs(d.item)).length, 2);
+  });
+
+  test("a handler's item on its own email.delivered: sent once, then its own email's delivery is refused with one log line", async () => {
+    const c = await person();
+    const item = (await stubOk(H, "STORE", "save", [`${H}.ondeliv`, { name: "Arrived", data: { subject: "Arrived", html: "<p>Hi</p>", text: "Hi", trigger: "*" } }])).id;
+    const { approvalId } = await stubOk(H, "GATE", "ask", [{ item }]);
+    await approve(approvalId);
+    await sleep(1100);
+    const m = await mailTo(H, c.id, "News from the handler plugin");
+    await delivered(c.email, await providerRef(m.approvalId, c.id));
+    const notes = async () => ((await k.post(`/test/plugins/${H}/actions/sql`, { input: { s: "SELECT body FROM notes ORDER BY id" } })).body.result.value as { body: string }[]).map((x) => x.body);
+    await until("the first delivery handled", async () => ((await notes()).length >= 2 ? true : null));
+    assert.equal((await notes())[0], "Arrived|sent");
+    assert.match((await notes())[1], /^Arrived\|refused: this item was already sent for this email\.delivered event/);
+    // The item's own email is delivered: both tries are refused as a loop.
+    await delivered(c.email, await providerRef(approvalId, c.id));
+    const got = await until("the own delivery handled", async () => {
+      const n = await notes();
+      return n.length >= 4 ? n : null;
+    });
+    for (const x of got.slice(2)) assert.match(x, /^Arrived\|refused: the event that would send it was caused by this item's own earlier email or run for the same person, so sending it would start a loop$/);
+    const lines = ((await A.get(`/plugins/${H}/log`, owner)).body.log as { kind: string; message: string; data: any }[]).filter((l) => l.kind === "send.cycle" && l.data?.item === item);
+    assert.equal(lines.length, 1, "one line for the event, however often the handler tried");
+    assert.match(lines[0].message, new RegExp(`^An email of item ${item} to a contact was not sent: the event that would send it was caused by this item's own earlier email`));
+    assert.deepEqual((await subjects(H, c.email)).filter((x) => x === "Arrived"), ["Arrived"]);
   });
 
   test("item A's click starts item B", async () => {

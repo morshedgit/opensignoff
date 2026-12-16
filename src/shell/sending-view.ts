@@ -24,7 +24,7 @@ const FIELDS: readonly { name: SendingSettingName; label: string; help: string; 
     name: "perPersonDaily",
     label: "Emails to one person per day",
     min: 0,
-    help: "The most emails one person is sent in 24 hours, over every plugin and automation; 0 is off. A backstop against automations that set each other off: an email over it is not sent, and the plugin's log says so.",
+    help: "The most emails one person is sent in 24 hours, over every plugin and automation; 20 by default, 0 is off. A backstop against automations that set each other off: an email over it is not sent, and the plugin's log says so.",
   },
 ];
 
@@ -118,6 +118,8 @@ export class SendingView {
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
                 c.setting === "trackClicks"
                   ? `: ${TRACK_LABEL} turned ${c.to === 1 ? "on" : "off"} by `
+                  : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
+                  ? `: ${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`} by `
                   : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
                 c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by,
               ),

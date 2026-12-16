@@ -476,7 +476,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     identity: null as FakeKernel["identity"],
     emailSender: null as FakeKernel["emailSender"],
     emailCarrier: null as FakeKernel["emailCarrier"],
-    sending: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, perPersonDaily: 0, trackClicks: true } as FakeKernel["sending"],
+    sending: { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, perPersonDaily: 20, trackClicks: true } as FakeKernel["sending"],
     sendingChanges: [] as FakeKernel["sendingChanges"],
     // Issue #259: which plugin gives the theme and which the layout.
     appearance: { theme: null, layout: null } as { theme: string | null; layout: string | null },
@@ -810,7 +810,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       for (const [key, raw] of Object.entries(body) as [keyof FakeKernel["sending"], number | boolean][]) {
         const from = Number(state.sending[key]);
         const v = Number(raw);
-        if (from !== v) state.sendingChanges.unshift({ at: iso(), by: users[0].id, byName: "Owner", setting: key, from, to: v, raised: v > from });
+        if (from !== v) state.sendingChanges.unshift({ at: iso(), by: users[0].id, byName: "Owner", setting: key, from, to: v, raised: key === "perPersonDaily" && (from === 0 || v === 0) ? v === 0 : v > from });
         (state.sending as Record<string, number | boolean>)[key] = raw;
       }
       return json(200, { settings: { ...state.sending, updatedAt: iso(), updatedBy: users[0].id }, sentToday: 12, changes: state.sendingChanges });
