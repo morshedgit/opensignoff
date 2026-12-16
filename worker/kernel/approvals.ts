@@ -13,11 +13,11 @@ import { DurableObject } from "cloudflare:workers";
 import type { ApprovalState as ContractApprovalState, ApprovalStatus, ApprovalTicket } from "../../contract/v0/types.ts";
 import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
-import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
 import { gatewayFetch, gatewayTimeoutMs, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
-import { shellLookups, shellPeople, type ShellLookups } from "./approval-view.ts";
+import { bundleNamed, kindOfScope, lineOf, preloadUsers, shellLookups, shellPeople, withInstalled, type ApprovalLine, type ShellLookups } from "./approval-view.ts";
 export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
@@ -138,6 +138,60 @@ export function toStatus(a: Approval): ApprovalStatus {
   };
 }
 
+// Which tickets a query of the queue keeps (list, summaries, counts).
+export type Who = { userId: string; role: User["role"]; view: "decide" | "requested" | "read" };
+export type ListQuery = { plugin?: string; scope?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; who?: Who; before?: { createdAt: string; id: string }; newestFirst?: boolean };
+
+// mayDecide, requestedBy and ranBy as SQL (issue #331): the same tickets,
+// so a count never differs from its list and a page is never cut short.
+function whoSql(who: Who): [string, string[]] {
+  const decide: [string, string[]] =
+    who.role === "owner"
+      ? ["1 = 1", []]
+      : who.role === "marketer"
+        ? [`(scope IN (${MARKETER_SCOPES.map(() => "?").join(", ")}) OR (scope = 'approvals.request' AND approver = ?))`, [...MARKETER_SCOPES, who.userId]]
+        : ["(scope = 'approvals.request' AND approver = ?)", [who.userId]];
+  const requested: [string, string[]] = ["(requested_by = ? OR run_by = ?)", [who.userId, who.userId]];
+  if (who.view === "decide") return decide;
+  if (who.view === "requested") return requested;
+  return [`(${decide[0]} OR ${requested[0]})`, [...decide[1], ...requested[1]]];
+}
+
+function whereOf(filter: ListQuery): [string, string[]] {
+  const where: string[] = [];
+  const args: string[] = [];
+  if (filter.plugin !== undefined) (where.push("plugin = ?"), args.push(filter.plugin));
+  if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
+  if (filter.scope !== undefined) (where.push("scope = ?"), args.push(filter.scope));
+  if (filter.state !== undefined) (where.push("state = ?"), args.push(filter.state));
+  if (filter.who !== undefined) {
+    const [w, a] = whoSql(filter.who);
+    where.push(w);
+    args.push(...a);
+  }
+  if (filter.before !== undefined) {
+    where.push(filter.newestFirst ? "(created_at < ? OR (created_at = ? AND id < ?))" : "(created_at > ? OR (created_at = ? AND id > ?))");
+    args.push(filter.before.createdAt, filter.before.createdAt, filter.before.id);
+  }
+  return [where.length ? `WHERE ${where.join(" AND ")}` : "", args];
+}
+
+function listSql(select: string, filter: ListQuery): [string, string[]] {
+  const [where, args] = whereOf(filter);
+  const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
+  const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
+  return [`${select} FROM approvals ${where} ORDER BY ${order} LIMIT ${limit}`, args];
+}
+
+// One ticket as the approval list shows it (issue #331): no request, only
+// the line its heading is written from.
+export type ApprovalSummaryRow = Pick<Approval, "approvalId" | "plugin" | "scope" | "title" | "state" | "createdAt" | "expiresAt" | "approver" | "requestedBy" | "runBy" | "decidedAt" | "decidedBy" | "comment" | "withdrawnReason"> & {
+  failure?: ShellApproval["failure"];
+  // An install's or upgrade's bundle: the name and version it gives the plugin.
+  named: { displayName: string | null; version: string } | null;
+  line: ApprovalLine;
+};
+
 export type TicketParams = { approvalId: string; expiresAt: string };
 
 export class ApprovalQueue extends DurableObject<KernelEnv> {
@@ -222,28 +276,54 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   }
 
   // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
-  // `approver` keeps only tickets that name this user as approver.
-  // `requester` keeps only tickets this user asked for (requested_by) or
-  // whose send their action queued (run_by).
-  // `decider` keeps tickets that name this user as approver or have one of
-  // these scopes (a Marketer's sends, issue #165).
-  list(filter: { plugin?: string; scope?: string; state?: ApprovalState; limit?: number; pluginCreated?: boolean; approver?: string; requester?: string; decider?: { userId: string; scopes: string[] }; newestFirst?: boolean } = {}): Approval[] {
-    const where: string[] = [];
-    const args: string[] = [];
-    if (filter.plugin !== undefined) (where.push("plugin = ?"), args.push(filter.plugin));
-    if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
-    if (filter.scope !== undefined) (where.push("scope = ?"), args.push(filter.scope));
-    if (filter.state !== undefined) (where.push("state = ?"), args.push(filter.state));
-    if (filter.approver !== undefined) (where.push("approver = ?"), args.push(filter.approver));
-    if (filter.requester !== undefined) (where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester));
-    if (filter.decider !== undefined) {
-      where.push(`(approver = ?${filter.decider.scopes.map(() => " OR scope = ?").join("")})`);
-      args.push(filter.decider.userId, ...filter.decider.scopes);
-    }
-    const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
-    const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
-    const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ${limit}`;
+  // `who` keeps the tickets one user may decide ("decide": mayDecide), asked
+  // for or ran ("requested": requestedBy or ranBy) or either ("read":
+  // mayRead), in SQL, so a count and a page agree with the list (issue #331).
+  // `before` pages newest first: the tickets after that one.
+  list(filter: ListQuery = {}): Approval[] {
+    const [sql, args] = listSql("SELECT *", filter);
     return this.ctx.storage.sql.exec<Row>(sql, ...args).toArray().map(fromRow);
+  }
+
+  // Issue #331: the same tickets as list(), each as its summary: the facts
+  // its heading is written from (approval-view.ts lineOf), who asked and
+  // when, never the request itself. Built here, so no bundle, document or
+  // frozen flow crosses to the Worker.
+  summaries(filter: ListQuery = {}): ApprovalSummaryRow[] {
+    const [sql, args] = listSql("SELECT *", filter);
+    return this.ctx.storage.sql
+      .exec<Row>(sql, ...args)
+      .toArray()
+      .map((r) => {
+        const a = fromRow(r);
+        const failure = failureOf(a);
+        return {
+          approvalId: a.approvalId,
+          plugin: a.plugin,
+          scope: a.scope,
+          state: a.state,
+          title: a.title,
+          createdAt: a.createdAt,
+          expiresAt: a.expiresAt,
+          ...(a.approver ? { approver: a.approver } : {}),
+          ...(a.requestedBy ? { requestedBy: a.requestedBy } : {}),
+          ...(a.runBy ? { runBy: a.runBy } : {}),
+          ...(a.decidedAt ? { decidedAt: a.decidedAt } : {}),
+          ...(a.decidedBy ? { decidedBy: a.decidedBy } : {}),
+          ...(a.comment ? { comment: a.comment } : {}),
+          ...(failure ? { failure } : {}),
+          ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
+          named: a.scope === "kernel.install" || a.scope === "kernel.upgrade" ? bundleNamed(a.request) : null,
+          line: lineOf(a.scope, a.request),
+        };
+      });
+  }
+
+  // Issue #331: how many tickets, by state and scope, of those list() would
+  // return for this filter (no limit). Builds nothing.
+  counts(filter: Omit<ListQuery, "limit" | "before" | "newestFirst"> = {}): { state: ApprovalState; scope: string; n: number }[] {
+    const [where, args] = whereOf(filter);
+    return this.ctx.storage.sql.exec<{ state: ApprovalState; scope: string; n: number }>(`SELECT state, scope, COUNT(*) AS n FROM approvals ${where} GROUP BY state, scope`, ...args).toArray();
   }
 
   // The plugins with a pending ticket of this scope, such as an upgrade
@@ -390,7 +470,7 @@ export const approvalQueue = (env: KernelEnv) => env.APPROVAL_QUEUE.getByName("w
 // (MARKETER_SCOPES, issue #165). Any other user decides only
 // approvals.request tickets that name them as approver. Who asked for a
 // ticket or ran its action does not matter: role only (issue #213).
-export function mayDecide(user: Pick<User, "id" | "role">, a: Approval): boolean {
+export function mayDecide(user: Pick<User, "id" | "role">, a: Pick<Approval, "scope" | "approver">): boolean {
   if (user.role === "owner") return true;
   if (user.role === "marketer" && MARKETER_SCOPES.includes(a.scope)) return true;
   return a.scope === "approvals.request" && a.approver?.userId === user.id;
@@ -411,43 +491,60 @@ export const CORE_REQUESTER = "core";
 // Whether this user asked for this ticket themselves: request_approval over
 // MCP, or a plugin action they ran that called APPROVALS.request. They may
 // see it. Asking for it neither grants nor removes a decision (issue #213).
-export const requestedBy = (user: Pick<User, "id">, a: Approval): boolean => a.requestedBy?.userId === user.id;
+export const requestedBy = (user: Pick<User, "id">, a: Pick<Approval, "requestedBy">): boolean => a.requestedBy?.userId === user.id;
 
 // Whether this user ran the plugin action that queued this gated send
 // (issue #52). It never grants a decision.
-export const ranBy = (user: Pick<User, "id">, a: Approval): boolean => a.runBy?.userId === user.id;
+export const ranBy = (user: Pick<User, "id">, a: Pick<Approval, "runBy">): boolean => a.runBy?.userId === user.id;
 
 // Whether this user may read this ticket (its request, decision and outcome).
-export const mayRead = (user: Pick<User, "id" | "role">, a: Approval): boolean => mayDecide(user, a) || requestedBy(user, a) || ranBy(user, a);
+export const mayRead = (user: Pick<User, "id" | "role">, a: Pick<Approval, "scope" | "approver" | "requestedBy" | "runBy">): boolean => mayDecide(user, a) || requestedBy(user, a) || ranBy(user, a);
 
 type ListFilter = { state?: ApprovalState; plugin?: string };
-const LIST_LIMIT = 200;
-
-// The tickets a user may decide, newest first: the shell inbox's Waiting and
-// All tabs (GET /api/approvals) and the plugin page's ApprovalCard.
-export async function decidableApprovals(env: KernelEnv, user: Pick<User, "id" | "role">, filter: ListFilter = {}): Promise<Approval[]> {
-  // Not an Owner: only tickets that name this user as approver, and for a
-  // Marketer the sends they may decide.
-  const notOwner = user.role === "marketer" ? { decider: { userId: user.id, scopes: [...MARKETER_SCOPES] } } : { approver: user.id };
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, ...(user.role !== "owner" ? notOwner : {}) });
-  return rows.filter((a) => mayDecide(user, a));
+export const LIST_LIMIT = 200;
+// The most one page lists: LIST_LIMIT, or lower in a test.
+export function listLimit(env: { SPIKE_ROUTES?: string; TEST_APPROVALS_LIST_LIMIT?: string }): number {
+  if (testMode(env) && env.TEST_APPROVALS_LIST_LIMIT) {
+    const n = Number(env.TEST_APPROVALS_LIST_LIMIT);
+    if (Number.isInteger(n) && n > 0) return Math.min(n, LIST_LIMIT);
+  }
+  return LIST_LIMIT;
 }
 
-// The tickets this user asked for or whose send their action queued, newest
-// first, whether or not they may decide them: the inbox's "Requested by you"
-// tab (GET /api/approvals?view=requested), read only.
-export async function requestedApprovals(env: KernelEnv, user: Pick<User, "id">, filter: ListFilter = {}): Promise<Approval[]> {
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, requester: user.id });
-  return rows.filter((a) => requestedBy(user, a) || ranBy(user, a));
-}
+const whoOf = (user: Pick<User, "id" | "role">, view: Who["view"]): Who => ({ userId: user.id, role: user.role, view });
+const keeps = (user: Pick<User, "id" | "role">, view: Who["view"]) => (a: Pick<Approval, "scope" | "approver" | "requestedBy" | "runBy">) =>
+  view === "decide" ? mayDecide(user, a) : view === "requested" ? requestedBy(user, a) || ranBy(user, a) : mayRead(user, a);
 
 // Every ticket this user may read, newest first: MCP list_approvals.
 export async function readableApprovals(env: KernelEnv, user: Pick<User, "id" | "role">, filter: ListFilter = {}): Promise<Approval[]> {
-  const out = await decidableApprovals(env, user, filter);
-  const seen = new Set(out.map((a) => a.approvalId));
-  for (const a of await requestedApprovals(env, user, filter)) if (!seen.has(a.approvalId)) out.push(a);
-  out.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : x.approvalId < y.approvalId ? 1 : -1));
-  return out.slice(0, LIST_LIMIT);
+  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT, who: whoOf(user, "read") });
+  return rows.filter(keeps(user, "read"));
+}
+
+// Issue #331: one page of the tickets this user may decide ("decide": the
+// inbox's Waiting and All tabs, the plugin page's ApprovalCard, Home), asked
+// for or ran ("requested": "Requested by you", read only) or may read
+// ("read": Activity), newest first, as summaries. The SQL keeps exactly
+// these (whoSql); the check here is the same rule again. At most
+// LIST_LIMIT + 1: a full page and one more, to know whether another follows.
+export async function approvalSummaries(env: KernelEnv, user: Pick<User, "id" | "role">, view: Who["view"], filter: ListFilter & { limit?: number; before?: ListQuery["before"] } = {}): Promise<ApprovalSummaryRow[]> {
+  const rows = await approvalQueue(env).summaries({ ...filter, limit: Math.min(filter.limit ?? LIST_LIMIT, LIST_LIMIT + 1), newestFirst: true, who: whoOf(user, view) });
+  return rows.filter(keeps(user, view));
+}
+
+export const APPROVAL_STATES: readonly ApprovalState[] = ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn"];
+
+// Issue #331: how many tickets of a view there are in each state, and the
+// pending ones by kind (the card's payload.kind). One query; builds nothing.
+export async function approvalCounts(env: KernelEnv, user: Pick<User, "id" | "role">, view: Who["view"], filter: { plugin?: string } = {}): Promise<{ counts: Record<ApprovalState, number>; pendingByKind: Record<string, number> }> {
+  const rows = await approvalQueue(env).counts({ ...filter, who: whoOf(user, view) });
+  const counts = Object.fromEntries(APPROVAL_STATES.map((s) => [s, 0])) as Record<ApprovalState, number>;
+  const pendingByKind: Record<string, number> = {};
+  for (const r of rows) {
+    counts[r.state] = (counts[r.state] ?? 0) + r.n;
+    if (r.state === "pending") pendingByKind[kindOfScope(r.scope)] = (pendingByKind[kindOfScope(r.scope)] ?? 0) + r.n;
+  }
+  return { counts, pendingByKind };
 }
 
 // ---------------------------------------------------------------------------
@@ -482,7 +579,47 @@ export type ShellApproval = {
   // why it ended) and how many emails went out under it. Outside the
   // payload: it changes after the decision.
   standing?: { state: string; reason: string | null; sent: number };
+  // Issue #331: the facts the card's heading is written from, the same as
+  // the ticket's line in the list.
+  summary: ApprovalLine;
 };
+
+// Issue #331: one ticket in the approval list. What it is (the line), who
+// asked and when, its state and how it ended; never the payload, the digest
+// or the standing. The card loads the full ticket when it is opened, and
+// Approve is offered only on that.
+export type ShellApprovalSummary = Omit<ShellApproval, "payload" | "standing"> & {
+  // The ticket's title as the plugin or the requester wrote it.
+  title: { kind: "untrusted_text"; text: string; source: "plugin" | "form" };
+};
+
+export async function shellSummary(env: KernelEnv, s: ApprovalSummaryRow, viewer: Pick<User, "id">, lookups: ShellLookups): Promise<ShellApprovalSummary> {
+  const [{ plugin, requester, runner }, summary] = await Promise.all([shellPeople(env, s, viewer, lookups, s.named), withInstalled(env, s.plugin, s.line, lookups)]);
+  return {
+    approvalId: s.approvalId,
+    state: s.state,
+    scope: isKernelScope(s.scope) ? null : s.scope,
+    plugin,
+    title: { kind: "untrusted_text", text: s.title, source: s.plugin === CORE_REQUESTER ? "form" : "plugin" },
+    createdAt: s.createdAt,
+    expiresAt: s.expiresAt,
+    ...(s.decidedAt ? { decidedAt: s.decidedAt } : {}),
+    ...(s.decidedBy ? { decidedBy: s.decidedBy } : {}),
+    ...(s.comment ? { comment: s.comment.text } : {}),
+    ...(requester ? { requestedBy: requester } : {}),
+    ...(runner ? { runBy: runner } : {}),
+    ...(s.failure ? { failure: s.failure } : {}),
+    ...(s.withdrawnReason ? { withdrawnReason: s.withdrawnReason } : {}),
+    summary,
+  };
+}
+
+// A page of summaries: the plugins once, the people in one query.
+export async function shellSummaries(env: KernelEnv, rows: readonly ApprovalSummaryRow[], viewer: Pick<User, "id">): Promise<ShellApprovalSummary[]> {
+  const lookups = shellLookups();
+  await preloadUsers(env, rows.flatMap((r) => [r.requestedBy?.userId, r.runBy?.userId].filter((x): x is string => !!x)), lookups);
+  return Promise.all(rows.map((r) => shellSummary(env, r, viewer, lookups)));
+}
 
 const FAILED_REASON = "The approved action did not complete.";
 
@@ -566,19 +703,18 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
   }
 }
 
-// `summary` (the inbox list) leaves the documents out of a gate payload: the
-// card loads them in sandboxed frames.
-export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id"> & { role?: User["role"] }, opts: { summary?: boolean; lookups?: ShellLookups } = {}): Promise<{ approval: ShellApproval; digest: string }> {
-  const lookups = opts.lookups ?? shellLookups();
-  const full = await shellPayload(env, a);
-  const digest = await payloadDigest(full);
-  let payload = full;
-  if (opts.summary && "document" in full) {
-    const { document: _d, text: _t, ...rest } = full as Record<string, unknown>;
-    payload = rest;
-  }
-  const { plugin, requester, runner } = await shellPeople(env, a, viewer, lookups);
-  const standing = a.scope === SEND_SCOPE ? await standingOf(env, a.approvalId) : null;
+// One ticket in full: the card, opened. Its lookups (the payload's live
+// facts, the people, the standing of a send) run side by side.
+export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "id"> & { role?: User["role"] }): Promise<{ approval: ShellApproval; digest: string }> {
+  const lookups = shellLookups();
+  const [payload, { plugin, requester, runner }, standing, summary] = await Promise.all([
+    shellPayload(env, a),
+    shellPeople(env, a, viewer, lookups),
+    a.scope === SEND_SCOPE ? standingOf(env, a.approvalId) : null,
+    withInstalled(env, a.plugin, lineOf(a.scope, a.request), lookups),
+  ]);
+  const digest = await payloadDigest(payload);
+  const failure = failureOf(a);
   const approval: ShellApproval = {
     approvalId: a.approvalId,
     state: a.state,
@@ -592,9 +728,10 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
     ...(requester ? { requestedBy: requester } : {}),
     ...(runner ? { runBy: runner } : {}),
     payload,
-    ...(failureOf(a) ? { failure: failureOf(a) } : {}),
+    ...(failure ? { failure } : {}),
     ...(a.withdrawnReason ? { withdrawnReason: a.withdrawnReason } : {}),
     ...(standing ? { standing } : {}),
+    summary,
   };
   return { approval, digest };
 }

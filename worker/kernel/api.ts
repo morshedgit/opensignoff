@@ -24,7 +24,7 @@ import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/them
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { errorMessage, plugins, type KernelEnv, type Refusal } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -50,7 +50,8 @@ import { declaredFileFields, fileFieldConditions, fileFieldsView, fileFilters, s
 import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
-import { approvalQueue, type ApprovalState, decidableApprovals, decideApproval, mayDecide, mayRead, requestedApprovals, shellLookups, toShell, type Decision } from "./approvals.ts";
+import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
+import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, listLimit, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
@@ -141,7 +142,15 @@ api.use("*", async (c, next) => {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
     return refused;
   }
+  // Test-only (issue #331): count what this request asks of D1 and of the
+  // Durable Objects (query-count.ts).
+  const counts: Counts | null = testMode(c.env) && c.req.header(COUNT_HEADER) === "1" ? { d1: 0, objects: 0 } : null;
+  if (counts) c.env = countingEnv(c.env, counts);
   await next();
+  if (counts) {
+    c.res.headers.set("x-test-d1", String(counts.d1));
+    c.res.headers.set("x-test-objects", String(counts.objects));
+  }
   // Only the theme's stylesheet may be kept a minute (the same for everyone).
   if (!c.res.headers.get("cache-control")?.startsWith("public")) c.res.headers.set("cache-control", "no-store");
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
@@ -904,26 +913,56 @@ const STATES = ["pending", "approved", "rejected", "changes_requested", "expired
 const DECISIONS: Record<string, Decision> = { approve: "approved", reject: "rejected", request_changes: "changes_requested" };
 
 // `view=decide` (the default): the tickets this user may decide. The inbox's
-// Waiting and All tabs and the plugin page's ApprovalCard use it.
+// Waiting and All tabs, Home and the plugin page's ApprovalCard use it.
 // `view=requested` (issue #52): the tickets this user asked for or whose send
 // their plugin action queued, read only, whether or not they may decide them.
 // The inbox never offers a decision in this view, and the decision route
 // below still checks mayDecide, so reading a ticket never lets anyone decide it.
+const VIEWS = ["decide", "requested"] as const;
+const viewOf = (c: C): "decide" | "requested" | Response => {
+  const view = c.req.query("view") ?? "decide";
+  return (VIEWS as readonly string[]).includes(view) ? (view as "decide" | "requested") : apiError(400, "input.invalid", "view must be decide or requested.");
+};
+// A page's place: the last ticket of the page before, "<createdAt>_<id>".
+const CURSOR = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)_([A-Za-z0-9-]{1,100})$/;
+const PAGE_DEFAULT = 50;
+
+// Issue #331: one page of summaries, newest first. Each is what the ticket
+// is (its line), who asked and when, and its state; never its payload. The
+// card loads the full ticket (GET /approvals/:id) when it is opened. The
+// cost does not grow with the tickets: one call to the queue, the plugins
+// once and the people in one query. `next` is the cursor of the next page,
+// null on the last.
 route("GET", "/approvals", ANY_ROLE, async (c) => {
   const state = c.req.query("state") ?? "pending";
   if (state !== "all" && !STATES.includes(state as (typeof STATES)[number])) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired, withdrawn or all.");
-  const view = c.req.query("view") ?? "decide";
-  if (view !== "decide" && view !== "requested") return apiError(400, "input.invalid", "view must be decide or requested.");
+  const view = viewOf(c);
+  if (view instanceof Response) return view;
+  const limitText = c.req.query("limit");
+  const max = listLimit(c.env);
+  const limit = limitText === undefined ? Math.min(PAGE_DEFAULT, max) : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1 || limit > max) return apiError(400, "input.invalid", `limit must be a whole number from 1 to ${max}.`);
+  const cursor = c.req.query("cursor");
+  const at = cursor === undefined ? null : CURSOR.exec(cursor);
+  if (cursor !== undefined && !at) return apiError(400, "input.invalid", "cursor must be the next value of the page before.");
   const plugin = c.req.query("plugin");
   const user = c.get("user");
-  const filter = { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}) };
-  const rows = view === "requested" ? await requestedApprovals(c.env, user, filter) : await decidableApprovals(c.env, user, filter);
-  // Issue #93: a page sign-off is listed as a summary (no page, no D1 query),
-  // and the plugins and people are looked up once for the whole list.
-  const lookups = shellLookups();
-  const out = [];
-  for (const a of rows) out.push((await toShell(c.env, a, user, { summary: true, lookups })).approval);
-  return c.json({ approvals: out });
+  const filter = { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}), ...(at ? { before: { createdAt: at[1], id: at[2] } } : {}) };
+  // One more than the page, to know whether another follows.
+  const rows = await approvalSummaries(c.env, user, view, { ...filter, limit: limit + 1 });
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return c.json({ approvals: await shellSummaries(c.env, page, user), next: rows.length > limit && last ? `${last.createdAt}_${last.approvalId}` : null });
+});
+
+// Issue #331: how many tickets of a view wait and how many ended each way,
+// and the waiting ones by kind (a card's payload.kind). Builds nothing: the
+// menu's badge and Home read it on every page.
+route("GET", "/approvals/counts", ANY_ROLE, async (c) => {
+  const view = viewOf(c);
+  if (view instanceof Response) return view;
+  const plugin = c.req.query("plugin");
+  return c.json(await approvalCounts(c.env, c.get("user"), view, plugin ? { plugin } : {}));
 });
 
 // One ticket in full, for whoever may read it (issue #93): the inbox loads a

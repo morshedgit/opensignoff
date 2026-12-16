@@ -35,6 +35,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import { kindWithLayout } from "../../contract/v0/theme.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { sanitizeCard } from "../../worker/kernel/card-sanitizer.ts";
+import { asSummary, withLine } from "./approval-line.ts";
 
 // The bundle reader skips the plugin's tests/ folder (docs/contract.md
 // section 13).
@@ -488,13 +489,9 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   function queueGate(payload: Record<string, unknown>): string {
     return queueApproval(plugins.get("event-checkin")!.manifest, payload.kind === "page_publish" ? "gate.publish" : "gate.send", payload);
   }
-  // Like the kernel (approvals.ts toShell): the list leaves an email's or a
-  // page's document and text out.
-  const listed = (a: ApprovalRecord) => {
-    if (!("document" in a.payload)) return a;
-    const { document: _d, text: _t, ...rest } = a.payload;
-    return { ...a, payload: rest };
-  };
+  // Like the kernel (issue #331): the list is summaries, each ticket's line
+  // and never its payload; the full ticket comes with its line.
+  const listed = (a: ApprovalRecord) => asSummary(a);
 
   // The store (docs/store.md), as far as the shell uses it.
   async function storeRoutes(request: Request, path: string): Promise<Response> {
@@ -920,14 +917,26 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const state = url.searchParams.get("state") ?? "pending";
       const plugin = url.searchParams.get("plugin");
       // The fake Owner asked for nothing and ran no plugin action that queued a send.
-      if (url.searchParams.get("view") === "requested") return json(200, { approvals: [] });
+      if (url.searchParams.get("view") === "requested") return json(200, { approvals: [], next: null });
       const list = approvals.filter((a) => (state === "all" || a.state === state) && (!plugin || a.plugin.name === plugin));
-      return json(200, { approvals: [...list].reverse().map(listed) as never });
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      return json(200, { approvals: [...list].reverse().slice(0, limit).map(listed) as never, next: null });
+    }
+    if (request.method === "GET" && path === "/api/approvals/counts") {
+      const counts: Record<string, number> = { pending: 0, approved: 0, rejected: 0, changes_requested: 0, expired: 0, withdrawn: 0 };
+      const pendingByKind: Record<string, number> = {};
+      if (url.searchParams.get("view") !== "requested") {
+        for (const a of approvals) {
+          counts[a.state] = (counts[a.state] ?? 0) + 1;
+          if (a.state === "pending") pendingByKind[String(a.payload.kind)] = (pendingByKind[String(a.payload.kind)] ?? 0) + 1;
+        }
+      }
+      return json(200, { counts, pendingByKind });
     }
     if (request.method === "GET" && (match = m(/^\/api\/approvals\/([^/]+)$/))) {
       const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
       if (!a) return error(404, "approval.unknown", "No such approval.");
-      return json(200, { approval: a as never });
+      return json(200, { approval: withLine(a) as never });
     }
     // The document under the kernel's frame CSP: styled, or without styles.
     if (request.method === "GET" && (match = m(/^\/api\/approvals\/([^/]+)\/content(\/bare)?$/))) {
@@ -957,14 +966,14 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (a.state === "approved" && (a.payload.kind === "email_item" || a.payload.kind === "http_send")) sent.push({ approvalId: a.approvalId, payload: a.payload });
       // A send approval holds until withdrawn (worker/kernel/sends.ts).
       if (a.payload.kind === "email_item") a.standing = { state: a.state === "approved" ? "active" : a.state, reason: null, sent: 0 };
-      return json(200, { approval: a as never });
+      return json(200, { approval: withLine(a) as never });
     }
     if (request.method === "POST" && (match = m(/^\/api\/approvals\/([^/]+)\/withdraw$/))) {
       const a = approvals.find((x) => x.approvalId === decodeURIComponent(match![1]));
       if (!a || a.payload.kind !== "email_item") return error(404, "approval.unknown", "No such approval.");
       if (a.standing?.state !== "active") return error(409, "approval.not_active", "This approval is not active.");
       a.standing = { state: "withdrawn", reason: "Withdrawn by Owner.", sent: a.standing.sent };
-      return json(200, { approval: a as never });
+      return json(200, { approval: withLine(a) as never });
     }
     if (request.method === "GET" && (match = m(/^\/api\/assets\/([^/]+)$/))) {
       const asset = assets.get(decodeURIComponent(match[1]));

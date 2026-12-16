@@ -141,8 +141,12 @@ export function icon(name: string): VNode {
   return h("span", { class: `ic ic-${name}`, "aria-hidden": "true" });
 }
 
-function count(n: number | null): VNode | null {
-  return n ? h("span", { class: "count", title: "Waiting for a decision" }, String(n)) : null;
+// The Approvals badge: how many wait for this person's decision. Always
+// there, hidden at none, so the count read after the page is drawn can be
+// put in its place by its id (issue #331). The menu and the phone's top bar
+// each have one.
+export function waitingCount(n: number | null | undefined, id: "approvals-count" | "approvals-count-bar"): VNode {
+  return h("span", { class: "count", id, title: "Waiting for a decision", hidden: !n }, n ? String(n) : "");
 }
 
 // The Activity badge: how much work runs (issue #261). Always there, hidden
@@ -154,8 +158,8 @@ export function runningCount(n: number | null | undefined, id: "activity-count" 
 
 const here = (href: string, current: string) => (href === current ? { "aria-current": "page" } : {});
 
-function item(href: string, label: string, current: string, iconName: string, n: number | null = null, id?: string, badge?: VNode): VNode {
-  return h("li", {}, h("a", { class: "ni", href, id: id ?? null, ...here(href, current) }, icon(iconName), h("span", { class: "lab" }, label), badge ?? count(n)));
+function item(href: string, label: string, current: string, iconName: string, id?: string, badge?: VNode): VNode {
+  return h("li", {}, h("a", { class: "ni", href, id: id ?? null, ...here(href, current) }, icon(iconName), h("span", { class: "lab" }, label), badge ?? null));
 }
 
 // A kind a plugin keeps: its title as text. The plugin is named only in the
@@ -260,8 +264,8 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
       item("#/", "Home", current, "home"),
       item("#/contacts", "Contacts", current, "case"),
       item("#/media", "Media", current, "image"),
-      item("#/approvals", "Approvals", current, "check", frame.waiting),
-      item("#/activity", "Activity", current, "flow", null, "nav-activity", runningCount(frame.running, "activity-count")),
+      item("#/approvals", "Approvals", current, "check", undefined, waitingCount(frame.waiting, "approvals-count")),
+      item("#/activity", "Activity", current, "flow", "nav-activity", runningCount(frame.running, "activity-count")),
     ),
     menuSections(data, layoutOf(data)).map((s, i) => areaNode(s, i, current, frame.closedAreas ?? new Set())),
     unplaced.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, unplaced.map((k) => kindItem(k, current)))) : null,
@@ -295,7 +299,7 @@ export function topBar(crumbs: readonly Crumb[], frame: MenuFrame, mac = false):
       h("ol", {}, crumbs.map((c, i) => h("li", {}, c.href && i < last ? h("a", { href: c.href }, c.label) : h("span", i === last ? { "aria-current": "page" } : {}, c.label)))),
     ),
     h("button", { type: "button", class: "search-button", id: "search-button", "aria-haspopup": "dialog", "aria-keyshortcuts": mac ? "Meta+K" : "Control+K" }, icon("search"), h("span", { class: "lab" }, "Search"), h("kbd", {}, mac ? "⌘K" : "Ctrl K")),
-    h("a", { class: "button small phone-only", href: "#/approvals" }, "Approvals", count(frame.waiting)),
+    h("a", { class: "button small phone-only", href: "#/approvals" }, "Approvals", waitingCount(frame.waiting, "approvals-count-bar")),
     h("a", { class: "button small phone-only", href: "#/activity", "aria-label": "Activity" }, icon("flow"), runningCount(frame.running, "activity-count-bar")),
   );
 }

@@ -339,6 +339,10 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .panel-body > .plugin-text:first-child { margin-top: 4px; }
 /* Plugin text inside a kernel line, such as a send's kind and item name in its headline. */
 .plugin-text.inline { display: inline; padding: 0 4px; margin: 0; border-width: 1px; border-radius: 4px; }
+/* Issue #331: the card fields a kind declares, on an approval's closed line. */
+.line-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 0; font-size: 0.9em; }
+.line-fields dt { font-weight: 600; }
+.line-fields dd { margin: 0; overflow-wrap: anywhere; }
 .email-frame.large { height: min(75vh, 760px); min-height: 480px; }
 /* Summary, Section and field groups (plugin pages, a kind's screen). */
 .components > .summary, .components > .section { grid-column: 1 / -1; }

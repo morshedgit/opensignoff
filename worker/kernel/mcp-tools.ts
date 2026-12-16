@@ -30,7 +30,7 @@ import { ToolError, untrustedData, untrustedText, type McpTool, type ToolContext
 import { isPreviewId, PREVIEW_TTL_MS, previewSupervisor } from "./preview.ts";
 import { PREVIEW_CAP, PREVIEW_LOADS_PER_HOUR, releasePreview, reservePreview } from "./preview-cap.ts";
 import { livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
-import { askItem, SEND_SCOPE, SendInputError, standingOf, withdrawItemApproval } from "./sends.ts";
+import { askItem, SEND_SCOPE, SendInputError, standingOf, standingsOf, withdrawItemApproval } from "./sends.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
 import { DECLARED_TEXT, sendersFor } from "./senders.ts";
@@ -1098,8 +1098,13 @@ export const MCP_TOOLS: McpTool[] = [
     handler: async (a, ctx) => {
       const state = (a.state as string | undefined) ?? "pending";
       const rows = await readableApprovals(ctx.env, ctx.user, { ...(state !== "all" ? { state: state as Approval["state"] } : {}), ...(a.plugin ? { plugin: a.plugin as string } : {}) });
-      const approvals = [];
-      for (const x of rows) approvals.push(await withStanding(ctx, x, approvalView(x, false, ctx.user)));
+      // Issue #331: every send's standing in one lookup, not one per ticket.
+      const standings = await standingsOf(ctx.env, rows.filter((x) => x.scope === SEND_SCOPE).map((x) => x.approvalId));
+      const approvals = rows.map((x) => {
+        const view = approvalView(x, false, ctx.user);
+        const s = x.scope === SEND_SCOPE ? standings.get(x.approvalId) : undefined;
+        return s ? { ...view, standing: s } : view;
+      });
       return { inbox: inboxLink(ctx), approvals };
     },
   },

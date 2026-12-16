@@ -72,11 +72,15 @@ async function act(plugin: string, action: string, input: unknown = {}) {
 const logOf = async (plugin: string) => ((await act(plugin, "sql", { s: "SELECT what FROM log ORDER BY id" })).value as { what: string }[]).map((r) => r.what);
 const fakeLog = async (plugin: string) => (await k.get(`/test/fake-core/log?plugin=${plugin}`)).body.entries as { binding: string; method: string; args: any[] }[];
 
-// The shell's view of one approval, as the Owner (or `as`) sees it.
+// The shell's view of one approval, as the Owner (or `as`) sees it: listed,
+// then opened (the list is summaries, issue #331).
 async function shown(id: string, as: Session = owner) {
-  const r = await A.get("/approvals?state=all", as);
+  const r = await A.get("/approvals?state=all&limit=200", as);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  return (r.body.approvals as any[]).find((a) => a.approvalId === id);
+  if (!(r.body.approvals as any[]).some((a) => a.approvalId === id)) return undefined;
+  const one = await A.get(`/approvals/${id}`, as);
+  assert.equal(one.status, 200, JSON.stringify(one.body));
+  return one.body.approval;
 }
 async function decide(id: string, decision: string, opts: { as?: Session; comment?: string; digest?: string | null } = {}) {
   const as = opts.as ?? owner;
@@ -207,7 +211,8 @@ const runOf = async (plugin: string, id: string) => (await k.get(`/test/workflow
 async function pendingAsk(plugin: string, s: string): Promise<string> {
   return until(`the ask of ${s}`, async () => {
     const rows = (await A.get(`/approvals?plugin=${plugin}`, owner)).body.approvals as any[];
-    return rows.find((a) => a.scope === "approvals.request" && JSON.stringify(a.payload).includes(`Sale ${s}`))?.approvalId;
+    const asks = await Promise.all(rows.filter((a) => a.scope === "approvals.request").map((a) => shown(a.approvalId)));
+    return asks.find((a) => JSON.stringify(a?.payload).includes(`Sale ${s}`))?.approvalId;
   });
 }
 // The run's plain-English lines in the plugin log (Owner only), once `line`

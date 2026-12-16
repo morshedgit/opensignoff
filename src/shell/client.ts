@@ -280,7 +280,46 @@ export type ShellApproval = {
   // gate.send: whether the item's approval still holds (active), or why it
   // ended (kernel text), and how many emails went out under it.
   readonly standing?: { readonly state: string; readonly reason: string | null; readonly sent: number };
+  // Issue #331: the facts the heading is written from, the same as the
+  // ticket's line in the list.
+  readonly summary: ApprovalLine;
 };
+
+// Issue #331: what a ticket is, for its one-line heading, from the stored
+// request alone (worker/kernel/approval-view.ts lineOf). The list sends
+// these, never payloads. An item to send carries what its kind declares for
+// the card: its title, the item's name and the card fields (long values cut).
+export type ApprovalLine =
+  | {
+      readonly kind: "email_item";
+      readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
+      readonly purpose: string;
+      readonly on: FrozenTrigger | null;
+      readonly sender: { readonly address: string; readonly name: string | null } | null;
+      readonly recipients: number;
+      readonly flow: { readonly maxEmails: number } | null;
+      readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown; readonly cut?: true }[];
+    }
+  | { readonly kind: "page_publish"; readonly path: string; readonly title: string }
+  | { readonly kind: "http_send"; readonly method: string; readonly url: string }
+  | { readonly kind: "request" }
+  | { readonly kind: "plugin_install"; readonly version: string | null; readonly keptData: "restore" | "clean" | null }
+  | { readonly kind: "plugin_upgrade"; readonly version: string | null; readonly installedVersion: string | null; readonly rollback: { readonly restoredVersion: string; readonly fromVersion: string } | null }
+  | { readonly kind: "plugin_uninstall"; readonly fromVersion: string; readonly deleteData: boolean }
+  | { readonly kind: "sender_add"; readonly channel: string; readonly address: string; readonly everyone: boolean }
+  | { readonly kind: `unknown:${string}` };
+
+// Issue #331: one ticket in the approval list: its line, who asked and
+// when, its state and how it ended. Never its payload: nothing is approved
+// from a summary. The card loads the full ticket (getApproval) when opened.
+export type ShellApprovalSummary = Omit<ShellApproval, "payload" | "standing"> & {
+  readonly title: { readonly kind: "untrusted_text"; readonly text: string; readonly source: string };
+};
+
+// Issue #331: how many tickets of a view are in each state, and the waiting
+// ones by kind.
+export type ApprovalCounts = { readonly counts: Readonly<Record<ShellApprovalState, number>>; readonly pendingByKind: Readonly<Record<string, number>> };
+export type ApprovalPage = { approvals: ShellApprovalSummary[]; next: string | null };
 
 // The contract's states plus the kernel's "withdrawn" (issue #166): the
 // ticket's plugin was uninstalled before anyone decided it.
@@ -299,7 +338,8 @@ export type Decision = "approve" | "reject" | "request_changes";
 // `view`: "decide" (default) lists what the user may decide; "requested"
 // lists, read only, what they asked for or what their plugin action queued
 // (issue #52).
-export type ApprovalFilter = { readonly state?: ShellApprovalState | "all"; readonly plugin?: string; readonly view?: "decide" | "requested" };
+// `limit`: how many, newest first (the kernel's default is 50, at most 200).
+export type ApprovalFilter = { readonly state?: ShellApprovalState | "all"; readonly plugin?: string; readonly view?: "decide" | "requested"; readonly limit?: number };
 
 // Identity (docs/kernel.md section 2). Owner, Marketer or Staff.
 export type Role = "owner" | "marketer" | "staff";
@@ -501,7 +541,12 @@ export interface KernelClient {
   // { id } through the same route; the kernel says which rows' contactId
   // are contacts.
   runRelated(plugin: string, sources: readonly string[], id: string): Promise<RelatedOutcome>;
-  listApprovals(filter?: ApprovalFilter): Promise<ShellApproval[]>;
+  // Issue #331: summaries, never payloads; approvalCounts builds nothing.
+  listApprovals(filter?: ApprovalFilter): Promise<ShellApprovalSummary[]>;
+  // One page and where the next starts (null on the last): the inbox
+  // follows `next` as `cursor` to reach every ticket.
+  listApprovalPage(filter?: ApprovalFilter & { cursor?: string }): Promise<ApprovalPage>;
+  approvalCounts(view?: "decide" | "requested"): Promise<ApprovalCounts>;
   // One ticket in full (issue #93): the inbox opens an email or a page
   // sign-off with it.
   getApproval(approvalId: string): Promise<ShellApproval>;
@@ -675,6 +720,18 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     return parsed as T;
   }
 
+  async function approvalPage(filter: ApprovalFilter & { cursor?: string } = {}): Promise<ApprovalPage> {
+    const q = new URLSearchParams();
+    if (filter.state) q.set("state", filter.state);
+    if (filter.plugin) q.set("plugin", filter.plugin);
+    if (filter.view && filter.view !== "decide") q.set("view", filter.view);
+    if (filter.limit !== undefined) q.set("limit", String(filter.limit));
+    if (filter.cursor) q.set("cursor", filter.cursor);
+    const qs = q.toString();
+    const page = await call<ApprovalPage>("GET", `/approvals${qs ? "?" + qs : ""}`);
+    return { approvals: page.approvals, next: page.next ?? null };
+  }
+
   return {
     kernelContract: () => kernelContract,
     async me() {
@@ -803,12 +860,11 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return { outcomes: outcomes(sources, r.results), contacts: Array.isArray(r.contacts) ? r.contacts.filter((c): c is string => typeof c === "string") : [] };
     },
     async listApprovals(filter = {}) {
-      const q = new URLSearchParams();
-      if (filter.state) q.set("state", filter.state);
-      if (filter.plugin) q.set("plugin", filter.plugin);
-      if (filter.view && filter.view !== "decide") q.set("view", filter.view);
-      const qs = q.toString();
-      return (await call<{ approvals: ShellApproval[] }>("GET", `/approvals${qs ? "?" + qs : ""}`)).approvals;
+      return (await approvalPage(filter)).approvals;
+    },
+    listApprovalPage: approvalPage,
+    async approvalCounts(view = "decide") {
+      return call<ApprovalCounts>("GET", `/approvals/counts${view !== "decide" ? `?view=${view}` : ""}`);
     },
     async getApproval(approvalId) {
       return (await call<{ approval: ShellApproval }>("GET", `/approvals/${seg(approvalId)}`)).approval;

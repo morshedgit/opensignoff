@@ -100,7 +100,9 @@ describe("the kernel with only OS_ names (embedded entry)", () => {
     const req = await mcpCall(send, token, "request_install", { bundle: exampleBundle() });
     assert.equal(req.status, "pending_approval", JSON.stringify(req));
     const inbox = await send(`${APP}/api/approvals?state=all`, { headers: { cookie } });
-    const item = inbox.json.approvals.find((a: { approvalId: string }) => a.approvalId === req.approvalId);
+    assert.ok(inbox.json.approvals.some((a: { approvalId: string }) => a.approvalId === req.approvalId));
+    // The list is summaries (issue #331): the card shown is the full ticket.
+    const item = (await send(`${APP}/api/approvals/${req.approvalId}`, { headers: { cookie } })).json.approval;
     assert.ok(item, inbox.text);
     const decided = await send(`${APP}/api/approvals/${req.approvalId}/decision`, { body: { decision: "approve", shownDigest: await payloadDigest(item.payload) }, headers: { cookie } });
     assert.equal(decided.status, 200, decided.text);

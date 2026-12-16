@@ -9,7 +9,7 @@
 // still show.
 import { failureView, headlineNode } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import type { KernelClient, ShellApproval, WorkspaceUser } from "./client.ts";
+import type { KernelClient, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import type { HomeCardDef } from "./nav.ts";
@@ -38,7 +38,10 @@ export class HomeView {
 
   async #waiting(): Promise<VNode> {
     try {
-      const pending = await this.#o.client.listApprovals({ state: "pending" });
+      // Issue #331: the number from the counts, the first few from a short
+      // list of summaries, side by side.
+      const [counted, pending] = await Promise.all([this.#o.client.approvalCounts(), this.#o.client.listApprovals({ state: "pending", limit: WAITING_SHOWN })]);
+      const waiting = counted.counts.pending;
       const fmt = (iso: string) => formatValue(iso, "datetime", this.#o.format);
       // What waits, as the kernel's own one-line description of each (the
       // same line that heads its card in the inbox). The inbox shows the
@@ -57,8 +60,8 @@ export class HomeView {
           "div",
           { class: "card stat", id: "home-waiting" },
           h("small", { class: "muted" }, "Waiting for a decision"),
-          h("p", { class: "stat-value" }, String(pending.length)),
-          h("a", { href: "#/approvals" }, pending.length ? "Open the approval inbox" : "Nothing waits"),
+          h("p", { class: "stat-value" }, String(waiting)),
+          h("a", { href: "#/approvals" }, waiting ? "Open the approval inbox" : "Nothing waits"),
         ),
         rows.length ? h("ul", { class: "queue", id: "home-waiting-list" }, rows) : null,
       );
@@ -88,8 +91,8 @@ export class HomeView {
 
   async #failures(): Promise<VNode> {
     try {
-      const approved = await this.#o.client.listApprovals({ state: "approved" });
-      const failed = approved.filter((a: ShellApproval) => failureView(a) !== null);
+      const approved = await this.#o.client.listApprovals({ state: "approved", limit: 200 });
+      const failed = approved.filter((a: ShellApprovalSummary) => failureView(a) !== null);
       return h(
         "div",
         { class: "card", id: "home-failures" },
@@ -109,6 +112,18 @@ export class HomeView {
     }
   }
 
+  // A card's query through the read-only queries route (issue #331: a
+  // read, so the client cache keeps what it holds), or as an action where
+  // the client has no such route.
+  async #query(plugin: string, source: string): Promise<unknown> {
+    const { client } = this.#o;
+    if (!client.runQueries) return client.runAction(plugin, source, {});
+    const got = (await client.runQueries(plugin, [source]))[source];
+    if (!got) throw new Error("The plugin did not answer this query.");
+    if (!got.ok) throw got.error;
+    return got.result;
+  }
+
   async #pluginCard(c: HomeCardDef): Promise<VNode> {
     const id = `home-card-${c.plugin}-${c.def.id}`;
     const name = reveal(c.pluginName, { newlines: false });
@@ -123,7 +138,7 @@ export class HomeView {
       const late = new Promise<never>((_, no) => {
         timer = setTimeout(() => no(new Error(`The plugin did not answer within ${limit / 1000} seconds.`)), limit);
       });
-      const result = await Promise.race([this.#o.client.runAction(c.plugin, c.def.source, {}), late]).finally(() => clearTimeout(timer));
+      const result = await Promise.race([this.#query(c.plugin, c.def.source), late]).finally(() => clearTimeout(timer));
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
       return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false })));
     } catch (err) {

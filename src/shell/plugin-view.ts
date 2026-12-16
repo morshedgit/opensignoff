@@ -4,7 +4,7 @@
 //
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
-import type { KernelClient, PluginUi, ShellApproval, WorkspaceUser } from "./client.ts";
+import type { KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
@@ -315,7 +315,7 @@ export class PluginView {
         case "StatCard":
           return this.#stat(def, got.value);
         case "ApprovalCard":
-          return this.#approvals(def, got.value as ShellApproval[]);
+          return this.#approvals(def, got.value as ShellApprovalSummary[]);
         case "Summary":
           return this.#summary(def, got.value);
       }
@@ -525,7 +525,7 @@ export class PluginView {
 
   // ---------------------------------------------------------------- ApprovalCard
 
-  #approvals(def: ApprovalCardDef, approvals: ShellApproval[]): VNode {
+  #approvals(def: ApprovalCardDef, approvals: ShellApprovalSummary[]): VNode {
     const items = approvals.length
       ? h(
           "ul",

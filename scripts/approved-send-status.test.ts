@@ -63,8 +63,9 @@ async function queue(s: Session, path: string): Promise<string> {
 }
 
 async function approve(s: Session, id: string) {
-  const card = ((await A.get("/approvals?state=pending", s)).body.approvals as any[]).find((a) => a.approvalId === id);
-  assert.ok(card);
+  assert.ok(((await A.get("/approvals?state=pending", s)).body.approvals as any[]).some((a) => a.approvalId === id));
+  // The list is summaries (issue #331): the card shown is the full ticket.
+  const card = (await A.get(`/approvals/${id}`, s)).body.approval;
   const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, s);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.approval;

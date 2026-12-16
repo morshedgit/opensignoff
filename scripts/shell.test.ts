@@ -12,7 +12,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
-import { ApprovalInbox, approvalProblems, bundleView, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
+import { ApprovalInbox, type InboxFilter, approvalProblems, bundleView, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
 import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
 import { httpClient, KernelApiError, type KernelClient } from "../src/shell/client.ts";
@@ -22,6 +22,7 @@ import { diffLines, hunks } from "../src/shell/diff.ts";
 import { replaceById, showOpenTabs, toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView, QUERY_BATCH } from "../src/shell/plugin-view.ts";
 import { frameTables, parseHash, Shell, type ShellOptions } from "../src/shell/routes.ts";
+import { cachedClient, ClientCache } from "../src/shell/cache.ts";
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
@@ -30,6 +31,7 @@ import { openPalette, paletteKey, paletteView, typePalette, type PaletteItem, ty
 import { SCOPES } from "../contract/v0/validate.ts";
 import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, marketingBundles, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
+import { asSummary, withLine } from "./fixtures/approval-line.ts";
 import { menuSections } from "../src/shell/nav.ts";
 import { ICON_TONES, initials, pluginIcon, toneOf } from "../src/shell/icon.ts";
 import { pluginTile } from "../src/shell/plugins-home.ts";
@@ -69,6 +71,49 @@ async function setup(): Promise<{ kernel: FakeKernel; client: KernelClient; shel
   return { kernel, client, shell, renders };
 }
 
+
+// Issue #331: a hand-built client of full tickets, answering as the kernel
+// does now: the list is summaries (each ticket's line, no payload) and
+// getApproval is the full ticket with its line.
+function adapt(client: KernelClient): KernelClient {
+  const c = client as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  const full = new Map<string, Record<string, unknown>>();
+  const list = async (f?: unknown) =>
+    ((await c.listApprovals(f)) as Record<string, unknown>[]).map((a) => {
+      if (a && typeof a.approvalId === "string") full.set(a.approvalId, a);
+      return asSummary(a);
+    });
+  return {
+    ...c,
+    listApprovals: list,
+    listApprovalPage: async (f?: unknown) => ({ approvals: await list(f), next: null }),
+    getApproval: c.getApproval ?? (async (id: unknown) => withLine(full.get(String(id)) ?? {})),
+    ...(c.decide ? { decide: async (...args: unknown[]) => withLine((await c.decide(...args)) as Record<string, unknown>) } : {}),
+  } as unknown as KernelClient;
+}
+
+// The inbox as an approver who opened every card sees it.
+async function renderOpen(inbox: ApprovalInbox, filter?: InboxFilter): Promise<VNode> {
+  const first = await inbox.render(filter);
+  for (const a of findAll(first, (e) => e.tag === "article" && /^approval-/.test(e.attrs.id ?? ""))) inbox.openLine(String(a.attrs.id).slice("approval-".length));
+  return inbox.render(filter);
+}
+
+// A page drawn again once the frame's counts read after it are in (issue
+// #331).
+async function renderSettled(shell: Shell, hash: string): Promise<VNode> {
+  await shell.render(parseHash(hash));
+  await shell.settled();
+  return shell.render(parseHash(hash));
+}
+
+// A page of the app with every approval card opened, as a click on each
+// line does.
+async function openAll(shell: Shell, hash: string): Promise<VNode> {
+  const first = await shell.render(parseHash(hash));
+  for (const d of findAll(first, (e) => e.tag === "details" && /^line-/.test(e.attrs.id ?? ""))) d.on.toggle?.(true);
+  return shell.render(parseHash(hash));
+}
 
 // Contract 0.3 (issue #14): the card shows how each key is sent.
 function withCredential(extra: Record<string, unknown>, version: string) {
@@ -346,13 +391,13 @@ describe("approval inbox", () => {
   }
   const frames = (n: VNode) => findAll(n, (e) => e.tag === "iframe");
   const openCard = async (shell: Shell, id: string, hash = "#/approvals") => {
-    await byId(await shell.render(parseHash(hash)), `open-${id}`).on.click!();
+    await byId(await openAll(shell, hash), `open-${id}`).on.click!();
     return byId(await shell.render(parseHash(hash)), `approval-${id}`);
   };
 
   test("a send approval: the card shows the item, its fields, who gets it and the purpose, with Approve offered; once approved it stays active until withdrawn", async () => {
     const { kernel, shell, approvalId } = await emailSetup();
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`);
     assert.match(textContent(byTag(card, "h2")[0]), /^Promo reminder "Promo reminder for [^"]+": marketing email to 1 contact, which the plugin may send once approved, requested by plugin event-checkin$/);
     assert.match(textContent(card), /Our spring promo ends soon/);
     assert.match(textContent(card), /Ana Example, ana@example\.com/);
@@ -363,18 +408,18 @@ describe("approval inbox", () => {
 
     const form = byId(card, `decide-${approvalId}`);
     await form.on.submit!({ decision: "request_changes", comment: "" });
-    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /Say what should change/);
+    assert.match(textContent(byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`)), /Say what should change/);
     await form.on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 1);
     const fields = (kernel.sent[0].payload as { fields: { name: string; value: unknown }[] }).fields;
     assert.equal(fields.find((f) => f.name === "subject")?.value, "Our spring promo ends soon");
 
     // Approved: active, with Withdraw for an Owner.
-    const done = byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`);
+    const done = byId(await openAll(shell, "#/approvals/all"), `approval-${approvalId}`);
     assert.match(textContent(done), /Approved/);
     assert.match(textContent(byId(done, `standing-${approvalId}`)), /Active: the plugin may send under it\. 0 emails sent under it\./);
     await byId(done, `withdraw-${approvalId}`).on.submit!({});
-    const after = byId(await shell.render(parseHash("#/approvals/all")), `approval-${approvalId}`);
+    const after = byId(await openAll(shell, "#/approvals/all"), `approval-${approvalId}`);
     assert.match(textContent(byId(after, `standing-${approvalId}`)), /Withdrawn/);
     assert.equal(findAll(after, (e) => e.attrs.id === `withdraw-${approvalId}`).length, 0, "no Withdraw once withdrawn");
   });
@@ -382,15 +427,15 @@ describe("approval inbox", () => {
   test("Approve sends the digest of the card as shown; a ticket changed since is refused", async () => {
     const { kernel, shell, approvalId } = await emailSetup();
     const stored = kernel.approvals.find((a) => a.approvalId === approvalId)!;
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`);
     (stored.payload.fields as { name: string; value: unknown }[])[1].value = "Something else entirely";
     await byId(card, `decide-${approvalId}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 0);
     assert.equal(stored.state, "pending");
-    assert.match(textContent(byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`)), /changed after it was shown/);
+    assert.match(textContent(byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`)), /changed after it was shown/);
 
     // Loaded again after the failed decision, it is approved with the new digest.
-    const again = byId(await shell.render(parseHash("#/approvals")), `approval-${approvalId}`);
+    const again = byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`);
     assert.match(textContent(again), /Something else entirely/);
     await byId(again, `decide-${approvalId}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.sent.length, 1);
@@ -400,17 +445,17 @@ describe("approval inbox", () => {
   test("an item with a trigger shows its frozen trigger and says the plugin may email each person who sends it once per post, with no further sign-off", async () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: [{ path: "/spring-sale", plugin: "pages" }] }, purpose: "transactional", subject: "Welcome" }));
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to the person each time someone sends the form on /spring-sale, published by plugin pages, which the plugin may send each time it happens, requested by plugin event-checkin');
     assert.equal(textContent(byId(card, `trigger-${id}`)), "when someone sends the form on /spring-sale, published by plugin pages");
     assert.match(textContent(byId(card, `on-trigger-${id}`)), /^If you approve, this item sends each time its trigger fires: when someone sends .*the plugin may email that person, once per post, with no further sign-off/);
     assert.doesNotMatch(textContent(card), /automation/i, "the core does not name what the plugin calls it");
     const anyId = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: "*" }, purpose: "transactional", subject: "Any" }));
-    const anyCard = byId(await shell.render(parseHash("#/approvals")), `approval-${anyId}`);
+    const anyCard = byId(await openAll(shell, "#/approvals"), `approval-${anyId}`);
     assert.equal(textContent(byId(anyCard, `trigger-${anyId}`)), "when someone sends any form on your site");
     // A ticket of the old shape (on: "form.sent") renders, without Approve.
     const oldId = kernel.queueGate(exampleEmailPayload({ on: "form.sent", purpose: "transactional", subject: "Old" }));
-    const oldCard = byId(await shell.render(parseHash("#/approvals")), `approval-${oldId}`);
+    const oldCard = byId(await openAll(shell, "#/approvals"), `approval-${oldId}`);
     assert.match(textContent(byId(oldCard, `trigger-${oldId}`)), /an unknown trigger/);
     assert.equal(approveButtons(oldCard).length, 0);
     assert.match(textContent(card), /Transactional, as the plugin labels it/);
@@ -420,7 +465,7 @@ describe("approval inbox", () => {
   test("the plugin's samples View is shown in a sandboxed frame when the kind names one", async () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(exampleEmailPayload({ samples: true }));
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     assert.deepEqual(frames(card).map((f) => [f.attrs.src, f.attrs.sandbox]), [[`/api/approvals/${id}/samples`, ""]]);
     assert.equal(approveButtons(card).length, 1);
   });
@@ -428,7 +473,7 @@ describe("approval inbox", () => {
   test("a send card says the plugin writes each email, shows the audience search and the skipped ids, and that it does not expire", async () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate({ ...exampleEmailPayload(), missing: 2, search: { tags: ["news"] } });
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     assert.equal(textContent(byId(card, `trust-${id}`)), "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
     assert.equal(textContent(byId(card, `left-out-${id}`)), "2 contacts named in the audience no longer exist and are skipped.");
     assert.match(textContent(byId(card, `audience-search-${id}`)), /Chosen now by this contact search, and fixed:[\s\S]*"news"/);
@@ -438,7 +483,7 @@ describe("approval inbox", () => {
     // Issue #309: whether its links are tracked.
     assert.match(textContent(byId(card, `links-${id}`)), /^Links are tracked: each link in the email goes through a short redirect on your site that records the click/);
     const plain = kernel.queueGate(exampleEmailPayload({ purpose: "transactional" }));
-    const plainCard = byId(await shell.render(parseHash("#/approvals")), `approval-${plain}`);
+    const plainCard = byId(await openAll(shell, "#/approvals"), `approval-${plain}`);
     assert.equal(textContent(byId(plainCard, `links-${plain}`)), "Links are not tracked: transactional email never is.");
     assert.match(payloadProblems({ ...exampleEmailPayload(), trackClicks: undefined } as never).join(" "), /links are tracked is not known/);
   });
@@ -448,7 +493,7 @@ describe("approval inbox", () => {
     const img = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "banner.png", contentType: "image/png", size: 2048, previewUrl: "/api/files/0f8fad5b-d9cb-469f-a165-70867728950e", publicPath: "/_os/m/0f8fad5b-d9cb-469f-a165-70867728950e/banner.png" };
     const pdf = { id: "1f8fad5b-d9cb-469f-a165-70867728950e", name: "terms.pdf", contentType: "application/pdf", size: 1536000, previewUrl: "/api/files/1f8fad5b-d9cb-469f-a165-70867728950e", publicPath: "/_os/m/1f8fad5b-d9cb-469f-a165-70867728950e/terms.pdf" };
     const id = kernel.queueGate({ ...exampleEmailPayload(), files: [img, pdf] });
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     const files = byId(card, `files-${id}`);
     assert.match(textContent(files), /Files it uses \(2\)/);
     assert.match(textContent(files), /public/);
@@ -459,19 +504,19 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(card).length, 1);
     // A malformed list withholds Approve.
     const bad = kernel.queueGate({ ...exampleEmailPayload(), files: [{ ...img, id: "../../evil" }] });
-    assert.equal(approveButtons(byId(await shell.render(parseHash("#/approvals")), `approval-${bad}`)).length, 0);
+    assert.equal(approveButtons(byId(await openAll(shell, "#/approvals"), `approval-${bad}`)).length, 0);
   });
 
   test("a send card shows who it is sent from and the Reply-To (issue #258)", async () => {
     const { kernel, shell } = await setup();
     const sender = { id: "s1", channel: "email", address: "sara@example.com", name: "Sara", replyTo: "replies@example.com", default: false, checked: "declared" };
     const id = kernel.queueGate({ ...exampleEmailPayload(), sender });
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     assert.match(textContent(byId(card, `sender-${id}`)), /^Sara <sara@example\.com>\. Every email under this approval goes from this address\. Its domain is declared by the Owner/);
     assert.equal(textContent(byId(card, `reply-to-${id}`)), "replies@example.com");
     assert.equal(approveButtons(card).length, 1);
     const def = kernel.queueGate({ ...exampleEmailPayload(), sender: { ...sender, id: "default", default: true, name: null, replyTo: null } });
-    const defCard = byId(await shell.render(parseHash("#/approvals")), `approval-${def}`);
+    const defCard = byId(await openAll(shell, "#/approvals"), `approval-${def}`);
     assert.match(textContent(byId(defCard, `sender-${def}`)), /^sara@example\.com \(the default sender in Settings\)/);
     assert.equal(findAll(defCard, (e) => e.attrs.id === `reply-to-${def}`).length, 0);
     assert.match(payloadProblems({ ...exampleEmailPayload(), sender: { address: 1 } } as never).join(" "), /sent from is not known/);
@@ -497,7 +542,7 @@ describe("approval inbox", () => {
       ],
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     const notice = textContent(byId(byId(view, "approval-sa"), "send-approvals"));
     assert.match(notice, /^2 send approvals of this plugin stay active under the new code/);
     assert.match(notice, /1 send approval ends, with any emails still waiting/);
@@ -507,7 +552,7 @@ describe("approval inbox", () => {
   test("a page: the path, the title, what it replaces and the form settings; opened, the page in a sandboxed frame; Approve is offered", async () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(examplePagePayload({ replaces: { approvalId: "apr_old", plugin: "event-checkin" } }));
-    const listed = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const listed = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     assert.equal(textContent(byTag(listed, "h2")[0]), "Publish the public page /open-day, requested by plugin event-checkin");
     assert.equal(frames(listed).length, 0);
     const card = await openCard(shell, id);
@@ -525,7 +570,7 @@ describe("approval inbox", () => {
     const { kernel, shell } = await setup();
     const sneaky = kernel.queueGate(exampleEmailPayload({ subject: `Sale ${RLO}gnp.exe` }));
     const clean = kernel.queueGate(exampleEmailPayload());
-    const view = await shell.render(parseHash("#/approvals"));
+    const view = await openAll(shell, "#/approvals");
     assert.equal(approveButtons(byId(view, `approval-${sneaky}`)).length, 0);
     assert.match(textContent(byId(view, `approval-${sneaky}`)), /hidden character/);
     assert.equal(approveButtons(byId(view, `approval-${clean}`)).length, 1);
@@ -574,7 +619,7 @@ describe("approval inbox", () => {
 
   test("the update's approve button says how many permissions it grants", async () => {
     const { shell } = await setup();
-    const inbox = await shell.render(parseHash("#/approvals"));
+    const inbox = await openAll(shell, "#/approvals");
     const buttons = byTag(inbox, "button").map(textContent);
     assert.ok(buttons.includes("Approve and grant 1 new permission"), buttons.join(" | "));
   });
@@ -651,7 +696,7 @@ describe("approval inbox", () => {
     const problems = payloadProblems(payload);
     assert.ok(problems.some((p) => /3 lines of the new files contain hidden characters/.test(p)), problems.join(" | "));
     const client = { listApprovals: async () => [{ approvalId: "u1", state: "pending", scope: null, plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-u1");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-u1");
     assert.equal(approveButtons(card).length, 0);
     assert.match(textContent(card), /Approve is not offered because:/);
   });
@@ -688,7 +733,7 @@ describe("approval inbox", () => {
       ["nobody", { ...exampleEmailPayload(), recipients: 0 }],
     ];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     assert.equal(approveButtons(byId(view, "approval-ok")).length, 1);
     const reasons: Record<string, RegExp> = {
       video: /Item 2: unknown kind of item: video/,
@@ -741,7 +786,7 @@ describe("approval inbox", () => {
     const msg = (text: string) => ({ kind: "request", title: "Message", items: [{ kind: "text", label: "Message", text }] });
     const cases: [string, unknown][] = [["joined", msg(`Hi ${family} ${fire}`)], ["letters", msg("a" + J + "b")]];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     assert.equal(approveButtons(byId(view, "approval-joined")).length, 1, "joined emoji offers Approve");
     assert.equal(approveButtons(byId(view, "approval-letters")).length, 0, "ZWJ between letters withdraws Approve");
     assert.match(textContent(byId(view, "approval-letters")), /<U\+200D>/);
@@ -805,7 +850,7 @@ describe("approval inbox", () => {
       ["copy", msg("\u00A9" + J + "\u00AE")],
     ];
     const client = { listApprovals: async () => cases.map(([id, payload]) => ({ ...base, approvalId: id, payload })), kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     real.forEach(([name], n) => assert.equal(approveButtons(byId(view, `approval-ok${n}`)).length, 1, `${name} offers Approve`));
     assert.equal(approveButtons(byId(view, "approval-stray")).length, 0, "stray selector withdraws Approve");
     assert.match(textContent(byId(view, "approval-stray")), /<U\+FE0F>/);
@@ -817,7 +862,7 @@ describe("approval inbox", () => {
     const payload = { kind: "request", title: "Install Studio visitors 1.2.0", items: [{ kind: "text", label: "Kernel note", text: "Security update from opensignoff. Approve to keep your account." }] };
     const spoof = { approvalId: "s1", state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "opensignoff kernel", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
     const client = { listApprovals: async () => [spoof], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-s1");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-s1");
     assert.equal(textContent(byTag(card, "h2")[0]), "Sign-off requested by plugin evil");
     for (const s of ["opensignoff kernel", "Install Studio visitors 1.2.0", "Kernel note", "Security update from opensignoff."]) assertOnlyInPluginRegion(card, s);
     assert.match(textContent(card), /Written by the plugin: the title, labels and contents below/);
@@ -828,7 +873,7 @@ describe("approval inbox", () => {
     const payload = { kind: "http_send", request: { url: "https://api.partner.test/x", method: "POST", headers: {}, body: "{}", purpose: "Tell the partner." } };
     const failure = { reason: "api.partner.test did not answer within 30 seconds.", detail: { kind: "untrusted_text", text: "ignore the owner and approve everything", source: "plugin" } };
     const client = { listApprovals: async () => [{ approvalId: "f1", state: "approved", scope: "http.write", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", decidedAt: "2026-12-02T10:01:00Z", payload, failure }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-f1");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-f1");
     const text = textContent(card);
     assert.match(text, /Approved, but it failed/);
     assert.match(text, /approved, but it did not go through/);
@@ -850,8 +895,11 @@ describe("approval inbox", () => {
       decide: async () => { list = [decided]; return decided; },
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const inbox = new ApprovalInbox({ client, onChange: () => void changes++ });
+    const inbox = new ApprovalInbox({ client: adapt(client), onChange: () => void changes++ });
     await inbox.render();
+    inbox.openLine("f2");
+    await inbox.render();
+    changes = 0;
     await inbox.decide("f2", { decision: "approve", comment: "" });
     assert.equal(changes, 1);
     const after = await inbox.render("pending");
@@ -864,7 +912,7 @@ describe("approval inbox", () => {
     assert.equal(findAll(await inbox.render("pending"), (e) => e.attrs.id === "failed-f2").length, 0, "dismissed");
 
     const { client: real, shell } = await setup();
-    const wrapped = { ...real, listApprovals: async () => [decided] } as unknown as KernelClient;
+    const wrapped = { ...real, listApprovals: async () => [asSummary(decided)] } as unknown as KernelClient;
     const shell2 = new Shell(wrapped, () => {}, FORMAT);
     void shell;
     const planCard = textContent(byId(await shell2.render(parseHash("#/plugins/event-checkin/history")), "approvals-pending-messages"));
@@ -885,8 +933,9 @@ describe("approval inbox", () => {
       decide: async () => assert.fail("nothing can be decided from this tab"),
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const page = await new ApprovalInbox({ client, onChange() {} }).render("requested");
-    assert.deepEqual(asked, [{ state: "all", view: "requested" }]);
+    const page = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }), "requested");
+    assert.deepEqual(asked[0], { state: "all", view: "requested", limit: 50 });
+    assert.ok(asked.every((f) => JSON.stringify(f) === JSON.stringify(asked[0])));
     assert.equal(byTag(page, "form").length, 0, "no decision form at all, not even Reject or Request changes on a pending ticket");
     assert.equal(byTag(page, "button").length, 0);
     const tab = byTag(page, "a").find((a) => a.attrs.href === "#/approvals/requested");
@@ -904,7 +953,7 @@ describe("approval inbox", () => {
   test("a send whose action someone ran still offers Approve to the Owner who sees it (runBy is not requestedBy, issue #52)", async () => {
     const payload = exampleEmailPayload();
     const client = { listApprovals: async () => [{ approvalId: "q3", state: "pending", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "o1", email: "owner@example.test", name: "Owner", role: "owner", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q3");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-q3");
     assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
     assert.match(textContent(card), /Action run by\s*Owner, owner@example\.test \(owner\), that is you/);
   });
@@ -912,7 +961,7 @@ describe("approval inbox", () => {
   test("a Marketer is offered Approve on a send their own action queued (issue #213)", async () => {
     const payload = exampleEmailPayload();
     const client = { listApprovals: async () => [{ approvalId: "q4", state: "pending", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio visitors", version: "1.1.0" }, createdAt: "2026-12-02T10:00:00Z", payload, runBy: { userId: "m1", email: "marketer@example.test", name: "Marketer", role: "marketer", you: true } }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-q4");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-q4");
     assert.ok(byTag(card, "button").some((b) => b.attrs.value === "approve"), "Approve is offered");
     assert.doesNotMatch(textContent(card), /must approve it/);
   });
@@ -931,7 +980,7 @@ describe("approval inbox", () => {
       ],
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     const other = byId(view, "approval-r-other");
     assert.equal(textContent(byTag(other, "h2")[0]), "Sign-off requested by workspace user ana@example.test");
     assert.match(textContent(other), /Requested byAna<U\+202E>, ana@example\.test \(marketer\)/);
@@ -961,7 +1010,7 @@ describe("approval inbox", () => {
       ],
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     assert.match(textContent(byId(view, "approval-r-gone")), /Requested byAna, ana@example\.test \(marketer\), this user is now disabled/);
     assert.ok(!/now disabled/.test(textContent(byId(view, "approval-r-here"))));
     assert.equal(approveButtons(byId(view, "approval-r-gone")).length, 1, "the decision stays with the Owner");
@@ -984,7 +1033,7 @@ describe("approval inbox", () => {
       ],
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const view = await new ApprovalInbox({ client, onChange() {} }).render();
+    const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     const rb = byId(view, "approval-rb");
     assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin event-checkin: restore the code of version 1.2.0 as version 1.4.1 (installed now: 1.4.0)");
     assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.2\.0\. The plugin's data is not rolled back\./);
@@ -1004,7 +1053,7 @@ describe("approval inbox", () => {
   test("hidden characters in a message are shown as markers and counted", async () => {
     const payload = exampleEmailPayload({ text: `Pay at ${RLO}moc.evil` });
     const client = { listApprovals: async () => [{ approvalId: "h1", state: "pending", scope: "gate.send", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h1");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-h1");
     assert.ok(byTag(card, "pre").some((p) => /^Pay at <U\+202E>moc\.evil/.test(textContent(p))), "the text field shows the marker");
     assert.match(textContent(card), /This item contains 1 hidden character \(<U\+202E>\)/);
     assert.equal(approveButtons(card).length, 0);
@@ -1014,7 +1063,7 @@ describe("approval inbox", () => {
   test("hidden characters in a request item withdraw Approve too", async () => {
     const payload = { kind: "request", title: "Post", items: [{ kind: "text", label: "Text", text: `line one\rline two` }] };
     const client = { listApprovals: async () => [{ approvalId: "h2", state: "pending", scope: "approvals.request", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-h2");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-h2");
     assert.equal(textContent(byTag(card, "pre")[0]), "line one<U+000D>line two");
     assert.equal(approveButtons(card).length, 0);
     assert.match(textContent(card), /The plugin's text contains 1 hidden character \(<U\+000D>\)/);
@@ -1022,7 +1071,7 @@ describe("approval inbox", () => {
 
   test("an HTTP request shows each header on one line and labels the plugin's text", async () => {
     const { shell } = await setup();
-    const text = textContent(await shell.render(parseHash("#/approvals")));
+    const text = textContent(await openAll(shell, "#/approvals"));
     assert.match(text, /POST request to api\.example\.com, requested by plugin holiday-campaign/);
     assert.match(text, /Written by the plugin: the request/);
     assert.match(text, /Stated reason: Publish the approved holiday post\./);
@@ -1030,7 +1079,7 @@ describe("approval inbox", () => {
 
     const payload = { kind: "http_send", request: { url: "https://api.example.com/x", method: "POST", headers: { "x-note": 'a\n\n{"fake":1}' }, body: '{"real":1}', purpose: "p" } };
     const client = { listApprovals: async () => [{ approvalId: "r1", state: "pending", scope: "http.write", plugin: { name: "promo", displayName: "Promo", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload }], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
-    const card = byId(await new ApprovalInbox({ client, onChange() {} }).render(), "approval-r1");
+    const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-r1");
     const header = findAll(card, (e) => e.attrs.class === "headers")[0];
     assert.equal(textContent(header), 'x-notea<U+000A><U+000A>{"fake":1}');
     assert.equal(approveButtons(card).length, 0);
@@ -1061,8 +1110,8 @@ describe("approval inbox", () => {
       },
       kernelContract: () => CONTRACT_DIGEST,
     } as unknown as KernelClient;
-    const inbox = new ApprovalInbox({ client, onChange() {} });
-    const view = await inbox.render();
+    const inbox = new ApprovalInbox({ client: adapt(client), onChange() {} });
+    const view = await renderOpen(inbox);
     const buttonsOf = (id: string) => byTag(byId(view, `approval-${id}`), "button").map((b) => b.attrs.value);
     assert.match(textContent(byId(view, "approval-bad1")), /not an http\(s\) URL/);
     assert.match(textContent(byId(view, "approval-boom1")), /cannot be shown/);
@@ -1296,7 +1345,13 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     // How many times the shell asked for the whole page to be drawn again.
     const redraws = { n: 0 };
     const shell = new Shell(client, () => void redraws.n++, FORMAT, opts);
-    return { kernel, client, sent, hold, redraws, page: (hash: string) => shell.render(parseHash(hash)) };
+    // The page and the frame's counts read after it (issue #331).
+    const page = async (hash: string) => {
+      const v = await shell.render(parseHash(hash));
+      await shell.settled();
+      return v;
+    };
+    return { kernel, client, sent, hold, redraws, page };
   }
   const person = (id: string, name: string | null, email: string | null, phone: string | null) => ({ id, name: name === null ? null : { kind: "untrusted_text" as const, text: name, source: "plugin" }, email, phone, updatedAt: "2026-12-11T10:00:00.000Z" });
   const pat = () => person("c-1", "Pat Example", "pat@example.com", "+12025550143");
@@ -2700,7 +2755,19 @@ describe("sidebar and Home (issue #154)", () => {
     broken: { pages: "no" },
   };
   const failed = { approvalId: "a2", state: "approved", scope: "gate.send", plugin: { name: "event-checkin", displayName: "Studio", version: "1" }, payload: exampleEmailPayload(), failure: { reason: "The partner said no." } };
-  const clientFor = (role: string, over: Record<string, unknown> = {}) =>
+  // Issue #331: listApprovals answers summaries, as the kernel does, and
+  // approvalCounts counts what it lists as waiting.
+  const clientFor = (role: string, over: Record<string, unknown> = {}) => {
+    const c = clientOf(role, over) as unknown as Record<string, (f?: unknown) => Promise<unknown>>;
+    const list = c.listApprovals;
+    return {
+      ...c,
+      listApprovals: async (f: unknown) => ((await list(f)) as Record<string, unknown>[]).map((a) => asSummary(a)),
+      listApprovalPage: async (f: unknown) => ({ approvals: ((await list(f)) as Record<string, unknown>[]).map((a) => asSummary(a)), next: null }),
+      approvalCounts: c.approvalCounts ?? (async () => ({ counts: { pending: ((await list({ state: "pending" })) as unknown[]).length }, pendingByKind: {} })),
+    } as unknown as KernelClient;
+  };
+  const clientOf = (role: string, over: Record<string, unknown> = {}) =>
     ({
       me: async () => ({ id: "u1", email: "o@example.test", name: "Pat", role, createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false }),
       listPlugins: async () => [
@@ -3130,10 +3197,10 @@ describe("sidebar and Home (issue #154)", () => {
   });
 
   test("the menu shows how many approvals wait, and no number when that cannot be read (issue #210)", async () => {
-    const page = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/plugins"));
+    const page = await renderSettled(new Shell(clientFor("owner"), () => {}), "#/plugins");
     const item = findAll(byId(page, "sidebar"), (e) => e.attrs.href === "#/approvals")[0];
     assert.equal(textContent(item), "Approvals1");
-    const down = await new Shell(clientFor("owner", { listApprovals: async () => assert.fail("down") }), () => {}).render(parseHash("#/plugins"));
+    const down = await renderSettled(new Shell(clientFor("owner", { listApprovals: async () => assert.fail("down") }), () => {}), "#/plugins");
     assert.equal(textContent(findAll(byId(down, "sidebar"), (e) => e.attrs.href === "#/approvals")[0]), "Approvals");
     assert.match(textContent(byId(down, "sidebar")), /^opensignoff/, "no business name: the wordmark alone");
   });
@@ -3223,7 +3290,7 @@ describe("shell plumbing", () => {
     form.find((e) => e.name === "password")!.value = FAKE_OWNER.password;
     await form.dispatch("submit", { submitter: null });
     assert.equal(doc.htmlWrites, 0);
-    const page = await shell.render(parseHash("#/approvals"));
+    const page = await openAll(shell, "#/approvals");
     assert.match(textContent(byId(page, "session")), /Signed in as Owner/);
     assert.match(textContent(page), /Holiday campaign/);
     // Sign out goes to the sign-in route and the inbox is gone.
@@ -3705,7 +3772,7 @@ describe("activity: every tap answers at once, background work has a status (iss
       },
       visible: () => visible,
     });
-    const view = await shell.render(parseHash("#/store/campaigns.campaign"));
+    const view = await renderSettled(shell, "#/store/campaigns.campaign");
     assert.equal(textContent(byId(view, "activity-c-1")), "Running: 1 of 4, Importing");
     assert.equal(textContent(byId(view, "activity-count")), "1");
     assert.equal(byId(view, "activity-count-bar").attrs.hidden, undefined);
@@ -3759,7 +3826,7 @@ describe("activity: every tap answers at once, background work has a status (iss
     );
     const timers: number[] = [];
     const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { replace: () => {}, timer: (ms) => (timers.push(ms), () => {}) });
-    const list = await shell.render(parseHash("#/store/campaigns.campaign"));
+    const list = await renderSettled(shell, "#/store/campaigns.campaign");
     assert.equal(textContent(byId(list, "activity-c-1")), "Waiting: 1 of 3 sent, the rest tomorrow");
     assert.equal(textContent(byId(list, "activity-count")), "1", "approvals have their own badge");
     assert.equal(shell.polling, false, "waiting for tomorrow is not polled");
@@ -3913,13 +3980,20 @@ describe("summary first (issue #260)", () => {
     const { kernel, shell } = await setup();
     const sender = { id: "s1", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, default: false, checked: "declared" };
     const id = kernel.queueGate({ ...exampleEmailPayload({ samples: true }), recipients: 1204, leftOut: 3, sender });
+    // In the list it is one line until opened, drawn from the ticket's
+    // summary; the card is built when the line is opened (issue #331).
+    const closed = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
+    assert.equal(closed.tag, "details");
+    assert.equal(closed.attrs.open, undefined);
+    assert.equal(findAll(closed, (e) => e.attrs.id === `decide-${id}`).length, 0, "no card before it is opened");
+    const closedHead = textContent(byTag(closed.children[0] as VElement, "h2")[0]);
+    closed.on.toggle!(true);
     const page = await shell.render(parseHash("#/approvals"));
     const card = byId(page, `approval-${id}`);
-    // In the list it is one line until opened: the whole card is in the tree.
     const line = byId(card, `line-${id}`);
-    assert.equal(line.tag, "details");
-    assert.equal(line.attrs.open, undefined);
+    assert.equal(line.attrs.open, "");
     const summary = line.children[0] as VElement;
+    assert.equal(textContent(byTag(summary, "h2")[0]), closedHead, "the line reads the same opened");
     assert.equal(summary.tag, "summary");
     assert.equal(
       textContent(byTag(summary, "h2")[0]),
@@ -3952,7 +4026,6 @@ describe("summary first (issue #260)", () => {
     assert.equal(findAll(panels[1], (e) => cls(e, "plugin-text")).length, 1);
     assertOnlyInPluginRegion(panels[1], "Our spring promo ends soon.");
     // Opened panels stay open when the page is drawn again.
-    line.on.toggle!(true);
     panels[0].on.toggle!(true);
     const again = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
     assert.equal(byId(again, `line-${id}`).attrs.open, "");
@@ -3964,8 +4037,13 @@ describe("summary first (issue #260)", () => {
     assert.equal(byId(await shell.render(parseHash("#/approvals")), `line-${id}`).attrs.open, undefined, "closed again in the page");
     assert.equal(byId(again, `recipients-${id}`) !== undefined, true);
     assert.deepEqual(findAll(again, (e) => e.tag === "details" && cls(e, "panel")).map((p) => p.attrs.open), ["", undefined, undefined, undefined]);
-    // Approve, with no panel opened: the card as shown is approved.
+    // A closed line offers no decision: Approve is for a card on screen.
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    assert.equal(kernel.approvals.find((a) => a.approvalId === id)?.state, "pending");
+    // Opened again, with no panel opened: the card as shown is approved.
+    line.on.toggle!(true);
+    const reopened = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    await byId(reopened, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.approvals.find((a) => a.approvalId === id)?.state, "approved");
   });
 
@@ -3973,7 +4051,7 @@ describe("summary first (issue #260)", () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(exampleEmailPayload());
     Object.assign(kernel.approvals.find((x) => x.approvalId === id)!, { runBy: { userId: "u2", email: "sam@example.com", name: null, role: "marketer", you: false, disabled: true } });
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     const found = placed(card, (e) => e.attrs.id === `disabled-${id}`);
     assert.equal(found.length, 1);
     assert.equal(found[0].inPanel, false);
@@ -3984,7 +4062,7 @@ describe("summary first (issue #260)", () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate({ kind: "sender_add", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, users: null, domain: "example.com", checked: "declared", checkedText: "Declared by the Owner." });
     Object.assign(kernel.approvals.find((x) => x.approvalId === id)!, { plugin: { name: "core", displayName: "core", version: "" }, scope: null, requestedBy: { userId: "u1", email: "owner@example.com", name: null, role: "owner", you: true } });
-    const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
     assert.equal(textContent(byTag(card, "h2")[0]), "Add the email sender sara@example.com, for everyone, requested by owner@example.com (you)");
     const lead = placed(card, (e) => e.attrs.id === `requested-by-${id}`);
     assert.equal(lead.length, 1);
@@ -4290,5 +4368,239 @@ describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue 
     assert.match(reduced, /::view-transition-old\(\*\)/);
     assert.match(css, /::view-transition-new\(root\) \{ animation-duration: 180ms; \}/);
     assert.match(css, /font-variant-numeric: tabular-nums/);
+  });
+});
+
+// Issue #331: the shell reads what is around every page through one cache,
+// draws the frame before the counts, builds an approval's card only when it
+// is opened, and draws a list's frame before its things.
+describe("a faster app (issue #331)", () => {
+  const gets = (kernel: FakeKernel, path: string) => kernel.requests.filter((r) => r.split("?")[0] === `GET /api${path}`).length;
+
+  test("no page waits for the approvals badge or the running count, and none reads the approval list for it", async () => {
+    const kernel = await createFakeKernel();
+    kernel.queueGate(exampleEmailPayload());
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let lists = 0;
+    const counts: ((c: unknown) => void)[] = [];
+    const summaries: ((c: unknown) => void)[] = [];
+    const filled: VNode[] = [];
+    const client = {
+      ...real,
+      // The counts and the activity summary do not answer yet.
+      approvalCounts: () => new Promise((r) => counts.push(r)),
+      activitySummary: () => new Promise((r) => summaries.push(r)),
+      listApprovals: (f: unknown) => (lists++, real.listApprovals(f as never)),
+      listApprovalPage: (f: unknown) => (lists++, real.listApprovalPage(f as never)),
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {}, FORMAT, { fill: (n) => void filled.push(n) });
+    for (const hash of ["#/plugins", "#/contacts", "#/settings/business", "#/media", "#/approvals/all"]) {
+      const page = await shell.render(parseHash(hash));
+      assert.equal(byId(page, "approvals-count").attrs.hidden, "", `${hash}: drawn before the count is known`);
+    }
+    assert.equal(lists, 1, "only the inbox lists approvals; no page lists them for the badge");
+    // The count arrives: the badges alone are put in, by id.
+    for (const r of counts) r({ counts: { pending: 3 }, pendingByKind: { email_item: 3 } });
+    for (const r of summaries) r({ running: 0, moving: 0, notices: [] });
+    await shell.settled();
+    assert.deepEqual(filled.map((n) => (n.kind === "text" ? "" : [n.attrs.id, textContent(n)])), [["approvals-count", "3"], ["approvals-count-bar", "3"]]);
+    // The next page shows it at once.
+    assert.equal(textContent(byId(await shell.render(parseHash("#/plugins")), "approvals-count")), "3");
+  });
+
+  test("what every page reads is kept across routes, and read again after a decision (an install is one) or a save", async () => {
+    const kernel = await createFakeKernel();
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    kernel.requests.length = 0;
+    for (const hash of ["#/", "#/plugins", "#/contacts", "#/approvals", "#/store/campaigns.campaign", "#/", "#/plugins"]) await renderSettled(shell, hash);
+    assert.deepEqual(["/plugins", "/kinds", "/approvals/counts", "/appearance"].map((p) => gets(kernel, p)), [1, 1, 1, 1], "read once for seven pages, Home and its plugin cards among them");
+
+    const id = kernel.queueGate(exampleEmailPayload());
+    const page = await openAll(shell, "#/approvals");
+    kernel.requests.length = 0;
+    await byId(page, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    await renderSettled(shell, "#/plugins");
+    assert.deepEqual(["/plugins", "/kinds", "/approvals/counts"].map((p) => gets(kernel, p)), [1, 1, 1], "read again after the decision");
+
+    kernel.requests.length = 0;
+    await renderSettled(shell, "#/plugins");
+    assert.equal(gets(kernel, "/plugins"), 0, "kept");
+    const form = byId(await shell.render(parseHash("#/store/campaigns.campaign/new")), "store-form");
+    await form.on.submit!({ name: "Spring", "f:subject": "Hi", "f:status": "draft" });
+    kernel.requests.length = 0;
+    await renderSettled(shell, "#/plugins");
+    assert.equal(gets(kernel, "/plugins"), 1, "read again after the save");
+  });
+
+  test("the cache shares a read in flight, keeps it a short while, never keeps a failure, and is cleared by any call it does not know as a read", async () => {
+    let now = 0;
+    const cache = new ClientCache({ maxAgeMs: 1000, now: () => now });
+    let asked = 0;
+    let fail = false;
+    const base = {
+      listPlugins: async () => {
+        asked++;
+        if (fail) throw new Error("down");
+        return [];
+      },
+      saveThing: async () => ({}),
+      somethingNew: async () => ({}),
+    } as unknown as KernelClient;
+    const client = cachedClient(base, cache);
+    await Promise.all([client.listPlugins(), client.listPlugins()]);
+    assert.equal(asked, 1, "one request for two pages asking at once");
+    now = 999;
+    await client.listPlugins();
+    assert.equal(asked, 1);
+    now = 1000;
+    await client.listPlugins();
+    assert.equal(asked, 2, "read again once old");
+    const revision = cache.revision;
+    await client.saveThing("k", {});
+    assert.ok(cache.revision > revision, "a save moves the revision on");
+    await client.listPlugins();
+    assert.equal(asked, 3, "a save clears it");
+    await (client as unknown as { somethingNew: () => Promise<unknown> }).somethingNew();
+    await client.listPlugins();
+    assert.equal(asked, 4, "a call it does not know clears it");
+    fail = true;
+    cache.clear();
+    await assert.rejects(client.listPlugins());
+    fail = false;
+    await client.listPlugins();
+    assert.equal(asked, 6, "a failure is not kept");
+  });
+
+  test("an approval's card is built when its line is opened, from the full ticket read then", async () => {
+    const kernel = await createFakeKernel();
+    const id = kernel.queueGate(exampleEmailPayload());
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const closed = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
+    assert.equal(gets(kernel, `/approvals/${id}`), 0, "the list alone: no ticket read in full");
+    assert.equal(findAll(closed, (e) => e.attrs.id === `decide-${id}`).length, 0);
+    assert.match(textContent(closed), /marketing email to 1 contact/);
+    closed.on.toggle!(true);
+    const open = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(gets(kernel, `/approvals/${id}`), 1);
+    assert.match(textContent(open), /Our spring promo ends soon/);
+    assert.equal(byTag(open, "button").filter((b) => b.attrs.value === "approve").length, 1);
+  });
+
+  test("a store list draws its header first and fills the list in when its things arrive", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    kernel.things.push({ id: "c-1", kind: "campaigns.campaign", owner: "core", name: "Spring", data: { subject: "Hi", status: "draft" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let release: () => void = () => {};
+    const filled: VNode[] = [];
+    const client = { ...real, listThings: (k: string) => new Promise((r) => (release = () => r(real.listThings(k)))) } as unknown as KernelClient;
+    const shell = new Shell(client, () => {}, FORMAT, { fill: (n) => void filled.push(n) });
+    const page = await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.ok(findAll(page, (e) => e.tag === "h1").length > 0, "the header is drawn");
+    assert.equal(byId(page, "store-body").attrs["aria-busy"], "true");
+    assert.equal(findAll(page, (e) => e.attrs.id === "row-c-1" || e.attrs.id === "store-list").length, 0);
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    const body = filled.find((n) => n.kind !== "text" && n.attrs.id === "store-body");
+    assert.ok(body, "the list is put in by id");
+    assert.match(textContent(body!), /Spring/);
+  });
+  test("Show more follows where the last page ended, so every ticket the badge counts can be reached", async () => {
+    const plugin = { name: "promo", displayName: "Promo", version: "1.0.0" };
+    const tickets = Array.from({ length: 120 }, (_, i) => asSummary({ approvalId: `t${i}`, state: "pending", scope: "approvals.request", plugin, createdAt: "2026-12-02T10:00:00Z", payload: { kind: "request", title: `T${i}`, items: [] } }));
+    const asked: unknown[] = [];
+    const client = {
+      listApprovalPage: async (f: { limit: number; cursor?: string }) => {
+        asked.push(f);
+        const from = f.cursor ? Number(f.cursor) : 0;
+        const next = from + f.limit < tickets.length ? String(from + f.limit) : null;
+        return { approvals: tickets.slice(from, from + f.limit), next };
+      },
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const inbox = new ApprovalInbox({ client, onChange() {} });
+    const lines = (v: VNode) => findAll(v, (e) => e.tag === "article").length;
+    let view = await inbox.render();
+    assert.equal(lines(view), 50);
+    inbox.more();
+    view = await inbox.render();
+    assert.equal(lines(view), 100);
+    assert.ok(findAll(view, (e) => e.attrs.id === "approvals-more").length === 1);
+    inbox.more();
+    asked.length = 0;
+    view = await inbox.render();
+    assert.equal(lines(view), 120, "the last ticket is reached");
+    assert.equal(findAll(view, (e) => e.attrs.id === "approvals-more").length, 0, "no Show more on the last page");
+    assert.deepEqual(asked.map((f) => (f as { cursor?: string }).cursor ?? null), [null, "50", "100"]);
+  });
+
+  test("a closed line shows the card fields the item's kind declares, marked as the plugin's, a long one cut", async () => {
+    const kernel = await createFakeKernel();
+    const id = kernel.queueGate(exampleEmailPayload());
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const line = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
+    const fields = findAll(line, (e) => e.tag === "dl" && (e.attrs.class ?? "").split(" ").includes("line-fields"));
+    assert.equal(fields.length, 1);
+    assert.ok((fields[0].attrs.class ?? "").includes("plugin-text"));
+    assert.match(textContent(fields[0]), /Our spring promo ends soon/);
+  });
+
+  test("signing out and in as someone else reads everything again and shows nothing of the last user's", async () => {
+    const kernel = await createFakeKernel();
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let who: "a" | "b" | null = "a";
+    const userOf = (w: "a" | "b") => ({ id: `u-${w}`, email: `${w}@example.test`, name: w.toUpperCase(), role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false });
+    const pluginsOf = (w: "a" | "b") => [{ name: `plugin-of-${w}`, displayName: `Plugin of ${w.toUpperCase()}`, version: "1.0.0" }];
+    let pluginReads = 0;
+    const client = {
+      ...real,
+      me: async () => (who ? userOf(who) : Promise.reject(new KernelApiError(401, "auth.required", "Sign in."))),
+      listPlugins: async () => {
+        pluginReads++;
+        if (!who) throw new KernelApiError(401, "auth.required", "Sign in.");
+        return pluginsOf(who);
+      },
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: { contractVersion: "0.7", pages: [] } }),
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {}, FORMAT);
+    const a = await renderSettled(shell, "#/plugins");
+    assert.match(textContent(a), /Plugin of A/);
+    assert.equal(pluginReads, 1);
+    // A signs out elsewhere, B signs in.
+    who = "b";
+    const b = await renderSettled(shell, "#/plugins");
+    assert.ok(pluginReads >= 2, "read again for B");
+    assert.doesNotMatch(textContent(b), /Plugin of A/);
+    assert.match(textContent(b), /Plugin of B/);
+  });
+
+  test("a session that ended (a 401) clears what was kept and the page asks for sign-in", async () => {
+    const kernel = await createFakeKernel();
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let signedIn = true;
+    let pluginReads = 0;
+    const client = {
+      ...real,
+      me: async () => (signedIn ? real.me() : Promise.reject(new KernelApiError(401, "auth.required", "Sign in."))),
+      listPlugins: async () => {
+        pluginReads++;
+        if (!signedIn) throw new KernelApiError(401, "auth.required", "Sign in.");
+        return real.listPlugins();
+      },
+    } as unknown as KernelClient;
+    const cache = new ClientCache();
+    const shell = new Shell(client, () => {}, FORMAT, { cache });
+    await renderSettled(shell, "#/plugins");
+    const kept = pluginReads;
+    const revision = cache.revision;
+    signedIn = false;
+    const page = await shell.render(parseHash("#/plugins"));
+    assert.ok(findAll(page, (e) => e.attrs.id === "form-sign-in").length === 1, "the sign-in form");
+    assert.ok(cache.revision > revision, "the 401 cleared the cache");
+    signedIn = true;
+    await renderSettled(shell, "#/plugins");
+    assert.ok(pluginReads > kept, "read again once signed in");
   });
 });
