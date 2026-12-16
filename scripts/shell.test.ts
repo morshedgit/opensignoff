@@ -4409,8 +4409,8 @@ describe("a faster app (issue #331)", () => {
     for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
     const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
     kernel.requests.length = 0;
-    for (const hash of ["#/plugins", "#/contacts", "#/approvals", "#/store/campaigns.campaign", "#/plugins"]) await renderSettled(shell, hash);
-    assert.deepEqual(["/plugins", "/kinds", "/approvals/counts", "/appearance"].map((p) => gets(kernel, p)), [1, 1, 1, 1], "read once for five pages");
+    for (const hash of ["#/", "#/plugins", "#/contacts", "#/approvals", "#/store/campaigns.campaign", "#/", "#/plugins"]) await renderSettled(shell, hash);
+    assert.deepEqual(["/plugins", "/kinds", "/approvals/counts", "/appearance"].map((p) => gets(kernel, p)), [1, 1, 1, 1], "read once for seven pages, Home and its plugin cards among them");
 
     const id = kernel.queueGate(exampleEmailPayload());
     const page = await openAll(shell, "#/approvals");

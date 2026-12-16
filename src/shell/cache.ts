@@ -18,7 +18,9 @@
 // a read by the resource (the method and its arguments) and the cache's
 // revision, which every change made through it moves on, so a read started
 // before a change is never kept as the state after it. The views get the
-// cached client from the shell; none holds a cache of its own.
+// cached client from the shell. A plugin's actions (runAction) count as
+// changes, since only the plugin knows whether one writes; its queries are
+// read through runQueries, which runs queries only.
 import { KernelApiError, type KernelClient } from "./client.ts";
 
 export const CACHE_MAX_AGE_MS = 15_000;
@@ -71,8 +73,6 @@ export class ClientCache {
   #revision = 0;
   readonly #maxAgeMs: number;
   readonly #now: () => number;
-  // How many reads went to the kernel, by method. For tests.
-  readonly asked = new Map<string, number>();
 
   constructor(o: { maxAgeMs?: number; now?: () => number } = {}) {
     this.#maxAgeMs = o.maxAgeMs ?? CACHE_MAX_AGE_MS;
@@ -83,7 +83,6 @@ export class ClientCache {
     const key = `${this.#revision}:${method}:${JSON.stringify(args)}`;
     const kept = this.#entries.get(key);
     if (kept && this.#now() - kept.at < this.#maxAgeMs) return kept.value as Promise<T>;
-    this.asked.set(method, (this.asked.get(method) ?? 0) + 1);
     const entry: Entry = { at: this.#now(), value: load() };
     this.#entries.set(key, entry);
     // A failure is not kept: the next read asks again.

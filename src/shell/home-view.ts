@@ -112,6 +112,18 @@ export class HomeView {
     }
   }
 
+  // A card's query through the read-only queries route (issue #331: a
+  // read, so the client cache keeps what it holds), or as an action where
+  // the client has no such route.
+  async #query(plugin: string, source: string): Promise<unknown> {
+    const { client } = this.#o;
+    if (!client.runQueries) return client.runAction(plugin, source, {});
+    const got = (await client.runQueries(plugin, [source]))[source];
+    if (!got) throw new Error("The plugin did not answer this query.");
+    if (!got.ok) throw got.error;
+    return got.result;
+  }
+
   async #pluginCard(c: HomeCardDef): Promise<VNode> {
     const id = `home-card-${c.plugin}-${c.def.id}`;
     const name = reveal(c.pluginName, { newlines: false });
@@ -126,7 +138,7 @@ export class HomeView {
       const late = new Promise<never>((_, no) => {
         timer = setTimeout(() => no(new Error(`The plugin did not answer within ${limit / 1000} seconds.`)), limit);
       });
-      const result = await Promise.race([this.#o.client.runAction(c.plugin, c.def.source, {}), late]).finally(() => clearTimeout(timer));
+      const result = await Promise.race([this.#query(c.plugin, c.def.source), late]).finally(() => clearTimeout(timer));
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
       return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false })));
     } catch (err) {
