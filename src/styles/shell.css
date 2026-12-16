@@ -626,6 +626,8 @@ time { white-space: nowrap; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin: 0 0 var(--os-space-md); }
 .page-head h1 { margin: 0; min-width: 0; }
 .page-head > :not(h1) { flex: none; }
+/* Issue #324: a thing's header holds its approval state, Save and Delete. */
+.page-head .head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .stats, .summary .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px 18px; margin: 0 0 var(--os-space-md); }
 .stats { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--card); }
 .stats > div, .summary .facts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; }

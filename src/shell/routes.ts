@@ -624,7 +624,7 @@ export class Shell {
         return route.id
           ? route.id === "new"
             ? this.#store.edit(me, route.thingKind, route.id)
-            : this.#experiences.detail(me, "thing", route.thingKind, route.id, () => this.#store.edit(me, route.thingKind, route.id!), defaultPanel)
+            : this.#experiences.detail(me, "thing", route.thingKind, route.id, () => this.#store.edit(me, route.thingKind, route.id!), defaultPanel, (panels) => this.#store.edit(me, route.thingKind, route.id!, panels))
           : this.#experiences.list(me, "kind", route.thingKind, () => this.#store.list(me, route.thingKind));
       }
       case "home":

@@ -4,7 +4,7 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import { type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
+import { type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingApproval, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
@@ -75,6 +75,24 @@ const frameOr = (src: string, title: string, cls: string): VNode => (isPreviewPa
 const one = (s: string) => reveal(s, { newlines: false });
 const shown = (v: unknown) => one(typeof plain(v) === "string" ? (plain(v) as string) : JSON.stringify(plain(v) ?? ""));
 const mayWrite = (me: WorkspaceUser) => me.role === "owner" || me.role === "marketer";
+
+// Issue #324: where an approvable item's latest approval stands, in the
+// app's own words, in the header of its screen, linking to the approvals
+// (those waiting for a decision, or all of them).
+const APPROVAL_WORDS: Record<ThingApproval["state"], [string, string]> = {
+  pending: ["Waiting for sign-off", "state-pending"],
+  active: ["Approved", "state-approved"],
+  rejected: ["Rejected", "state-rejected"],
+  expired: ["Approval expired", "state-expired"],
+  withdrawn: ["Approval withdrawn", "state-expired"],
+  changed: ["Changed since approval", "state-changes_requested"],
+  replaced: ["Asked again", "state-changes_requested"],
+};
+export function approvalBadge(a: ThingApproval | null): VNode {
+  if (!a) return h("span", { class: "badge", id: "thing-approval" }, "Not asked for sign-off");
+  const [words, cls] = APPROVAL_WORDS[a.state] ?? [String(a.state), ""];
+  return h("a", { class: `badge ${cls}`, id: "thing-approval", href: a.state === "pending" ? "#/approvals" : "#/approvals/all" }, words);
+}
 // Who made a thing: the person ("You" for the kernel's own form) or the
 // plugin by the name it shows, never its id (issue #280), always said to be
 // a plugin, so one that calls itself "You" cannot pass as the person.
@@ -197,8 +215,8 @@ export class StoreView {
 
   // A screen's header (issue #280): the title and one primary action on
   // the right. The breadcrumb above it says where it is.
-  #header(title: string, action: VNode | null): VNode {
-    return h("header", { class: "page-head" }, h("h1", {}, title), action);
+  #header(title: string, action: Child): VNode {
+    return h("header", { class: "page-head" }, h("h1", {}, title), Array.isArray(action) ? h("div", { class: "head-actions" }, action) : action);
   }
 
   async list(me: WorkspaceUser, kindName: string): Promise<VNode> {
@@ -565,7 +583,12 @@ export class StoreView {
     this.#drawResult(kind, id, "row");
   }
 
-  async edit(me: WorkspaceUser, kindName: string, id: string): Promise<VNode> {
+  // `panels` (issue #324): the tabs of the plugin panels on this thing and,
+  // when one is chosen, its frame (experience.ts). The app's own header
+  // stays above the tabs either way: the name, where the item's approval
+  // stands, Save and Delete. With a frame shown, the fields fold behind
+  // Edit, in the same form, so Save keeps them.
+  async edit(me: WorkspaceUser, kindName: string, id: string, panels?: { tabs: Child; frame: VNode | null }): Promise<VNode> {
     const gen = ++this.#gen;
     this.#role = me.role;
     let kind: KindInfo | undefined;
@@ -613,8 +636,9 @@ export class StoreView {
     // Edit, open while something needs the person: a required field left
     // empty, or what a failed save kept.
     const view = t && k.detail?.view ? k.detail.view : null;
+    const framed = t && panels?.frame ? panels.frame : null;
     const editFold = (fields: Child[]): Child => {
-      if (!view) return fields;
+      if (!view && !framed) return fields;
       const key = `${k.name}/edit`;
       const needed = nameValue.trim() === "" || k.fields.some((f) => !code.has(f.name) && f.required === true && empty(f)) || keep !== null;
       return hOn("details", { class: "group edit-fold", id: "detail-edit", open: needed || (this.#folds.get(key) ?? false) }, { toggle: (o) => void this.#folds.set(key, o) }, h("summary", {}, "Edit"), fields);
@@ -622,21 +646,28 @@ export class StoreView {
     // Issue #280: a detail screen is its header (the title and Save on the
     // right), the summary as a row of read-only facts, then the groups. The
     // form holds the header, so Save is its submit button.
+    const deleteButton = () => hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t!.id) }, "Delete");
     const form = hOn(
       "form",
       { class: "form store-form", id: "store-form" },
       { submit: (v, files) => this.save(k, t ? { id: t.id, revision: t.revision } : null, v, files) },
-      this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null),
+      this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, [
+        t && k.approval ? approvalBadge(read?.approval ?? null) : null,
+        writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null,
+        t && writable ? deleteButton() : null,
+      ]),
       this.#statusBox(),
-      t && k.detail?.summary?.length ? this.#stats(k, saved, read?.refs) : null,
+      // Issue #324: the plugins' panels go right under the app's header.
+      t && panels ? panels.tabs : null,
+      framed,
+      !framed && t && k.detail?.summary?.length ? this.#stats(k, saved, read?.refs) : null,
       // Issue #289: the kind's actions for this thing, under its facts.
-      t && k.detail?.actions?.length ? this.#detailActions(k, t.id) : null,
+      !framed && t && k.detail?.actions?.length ? this.#detailActions(k, t.id) : null,
       // Issue #301: the plugin's main view, right under the title and the
       // actions, then the form behind Edit.
-      t && view ? this.#mainView(k, t.id) : null,
+      !framed && t && view ? this.#mainView(k, t.id) : null,
       editFold(fields),
       code.size ? this.#codePanel(k, valueOf, writable, empty, t ? { id: t.id, links: read?.links ?? [] } : null) : null,
-      writable && t ? h("div", { class: "actions" }, hOn("button", { type: "button", class: "danger", id: "store-delete" }, { click: () => this.#delete(k, t.id) }, "Delete")) : null,
     );
     return h(
       "section",

@@ -4,7 +4,7 @@
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, triggerEvents, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, triggerEventText, triggerEvents, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
@@ -27,7 +27,9 @@ export const isBundle = (b: unknown): b is Bundle => typeof b === "object" && b 
 // (and, for an upgrade, the installed bundle), so the approver UI shows the
 // real files and the real diff from there. They are not copied into the
 // items, so a ticket holds one copy of the bundle.
-async function consentItems(env: KernelEnv, manifest: Manifest): Promise<ApprovalItem[]> {
+// `before` (issue #324): on an update, the installed manifest, so the
+// trigger events it adds are marked new.
+async function consentItems(env: KernelEnv, manifest: Manifest, before?: Manifest): Promise<ApprovalItem[]> {
   const items: ApprovalItem[] = effectiveScopes(manifest.scopes).map((name) => {
     const s = SCOPES.find((x) => x.name === name)!;
     return { kind: "text", label: `Permission: ${s.title}`, text: s.consent };
@@ -42,10 +44,12 @@ async function consentItems(env: KernelEnv, manifest: Manifest): Promise<Approva
   for (const type of subscribed) {
     items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
   }
-  const triggers = new Set((manifest.store?.kinds ?? []).flatMap((k) => (k.approval?.on ? triggerEvents(k.approval.on) : [])));
-  for (const type of triggers) {
-    if (subscribed.has(type)) continue;
-    items.push({ kind: "text", label: `Trigger event: ${type}`, text: await eventDescription(env, type) });
+  // Issue #324: every event a kind may trigger on, in plain words; on an
+  // update, the ones no kind of the installed version used are marked new.
+  const triggersOf = (m: Manifest | undefined) => new Set((m?.store?.kinds ?? []).flatMap((k) => (k.approval?.on ? triggerEvents(k.approval.on) : [])));
+  const had = before ? triggersOf(before) : null;
+  for (const type of triggersOf(manifest)) {
+    items.push({ kind: "text", label: `Trigger event: ${triggerEventText(type)}${had && !had.has(type) ? " (new in this update)" : ""}`, text: await eventDescription(env, type) });
   }
   // Contract 0.3 (issue #12): installed plugins that subscribe to an event
   // this plugin declares readScopes for, but lack them, stop receiving it.
@@ -184,9 +188,18 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
       fromHash: current.hash,
       fromVersion: current.version,
       report,
-      items: [...(await consentItems(env, manifest)), ...loosenedItems(report.loosenedEvents)],
+      items: [...(await consentItems(env, manifest, installedManifest(current.bundle))), ...loosenedItems(report.loosenedEvents)],
       ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}),
     },
   });
   return { ok: true, ticket, report };
+}
+
+// The installed bundle's manifest, or undefined when it does not parse.
+function installedManifest(bundle: Bundle): Manifest | undefined {
+  try {
+    return JSON.parse(bundle["manifest.json"] ?? "") as Manifest;
+  } catch {
+    return undefined;
+  }
 }
