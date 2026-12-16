@@ -630,8 +630,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // action then gets stubs that carry the causation chain (events.ts).
   // `startedBy` (workflow steps only, issue #165): the user whose action
   // started the run; it fills run_by on gated sends and nothing else.
-  // `readOnly`: the action gets only the stubs of read scopes (no GATE, no
-  // writes, no emits, no network), for a View the kernel shows on a card.
+  // `readOnly`: the action gets only read stubs (experience.ts
+  // readOnlyBindings: the read scopes, and of GATE only `GATE.status`; no
+  // writes, no emits, no network, since a GET can carry data out), for a
+  // View the kernel shows on a card or in a display slot.
   async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
@@ -975,10 +977,6 @@ function stubBase(manifest: Manifest): StubBase {
     emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
   };
 }
-
-// The scopes a read-only call keeps: reads inside the workspace (contacts,
-// the timeline, the store, and GATE.status). No network read either: a GET
-// can carry data out.
 
 // The validator cannot see the compiled module, so the loader checks that
 // worker.ts handles exactly the manifest's actions (contract section 12).

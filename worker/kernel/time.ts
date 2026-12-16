@@ -38,9 +38,16 @@ export function sleepFromMs(raw: unknown, now = Date.now()): number | null {
   if (typeof raw !== "string") return null;
   const d = parseDuration(raw);
   if (d !== null) return Math.min(MAX_WAIT_MS, d);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(raw)) return null;
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw);
+  if (!m) return null;
   const at = Date.parse(raw);
-  return Number.isFinite(at) ? Math.max(1000, Math.min(MAX_WAIT_MS, at - now)) : null;
+  if (!Number.isFinite(at)) return null;
+  // An impossible date or time ("2026-02-30") parses by rolling over; read
+  // the wall-clock time back in the given offset and refuse it unless it is
+  // the one written.
+  const offsetMs = m[4] === "Z" ? 0 : (m[5] === "-" ? -1 : 1) * (Number(m[6]) * 60 + Number(m[7])) * 60_000;
+  if (new Date(at + offsetMs).toISOString().slice(0, 16) !== m[1]) return null;
+  return Math.max(1000, Math.min(MAX_WAIT_MS, at - now));
 }
 
 // Why a run's input cannot start a workflow with these steps, or null: each

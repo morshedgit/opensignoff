@@ -288,7 +288,7 @@ The name is not swept from free text, because a short name would match unrelated
 
 ## 22. Contact fields declared by plugins
 
-A plugin lists the details it keeps on contacts in `manifest.contactFields` (docs/contract.md section 3); the Owner sees them at install. The kernel stores the values in `contact_field_values`, shows them on the contact under the plugin's name, and searches them (section 6). The plugin reads and writes only its own fields, through `CRM.getContactFields` and `CRM.setContactFields`. A page's keep rules write into them too (docs/public.md section 9).
+A plugin lists the details it keeps on contacts in `manifest.contactFields` (docs/contract.md section 3); the Owner sees them at install. The kernel stores the values in `contact_field_values`, shows them on the contact under the plugin's name, and searches them (section 6). The plugin reads and writes only its own fields, through `CRM.getContactFields` and `CRM.setContactFields`; an experience frame, and a read-only View, reads them the same way through `CRM.getContactFields`, never writes them (section 28). A page's keep rules write into them too (docs/public.md section 9).
 
 - A value is read only while its plugin is installed, declares the field with the same type, and the value still fits.
 - An upgrade or rollback deletes nothing: values that no longer fit are kept and not read, so rolling back brings them back. Writing the field again replaces a stale value.

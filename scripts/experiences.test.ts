@@ -110,6 +110,47 @@ function keeper(): Bundle {
   };
 }
 
+// Issue #325: a file panel that reads the plugin's own file fields (the
+// read half of media.fields), and a read-only View (a kind's list.empty)
+// that tries the write halves of crm.fields.write and media.fields.
+const NONE = { type: "object", additionalProperties: false, properties: {} };
+function sealed(): Bundle {
+  return {
+    "manifest.json": JSON.stringify({
+      contractVersion: "0.7",
+      name: "sealed",
+      displayName: "Sealed",
+      version: "1.0.0",
+      description: "Keeps alt text on files and a tier on contacts.",
+      author: { name: "morshedgit" },
+      scopes: ["store.write", "crm.contacts.read", "crm.fields.write", "media.read", "media.fields"],
+      contactFields: [{ name: "tier", title: "Tier", type: "text" }],
+      media: { fields: [{ name: "alt", title: "Alt text", type: "text" }] },
+      store: { kinds: [{ name: "box", title: "Box", plural: "Boxes", fields: [{ name: "topic", title: "Topic", type: "text" }], list: { empty: "probe" } }] },
+      actions: [
+        { name: "keepAlt", kind: "command", description: "Keeps alt text.", inputSchema: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } } },
+        { name: "probe", kind: "query", description: "Tries every field method.", inputSchema: NONE },
+      ],
+      experiences: [{ id: "alt", title: "Alt", mount: "file.panel" }],
+    }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "views", title: "Views", components: [{ type: "View", id: "probe", title: "Probe", source: "probe" }] }] }),
+    "worker.ts": `const tryIt = (p: Promise<unknown>) => p.then(() => "ran", (e: any) => String(e?.message ?? e));
+export default { actions: {
+  async keepAlt(input: any, ctx: any) { return ctx.env.MEDIA.setFileFields(input.id, { alt: "Shop front" }); },
+  async probe(_i: unknown, ctx: any) {
+    const lines = [
+      "setContactFields: " + (await tryIt(ctx.env.CRM.setContactFields("c-1", { tier: "x" }))),
+      "setFileFields: " + (await tryIt(ctx.env.MEDIA.setFileFields("f-1", { alt: "x" }))),
+      "getContactFields: " + (await tryIt(ctx.env.CRM.getContactFields("c-1"))),
+      "getFileFields: " + (await tryIt(ctx.env.MEDIA.getFileFields("f-1"))),
+    ];
+    return { html: "<pre>" + lines.join("\\n") + "</pre>" };
+  },
+} };`,
+    "experiences/alt.js": `opensignoff.ready();`,
+  };
+}
+
 const codes = (r: ReturnType<typeof validateBundle>) => r.errors.map((e) => e.code);
 
 describe("the validator", () => {
@@ -177,7 +218,7 @@ describe("on a kernel", () => {
     A = api(k);
     owner = await A.setup();
     staff = await A.addUser(owner, "staff", "staff@example.test");
-    for (const b of [gallery(), nomedia(), keeper()]) {
+    for (const b of [gallery(), nomedia(), keeper(), sealed()]) {
       const res = await k.post("/test/plugins/install", { bundle: b });
       assert.equal(res.status, 202, JSON.stringify(res.body));
       const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
@@ -201,7 +242,7 @@ describe("on a kernel", () => {
     assert.equal(r.status, 200);
     assert.deepEqual(
       r.body.experiences.map((e: { plugin: string; id: string; mount: string }) => `${e.plugin}/${e.id}@${e.mount}`).sort(),
-      ["gallery/gallery@media.view", "gallery/notes@contact.panel", "keeper/tier@contact.panel", "nomedia/card@contact.panel"],
+      ["gallery/gallery@media.view", "gallery/notes@contact.panel", "keeper/tier@contact.panel", "nomedia/card@contact.panel", "sealed/alt@file.panel"],
     );
   });
 
@@ -278,6 +319,25 @@ describe("on a kernel", () => {
       assert.equal(no.body.error.code, "experience.scope", op);
     }
     for (const op of ["APPROVALS.list", "APPROVALS.request", "CRM.setContactFields"]) assert.equal((await call(owner, "keeper", "tier", { op, args: [] })).status, 400, op);
+  });
+
+  test("the read half of media.fields works in a frame (issue #325)", async () => {
+    const kept = await k.post("/test/plugins/sealed/actions/keepAlt", { input: { id: fileId } });
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    const r = await call(staff, "sealed", "alt", { op: "MEDIA.getFileFields", args: [fileId] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.result, { alt: "Shop front" });
+    for (const op of ["MEDIA.setFileFields", "CRM.setContactFields"]) assert.equal((await call(owner, "sealed", "alt", { op, args: [fileId, { alt: "x" }] })).status, 400, op);
+  });
+
+  test("a read-only View gets the read halves only: the field writes are not granted (issue #325)", async () => {
+    const r = await A.get("/plugins/sealed/views/probe", owner);
+    assert.equal(r.status, 200, String(r.body));
+    const body = String(r.body);
+    assert.match(body, /setContactFields: CRM\.setContactFields is not granted to plugin sealed/);
+    assert.match(body, /setFileFields: MEDIA\.setFileFields is not granted to plugin sealed/);
+    assert.doesNotMatch(body, /getContactFields: [^\n]*not granted/);
+    assert.doesNotMatch(body, /getFileFields: [^\n]*not granted/);
   });
 
   test("only the allow-listed calls exist", async () => {

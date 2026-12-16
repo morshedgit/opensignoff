@@ -71,7 +71,7 @@ test("sleepFromMs clamps a duration or a time to 1 second .. 365 days, and reads
   assert.equal(sleepFromMs("2026-12-16T14:00:00+01:00", now), 3_600_000);
   assert.equal(sleepFromMs("2026-12-01T00:00:00Z", now), 1000, "a time already past waits a second");
   assert.equal(sleepFromMs("2099-01-01T00:00:00.000Z", now), MAX_WAIT_MS, "a time years away is cut");
-  for (const bad of ["soon", "", "2026-12-24", "2026-12-24T09:00:00Z please", "Dec 24 2026", "2026-13-45T99:99:00Z", 3600, null, undefined]) assert.equal(sleepFromMs(bad, now), null, String(bad));
+  for (const bad of ["soon", "", "2026-12-24", "2026-12-24T09:00:00Z please", "Dec 24 2026", "2026-13-45T99:99:00Z", "2026-02-30T09:00:00Z", "2026-02-29T09:00:00+01:00", "2026-12-24T24:00:00Z", "2026-12-24T09:60:00Z", 3600, null, undefined]) assert.equal(sleepFromMs(bad, now), null, String(bad));
 });
 
 test("sleepFromProblem names the step and the input property a run cannot wait for", () => {
