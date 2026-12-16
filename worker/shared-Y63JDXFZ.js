@@ -4648,15 +4648,15 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                       // valuePrepareString(v ref) (ref, int)
                       "syscall/js.valuePrepareString": (sp) => {
                         sp >>>= 0;
-                        const str2 = encoder.encode(String(loadValue(sp + 8)));
-                        storeValue(sp + 16, str2);
-                        setInt64(sp + 24, str2.length);
+                        const str3 = encoder.encode(String(loadValue(sp + 8)));
+                        storeValue(sp + 16, str3);
+                        setInt64(sp + 24, str3.length);
                       },
                       // valueLoadString(v ref, b []byte)
                       "syscall/js.valueLoadString": (sp) => {
                         sp >>>= 0;
-                        const str2 = loadValue(sp + 8);
-                        loadSlice(sp + 16).set(str2);
+                        const str3 = loadValue(sp + 8);
+                        loadSlice(sp + 16).set(str3);
                       },
                       // func valueInstanceOf(v ref, t ref) bool
                       "syscall/js.valueInstanceOf": (sp) => {
@@ -4727,9 +4727,9 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                     this._idPool = [];
                     this.exited = false;
                     let offset = 4096;
-                    const strPtr = (str2) => {
+                    const strPtr = (str3) => {
                       const ptr = offset;
-                      const bytes = encoder.encode(str2 + "\0");
+                      const bytes = encoder.encode(str3 + "\0");
                       new Uint8Array(this.mem.buffer, offset, bytes.length).set(bytes);
                       offset += bytes.length;
                       if (offset % 8 !== 0) {
@@ -10717,11 +10717,11 @@ function stripSql(sql) {
 function checkWorker(source, add) {
   const F = "worker.ts";
   const code = stripJsComments(source);
-  const lineOf = (index) => `line ${code.slice(0, index).split("\n").length}`;
+  const lineOf2 = (index) => `line ${code.slice(0, index).split("\n").length}`;
   const staticImport = /(?:^|[^\w$.])(import|export)\b\s*(type\b\s*)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
   for (const m of code.matchAll(staticImport)) {
     const [, keyword, typeKeyword, clause, , specifier] = m;
-    const at = lineOf(m.index + m[0].indexOf(keyword));
+    const at = lineOf2(m.index + m[0].indexOf(keyword));
     if (specifier !== CONTRACT_TYPES_MODULE) {
       add("worker.import", F, at, importMessage(specifier));
     } else if (!typeKeyword && !allInlineTypes(clause)) {
@@ -10729,10 +10729,10 @@ function checkWorker(source, add) {
     }
   }
   for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
-    add("worker.import", F, lineOf(m.index), importMessage(m[2]));
+    add("worker.import", F, lineOf2(m.index), importMessage(m[2]));
   }
-  for (const m of code.matchAll(/(?<![\w$])(?<!(?<!\.\.)\.)import\s*\(/g)) add("worker.dynamic-import", F, lineOf(m.index), "dynamic import() is not allowed");
-  for (const m of code.matchAll(/\brequire\s*\(/g)) add("worker.require", F, lineOf(m.index), "require() is not allowed");
+  for (const m of code.matchAll(/(?<![\w$])(?<!(?<!\.\.)\.)import\s*\(/g)) add("worker.dynamic-import", F, lineOf2(m.index), "dynamic import() is not allowed");
+  for (const m of code.matchAll(/\brequire\s*\(/g)) add("worker.require", F, lineOf2(m.index), "require() is not allowed");
   if (!/(?:^|[\s;{}])export\s+default\b/.test(code)) add("worker.default-export", F, "", "worker.ts must `export default { actions: { ... } } satisfies Plugin<Scopes>`");
 }
 function allInlineTypes(clause) {
@@ -11771,6 +11771,10 @@ async function database(env) {
   await p;
   return env.DB;
 }
+function shareReadiness(from, to) {
+  const p = ready.get(from);
+  if (p) ready.set(to, p);
+}
 var SCHEMA_AHEAD_TEXT = "opensignoff is unavailable: its database is newer than this version. Please try again later.\n";
 var SCHEMA_BEHIND_TEXT = "This database is from before 0.11.0. Update to 0.12.0 first, or start a new database.\n";
 async function schemaRefusal(env) {
@@ -12530,19 +12534,93 @@ async function gatewayResponse(env, plugin, http, req, expected, timeoutMs = gat
 
 // worker/kernel/approval-view.ts
 var shellLookups = () => ({ users: /* @__PURE__ */ new Map() });
-async function pluginSummary(env, a2, lookups) {
-  lookups.plugins ??= installedPlugins(env);
-  const entry = (await lookups.plugins).find((p) => p.name === a2.plugin);
-  if (entry) return { name: entry.name, displayName: entry.displayName, version: entry.version };
-  const bundle = a2.request.bundle;
-  if (bundle?.["manifest.json"]) {
-    try {
-      const m = JSON.parse(bundle["manifest.json"]);
-      return { name: a2.plugin, displayName: m.displayName ?? a2.plugin, version: m.version };
-    } catch {
-    }
+var KIND_OF_SCOPE = {
+  "gate.send": "email_item",
+  "kernel.sender": "sender_add",
+  "http.write": "http_send",
+  "approvals.request": "request",
+  "kernel.install": "plugin_install",
+  "kernel.uninstall": "plugin_uninstall",
+  "kernel.upgrade": "plugin_upgrade",
+  "gate.publish": "page_publish"
+};
+var kindOfScope = (scope) => KIND_OF_SCOPE[scope] ?? `unknown:${scope}`;
+var FIELD_TEXT_MAX = 200;
+function lineField(f3) {
+  const v = f3.value;
+  if (typeof v === "string" && v.length > FIELD_TEXT_MAX) return { name: f3.name, title: f3.title, type: f3.type, value: `${v.slice(0, FIELD_TEXT_MAX)}\u2026`, cut: true };
+  if (v !== null && typeof v === "object" && JSON.stringify(v).length > FIELD_TEXT_MAX) return { name: f3.name, title: f3.title, type: f3.type, value: null, cut: true };
+  return { name: f3.name, title: f3.title, type: f3.type, value: v };
+}
+function bundleManifest(bundle) {
+  try {
+    const m = JSON.parse(String(bundle["manifest.json"]));
+    return m && typeof m === "object" ? m : null;
+  } catch {
+    return null;
   }
-  return { name: a2.plugin, displayName: a2.plugin, version: "" };
+}
+var str = (v) => typeof v === "string" ? v : "";
+function lineOf(scope, request) {
+  const r3 = request ?? {};
+  switch (scope) {
+    case "gate.send":
+      return {
+        kind: "email_item",
+        item: r3.item,
+        purpose: r3.purpose,
+        on: r3.on ?? null,
+        sender: r3.sender ? { address: r3.sender.address, name: r3.sender.name ?? null } : null,
+        recipients: r3.recipients,
+        flow: r3.flow ? { maxEmails: r3.flow.maxEmails } : null,
+        fields: Array.isArray(r3.fields) ? r3.fields.map(lineField) : []
+      };
+    case "gate.publish":
+      return { kind: "page_publish", path: str(r3.path), title: str(r3.title) };
+    case "http.write":
+      return { kind: "http_send", method: str(r3.method), url: str(r3.url) };
+    case "approvals.request":
+      return { kind: "request" };
+    case "kernel.install":
+      return { kind: "plugin_install", version: bundleManifest(r3.bundle)?.version ?? null, keptData: r3.keptData === "restore" || r3.keptData === "clean" ? r3.keptData : null };
+    case "kernel.upgrade":
+      return {
+        kind: "plugin_upgrade",
+        version: bundleManifest(r3.bundle)?.version ?? null,
+        installedVersion: null,
+        rollback: r3.rollback ? { restoredVersion: str(r3.rollback.restoredVersion), fromVersion: str(r3.rollback.fromVersion) } : null
+      };
+    case "kernel.uninstall":
+      return { kind: "plugin_uninstall", fromVersion: str(r3.fromVersion), deleteData: r3.deleteData === true };
+    case "kernel.sender":
+      return { kind: "sender_add", channel: str(r3.channel), address: str(r3.address), everyone: !Array.isArray(r3.users) };
+    default:
+      return { kind: `unknown:${scope}` };
+  }
+}
+function bundleNamed(request) {
+  const m = bundleManifest(request?.bundle);
+  return m ? { displayName: typeof m.displayName === "string" ? m.displayName : null, version: typeof m.version === "string" ? m.version : "" } : null;
+}
+async function pluginSummary(env, name, named, lookups) {
+  lookups.plugins ??= installedPlugins(env);
+  const entry = (await lookups.plugins).find((p) => p.name === name);
+  if (entry) return { name: entry.name, displayName: entry.displayName, version: entry.version };
+  if (named) return { name, displayName: named.displayName ?? name, version: named.version };
+  return { name, displayName: name, version: "" };
+}
+async function withInstalled(env, plugin, line, lookups) {
+  if (line.kind !== "plugin_upgrade") return line;
+  lookups.plugins ??= installedPlugins(env);
+  const entry = (await lookups.plugins).find((p) => p.name === plugin);
+  return { ...line, installedVersion: entry?.version ?? null };
+}
+async function preloadUsers(env, ids, lookups) {
+  const missing = [...new Set(ids)].filter((id) => !lookups.users.has(id));
+  if (missing.length === 0) return;
+  const db = await database(env);
+  const found = db.prepare("SELECT id, email, name, role, pw_hash, disabled_at, created_at FROM users WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(missing)).all().then((r3) => new Map(r3.results.map((u2) => [u2.id, { id: u2.id, email: u2.email, name: u2.name, role: u2.role, createdAt: u2.created_at, active: u2.pw_hash !== null && u2.disabled_at === null, disabled: u2.disabled_at !== null }])));
+  for (const id of missing) lookups.users.set(id, found.then((m) => m.get(id) ?? null));
 }
 async function personOf(env, userId, viewer, lookups) {
   let found = lookups.users.get(userId);
@@ -12550,9 +12628,9 @@ async function personOf(env, userId, viewer, lookups) {
   const u2 = await found;
   return { userId, email: u2?.email ?? null, name: u2?.name ?? null, role: u2?.role ?? null, you: viewer?.id === userId, ...u2?.disabled ? { disabled: true } : {} };
 }
-async function shellPeople(env, a2, viewer, lookups) {
+async function shellPeople(env, a2, viewer, lookups, named = bundleNamed(a2.request)) {
   return {
-    plugin: await pluginSummary(env, a2, lookups),
+    plugin: await pluginSummary(env, a2.plugin, named, lookups),
     requester: a2.requestedBy ? await personOf(env, a2.requestedBy.userId, viewer, lookups) : void 0,
     runner: a2.runBy ? await personOf(env, a2.runBy.userId, viewer, lookups) : void 0
   };
@@ -16707,6 +16785,19 @@ async function standingOf(env, approvalId) {
   const n3 = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE approval_id = ? AND status = 'sent'").bind(approvalId).first();
   return { state: row.state, reason: row.reason, sent: n3?.n ?? 0 };
 }
+async function standingsOf(env, approvalIds) {
+  const out = /* @__PURE__ */ new Map();
+  if (approvalIds.length === 0) return out;
+  const db = await database(env);
+  const ids = JSON.stringify([...new Set(approvalIds)]);
+  const [rows, sent] = await Promise.all([
+    db.prepare("SELECT id, state, reason FROM item_approvals WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all(),
+    db.prepare("SELECT approval_id, COUNT(*) AS n FROM sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent' GROUP BY approval_id").bind(ids).all()
+  ]);
+  const counts3 = new Map(sent.results.map((r3) => [r3.approval_id, r3.n]));
+  for (const r3 of rows.results) out.set(r3.id, { state: r3.state, reason: r3.reason, sent: counts3.get(r3.id) ?? 0 });
+  return out;
+}
 async function itemStatus(env, plugin, itemId) {
   if (typeof itemId !== "string") return null;
   const db = await database(env);
@@ -18098,8 +18189,7 @@ function runEntry(r3, owner) {
   };
 }
 function approvalEntry(a2) {
-  const req = a2.request;
-  const item = req?.kind === "item" && typeof req.item?.id === "string" ? req.item.id : null;
+  const item = a2.line.kind === "email_item" && typeof a2.line.item?.id === "string" ? a2.line.item.id : null;
   return {
     id: `approval:${a2.approvalId}`,
     kind: "approval",
@@ -18134,7 +18224,7 @@ async function listActivity(env, user, o3 = {}) {
     // Workflow runs are for no item.
     items ? Promise.resolve({ results: [] }) : db.prepare(`SELECT * FROM workflow_runs WHERE phase != 'done' OR updated_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all(),
     sendRows(env, { since, now: new Date(now).toISOString(), items }),
-    readableApprovals(env, user, { state: "pending" })
+    approvalSummaries(env, user, "read", { state: "pending" })
   ]);
   const owner = user.role === "owner";
   let all = [...own.results.map(pluginEntry), ...runs.results.map((r3) => runEntry(r3, owner)), ...sends.map(sendEntry), ...waiting.map(approvalEntry)];
@@ -18159,8 +18249,8 @@ async function getActivity(env, user, id) {
     const [r3] = await sendRows(env, { since: "", now: (/* @__PURE__ */ new Date()).toISOString(), approvalId: key });
     return r3 ? sendEntry(r3) : null;
   }
-  const a2 = (await readableApprovals(env, user, { state: "pending" })).find((x2) => x2.approvalId === key);
-  return a2 ? approvalEntry(a2) : null;
+  const a2 = await approvalQueue(env).get(key);
+  return a2 && a2.state === "pending" && mayRead(user, a2) ? approvalEntry({ ...a2, line: lineOf(a2.scope, a2.request) }) : null;
 }
 async function activitySummary(env, userId, now = Date.now()) {
   const db = await database(env);
@@ -18370,6 +18460,37 @@ function toStatus(a2) {
     ...a2.result ? { result: a2.result } : {}
   };
 }
+function whoSql(who) {
+  const decide2 = who.role === "owner" ? ["1 = 1", []] : who.role === "marketer" ? [`(scope IN (${MARKETER_SCOPES.map(() => "?").join(", ")}) OR (scope = 'approvals.request' AND approver = ?))`, [...MARKETER_SCOPES, who.userId]] : ["(scope = 'approvals.request' AND approver = ?)", [who.userId]];
+  const requested = ["(requested_by = ? OR run_by = ?)", [who.userId, who.userId]];
+  if (who.view === "decide") return decide2;
+  if (who.view === "requested") return requested;
+  return [`(${decide2[0]} OR ${requested[0]})`, [...decide2[1], ...requested[1]]];
+}
+function whereOf(filter) {
+  const where = [];
+  const args = [];
+  if (filter.plugin !== void 0) where.push("plugin = ?"), args.push(filter.plugin);
+  if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
+  if (filter.scope !== void 0) where.push("scope = ?"), args.push(filter.scope);
+  if (filter.state !== void 0) where.push("state = ?"), args.push(filter.state);
+  if (filter.who !== void 0) {
+    const [w, a2] = whoSql(filter.who);
+    where.push(w);
+    args.push(...a2);
+  }
+  if (filter.before !== void 0) {
+    where.push(filter.newestFirst ? "(created_at < ? OR (created_at = ? AND id < ?))" : "(created_at > ? OR (created_at = ? AND id > ?))");
+    args.push(filter.before.createdAt, filter.before.createdAt, filter.before.id);
+  }
+  return [where.length ? `WHERE ${where.join(" AND ")}` : "", args];
+}
+function listSql(select, filter) {
+  const [where, args] = whereOf(filter);
+  const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
+  const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
+  return [`${select} FROM approvals ${where} ORDER BY ${order} LIMIT ${limit}`, args];
+}
 var ApprovalQueue = class extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -18443,28 +18564,49 @@ var ApprovalQueue = class extends DurableObject {
     return row ? fromRow3(row) : null;
   }
   // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
-  // `approver` keeps only tickets that name this user as approver.
-  // `requester` keeps only tickets this user asked for (requested_by) or
-  // whose send their action queued (run_by).
-  // `decider` keeps tickets that name this user as approver or have one of
-  // these scopes (a Marketer's sends, issue #165).
+  // `who` keeps the tickets one user may decide ("decide": mayDecide), asked
+  // for or ran ("requested": requestedBy or ranBy) or either ("read":
+  // mayRead), in SQL, so a count and a page agree with the list (issue #331).
+  // `before` pages newest first: the tickets after that one.
   list(filter = {}) {
-    const where = [];
-    const args = [];
-    if (filter.plugin !== void 0) where.push("plugin = ?"), args.push(filter.plugin);
-    if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
-    if (filter.scope !== void 0) where.push("scope = ?"), args.push(filter.scope);
-    if (filter.state !== void 0) where.push("state = ?"), args.push(filter.state);
-    if (filter.approver !== void 0) where.push("approver = ?"), args.push(filter.approver);
-    if (filter.requester !== void 0) where.push("(requested_by = ? OR run_by = ?)"), args.push(filter.requester, filter.requester);
-    if (filter.decider !== void 0) {
-      where.push(`(approver = ?${filter.decider.scopes.map(() => " OR scope = ?").join("")})`);
-      args.push(filter.decider.userId, ...filter.decider.scopes);
-    }
-    const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
-    const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
-    const sql = `SELECT * FROM approvals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ${limit}`;
+    const [sql, args] = listSql("SELECT *", filter);
     return this.ctx.storage.sql.exec(sql, ...args).toArray().map(fromRow3);
+  }
+  // Issue #331: the same tickets as list(), each as its summary: the facts
+  // its heading is written from (approval-view.ts lineOf), who asked and
+  // when, never the request itself. Built here, so no bundle, document or
+  // frozen flow crosses to the Worker.
+  summaries(filter = {}) {
+    const [sql, args] = listSql("SELECT *", filter);
+    return this.ctx.storage.sql.exec(sql, ...args).toArray().map((r3) => {
+      const a2 = fromRow3(r3);
+      const failure = failureOf(a2);
+      return {
+        approvalId: a2.approvalId,
+        plugin: a2.plugin,
+        scope: a2.scope,
+        state: a2.state,
+        title: a2.title,
+        createdAt: a2.createdAt,
+        expiresAt: a2.expiresAt,
+        ...a2.approver ? { approver: a2.approver } : {},
+        ...a2.requestedBy ? { requestedBy: a2.requestedBy } : {},
+        ...a2.runBy ? { runBy: a2.runBy } : {},
+        ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
+        ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
+        ...a2.comment ? { comment: a2.comment } : {},
+        ...failure ? { failure } : {},
+        ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
+        named: a2.scope === "kernel.install" || a2.scope === "kernel.upgrade" ? bundleNamed(a2.request) : null,
+        line: lineOf(a2.scope, a2.request)
+      };
+    });
+  }
+  // Issue #331: how many tickets, by state and scope, of those list() would
+  // return for this filter (no limit). Builds nothing.
+  counts(filter = {}) {
+    const [where, args] = whereOf(filter);
+    return this.ctx.storage.sql.exec(`SELECT state, scope, COUNT(*) AS n FROM approvals ${where} GROUP BY state, scope`, ...args).toArray();
   }
   // The plugins with a pending ticket of this scope, such as an upgrade
   // waiting for sign-off (the Plugins grid's badge, issue #270).
@@ -18588,21 +18730,58 @@ var requestedBy = (user, a2) => a2.requestedBy?.userId === user.id;
 var ranBy = (user, a2) => a2.runBy?.userId === user.id;
 var mayRead = (user, a2) => mayDecide(user, a2) || requestedBy(user, a2) || ranBy(user, a2);
 var LIST_LIMIT2 = 200;
-async function decidableApprovals(env, user, filter = {}) {
-  const notOwner = user.role === "marketer" ? { decider: { userId: user.id, scopes: [...MARKETER_SCOPES] } } : { approver: user.id };
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT2, ...user.role !== "owner" ? notOwner : {} });
-  return rows.filter((a2) => mayDecide(user, a2));
+function listLimit(env) {
+  if (testMode(env) && env.TEST_APPROVALS_LIST_LIMIT) {
+    const n3 = Number(env.TEST_APPROVALS_LIST_LIMIT);
+    if (Number.isInteger(n3) && n3 > 0) return Math.min(n3, LIST_LIMIT2);
+  }
+  return LIST_LIMIT2;
 }
-async function requestedApprovals(env, user, filter = {}) {
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT2, requester: user.id });
-  return rows.filter((a2) => requestedBy(user, a2) || ranBy(user, a2));
-}
+var whoOf = (user, view) => ({ userId: user.id, role: user.role, view });
+var keeps = (user, view) => (a2) => view === "decide" ? mayDecide(user, a2) : view === "requested" ? requestedBy(user, a2) || ranBy(user, a2) : mayRead(user, a2);
 async function readableApprovals(env, user, filter = {}) {
-  const out = await decidableApprovals(env, user, filter);
-  const seen = new Set(out.map((a2) => a2.approvalId));
-  for (const a2 of await requestedApprovals(env, user, filter)) if (!seen.has(a2.approvalId)) out.push(a2);
-  out.sort((x2, y) => x2.createdAt < y.createdAt ? 1 : x2.createdAt > y.createdAt ? -1 : x2.approvalId < y.approvalId ? 1 : -1);
-  return out.slice(0, LIST_LIMIT2);
+  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT2, who: whoOf(user, "read") });
+  return rows.filter(keeps(user, "read"));
+}
+async function approvalSummaries(env, user, view, filter = {}) {
+  const rows = await approvalQueue(env).summaries({ ...filter, limit: Math.min(filter.limit ?? LIST_LIMIT2, LIST_LIMIT2 + 1), newestFirst: true, who: whoOf(user, view) });
+  return rows.filter(keeps(user, view));
+}
+var APPROVAL_STATES = ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn"];
+async function approvalCounts(env, user, view, filter = {}) {
+  const rows = await approvalQueue(env).counts({ ...filter, who: whoOf(user, view) });
+  const counts3 = Object.fromEntries(APPROVAL_STATES.map((s3) => [s3, 0]));
+  const pendingByKind = {};
+  for (const r3 of rows) {
+    counts3[r3.state] = (counts3[r3.state] ?? 0) + r3.n;
+    if (r3.state === "pending") pendingByKind[kindOfScope(r3.scope)] = (pendingByKind[kindOfScope(r3.scope)] ?? 0) + r3.n;
+  }
+  return { counts: counts3, pendingByKind };
+}
+async function shellSummary(env, s3, viewer, lookups) {
+  const [{ plugin, requester, runner }, summary2] = await Promise.all([shellPeople(env, s3, viewer, lookups, s3.named), withInstalled(env, s3.plugin, s3.line, lookups)]);
+  return {
+    approvalId: s3.approvalId,
+    state: s3.state,
+    scope: isKernelScope(s3.scope) ? null : s3.scope,
+    plugin,
+    title: { kind: "untrusted_text", text: s3.title, source: s3.plugin === CORE_REQUESTER ? "form" : "plugin" },
+    createdAt: s3.createdAt,
+    expiresAt: s3.expiresAt,
+    ...s3.decidedAt ? { decidedAt: s3.decidedAt } : {},
+    ...s3.decidedBy ? { decidedBy: s3.decidedBy } : {},
+    ...s3.comment ? { comment: s3.comment.text } : {},
+    ...requester ? { requestedBy: requester } : {},
+    ...runner ? { runBy: runner } : {},
+    ...s3.failure ? { failure: s3.failure } : {},
+    ...s3.withdrawnReason ? { withdrawnReason: s3.withdrawnReason } : {},
+    summary: summary2
+  };
+}
+async function shellSummaries(env, rows, viewer) {
+  const lookups = shellLookups();
+  await preloadUsers(env, rows.flatMap((r3) => [r3.requestedBy?.userId, r3.runBy?.userId].filter((x2) => !!x2)), lookups);
+  return Promise.all(rows.map((r3) => shellSummary(env, r3, viewer, lookups)));
 }
 var FAILED_REASON = "The approved action did not complete.";
 function failureOf(a2) {
@@ -18670,17 +18849,16 @@ async function shellPayload(env, a2) {
       return { kind: `unknown:${a2.scope}` };
   }
 }
-async function toShell(env, a2, viewer, opts = {}) {
-  const lookups = opts.lookups ?? shellLookups();
-  const full2 = await shellPayload(env, a2);
-  const digest = await payloadDigest(full2);
-  let payload = full2;
-  if (opts.summary && "document" in full2) {
-    const { document: _d, text: _t, ...rest } = full2;
-    payload = rest;
-  }
-  const { plugin, requester, runner } = await shellPeople(env, a2, viewer, lookups);
-  const standing = a2.scope === SEND_SCOPE ? await standingOf(env, a2.approvalId) : null;
+async function toShell(env, a2, viewer) {
+  const lookups = shellLookups();
+  const [payload, { plugin, requester, runner }, standing, summary2] = await Promise.all([
+    shellPayload(env, a2),
+    shellPeople(env, a2, viewer, lookups),
+    a2.scope === SEND_SCOPE ? standingOf(env, a2.approvalId) : null,
+    withInstalled(env, a2.plugin, lineOf(a2.scope, a2.request), lookups)
+  ]);
+  const digest = await payloadDigest(payload);
+  const failure = failureOf(a2);
   const approval = {
     approvalId: a2.approvalId,
     state: a2.state,
@@ -18694,9 +18872,10 @@ async function toShell(env, a2, viewer, opts = {}) {
     ...requester ? { requestedBy: requester } : {},
     ...runner ? { runBy: runner } : {},
     payload,
-    ...failureOf(a2) ? { failure: failureOf(a2) } : {},
+    ...failure ? { failure } : {},
     ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
-    ...standing ? { standing } : {}
+    ...standing ? { standing } : {},
+    summary: summary2
   };
   return { approval, digest };
 }
@@ -18868,7 +19047,7 @@ var bad12 = (m) => {
   throw new ApprovalInputError(m);
 };
 var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function str(v, field, min, max2) {
+function str2(v, field, min, max2) {
   if (typeof v !== "string" || v.length < min || v.length > max2) bad12(`${field} must be ${min} to ${max2} characters`);
   return v;
 }
@@ -18879,14 +19058,14 @@ function shapeItem(item, i4) {
   const at = `items[${i4}]`;
   if (typeof item !== "object" || item === null || Array.isArray(item)) return bad12(`${at} must be an object`);
   const it = item;
-  const label = str(it.label, `${at}.label`, 1, 120);
+  const label = str2(it.label, `${at}.label`, 1, 120);
   switch (it.kind) {
     case "text":
       only2(it, ["kind", "label", "text"], at);
-      return { kind: "text", label, text: str(it.text, `${at}.text`, 1, 2e4) };
+      return { kind: "text", label, text: str2(it.text, `${at}.text`, 1, 2e4) };
     case "link": {
       only2(it, ["kind", "label", "url"], at);
-      const url = str(it.url, `${at}.url`, 1, 2e3);
+      const url = str2(it.url, `${at}.url`, 1, 2e3);
       let u2;
       try {
         u2 = new URL(url);
@@ -18898,7 +19077,7 @@ function shapeItem(item, i4) {
     }
     case "diff":
       only2(it, ["kind", "label", "before", "after"], at);
-      return { kind: "diff", label, before: str(it.before, `${at}.before`, 0, 1e5), after: str(it.after, `${at}.after`, 0, 1e5) };
+      return { kind: "diff", label, before: str2(it.before, `${at}.before`, 0, 1e5), after: str2(it.after, `${at}.after`, 0, 1e5) };
     case "asset":
       only2(it, ["kind", "label", "assetId"], at);
       if (typeof it.assetId !== "string" || !UUID3.test(it.assetId)) return bad12(`${at}.assetId is not an asset id`);
@@ -18911,7 +19090,7 @@ function checkApprovalShape(request) {
   if (typeof request !== "object" || request === null || Array.isArray(request)) return bad12("the request must be an object");
   const r3 = request;
   only2(r3, ["title", "items", "approver", "expiresIn"], "request");
-  const title = str(r3.title, "title", 1, 200);
+  const title = str2(r3.title, "title", 1, 200);
   if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad12("items must be a list of 1 to 50 items");
   const items = r3.items.map((item, i4) => shapeItem(item, i4));
   let approver = null;
@@ -20545,10 +20724,10 @@ function parseNumber(ctx, startPtr, startChr, sign, endChr) {
   }
   if (!(state2 & 1))
     TomlError.x("unfinished numeric value", ctx, startPtr);
-  let str2 = ctx.s.slice(startPtr, ctx.p);
+  let str3 = ctx.s.slice(startPtr, ctx.p);
   if (hasUnderscores)
-    str2 = str2.replaceAll("_", "");
-  return state2 > 1 ? parseFloat(str2) : parseInteger(ctx, str2, 10, startPtr);
+    str3 = str3.replaceAll("_", "");
+  return state2 > 1 ? parseFloat(str3) : parseInteger(ctx, str3, 10, startPtr);
 }
 function parseIntegerBaseN(ctx, startPtr, base2, endChr) {
   let c2, underscore = 1;
@@ -20564,15 +20743,15 @@ function parseIntegerBaseN(ctx, startPtr, base2, endChr) {
   }
   if (underscore & 1)
     TomlError.x("unfinished numeric value", ctx);
-  let str2 = ctx.s.slice(startPtr + 2, ctx.p);
+  let str3 = ctx.s.slice(startPtr + 2, ctx.p);
   if (underscore)
-    str2 = str2.replaceAll("_", "");
-  return parseInteger(ctx, str2, base2, startPtr);
+    str3 = str3.replaceAll("_", "");
+  return parseInteger(ctx, str3, base2, startPtr);
 }
-function parseInteger(ctx, str2, base2, startPtr) {
+function parseInteger(ctx, str3, base2, startPtr) {
   if (ctx.bi !== true)
     int: {
-      let val = parseInt(str2, base2);
+      let val = parseInt(str3, base2);
       if (!Number.isSafeInteger(val)) {
         if (ctx.bi)
           break int;
@@ -20580,7 +20759,7 @@ function parseInteger(ctx, str2, base2, startPtr) {
       }
       return val;
     }
-  return base2 === 10 ? BigInt(str2) : BigInt((base2 === 2 ? "0b" : base2 === 8 ? "0o" : "0x") + str2);
+  return base2 === 10 ? BigInt(str3) : BigInt((base2 === 2 ? "0b" : base2 === 8 ? "0o" : "0x") + str3);
 }
 function parseDate(ctx, c2, endChr) {
   let startPtr = ctx.p++, unsafeSeparator;
@@ -20627,25 +20806,25 @@ function parseTime(ctx, c2, endChr) {
   let t4 = ctx.s.slice(start, ctx.p);
   return readDate(ctx, t4, 4, false, start);
 }
-function readDate(ctx, str2, type, unsafeDelim, errPtr, temporalSuffix) {
+function readDate(ctx, str3, type, unsafeDelim, errPtr, temporalSuffix) {
   if (ctx.ld) {
-    let date = new TomlDate(str2, type, unsafeDelim);
+    let date = new TomlDate(str3, type, unsafeDelim);
     if (!date.isValid())
       TomlError.x("invalid date", ctx, errPtr);
     return date;
   }
   try {
     if (temporalSuffix)
-      str2 += temporalSuffix;
+      str3 += temporalSuffix;
     switch (type) {
       case 1:
-        return Temporal.ZonedDateTime.from(str2);
+        return Temporal.ZonedDateTime.from(str3);
       case 2:
-        return Temporal.PlainDateTime.from(str2);
+        return Temporal.PlainDateTime.from(str3);
       case 3:
-        return Temporal.PlainDate.from(str2);
+        return Temporal.PlainDate.from(str3);
       case 4:
-        return Temporal.PlainTime.from(str2);
+        return Temporal.PlainTime.from(str3);
     }
   } catch (e3) {
     TomlError.x(e3 instanceof Error ? e3.message : "" + e3, ctx, errPtr);
@@ -36515,7 +36694,7 @@ function formatJSXStringValueLiteral(text2) {
   return JSON.stringify(result);
 }
 function processEntity(text2, indexAfterAmpersand) {
-  let str2 = "";
+  let str3 = "";
   let count2 = 0;
   let entity;
   let i4 = indexAfterAmpersand;
@@ -36548,10 +36727,10 @@ function processEntity(text2, indexAfterAmpersand) {
       const ch = text2[i4];
       i4++;
       if (ch === ";") {
-        entity = xhtml_default.get(str2);
+        entity = xhtml_default.get(str3);
         break;
       }
-      str2 += ch;
+      str3 += ch;
     }
   }
   if (!entity) {
@@ -45611,6 +45790,7 @@ export {
   FAILURE_REASONS,
   MOUNT_WORDS,
   database,
+  shareReadiness,
   schemaRefusal,
   register,
   installedPlugins,
@@ -45618,6 +45798,7 @@ export {
   KEEP_DATA_DAYS,
   forgetKeptData,
   keptPluginData,
+  testMode,
   embeddedKernelEnv,
   plugins,
   sha256,
@@ -45748,7 +45929,6 @@ export {
   deleteFileFieldValuesOf,
   mountActions,
   mountsOf,
-  shellLookups,
   hiddenChars,
   PUBLISH_SCOPE,
   PageInputError,
@@ -45799,6 +45979,7 @@ export {
   askItem,
   withdrawItemApproval,
   standingOf,
+  standingsOf,
   deliverSends,
   ApprovalQueue,
   approvalQueue,
@@ -45807,9 +45988,11 @@ export {
   requestedBy,
   ranBy,
   mayRead,
-  decidableApprovals,
-  requestedApprovals,
+  listLimit,
   readableApprovals,
+  approvalSummaries,
+  approvalCounts,
+  shellSummaries,
   toShell,
   decideApproval,
   DeletionError,

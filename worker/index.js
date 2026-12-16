@@ -62,7 +62,9 @@ import {
   allKinds,
   appStylesheet,
   appendHistory,
+  approvalCounts,
   approvalQueue,
+  approvalSummaries,
   askItem,
   askRepublish,
   base64Length,
@@ -85,7 +87,6 @@ import {
   credentialPlaceholder,
   credentialWire,
   database,
-  decidableApprovals,
   decideApproval,
   declaredFileFields,
   deleteContact,
@@ -144,6 +145,7 @@ import {
   listActivity,
   listDeletions,
   listFiles,
+  listLimit,
   listNotifications,
   listRemovals,
   listSecrets,
@@ -199,7 +201,6 @@ import {
   removeVersion,
   requestSender,
   requestUninstall,
-  requestedApprovals,
   requestedBy,
   reservePreview,
   resolveChannel,
@@ -222,14 +223,17 @@ import {
   setSendingSettings,
   setupOwner,
   sha256,
-  shellLookups,
+  shareReadiness,
+  shellSummaries,
   signViewImages,
   standingOf,
   standingStop,
+  standingsOf,
   statedLength,
   stepWords,
   suppressedText,
   suppressionsFor,
+  testMode,
   themeProblems,
   themeSample,
   thingsHolding,
@@ -251,7 +255,7 @@ import {
   withdrawItemApproval,
   withdrawLeftovers,
   wrapFieldView
-} from "./shared-HS3RXT65.js";
+} from "./shared-Y63JDXFZ.js";
 
 // ../agent-a41bb39334841af41/node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2127,6 +2131,57 @@ var Hono3 = class extends Hono {
 var CONTRACT_DIGEST = "2227fc39dc843a4b79b490b2c5b916afd48339fbcb2866b02b2eeb6caf9534da";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
+// worker/kernel/query-count.ts
+var COUNT_HEADER = "x-test-count";
+var RAW = /* @__PURE__ */ Symbol("raw statement");
+function statement(s, n) {
+  return {
+    [RAW]: s,
+    bind: (...args) => statement(s.bind(...args), n),
+    first: ((col) => (n.d1++, col === void 0 ? s.first() : s.first(col))),
+    all: (() => (n.d1++, s.all())),
+    run: (() => (n.d1++, s.run())),
+    raw: ((o) => (n.d1++, s.raw(o)))
+  };
+}
+function database2(db, n) {
+  const out = {
+    prepare: (q) => statement(db.prepare(q), n),
+    batch: ((list2) => (n.d1++, db.batch(list2.map((x) => x[RAW] ?? x)))),
+    exec: (q) => (n.d1++, db.exec(q)),
+    dump: () => db.dump(),
+    withSession: (c) => db.withSession(c)
+  };
+  shareReadiness(db, out);
+  return out;
+}
+function stub(s, n) {
+  return new Proxy(s, {
+    get(t, p) {
+      if (p === "then") return void 0;
+      const v = t[p];
+      if (typeof v !== "function") return v;
+      return (...args) => {
+        n.objects++;
+        return t[p](...args);
+      };
+    }
+  });
+}
+function namespace(ns, n) {
+  return new Proxy(ns, {
+    get(t, p) {
+      const v = t[p];
+      if (typeof v !== "function") return v;
+      if (p === "getByName" || p === "get") return (...args) => stub(v.apply(t, args), n);
+      return v.bind(t);
+    }
+  });
+}
+function countingEnv(env, n) {
+  return { ...env, DB: database2(env.DB, n), PLUGINS: namespace(env.PLUGINS, n), APPROVAL_QUEUE: namespace(env.APPROVAL_QUEUE, n) };
+}
+
 // worker/kernel/contact-merge.ts
 var MergeInputError = class extends Error {
   status;
@@ -3526,7 +3581,13 @@ api.use("*", async (c, next) => {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
     return refused;
   }
+  const counts = testMode(c.env) && c.req.header(COUNT_HEADER) === "1" ? { d1: 0, objects: 0 } : null;
+  if (counts) c.env = countingEnv(c.env, counts);
   await next();
+  if (counts) {
+    c.res.headers.set("x-test-d1", String(counts.d1));
+    c.res.headers.set("x-test-objects", String(counts.objects));
+  }
   if (!c.res.headers.get("cache-control")?.startsWith("public")) c.res.headers.set("cache-control", "no-store");
   c.res.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
 });
@@ -4073,19 +4134,38 @@ route("POST", "/contacts/:id", ANY_ROLE, async (c) => {
 });
 var STATES = ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn"];
 var DECISIONS = { approve: "approved", reject: "rejected", request_changes: "changes_requested" };
+var VIEWS = ["decide", "requested"];
+var viewOf = (c) => {
+  const view = c.req.query("view") ?? "decide";
+  return VIEWS.includes(view) ? view : apiError(400, "input.invalid", "view must be decide or requested.");
+};
+var CURSOR = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)_([A-Za-z0-9-]{1,100})$/;
+var PAGE_DEFAULT = 50;
 route("GET", "/approvals", ANY_ROLE, async (c) => {
   const state = c.req.query("state") ?? "pending";
   if (state !== "all" && !STATES.includes(state)) return apiError(400, "input.invalid", "state must be pending, approved, rejected, changes_requested, expired, withdrawn or all.");
-  const view = c.req.query("view") ?? "decide";
-  if (view !== "decide" && view !== "requested") return apiError(400, "input.invalid", "view must be decide or requested.");
+  const view = viewOf(c);
+  if (view instanceof Response) return view;
+  const limitText = c.req.query("limit");
+  const max = listLimit(c.env);
+  const limit = limitText === void 0 ? Math.min(PAGE_DEFAULT, max) : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1 || limit > max) return apiError(400, "input.invalid", `limit must be a whole number from 1 to ${max}.`);
+  const cursor = c.req.query("cursor");
+  const at = cursor === void 0 ? null : CURSOR.exec(cursor);
+  if (cursor !== void 0 && !at) return apiError(400, "input.invalid", "cursor must be the next value of the page before.");
   const plugin = c.req.query("plugin");
   const user = c.get("user");
-  const filter = { ...state !== "all" ? { state } : {}, ...plugin ? { plugin } : {} };
-  const rows = view === "requested" ? await requestedApprovals(c.env, user, filter) : await decidableApprovals(c.env, user, filter);
-  const lookups = shellLookups();
-  const out = [];
-  for (const a of rows) out.push((await toShell(c.env, a, user, { summary: true, lookups })).approval);
-  return c.json({ approvals: out });
+  const filter = { ...state !== "all" ? { state } : {}, ...plugin ? { plugin } : {}, ...at ? { before: { createdAt: at[1], id: at[2] } } : {} };
+  const rows = await approvalSummaries(c.env, user, view, { ...filter, limit: limit + 1 });
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return c.json({ approvals: await shellSummaries(c.env, page, user), next: rows.length > limit && last ? `${last.createdAt}_${last.approvalId}` : null });
+});
+route("GET", "/approvals/counts", ANY_ROLE, async (c) => {
+  const view = viewOf(c);
+  if (view instanceof Response) return view;
+  const plugin = c.req.query("plugin");
+  return c.json(await approvalCounts(c.env, c.get("user"), view, plugin ? { plugin } : {}));
 });
 route("GET", "/approvals/:id", ANY_ROLE, async (c) => {
   const user = c.get("user");
@@ -22883,8 +22963,12 @@ var MCP_TOOLS = [
     handler: async (a, ctx) => {
       const state = a.state ?? "pending";
       const rows = await readableApprovals(ctx.env, ctx.user, { ...state !== "all" ? { state } : {}, ...a.plugin ? { plugin: a.plugin } : {} });
-      const approvals = [];
-      for (const x of rows) approvals.push(await withStanding(ctx, x, approvalView(x, false, ctx.user)));
+      const standings = await standingsOf(ctx.env, rows.filter((x) => x.scope === SEND_SCOPE).map((x) => x.approvalId));
+      const approvals = rows.map((x) => {
+        const view = approvalView(x, false, ctx.user);
+        const s = x.scope === SEND_SCOPE ? standings.get(x.approvalId) : void 0;
+        return s ? { ...view, standing: s } : view;
+      });
       return { inbox: inboxLink2(ctx), approvals };
     }
   },
