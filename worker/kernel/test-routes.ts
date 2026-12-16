@@ -328,7 +328,7 @@ app.post("/sends/:approvalId/due", async (c) => {
 // Issue #336: a send ticket as an older kernel asked it, without the field
 // it did not have yet.
 app.post("/approvals/:id/without-track-transactional", async (c) => {
-  const a = await approvalQueue(c.env).dropRequestFieldForTest(c.req.param("id"), "trackTransactional");
+  const a = await approvalQueue(c.env).dropTrackTransactionalForTest(c.req.param("id"));
   return a ? c.json(a) : c.json({ error: "no such approval" }, 404);
 });
 // Every email sent (or queued) under one item approval, and the approval.

@@ -448,11 +448,10 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     return this.get(id);
   }
 
-  // Test routes only (issue #336): drops a field from a ticket's request, as
-  // a ticket an older kernel asked would lack it.
-  dropRequestFieldForTest(id: string, field: string): Approval | null {
-    if (!/^[A-Za-z]+$/.test(field)) throw new Error("a plain field name");
-    this.ctx.storage.sql.exec(`UPDATE approvals SET request = json_remove(request, '$.${field}') WHERE id = ?`, id);
+  // Test routes only (issue #336): drops trackTransactional from a ticket's
+  // request, as a ticket an older kernel asked lacks it.
+  dropTrackTransactionalForTest(id: string): Approval | null {
+    this.ctx.storage.sql.exec("UPDATE approvals SET request = json_remove(request, '$.trackTransactional') WHERE id = ?", id);
     return this.get(id);
   }
 }
