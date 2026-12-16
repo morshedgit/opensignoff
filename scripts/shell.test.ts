@@ -78,13 +78,15 @@ async function setup(): Promise<{ kernel: FakeKernel; client: KernelClient; shel
 function adapt(client: KernelClient): KernelClient {
   const c = client as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const full = new Map<string, Record<string, unknown>>();
+  const list = async (f?: unknown) =>
+    ((await c.listApprovals(f)) as Record<string, unknown>[]).map((a) => {
+      if (a && typeof a.approvalId === "string") full.set(a.approvalId, a);
+      return asSummary(a);
+    });
   return {
     ...c,
-    listApprovals: async (f?: unknown) =>
-      ((await c.listApprovals(f)) as Record<string, unknown>[]).map((a) => {
-        if (a && typeof a.approvalId === "string") full.set(a.approvalId, a);
-        return asSummary(a);
-      }),
+    listApprovals: list,
+    listApprovalPage: async (f?: unknown) => ({ approvals: await list(f), next: null }),
     getApproval: c.getApproval ?? (async (id: unknown) => withLine(full.get(String(id)) ?? {})),
     ...(c.decide ? { decide: async (...args: unknown[]) => withLine((await c.decide(...args)) as Record<string, unknown>) } : {}),
   } as unknown as KernelClient;
@@ -2761,6 +2763,7 @@ describe("sidebar and Home (issue #154)", () => {
     return {
       ...c,
       listApprovals: async (f: unknown) => ((await list(f)) as Record<string, unknown>[]).map((a) => asSummary(a)),
+      listApprovalPage: async (f: unknown) => ({ approvals: ((await list(f)) as Record<string, unknown>[]).map((a) => asSummary(a)), next: null }),
       approvalCounts: c.approvalCounts ?? (async () => ({ counts: { pending: ((await list({ state: "pending" })) as unknown[]).length }, pendingByKind: {} })),
     } as unknown as KernelClient;
   };
@@ -4388,6 +4391,7 @@ describe("a faster app (issue #331)", () => {
       approvalCounts: () => new Promise((r) => counts.push(r)),
       activitySummary: () => new Promise((r) => summaries.push(r)),
       listApprovals: (f: unknown) => (lists++, real.listApprovals(f as never)),
+      listApprovalPage: (f: unknown) => (lists++, real.listApprovalPage(f as never)),
     } as unknown as KernelClient;
     const shell = new Shell(client, () => {}, FORMAT, { fill: (n) => void filled.push(n) });
     for (const hash of ["#/plugins", "#/contacts", "#/settings/business", "#/media", "#/approvals/all"]) {
@@ -4501,5 +4505,102 @@ describe("a faster app (issue #331)", () => {
     const body = filled.find((n) => n.kind !== "text" && n.attrs.id === "store-body");
     assert.ok(body, "the list is put in by id");
     assert.match(textContent(body!), /Spring/);
+  });
+  test("Show more follows where the last page ended, so every ticket the badge counts can be reached", async () => {
+    const plugin = { name: "promo", displayName: "Promo", version: "1.0.0" };
+    const tickets = Array.from({ length: 120 }, (_, i) => asSummary({ approvalId: `t${i}`, state: "pending", scope: "approvals.request", plugin, createdAt: "2026-12-02T10:00:00Z", payload: { kind: "request", title: `T${i}`, items: [] } }));
+    const asked: unknown[] = [];
+    const client = {
+      listApprovalPage: async (f: { limit: number; cursor?: string }) => {
+        asked.push(f);
+        const from = f.cursor ? Number(f.cursor) : 0;
+        const next = from + f.limit < tickets.length ? String(from + f.limit) : null;
+        return { approvals: tickets.slice(from, from + f.limit), next };
+      },
+      kernelContract: () => CONTRACT_DIGEST,
+    } as unknown as KernelClient;
+    const inbox = new ApprovalInbox({ client, onChange() {} });
+    const lines = (v: VNode) => findAll(v, (e) => e.tag === "article").length;
+    let view = await inbox.render();
+    assert.equal(lines(view), 50);
+    inbox.more();
+    view = await inbox.render();
+    assert.equal(lines(view), 100);
+    assert.ok(findAll(view, (e) => e.attrs.id === "approvals-more").length === 1);
+    inbox.more();
+    asked.length = 0;
+    view = await inbox.render();
+    assert.equal(lines(view), 120, "the last ticket is reached");
+    assert.equal(findAll(view, (e) => e.attrs.id === "approvals-more").length, 0, "no Show more on the last page");
+    assert.deepEqual(asked.map((f) => (f as { cursor?: string }).cursor ?? null), [null, "50", "100"]);
+  });
+
+  test("a closed line shows the card fields the item's kind declares, marked as the plugin's, a long one cut", async () => {
+    const kernel = await createFakeKernel();
+    const id = kernel.queueGate(exampleEmailPayload());
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const line = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
+    const fields = findAll(line, (e) => e.tag === "dl" && (e.attrs.class ?? "").split(" ").includes("line-fields"));
+    assert.equal(fields.length, 1);
+    assert.ok((fields[0].attrs.class ?? "").includes("plugin-text"));
+    assert.match(textContent(fields[0]), /Our spring promo ends soon/);
+  });
+
+  test("signing out and in as someone else reads everything again and shows nothing of the last user's", async () => {
+    const kernel = await createFakeKernel();
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let who: "a" | "b" | null = "a";
+    const userOf = (w: "a" | "b") => ({ id: `u-${w}`, email: `${w}@example.test`, name: w.toUpperCase(), role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false });
+    const pluginsOf = (w: "a" | "b") => [{ name: `plugin-of-${w}`, displayName: `Plugin of ${w.toUpperCase()}`, version: "1.0.0" }];
+    let pluginReads = 0;
+    const client = {
+      ...real,
+      me: async () => (who ? userOf(who) : Promise.reject(new KernelApiError(401, "auth.required", "Sign in."))),
+      listPlugins: async () => {
+        pluginReads++;
+        if (!who) throw new KernelApiError(401, "auth.required", "Sign in.");
+        return pluginsOf(who);
+      },
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: { contractVersion: "0.7", pages: [] } }),
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {}, FORMAT);
+    const a = await renderSettled(shell, "#/plugins");
+    assert.match(textContent(a), /Plugin of A/);
+    assert.equal(pluginReads, 1);
+    // A signs out elsewhere, B signs in.
+    who = "b";
+    const b = await renderSettled(shell, "#/plugins");
+    assert.ok(pluginReads >= 2, "read again for B");
+    assert.doesNotMatch(textContent(b), /Plugin of A/);
+    assert.match(textContent(b), /Plugin of B/);
+  });
+
+  test("a session that ended (a 401) clears what was kept and the page asks for sign-in", async () => {
+    const kernel = await createFakeKernel();
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let signedIn = true;
+    let pluginReads = 0;
+    const client = {
+      ...real,
+      me: async () => (signedIn ? real.me() : Promise.reject(new KernelApiError(401, "auth.required", "Sign in."))),
+      listPlugins: async () => {
+        pluginReads++;
+        if (!signedIn) throw new KernelApiError(401, "auth.required", "Sign in.");
+        return real.listPlugins();
+      },
+    } as unknown as KernelClient;
+    const cache = new ClientCache();
+    const shell = new Shell(client, () => {}, FORMAT, { cache });
+    await renderSettled(shell, "#/plugins");
+    const kept = pluginReads;
+    const revision = cache.revision;
+    signedIn = false;
+    const page = await shell.render(parseHash("#/plugins"));
+    assert.ok(findAll(page, (e) => e.attrs.id === "form-sign-in").length === 1, "the sign-in form");
+    assert.ok(cache.revision > revision, "the 401 cleared the cache");
+    signedIn = true;
+    await renderSettled(shell, "#/plugins");
+    assert.ok(pluginReads > kept, "read again once signed in");
   });
 });

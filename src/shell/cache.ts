@@ -19,8 +19,10 @@
 // revision, which every change made through it moves on, so a read started
 // before a change is never kept as the state after it. The views get the
 // cached client from the shell. A plugin's actions (runAction) count as
-// changes, since only the plugin knows whether one writes; its queries are
-// read through runQueries, which runs queries only.
+// changes. Its query actions (runQueries: the actions its manifest calls
+// queries) pass through as reads and clear nothing; the kernel does not
+// check that a query writes nothing, so a plugin query that does is not
+// seen as a change here. Neither is kept.
 import { KernelApiError, type KernelClient } from "./client.ts";
 
 export const CACHE_MAX_AGE_MS = 15_000;
@@ -48,6 +50,7 @@ const PASS: ReadonlySet<string> = new Set([
   "runQueries",
   "runRelated",
   "listApprovals",
+  "listApprovalPage",
   "getApproval",
   "getEmailSettings",
   "findContacts",

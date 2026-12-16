@@ -37,6 +37,16 @@ async function stub(binding: string, method: string, args: unknown[] = []) {
   assert.equal(res.body.result.ok, true, JSON.stringify(res.body.result));
   return res.body.result.value;
 }
+// The plugin's `call` action run by a signed-in user, so the kernel records
+// who ran what it queues.
+async function runAs(s: Session, binding: string, method: string, args: unknown[] = []) {
+  const r = await A.post(`/plugins/${P}/actions/call`, { input: { o: { binding, method, args } } }, s);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.ok, true, JSON.stringify(r.body));
+  return r.body.result.value;
+}
+// Tickets whose people matter for who reads them.
+const people: Record<string, string> = {};
 const decide = async (id: string, how: "approve" | "reject") => {
   const r = await k.post(`/test/approvals/${id}/${how}`, { userId: owner.user.id });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -91,6 +101,15 @@ before(async () => {
   const sender = await A.post("/senders", { address: "count@example.com", name: "Count", users: null }, owner);
   assert.equal(sender.status, 202, JSON.stringify(sender.body));
   await seed(5);
+  // A sign-off naming a Staff member as approver; a sign-off and a partner
+  // call a Marketer's action asked for; a partner call and a send a Staff
+  // member's action asked for.
+  people.staffApprover = (await stub("APPROVALS", "request", [{ title: "For Staff", items: [{ kind: "text", label: "Note", text: "Staff decides" }], approver: { userId: staff.user.id } }])).approvalId;
+  people.marketerAsk = (await runAs(marketer, "APPROVALS", "request", [{ title: "Marketer asks", items: [{ kind: "text", label: "Note", text: "Owner decides" }] }])).approvalId;
+  people.marketerHttp = (await runAs(marketer, "HTTP", "send", [{ url: "https://api.partner.test/m", method: "POST", body: "{}", credential: "partner-key", purpose: "Marketer's call." }])).approvalId;
+  people.staffHttp = (await runAs(staff, "HTTP", "send", [{ url: "https://api.partner.test/s", method: "POST", body: "{}", credential: "partner-key", purpose: "Staff's call." }])).approvalId;
+  const staffContact = (await stub("CRM", "upsertContact", [{ email: "count-staff@example.com" }])).contact.id;
+  people.staffSend = (await askMail((b, m, a) => runAs(staff, b, m, a), P, { to: [staffContact], purpose: "transactional", subject: "From Staff", html: "<p>From Staff</p>", text: "From Staff" })).approvalId;
   // Some decided: a send approved (it has a standing), a sign-off and a
   // partner call rejected.
   await decide(ids.send, "approve");
@@ -202,7 +221,7 @@ describe("what one request of the app costs (issue #331)", () => {
     assert.equal((await A.get("/approvals?limit=201", owner)).status, 400);
   });
 
-  test("the counts match the lists for each role, and Staff count only what they may decide", async () => {
+  test("the counts match the lists for each role, and each role sees only what it may", async () => {
     for (const who of [owner, marketer, staff]) {
       for (const view of ["decide", "requested"] as const) {
         const counts = await A.get(`/approvals/counts?view=${view}`, who);
@@ -214,9 +233,25 @@ describe("what one request of the app costs (issue #331)", () => {
         assert.equal(total, all.body.approvals.length, `${who.user.role} ${view}: every state`);
       }
     }
-    // A Marketer decides sends only; Staff decide nothing here.
-    const m = await A.get("/approvals?state=pending", marketer);
+    const idsOf = async (who: Session, query: string) => new Set(((await A.get(`/approvals?${query}&limit=200`, who)).body.approvals as { approvalId: string }[]).map((a) => a.approvalId));
+    // A Marketer decides sends only, the Staff member's among them.
+    const m = await A.get("/approvals?state=pending&limit=200", marketer);
     assert.ok(m.body.approvals.length > 0 && m.body.approvals.every((a: { scope: string }) => a.scope === "gate.send"), JSON.stringify(m.body.approvals.map((a: { scope: string }) => a.scope)));
-    assert.equal((await A.get("/approvals/counts", staff)).body.counts.pending, 0);
+    const mDecide = await idsOf(marketer, "state=all");
+    assert.ok(mDecide.has(people.staffSend));
+    for (const id of [people.staffApprover, people.marketerAsk, people.marketerHttp, people.staffHttp]) assert.ok(!mDecide.has(id), `a Marketer does not decide ${id}`);
+    // What a Marketer's own actions asked for, and nothing a Staff member's did.
+    const mAsked = await idsOf(marketer, "state=all&view=requested");
+    assert.deepEqual([...mAsked].sort(), [people.marketerAsk, people.marketerHttp].sort());
+    // Staff decide only the sign-off naming them, and follow what they ran.
+    assert.deepEqual([...(await idsOf(staff, "state=all"))], [people.staffApprover]);
+    assert.equal((await A.get("/approvals/counts", staff)).body.counts.pending, 1);
+    assert.deepEqual([...(await idsOf(staff, "state=all&view=requested"))].sort(), [people.staffHttp, people.staffSend].sort());
+    // A ticket a user may not read is not there for them one by one either.
+    assert.equal((await A.get(`/approvals/${people.marketerHttp}`, staff)).status, 404);
+    assert.equal((await A.get(`/approvals/${people.staffHttp}`, marketer)).status, 404);
+    // The Owner decides every one.
+    const oDecide = await idsOf(owner, "state=all");
+    for (const id of Object.values(people)) assert.ok(oDecide.has(id), `the Owner decides ${id}`);
   });
 });

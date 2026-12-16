@@ -319,6 +319,7 @@ export type ShellApprovalSummary = Omit<ShellApproval, "payload" | "standing"> &
 // Issue #331: how many tickets of a view are in each state, and the waiting
 // ones by kind.
 export type ApprovalCounts = { readonly counts: Readonly<Record<ShellApprovalState, number>>; readonly pendingByKind: Readonly<Record<string, number>> };
+export type ApprovalPage = { approvals: ShellApprovalSummary[]; next: string | null };
 
 // The contract's states plus the kernel's "withdrawn" (issue #166): the
 // ticket's plugin was uninstalled before anyone decided it.
@@ -542,6 +543,9 @@ export interface KernelClient {
   runRelated(plugin: string, sources: readonly string[], id: string): Promise<RelatedOutcome>;
   // Issue #331: summaries, never payloads; approvalCounts builds nothing.
   listApprovals(filter?: ApprovalFilter): Promise<ShellApprovalSummary[]>;
+  // One page and where the next starts (null on the last): the inbox
+  // follows `next` as `cursor` to reach every ticket.
+  listApprovalPage(filter?: ApprovalFilter & { cursor?: string }): Promise<ApprovalPage>;
   approvalCounts(view?: "decide" | "requested"): Promise<ApprovalCounts>;
   // One ticket in full (issue #93): the inbox opens an email or a page
   // sign-off with it.
@@ -716,6 +720,18 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     return parsed as T;
   }
 
+  async function approvalPage(filter: ApprovalFilter & { cursor?: string } = {}): Promise<ApprovalPage> {
+    const q = new URLSearchParams();
+    if (filter.state) q.set("state", filter.state);
+    if (filter.plugin) q.set("plugin", filter.plugin);
+    if (filter.view && filter.view !== "decide") q.set("view", filter.view);
+    if (filter.limit !== undefined) q.set("limit", String(filter.limit));
+    if (filter.cursor) q.set("cursor", filter.cursor);
+    const qs = q.toString();
+    const page = await call<ApprovalPage>("GET", `/approvals${qs ? "?" + qs : ""}`);
+    return { approvals: page.approvals, next: page.next ?? null };
+  }
+
   return {
     kernelContract: () => kernelContract,
     async me() {
@@ -844,14 +860,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
       return { outcomes: outcomes(sources, r.results), contacts: Array.isArray(r.contacts) ? r.contacts.filter((c): c is string => typeof c === "string") : [] };
     },
     async listApprovals(filter = {}) {
-      const q = new URLSearchParams();
-      if (filter.state) q.set("state", filter.state);
-      if (filter.plugin) q.set("plugin", filter.plugin);
-      if (filter.view && filter.view !== "decide") q.set("view", filter.view);
-      if (filter.limit !== undefined) q.set("limit", String(filter.limit));
-      const qs = q.toString();
-      return (await call<{ approvals: ShellApprovalSummary[] }>("GET", `/approvals${qs ? "?" + qs : ""}`)).approvals;
+      return (await approvalPage(filter)).approvals;
     },
+    listApprovalPage: approvalPage,
     async approvalCounts(view = "decide") {
       return call<ApprovalCounts>("GET", `/approvals/counts${view !== "decide" ? `?view=${view}` : ""}`);
     },

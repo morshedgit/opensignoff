@@ -184,7 +184,7 @@ describe("pre-deploy checks", () => {
   });
 
   test("the test-only list is pinned and matches every test switch in KernelEnv", () => {
-    const pinned = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS"];
+    const pinned = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_APPROVALS_LIST_LIMIT"];
     assert.deepEqual([...TEST_ONLY].sort(), [...pinned].sort());
     const env = readFileSync(join(ROOT, "worker", "kernel", "env.ts"), "utf8");
     const declared = [...env.matchAll(/^\s+(SPIKE_ROUTES|FAKE_CORE_ON|TEST_[A-Z_]+)\?:/gm)].map((m) => m[1]);

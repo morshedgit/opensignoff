@@ -13,7 +13,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { ApprovalState as ContractApprovalState, ApprovalStatus, ApprovalTicket } from "../../contract/v0/types.ts";
 import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
 import { payloadDigest } from "../../src/shell/digest.ts";
-import { errorMessage, plugins, type KernelEnv, type Remote } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
 import { gatewayFetch, gatewayTimeoutMs, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
@@ -502,6 +502,14 @@ export const mayRead = (user: Pick<User, "id" | "role">, a: Pick<Approval, "scop
 
 type ListFilter = { state?: ApprovalState; plugin?: string };
 export const LIST_LIMIT = 200;
+// The most one page lists: LIST_LIMIT, or lower in a test.
+export function listLimit(env: { SPIKE_ROUTES?: string; TEST_APPROVALS_LIST_LIMIT?: string }): number {
+  if (testMode(env) && env.TEST_APPROVALS_LIST_LIMIT) {
+    const n = Number(env.TEST_APPROVALS_LIST_LIMIT);
+    if (Number.isInteger(n) && n > 0) return Math.min(n, LIST_LIMIT);
+  }
+  return LIST_LIMIT;
+}
 
 const whoOf = (user: Pick<User, "id" | "role">, view: Who["view"]): Who => ({ userId: user.id, role: user.role, view });
 const keeps = (user: Pick<User, "id" | "role">, view: Who["view"]) => (a: Pick<Approval, "scope" | "approver" | "requestedBy" | "runBy">) =>
@@ -517,9 +525,10 @@ export async function readableApprovals(env: KernelEnv, user: Pick<User, "id" | 
 // inbox's Waiting and All tabs, the plugin page's ApprovalCard, Home), asked
 // for or ran ("requested": "Requested by you", read only) or may read
 // ("read": Activity), newest first, as summaries. The SQL keeps exactly
-// these (whoSql); the check here is the same rule again.
+// these (whoSql); the check here is the same rule again. At most
+// LIST_LIMIT + 1: a full page and one more, to know whether another follows.
 export async function approvalSummaries(env: KernelEnv, user: Pick<User, "id" | "role">, view: Who["view"], filter: ListFilter & { limit?: number; before?: ListQuery["before"] } = {}): Promise<ApprovalSummaryRow[]> {
-  const rows = await approvalQueue(env).summaries({ ...filter, limit: Math.min(filter.limit ?? LIST_LIMIT, LIST_LIMIT), newestFirst: true, who: whoOf(user, view) });
+  const rows = await approvalQueue(env).summaries({ ...filter, limit: Math.min(filter.limit ?? LIST_LIMIT, LIST_LIMIT + 1), newestFirst: true, who: whoOf(user, view) });
   return rows.filter(keeps(user, view));
 }
 

@@ -58,7 +58,6 @@ import { pluginIcon } from "./icon.ts";
 
 // How many tickets the list shows at first, and at most (Show more).
 const LIST_PAGE = 50;
-const LIST_MAX = 200;
 
 // "pending" and "all" list what the user may decide; "requested" lists what
 // they asked for, read only.
@@ -100,8 +99,9 @@ export class ApprovalInbox {
   // Pages the approver opened, and why loading a card failed on the last
   // render.
   readonly #open = new Set<string>();
-  // How many the list asks for (issue #331); Show more asks for more.
-  #limit = LIST_PAGE;
+  // How many pages the list shows (issue #331); Show more adds the next,
+  // read from where the last ended, so every ticket can be reached.
+  #pages = 1;
   #filter: InboxFilter | null = null;
   #loadFailed = new Map<string, string>();
   // Issue #260: the list shows each card as one line until it is opened;
@@ -117,11 +117,20 @@ export class ApprovalInbox {
   async render(filter: InboxFilter = "pending"): Promise<VNode> {
     if (filter !== this.#filter) {
       this.#filter = filter;
-      this.#limit = LIST_PAGE;
+      this.#pages = 1;
     }
-    let listed: ShellApprovalSummary[];
+    const listed: ShellApprovalSummary[] = [];
+    let more: string | null = null;
     try {
-      listed = await this.#opts.client.listApprovals(filter === "requested" ? { state: "all", view: "requested", limit: this.#limit } : { state: filter === "pending" ? "pending" : "all", limit: this.#limit });
+      const asked = filter === "requested" ? { state: "all" as const, view: "requested" as const, limit: LIST_PAGE } : { state: filter === "pending" ? ("pending" as const) : ("all" as const), limit: LIST_PAGE };
+      let cursor: string | undefined;
+      for (let n = 0; n < this.#pages; n++) {
+        const page = await this.#opts.client.listApprovalPage({ ...asked, ...(cursor ? { cursor } : {}) });
+        listed.push(...page.approvals);
+        more = page.next;
+        if (!more) break;
+        cursor = more;
+      }
     } catch (err) {
       return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
     }
@@ -188,7 +197,7 @@ export class ApprovalInbox {
       switcher,
       readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
       listed.length ? shown.map(({ s, card }) => (card ? this.#safeCard(card, readOnly) : this.#lineCard(s))) : h("p", { class: "card empty" }, empty),
-      listed.length >= this.#limit && this.#limit < LIST_MAX
+      more
         ? hOn("button", { type: "button", id: "approvals-more" }, { click: () => this.more() }, "Show more")
         : null,
     );
@@ -196,7 +205,7 @@ export class ApprovalInbox {
 
   // Public so tests can drive it the same way the DOM applier does.
   more(): void {
-    this.#limit = Math.min(this.#limit + LIST_PAGE, LIST_MAX);
+    this.#pages++;
     this.#opts.onChange();
   }
 
@@ -240,7 +249,7 @@ export class ApprovalInbox {
             } else if (!o) this.#lines.delete(id);
           },
         },
-        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, heading)),
+        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, heading), lineFields(a)),
         h(
           "div",
           { class: "approval-body" },
@@ -481,10 +490,26 @@ export class ApprovalInbox {
         this.#errors.set(approvalId, { message: errorMessage(err), comment });
         // The ticket may have changed (409 approval.changed): the next
         // render loads it again.
-          }
+      }
     }
     this.#opts.onChange();
   }
+}
+
+// Issue #331: on a closed line, the card fields the item's kind declares
+// (the plugin's own choice of what matters), as the kernel's summary carries
+// them: plugin text, marked so, a long one cut. The open card shows each in
+// full.
+function lineFields(a: ShellApprovalSummary): VNode | null {
+  const line = a?.summary;
+  if (!isObj(line) || line.kind !== "email_item" || !Array.isArray(line.fields) || !line.fields.length) return null;
+  const shownValue = (f: { value: unknown; cut?: true }): string =>
+    f.value === null || f.value === undefined ? (f.cut ? "(too long to show here; open it to see it)" : "") : typeof f.value === "string" ? f.value : typeof f.value === "object" ? JSON.stringify(f.value) : String(f.value);
+  return h(
+    "dl",
+    { class: "line-fields plugin-text", title: "Written by the plugin" },
+    line.fields.flatMap((f) => [h("dt", {}, reveal(String(f.title), { newlines: false })), h("dd", {}, reveal(shownValue(f), { newlines: false }))]),
+  );
 }
 
 function safeHeadline(a: ShellApproval): string {

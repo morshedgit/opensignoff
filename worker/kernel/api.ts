@@ -51,7 +51,7 @@ import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { schemaRefusal } from "./schema.ts";
 import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
-import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, LIST_LIMIT, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
+import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, listLimit, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
@@ -939,8 +939,9 @@ route("GET", "/approvals", ANY_ROLE, async (c) => {
   const view = viewOf(c);
   if (view instanceof Response) return view;
   const limitText = c.req.query("limit");
-  const limit = limitText === undefined ? PAGE_DEFAULT : Number(limitText);
-  if (!Number.isInteger(limit) || limit < 1 || limit > LIST_LIMIT) return apiError(400, "input.invalid", `limit must be a whole number from 1 to ${LIST_LIMIT}.`);
+  const max = listLimit(c.env);
+  const limit = limitText === undefined ? Math.min(PAGE_DEFAULT, max) : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1 || limit > max) return apiError(400, "input.invalid", `limit must be a whole number from 1 to ${max}.`);
   const cursor = c.req.query("cursor");
   const at = cursor === undefined ? null : CURSOR.exec(cursor);
   if (cursor !== undefined && !at) return apiError(400, "input.invalid", "cursor must be the next value of the page before.");
@@ -948,7 +949,7 @@ route("GET", "/approvals", ANY_ROLE, async (c) => {
   const user = c.get("user");
   const filter = { ...(state !== "all" ? { state: state as ApprovalState } : {}), ...(plugin ? { plugin } : {}), ...(at ? { before: { createdAt: at[1], id: at[2] } } : {}) };
   // One more than the page, to know whether another follows.
-  const rows = await approvalSummaries(c.env, user, view, { ...filter, limit: Math.min(limit + 1, LIST_LIMIT) });
+  const rows = await approvalSummaries(c.env, user, view, { ...filter, limit: limit + 1 });
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   return c.json({ approvals: await shellSummaries(c.env, page, user), next: rows.length > limit && last ? `${last.createdAt}_${last.approvalId}` : null });

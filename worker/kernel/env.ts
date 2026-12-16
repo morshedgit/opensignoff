@@ -43,6 +43,10 @@ export interface KernelEnv {
   // Test-only: lowers the per-plugin event rate limit (events.ts), only when
   // SPIKE_ROUTES is "1".
   TEST_EMIT_LIMIT?: string;
+  // Test-only: lowers the most approvals one page lists (approvals.ts
+  // listLimit), only when SPIKE_ROUTES is "1", so a test reaches the
+  // largest page with a few tickets.
+  TEST_APPROVALS_LIST_LIMIT?: string;
   // Test-only: divides every plugin workflow `sleep` by this number, only
   // when SPIKE_ROUTES is "1" (time.ts testSleepMs). "86400" makes a day one
   // second. Never in wrangler.jsonc.
@@ -105,6 +109,7 @@ export const TEST_ENV_NAMES = [
   "TEST_HTTP_ORIGINS",
   "TEST_EMIT_LIMIT",
   "TEST_TIME_SCALE",
+  "TEST_APPROVALS_LIST_LIMIT",
   "TEST_CALL_LIMIT_MS",
   "TEST_GATEWAY_TIMEOUT_MS",
   "TEST_FORM_LIMITS",
