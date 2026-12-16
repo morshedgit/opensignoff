@@ -26,8 +26,9 @@ const P = `engage-${process.pid % 1000}`;
 // Another plugin with gate.send that subscribes too: it never gets P's.
 const Q = `other-${process.pid % 1000}`;
 
-// The probe plugin, subscribed to the four events with gate.send alone (the
-// events of its own emails; it holds no contact read scope): each handler
+// The probe plugin, subscribed to the four events (the events of its own
+// emails). It holds crm.contacts.read, which an item's audience needs (issue
+// #323); the other plugin, Q, holds no contact read scope. Each handler
 // keeps what it got in notes.
 const worker = probeWorker("v1").replace(
   "  actions: {",
@@ -42,7 +43,7 @@ before(async () => {
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   for (const name of [P, Q]) {
     const res = await k.post("/test/plugins/install", {
-      bundle: bundle({ name, scopes: ["gate.send", "events.subscribe"], mail: true, events: { subscribes: ENGAGEMENT }, worker }),
+      bundle: bundle({ name, scopes: ["gate.send", "events.subscribe", ...(name === P ? ["crm.contacts.read"] : [])], mail: true, events: { subscribes: ENGAGEMENT }, worker }),
     });
     assert.equal(res.status, 202, JSON.stringify(res.body));
     const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
@@ -180,8 +181,8 @@ describe("tracked links", () => {
         ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 1, url: "https://example.com/offer" } }],
       ],
     );
-    // The sending plugin receives them with gate.send alone; another plugin
-    // with gate.send and no contact read scope does not.
+    // The sending plugin receives them; another plugin with gate.send and
+    // no contact read scope does not.
     const got = await received(s.sendId, 2);
     assert.deepEqual(got.map((g) => [g.type, g.payload.link.index]), [["email.clicked", 0], ["email.clicked", 1]]);
     assert.deepEqual(await received(s.sendId, 1, Q, 3), [], "delivered with P's, so not still on the way");
