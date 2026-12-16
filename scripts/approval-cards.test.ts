@@ -10,6 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
+import { lineOfPayload } from "./fixtures/approval-line.ts";
 import { api, askMail, bundle, probeWorker, setBusiness, type Session } from "./kit.ts";
 
 let k: Started;
@@ -60,6 +61,16 @@ async function assertApprovable(id: string, kind: string) {
   const c = await card(id);
   assert.equal(c.payload.kind, kind);
   assert.deepEqual(approvalProblems(c), [], `the shell offers Approve on the ${kind} card: ${JSON.stringify(c.payload).slice(0, 400)}`);
+  // Issue #331: the list's line for the ticket is the full ticket's, so the
+  // closed line reads as the card does, and the shell tests' fixture makes
+  // the same line from the payload.
+  const listed = await A.get(`/approvals?state=all&limit=200`, owner);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  const line = listed.body.approvals.find((a: { approvalId: string }) => a.approvalId === id);
+  assert.ok(line, `${id} is listed`);
+  assert.equal(line.payload, undefined, "the list carries no payload");
+  assert.deepEqual(line.summary, c.summary, `the ${kind} line`);
+  assert.deepEqual(c.summary, lineOfPayload(c.payload), `the fixture's ${kind} line`);
   return c;
 }
 async function approve(id: string) {

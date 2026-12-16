@@ -454,6 +454,7 @@ export class Shell {
   #forget(userId: string | null): void {
     if (userId === null) this.#me = null;
     if (userId === this.#userId) return;
+    const before = this.#userId;
     this.#userId = userId;
     this.#view = null;
     this.#inbox = null;
@@ -462,8 +463,10 @@ export class Shell {
     this.#notices = [];
     this.#waiting = null;
     this.#summaryNow = null;
-    // Nothing the last user read is shown to the next.
-    this.#cache.clear();
+    // Nothing the last user read is shown to the next. Signing in from
+    // nobody keeps what was read for this user on the way (who is signed
+    // in); a signed-out read is never kept, as it failed.
+    if (before !== null) this.#cache.clear();
     this.#poller.stop();
     this.#account.reset();
   }
@@ -530,10 +533,10 @@ export class Shell {
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
     setPluginNames(nav.plugins);
     // Issue #331: the page alone is waited for. The approvals badge, the
-    // running count and the notices are drawn as last read and filled in
-    // when the next read arrives.
-    const page = await this.#page(route, me);
+    // running count and the notices are read beside it, drawn as last read
+    // and filled in when the read arrives.
     this.#framing = this.#refreshFrame(me.id);
+    const page = await this.#page(route, me);
     const summary = this.#summaryNow;
     const current = hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting: this.#waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };

@@ -1,7 +1,9 @@
 // The shell's one client cache (issue #331). What every page reads around
-// itself (who is signed in, the plugins and their screen definitions, the
-// kinds, the business name, the appearance, the approval counts) is kept
-// between routes, so a click does not ask for it again:
+// itself (the plugins and their screen definitions, the kinds, the business
+// name, the appearance, the approval counts) is kept between routes, so a
+// click does not ask for it again. Who is signed in is asked on every page,
+// one light read, so a session ended elsewhere (another tab, an expiry)
+// shows the sign-in form at once:
 // - a value is kept for a short age (15 seconds), then read again;
 // - two pages asking at once share one request;
 // - any call that is not a known read (a save, an install, a decision, a
@@ -22,11 +24,12 @@ import { KernelApiError, type KernelClient } from "./client.ts";
 export const CACHE_MAX_AGE_MS = 15_000;
 
 // The reads kept between routes.
-const KEPT: ReadonlySet<string> = new Set(["me", "listPlugins", "getPluginUi", "listKinds", "getBusinessIdentity", "getAppearance", "approvalCounts"]);
+const KEPT: ReadonlySet<string> = new Set(["listPlugins", "getPluginUi", "listKinds", "getBusinessIdentity", "getAppearance", "approvalCounts"]);
 
 // Reads that are not kept, and calls that change nothing the cache keeps
 // (a notice dismissed, a failed frame logged). Every other call clears it.
 const PASS: ReadonlySet<string> = new Set([
+  "me",
   "kernelContract",
   "listUsers",
   "listMcpTokens",
@@ -119,16 +122,12 @@ export function cachedClient(client: KernelClient, cache: ClientCache, ended: ()
       const value = (target as unknown as Record<PropertyKey, unknown>)[prop];
       if (typeof value !== "function" || typeof prop !== "string") return value;
       const call = (...args: unknown[]) => (value as (...a: unknown[]) => unknown).apply(target, args);
-      if (KEPT.has(prop)) {
-        return (...args: unknown[]) => {
-          const p = watch(cache.get(prop, args, () => call(...args) as Promise<unknown>));
-          return prop === "me" ? p.then((u) => ((signedIn = true), u)) : p;
-        };
-      }
+      if (KEPT.has(prop)) return (...args: unknown[]) => watch(cache.get(prop, args, () => call(...args) as Promise<unknown>));
       if (PASS.has(prop)) {
         return (...args: unknown[]) => {
           const out = call(...args);
-          return out instanceof Promise ? watch(out) : out;
+          if (!(out instanceof Promise)) return out;
+          return prop === "me" ? watch(out).then((u) => ((signedIn = u !== null && u !== undefined), u)) : watch(out);
         };
       }
       return (...args: unknown[]) => {

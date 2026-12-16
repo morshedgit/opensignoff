@@ -22,6 +22,7 @@ import { diffLines, hunks } from "../src/shell/diff.ts";
 import { replaceById, showOpenTabs, toDom } from "../src/shell/dom.ts";
 import { formInput, PluginView, QUERY_BATCH } from "../src/shell/plugin-view.ts";
 import { frameTables, parseHash, Shell, type ShellOptions } from "../src/shell/routes.ts";
+import { cachedClient, ClientCache } from "../src/shell/cache.ts";
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
@@ -4364,5 +4365,141 @@ describe("the reskin: palette, breadcrumb, no plugin ids, detail screens (issue 
     assert.match(reduced, /::view-transition-old\(\*\)/);
     assert.match(css, /::view-transition-new\(root\) \{ animation-duration: 180ms; \}/);
     assert.match(css, /font-variant-numeric: tabular-nums/);
+  });
+});
+
+// Issue #331: the shell reads what is around every page through one cache,
+// draws the frame before the counts, builds an approval's card only when it
+// is opened, and draws a list's frame before its things.
+describe("a faster app (issue #331)", () => {
+  const gets = (kernel: FakeKernel, path: string) => kernel.requests.filter((r) => r.split("?")[0] === `GET /api${path}`).length;
+
+  test("no page waits for the approvals badge or the running count, and none reads the approval list for it", async () => {
+    const kernel = await createFakeKernel();
+    kernel.queueGate(exampleEmailPayload());
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let lists = 0;
+    const counts: ((c: unknown) => void)[] = [];
+    const summaries: ((c: unknown) => void)[] = [];
+    const filled: VNode[] = [];
+    const client = {
+      ...real,
+      // The counts and the activity summary do not answer yet.
+      approvalCounts: () => new Promise((r) => counts.push(r)),
+      activitySummary: () => new Promise((r) => summaries.push(r)),
+      listApprovals: (f: unknown) => (lists++, real.listApprovals(f as never)),
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {}, FORMAT, { fill: (n) => void filled.push(n) });
+    for (const hash of ["#/plugins", "#/contacts", "#/settings/business", "#/media", "#/approvals/all"]) {
+      const page = await shell.render(parseHash(hash));
+      assert.equal(byId(page, "approvals-count").attrs.hidden, "", `${hash}: drawn before the count is known`);
+    }
+    assert.equal(lists, 1, "only the inbox lists approvals; no page lists them for the badge");
+    // The count arrives: the badges alone are put in, by id.
+    for (const r of counts) r({ counts: { pending: 3 }, pendingByKind: { email_item: 3 } });
+    for (const r of summaries) r({ running: 0, moving: 0, notices: [] });
+    await shell.settled();
+    assert.deepEqual(filled.map((n) => (n.kind === "text" ? "" : [n.attrs.id, textContent(n)])), [["approvals-count", "3"], ["approvals-count-bar", "3"]]);
+    // The next page shows it at once.
+    assert.equal(textContent(byId(await shell.render(parseHash("#/plugins")), "approvals-count")), "3");
+  });
+
+  test("what every page reads is kept across routes, and read again after a decision (an install is one) or a save", async () => {
+    const kernel = await createFakeKernel();
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    kernel.requests.length = 0;
+    for (const hash of ["#/plugins", "#/contacts", "#/approvals", "#/store/campaigns.campaign", "#/plugins"]) await renderSettled(shell, hash);
+    assert.deepEqual(["/plugins", "/kinds", "/approvals/counts", "/appearance"].map((p) => gets(kernel, p)), [1, 1, 1, 1], "read once for five pages");
+
+    const id = kernel.queueGate(exampleEmailPayload());
+    const page = await openAll(shell, "#/approvals");
+    kernel.requests.length = 0;
+    await byId(page, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
+    await renderSettled(shell, "#/plugins");
+    assert.deepEqual(["/plugins", "/kinds", "/approvals/counts"].map((p) => gets(kernel, p)), [1, 1, 1], "read again after the decision");
+
+    kernel.requests.length = 0;
+    await renderSettled(shell, "#/plugins");
+    assert.equal(gets(kernel, "/plugins"), 0, "kept");
+    const form = byId(await shell.render(parseHash("#/store/campaigns.campaign/new")), "store-form");
+    await form.on.submit!({ name: "Spring", "f:subject": "Hi", "f:status": "draft" });
+    kernel.requests.length = 0;
+    await renderSettled(shell, "#/plugins");
+    assert.equal(gets(kernel, "/plugins"), 1, "read again after the save");
+  });
+
+  test("the cache shares a read in flight, keeps it a short while, never keeps a failure, and is cleared by any call it does not know as a read", async () => {
+    let now = 0;
+    const cache = new ClientCache({ maxAgeMs: 1000, now: () => now });
+    let asked = 0;
+    let fail = false;
+    const base = {
+      listPlugins: async () => {
+        asked++;
+        if (fail) throw new Error("down");
+        return [];
+      },
+      saveThing: async () => ({}),
+      somethingNew: async () => ({}),
+    } as unknown as KernelClient;
+    const client = cachedClient(base, cache);
+    await Promise.all([client.listPlugins(), client.listPlugins()]);
+    assert.equal(asked, 1, "one request for two pages asking at once");
+    now = 999;
+    await client.listPlugins();
+    assert.equal(asked, 1);
+    now = 1000;
+    await client.listPlugins();
+    assert.equal(asked, 2, "read again once old");
+    const revision = cache.revision;
+    await client.saveThing("k", {});
+    assert.ok(cache.revision > revision, "a save moves the revision on");
+    await client.listPlugins();
+    assert.equal(asked, 3, "a save clears it");
+    await (client as unknown as { somethingNew: () => Promise<unknown> }).somethingNew();
+    await client.listPlugins();
+    assert.equal(asked, 4, "a call it does not know clears it");
+    fail = true;
+    cache.clear();
+    await assert.rejects(client.listPlugins());
+    fail = false;
+    await client.listPlugins();
+    assert.equal(asked, 6, "a failure is not kept");
+  });
+
+  test("an approval's card is built when its line is opened, from the full ticket read then", async () => {
+    const kernel = await createFakeKernel();
+    const id = kernel.queueGate(exampleEmailPayload());
+    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
+    const closed = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
+    assert.equal(gets(kernel, `/approvals/${id}`), 0, "the list alone: no ticket read in full");
+    assert.equal(findAll(closed, (e) => e.attrs.id === `decide-${id}`).length, 0);
+    assert.match(textContent(closed), /marketing email to 1 contact/);
+    closed.on.toggle!(true);
+    const open = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
+    assert.equal(gets(kernel, `/approvals/${id}`), 1);
+    assert.match(textContent(open), /Our spring promo ends soon/);
+    assert.equal(byTag(open, "button").filter((b) => b.attrs.value === "approve").length, 1);
+  });
+
+  test("a store list draws its header first and fills the list in when its things arrive", async () => {
+    const kernel = await createFakeKernel({ seed: false });
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    kernel.things.push({ id: "c-1", kind: "campaigns.campaign", owner: "core", name: "Spring", data: { subject: "Hi", status: "draft" }, revision: 1, updatedAt: "2026-12-10T10:00:00.000Z", updatedBy: null });
+    const real = httpClient("http://kernel.test/api", kernel.fetch);
+    let release: () => void = () => {};
+    const filled: VNode[] = [];
+    const client = { ...real, listThings: (k: string) => new Promise((r) => (release = () => r(real.listThings(k)))) } as unknown as KernelClient;
+    const shell = new Shell(client, () => {}, FORMAT, { fill: (n) => void filled.push(n) });
+    const page = await shell.render(parseHash("#/store/campaigns.campaign"));
+    assert.ok(findAll(page, (e) => e.tag === "h1").length > 0, "the header is drawn");
+    assert.equal(byId(page, "store-body").attrs["aria-busy"], "true");
+    assert.equal(findAll(page, (e) => e.attrs.id === "row-c-1" || e.attrs.id === "store-list").length, 0);
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    const body = filled.find((n) => n.kind !== "text" && n.attrs.id === "store-body");
+    assert.ok(body, "the list is put in by id");
+    assert.match(textContent(body!), /Spring/);
   });
 });
