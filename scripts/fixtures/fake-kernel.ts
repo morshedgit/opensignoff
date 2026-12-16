@@ -79,7 +79,10 @@ export type FakeKernel = {
     build?: string;
     menu?: { section: string; order?: number };
     list?: { columns: string[]; status?: string; actions: { name: string; title: string; roles?: string[] }[]; view?: "table" | "board" | "cards"; card?: string; empty?: string };
-    detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; view?: string; code?: string[] };
+    detail?: { summary?: string[]; groups?: { title: string; fields: string[]; open?: boolean }[]; view?: string; panel?: string; code?: string[] };
+    // Issue #324: an approvable kind; its things' screens show where their
+    // latest approval stands.
+    approval?: { sender?: string };
     fields: { name: string; title: string; type: string; required?: boolean; options?: string[] }[];
   }[];
   // Installs a bundle validated like any other, with handlers the test
@@ -311,7 +314,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
             actions: (k.list.actions ?? []).flatMap((n) => manifest.actions.filter((a) => a.name === n).map((a) => ({ name: a.name, title: a.title ?? a.name, ...(a.roles ? { roles: a.roles } : {}) }))),
           }
         : undefined;
-      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, build: `${manifest.version} fake`, ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), ...(k.detail ? { detail: k.detail } : {}), fields: k.fields });
+      kinds.push({ name: `${manifest.name}.${k.name}`, title: k.title, plural: k.plural, owner: manifest.name, build: `${manifest.version} fake`, ...(k.menu ? { menu: k.menu } : {}), ...(list ? { list } : {}), ...(k.detail ? { detail: k.detail } : {}), ...(k.approval ? { approval: k.approval.sender ? { sender: k.approval.sender } : {} } : {}), fields: k.fields });
     }
     // Issue #259: a first install of a theme or layout makes it the active one.
     if (manifest.theme) state.appearance.theme = manifest.name;
@@ -531,7 +534,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     const kind = m ? kinds.find((k) => k.name === decodeURIComponent(m[1])) : undefined;
     if (!m || !kind) return error(404, "kind.unknown", "No such kind.");
     const view = (t: FakeKernel["things"][number]) => ({ ...t, name: { kind: "untrusted_text", text: t.name, source: "form" } });
-    const read = (t: FakeKernel["things"][number]) => json(200, { thing: view(t), links: [], linkedFrom: [] } as never);
+    // Issue #324: an approvable item's latest approval, as the kernel's
+    // item_approvals answer it (approved is active).
+    const approvalOf = (t: FakeKernel["things"][number]) => {
+      const a = approvals.filter((x) => (x.payload.item as { id?: unknown } | undefined)?.id === t.id).at(-1);
+      return a ? { approvalId: a.approvalId, state: a.state === "approved" ? "active" : a.state === "changes_requested" ? "changed" : a.state } : null;
+    };
+    const read = (t: FakeKernel["things"][number]) => json(200, { thing: view(t), links: [], linkedFrom: [], ...(kind.approval ? { approval: approvalOf(t) } : {}) } as never);
     const thing = m[2] ? things.find((t) => t.kind === kind.name && t.id === decodeURIComponent(m[2])) : undefined;
     if (m[2] && !thing) return error(404, "thing.unknown", "No such thing.");
     if (request.method === "GET" && !m[2]) return json(200, { things: things.filter((t) => t.kind === kind.name).map(view) as never, next: null });

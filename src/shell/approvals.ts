@@ -832,7 +832,7 @@ function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
                   { class: "flow-email" },
                   h("p", { class: "flow-subject" }, h("strong", {}, "Subject: "), one(s.send.subject)),
                   h("figure", { class: "frame-box" }, h("figcaption", {}, "Email preview"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/flow/${encodeURIComponent(s.id)}`, `The email at step ${one(s.id)}`, "email-frame")),
-                  h("details", { class: "fold" }, h("summary", {}, "Plain-text version"), pre(s.send.text)),
+                  plainTextFold(approvalId, s.id, s.send.text, s.send.html),
                 )
               : null,
           ),
@@ -847,6 +847,58 @@ function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
       ".",
     ),
   );
+}
+
+// Issue #324: a flow email's plain-text version folds under its preview,
+// and opens by itself when a person should read it: it holds hidden
+// characters, or it says something the HTML does not (or the reverse).
+function plainTextFold(approvalId: string, step: string, text: string, html: unknown): VNode {
+  const hidden = hiddenChars(text).length > 0;
+  const differs = typeof html === "string" && textDiffersFromHtml(text, html);
+  return h(
+    "details",
+    { class: "fold", id: `flow-text-${approvalId}-${step}`, open: hidden || differs },
+    h("summary", {}, "Plain-text version", hidden ? " (it has hidden characters)" : differs ? " (it differs from the email above)" : ""),
+    pre(text),
+  );
+}
+
+// The words of an email's HTML as a person reads them (no tags, comments,
+// style or script; the common entities decoded), and apart, the words of
+// its link addresses (a plain-text email often writes those out). Text
+// only: nothing is parsed into a document.
+function htmlWords(html: string): { shown: string[]; links: string[] } {
+  const links: string[] = [];
+  const body = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (_m, d: string | undefined, q: string | undefined) => (links.push(...words(d ?? q ?? "")), " "))
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d{1,7});/g, (_m, n: string) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_m, n: string) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff)));
+  return { shown: words(body), links };
+}
+const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+// Whether an email's plain text says materially more or less than its
+// HTML: at least 3 of either's words, and more than a twentieth of them,
+// are not in the other. The same words in other markup or another order do
+// not count, nor link addresses written out in the text.
+export function textDiffersFromHtml(text: string, html: string): boolean {
+  const a = words(text);
+  const { shown, links } = htmlWords(html);
+  if (!a.length || !shown.length) return a.length !== shown.length;
+  const inText = new Set(a);
+  const inHtml = new Set([...shown, ...links]);
+  const missing = (xs: string[], other: Set<string>) => xs.filter((w) => !other.has(w)).length;
+  const off = (n: number, total: number) => n >= 3 && n / total > 0.05;
+  return off(missing(a, inHtml), a.length) || off(missing(shown, inText), shown.length);
 }
 
 export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
@@ -879,14 +931,21 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
             : `, the plugin may email that person, once each time and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off. Changing the trigger needs a new approval.`,
         )
       : h("p", {}, `If you approve, the plugin may email each of the ${count(p.recipients, "contact")} in Recipients below once, each email made for that person, and nobody else, with no further sign-off.`),
-    p.samples
-      ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
-      : null,
-    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
-    filesView(approvalId, p.files),
+    // Issue #324: what kind of email it is, who it comes from and whether
+    // its links are tracked come first, before the previews.
     h(
       "dl",
-      { class: "meta" },
+      { class: "meta", id: `send-facts-${approvalId}` },
+      h("dt", {}, "Purpose"),
+      h(
+        "dd",
+        { id: `purpose-${approvalId}` },
+        p.purpose === "marketing"
+          ? "Marketing. It goes only to contacts who agreed to marketing email; opensignoff checks that and the suppression list just before each send."
+          : p.purpose === "transactional"
+            ? "Transactional, as the plugin labels it: sent without checking marketing consent."
+            : "(unknown)",
+      ),
       h("dt", {}, "From"),
       h(
         "dd",
@@ -900,19 +959,14 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
           : "No sender address is set; the channel in use sends without one.",
       ),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
-      h("dt", {}, "Purpose"),
-      h(
-        "dd",
-        {},
-        p.purpose === "marketing"
-          ? "Marketing. It goes only to contacts who agreed to marketing email; opensignoff checks that and the suppression list just before each send."
-          : p.purpose === "transactional"
-            ? "Transactional, as the plugin labels it: sent without checking marketing consent."
-            : "(unknown)",
-      ),
       h("dt", {}, "Links"),
       h("dd", { id: `links-${approvalId}` }, linkTrackingText(p.trackClicks === true, p.purpose)),
     ),
+    p.samples
+      ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
+      : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
+    filesView(approvalId, p.files),
   );
   const warnings = h(
     "div",
@@ -1511,6 +1565,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
 // store, shown at install, and on an update that adds, changes or removes
 // any of it (validateUpgrade changedStore). Titles are plugin text.
 function storeSections(c: BundleChanges, m: Manifest | undefined, upgrade: boolean): VNode[] {
+  const before = upgrade ? (c.before ?? null) : null;
   const store = (m as { store?: { kinds?: unknown; fields?: unknown } } | undefined)?.store;
   const changed = upgrade ? (c.report as { changedStore?: unknown } | undefined)?.changedStore === true : store !== undefined;
   if (!changed) return [];
@@ -1522,7 +1577,7 @@ function storeSections(c: BundleChanges, m: Manifest | undefined, upgrade: boole
       "section",
       { class: "consent store-decl" },
       h("h3", {}, upgrade ? "What it keeps in your store after this update (you consent to this again)" : "What it keeps in your store"),
-      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")", typeof slot(k.detail, "view") === "string" ? [", shown on its screen by the View ", h("code", {}, one(slot(k.detail, "view")))] : null, typeof slot(k.detail, "panel") === "string" ? [", opening on panel ", h("code", {}, one(slot(k.detail, "panel")))] : null, typeof slot(k.list, "card") === "string" ? [", its cards drawn by the action ", h("code", {}, one(slot(k.list, "card")))] : null, kindPlacement(k, one))))] : null,
+      kinds.length ? [h("h4", {}, "Its own kinds of thing"), h("ul", {}, kinds.map((k) => h("li", {}, one(k.plural), " (", h("code", {}, one(k.name)), ")", typeof slot(k.detail, "view") === "string" ? [", shown on its screen by the View ", h("code", {}, one(slot(k.detail, "view")))] : null, typeof slot(k.detail, "panel") === "string" ? [", opening on panel ", h("code", {}, one(slot(k.detail, "panel")))] : null, typeof slot(k.list, "card") === "string" ? [", its cards drawn by the action ", h("code", {}, one(slot(k.list, "card")))] : null, kindPlacement(k, one, upgrade ? oldTriggers(before, k.name) : null))))] : null,
       fields.length ? [h("h4", {}, "Details it adds to your things"), h("ul", {}, fields.map((f) => h("li", {}, one(f.title), " on each ", one(f.kind), " (", h("code", {}, one(f.name)), ")")))] : null,
       !kinds.length && !fields.length ? h("p", {}, "Nothing: this update removes what it kept in your store. Its values are kept with its data.") : null,
     ),
@@ -1535,15 +1590,43 @@ function storeSections(c: BundleChanges, m: Manifest | undefined, upgrade: boole
 // Issue #301: a display slot a kind declares (detail.view, list.card).
 const slot = (part: unknown, name: string): unknown => (isObj(part) ? part[name] : undefined);
 
-function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string): VNode | null {
+// The trigger events a kind declares (approval.on: one event, or a list).
+function kindTriggers(k: unknown): string[] {
+  const ap = isObj(k) && isObj(k.approval) ? k.approval : null;
+  const on = ap && isObj(ap.on) ? ap.on : null;
+  if (!on) return [];
+  return Array.isArray(on.events) ? on.events.filter(isStr) : isStr(on.event) ? [on.event] : [];
+}
+// The trigger events the installed version's kind of that name declared.
+function oldTriggers(before: Manifest | null, kind: unknown): string[] {
+  const kinds = (before as { store?: { kinds?: unknown } } | null)?.store?.kinds;
+  return Array.isArray(kinds) ? kindTriggers(kinds.find((x) => isObj(x) && x.name === kind)) : [];
+}
+// Issue #324: a trigger event in the app's words ("a tag is added to a
+// contact"), with its key after it; an event the app cannot put in words
+// shows its key alone.
+function triggerEventNode(e: string, one: (v: unknown) => string): Child {
+  const words = triggerText({ event: e, filter: "*" });
+  return knownTrigger({ event: e, filter: "*" }) ? [one(words), " (", h("code", {}, one(e)), ")"] : h("code", {}, one(e));
+}
+
+// `before` (issue #324): on an update, the trigger events the installed
+// version of this kind declared, so the ones it adds are marked new.
+function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string, before: readonly string[] | null = null): VNode | null {
   const menu = isObj(k.menu) && isStr(k.menu.section) ? k.menu : null;
   const list = isObj(k.list) ? k.list : null;
-  const on = isObj(k.approval) && isObj(k.approval.on) ? k.approval.on : null;
   const names = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
   const parts: (VNode | string)[] = [];
-  if (on) {
-    const events = Array.isArray(on.events) ? names(on.events) : isStr(on.event) ? [on.event] : [];
-    if (events.length) parts.push(h("li", {}, "Triggers on ", events.map((e, i) => [i ? ", " : "", h("code", {}, one(e))])));
+  const events = kindTriggers(k);
+  if (events.length) {
+    parts.push(
+      h(
+        "li",
+        { class: "kind-triggers" },
+        "Sends each time one of these happens:",
+        h("ul", {}, events.map((e) => h("li", {}, triggerEventNode(e, one), before && !before.includes(e) ? [" ", h("span", { class: "badge state-pending" }, "new in this update")] : null))),
+      ),
+    );
   }
   if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
   if (list) {

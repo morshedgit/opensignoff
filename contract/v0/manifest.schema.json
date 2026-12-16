@@ -558,8 +558,9 @@
                     ],
                     "properties": {
                       "fields": {
+                        "description": "The item's fields the card lists. At least one, except for a kind with approval.flow, whose card already shows the trigger in plain words and every email (added since 0.7, issue #324): it may list none.",
                         "type": "array",
-                        "minItems": 1,
+                        "minItems": 0,
                         "maxItems": 12,
                         "uniqueItems": true,
                         "items": {

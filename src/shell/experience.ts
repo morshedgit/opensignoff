@@ -19,7 +19,7 @@
 import type { ContactSummary, ExperienceInfo, ExperienceMount, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorMessages } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
-import { experienceFrame, h, hOn, type VNode } from "./vdom.ts";
+import { experienceFrame, h, hOn, type Child, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
 export const LOAD_MS = 10_000;
@@ -444,7 +444,7 @@ export class Experiences {
   // A detail screen with its panels: tabs above. Defaults to Details unless
   // the kind declares `detail.panel`, in which case that panel opens first
   // (with Details one click away and shown automatically if the panel fails).
-  async detail(me: WorkspaceUser, screen: "file" | "contact" | "thing", kind: string | undefined, target: string, core: () => Promise<VNode>, defaultPanel?: string): Promise<VNode> {
+  async detail(me: WorkspaceUser, screen: "file" | "contact" | "thing", kind: string | undefined, target: string, core: () => Promise<VNode>, defaultPanel?: string, framed?: (panels: { tabs: Child; frame: VNode | null }) => Promise<VNode>): Promise<VNode> {
     const editorMount = EDITOR_MOUNT[screen];
     const editors = editorMount && (screen !== "file" || me.role !== "staff") ? await this.#mounted(editorMount) : [];
     const panels = [...(await this.#mounted(PANEL_MOUNT[screen], screen === "thing" ? kind : undefined)), ...editors];
@@ -467,6 +467,14 @@ export class Experiences {
     const primary = defaultPanel ? panels.find((p) => choiceOf(p) === defaultPanel) ?? null : null;
     const orderedTabs = primary ? [panelTab(primary), coreTab, ...panels.filter((p) => p !== primary).map(panelTab)] : [coreTab, ...panels.map(panelTab)];
     const tabs = h("nav", { class: "tabs experience-tabs", id: "experience-tabs", "aria-label": "Panels" }, orderedTabs);
+    // Issue #324: a thing's screen keeps the app's own header (its name,
+    // approval state, Save and Delete) above the tabs, on Details and on a
+    // panel alike; `framed` draws it around them.
+    if (framed) {
+      const notice = !showFrame && spec && failed ? failedNotice(this.host, spec, failed, "the details") : null;
+      const inner = await framed({ tabs: [tabs, notice], frame: showFrame ? experienceBlock(this.host, spec) : null });
+      return h("div", showFrame ? { class: "experience-screen", id: "experience-screen" } : { class: "experience-screen" }, inner);
+    }
     if (showFrame) return h("div", { class: "experience-screen", id: "experience-screen" }, tabs, h("h1", {}, tabLabel(chosen!)), experienceBlock(this.host, spec));
     return h("div", { class: "experience-screen" }, tabs, spec && failed ? failedNotice(this.host, spec, failed, "the details") : null, await core());
   }
