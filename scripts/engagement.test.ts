@@ -6,6 +6,8 @@
 // scripts/unsubscribe.test.ts.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { payloadProblems } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { signClick, signOpen } from "../worker/kernel/engagement.ts";
 import { NOT_FOUND_TEXT } from "../worker/kernel/public-site.ts";
@@ -583,6 +585,44 @@ describe("tracking on transactional email", () => {
       ],
     );
     assert.deepEqual((await received(s.sendId, 2)).map((g) => g.type), ["email.clicked", "email.opened"]);
+  });
+
+  test("a ticket asked before the setting existed (no trackTransactional) still offers Approve in the app and over MCP, and is decided and sent", async () => {
+    // An MCP client on a token with the approve switch on, answering yes.
+    const tok = await A.post("/mcp/tokens", { userId: owner.user.id, label: "older tickets", mayApprove: true }, owner);
+    assert.equal(tok.status, 201, JSON.stringify(tok.body));
+    const client = new Client({ name: "opensignoff-test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" }, capabilities: { elicitation: {} } } as never);
+    client.setRequestHandler("elicitation/create", async () => ({ action: "accept", content: { approve: true } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${tok.body.token}` } } }));
+    try {
+      for (const purpose of ["marketing", "transactional"] as const) {
+        for (const via of ["app", "mcp"] as const) {
+          const what = `${purpose} in the ${via}`;
+          const c = await contact();
+          const mail: Mail = { to: [c.id], purpose, subject: `Older ${++n}`, html: HTML, text: TEXT };
+          const t = await askMail(stubOk, P, mail);
+          const drop = await k.post(`/test/approvals/${t.approvalId}/without-track-transactional`, {});
+          assert.equal(drop.status, 200, JSON.stringify(drop));
+          assert.equal("trackTransactional" in drop.body.request, false, "a ticket without the field");
+          const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval;
+          assert.equal(card.payload.trackTransactional, false, what);
+          assert.deepEqual(payloadProblems(card.payload), [], `${what}: the app offers Approve`);
+          if (via === "app") {
+            const r = await A.post(`/approvals/${t.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
+            assert.equal(r.status, 200, JSON.stringify(r.body));
+          } else {
+            const r = (await client.callTool({ name: "approve", arguments: { approvalId: t.approvalId } })) as { isError?: boolean; content: { text: string }[] };
+            const text = r.content.map((x) => x.text).join("");
+            assert.equal(r.isError === true, false, text);
+            assert.equal(JSON.parse(text).state, "approved", text);
+          }
+          const out = await sendMail(stubOk, t.item, mail);
+          assert.equal(out[c.id].status, "sent", `${what}: ${JSON.stringify(out)}`);
+        }
+      }
+    } finally {
+      await client.close().catch(() => {});
+    }
   });
 
   test("turning it off after an approval stops it for that approval; one asked while it was off stays untracked after it is turned on", async () => {
