@@ -85,6 +85,8 @@ describe("the open token and image (issue #335)", () => {
     assert.equal(img, `<img src="${O}/_os/o/tok" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`);
     assert.equal(withOpenImage("<html><body><p>Hi</p></BODY></html>", img), `<html><body><p>Hi</p>${img}</BODY></html>`);
     assert.equal(withOpenImage("<p>Hi</p>", img), `<p>Hi</p>${img}`);
+    // Text that grows when lowercased ("İ" becomes two code units) does not move the cut.
+    assert.equal(withOpenImage("İİİ<p>x</p></body></body>", img), `İİİ<p>x</p></body>${img}</body>`);
     assert.equal(trackable(`${O}/_os/o/tok`, O), null);
   });
 });

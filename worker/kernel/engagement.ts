@@ -17,7 +17,7 @@
 // - Never rewritten: the kernel's unsubscribe link and its List-Unsubscribe
 //   headers (added after this, by the channel), any other link to one of
 //   the kernel's control routes on the business site (public-routes.ts:
-//   /_os/u/, /_os/c/, /_os/f/, /_os/p/), any link whose address mentions
+//   /_os/u/, /_os/c/, /_os/o/, /_os/f/, /_os/p/), any link whose address mentions
 //   "unsubscribe", and anything that is not an http: or https: address
 //   (mailto:, tel:, anchors, relative links). A link to a file the
 //   workspace serves (/_os/m/<id>/v<n>/<name>) is tracked like any other
@@ -169,7 +169,8 @@ export const openImage = (origin: string, token: string) =>
 
 // The HTML with the open image just before its last </body>, or at its end.
 export function withOpenImage(html: string, img: string): string {
-  const at = html.toLowerCase().lastIndexOf("</body");
+  // Found in the HTML as written: lowercasing can change its length.
+  const at = [...html.matchAll(/<\/body/gi)].pop()?.index ?? -1;
   return at < 0 ? html + img : html.slice(0, at) + img + html.slice(at);
 }
 
