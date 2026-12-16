@@ -1092,6 +1092,8 @@ function checkStore(m: Manifest, add: Add): void {
       });
       if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
+      // Issue #323: an audience reads who the contacts are (ids or a search).
+      if (ap.audience !== undefined && !effectiveScopes(m.scopes).includes("crm.contacts.read")) add("manifest.scope-missing", "manifest.json", `/store${at}/audience`, `a kind with an audience requires the scope "crm.contacts.read"`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
       // Issue #308: the event is one of the trigger catalogue: a core event
       // with a trigger row, or another plugin's event about a contact (checked

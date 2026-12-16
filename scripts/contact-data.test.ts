@@ -8,6 +8,11 @@
 //   id (and the app, as an Owner) leaves the new address "not yet agreed",
 //   and a marketing email to it is skipped until consent is recorded for it;
 //   a stop still holds after the change;
+// - the same holds for what a post causes: its tag and its keep rule
+//   trigger another plugin's items, which send nothing for a phone-only
+//   post and send for a typed one;
+// - "withdrawn, then agreed at the old address" is "not yet agreed" at a
+//   new one;
 // - an item's audience needs crm.contacts.read.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
@@ -15,6 +20,7 @@ import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, askMail, bundle, probeWorker, sendMail, setBusiness, type Session } from "./kit.ts";
 import type { Flow } from "../contract/v0/flow.ts";
+import { validateBundle } from "../contract/v0/validate.ts";
 
 const ORIGIN = "https://example.com";
 let k: Started;
@@ -170,6 +176,96 @@ describe("a post emails only the address typed in it", () => {
   });
 });
 
+// A plugin whose items send on contact events: its handler sends under
+// each active item whose frozen trigger is the event's type and notes what
+// happened.
+function watcherBundle(name: string, events: string[]) {
+  const b = bundle({
+    name,
+    scopes: ["store.write", "gate.send", "events.subscribe", "crm.contacts.read"],
+    events: { subscribes: events },
+    worker: probeWorker().replace(
+      "export default {\n  actions: {",
+      `async function on(event: any, ctx: any) {
+  const p = event.payload.value;
+  for (const t of (await ctx.env.STORE.list("${name}.auto")).things) {
+    const st = await ctx.env.GATE.status(t.id);
+    if (st?.state !== "active" || st.on?.event !== event.type) continue;
+    const out = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: "Hi", html: "<p>Hi</p>", text: "Hi" }).then((r: any) => r.status, (e: any) => "refused: " + e.message);
+    ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", event.type + "|" + p.contactId + "|" + out);
+  }
+}
+export default {
+  events: { ${events.map((e) => `${JSON.stringify(e)}: on`).join(", ")} },
+  actions: {`,
+    ),
+  });
+  const m = JSON.parse(b["manifest.json"]);
+  m.store = {
+    kinds: [
+      {
+        name: "auto",
+        title: "Automation",
+        plural: "Automations",
+        fields: [{ name: "trigger", title: "Trigger", type: "json", required: true }],
+        approval: { purpose: "transactional", card: { fields: ["trigger"] }, on: { events, field: "trigger" } },
+      },
+    ],
+  };
+  return { ...b, "manifest.json": JSON.stringify(m) };
+}
+
+describe("what a post causes emails only the address typed in it", () => {
+  const tag = process.pid % 1000;
+  const PAGE = `/club-${tag}`;
+  const TAG = `club${tag}`;
+  const W = "watch-f";
+  const gus = { email: `gus${tag}@example.com`, phone: "+15145550122" };
+  let gusId = "";
+  let token = "";
+
+  before(async () => {
+    // The page's plugin keeps a contact field from a form input.
+    await install(bundle({ name: "pages-g", scopes: ["gate.publish", "crm.fields.write"], contactFields: [{ name: "source", title: "Source", type: "text" }] }));
+    await install(watcherBundle(W, ["crm.contact.tagged", "crm.contact.field_changed"]));
+    const html = `<form method="post" action="/_os/f${PAGE}"><input name="email" type="email"><input name="phone"><input name="source"><button>Join</button></form>`;
+    await approve((await stubOk("pages-g", "GATE", "publish", [{ path: PAGE, title: "Club", html, form: { tags: [TAG], keep: [{ input: "source", field: "source", keep: "latest" }] } }])).approvalId);
+    for (const [name, trigger] of [["on-tag", { event: "crm.contact.tagged", filter: TAG }], ["on-field", { event: "crm.contact.field_changed", filter: "pages-g.source" }]] as const) {
+      const id = (await stubOk(W, "STORE", "save", [`${W}.auto`, { name, data: { trigger } }])).id;
+      await approve((await stubOk(W, "GATE", "ask", [{ item: id }])).approvalId);
+    }
+    gusId = (await A.post("/contacts", { name: "Gus Example", ...gus }, owner)).body.contact.id;
+    const page = await pub(PAGE);
+    token = /name="_os_t" value="([^"]+)"/.exec(page.text)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    await sleep(3100);
+  });
+
+  const post = (fields: Record<string, string>) => pub(`/_os/f${PAGE}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: token, ...fields }).toString() });
+  const twoNotes = (contactId: string) =>
+    until(`two notes for ${contactId}`, async () => {
+      const n = (await notes(W)).filter((x) => x.includes(`|${contactId}|`));
+      return n.length >= 2 ? n.sort() : null;
+    });
+
+  test("a phone-only post's tag and keep rule trigger another plugin's items, and neither emails the stored address", async () => {
+    assert.ok([200, 303].includes((await post({ phone: gus.phone, source: "flyer" })).status));
+    const got = await twoNotes(gusId);
+    assert.equal(got.length, 2, got.join("\n"));
+    assert.match(got[0], /^crm\.contact\.field_changed\|.*\|refused: .*without this contact's email address/);
+    assert.match(got[1], /^crm\.contact\.tagged\|.*\|refused: .*without this contact's email address/);
+    assert.ok(!(await outbound(W)).some((m) => m.to === gus.email));
+  });
+
+  test("a post with a typed address sends both (the positive)", async () => {
+    const email = `hal${tag}@example.com`;
+    assert.ok([200, 303].includes((await post({ email, source: "radio" })).status));
+    const halId = await until("Hal's contact", async () => (await notes(W)).map((n) => n.split("|")).find((x) => x[1] !== gusId)?.[1] ?? null);
+    const got = await twoNotes(halId);
+    assert.deepEqual(got.map((n) => n.replace(`|${halId}|`, "|")), ["crm.contact.field_changed|sent", "crm.contact.tagged|sent"]);
+    assert.equal((await outbound(W)).filter((m) => m.to === email).length, 2);
+  });
+});
+
 describe("consent stays with the address", () => {
   const tag = process.pid % 1000;
   const MAIL = "mail-c";
@@ -220,19 +316,30 @@ describe("consent stays with the address", () => {
     const c = await consentOf(ed);
     assert.equal(c.consent.marketing.email.status, "withdrawn");
     assert.notEqual(c.stops.email.withdrawal, null);
+    // Withdrew, then agreed again (an Owner records it) at the old address:
+    // the agreement lifted the stop, and the new address is not yet agreed.
+    const fay = (await A.post("/contacts", { name: "Fay Example", email: `fay${tag}@example.com` }, owner)).body.contact.id;
+    assert.equal((await A.post(`/contacts/${fay}/consent`, { channel: "email", basis: "withdrawn" }, owner)).status, 200);
+    await sleep(5);
+    assert.equal((await A.post(`/contacts/${fay}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
+    assert.equal((await consentOf(fay)).consent.marketing.email.valid, true);
+    await stubOk("editor-d", "CRM", "upsertContact", [{ id: fay, email: `fay.new${tag}@example.com` }]);
+    const f = await consentOf(fay);
+    assert.equal(f.consent.marketing.email.status, "none");
+    assert.equal(f.stops.email.withdrawal, null);
   });
 });
 
 describe("an audience needs crm.contacts.read", () => {
-  test("a plugin without it cannot ask for an item with an audience", async () => {
-    await install(bundle({ name: "blind-e", scopes: ["gate.send"], mail: true }));
-    const id = (await A.post("/contacts", { name: "Flo Example", email: `flo${process.pid % 1000}@example.com` }, owner)).body.contact.id;
-    for (const to of [[id], { tags: ["anyone"] }]) {
-      const item = await stubOk("blind-e", "STORE", "save", ["blind-e.notice", { name: "Hi", data: { subject: "Hi", html: "<p>Hi</p>", text: "Hi", to } }]);
-      const r = await stub("blind-e", "GATE", "ask", [{ item: item.id }]);
-      assert.equal(r.ok, false);
-      assert.match(r.error!, /an audience needs the scope crm\.contacts\.read, and plugin blind-e does not hold it/);
-      assert.equal(await stubOk("blind-e", "GATE", "status", [item.id]), null, "nothing was queued");
-    }
+  test("a bundle whose kind has an audience and no crm.contacts.read is refused, at validation and at install", async () => {
+    const blind = bundle({ name: "blind-e", scopes: ["gate.send"], mail: true });
+    const v = validateBundle(blind);
+    assert.ok(
+      v.errors.some((e) => e.code === "manifest.scope-missing" && /\/approval\/audience$/.test(e.path) && /crm\.contacts\.read/.test(e.message)),
+      JSON.stringify(v.errors),
+    );
+    assert.notEqual((await k.post("/test/plugins/install", { bundle: blind })).status, 202);
+    // With the scope, the same bundle is valid.
+    assert.deepEqual(validateBundle(bundle({ name: "blind-e", scopes: ["gate.send", "crm.contacts.read"], mail: true })).errors, []);
   });
 });

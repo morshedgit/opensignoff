@@ -241,13 +241,14 @@ export async function recordCut(env: KernelEnv, plugin: string, reason: string, 
 // event); `cause` is set when that call ran inside a handler or in a workflow
 // started from one. A cut event is stored but not delivered. `follows`: the
 // result of the event this one follows (FOLLOW_ON_EVENTS), which settled the
-// budget for both.
-export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult): Promise<EmitResult> {
+// budget for both. `id`: the event's id when the caller minted it first (a
+// form post, whose own writes are rooted at it, issue #323).
+export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult, id?: string): Promise<EmitResult> {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new EventInputError("payload must be an object");
   const text = JSON.stringify(payload);
   if (text.length > MAX_PAYLOAD) throw new EventInputError(`payload must be at most ${MAX_PAYLOAD} characters as JSON`);
   const db = await database(env);
-  const eventId = crypto.randomUUID();
+  const eventId = id ?? crypto.randomUUID();
   const now = Date.now();
   const depth = cause ? cause.depth + 1 : 0;
   const chain = cause?.chain ?? [];

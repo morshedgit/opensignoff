@@ -248,7 +248,9 @@ export interface EventsEmit {
 //   typed, by field name. `emailTyped` (added since 0.7, issue #323): whether
 //   the contact's email address is the one typed in this post; when false (a
 //   phone-only post, or one matched by phone to a contact with another
-//   address), nothing the post causes is emailed.
+//   address), GATE.send is refused under an item triggered by the post or
+//   by an event it caused (its tags and keep rules, and what handlers did
+//   about them), and a flow such an event started skips its email steps.
 // - Added since 0.7 (issue #308): crm.contact.tagged and
 //   crm.contact.untagged, with { contactId, tags, by } (the tags one write
 //   added or removed; a new contact's tags are added), and

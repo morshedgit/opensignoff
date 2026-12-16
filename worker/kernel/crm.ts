@@ -341,19 +341,21 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
 export type PublicContactInput = { name?: string; email?: string; phone?: string; tags: readonly string[] };
 export type PublicContactResult = { contactId: string; created: boolean; differences: { field: "name" | "email" | "phone"; submitted: string; stored: string | null; note: string }[] };
 
-export async function publicFormContact(env: KernelEnv, plugin: string, input: PublicContactInput): Promise<PublicContactResult> {
+// `cause`: the post's own, rooted at its form.sent event (forms.ts), so
+// every event this write raises names the post as its root (issue #323).
+export async function publicFormContact(env: KernelEnv, plugin: string, input: PublicContactInput, cause: Cause | null = null): Promise<PublicContactResult> {
   try {
-    return await publicFormContactOnce(env, plugin, input);
+    return await publicFormContactOnce(env, plugin, input, cause);
   } catch (err) {
     // Two posts creating the same new contact at once: the loser's INSERT
     // hits the UNIQUE index; once more, it now matches, and so writes no
     // identifier.
     if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
-    return publicFormContactOnce(env, plugin, input);
+    return publicFormContactOnce(env, plugin, input, cause);
   }
 }
 
-async function publicFormContactOnce(env: KernelEnv, plugin: string, input: PublicContactInput): Promise<PublicContactResult> {
+async function publicFormContactOnce(env: KernelEnv, plugin: string, input: PublicContactInput, cause: Cause | null): Promise<PublicContactResult> {
   const email = input.email === undefined ? undefined : (normalizeEmail(input.email) ?? bad("email is not a valid address"));
   const phone = input.phone === undefined ? undefined : (normalizePhone(input.phone) ?? bad(PHONE_BAD));
   if (email === undefined && phone === undefined) bad("a contact needs an email or a phone");
@@ -370,7 +372,7 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
       db.prepare("INSERT INTO contacts (id, name, email, phone, notes, tags, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)").bind(id, name ?? null, email ?? null, phone ?? null, JSON.stringify(tags), plugin, now, now),
       ...tagStatements(db, id, tags),
     ]);
-    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: plugin } }, id, plugin, { tagsAdded: tags }, plugin, null);
+    await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: plugin } }, id, plugin, { tagsAdded: tags }, plugin, cause);
     return { contactId: id, created: true, differences: [] };
   }
   const differences: PublicContactResult["differences"] = [];
@@ -393,7 +395,7 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
       ...(mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []),
     ]);
     const oldTags = JSON.parse(existing.tags) as string[];
-    await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: plugin } }, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, null);
+    await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: plugin } }, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, cause);
   }
   return { contactId: existing.id, created: false, differences };
 }

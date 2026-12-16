@@ -28,7 +28,7 @@ import { stoppedOn } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { recordContactEvent } from "./contact-events.ts";
-import { emitEvent } from "./events.ts";
+import { emitEvent, type Cause } from "./events.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
 import type { LivePage } from "./pages.ts";
@@ -403,9 +403,16 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   const name = (answers.name ?? "").trim();
   if (name.length > 200 || /[\r\n\t]/.test(name)) problems.push("Name: one line of at most 200 characters.");
   if (problems.length) return refuse("form.invalid", problems.map((p) => `- ${p}\n`).join(""));
+  // Issue #323: the post is the root of its own writes. Its form.sent id is
+  // minted now, and every event its contact write, timeline entry and keep
+  // rules raise carries a cause rooted there, at depth 0 like any write
+  // outside a chain (so the budgets are as before). An email those events
+  // cause is checked against the post (sends.ts postRefuses).
+  const postId = crypto.randomUUID();
+  const postCause: Cause = { rootId: postId, depth: -1, chain: [], eventId: postId };
   let who;
   try {
-    who = await publicFormContact(env as KernelEnv, "core", { ...(email ? { email } : {}), ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags });
+    who = await publicFormContact(env as KernelEnv, "core", { ...(email ? { email } : {}), ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags }, postCause);
   } catch (err) {
     return refuse("form.invalid", `- ${errorMessage(err)}\n`);
   }
@@ -422,7 +429,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   // by phone), is not: nothing it causes emails the stored address.
   const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null;
   const emailTyped = stored !== null && stored === normalizeEmail(email);
-  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, null, "form");
+  await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, postCause, "form");
   if (consented) {
     // Express consent to marketing email, with the exact statement shown,
     // when the contact's email is the one typed. A ticked box never lifts a
@@ -441,10 +448,10 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
       ]);
     }
   }
-  await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query);
+  await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
   // To every subscriber holding forms.read and crm.contacts.read, and to the
   // page's plugin with gate.publish alone (events.ts: caused_by names it).
-  const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null);
+  const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, postId);
   // The per-contact event record (issue #307): a flow's conditions read it.
   await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
   if (wantsJson) {
@@ -521,7 +528,7 @@ async function overLimit(env: FormEnv, db: D1Database, keys: CounterKey[], path:
 // The page's keep rules: each named input or query parameter goes into the
 // plugin's contact field, the first value ever kept or the latest. A value
 // the field's type refuses is left on the timeline entry only.
-async function keepValues(env: KernelEnv, plugin: string, rules: readonly KeepRule[], contactId: string, answers: Record<string, string>, params: URLSearchParams | null): Promise<void> {
+async function keepValues(env: KernelEnv, plugin: string, rules: readonly KeepRule[], contactId: string, answers: Record<string, string>, params: URLSearchParams | null, cause: Cause): Promise<void> {
   if (rules.length === 0) return;
   try {
     const manifest = await plugins(env, plugin).manifest();
@@ -537,7 +544,7 @@ async function keepValues(env: KernelEnv, plugin: string, rules: readonly KeepRu
       const v = decl.type === "number" ? Number(raw) : decl.type === "boolean" ? raw === "true" || raw === "on" || raw === "yes" : raw;
       if (contactFieldProblem(decl, v) === null) out[r.field] = v;
     }
-    if (Object.keys(out).length) await setOwnFields(env, manifest, contactId, out);
+    if (Object.keys(out).length) await setOwnFields(env, manifest, contactId, out, cause);
   } catch (err) {
     console.error(`form keep rules of ${plugin}: ${errorMessage(err)}`);
   }

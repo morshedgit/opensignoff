@@ -19,7 +19,8 @@
 // changes, by any path (a plugin's CRM.upsertContact, by id or by phone, the
 // app, MCP, a merge, an import), starts as "not yet agreed" at the new one.
 // A withdrawal counts for the contact whatever its address: a person who
-// asked to stop stays stopped.
+// asked to stop stays stopped until an express consent given after it, at
+// any address, lifts it (decide).
 //
 // This is not legal advice.
 import { appendHistory } from "./crm.ts";
@@ -308,17 +309,19 @@ export type ConsentBasis =
 
 const recorder = (r: ConsentRow): RecordedBy => (r.recorded_by ? { userId: r.recorded_by, name: r.recorder_name ?? null } : null);
 
-// `address`: the contact's email address now. An express consent counts
-// only when it was recorded for that address (issue #323); a withdrawal
-// counts whatever address it was recorded for.
+// `address`: the contact's email address now (issue #323). Any express
+// consent given after the latest withdrawal lifts it, whatever address it
+// was recorded for; only one recorded for the current address makes consent
+// valid. So a contact who withdrew, then agreed at A, and now has B, is "not
+// yet agreed"; one who withdrew and never agreed again stays withdrawn
+// whatever its address.
 export function decide(rows: readonly ConsentRow[], now: number, address: string | null): ConsentBasis {
   const withdrawals = rows.filter((r) => r.basis === "withdrawn").map((r) => r.given_at).sort();
   const lastWithdrawal = withdrawals.at(-1) ?? null;
-  const express = rows
-    .filter((r) => r.basis === "express" && address !== null && r.address === address && (lastWithdrawal === null || r.given_at > lastWithdrawal))
-    .sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
+  const after = rows.filter((r) => r.basis === "express" && (lastWithdrawal === null || r.given_at > lastWithdrawal));
+  const express = after.filter((r) => address !== null && r.address === address).sort((a, b) => (a.given_at < b.given_at ? 1 : -1))[0];
   if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", recordedBy: recorder(express) };
-  if (lastWithdrawal !== null) return { valid: false, status: "withdrawn", at: lastWithdrawal };
+  if (lastWithdrawal !== null && after.length === 0) return { valid: false, status: "withdrawn", at: lastWithdrawal };
   return { valid: false, status: "none", at: null };
 }
 
