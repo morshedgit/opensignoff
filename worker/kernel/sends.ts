@@ -535,6 +535,22 @@ export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ 
   return { state: row.state, reason: row.reason, sent: n?.n ?? 0 };
 }
 
+// Issue #331: the standing of many item approvals in two queries, for a
+// list. The ids go as one JSON value: D1 allows at most 100 bound values.
+export async function standingsOf(env: KernelEnv, approvalIds: readonly string[]): Promise<Map<string, { state: ItemApprovalStatus["state"]; reason: string | null; sent: number }>> {
+  const out = new Map<string, { state: ItemApprovalStatus["state"]; reason: string | null; sent: number }>();
+  if (approvalIds.length === 0) return out;
+  const db = await database(env);
+  const ids = JSON.stringify([...new Set(approvalIds)]);
+  const [rows, sent] = await Promise.all([
+    db.prepare("SELECT id, state, reason FROM item_approvals WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all<{ id: string; state: ItemApprovalStatus["state"]; reason: string | null }>(),
+    db.prepare("SELECT approval_id, COUNT(*) AS n FROM sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent' GROUP BY approval_id").bind(ids).all<{ approval_id: string; n: number }>(),
+  ]);
+  const counts = new Map(sent.results.map((r) => [r.approval_id, r.n]));
+  for (const r of rows.results) out.set(r.id, { state: r.state, reason: r.reason, sent: counts.get(r.id) ?? 0 });
+  return out;
+}
+
 // GATE.status: the item's latest approval.
 export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown): Promise<ItemApprovalStatus | null> {
   if (typeof itemId !== "string") return null;

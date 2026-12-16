@@ -9,7 +9,7 @@
 // still show.
 import { failureView, headlineNode } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import type { KernelClient, ShellApproval, WorkspaceUser } from "./client.ts";
+import type { KernelClient, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessage } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import type { HomeCardDef } from "./nav.ts";
@@ -38,7 +38,10 @@ export class HomeView {
 
   async #waiting(): Promise<VNode> {
     try {
-      const pending = await this.#o.client.listApprovals({ state: "pending" });
+      // Issue #331: the number from the counts, the first few from a short
+      // list of summaries, side by side.
+      const [counted, pending] = await Promise.all([this.#o.client.approvalCounts(), this.#o.client.listApprovals({ state: "pending", limit: WAITING_SHOWN })]);
+      const waiting = counted.counts.pending;
       const fmt = (iso: string) => formatValue(iso, "datetime", this.#o.format);
       // What waits, as the kernel's own one-line description of each (the
       // same line that heads its card in the inbox). The inbox shows the
@@ -57,8 +60,8 @@ export class HomeView {
           "div",
           { class: "card stat", id: "home-waiting" },
           h("small", { class: "muted" }, "Waiting for a decision"),
-          h("p", { class: "stat-value" }, String(pending.length)),
-          h("a", { href: "#/approvals" }, pending.length ? "Open the approval inbox" : "Nothing waits"),
+          h("p", { class: "stat-value" }, String(waiting)),
+          h("a", { href: "#/approvals" }, waiting ? "Open the approval inbox" : "Nothing waits"),
         ),
         rows.length ? h("ul", { class: "queue", id: "home-waiting-list" }, rows) : null,
       );
@@ -88,8 +91,8 @@ export class HomeView {
 
   async #failures(): Promise<VNode> {
     try {
-      const approved = await this.#o.client.listApprovals({ state: "approved" });
-      const failed = approved.filter((a: ShellApproval) => failureView(a) !== null);
+      const approved = await this.#o.client.listApprovals({ state: "approved", limit: 200 });
+      const failed = approved.filter((a: ShellApprovalSummary) => failureView(a) !== null);
       return h(
         "div",
         { class: "card", id: "home-failures" },

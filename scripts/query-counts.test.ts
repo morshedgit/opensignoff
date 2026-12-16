@@ -102,9 +102,27 @@ after(async () => {
   await k?.stop();
 });
 
-// Each ceiling is what the route needs whatever the number of tickets: the
-// session, the queue object once, the plugins once, each person once.
-const CEILING = { d1: 6, objects: 2 };
+// What each route may cost whatever the number of tickets. Measured with
+// these 35 tickets before issue #331: the pending list 31 D1 statements and
+// 9 object calls, the All list 33 and 9, both growing by 5 and 1 with each
+// round of 6 more tickets. Now a list is the session, the plugins once, the
+// people in one query, and one call to the queue; the counts are the
+// session and one call.
+const CEILING: Record<string, { d1: number; objects: number }> = {
+  counts: { d1: 1, objects: 1 },
+  pending: { d1: 3, objects: 1 },
+  all: { d1: 3, objects: 1 },
+  requested: { d1: 3, objects: 1 },
+  me: { d1: 1, objects: 0 },
+  kinds: { d1: 4, objects: 0 },
+  store: { d1: 3, objects: 0 },
+  activity: { d1: 3, objects: 1 },
+  business: { d1: 2, objects: 0 },
+  email: { d1: 2, objects: 0 },
+  sending: { d1: 4, objects: 0 },
+  appearance: { d1: 3, objects: 0 },
+  summary: { d1: 5, objects: 0 },
+};
 
 describe("what one request of the app costs (issue #331)", () => {
   test("the workspace holds 30 tickets or more, of every kind", async () => {
@@ -130,6 +148,7 @@ describe("what one request of the app costs (issue #331)", () => {
       sending: "/settings/sending",
       appearance: "/appearance",
       summary: "/activity/summary",
+      activity: "/activity?item=x",
     };
     for (const [name, path] of Object.entries(paths)) {
       const c = await cost(path, owner);
@@ -143,8 +162,8 @@ describe("what one request of the app costs (issue #331)", () => {
     for (const [name, c] of Object.entries(seen)) assert.equal(c.status, 200, name);
     for (const [name, c] of Object.entries(seen)) {
       if (name.startsWith("ticket ")) continue;
-      assert.ok(c.d1 <= CEILING.d1, `${name}: ${c.d1} D1 statements`);
-      assert.ok(c.objects <= CEILING.objects, `${name}: ${c.objects} object calls`);
+      assert.ok(c.d1 <= CEILING[name].d1, `${name}: ${c.d1} D1 statements`);
+      assert.ok(c.objects <= CEILING[name].objects, `${name}: ${c.objects} object calls`);
     }
     // One ticket in full: its own lookups (the live page, the installed
     // version, the consent standing), never the whole queue's.
@@ -165,6 +184,22 @@ describe("what one request of the app costs (issue #331)", () => {
       assert.equal(c.d1, before[p].d1, `${p}: D1 statements grew with the tickets`);
       assert.equal(c.objects, before[p].objects, `${p}: object calls grew with the tickets`);
     }
+  });
+
+  test("a list comes in pages, newest first, each ticket once", async () => {
+    const all = (await A.get("/approvals?state=all&limit=200", owner)).body.approvals.map((a: { approvalId: string }) => a.approvalId);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const r: { status: number; body: { approvals: { approvalId: string }[]; next: string | null } } = await A.get(`/approvals?state=all&limit=7${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, owner);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.ok(r.body.approvals.length <= 7);
+      seen.push(...r.body.approvals.map((a) => a.approvalId));
+      cursor = r.body.next;
+    } while (cursor);
+    assert.deepEqual(seen, all);
+    assert.equal((await A.get("/approvals?cursor=nonsense", owner)).status, 400);
+    assert.equal((await A.get("/approvals?limit=201", owner)).status, 400);
   });
 
   test("the counts match the lists for each role, and Staff count only what they may decide", async () => {

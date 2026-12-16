@@ -18,9 +18,10 @@
 // counts what is not finished, approvals left out: they have their own.
 import type { ActivityFinish, ActivityProgress, ActivityStart } from "../../contract/v0/types.ts";
 import type { KernelEnv } from "./env.ts";
-import { readableApprovals, type Approval } from "./approvals.ts";
+import { approvalQueue, approvalSummaries, mayRead, type ApprovalSummaryRow } from "./approvals.ts";
 import { listUsers, type User } from "./identity.ts";
 import { database } from "./schema.ts";
+import { lineOf } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 
 export type ActivityState = "queued" | "running" | "waiting" | "done" | "failed";
@@ -324,9 +325,10 @@ function runEntry(r: RunRow, owner: boolean): ActivityEntry {
   };
 }
 
-function approvalEntry(a: Approval): ActivityEntry {
-  const req = a.request as { kind?: string; item?: { id?: unknown } } | null;
-  const item = req?.kind === "item" && typeof req.item?.id === "string" ? req.item.id : null;
+// A ticket waiting for a decision, from its summary (issue #331): the item
+// a send is for comes from its line.
+function approvalEntry(a: Pick<ApprovalSummaryRow, "approvalId" | "plugin" | "title" | "runBy" | "requestedBy" | "createdAt" | "line">): ActivityEntry {
+  const item = a.line.kind === "email_item" && typeof a.line.item?.id === "string" ? a.line.item.id : null;
   return {
     id: `approval:${a.approvalId}`,
     kind: "approval",
@@ -369,7 +371,7 @@ export async function listActivity(env: KernelEnv, user: Pick<User, "id" | "role
     // Workflow runs are for no item.
     items ? Promise.resolve({ results: [] as RunRow[] }) : db.prepare(`SELECT * FROM workflow_runs WHERE phase != 'done' OR updated_at > ? ORDER BY started_at DESC LIMIT ${LIST_LIMIT}`).bind(since).all<RunRow>(),
     sendRows(env, { since, now: new Date(now).toISOString(), items }),
-    readableApprovals(env, user, { state: "pending" }),
+    approvalSummaries(env, user, "read", { state: "pending" }),
   ]);
   const owner = user.role === "owner";
   let all = [...own.results.map(pluginEntry), ...runs.results.map((r) => runEntry(r, owner)), ...sends.map(sendEntry), ...waiting.map(approvalEntry)];
@@ -396,8 +398,8 @@ export async function getActivity(env: KernelEnv, user: Pick<User, "id" | "role"
     const [r] = await sendRows(env, { since: "", now: new Date().toISOString(), approvalId: key });
     return r ? sendEntry(r) : null;
   }
-  const a = (await readableApprovals(env, user, { state: "pending" })).find((x) => x.approvalId === key);
-  return a ? approvalEntry(a) : null;
+  const a = await approvalQueue(env).get(key);
+  return a && a.state === "pending" && mayRead(user, a) ? approvalEntry({ ...a, line: lineOf(a.scope, a.request) }) : null;
 }
 
 // For the menu, on every render: the running count (D1 only, no approval

@@ -4,7 +4,7 @@
 // deletes (the kernel enforces both). Nothing here sends or publishes: that
 // goes through a plugin and a sign-off. Kind titles, names and values are
 // plugins' or people's text: shown as text, hidden characters as markers.
-import { type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingApproval, type ThingInfo, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
+import { type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingApproval, type ThingInfo, type ThingList, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
@@ -154,6 +154,10 @@ export class StoreView {
   readonly #relatedPage = new Map<string, number>();
   #related: { key: string; kind: KindInfo; got: RelatedOutcome | Error } | null = null;
   #gen = 0;
+  // Issue #331: the things of the list shown last, reused when only its
+  // status tab changes.
+  #things: { kind: string; list: ThingList } | null = null;
+  #reuseThings = false;
   // Issue #301: the plugin cards shown in lists (CARD_CACHE_MAX).
   readonly #cards = new Map<string, CardContent | null>();
   // The id the Code panel's last copy was of, and how it went.
@@ -222,15 +226,41 @@ export class StoreView {
   async list(me: WorkspaceUser, kindName: string): Promise<VNode> {
     const gen = ++this.#gen;
     let kind: KindInfo | undefined;
-    let things;
     try {
       kind = (await this.#o.client.listKinds()).find((k) => k.name === kindName);
-      if (!kind) return h("section", { class: "store" }, h("h1", {}, "Not found"), h("p", {}, "No installed plugin keeps this kind of thing."));
-      things = await this.#o.client.listThings(kindName);
     } catch (err) {
       return h("section", { class: "store" }, h("h1", {}, "This list"), errorBox("Could not load the list.", errorMessages(err)));
     }
+    if (!kind) return h("section", { class: "store" }, h("h1", {}, "Not found"), h("p", {}, "No installed plugin keeps this kind of thing."));
     const k = kind;
+    // Issue #331: the frame first (the header, the kind's stat cards), the
+    // list once its things, their activity and their cards are in.
+    return h(
+      "section",
+      { class: "store" },
+      this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
+      // Issue #289: the kind's stat cards, above its list.
+      k.stats?.length ? await this.#later(gen, this.#statsBusy(k), () => this.#kindStats(k)) : null,
+      await this.#later(gen, h("div", { id: "store-body", "aria-busy": "true" }, h("p", { class: "muted" }, "Loading…")), () => this.#listBody(gen, me, k)),
+    );
+  }
+
+  // The list part of a kind's screen: its things (kept from the last read
+  // when only the status tab changed), then their activity and the plugin's
+  // cards for them, side by side.
+  async #listBody(gen: number, me: WorkspaceUser, k: KindInfo): Promise<VNode> {
+    const kindName = k.name;
+    let things: ThingList;
+    try {
+      const kept = this.#things;
+      this.#things = null;
+      things = kept && kept.kind === kindName && this.#reuseThings ? kept.list : await this.#o.client.listThings(kindName);
+      this.#things = { kind: kindName, list: things };
+    } catch (err) {
+      return h("div", { id: "store-body" }, errorBox("Could not load the list.", errorMessages(err)));
+    } finally {
+      this.#reuseThings = false;
+    }
     // The kind's list declaration: its columns (the status among them), the
     // status tabs, and the actions this person's role may run.
     const byName = new Map(k.fields.map((f) => [f.name, f]));
@@ -257,18 +287,21 @@ export class StoreView {
     const tabs = status && values.length && view !== "board"
       ? h("div", { class: "segs status-tabs", id: "store-status", role: "group", "aria-label": `Show by ${one(status.title)}` }, tab("status-all", "All", null), values.map((v, i) => tab(`status-${i}`, v === "" ? "(none)" : one(v), v)))
       : null;
-    this.#shown = { kind: k, actions, ids: list.map((t) => t.id), tag: view === "table" ? "td" : "div" };
+    // Only the list still shown is the one the activity poll asks about.
+    if (gen === this.#gen) this.#shown = { kind: k, actions, ids: list.map((t) => t.id), tag: view === "table" ? "td" : "div" };
     // The work going on for these things (issue #261), asked for by their
-    // ids; a list without it still shows.
-    const activity = list.length
-      ? await this.#o.client
-          .listActivity(this.#shown.ids)
-          .then((r) => r.activity)
-          .catch(() => null)
-      : [];
-    // Issue #301: the plugin's cards for the things on the page, in one
-    // call per 50 not already kept.
-    const cards = k.list?.card && view !== "table" && list.length ? await this.loadCards(k, list) : null;
+    // ids (a list without it still shows), and the plugin's cards for the
+    // things on the page, in one call per 50 not already kept (issue #301),
+    // side by side.
+    const [activity, cards] = await Promise.all([
+      list.length
+        ? this.#o.client
+            .listActivity(list.map((t) => t.id))
+            .then((r) => r.activity)
+            .catch(() => null)
+        : [],
+      k.list?.card && view !== "table" && list.length ? this.loadCards(k, list) : null,
+    ]);
     const rows = list.map((t) =>
       h(
         "tr",
@@ -281,11 +314,8 @@ export class StoreView {
       ),
     );
     return h(
-      "section",
-      { class: "store" },
-      this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
-      // Issue #289: the kind's stat cards, above its list.
-      k.stats?.length ? await this.#later(gen, this.#statsBusy(k), () => this.#kindStats(k)) : null,
+      "div",
+      { id: "store-body" },
       // What the kind is for, only while there is nothing in it yet.
       k.description && !all.length ? h("p", { class: "muted" }, reveal(k.description)) : null,
       this.#statusBox(),
@@ -563,6 +593,8 @@ export class StoreView {
   #setFilter(kind: string, value: string | null): void {
     if (value === null) this.#filter.delete(kind);
     else this.#filter.set(kind, value);
+    // The things are already here: only the tab changed.
+    this.#reuseThings = true;
     this.#o.onChange();
   }
 

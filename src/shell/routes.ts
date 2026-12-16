@@ -26,8 +26,13 @@
 //   #/invite                    an invited user sets a password
 //
 // Every route but the last three needs a session: the shell asks the kernel
-// who is signed in (GET /api/me) on each render and shows the sign-in form in
-// place of the page when nobody is.
+// who is signed in (GET /api/me, kept a short while in the client cache) on
+// each render and shows the sign-in form in place of the page when nobody is.
+//
+// Issue #331: every view reads through one client cache (cache.ts), so what
+// a page reads around itself is reused across routes. A page draws its frame
+// with the counts it last knew and fills in the approvals badge, the
+// running count and the notices as they arrive: no page waits for them.
 import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { ActivityPoller, ActivityView, noticesRegion, type Timer } from "./activity-view.ts";
 import { AccountViews } from "./account.ts";
@@ -42,7 +47,7 @@ import { SuppressionsView } from "./suppressions-view.ts";
 import { PluginView, settingsPageHref } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
-import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, type Crumb, type MenuFrame, type NavData, type SettingsTab } from "./nav.ts";
+import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, waitingCount, type Crumb, type MenuFrame, type NavData, type SettingsTab } from "./nav.ts";
 import { pluginIcon } from "./icon.ts";
 import { setPluginNames } from "./names.ts";
 import type { PaletteItem } from "./palette.ts";
@@ -55,6 +60,7 @@ import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
 import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
 import { Experiences, type ExperienceHost, type Timers, type ViewMemory } from "./experience.ts";
+import { cachedClient, ClientCache } from "./cache.ts";
 
 export type Route =
   | { kind: "home" }
@@ -122,8 +128,6 @@ export function parseHash(hash: string): Route {
   }
   return { kind: "not-found", hash };
 }
-
-const NAV_MAX_AGE_MS = 15_000;
 
 // The hash that opens a route, to mark its sidebar link.
 function hashOf(route: Route): string {
@@ -285,6 +289,9 @@ export type ShellOptions = {
   views?: ViewMemory;
   experienceTimers?: Timers;
   experienceToken?: () => string;
+  // Issue #331: the client cache's clock and how long it keeps a read. For
+  // tests; the browser uses the defaults.
+  cache?: ClientCache;
 };
 
 // Keeps per-view state (form messages, table pages) between re-renders of
@@ -292,6 +299,7 @@ export type ShellOptions = {
 // signed-in user changes.
 export class Shell {
   readonly #client: KernelClient;
+  readonly #cache: ClientCache;
   readonly #rerender: () => void;
   readonly #format?: FormatOptions;
   readonly #navigate: (hash: string) => void;
@@ -324,7 +332,12 @@ export class Shell {
   #media!: MediaView;
   #plugins!: PluginsHome;
   #home!: HomeView;
-  #nav: { at: number; data: NavData } | null = null;
+  #nav: { data: NavData } | null = null;
+  // Issue #331: the approvals waiting and the activity summary as last read,
+  // drawn with the frame; the next read fills them in by id.
+  #waiting: number | null = null;
+  #summaryNow: ActivitySummary | null = null;
+  #framing: Promise<void> = Promise.resolve();
   #view: { plugin: string; view: PluginView } | null = null;
   #inbox: ApprovalInbox | null = null;
   #userId: string | null = null;
@@ -335,7 +348,11 @@ export class Shell {
   #notices: readonly ActivityNotice[] = [];
 
   constructor(client: KernelClient, rerender: () => void, format?: FormatOptions, opts: ShellOptions = {}) {
-    this.#client = client;
+    this.#cache = opts.cache ?? new ClientCache();
+    // A session that ended clears the cache, so the next render asks who
+    // is signed in and shows the sign-in form; the view that met the end
+    // asks for that render, as before.
+    this.#client = cachedClient(client, this.#cache);
     this.#rerender = rerender;
     this.#format = format;
     this.#navigate = opts.navigate ?? (() => rerender());
@@ -358,7 +375,7 @@ export class Shell {
     this.#experienceToken = opts.experienceToken;
     this.#polls = !!opts.timer;
     this.#poller = new ActivityPoller({
-      client,
+      client: this.#client,
       visible: opts.visible ?? (() => true),
       wantsList: () => (this.#route === "activity" ? "all" : this.#route === "store" ? this.#store.shownIds : null),
       apply: (summary, list) => this.#applyActivity(summary, list),
@@ -366,7 +383,7 @@ export class Shell {
     });
     this.#views();
     this.#account = new AccountViews({
-      client,
+      client: this.#client,
       onChange: rerender,
       format,
       origin: opts.origin,
@@ -443,6 +460,10 @@ export class Shell {
     this.#views();
     this.#nav = null;
     this.#notices = [];
+    this.#waiting = null;
+    this.#summaryNow = null;
+    // Nothing the last user read is shown to the next.
+    this.#cache.clear();
     this.#poller.stop();
     this.#account.reset();
   }
@@ -496,10 +517,10 @@ export class Shell {
     }
     this.#forget(me.id);
     this.#me = me;
-    // The menu's kinds and Home's cards are read again on Home and Plugins,
-    // and otherwise at most every 15 seconds, so a form's re-render does not
-    // ask every plugin for its pages again.
-    if (!this.#nav || route.kind === "home" || route.kind === "plugins" || route.kind === "business" || route.kind === "appearance" || Date.now() - this.#nav.at > NAV_MAX_AGE_MS) this.#nav = { at: Date.now(), data: await loadNavData(this.#client) };
+    // The menu's kinds and Home's cards, through the client cache (issue
+    // #331): read again after a change made here or a short age, so a click
+    // or a form's re-render does not ask every plugin for its pages again.
+    this.#nav = { data: await loadNavData(this.#client) };
     const appearance = this.#nav?.data.appearance;
     if (appearance) {
       const key = appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : "";
@@ -508,14 +529,14 @@ export class Shell {
     }
     const nav: NavData = this.#nav?.data ?? EMPTY_NAV;
     setPluginNames(nav.plugins);
-    const [page, waiting, summary] = await Promise.all([this.#page(route, me), this.#waiting(), this.#summary()]);
-    if (summary) {
-      this.#notices = summary.notices;
-    }
-    // Poll only while something moves (issue #261).
-    if (this.#polls) this.#poller.watch((summary?.moving ?? 0) > 0);
+    // Issue #331: the page alone is waited for. The approvals badge, the
+    // running count and the notices are drawn as last read and filled in
+    // when the next read arrives.
+    const page = await this.#page(route, me);
+    this.#framing = this.#refreshFrame(me.id);
+    const summary = this.#summaryNow;
     const current = hashOf(route);
-    const frame: MenuFrame = { business: nav.business, waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
+    const frame: MenuFrame = { business: nav.business, waiting: this.#waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
     // The settings pages share one menu entry, so they get tabs to each
     // other; plugins' settings pages are tabs there too (issue #287).
     const tabs = settingsTabs(me, nav.settings);
@@ -535,15 +556,50 @@ export class Shell {
     );
   }
 
-  // The running count, how many move, and this user's notices about work
-  // that ended (issue #261). Null when it could not be read: the menu then
-  // shows no number.
-  async #summary(): Promise<ActivitySummary | null> {
-    try {
-      return await this.#client.activitySummary();
-    } catch {
-      return null;
+  // Issue #331: the approvals waiting (the counts, never the list) and the
+  // activity summary (the running count, how many move, this user's notices
+  // about work that ended, issue #261), read side by side after the page is
+  // drawn. What changed is put in by id (fill or replace; the app has
+  // both); a shell with neither shows it at its next render. One that could
+  // not be read keeps what was shown.
+  async #refreshFrame(userId: string): Promise<void> {
+    const [waiting, summary] = await Promise.all([
+      Promise.resolve()
+        .then(() => this.#client.approvalCounts())
+        .then(
+          (c) => (typeof c?.counts?.pending === "number" ? c.counts.pending : null),
+          () => null,
+        ),
+      Promise.resolve()
+        .then(() => this.#client.activitySummary())
+        .catch(() => null),
+    ]);
+    if (userId !== this.#userId) return;
+    const changed: VNode[] = [];
+    // Only what shows differently is put in: none and unknown both show no
+    // number.
+    if (waiting !== null && waiting !== (this.#waiting ?? 0)) {
+      changed.push(waitingCount(waiting, "approvals-count"), waitingCount(waiting, "approvals-count-bar"));
     }
+    if (waiting !== null) this.#waiting = waiting;
+    if (summary) {
+      // Poll only while something moves (issue #261).
+      if (this.#polls) this.#poller.watch(summary.moving > 0);
+      const before = this.#summaryNow;
+      this.#summaryNow = summary;
+      if ((before?.running ?? 0) !== summary.running) changed.push(runningCount(summary.running, "activity-count"), runningCount(summary.running, "activity-count-bar"));
+      if (JSON.stringify(this.#notices) !== JSON.stringify(summary.notices)) {
+        this.#notices = summary.notices;
+        changed.push(this.#noticesNode());
+      }
+    }
+    const put = this.#fill ?? this.#replace;
+    if (put) for (const node of changed) put(node);
+  }
+
+  // The frame's reads, as the last render started them. For tests.
+  settled(): Promise<void> {
+    return this.#framing;
   }
 
   #noticesNode(): VNode {
@@ -565,6 +621,7 @@ export class Shell {
   #applyActivity(summary: ActivitySummary, list: readonly ActivityInfo[] | null): void {
     const replace = this.#replace;
     this.#notices = summary.notices;
+    this.#summaryNow = summary;
     if (!replace) return this.#rerender();
     replace(runningCount(summary.running, "activity-count"));
     replace(runningCount(summary.running, "activity-count-bar"));
@@ -587,16 +644,6 @@ export class Shell {
   // Whether a poll waits on the timer. For tests.
   get polling(): boolean {
     return this.#poller.scheduled;
-  }
-
-  // How many approvals wait, for the menu. Null when it could not be read:
-  // the menu then shows no number, and the page says what went wrong.
-  async #waiting(): Promise<number | null> {
-    try {
-      return (await this.#client.listApprovals({ state: "pending" })).length;
-    } catch {
-      return null;
-    }
   }
 
   async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser): Promise<VNode> {

@@ -70,6 +70,10 @@ export class BusinessView {
   }
 
   async business(me: WorkspaceUser): Promise<VNode> {
+    // Issue #331: the three parts are asked for side by side; each shows its
+    // own error.
+    const sender = this.#emailSender(me);
+    const senders = me.role === "owner" ? this.#senders() : null;
     let identity;
     try {
       identity = await this.#o.client.getBusinessIdentity();
@@ -91,7 +95,7 @@ export class BusinessView {
           ? h("dl", { class: "meta", id: "business-identity" }, h("dt", {}, "Name"), h("dd", {}, reveal(identity.name)), h("dt", {}, "Address"), h("dd", {}, reveal(identity.address)))
           : h("p", {}, "Not set yet."),
         h("p", { class: "muted" }, "Only an Owner can change these."),
-        await this.#emailSender(me),
+        await sender,
       );
     }
     const keep = this.#identityStatus?.keep;
@@ -115,8 +119,8 @@ export class BusinessView {
         ),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
-      await this.#emailSender(me),
-      await this.#senders(),
+      await sender,
+      await senders,
     );
   }
 

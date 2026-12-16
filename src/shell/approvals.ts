@@ -23,12 +23,15 @@
 // Approve is offered only when `approvalProblems` finds nothing: every part
 // of the payload has a known shape and was shown in full.
 //
-// An email or a page (gate.send, gate.publish) is listed without its
-// document. Its card loads the full ticket (GET /api/approvals/:id) when the
-// approver opens it and keeps it while the card stays open: it loads it again
-// when the card is reopened, when the listed ticket changes (state or
-// decision) and after a decision on it fails. The digest sent with the
-// decision is the one of that full payload. The document itself is shown in
+// Issue #331: the list is summaries (GET /api/approvals): each ticket's
+// line, who asked and when, never its payload. A card is built only when it
+// is opened: its full ticket (GET /api/approvals/:id) is loaded then and kept
+// while the card stays open; it is loaded again when the card is reopened,
+// when the listed ticket changes (state or decision) and after a decision on
+// it fails. Approve and the digest sent with the decision come only from
+// that full ticket, never from a summary. A page's card shows the ticket
+// without its document until the approver opens the page (Open the page),
+// which loads it again with the document. The document itself is shown in
 // frames the kernel serves (GET /api/approvals/:id/content, styled and
 // without styles), with an empty `sandbox`: no script, no same origin.
 //
@@ -38,7 +41,7 @@
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
 import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem } from "./client.ts";
+import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem, ShellApprovalSummary } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -52,6 +55,10 @@ import { hiddenChars, reveal } from "./visible.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
+
+// How many tickets the list shows at first, and at most (Show more).
+const LIST_PAGE = 50;
+const LIST_MAX = 200;
 
 // "pending" and "all" list what the user may decide; "requested" lists what
 // they asked for, read only.
@@ -71,7 +78,7 @@ const IMAGE = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
 // The gate tickets whose document the list leaves out: a page.
 const GATE_KINDS = new Set(["page_publish"]);
 
-// An email or a page listed without its document: the card loads it.
+// A page's card before the page is opened: the ticket without its document.
 function isGateSummary(p: unknown): boolean {
   return isObj(p) && GATE_KINDS.has(p.kind as string) && !isStr(p.document);
 }
@@ -90,11 +97,12 @@ export class ApprovalInbox {
   // Approvals just decided whose action then failed. Kept until dismissed, so
   // a card that left the Waiting tab does not read as success.
   readonly #failed = new Map<string, { title: string; failure: FailureView }>();
-  // Emails and pages the approver opened, and why loading one failed on the
-  // last render.
+  // Pages the approver opened, and why loading a card failed on the last
+  // render.
   readonly #open = new Set<string>();
-  // The full ticket of each open card, as loaded.
-  readonly #full = new Map<string, ShellApproval>();
+  // How many the list asks for (issue #331); Show more asks for more.
+  #limit = LIST_PAGE;
+  #filter: InboxFilter | null = null;
   #loadFailed = new Map<string, string>();
   // Issue #260: the list shows each card as one line until it is opened;
   // the cards and the panels in them the person opened or closed, so a
@@ -107,44 +115,43 @@ export class ApprovalInbox {
   }
 
   async render(filter: InboxFilter = "pending"): Promise<VNode> {
-    let approvals: ShellApproval[];
+    if (filter !== this.#filter) {
+      this.#filter = filter;
+      this.#limit = LIST_PAGE;
+    }
+    let listed: ShellApprovalSummary[];
     try {
-      approvals = await this.#opts.client.listApprovals(filter === "requested" ? { state: "all", view: "requested" } : { state: filter === "pending" ? "pending" : "all" });
+      listed = await this.#opts.client.listApprovals(filter === "requested" ? { state: "all", view: "requested", limit: this.#limit } : { state: filter === "pending" ? "pending" : "all", limit: this.#limit });
     } catch (err) {
       return h("section", { class: "inbox" }, h("h1", {}, "Approvals"), errorBox("Could not load the approval queue.", [errorMessage(err)]));
     }
-    // Opened emails and pages, loaded in full; the others stay as listed.
-    const listed = new Set(approvals.map((a) => a?.approvalId));
-    for (const id of this.#open) if (!listed.has(id)) this.#open.delete(id);
-    for (const id of this.#full.keys()) if (!this.#open.has(id)) this.#full.delete(id);
+    const ids = new Set(listed.map((a) => a?.approvalId));
+    for (const id of this.#open) if (!ids.has(id)) this.#open.delete(id);
+    // Issue #331: only the open cards are loaded in full, side by side, on
+    // every render, so an open card is never older than its line.
     const loadFailed = new Map<string, string>();
-    approvals = await Promise.all(
-      approvals.map(async (a) => {
-        if (!isGateSummary(a?.payload) || !this.#open.has(a.approvalId)) return a;
-        // Loaded once while the card stays open, again only when the listed
-        // ticket changed.
-        const kept = this.#full.get(a.approvalId);
-        if (kept && kept.state === a.state && kept.decidedAt === a.decidedAt) return kept;
-        this.#full.delete(a.approvalId);
+    const cards = await Promise.all(
+      listed.map(async (s): Promise<{ s: ShellApprovalSummary; full: ShellApproval | null }> => {
+        const id = s?.approvalId;
+        if (typeof id !== "string" || !this.#isOpen(id)) return { s, full: null };
         try {
-          const full = await this.#opts.client.getApproval(a.approvalId);
-          if (full?.approvalId === a.approvalId) {
-            this.#full.set(a.approvalId, full);
-            return full;
-          }
-          loadFailed.set(a.approvalId, "The kernel answered with another approval.");
+          const full = await this.#opts.client.getApproval(id);
+          if (full?.approvalId === id) return { s, full };
+          loadFailed.set(id, "The kernel answered with another approval.");
         } catch (err) {
-          loadFailed.set(a.approvalId, errorMessage(err));
+          loadFailed.set(id, errorMessage(err));
         }
-        return a;
+        return { s, full: null };
       }),
     );
     this.#loadFailed = loadFailed;
     this.#contract = contractMismatch(this.#opts.client.kernelContract());
+    const shown = cards.map(({ s, full }) => ({ s, card: full ? this.#asShown(full) : null }));
+    for (const id of this.#shown.keys()) if (!shown.some((x) => x.card?.approvalId === id)) this.#shown.delete(id);
     await Promise.all(
-      approvals.map(async (a) => {
-        if (typeof a?.approvalId !== "string") return;
-        // Listed without its document: not shown in full, nothing to approve against.
+      shown.map(async ({ card: a }) => {
+        if (!a || typeof a.approvalId !== "string") return;
+        // A page not opened yet: not shown in full, nothing to approve against.
         if (isGateSummary(a.payload)) return void this.#shown.delete(a.approvalId);
         try {
           this.#shown.set(a.approvalId, await payloadDigest(a.payload));
@@ -180,8 +187,77 @@ export class ApprovalInbox {
       ),
       switcher,
       readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
-      approvals.length ? approvals.map((a) => this.#safeCard(a, readOnly)) : h("p", { class: "card empty" }, empty),
+      listed.length ? shown.map(({ s, card }) => (card ? this.#safeCard(card, readOnly) : this.#lineCard(s))) : h("p", { class: "card empty" }, empty),
+      listed.length >= this.#limit && this.#limit < LIST_MAX
+        ? hOn("button", { type: "button", id: "approvals-more" }, { click: () => this.more() }, "Show more")
+        : null,
     );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  more(): void {
+    this.#limit = Math.min(this.#limit + LIST_PAGE, LIST_MAX);
+    this.#opts.onChange();
+  }
+
+  #isOpen(id: string): boolean {
+    return this.#lines.has(id) || this.#errors.has(id) || this.#open.has(id);
+  }
+
+  // A page's card shows the ticket without its document until the page is
+  // opened.
+  #asShown(full: ShellApproval): ShellApproval {
+    if (!isObj(full.payload) || !GATE_KINDS.has(full.payload.kind) || this.#open.has(full.approvalId)) return full;
+    const { document: _d, ...rest } = full.payload as PagePublishPayload;
+    return { ...full, payload: rest as ApprovalPayload };
+  }
+
+  // A ticket not opened (issue #331): its state and heading from the
+  // summary. Opening it loads the full ticket and builds the card. One whose
+  // full ticket could not be loaded stays open with the error.
+  #lineCard(a: ShellApprovalSummary): VNode {
+    const id = typeof a?.approvalId === "string" ? a.approvalId : null;
+    if (!id) return h("article", { class: "card approval" }, errorBox("This approval cannot be shown.", ["It has no id."]));
+    const failure = failureView(a);
+    const failed = this.#loadFailed.get(id);
+    let heading: Child[];
+    try {
+      heading = headlineNode(a);
+    } catch {
+      heading = ["An approval"];
+    }
+    return h(
+      "article",
+      { class: "card approval", id: `approval-${id}` },
+      hOn(
+        "details",
+        { class: "approval-line", id: `line-${id}`, open: this.#isOpen(id) },
+        {
+          toggle: (o) => {
+            if (o && !this.#isOpen(id)) {
+              this.#lines.add(id);
+              this.#opts.onChange();
+            } else if (!o) this.#lines.delete(id);
+          },
+        },
+        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, heading)),
+        h(
+          "div",
+          { class: "approval-body" },
+          failed
+            ? [errorBox("The full request could not be loaded.", [failed]), hOn("button", { type: "button", class: "primary", id: `retry-${id}` }, { click: () => this.#opts.onChange() }, "Try again")]
+            : this.#isOpen(id)
+              ? h("p", { class: "muted" }, "Loading…")
+              : null,
+        ),
+      ),
+    );
+  }
+
+  // Opens a card as a click on its line does. For tests.
+  openLine(approvalId: string): void {
+    this.#lines.add(approvalId);
+    this.#opts.onChange();
   }
 
   // One malformed approval must not take down the inbox. It is shown as an
@@ -351,14 +427,12 @@ export class ApprovalInbox {
 
   // Public so tests can drive them the same way the DOM applier does.
   open(approvalId: string): void {
-    this.#full.delete(approvalId);
     this.#open.add(approvalId);
     this.#opts.onChange();
   }
 
   close(approvalId: string): void {
     this.#open.delete(approvalId);
-    this.#full.delete(approvalId);
     this.#shown.delete(approvalId);
     this.#opts.onChange();
   }
@@ -405,9 +479,9 @@ export class ApprovalInbox {
         if (failure) this.#failed.set(approvalId, { title: safeHeadline(done), failure });
       } catch (err) {
         this.#errors.set(approvalId, { message: errorMessage(err), comment });
-        // The ticket may have changed (409 approval.changed): load it again.
-        this.#full.delete(approvalId);
-      }
+        // The ticket may have changed (409 approval.changed): the next
+        // render loads it again.
+          }
     }
     this.#opts.onChange();
   }
@@ -426,7 +500,7 @@ function safeHeadline(a: ShellApproval): string {
 export type FailureView = { reason: string; detail: { text: string } | null };
 
 // The failure of an approved action, read defensively from the kernel's JSON.
-export function failureView(a: ShellApproval): FailureView | null {
+export function failureView(a: Pick<ShellApprovalSummary, "failure">): FailureView | null {
   const f = (a as { failure?: unknown }).failure;
   if (!isObj(f) || typeof f.reason !== "string") return null;
   return { reason: f.reason, detail: isObj(f.detail) && typeof f.detail.text === "string" ? { text: f.detail.text } : null };
@@ -479,22 +553,25 @@ const count = (n: unknown, word: string) => `${Number(n).toLocaleString("en-US")
 // send's kind title and item name are { plugin } parts (issue #260), shown
 // in a region labelled as the plugin's by headlineNode.
 type HeadPart = string | { plugin: string };
-export function headline(a: ShellApproval): string {
+// What a heading is written from: the ticket's line (a summary's or a full
+// ticket's), its plugin and who asked.
+type Headed = Pick<ShellApprovalSummary, "summary" | "plugin" | "requestedBy">;
+export function headline(a: Headed): string {
   return headlineParts(a).map((x) => (typeof x === "string" ? x : x.plugin)).join("");
 }
 
 // The heading as nodes: plugin text inside a plugin-text region.
-export function headlineNode(a: ShellApproval): Child[] {
+export function headlineNode(a: Headed): Child[] {
   return headlineParts(a).map((x) => (typeof x === "string" ? x : h("span", { class: "plugin-text inline", title: "Written by the plugin" }, x.plugin)));
 }
 
-function headlineParts(a: ShellApproval): HeadPart[] {
+function headlineParts(a: Headed): HeadPart[] {
   const out = headlineOf(a);
   return typeof out === "string" ? [out] : out;
 }
 
-function headlineOf(a: ShellApproval): HeadPart[] | string {
-  const p = a.payload;
+function headlineOf(a: Headed): HeadPart[] | string {
+  const p = a.summary;
   const who = `plugin ${one(a.plugin?.name)}`;
   switch (p?.kind) {
     case "email_item": {
@@ -511,24 +588,24 @@ function headlineOf(a: ShellApproval): HeadPart[] | string {
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;
     case "http_send":
-      return `${METHODS.has(p.request?.method) ? p.request.method : "HTTP"} request to ${hostOf(String(p.request?.url))}, requested by ${who}`;
+      return `${METHODS.has(p.method) ? p.method : "HTTP"} request to ${hostOf(String(p.url))}, requested by ${who}`;
     case "request":
-      if (isObj(a.requestedBy) && isCore(a)) {
+      if (isObj(a.requestedBy) && a.plugin?.name === "core") {
         const r = a.requestedBy;
         return `Sign-off requested by workspace user ${r.email ? one(r.email) : one(r.userId)}${r.you ? " (you)" : ""}`;
       }
       return `Sign-off requested by ${who}`;
     case "plugin_install":
-      return `Install ${who} version ${one(manifestOf(p.next)?.version ?? "?")}${isObj(p.keptData) ? (p.keptData.choice === "restore" ? ", restoring its kept data" : p.keptData.choice === "clean" ? ", deleting its kept data" : "") : ""}`;
+      return `Install ${who} version ${one(p.version ?? "?")}${p.keptData === "restore" ? ", restoring its kept data" : p.keptData === "clean" ? ", deleting its kept data" : ""}`;
     case "plugin_uninstall":
       return `Uninstall ${who} version ${one(p.fromVersion)}${p.deleteData === true ? " and delete its data" : ""}`;
     case "sender_add":
-      return [`Add the ${one(p.channel)} sender ${one(p.address)}${Array.isArray(p.users) ? ", for named users only" : ", for everyone"}${isObj(a.requestedBy) ? `, requested by ${a.requestedBy.email ? one(a.requestedBy.email) : one(a.requestedBy.userId)}${a.requestedBy.you ? " (you)" : ""}` : ""}`];
+      return [`Add the ${one(p.channel)} sender ${one(p.address)}${p.everyone ? ", for everyone" : ", for named users only"}${isObj(a.requestedBy) ? `, requested by ${a.requestedBy.email ? one(a.requestedBy.email) : one(a.requestedBy.userId)}${a.requestedBy.you ? " (you)" : ""}` : ""}`];
     case "plugin_upgrade":
       if (isObj(p.rollback)) {
-        return `Roll back ${who}: restore the code of version ${one(p.rollback.restoredVersion)} as version ${one(manifestOf(p.next)?.version ?? "?")} (installed now: ${one(manifestOf(p.installed)?.version ?? "?")})`;
+        return `Roll back ${who}: restore the code of version ${one(p.rollback.restoredVersion)} as version ${one(p.version ?? "?")} (installed now: ${one(p.installedVersion ?? "?")})`;
       }
-      return `Update ${who} from version ${one(manifestOf(p.installed)?.version ?? "?")} to ${one(manifestOf(p.next)?.version ?? "?")}`;
+      return `Update ${who} from version ${one(p.installedVersion ?? "?")} to ${one(p.version ?? "?")}`;
     default:
       return `Unknown request from ${who}`;
   }
