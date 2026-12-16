@@ -8,7 +8,7 @@
 // scopes of every event a kind lists.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { bundleView, itemSendParts, textDiffersFromHtml } from "../src/shell/approvals.ts";
+import { bundleView, itemSendParts, TEXT_COMPARE_MAX, textDiffersFromHtml } from "../src/shell/approvals.ts";
 import { httpClient, type EmailItemPayload, type ExperienceInfo } from "../src/shell/client.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
 import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
@@ -124,7 +124,8 @@ describe("a thing that opens on its detail.panel (issue #324)", () => {
 
 describe("reserved experience titles (issue #324)", () => {
   test("Details and Standard, in any case and with spaces around, are refused; other titles pass", () => {
-    for (const title of ["Details", "details", " DETAILS ", "Standard", "standard"]) {
+    // Zero-width and other format characters, and fullwidth letters (NFKC).
+    for (const title of ["Details", "details", " DETAILS ", "Standard", "standard", "De\u200btails", "\u2060Standard\ufeff", "\uff24\uff45\uff54\uff41\uff49\uff4c\uff53", "\uff33tandard"]) {
       const errs = validateBundle(flowBundle({ title })).errors;
       assert.ok(errs.some((e) => e.code === "manifest.experience" && e.path === "/experiences/0/title"), `${title}: ${JSON.stringify(errs)}`);
     }
@@ -169,6 +170,40 @@ describe("the send card (issue #324)", () => {
     assert.match(textContent(extra), /differs from the email above/);
     const less = byId(itemSendParts("a-7", flowPayload("Hi Ann.", "<p>Hi Ann. Our spring sale starts today with new colours in every shop.</p>")).lead, "flow-text-a-7-hello");
     assert.equal(less.attrs.open, "");
+  });
+
+  test("the fold opens when the text says anything the HTML does not, even in a long email", () => {
+    const long = Array.from({ length: 300 }, (_, i) => `word${i}`).join(" ");
+    // A link in the text the HTML does not link to.
+    assert.equal(textDiffersFromHtml("Claim it at https://evil.example.net/claim", '<p>Claim it at <a href="https://example.com/claim">our shop</a></p>'), true);
+    assert.equal(textDiffersFromHtml("Claim it at evil.example.net", '<p>Claim it at <a href="https://example.com/claim">our shop</a></p>'), true);
+    assert.equal(textDiffersFromHtml("Claim it at example.com", '<p>Claim it at <a href="https://example.com/claim">our shop</a></p>'), false, "a host alone that the HTML links to");
+    // A few added words in a long email.
+    assert.equal(textDiffersFromHtml(`${long} reply with password`, `<p>${long}</p>`), true);
+    // Words after an unclosed comment are not shown by the HTML.
+    assert.equal(textDiffersFromHtml("Hello there, send your password", "<p>Hello there</p><!-- send your password"), true);
+    // The HTML saying a little more is tolerated.
+    assert.equal(textDiffersFromHtml(long, `<p>View it online</p><p>${long}</p>`), false);
+    // Fail open: HTML that is not text, or either side too long to compare.
+    assert.equal(byId(itemSendParts("a-8", { ...(flowPayload("Hi") as object), flow: { flow: { steps: [{ id: "s", send: { template: "t", subject: "S", text: "Hi" }, next: "e" }, { id: "e", end: true }] }, maxEmails: 1, maxDays: 0 } } as unknown as EmailItemPayload).lead, "flow-text-a-8-s").attrs.open, "");
+    assert.equal(textDiffersFromHtml("Hi", `<p>Hi</p>${" ".repeat(TEXT_COMPARE_MAX)}`), true);
+  });
+
+  test("the comparison stays linear on hostile HTML", () => {
+    for (const html of ["<!--".repeat(16000), "<".repeat(64000), "<a href='".repeat(7000), "<style>".repeat(9000), "<p".repeat(30000), "&#1".repeat(20000)]) {
+      const t0 = performance.now();
+      textDiffersFromHtml("Hi there", html);
+      textDiffersFromHtml(html.slice(0, TEXT_COMPARE_MAX), "<p>Hi</p>");
+      const ms = performance.now() - t0;
+      assert.ok(ms < 500, `${JSON.stringify(html.slice(0, 12))}: ${ms.toFixed(0)} ms`);
+    }
+  });
+
+  test("a flow card with no fields has a plain Content panel", () => {
+    const parts = itemSendParts("a-9", { ...(flowPayload("Hi") as object), fields: [] } as unknown as EmailItemPayload);
+    const titles = parts.panels.map(textContent).join("|");
+    assert.doesNotMatch(titles, /0 fields/);
+    assert.match(titles, /Content/);
   });
 
   test("textDiffersFromHtml", () => {

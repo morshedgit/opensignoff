@@ -851,10 +851,11 @@ function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
 
 // Issue #324: a flow email's plain-text version folds under its preview,
 // and opens by itself when a person should read it: it holds hidden
-// characters, or it says something the HTML does not (or the reverse).
+// characters, or it says something the HTML does not. It fails open: an
+// email whose HTML is not text opens too.
 function plainTextFold(approvalId: string, step: string, text: string, html: unknown): VNode {
   const hidden = hiddenChars(text).length > 0;
-  const differs = typeof html === "string" && textDiffersFromHtml(text, html);
+  const differs = typeof html !== "string" || textDiffersFromHtml(text, html);
   return h(
     "details",
     { class: "fold", id: `flow-text-${approvalId}-${step}`, open: hidden || differs },
@@ -863,42 +864,120 @@ function plainTextFold(approvalId: string, step: string, text: string, html: unk
   );
 }
 
-// The words of an email's HTML as a person reads them (no tags, comments,
-// style or script; the common entities decoded), and apart, the words of
-// its link addresses (a plain-text email often writes those out). Text
-// only: nothing is parsed into a document.
-function htmlWords(html: string): { shown: string[]; links: string[] } {
-  const links: string[] = [];
-  const body = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (_m, d: string | undefined, q: string | undefined) => (links.push(...words(d ?? q ?? "")), " "))
-    .replace(/<[^>]*>/g, " ")
+// Above this size the app does not compare the two versions; it opens the
+// fold instead.
+export const TEXT_COMPARE_MAX = 64 * 1024;
+const HIDDEN_ELEMENTS = new Set(["style", "script", "head", "title", "template", "noscript"]);
+
+const decodeEntities = (s: string): string =>
+  s
     .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&#(\d{1,7});/g, (_m, n: string) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
-    .replace(/&#x([0-9a-f]{1,6});/gi, (_m, n: string) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff)));
-  return { shown: words(body), links };
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_m, n: string) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff)))
+    .replace(/&amp;/gi, "&");
+
+// The text of an email's HTML as a person reads it, and its links' hrefs,
+// in one pass that only moves forward: a comment is skipped to its "-->"
+// (an unclosed one to the end), a tag to its ">" (a "<" with no ">" after
+// it is text), and style, script, head, title, template and noscript to
+// their closing tag. Text only: nothing is parsed into a document.
+function htmlText(html: string): { shown: string; hrefs: string[] } {
+  const lower = html.toLowerCase();
+  const parts: string[] = [];
+  const hrefs: string[] = [];
+  let noClose = false;
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0 || noClose) {
+      parts.push(html.slice(i));
+      break;
+    }
+    parts.push(html.slice(i, lt));
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      if (end < 0) break;
+      i = end + 3;
+      continue;
+    }
+    const gt = html.indexOf(">", lt + 1);
+    if (gt < 0) {
+      // No ">" anywhere after: every "<" from here on is text.
+      noClose = true;
+      i = lt;
+      continue;
+    }
+    const tag = html.slice(lt + 1, gt);
+    const name = /^\/?\s*([a-zA-Z][a-zA-Z0-9-]*)/.exec(tag);
+    const tagName = name ? name[1].toLowerCase() : "";
+    const closing = tag.startsWith("/");
+    parts.push(" ");
+    i = gt + 1;
+    if (!closing && tagName === "a") {
+      const m = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+      if (m) hrefs.push(decodeEntities(m[1] ?? m[2] ?? m[3] ?? ""));
+    }
+    if (!closing && HIDDEN_ELEMENTS.has(tagName) && !tag.endsWith("/")) {
+      const close = lower.indexOf(`</${tagName}`, i);
+      if (close < 0) break;
+      i = close;
+    }
+  }
+  return { shown: decodeEntities(parts.join("")), hrefs };
 }
 const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
-// Whether an email's plain text says materially more or less than its
-// HTML: at least 3 of either's words, and more than a twentieth of them,
-// are not in the other. The same words in other markup or another order do
-// not count, nor link addresses written out in the text.
+// A web address as the comparison reads it: lower-case scheme and host, no
+// trailing slash; null when it is not one.
+function addressOf(s: string): { host: string; full: string } | null {
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const host = u.hostname.toLowerCase();
+    if (!host.includes(".")) return null;
+    return { host, full: `${host}${u.pathname.replace(/\/+$/, "")}${u.search}${u.hash}` };
+  } catch {
+    return null;
+  }
+}
+// A token of the plain text that names a web address: a scheme, "www.", or
+// a dotted host ending in letters.
+const looksLikeAddress = (t: string): boolean => /^https?:\/\//i.test(t) || /^www\./i.test(t) || (!t.includes("@") && /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/?#:]|$)/i.test(t));
+
+// Whether an email's plain text says something its HTML does not. The text
+// may not name a web address that is not one of the HTML's links (by its
+// full address, or by its host when the text gives a host alone), and may
+// hold no word missing from what the HTML shows. The HTML may say a little
+// more than the text (at most 2 words, or a twentieth of them): a "view in
+// your browser" line, say. Either over TEXT_COMPARE_MAX: they differ.
 export function textDiffersFromHtml(text: string, html: string): boolean {
-  const a = words(text);
-  const { shown, links } = htmlWords(html);
-  if (!a.length || !shown.length) return a.length !== shown.length;
-  const inText = new Set(a);
-  const inHtml = new Set([...shown, ...links]);
-  const missing = (xs: string[], other: Set<string>) => xs.filter((w) => !other.has(w)).length;
-  const off = (n: number, total: number) => n >= 3 && n / total > 0.05;
-  return off(missing(a, inHtml), a.length) || off(missing(shown, inText), shown.length);
+  if (text.length > TEXT_COMPARE_MAX || html.length > TEXT_COMPARE_MAX) return true;
+  const { shown, hrefs } = htmlText(html);
+  const links = hrefs.map(addressOf).filter((x): x is { host: string; full: string } => x !== null);
+  const visible = new Set(words(shown));
+  const said: string[] = [];
+  for (const raw of text.split(/\s+/)) {
+    const t = raw.replace(/^[(<\["']+/, "").replace(/[)>\]"'.,;:!?]+$/, "");
+    if (t && looksLikeAddress(t)) {
+      const a = addressOf(t);
+      if (!a) return true;
+      const bare = !/^[a-z][a-z0-9+.-]*:/i.test(t);
+      const named = links.some((l) => l.full === a.full || (bare && a.full === a.host && l.host === a.host));
+      if (!named) return true;
+      continue;
+    }
+    said.push(raw);
+  }
+  const textWords = words(said.join(" "));
+  if (textWords.some((w) => !visible.has(w))) return true;
+  const inText = new Set(textWords);
+  const shownWords = words(shown);
+  const extra = shownWords.filter((w) => !inText.has(w)).length;
+  return extra >= 3 && extra / Math.max(shownWords.length, 1) > 0.05;
 }
 
 export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
@@ -1002,7 +1081,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
   panels.push(
     fold(
       "content",
-      `Content (${count(fields.length, "field")})`,
+      fields.length ? `Content (${count(fields.length, "field")})` : "Content",
       isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change, nothing more is sent.`) : null,
       fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
     ),

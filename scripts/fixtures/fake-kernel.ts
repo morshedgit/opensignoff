@@ -538,7 +538,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     // item_approvals answer it (approved is active).
     const approvalOf = (t: FakeKernel["things"][number]) => {
       const a = approvals.filter((x) => (x.payload.item as { id?: unknown } | undefined)?.id === t.id).at(-1);
-      return a ? { approvalId: a.approvalId, state: a.state === "approved" ? "active" : a.state === "changes_requested" ? "changed" : a.state } : null;
+      return a ? { state: a.state === "approved" ? "active" : a.state === "changes_requested" ? "changed" : a.state } : null;
     };
     const read = (t: FakeKernel["things"][number]) => json(200, { thing: view(t), links: [], linkedFrom: [], ...(kind.approval ? { approval: approvalOf(t) } : {}) } as never);
     const thing = m[2] ? things.find((t) => t.kind === kind.name && t.id === decodeURIComponent(m[2])) : undefined;

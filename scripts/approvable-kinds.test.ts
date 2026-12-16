@@ -203,6 +203,26 @@ describe("withdrawing an approval", () => {
     return t;
   };
 
+  // Issue #324: the thing's screen reads where its latest approval stands,
+  // the state only, and a kind without approval gets nothing.
+  test("GET /api/store/:kind/:id answers the item's latest approval state, and nothing more", async () => {
+    const kind = `${p}.notice`;
+    const item = await stubOk(p, "STORE", "save", [kind, { name: "Never asked", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", to: [contact] } }]);
+    const read = async (id: string) => (await A.get(`/store/${kind}/${id}`, owner)).body;
+    assert.equal((await read(item.id)).approval, null, "never asked");
+    const t = await askMail(caller(p), p, thanks([contact]));
+    assert.deepEqual((await read(t.item)).approval, { state: "pending" });
+    await approve(t.approvalId);
+    assert.deepEqual((await read(t.item)).approval, { state: "active" });
+    assert.equal((await A.post(`/approvals/${t.approvalId}/withdraw`, {}, owner)).status, 200);
+    assert.deepEqual((await read(t.item)).approval, { state: "withdrawn" });
+    // Asked again: the newest approval is the one shown.
+    const again = await stubOk(p, "GATE", "ask", [{ item: t.item }]);
+    assert.ok(again.approvalId);
+    assert.deepEqual((await read(t.item)).approval, { state: "pending" });
+    assert.ok(!JSON.stringify((await read(t.item)).approval).includes(again.approvalId), "no approval id");
+  });
+
   test("in the app: an Owner or a Marketer withdraws an active approval; Staff cannot; a pending one is not withdrawn this way", async () => {
     const t = await active();
     assert.equal((await A.post(`/approvals/${t.approvalId}/withdraw`, {}, staff)).status, 403);

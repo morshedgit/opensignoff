@@ -212,12 +212,13 @@ async function refsFor(env: KernelEnv, kind: Kind, list: readonly Thing[]): Prom
 }
 
 // Issue #324: where an approvable item's latest approval stands, for the
-// app's header on its screen; null when it was never asked.
-export type ThingApproval = { approvalId: string; state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced" };
-async function approvalOfThing(env: KernelEnv, id: string): Promise<ThingApproval | null> {
+// app's header on its screen; null when it was never asked. The state only:
+// the screen links to the inbox, not to one ticket.
+export type ThingApproval = { state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced" };
+export async function approvalOfThing(env: KernelEnv, id: string): Promise<ThingApproval | null> {
   const db = await database(env);
-  const row = await db.prepare("SELECT id, state FROM item_approvals WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).first<{ id: string; state: ThingApproval["state"] }>();
-  return row ? { approvalId: row.id, state: row.state } : null;
+  const row = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).first<{ state: ThingApproval["state"] }>();
+  return row ? { state: row.state } : null;
 }
 
 // `withApproval` (issue #324): the app's screen also gets the item's latest

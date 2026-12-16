@@ -18,7 +18,7 @@ import manifestSchema from "./manifest.schema.json" with { type: "json" };
 import uiSchema from "./ui.schema.json" with { type: "json" };
 import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
-import { hasHidden } from "./hidden.ts";
+import { hasHidden, HIDDEN_CLASS } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 import { ICON_FILES, iconProblems } from "./icon.ts";
 
@@ -167,6 +167,11 @@ export const experienceFile = (id: string): string => `experiences/${id}.js`;
 // Issue #324: titles an experience may not take, in any case: the names of
 // the app's own detail tab and list view mode.
 export const RESERVED_EXPERIENCE_TITLES: readonly string[] = ["details", "standard"];
+// A title as it is compared with those: compatibility-normalized (NFKC, so
+// fullwidth letters are plain ones), hidden and format characters removed,
+// spaces collapsed, lower case.
+const HIDDEN_ALL = new RegExp(HIDDEN_CLASS, "gu");
+export const reservedTitleKey = (title: string): string => title.normalize("NFKC").replace(HIDDEN_ALL, "").replace(/\s+/g, " ").trim().toLowerCase();
 const EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
 export const MAX_EXPERIENCE_BYTES = 256 * 1024;
 // The kernel puts the code inside a <script> element: text that would end
@@ -1026,7 +1031,7 @@ function checkManifest(m: Manifest, add: Add): void {
     if (aboutKind && e.kind !== undefined && !ownKinds.has(e.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e.kind)) add("manifest.experience", F, `${at}/kind`, `${e.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     // Issue #324: the app's own tab and view mode are "Details" and
     // "Standard"; a plugin's tab or mode may not pass for either.
-    if (typeof e.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(e.title.trim().toLowerCase())) add("manifest.experience", F, `${at}/title`, `"${e.title.trim()}" is the app's own tab or view mode; give the experience a title that says what it shows`);
+    if (typeof e.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(reservedTitleKey(e.title))) add("manifest.experience", F, `${at}/title`, `"${reservedTitleKey(e.title)}" is the app's own tab or view mode; give the experience a title that says what it shows`);
     needScope(EXPERIENCE_MOUNT_SCOPE[e.mount], `${at}/mount`, `an experience on ${e.mount}`);
     (e.actions ?? []).forEach((name, j) => {
       if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);

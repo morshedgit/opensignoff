@@ -654,7 +654,7 @@ export class StoreView {
       this.#header(t ? shown(t.name) : `New ${one(k.title).toLowerCase()}`, [
         t && k.approval ? approvalBadge(read?.approval ?? null) : null,
         writable ? h("button", { type: "submit", class: "primary", id: "store-save" }, "Save") : null,
-        framed && writable ? deleteButton() : null,
+        t && writable ? deleteButton() : null,
       ]),
       this.#statusBox(),
       // Issue #324: the plugins' panels go right under the app's header.
@@ -668,7 +668,6 @@ export class StoreView {
       !framed && t && view ? this.#mainView(k, t.id) : null,
       editFold(fields),
       code.size ? this.#codePanel(k, valueOf, writable, empty, t ? { id: t.id, links: read?.links ?? [] } : null) : null,
-      writable && t && !framed ? h("div", { class: "actions" }, deleteButton()) : null,
     );
     return h(
       "section",
