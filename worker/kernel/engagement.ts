@@ -15,10 +15,13 @@
 //   edited or expired token, or one naming a link that was never sent, gets
 //   the router's plain 404.
 // - Never rewritten: the kernel's unsubscribe link and its List-Unsubscribe
-//   headers (added after this, by the channel), any other link to the
-//   kernel's own `/_os/` paths, any link whose address mentions
+//   headers (added after this, by the channel), any other link to one of
+//   the kernel's control routes on the business site (public-routes.ts:
+//   /_os/u/, /_os/c/, /_os/f/, /_os/p/), any link whose address mentions
 //   "unsubscribe", and anything that is not an http: or https: address
-//   (mailto:, tel:, anchors, relative links). The plain-text part gets the
+//   (mailto:, tel:, anchors, relative links). A link to a file the
+//   workspace serves (/_os/m/<id>/v<n>/<name>) is tracked like any other
+//   (issue #335): the redirect opens that version, query included. The plain-text part gets the
 //   short redirect address in place of each link, so it stays readable.
 // - A click: the token is checked first (no I/O), then one D1 read. The
 //   counter is written at most once per link every CLICK_WRITE_GAP_MS, and
@@ -29,10 +32,21 @@
 // Provider events (suppression.ts handleProviderEvents, only signed ones):
 // a `delivered`, `soft_bounce`, `hard_bounce` or `opened` event that names
 // the provider's message id of a send, and that send's address, becomes
-// `email.delivered`, `email.bounced` or `email.opened`, once per send. The
-// kernel has no open pixel of its own. "Opened" is unreliable: mail apps
-// load images ahead of time (or never), so it is reported as the provider
-// says and "clicked" is the signal to branch on.
+// `email.delivered`, `email.bounced` or `email.opened`, once per send.
+//
+// Open tracking (issue #335). When the Owner's setting "track opens" is on
+// (the default) and was on when the item's approval was asked (the card
+// says "opens are tracked"), the HTML part of a marketing email gets one
+// 1x1 image just before the email goes: `<PUBLIC_ORIGIN>/_os/o/<token>`,
+// the token naming the send and its last day, signed under its own label.
+// The text part gets nothing. Loading the image records `email.opened`
+// once per send, the same event a provider's report becomes (whichever
+// comes first; send_engagement keeps one). The route always answers the
+// same transparent image with no-cache headers, whatever the token; a bad
+// or expired one records nothing, and HEAD records nothing. "Opened" is a
+// rough signal: some mail apps load images ahead of time (so everything
+// looks opened) and others block them (so nothing does). "Clicked" is the
+// signal to branch on.
 //
 // Each event is a core event caused by the plugin that sent the email, so
 // that plugin receives it with gate.send alone (the `own` scope); any other
@@ -45,6 +59,7 @@ import { recordContactEvent } from "./contact-events.ts";
 import { appendHistory } from "./crm.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
 import { emitCoreEvent, parseLineage } from "./events.ts";
+import { isControlPath } from "./public-routes.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 import { database } from "./schema.ts";
 
@@ -86,9 +101,16 @@ const canonical16 = (s: string): Uint8Array | null => {
   return b && b.length === 16 && b64url(b) === s ? b : null;
 };
 
-async function mac(env: Pick<KernelEnv, "VAULT_KEY">, sendId: string, index: number, lastDay: number): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, LABEL), message(sendId, index, lastDay))).slice(0, 16);
+async function sign16(env: Pick<KernelEnv, "VAULT_KEY">, label: string, msg: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, label), msg)).slice(0, 16);
 }
+const mac = (env: Pick<KernelEnv, "VAULT_KEY">, sendId: string, index: number, lastDay: number) => sign16(env, LABEL, message(sendId, index, lastDay));
+// Constant time over the 16 bytes.
+const same16 = (a: Uint8Array, b: Uint8Array) => {
+  let diff = 0;
+  for (let i = 0; i < 16; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+};
 
 export async function signClick(env: Pick<KernelEnv, "VAULT_KEY">, sendId: string, index: number, lastDay: number): Promise<string> {
   if (!UUID.test(sendId)) throw new Error("a send id is a UUID");
@@ -106,13 +128,49 @@ export async function verifyClick(env: Pick<KernelEnv, "VAULT_KEY">, token: stri
   const sendId = bytesUuid(id);
   const index = Number(m[2]);
   const lastDay = Number(m[3]);
-  const want = await mac(env, sendId, index, lastDay);
-  // Constant time over the 16 bytes.
-  let diff = 0;
-  for (let i = 0; i < 16; i++) diff |= want[i] ^ sig[i];
-  if (diff !== 0) return null;
+  if (!same16(await mac(env, sendId, index, lastDay), sig)) return null;
   if (Math.floor(now / DAY_MS) > lastDay) return null;
   return { sendId, index };
+}
+
+// ---------------------------------------------------------------------------
+// The open token (issue #335): <send id, 22>.<last UTC day it works>.<HMAC, 22>,
+// signed under its own label, so a click token never passes for one.
+// ---------------------------------------------------------------------------
+
+export const OPEN_PATH = "/_os/o/";
+const OPEN_LABEL = "opensignoff-open-v1";
+const OPEN_RE = /^([A-Za-z0-9_-]{22})\.([1-9][0-9]{0,5})\.([A-Za-z0-9_-]{22})$/;
+const openMessage = (sendId: string, lastDay: number) => new TextEncoder().encode(`v1\nopen\n${sendId}\n${lastDay}`);
+
+export async function signOpen(env: Pick<KernelEnv, "VAULT_KEY">, sendId: string, lastDay: number): Promise<string> {
+  if (!UUID.test(sendId)) throw new Error("a send id is a UUID");
+  return `${b64url(uuidBytes(sendId))}.${lastDay}.${b64url(await sign16(env, OPEN_LABEL, openMessage(sendId, lastDay)))}`;
+}
+
+// The send an open token names, or null: not in the token's shape, a
+// signature that does not check out, or past its last day.
+export async function verifyOpen(env: Pick<KernelEnv, "VAULT_KEY">, token: string, now = Date.now()): Promise<string | null> {
+  const m = token.length <= 80 ? OPEN_RE.exec(token) : null;
+  if (!m) return null;
+  const id = canonical16(m[1]);
+  const sig = canonical16(m[3]);
+  if (!id || !sig) return null;
+  const sendId = bytesUuid(id);
+  const lastDay = Number(m[2]);
+  if (!same16(await sign16(env, OPEN_LABEL, openMessage(sendId, lastDay)), sig)) return null;
+  if (Math.floor(now / DAY_MS) > lastDay) return null;
+  return sendId;
+}
+
+// The open image's tag, for the end of an email's HTML.
+export const openImage = (origin: string, token: string) =>
+  `<img src="${origin}${OPEN_PATH}${token}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`;
+
+// The HTML with the open image just before its last </body>, or at its end.
+export function withOpenImage(html: string, img: string): string {
+  const at = html.toLowerCase().lastIndexOf("</body");
+  return at < 0 ? html + img : html.slice(0, at) + img + html.slice(at);
 }
 
 // ---------------------------------------------------------------------------
@@ -143,8 +201,10 @@ export function trackable(raw: string, origin: string): string | null {
     return null;
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  // The kernel's own paths (the unsubscribe link, files, a click link).
-  if (u.origin === origin && (u.pathname === "/_os" || u.pathname.startsWith("/_os/"))) return null;
+  // The kernel's control links on the business site (the unsubscribe link,
+  // a click link, a form post, provider events: public-routes.ts). A file
+  // under /_os/m/ is content, so it is tracked (issue #335).
+  if (u.origin === origin && isControlPath(u.pathname)) return null;
   let decoded = v;
   try {
     decoded = decodeURIComponent(v);
@@ -214,24 +274,38 @@ export async function storeLinks(env: Pick<KernelEnv, "DB">, sendId: string, lin
     .run();
 }
 
-// Whether this email's links are tracked: a marketing email, an approval
-// asked with tracking on, the setting still on, and a working redirect
-// (PUBLIC_ORIGIN, https: or a localhost http:, and VAULT_KEY). Then the HTML and text to send.
-// A failure here sends the links as written, never a broken email.
+// Whether this email's links are tracked, and whether its HTML gets the
+// open image: a marketing email, `clicks` or `opens` (an approval asked with
+// that setting on, and the setting still on), and a working route
+// (PUBLIC_ORIGIN, https: or a localhost http:, and VAULT_KEY). Then the
+// HTML and text to send. A failure here sends the email as written, never a
+// broken one.
 export async function trackedEmail(
   env: KernelEnv,
-  o: { sendId: string; purpose: "marketing" | "transactional"; approvedWithTracking: boolean; trackingOn: boolean; html: string; text: string },
+  o: { sendId: string; purpose: "marketing" | "transactional"; clicks: boolean; opens: boolean; html: string; text: string; now?: number },
 ): Promise<{ html: string; text: string }> {
   const origin = publicOrigin(env);
-  if (o.purpose !== "marketing" || !o.approvedWithTracking || !o.trackingOn || !origin || !env.VAULT_KEY?.trim()) return { html: o.html, text: o.text };
-  try {
-    const r = await rewriteLinks(env, { sendId: o.sendId, origin, html: o.html, text: o.text });
-    await storeLinks(env, o.sendId, r.links);
-    return { html: r.html, text: r.text };
-  } catch (err) {
-    console.error(`send ${o.sendId}: the links could not be tracked, so they go as written: ${errorMessage(err)}`);
-    return { html: o.html, text: o.text };
+  if (o.purpose !== "marketing" || !origin || !env.VAULT_KEY?.trim()) return { html: o.html, text: o.text };
+  let out = { html: o.html, text: o.text };
+  if (o.clicks) {
+    try {
+      const r = await rewriteLinks(env, { sendId: o.sendId, origin, html: o.html, text: o.text, now: o.now });
+      await storeLinks(env, o.sendId, r.links);
+      out = { html: r.html, text: r.text };
+    } catch (err) {
+      console.error(`send ${o.sendId}: the links could not be tracked, so they go as written: ${errorMessage(err)}`);
+    }
   }
+  // The text part never gets one; neither does an email with no HTML.
+  if (o.opens && out.html.trim() !== "") {
+    try {
+      const lastDay = Math.floor((o.now ?? Date.now()) / DAY_MS) + CLICK_TTL_DAYS;
+      out = { ...out, html: withOpenImage(out.html, openImage(origin, await signOpen(env, o.sendId, lastDay))) };
+    } catch (err) {
+      console.error(`send ${o.sendId}: the open image could not be added, so it goes without: ${errorMessage(err)}`);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +372,50 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
     console.error(`click on send ${who.sendId}: not recorded: ${errorMessage(err)}`);
   }
   return res;
+}
+
+// ---------------------------------------------------------------------------
+// An open: GET /_os/o/<token>
+// ---------------------------------------------------------------------------
+
+export const OPEN_TARGET = /^\/_os\/o\/([A-Za-z0-9._-]{1,80})$/;
+// A 1x1 transparent GIF.
+export const OPEN_GIF = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), (c) => c.charCodeAt(0));
+
+export function openImageHeaders(): Record<string, string> {
+  return {
+    "content-type": "image/gif",
+    "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+    pragma: "no-cache",
+    expires: "0",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  };
+}
+export const openImageResponse = () => new Response(OPEN_GIF, { headers: openImageHeaders() });
+
+// Records an open of the send a token names, once per send. A bad or
+// expired token, a send that did not go, or an open already recorded (by
+// this image or by the provider) records nothing. Never throws: the route
+// answers the same image whatever happens.
+export async function handleOpen(env: KernelEnv, token: string, now = Date.now()): Promise<void> {
+  try {
+    const sendId = await verifyOpen(env, token, now);
+    if (!sendId) return;
+    const db = await database(env);
+    const s = await db
+      .prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, lineage FROM sends WHERE id = ? AND status IN ('sent', 'unknown')")
+      .bind(sendId)
+      .first<SendFacts & { id: string; plugin: string; lineage: string }>();
+    if (!s) return;
+    const at = new Date(now).toISOString();
+    const r = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'opened', ?)").bind(s.id, at).run();
+    if (r.meta.changes === 0) return;
+    const ev = await emitCoreEvent(env, "email.opened", base(s.id, s), s.plugin, null, undefined, parseLineage(s.lineage));
+    await recordAgainst(env, "email.opened", s, ev?.eventId ?? null, at);
+  } catch (err) {
+    console.error(`open: not recorded: ${errorMessage(err)}`);
+  }
 }
 
 export function linkWithoutQuery(url: string): string {

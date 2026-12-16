@@ -31,7 +31,12 @@ const FIELDS: readonly { name: SendingSettingName; label: string; help: string; 
 // Issue #309.
 const TRACK_LABEL = "Track link clicks";
 const TRACK_HELP =
-  "Links in marketing email go through a short redirect on your site that records the click (the unsubscribe link never does), so automations can tell who clicked. Clicks are the reliable sign of interest; opens, which some email providers report, are not, because mail apps load images ahead of time. Each send card says whether its links are tracked; turning this off stops it at once.";
+  "Links in marketing email go through a short redirect on your site that records the click (the unsubscribe link never does), so automations can tell who clicked. Clicks are the reliable sign of interest; opens are not. Each send card says whether its links are tracked; turning this off stops it at once.";
+// Issue #335.
+const OPENS_LABEL = "Track opens";
+const OPENS_HELP =
+  "HTML marketing email carries a tiny image from your site that records when the email is opened (the plain-text part has none). A rough signal: some mail apps load images ahead of time, so everything looks opened, and others block images. Each send card says whether its opens are tracked; turning this off stops it at once.";
+const SWITCH_LABEL: Record<string, string> = { trackClicks: TRACK_LABEL, trackOpens: OPENS_LABEL };
 
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: FormValues };
 
@@ -62,7 +67,7 @@ export class SendingView {
         { class: "account" },
         h("h1", {}, "Sending limits"),
         intro,
-        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), h("dt", {}, TRACK_LABEL), h("dd", { id: "track-clicks" }, limits.settings.trackClicks ? "On" : "Off")),
+        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), h("dt", {}, TRACK_LABEL), h("dd", { id: "track-clicks" }, limits.settings.trackClicks ? "On" : "Off"), h("dt", {}, OPENS_LABEL), h("dd", { id: "track-opens" }, limits.settings.trackOpens ? "On" : "Off")),
         h("p", { class: "muted" }, "Only an Owner can change these."),
       );
     }
@@ -93,6 +98,13 @@ export class SendingView {
           h("label", { for: "f-trackClicks" }, TRACK_LABEL),
           h("small", { class: "muted" }, TRACK_HELP),
         ),
+        h(
+          "div",
+          { class: "field check" },
+          h("input", { id: "f-trackOpens", name: "trackOpens", type: "checkbox", checked: keep ? keep.trackOpens === true : limits.settings.trackOpens }),
+          h("label", { for: "f-trackOpens" }, OPENS_LABEL),
+          h("small", { class: "muted" }, OPENS_HELP),
+        ),
         h("p", { class: "muted" }, "Every change is recorded with who made it."),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
@@ -116,8 +128,8 @@ export class SendingView {
                 "li",
                 {},
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
-                c.setting === "trackClicks"
-                  ? `: ${TRACK_LABEL} turned ${c.to === 1 ? "on" : "off"} by `
+                c.setting === "trackClicks" || c.setting === "trackOpens"
+                  ? `: ${SWITCH_LABEL[c.setting]} turned ${c.to === 1 ? "on" : "off"} by `
                   : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
                   ? `: ${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`} by `
                   : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
@@ -131,7 +143,10 @@ export class SendingView {
 
   // Public so tests can drive it the same way the DOM applier does.
   async save(values: FormValues): Promise<void> {
-    const input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean } = typeof values.trackClicks === "boolean" ? { trackClicks: values.trackClicks } : {};
+    const input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean; trackOpens?: boolean } = {
+      ...(typeof values.trackClicks === "boolean" ? { trackClicks: values.trackClicks } : {}),
+      ...(typeof values.trackOpens === "boolean" ? { trackOpens: values.trackOpens } : {}),
+    };
     const problems: string[] = [];
     for (const f of FIELDS) {
       // A field the form did not send is left as it is.

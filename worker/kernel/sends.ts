@@ -27,7 +27,8 @@
 // UTC day). Marketing email gets the unsubscribe footer and headers, and
 // links to the business site get the os_s marker naming the message. With
 // link tracking on (issue #309, engagement.ts), its links then go through
-// the kernel's click redirect.
+// the kernel's click redirect; with open tracking on (issue #335), the HTML
+// part gets the kernel's open image.
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
@@ -172,6 +173,10 @@ export type ItemTicket = {
   // was on. Delivery tracks only when this is true and the setting is still
   // on.
   trackClicks: boolean;
+  // Issue #335: whether the HTML emails sent under it carry the open image,
+  // the same way: a marketing item asked while the Owner's "track opens"
+  // setting was on, and the setting still on when each email goes.
+  trackOpens: boolean;
   // Issue #307: the item's flow, frozen now, with the most one person's run
   // can send and wait; null for an item without one. The card shows every
   // email in full and each step in plain words.
@@ -324,6 +329,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     files: await filesUsed(env, [...texts, ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
     flow,
     trackClicks: ap.purpose === "marketing" && settings.trackClicks,
+    trackOpens: ap.purpose === "marketing" && settings.trackOpens,
   };
   const title = flow && on
     ? `${kind.title} "${item.name}": a flow of at most ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person per run (each time the trigger fires), started each time ${triggerText(on)}`
@@ -333,8 +339,8 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const now = new Date().toISOString();
   await db.batch([
     db
-      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, track_clicks, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
-      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, Number(request.trackClicks), now),
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, track_clicks, track_opens, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, Number(request.trackClicks), Number(request.trackOpens), now),
     ...chunks(reach, 200).map((part) =>
       db
         .prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
@@ -370,7 +376,7 @@ const BUSINESS_CHANGED = "The business name or address in Settings changed after
 const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; flow: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null; track_clicks: number };
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; flow: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null; track_clicks: number; track_opens: number };
 
 const frozenSender = (row: Pick<ApprovalRow, "sender">): FrozenSender | null => (row.sender ? (JSON.parse(row.sender) as FrozenSender | null) : null);
 const frozenTrigger = (row: Pick<ApprovalRow, "on_trigger">): FrozenTrigger | null => (row.on_trigger ? (JSON.parse(row.on_trigger) as FrozenTrigger) : null);
@@ -790,7 +796,7 @@ const THREW_REASON = "The send broke off before the kernel knew how it ended, so
 // Whether the approval a message goes under still holds; kernel text when
 // it does not. The item unchanged, the plugin holding gate.send, the
 // business in the footer unchanged.
-export async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null; trackClicks: boolean }> {
+export async function approvalHolds(env: KernelEnv, approvalId: string): Promise<{ stop: string } | { business: Business; sender: FrozenSender | null; trackClicks: boolean; trackOpens: boolean }> {
   const row = await approvalRow(env, approvalId);
   if (!row || row.state !== "active") return { stop: row?.reason ?? "The approval this email went under no longer holds. Nothing was sent." };
   if (!(await stillGranted(env, row.plugin))) return { stop: `Plugin ${row.plugin} no longer holds gate.send or is no longer installed, so nothing more is sent.` };
@@ -810,7 +816,7 @@ export async function approvalHolds(env: KernelEnv, approvalId: string): Promise
   const sender = frozenSender(row);
   const senderGone = await senderProblem(env, sender, item);
   if (senderGone) return { stop: senderGone };
-  return { business, sender, trackClicks: row.track_clicks === 1 };
+  return { business, sender, trackClicks: row.track_clicks === 1, trackOpens: row.track_opens === 1 };
 }
 
 // One claimed message.
@@ -876,11 +882,12 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     const marketing = s.purpose === "marketing";
     const origin = publicOrigin(env);
     // The os_s marker first, so a tracked link redirects to the marked one.
+    const settings = await sendingSettings(env);
     const body = await trackedEmail(env, {
       sendId: s.id,
       purpose: s.purpose,
-      approvedWithTracking: holds.trackClicks,
-      trackingOn: (await sendingSettings(env)).trackClicks,
+      clicks: holds.trackClicks && settings.trackClicks,
+      opens: holds.trackOpens && settings.trackOpens,
       html: marketing ? markHtml(s.html, origin, s.id) : s.html,
       text: marketing ? markText(s.text, origin, s.id) : s.text,
     });

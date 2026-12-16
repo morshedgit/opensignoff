@@ -1267,6 +1267,14 @@ export function linkTrackingText(trackClicks: boolean, purpose: unknown): string
   }
   return purpose === "transactional" ? "Links are not tracked: transactional email never is." : "Links are not tracked: link tracking was off in Settings when this was asked.";
 }
+// Issue #335: what a send card says about open tracking, frozen at the ask
+// the same way.
+export function openTrackingText(trackOpens: boolean, purpose: unknown): string {
+  if (trackOpens) {
+    return "Opens are tracked: the HTML email carries a tiny image from your site that records when it is loaded. It is a rough signal: some mail apps load images ahead of time, so everything looks opened, and others block them. The plain-text part has none. Turning open tracking off in Settings stops it for this approval too.";
+  }
+  return purpose === "transactional" ? "Opens are not tracked: transactional email never is." : "Opens are not tracked: open tracking was off in Settings when this was asked.";
+}
 // Issue #276: the most pages a form.sent trigger may name. Issue #308: the
 // most values one filter field may list.
 export const TRIGGER_PATHS_MAX = 20;

@@ -140,11 +140,11 @@ describe("the send card (issue #324)", () => {
       flow: { flow: { steps: [{ id: "hello", send: { template: "t-1", subject: "Hello", html, text }, next: "done" }, { id: "done", end: true }] }, maxEmails: 1, maxDays: 0 },
     }) as unknown as EmailItemPayload;
 
-  test("purpose, From and link tracking come first, before the samples and the flow", () => {
+  test("purpose, From, link and open tracking come first, before the samples and the flow", () => {
     const samples = itemSendParts("a-1", { ...exampleEmailPayload({ samples: true }) } as unknown as EmailItemPayload).lead;
     const dt = findAll(byId(samples, "send-facts-a-1"), (e) => e.tag === "dt").map(textContent);
     assert.equal(dt[0], "Purpose");
-    assert.deepEqual(dt, ["Purpose", "From", "Links"]);
+    assert.deepEqual(dt, ["Purpose", "From", "Links", "Opens"]);
     assert.ok(before(samples, (e) => e.attrs.id === "send-facts-a-1", (e) => e.tag === "iframe"), "the facts before the samples");
     const flow = itemSendParts("a-2", { ...(flowPayload("Hi there") as object), flow: { flow: FROZEN, maxEmails: 4, maxDays: 5 } } as unknown as EmailItemPayload).lead;
     assert.ok(before(flow, (e) => e.attrs.id === "send-facts-a-2", (e) => e.attrs.id === "flow-a-2"), "the facts before the flow");

@@ -238,7 +238,7 @@
         "crm.contacts.read"
       ],
       "own": "gate.send",
-      "description": "The email provider reported that an email the kernel sent was opened (a signed provider event naming its message id; the kernel has no open pixel of its own). Unreliable: mail apps load images ahead of time, or never, so an open can be reported for an email nobody read and missed for one that was read. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }.",
+      "description": "An email the kernel sent was opened: its HTML part's open image loaded (a marketing email, with the workspace setting track opens on, the default), or the email provider reported it in a signed event naming its message id. Once per email, whichever comes first. A rough signal: some mail apps load images ahead of time, so an email nobody read looks opened, and others block images, so one that was read does not. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }.",
       "trigger": {
         "contact": "contactId",
         "fields": [

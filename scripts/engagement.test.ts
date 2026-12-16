@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { signClick } from "../worker/kernel/engagement.ts";
+import { signClick, signOpen } from "../worker/kernel/engagement.ts";
 import { NOT_FOUND_TEXT } from "../worker/kernel/public-site.ts";
 import { signProviderBody } from "../worker/kernel/suppression.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
@@ -68,10 +68,11 @@ async function stubOk(binding: string, method: string, args: unknown[] = []) {
   assert.equal(res.body.result.ok, true, JSON.stringify(res.body.result));
   return res.body.result.value;
 }
-type Pub = { status: number; headers: Record<string, string>; text: string };
+type Pub = { status: number; headers: Record<string, string>; text: string; bytes: Buffer };
 async function pub(path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Pub> {
   const r = (await k.post("/test/public-loopback", { path, method: o.method ?? "GET", headers: o.headers ?? {}, body: o.body })).body;
-  return { status: r.status, headers: Object.fromEntries(r.headers), text: Buffer.from(r.body, "base64").toString("utf8") };
+  const bytes = Buffer.from(r.body, "base64");
+  return { status: r.status, headers: Object.fromEntries(r.headers), text: bytes.toString("utf8"), bytes };
 }
 let n = 0;
 async function contact(): Promise<{ id: string; email: string }> {
@@ -86,8 +87,8 @@ const TEXT = "Hi. The sale: https://shop.example.org/sale?a=1&b=2. Write to hi@e
 type Sent = { approvalId: string; item: string; card: any; sendId: string; providerRef: string; html: string; text: string };
 // Asks for an email to one contact, approves it (after `between`), sends it,
 // and returns the card, the send and the email as the channel got it.
-async function sendOne(contactId: string, o: { purpose?: "marketing" | "transactional"; between?: () => Promise<void> } = {}): Promise<Sent> {
-  const mail: Mail = { to: [contactId], purpose: o.purpose ?? "marketing", subject: `Offer ${++n}`, html: HTML, text: TEXT };
+async function sendOne(contactId: string, o: { purpose?: "marketing" | "transactional"; between?: () => Promise<void>; html?: string; text?: string } = {}): Promise<Sent> {
+  const mail: Mail = { to: [contactId], purpose: o.purpose ?? "marketing", subject: `Offer ${++n}`, html: o.html ?? HTML, text: o.text ?? TEXT };
   const t = await askMail(stubOk, P, mail);
   const card = (await A.get(`/approvals/${t.approvalId}`, owner)).body.approval;
   await o.between?.();
@@ -200,6 +201,53 @@ describe("tracked links", () => {
     assert.equal((await engagement(s.sendId)).events.length, 2, "one event per link");
     const history = (await A.get(`/contacts/${c.id}`, owner)).body.history as { kind: string }[];
     assert.equal(history.filter((h) => h.kind === "email.clicked").length, 1);
+  });
+
+  test("a link to a file the workspace serves is tracked: the click is recorded once and lands on that version, served with the file's own headers (issue #335)", async () => {
+    const pdf = "%PDF-1.4\n%test\n";
+    const up = await A.upload(owner, Buffer.from(pdf), "Price list.pdf");
+    assert.equal(up.status, 201, JSON.stringify(up.body));
+    const file = up.body.file as { id: string; publicPath: string };
+    assert.match(file.publicPath, /^\/_os\/m\/[0-9a-f-]{36}\/v1\/Price-list\.pdf$/);
+    const c = await contact();
+    // Written at another version: the send pins the one the card showed.
+    const written = file.publicPath.replace("/v1/", "/v9/");
+    const s = await sendOne(c.id, { html: `<p><a href="${ORIGIN}${written}">Prices</a></p>`, text: `Prices: ${ORIGIN}${written}` });
+    assert.deepEqual(s.card.payload.files.map((f: { id: string }) => f.id), [file.id], "the card shows the file");
+    assert.ok(!s.html.includes("/_os/m/") && !s.text.includes("/_os/m/"), "the file link goes through the redirect");
+    assert.match(s.html, /<a href="https:\/\/example\.com\/_os\/u\/v1\.email\.[^"]+">unsubscribe<\/a>/, "the kernel's unsubscribe link in the same email is not tracked");
+    const [link] = clickLinks(s.html);
+    assert.ok(s.text.includes(`${ORIGIN}${link}`), "the text part has the same redirect");
+    const marked = `${ORIGIN}${file.publicPath}?os_s=${s.sendId}`;
+    assert.deepEqual((await engagement(s.sendId)).links.map((l) => [l.idx, l.url]), [[0, marked]], "the exact version, with the send marker");
+    const r = await pub(link);
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.location, marked);
+    assert.equal((await pub(link)).headers.location, marked, "a second click redirects too");
+    // The redirect lands on the file, with the same headers as its plain address.
+    const landed = await pub(`${file.publicPath}?os_s=${s.sendId}`);
+    const plain = await pub(file.publicPath);
+    assert.equal(landed.status, 200);
+    assert.equal(landed.text, pdf);
+    for (const h of ["content-type", "content-disposition", "cache-control", "x-content-type-options"]) assert.equal(landed.headers[h], plain.headers[h], h);
+    assert.equal(landed.headers["content-type"], "application/pdf");
+    assert.equal(landed.headers["content-disposition"], `attachment; filename="Price-list.pdf"`);
+    // One click recorded, one event, its url without the query.
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.links.map((l) => l.clicks), [1]);
+    assert.deepEqual(
+      e.events.map((x) => [x.type, x.payload.link]),
+      [["email.clicked", { index: 0, url: `${ORIGIN}${file.publicPath}` }]],
+    );
+  });
+
+  test("negative: the kernel's control links on the business site are never tracked", async () => {
+    const c = await contact();
+    const control = ["/_os/u/v1.email.c-1.sig", "/_os/c/abc", "/_os/f/holidays", "/_os/p/generic", "/_os/%75/v1.email.c-1.sig"].map((p) => `${ORIGIN}${p}`);
+    const html = control.map((u, i) => `<a href="${u}">${i}</a>`).join(" ") + ` <a href="https://shop.example.org/">Shop</a>`;
+    const s = await sendOne(c.id, { html, text: control.join(" ") });
+    for (const u of control) assert.ok(s.html.includes(u) && s.text.includes(u), u);
+    assert.deepEqual((await engagement(s.sendId)).links.map((l) => l.url), ["https://shop.example.org/"], "only the shop link is tracked");
   });
 
   test("negative: a forged, edited or expired token, or one naming a link that was not sent, gets the plain 404 and records nothing", async () => {
@@ -356,6 +404,117 @@ describe("provider events", () => {
     const u = await pub("/_os/p/generic", { method: "POST", headers: { "content-type": "application/json", "x-opensignoff-timestamp": String(Math.floor(Date.now() / 1000)) }, body: raw });
     assert.equal(u.status, 401);
     assert.deepEqual((await engagement(s.sendId)).events, []);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Opens (issue #335)
+// ---------------------------------------------------------------------------
+
+describe("the open image", () => {
+  const openPaths = (html: string) => [...html.matchAll(/<img src="https:\/\/example\.com(\/_os\/o\/[^"]+)" width="1" height="1" alt=""/g)].map((m) => m[1]);
+  const setOpens = async (on: boolean) => {
+    const r = await A.post("/settings/sending", { trackOpens: on }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.settings.trackOpens, on);
+  };
+  const assertImage = (r: Pub, what: string) => {
+    assert.equal(r.status, 200, what);
+    assert.equal(r.headers["content-type"], "image/gif", what);
+    assert.equal(r.headers["cache-control"], "no-store, no-cache, must-revalidate, max-age=0", what);
+    assert.equal(r.headers.pragma, "no-cache", what);
+    assert.equal(r.headers["set-cookie"], undefined, what);
+    if (what !== "HEAD") assert.equal(r.bytes.subarray(0, 6).toString("latin1"), "GIF89a", what);
+  };
+
+  test("an HTML marketing email carries one open image (the text part none); loading it records email.opened once, and a provider's open after it adds nothing", async () => {
+    assert.equal((await A.get("/settings/sending", marketer)).body.settings.trackOpens, true, "on by default");
+    const c = await contact();
+    const s = await sendOne(c.id);
+    assert.equal(s.card.payload.trackOpens, true, "the card says opens are tracked");
+    const [img, ...more] = openPaths(s.html);
+    assert.ok(img, s.html);
+    assert.deepEqual(more, [], "one image");
+    assert.ok(!s.text.includes("/_os/o/"), "the text part has none");
+    assert.deepEqual(clickLinks(s.html).length, 2, "the image is not a tracked link");
+    // HEAD answers the image and records nothing.
+    assertImage(await pub(img, { method: "HEAD" }), "HEAD");
+    assert.deepEqual((await engagement(s.sendId)).events, []);
+    assertImage(await pub(img), "first load");
+    assertImage(await pub(img), "second load");
+    const base = { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId };
+    let e = await engagement(s.sendId);
+    assert.deepEqual(e.events.map((x) => [x.type, x.caused_by, x.payload]), [["email.opened", P, base]], "once per send");
+    assert.deepEqual(e.engagement.map((x) => x.type), ["opened"]);
+    const got = await received(s.sendId, 1);
+    assert.deepEqual(got.map((g) => g.type), ["email.opened"], "the sending plugin receives it");
+    // The provider reports the same open: one event, whichever came first.
+    await providerEvents([{ type: "opened", channel: "email", address: c.email, messageId: s.providerRef }]);
+    e = await engagement(s.sendId);
+    assert.deepEqual(e.events.map((x) => x.type), ["email.opened"]);
+  });
+
+  test("negative: once the contact is deleted on request, loading the image records nothing", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [img] = openPaths(s.html);
+    assert.equal((await A.post(`/contacts/${c.id}/delete`, {}, owner)).status, 200);
+    assertImage(await pub(img), "after deletion");
+    const e = await engagement(s.sendId);
+    assert.deepEqual(e.engagement, []);
+    assert.deepEqual(e.events.filter((x) => x.type === "email.opened"), []);
+  });
+
+  test("negative: a forged, edited, expired or foreign token answers the same image and records nothing", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id);
+    const [img] = openPaths(s.html);
+    const token = img.slice("/_os/o/".length);
+    const [id, day, sig] = token.split(".");
+    const flip = (x: string) => (x[0] === "A" ? "B" : "A") + x.slice(1);
+    const otherKey = { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, () => 7)).toString("base64") };
+    for (const bad of [
+      await signOpen(otherKey, s.sendId, DAY + 10),
+      [id, String(Number(day) + 1), sig].join("."),
+      [id, day, flip(sig)].join("."),
+      [flip(id), day, sig].join("."),
+      await signOpen(KEYS, s.sendId, DAY - 1),
+      await signOpen(KEYS, "1f8fad5b-d9cb-469f-a165-70867728950e", DAY + 10),
+      await signClick(KEYS, s.sendId, 0, DAY + 10),
+      `${token}x`,
+      "x",
+    ]) {
+      assertImage(await pub(`/_os/o/${bad}`), bad);
+    }
+    assert.deepEqual((await engagement(s.sendId)).events, []);
+    assert.deepEqual((await engagement(s.sendId)).engagement, []);
+    // The real one still records.
+    await pub(img);
+    assert.deepEqual((await engagement(s.sendId)).events.map((x) => x.type), ["email.opened"]);
+  });
+
+  test("with trackOpens off there is no image and the card says so; turning it off after an approval stops it for that approval too; only an Owner changes it", async () => {
+    assert.equal((await A.post("/settings/sending", { trackOpens: false }, marketer)).status, 403);
+    assert.equal((await A.post("/settings/sending", { trackOpens: "no" }, owner)).status, 400);
+    const c = await contact();
+    const late = await sendOne(c.id, { between: () => setOpens(false) });
+    assert.equal(late.card.payload.trackOpens, true);
+    assert.deepEqual(openPaths(late.html), [], late.html);
+    assert.ok(!late.html.includes("/_os/o/"));
+    const off = await sendOne(c.id);
+    assert.equal(off.card.payload.trackOpens, false);
+    assert.ok(!off.html.includes("/_os/o/"));
+    assert.equal(clickLinks(off.html).length, 2, "links are still tracked");
+    await setOpens(true);
+    const changes = (await A.get("/settings/sending", owner)).body.changes as { setting: string; from: number; to: number }[];
+    assert.deepEqual(changes.slice(0, 2).map((x) => [x.setting, x.from, x.to]), [["trackOpens", 0, 1], ["trackOpens", 1, 0]]);
+  });
+
+  test("transactional email never carries it", async () => {
+    const c = await contact();
+    const s = await sendOne(c.id, { purpose: "transactional" });
+    assert.equal(s.card.payload.trackOpens, false);
+    assert.ok(!s.html.includes("/_os/o/"));
   });
 });
 

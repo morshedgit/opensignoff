@@ -33,6 +33,7 @@ visitor ──> example.com (business site Worker)
                                                              ├── POST /_os/f<page path>      a form post on that page
                                                              ├── GET, POST /_os/u/<token>    the unsubscribe link
                                                              ├── GET  /_os/c/<token>         a tracked link in an email
+                                                             ├── GET  /_os/o/<token>         the open image in an email
                                                              └── POST /_os/p/<provider>      signed provider events
 
 owner, AI ──> app.example.com (the same opensignoff Worker, default entrypoint)
@@ -134,6 +135,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 | `GET /_os/u/:token` | the unsubscribe page (changes nothing) |
 | `POST /_os/u/:token` | an unsubscribe, also the one-click `List-Unsubscribe-Post` target |
 | `GET /_os/c/:token` | a tracked link in an email: records the click and answers `302` to the link that was sent, with no referrer (docs/kernel.md section 31) |
+| `GET /_os/o/:token` | the open image in an HTML email: records the open and always answers a 1x1 transparent image (docs/kernel.md section 31) |
 | `POST /_os/p/:provider` | signed provider events (docs/kernel.md section 19) |
 | `GET /*` | the published page at exactly this path |
 

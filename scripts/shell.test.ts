@@ -486,6 +486,10 @@ describe("approval inbox", () => {
     const plainCard = byId(await openAll(shell, "#/approvals"), `approval-${plain}`);
     assert.equal(textContent(byId(plainCard, `links-${plain}`)), "Links are not tracked: transactional email never is.");
     assert.match(payloadProblems({ ...exampleEmailPayload(), trackClicks: undefined } as never).join(" "), /links are tracked is not known/);
+    // Issue #335: the card says whether opens are tracked, and why not.
+    assert.match(textContent(byId(card, `opens-${id}`)), /^Opens are tracked: the HTML email carries a tiny image from your site .* It is a rough signal/);
+    assert.equal(textContent(byId(plainCard, `opens-${plain}`)), "Opens are not tracked: transactional email never is.");
+    assert.match(payloadProblems({ ...exampleEmailPayload(), trackOpens: undefined } as never).join(" "), /opens are tracked is not known/);
   });
 
   test("a send card shows the files it uses, a thumbnail for an image and a name with its size for others (#262)", async () => {
@@ -1276,7 +1280,7 @@ describe("content frames, and the Business and Sending settings", () => {
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Emails to one person per day must be a whole number of at least 0\./);
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "4" });
-    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, perPersonDaily: 4, trackClicks: true });
+    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, perPersonDaily: 4, trackClicks: true, trackOpens: true });
     await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "0" });
     assert.equal(kernel.sending.perPersonDaily, 0);
     view = await shell.render(parseHash("#/settings/sending"));
@@ -1293,6 +1297,13 @@ describe("content frames, and the Business and Sending settings", () => {
     view = await shell.render(parseHash("#/settings/sending"));
     assert.ok(byId(view, "f-trackClicks").attrs.checked === undefined || byId(view, "f-trackClicks").attrs.checked === false, "off now");
     assert.match(textContent(byId(view, "sending-changes")), /Track link clicks turned off by Owner/);
+    // Issue #335: the open tracking box, on by default, beside it.
+    assert.ok(byId(view, "f-trackOpens").attrs.checked !== undefined && byId(view, "f-trackOpens").attrs.checked !== false, "on by default");
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", trackClicks: false, trackOpens: false });
+    assert.equal(kernel.sending.trackOpens, false);
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.ok(byId(view, "f-trackOpens").attrs.checked === undefined || byId(view, "f-trackOpens").attrs.checked === false, "off now");
+    assert.match(textContent(byId(view, "sending-changes")), /Track opens turned off by Owner/);
 
     for (const role of ["marketer", "staff"] as const) {
       const m = await pageSetup(role);
@@ -1300,6 +1311,7 @@ describe("content frames, and the Business and Sending settings", () => {
       assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-sending").length, 0, role);
       assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per email send.*2,000/s);
       assert.equal(textContent(byId(mv, "limit-perPersonDaily")), "20", role);
+      assert.equal(textContent(byId(mv, "track-opens")), "On", role);
     }
   });
 

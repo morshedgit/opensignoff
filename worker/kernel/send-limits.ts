@@ -14,6 +14,9 @@
 // - trackClicks (issue #309, engagement.ts): links in marketing email go
 //   through the kernel's click redirect. On unless an Owner turns it off;
 //   kept as 1 or 0 in the same change record.
+// - trackOpens (issue #335, engagement.ts): HTML marketing email carries a
+//   tiny signed image that reports an open. On unless an Owner turns it
+//   off; kept like trackClicks.
 // - perPersonDaily (issue #322): the most emails one person is sent in 24
 //   hours, over every plugin and item; 20 by default, 0 is off. The backstop
 //   for a chain cycle detection cannot see (events.ts, "Lineage"). An email
@@ -22,10 +25,14 @@ import { errorMessage, type KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
 import { notifyTeam } from "./team.ts";
 
-export type SendingSettings = { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number; perPersonDaily: number; trackClicks: boolean; updatedAt: string | null; updatedBy: string | null };
+export type SendingSettings = { sendRecipients: number; dailyMessages: number; pendingPerPlugin: number; perPersonDaily: number; trackClicks: boolean; trackOpens: boolean; updatedAt: string | null; updatedBy: string | null };
 export type SettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin" | "perPersonDaily";
 export const SETTING_NAMES: readonly SettingName[] = ["sendRecipients", "dailyMessages", "pendingPerPlugin", "perPersonDaily"];
 export const DEFAULT_TRACK_CLICKS = true;
+export const DEFAULT_TRACK_OPENS = true;
+// The on/off settings, kept in the change record as 1 or 0.
+export type SwitchName = "trackClicks" | "trackOpens";
+export const SWITCH_NAMES: readonly SwitchName[] = ["trackClicks", "trackOpens"];
 export const DEFAULT_SENDING_SETTINGS: Record<SettingName, number> = { sendRecipients: 2000, dailyMessages: 1000, pendingPerPlugin: 50, perPersonDaily: 20 };
 // Bounds a setting must stay within. Zero is not allowed for the first
 // three: an Owner who wants no sends rejects them, or removes the plugin.
@@ -52,17 +59,17 @@ export const nextUtcDay = (now: number) => utcDay(now) + DAY_MS;
 // Settings
 // ---------------------------------------------------------------------------
 
-type SettingsRow = { send_recipients: number; daily_messages: number; pending_per_plugin: number; per_person_daily: number; track_clicks: number; updated_at: string; updated_by: string };
+type SettingsRow = { send_recipients: number; daily_messages: number; pending_per_plugin: number; per_person_daily: number; track_clicks: number; track_opens: number; updated_at: string; updated_by: string };
 
 export async function sendingSettings(env: Pick<KernelEnv, "DB">): Promise<SendingSettings> {
   const db = await database(env);
-  const r = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, updated_at, updated_by FROM sending_settings WHERE id = 1").first<SettingsRow>();
-  if (!r) return { ...DEFAULT_SENDING_SETTINGS, trackClicks: DEFAULT_TRACK_CLICKS, updatedAt: null, updatedBy: null };
-  return { sendRecipients: r.send_recipients, dailyMessages: r.daily_messages, pendingPerPlugin: r.pending_per_plugin, perPersonDaily: r.per_person_daily, trackClicks: r.track_clicks === 1, updatedAt: r.updated_at, updatedBy: r.updated_by };
+  const r = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, track_opens, updated_at, updated_by FROM sending_settings WHERE id = 1").first<SettingsRow>();
+  if (!r) return { ...DEFAULT_SENDING_SETTINGS, trackClicks: DEFAULT_TRACK_CLICKS, trackOpens: DEFAULT_TRACK_OPENS, updatedAt: null, updatedBy: null };
+  return { sendRecipients: r.send_recipients, dailyMessages: r.daily_messages, pendingPerPlugin: r.pending_per_plugin, perPersonDaily: r.per_person_daily, trackClicks: r.track_clicks === 1, trackOpens: r.track_opens === 1, updatedAt: r.updated_at, updatedBy: r.updated_by };
 }
 
-// `trackClicks` is recorded as 1 (on) or 0 (off).
-export type LimitChange = { at: string; by: string; byName: string | null; setting: SettingName | "trackClicks"; from: number; to: number; raised: boolean };
+// `trackClicks` and `trackOpens` are recorded as 1 (on) or 0 (off).
+export type LimitChange = { at: string; by: string; byName: string | null; setting: SettingName | SwitchName; from: number; to: number; raised: boolean };
 
 // The newest changes first, for the Settings screen.
 export async function limitChanges(env: Pick<KernelEnv, "DB">, limit = 20): Promise<LimitChange[]> {
@@ -93,24 +100,27 @@ const whole = (v: unknown, name: SettingName): number =>
 export async function setSendingSettings(env: Pick<KernelEnv, "DB">, input: unknown, userId: string): Promise<{ settings: SendingSettings; changes: LimitChange[] }> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) bad("settings must be an object");
   const i = input as Record<string, unknown>;
-  for (const k of Object.keys(i)) if (!(SETTING_NAMES as readonly string[]).includes(k) && k !== "trackClicks") bad(`unknown field ${k}`);
-  if (i.trackClicks !== undefined && typeof i.trackClicks !== "boolean") bad("trackClicks must be true or false");
+  for (const k of Object.keys(i)) if (!(SETTING_NAMES as readonly string[]).includes(k) && !(SWITCH_NAMES as readonly string[]).includes(k)) bad(`unknown field ${k}`);
+  for (const n of SWITCH_NAMES) if (i[n] !== undefined && typeof i[n] !== "boolean") bad(`${n} must be true or false`);
   const before = await sendingSettings(env);
   const next = { ...before };
   for (const n of SETTING_NAMES) if (i[n] !== undefined) next[n] = whole(i[n], n);
-  if (typeof i.trackClicks === "boolean") next.trackClicks = i.trackClicks;
+  for (const n of SWITCH_NAMES) {
+    const v = i[n];
+    if (typeof v === "boolean") next[n] = v;
+  }
   // Every setting as a number, as the change record keeps it.
-  const num = (s: SendingSettings, n: LimitChange["setting"]) => (n === "trackClicks" ? Number(s.trackClicks) : s[n]);
-  const changed = ([...SETTING_NAMES, "trackClicks"] as const).filter((n) => num(next, n) !== num(before, n));
+  const num = (s: SendingSettings, n: LimitChange["setting"]) => (n === "trackClicks" || n === "trackOpens" ? Number(s[n]) : s[n]);
+  const changed = [...SETTING_NAMES, ...SWITCH_NAMES].filter((n) => num(next, n) !== num(before, n));
   if (changed.length === 0) return { settings: before, changes: [] };
   const db = await database(env);
   const now = new Date().toISOString();
   await db.batch([
     db
       .prepare(
-        "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, per_person_daily = excluded.per_person_daily, track_clicks = excluded.track_clicks, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+        "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, track_opens, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, per_person_daily = excluded.per_person_daily, track_clicks = excluded.track_clicks, track_opens = excluded.track_opens, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
       )
-      .bind(next.sendRecipients, next.dailyMessages, next.pendingPerPlugin, next.perPersonDaily, Number(next.trackClicks), now, userId),
+      .bind(next.sendRecipients, next.dailyMessages, next.pendingPerPlugin, next.perPersonDaily, Number(next.trackClicks), Number(next.trackOpens), now, userId),
     ...changed.map((n) => db.prepare("INSERT INTO sending_limit_changes (id, at, by, setting, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), now, userId, n, num(before, n), num(next, n))),
   ]);
   for (const n of changed) if (isRaise(n, num(before, n), num(next, n))) console.log(`sending limit ${n} raised from ${num(before, n)} to ${num(next, n)} by ${userId}`);
