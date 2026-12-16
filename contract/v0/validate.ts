@@ -917,6 +917,9 @@ function checkManifest(m: Manifest, add: Add): void {
   const actions = new Map(m.actions.map((a) => [a.name, a]));
   (m.workflows ?? []).forEach((w, i) =>
     w.steps.forEach((step, j) => {
+      // A Workflow sleeps at most 365 days; the schema's pattern allows up
+      // to 9999 weeks.
+      if ("sleep" in step && sleepDays(step.sleep) > 365) add("manifest.workflow-sleep", F, `/workflows/${i}/steps/${j}/sleep`, `"${step.sleep}" is longer than 365 days, the longest a workflow waits`);
       if (!("call" in step)) return;
       const target = actions.get(step.call);
       if (!target) add("manifest.workflow-call", F, `/workflows/${i}/steps/${j}/call`, `no action named "${step.call}"`);
@@ -1346,6 +1349,13 @@ function hostCovers(allowed: string, host: string): boolean {
 }
 
 // Five numeric cron fields: minute, hour, day of month, month, day of week.
+// A workflow `sleep` ("18 days") in days; 0 when it does not match (the
+// schema reports that).
+function sleepDays(text: string): number {
+  const m = /^([1-9][0-9]{0,3}) (second|minute|hour|day|week)s?$/.exec(text);
+  return m ? (Number(m[1]) * { second: 1, minute: 60, hour: 3600, day: 86_400, week: 604_800 }[m[2] as "day"]) / 86_400 : 0;
+}
+
 const CRON_FIELDS: [string, number, number][] = [
   ["minute", 0, 59],
   ["hour", 0, 23],

@@ -8,8 +8,8 @@ import { PLUGIN_LIMITS } from "./plugin-limits.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { bindingsFor, effectiveScopes, experienceFile, migrationFiles, SCOPES, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import { CallWindow, channelRefusal, EXPERIENCE_OPS, fileSaveRefusal, type ChannelCall } from "./experience.ts";
+import { bindingsFor, effectiveScopes, experienceFile, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CallWindow, channelRefusal, EXPERIENCE_OPS, fileSaveRefusal, readOnlyBindings, type ChannelCall } from "./experience.ts";
 import { contactInputOf, saveContactByUser } from "./contact-save.ts";
 import { AddressKept, ContactUnknown } from "./crm.ts";
 import type { Role } from "./identity.ts";
@@ -937,10 +937,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const base = fromCache ? loaded.base : stubBase(manifest);
     let bindings = fromCache ? loaded.bindings.get(readOnly) : undefined;
     if (!bindings) {
-      const scopes = readOnly ? effectiveScopes(manifest.scopes).filter((s) => READ_SCOPES.has(s)) : manifest.scopes;
-      bindings = bindingsFor(scopes);
-      // GATE.status only reads where an item's approval stands.
-      if (readOnly && effectiveScopes(manifest.scopes).includes("gate.send")) bindings.GATE = ["status"];
+      bindings = readOnly ? readOnlyBindings(manifest.scopes) : bindingsFor(manifest.scopes);
       if (fromCache) loaded.bindings.set(readOnly, bindings);
     }
     for (const [binding, methods] of Object.entries(bindings)) {
@@ -982,7 +979,6 @@ function stubBase(manifest: Manifest): StubBase {
 // The scopes a read-only call keeps: reads inside the workspace (contacts,
 // the timeline, the store, and GATE.status). No network read either: a GET
 // can carry data out.
-const READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
 
 // The validator cannot see the compiled module, so the loader checks that
 // worker.ts handles exactly the manifest's actions (contract section 12).

@@ -32,7 +32,7 @@ import * as crm from "./crm.ts";
 import { searchContacts } from "./contact-search.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import * as things from "./things.ts";
-import { getThing, listThings } from "./store.ts";
+import { getThing, listOptionsProblem, listThings } from "./store.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
@@ -358,6 +358,8 @@ export class StoreStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async list(kind: string, options?: { text?: string; where?: Record<string, string | number | boolean>; linkedTo?: string; after?: string; limit?: number }) {
     await admit(this.env, this.ctx.props, "STORE", "list");
     await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
+    const problem = listOptionsProblem(options);
+    if (problem) throw new Error(`store.list-options: ${problem}`);
     return storeCall(async () => {
       await things.kindNamed(this.env, kind);
       const r = await listThings(this.env, kind, { order: "updated", ...(options ?? {}), limit: Math.min(options?.limit ?? 50, 100) });

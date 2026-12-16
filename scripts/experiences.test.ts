@@ -87,6 +87,29 @@ function nomedia(): Bundle {
   };
 }
 
+// Issue #325: a contact panel that reads the plugin's own contact fields
+// (the read half of crm.fields.write), and holds approvals.request, which
+// gives a frame nothing.
+function keeper(): Bundle {
+  return {
+    "manifest.json": JSON.stringify({
+      contractVersion: "0.7",
+      name: "keeper",
+      displayName: "Keeper",
+      version: "1.0.0",
+      description: "Keeps a tier on contacts.",
+      author: { name: "morshedgit" },
+      scopes: ["crm.contacts.read", "crm.fields.write", "approvals.request"],
+      contactFields: [{ name: "tier", title: "Tier", type: "text" }],
+      actions: [{ name: "keep", kind: "command", description: "Keeps a tier.", inputSchema: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } } }],
+      experiences: [{ id: "tier", title: "Tier", mount: "contact.panel" }],
+    }),
+    "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }),
+    "worker.ts": `export default { actions: { async keep(input: any, ctx: any) { return ctx.env.CRM.setContactFields(input.id, { tier: "gold" }); } } };`,
+    "experiences/tier.js": `opensignoff.ready();`,
+  };
+}
+
 const codes = (r: ReturnType<typeof validateBundle>) => r.errors.map((e) => e.code);
 
 describe("the validator", () => {
@@ -154,7 +177,7 @@ describe("on a kernel", () => {
     A = api(k);
     owner = await A.setup();
     staff = await A.addUser(owner, "staff", "staff@example.test");
-    for (const b of [gallery(), nomedia()]) {
+    for (const b of [gallery(), nomedia(), keeper()]) {
       const res = await k.post("/test/plugins/install", { bundle: b });
       assert.equal(res.status, 202, JSON.stringify(res.body));
       const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: owner.user.id });
@@ -178,7 +201,7 @@ describe("on a kernel", () => {
     assert.equal(r.status, 200);
     assert.deepEqual(
       r.body.experiences.map((e: { plugin: string; id: string; mount: string }) => `${e.plugin}/${e.id}@${e.mount}`).sort(),
-      ["gallery/gallery@media.view", "gallery/notes@contact.panel", "nomedia/card@contact.panel"],
+      ["gallery/gallery@media.view", "gallery/notes@contact.panel", "keeper/tier@contact.panel", "nomedia/card@contact.panel"],
     );
   });
 
@@ -239,6 +262,22 @@ describe("on a kernel", () => {
     assert.equal(r.body.error.code, "experience.scope");
     const s = await call(owner, "nomedia", "card", { op: "STORE.list", args: ["x.y"] });
     assert.equal(s.body.error.code, "experience.scope");
+  });
+
+  test("the read half of crm.fields.write works in a frame; approvals and field writes do not exist there (issue #325)", async () => {
+    const kept = await k.post("/test/plugins/keeper/actions/keep", { input: { id: contactId } });
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    const r = await call(staff, "keeper", "tier", { op: "CRM.getContactFields", args: [contactId] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.result, { tier: "gold" });
+    // The plugin holds crm.fields.write, approvals.request and
+    // crm.contacts.read, but no timeline, media, store or gate scope.
+    for (const op of ["CRM.getHistory", "MEDIA.getFileFields", "STORE.list", "GATE.status"]) {
+      const no = await call(owner, "keeper", "tier", { op, args: [contactId] });
+      assert.equal(no.status, 403, op);
+      assert.equal(no.body.error.code, "experience.scope", op);
+    }
+    for (const op of ["APPROVALS.list", "APPROVALS.request", "CRM.setContactFields"]) assert.equal((await call(owner, "keeper", "tier", { op, args: [] })).status, 400, op);
   });
 
   test("only the allow-listed calls exist", async () => {

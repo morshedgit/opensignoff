@@ -26,7 +26,7 @@ import { getUser, listUsers, type Role } from "./identity.ts";
 import { notifyUsers } from "./team.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
-import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, testSleepMs } from "./time.ts";
+import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, sleepFromMs, sleepFromProblem, testSleepMs } from "./time.ts";
 import { endGateTicket } from "./sends.ts";
 import { runFlow, startFlowsFor, type FlowRunParams } from "./flows.ts";
 import type { FlowOutcome } from "./flow-walk.ts";
@@ -117,6 +117,10 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
 // ---------------------------------------------------------------------------
 
 export type Step = { sleep: string } | { sleepFrom: string } | { call: string };
+// The most a call step's result may be, as JSON, to pass on as the next
+// call's `_prev`: well under a Workflow step's 1 MiB result, with room for
+// the run's input (16384 characters) beside it.
+export const PREV_MAX_CHARS = 64 * 1024;
 // `cause` is set when an event handler started the run: every call step then
 // carries the handler's causation chain (events.ts).
 // `startedBy` is the workspace user whose action started the run (issue
@@ -185,7 +189,10 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
     const log = (name: string, kind: string, message: string, data: Record<string, unknown> = {}) =>
       step.do(name, async () => runLog(this.env, plugin, kind, message, { instanceId: id, workflow, ...data }));
     await log("log start", "workflow.started", `Workflow ${workflow} started with ${n} steps.`);
+      // The last call's result, for a next call whose action declares _prev
+      // (or how long it was, when too long to pass on).
       let prev: unknown = undefined;
+      let prevTooLarge = 0;
       for (let i = 0; i < steps.length; i++) {
         const s = steps[i];
         const blocked = await step.do(`check ${i}`, async () => stillAllowed(this.env, plugin, workflow, id));
@@ -198,35 +205,52 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
         if ("sleep" in s) {
           await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
           await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting ${s.sleep}.`, { step: i + 1 });
-          await step.sleep(`sleep ${i}`, testSleepMs(parseDuration(s.sleep) ?? 1000, this.env));
+          await step.sleep(`sleep ${i}`, testSleepMs(Math.min(MAX_WAIT_MS, parseDuration(s.sleep) ?? 1000), this.env));
           continue;
         }
         if ("sleepFrom" in s) {
+          // WORKFLOWS.start refused an input without a duration or a time
+          // here (sleepFromProblem). Worked out once, in a step, so a replay
+          // after the sleep waits the same.
           const raw = input[s.sleepFrom];
-          const ms = typeof raw === "string" ? (parseDuration(raw) ?? (Number.isFinite(Date.parse(raw)) ? Math.max(1000, Math.min(MAX_WAIT_MS, Date.parse(raw) - Date.now())) : null)) : null;
-          if (ms !== null) {
-            await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-            await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting until ${String(raw).slice(0, 60)}.`, { step: i + 1 });
-            await step.sleep(`sleep ${i}`, testSleepMs(ms, this.env));
-          }
+          const ms = await step.do(`wait ${i}`, async () => sleepFromMs(raw) ?? 1000);
+          await step.do(`phase ${i} sleeping`, async () => setPhase(this.env, id, "sleeping"));
+          await log(`log ${i} sleep`, "workflow.waiting", `${where(i)}: waiting ${parseDuration(raw) !== null ? String(raw) : `until ${String(raw)}`}${ms === MAX_WAIT_MS ? " (365 days at most)" : ""}.`, { step: i + 1 });
+          await step.sleep(`sleep ${i}`, testSleepMs(ms, this.env));
           continue;
         }
         // A call that sends gets a gated ticket and returns; the run does not
         // wait for the ticket's decision.
         const stepInput = prev;
-        const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string; resultJson?: string }> => {
+        const tooLarge = prevTooLarge;
+        const r = await step.do(`call ${i} ${s.call}`, ONCE, async (): Promise<{ failed?: string; resultJson?: string; resultTooLarge?: number; prevRefused?: true }> => {
           await setPhase(this.env, id, "running");
           try {
             const m = await plugins(this.env, plugin).manifest();
             const act = m?.actions.find((a) => a.name === s.call);
-            const acceptsPrev = stepInput !== undefined && !!act && Object.hasOwn((act.inputSchema?.properties ?? {}) as Record<string, unknown>, "_prev");
-            const payload = acceptsPrev ? { ...input, _prev: stepInput } : input;
+            const declaresPrev = !!act && Object.hasOwn((act.inputSchema?.properties ?? {}) as Record<string, unknown>, "_prev");
+            // The step before returned more than a step passes on: the action
+            // that asked for it does not run without it.
+            if (declaresPrev && tooLarge > 0) return { prevRefused: true };
+            const payload = declaresPrev && stepInput !== undefined ? { ...input, _prev: stepInput } : input;
             const res = await plugins(this.env, plugin).callAction(s.call, payload, { origin: "workflow" }, cause, startedBy);
-            return res.ok ? { ...(res.result !== undefined ? { resultJson: JSON.stringify(res.result) } : {}) } : { failed: res.error };
+            if (!res.ok) return { failed: res.error };
+            if (res.result === undefined) return {};
+            const json = JSON.stringify(res.result);
+            // A step's result is kept by Workflows, at most 1 MiB; a result
+            // over PREV_MAX_CHARS is not kept, so it never fails the step.
+            return json.length > PREV_MAX_CHARS ? { resultTooLarge: json.length } : { resultJson: json };
           } catch (err) {
             return { failed: errorMessage(err) };
           }
         });
+        if (r.prevRefused) {
+          const error = `the step before returned ${tooLarge} characters as JSON, more than the ${PREV_MAX_CHARS} a workflow passes on as _prev`;
+          const out = { outcome: "failed" as const, step: i, error };
+          await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
+          await log(`log ${i} failed`, "workflow.failed", `${where(i)}: action ${s.call} did not run, so the workflow ended: ${error}.`, { step: i + 1 });
+          return out;
+        }
         if (r.failed !== undefined) {
           const out = { outcome: "failed" as const, step: i, error: r.failed };
           await step.do(`phase ${i} failed`, async () => setPhase(this.env, id, "done", out));
@@ -237,6 +261,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
           return out;
         }
         prev = r.resultJson !== undefined ? JSON.parse(r.resultJson) : undefined;
+        prevTooLarge = r.resultTooLarge ?? 0;
         await log(`log ${i} call`, "workflow.ran", `${where(i)}: ran action ${s.call}.`, { step: i + 1, action: s.call });
       }
     await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
@@ -254,6 +279,8 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new WorkflowInputError("input must be an object");
   if (JSON.stringify(input).length > 16_384) throw new WorkflowInputError("input must be at most 16384 characters as JSON");
+  const waits = sleepFromProblem(wf.steps, input as Record<string, unknown>);
+  if (waits) throw new WorkflowInputError(waits);
   if (options?.key !== undefined && (typeof options.key !== "string" || options.key === "" || options.key.length > 200)) throw new WorkflowInputError("key must be 1 to 200 characters");
   const instanceId = options?.key !== undefined ? `w-${await sha256(`${plugin}\n${name}\n${options.key}`)}` : `w-${crypto.randomUUID()}`;
   const db = await database(env);

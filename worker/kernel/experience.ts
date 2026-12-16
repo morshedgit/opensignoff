@@ -18,7 +18,7 @@
 //     the plugin log.
 // The app draws the "From the plugin" strip outside the frame and falls back
 // to its own screen when the frame fails (src/shell/experience.ts).
-import { bindingsFor, effectiveScopes, EXPERIENCE_SCRIPT_BREAK, type ExperienceDecl, type Manifest } from "../../contract/v0/validate.ts";
+import { bindingsFor, effectiveScopes, EXPERIENCE_SCRIPT_BREAK, SCOPES, type ExperienceDecl, type Manifest } from "../../contract/v0/validate.ts";
 import type { ExperienceOp } from "../../contract/v0/types.ts";
 import type { Role } from "./identity.ts";
 
@@ -39,7 +39,6 @@ export const EXPERIENCE_OPS: Record<ExperienceOp, { binding: string; method: str
   "STORE.list": { binding: "STORE", method: "list", roles: ANY },
   "STORE.get": { binding: "STORE", method: "get", roles: ANY },
   "GATE.status": { binding: "GATE", method: "status", roles: ANY },
-  "APPROVALS.list": { binding: "APPROVALS", method: "list", roles: ANY },
 };
 export const isExperienceOp = (op: unknown): op is ExperienceOp => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
 
@@ -105,15 +104,31 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
     return null;
   }
   const op = EXPERIENCE_OPS[call.op];
-  const granted = bindingsFor(effectiveScopes(m.scopes).filter((s) => READS.has(s)));
-  if (!granted[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
+  if (!readOnlyBindings(m.scopes)[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
   if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
   return null;
 }
-// The read-only scopes a frame's read ops may use; never a write, a send or
-// the network, whatever else the plugin holds (each op in EXPERIENCE_OPS is a
-// read method only).
-const READS = new Set(["media.read", "media.fields", "crm.contacts.read", "crm.fields.write", "crm.timeline.read", "store.read", "gate.send", "approvals.request"]);
+
+// The stubs a frame's reads and a card's view get. The supervisor mints
+// exactly these, so the allow-list above and the stubs agree: the stubs of
+// the read scopes (never the network), plus the read half of three scopes
+// that also write. Never a write, a send or an emit, whatever else the
+// plugin holds.
+const READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
+const READ_HALVES: Record<string, readonly [binding: string, method: string]> = {
+  "gate.send": ["GATE", "status"],
+  "crm.fields.write": ["CRM", "getContactFields"],
+  "media.fields": ["MEDIA", "getFileFields"],
+};
+export function readOnlyBindings(scopes: readonly string[]): Record<string, string[]> {
+  const held = effectiveScopes(scopes);
+  const out = bindingsFor(held.filter((s) => READ_SCOPES.has(s)));
+  for (const s of held) {
+    const half = READ_HALVES[s];
+    if (half) out[half[0]] = [...new Set([...(out[half[0]] ?? []), half[1]])].sort();
+  }
+  return out;
+}
 
 // Issue #297: who may save a new version of a file from an editor: the
 // upload's roles. Checked on the server with the mount and the scope.
