@@ -1261,11 +1261,28 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
 // Issue #309: what a send card says about link tracking, frozen at the
 // ask: a marketing item asked while the Owner's setting was on has its
 // links tracked.
-export function linkTrackingText(trackClicks: boolean, purpose: unknown): string {
+//
+// Issue #336: a transactional item is tracked only when the Owner's "track
+// clicks and opens on transactional email" was on at the ask too
+// (`trackTransactional`), and its card says so in its own words.
+const TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
+export function linkTrackingText(trackClicks: boolean, purpose: unknown, trackTransactional?: unknown): string {
+  const tx = purpose === "transactional";
   if (trackClicks) {
-    return "Links are tracked: each link in the email goes through a short redirect on your site that records the click, then opens the link as sent. The unsubscribe link is never tracked. Turning link tracking off in Settings stops it for this approval too.";
+    return `Links are tracked${tx ? " on this transactional email" : ""}: each link in the email goes through a short redirect on your site that records the click, then opens the link as sent. The unsubscribe link is never tracked. Turning link tracking${tx ? ", or tracking on transactional email," : ""} off in Settings stops it for this approval too.`;
   }
-  return purpose === "transactional" ? "Links are not tracked: transactional email never is." : "Links are not tracked: link tracking was off in Settings when this was asked.";
+  if (tx) return `Links are not tracked on this transactional email: ${trackTransactional === true ? "link tracking was off in Settings when this was asked." : TRANSACTIONAL_OFF}`;
+  return "Links are not tracked: link tracking was off in Settings when this was asked.";
+}
+// Issue #335: what a send card says about open tracking, frozen at the ask
+// the same way.
+export function openTrackingText(trackOpens: boolean, purpose: unknown, trackTransactional?: unknown): string {
+  const tx = purpose === "transactional";
+  if (trackOpens) {
+    return `Opens are tracked${tx ? " on this transactional email" : ""}: the HTML email carries a tiny image from your site that records when it is loaded. It is a rough signal: some mail apps load images ahead of time, so everything looks opened, and others block them. The plain-text part has none. Turning open tracking${tx ? ", or tracking on transactional email," : ""} off in Settings stops it for this approval too.`;
+  }
+  if (tx) return `Opens are not tracked on this transactional email: ${trackTransactional === true ? "open tracking was off in Settings when this was asked." : TRANSACTIONAL_OFF}`;
+  return "Opens are not tracked: open tracking was off in Settings when this was asked.";
 }
 // Issue #276: the most pages a form.sent trigger may name. Issue #308: the
 // most values one filter field may list.

@@ -77,7 +77,7 @@ import {
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-Y63JDXFZ.js";
+} from "./shared-4AAFDDTZ.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };

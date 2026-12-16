@@ -8611,7 +8611,7 @@ var scopes_default = {
         "crm.contacts.read"
       ],
       own: "gate.send",
-      description: "The email provider reported that an email the kernel sent was opened (a signed provider event naming its message id; the kernel has no open pixel of its own). Unreliable: mail apps load images ahead of time, or never, so an open can be reported for an email nobody read and missed for one that was read. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }.",
+      description: "An email the kernel sent was opened: its HTML part's open image loaded (a marketing email, with the workspace setting track opens on, the default), or the email provider reported it in a signed event naming its message id. Once per email, whichever comes first. A rough signal: some mail apps load images ahead of time, so an email nobody read looks opened, and others block images, so one that was read does not. Branch on email.clicked instead. The payload is { contactId, item, step, sendId, approvalId }.",
       trigger: {
         contact: "contactId",
         fields: [
@@ -10479,11 +10479,22 @@ function triggerEntry(type, emitters) {
   }
   return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name };
 }
-function linkTrackingText(trackClicks, purpose) {
+var TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
+function linkTrackingText(trackClicks, purpose, trackTransactional) {
+  const tx = purpose === "transactional";
   if (trackClicks) {
-    return "Links are tracked: each link in the email goes through a short redirect on your site that records the click, then opens the link as sent. The unsubscribe link is never tracked. Turning link tracking off in Settings stops it for this approval too.";
+    return `Links are tracked${tx ? " on this transactional email" : ""}: each link in the email goes through a short redirect on your site that records the click, then opens the link as sent. The unsubscribe link is never tracked. Turning link tracking${tx ? ", or tracking on transactional email," : ""} off in Settings stops it for this approval too.`;
   }
-  return purpose === "transactional" ? "Links are not tracked: transactional email never is." : "Links are not tracked: link tracking was off in Settings when this was asked.";
+  if (tx) return `Links are not tracked on this transactional email: ${trackTransactional === true ? "link tracking was off in Settings when this was asked." : TRANSACTIONAL_OFF}`;
+  return "Links are not tracked: link tracking was off in Settings when this was asked.";
+}
+function openTrackingText(trackOpens, purpose, trackTransactional) {
+  const tx = purpose === "transactional";
+  if (trackOpens) {
+    return `Opens are tracked${tx ? " on this transactional email" : ""}: the HTML email carries a tiny image from your site that records when it is loaded. It is a rough signal: some mail apps load images ahead of time, so everything looks opened, and others block them. The plain-text part has none. Turning open tracking${tx ? ", or tracking on transactional email," : ""} off in Settings stops it for this approval too.`;
+  }
+  if (tx) return `Opens are not tracked on this transactional email: ${trackTransactional === true ? "open tracking was off in Settings when this was asked." : TRANSACTIONAL_OFF}`;
+  return "Opens are not tracked: open tracking was off in Settings when this was asked.";
 }
 var TRIGGER_PATHS_MAX = 20;
 var TRIGGER_VALUES_MAX = 20;
@@ -11715,6 +11726,26 @@ var KERNEL_MIGRATIONS = [
       `CREATE INDEX sends_contact_at ON sends (contact_id, at) WHERE status IN ('sending', 'sent', 'unknown')`,
       `CREATE INDEX sends_event ON sends (event_id, plugin) WHERE event_id IS NOT NULL`
     ]
+  },
+  {
+    // Issue #335: the Owner's "track opens" setting (on unless turned off),
+    // and whether an item's approval was asked with it on (the card says
+    // so; delivery adds the open image only then). An open from the image
+    // is kept in send_engagement as 'opened', like a provider's, so a send
+    // is reported opened once whichever comes first.
+    name: "0050_open_tracking",
+    statements: [
+      `ALTER TABLE sending_settings ADD COLUMN track_opens INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE item_approvals ADD COLUMN track_opens INTEGER NOT NULL DEFAULT 0`
+    ]
+  },
+  {
+    // Issue #336: the Owner's "track clicks and opens on transactional
+    // email" setting, off unless turned on. Whether an item was asked with
+    // it on is kept in its ticket (and in item_approvals.track_clicks and
+    // track_opens, as for marketing email).
+    name: "0051_track_transactional",
+    statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`]
   }
 ];
 var BASELINE = "0043_schema";
@@ -13043,6 +13074,27 @@ async function getHistory(env, contactId, options) {
   return rows.results.map(toHistory);
 }
 
+// worker/kernel/public-routes.ts
+var PUBLIC_ROUTES = [
+  { method: "GET", path: "/_os/m/:fileId/:version/:name", serves: "a file version an approved page or email uses", link: "content" },
+  { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path", link: "control" },
+  { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)", link: "control" },
+  { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target", link: "control" },
+  { method: "GET", path: "/_os/c/:token", serves: "a tracked link in an email: records the click and redirects to the link that was sent", link: "control" },
+  { method: "GET", path: "/_os/o/:token", serves: "the open image in an HTML email: records the open and answers a 1x1 transparent image", link: "control" },
+  { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces, complaints, deliveries and opens)", link: "control" },
+  { method: "GET", path: "/*", serves: "the published page at exactly this path", link: "content" }
+];
+var CONTROL_PREFIXES = [...new Set(PUBLIC_ROUTES.filter((r3) => r3.link === "control").map((r3) => r3.path.replace(/[:*].*$/, "")))];
+function isControlPath(pathname) {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+  }
+  return CONTROL_PREFIXES.some((p) => pathname.startsWith(p) || decoded.startsWith(p));
+}
+
 // worker/kernel/engagement.ts
 var CLICK_PATH = "/_os/c/";
 var LABEL = "opensignoff-click-v1";
@@ -13066,9 +13118,15 @@ var canonical16 = (s3) => {
   const b3 = unb64url(s3);
   return b3 && b3.length === 16 && b64url2(b3) === s3 ? b3 : null;
 };
-async function mac(env, sendId, index, lastDay) {
-  return new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, LABEL), message(sendId, index, lastDay))).slice(0, 16);
+async function sign16(env, label, msg) {
+  return new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, label), msg)).slice(0, 16);
 }
+var mac = (env, sendId, index, lastDay) => sign16(env, LABEL, message(sendId, index, lastDay));
+var same16 = (a2, b3) => {
+  let diff = 0;
+  for (let i4 = 0; i4 < 16; i4++) diff |= a2[i4] ^ b3[i4];
+  return diff === 0;
+};
 async function signClick(env, sendId, index, lastDay) {
   if (!UUID2.test(sendId)) throw new Error("a send id is a UUID");
   return `${b64url2(uuidBytes(sendId))}.${index}.${lastDay}.${b64url2(await mac(env, sendId, index, lastDay))}`;
@@ -13082,12 +13140,37 @@ async function verifyClick(env, token, now = Date.now()) {
   const sendId = bytesUuid(id);
   const index = Number(m[2]);
   const lastDay = Number(m[3]);
-  const want = await mac(env, sendId, index, lastDay);
-  let diff = 0;
-  for (let i4 = 0; i4 < 16; i4++) diff |= want[i4] ^ sig[i4];
-  if (diff !== 0) return null;
+  if (!same16(await mac(env, sendId, index, lastDay), sig)) return null;
   if (Math.floor(now / DAY_MS) > lastDay) return null;
   return { sendId, index };
+}
+var OPEN_PATH = "/_os/o/";
+var OPEN_LABEL = "opensignoff-open-v1";
+var OPEN_RE = /^([A-Za-z0-9_-]{22})\.([1-9][0-9]{0,5})\.([A-Za-z0-9_-]{22})$/;
+var openMessage = (sendId, lastDay) => new TextEncoder().encode(`v1
+open
+${sendId}
+${lastDay}`);
+async function signOpen(env, sendId, lastDay) {
+  if (!UUID2.test(sendId)) throw new Error("a send id is a UUID");
+  return `${b64url2(uuidBytes(sendId))}.${lastDay}.${b64url2(await sign16(env, OPEN_LABEL, openMessage(sendId, lastDay)))}`;
+}
+async function verifyOpen(env, token, now = Date.now()) {
+  const m = token.length <= 80 ? OPEN_RE.exec(token) : null;
+  if (!m) return null;
+  const id = canonical16(m[1]);
+  const sig = canonical16(m[3]);
+  if (!id || !sig) return null;
+  const sendId = bytesUuid(id);
+  const lastDay = Number(m[2]);
+  if (!same16(await sign16(env, OPEN_LABEL, openMessage(sendId, lastDay)), sig)) return null;
+  if (Math.floor(now / DAY_MS) > lastDay) return null;
+  return sendId;
+}
+var openImage = (origin, token) => `<img src="${origin}${OPEN_PATH}${token}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`;
+function withOpenImage(html, img) {
+  const at = [...html.matchAll(/<\/body/gi)].pop()?.index ?? -1;
+  return at < 0 ? html + img : html.slice(0, at) + img + html.slice(at);
 }
 var ENTITIES = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
 function decodeHref(v) {
@@ -13109,7 +13192,7 @@ function trackable(raw, origin) {
     return null;
   }
   if (u2.protocol !== "http:" && u2.protocol !== "https:") return null;
-  if (u2.origin === origin && (u2.pathname === "/_os" || u2.pathname.startsWith("/_os/"))) return null;
+  if (u2.origin === origin && isControlPath(u2.pathname)) return null;
   let decoded = v;
   try {
     decoded = decodeURIComponent(v);
@@ -13164,15 +13247,26 @@ async function storeLinks(env, sendId, links, now = Date.now()) {
 }
 async function trackedEmail(env, o3) {
   const origin = publicOrigin(env);
-  if (o3.purpose !== "marketing" || !o3.approvedWithTracking || !o3.trackingOn || !origin || !env.VAULT_KEY?.trim()) return { html: o3.html, text: o3.text };
-  try {
-    const r3 = await rewriteLinks(env, { sendId: o3.sendId, origin, html: o3.html, text: o3.text });
-    await storeLinks(env, o3.sendId, r3.links);
-    return { html: r3.html, text: r3.text };
-  } catch (err2) {
-    console.error(`send ${o3.sendId}: the links could not be tracked, so they go as written: ${errorMessage(err2)}`);
-    return { html: o3.html, text: o3.text };
+  if (o3.purpose !== "marketing" && !o3.transactional || !origin || !env.VAULT_KEY?.trim()) return { html: o3.html, text: o3.text };
+  let out = { html: o3.html, text: o3.text };
+  if (o3.clicks) {
+    try {
+      const r3 = await rewriteLinks(env, { sendId: o3.sendId, origin, html: o3.html, text: o3.text, now: o3.now });
+      await storeLinks(env, o3.sendId, r3.links);
+      out = { html: r3.html, text: r3.text };
+    } catch (err2) {
+      console.error(`send ${o3.sendId}: the links could not be tracked, so they go as written: ${errorMessage(err2)}`);
+    }
   }
+  if (o3.opens && out.html.trim() !== "") {
+    try {
+      const lastDay = Math.floor((o3.now ?? Date.now()) / DAY_MS) + CLICK_TTL_DAYS;
+      out = { ...out, html: withOpenImage(out.html, openImage(origin, await signOpen(env, o3.sendId, lastDay))) };
+    } catch (err2) {
+      console.error(`send ${o3.sendId}: the open image could not be added, so it goes without: ${errorMessage(err2)}`);
+    }
+  }
+  return out;
 }
 var CLICK_TARGET = /^\/_os\/c\/([A-Za-z0-9._-]{1,80})$/;
 function redirectHeaders(location2) {
@@ -13215,6 +13309,35 @@ async function handleClick(env, token, o3) {
     console.error(`click on send ${who.sendId}: not recorded: ${errorMessage(err2)}`);
   }
   return res;
+}
+var OPEN_TARGET = /^\/_os\/o\/([A-Za-z0-9._-]{1,80})$/;
+var OPEN_GIF = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), (c2) => c2.charCodeAt(0));
+function openImageHeaders() {
+  return {
+    "content-type": "image/gif",
+    "cache-control": "no-store, no-cache, must-revalidate, max-age=0",
+    pragma: "no-cache",
+    expires: "0",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer"
+  };
+}
+var openImageResponse = () => new Response(OPEN_GIF, { headers: openImageHeaders() });
+async function handleOpen(env, token, now = Date.now()) {
+  try {
+    const sendId = await verifyOpen(env, token, now);
+    if (!sendId) return;
+    const db = await database(env);
+    const s3 = await db.prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, lineage FROM sends WHERE id = ? AND status IN ('sent', 'unknown')").bind(sendId).first();
+    if (!s3) return;
+    const at = new Date(now).toISOString();
+    const r3 = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'opened', ?)").bind(s3.id, at).run();
+    if (r3.meta.changes === 0) return;
+    const ev = await emitCoreEvent(env, "email.opened", base(s3.id, s3), s3.plugin, null, void 0, parseLineage(s3.lineage));
+    await recordAgainst(env, "email.opened", s3, ev?.eventId ?? null, at);
+  } catch (err2) {
+    console.error(`open: not recorded: ${errorMessage(err2)}`);
+  }
 }
 function linkWithoutQuery(url) {
   const u2 = new URL(url);
@@ -15876,6 +15999,10 @@ var NO_CHANNEL_REASON = "No email channel is connected yet, so nothing was sent.
 // worker/kernel/send-limits.ts
 var SETTING_NAMES = ["sendRecipients", "dailyMessages", "pendingPerPlugin", "perPersonDaily"];
 var DEFAULT_TRACK_CLICKS = true;
+var DEFAULT_TRACK_OPENS = true;
+var DEFAULT_TRACK_TRANSACTIONAL = false;
+var SWITCH_NAMES = ["trackClicks", "trackOpens", "trackTransactional"];
+var isSwitch = (n3) => SWITCH_NAMES.includes(n3);
 var DEFAULT_SENDING_SETTINGS = { sendRecipients: 2e3, dailyMessages: 1e3, pendingPerPlugin: 50, perPersonDaily: 20 };
 var SETTING_MAX = { sendRecipients: 1e6, dailyMessages: 1e6, pendingPerPlugin: 1e4, perPersonDaily: 1e3 };
 var SETTING_MIN = { sendRecipients: 1, dailyMessages: 1, pendingPerPlugin: 1, perPersonDaily: 0 };
@@ -15891,9 +16018,9 @@ var utcDay = (now) => Math.floor(now / DAY_MS3) * DAY_MS3;
 var nextUtcDay = (now) => utcDay(now) + DAY_MS3;
 async function sendingSettings(env) {
   const db = await database(env);
-  const r3 = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, updated_at, updated_by FROM sending_settings WHERE id = 1").first();
-  if (!r3) return { ...DEFAULT_SENDING_SETTINGS, trackClicks: DEFAULT_TRACK_CLICKS, updatedAt: null, updatedBy: null };
-  return { sendRecipients: r3.send_recipients, dailyMessages: r3.daily_messages, pendingPerPlugin: r3.pending_per_plugin, perPersonDaily: r3.per_person_daily, trackClicks: r3.track_clicks === 1, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
+  const r3 = await db.prepare("SELECT send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, track_opens, track_transactional, updated_at, updated_by FROM sending_settings WHERE id = 1").first();
+  if (!r3) return { ...DEFAULT_SENDING_SETTINGS, trackClicks: DEFAULT_TRACK_CLICKS, trackOpens: DEFAULT_TRACK_OPENS, trackTransactional: DEFAULT_TRACK_TRANSACTIONAL, updatedAt: null, updatedBy: null };
+  return { sendRecipients: r3.send_recipients, dailyMessages: r3.daily_messages, pendingPerPlugin: r3.pending_per_plugin, perPersonDaily: r3.per_person_daily, trackClicks: r3.track_clicks === 1, trackOpens: r3.track_opens === 1, trackTransactional: r3.track_transactional === 1, updatedAt: r3.updated_at, updatedBy: r3.updated_by };
 }
 async function limitChanges(env, limit = 20) {
   const db = await database(env);
@@ -15908,21 +16035,24 @@ var whole = (v, name) => Number.isInteger(v) && v >= SETTING_MIN[name] && v <= S
 async function setSendingSettings(env, input2, userId) {
   if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad8("settings must be an object");
   const i4 = input2;
-  for (const k2 of Object.keys(i4)) if (!SETTING_NAMES.includes(k2) && k2 !== "trackClicks") bad8(`unknown field ${k2}`);
-  if (i4.trackClicks !== void 0 && typeof i4.trackClicks !== "boolean") bad8("trackClicks must be true or false");
+  for (const k2 of Object.keys(i4)) if (!SETTING_NAMES.includes(k2) && !SWITCH_NAMES.includes(k2)) bad8(`unknown field ${k2}`);
+  for (const n3 of SWITCH_NAMES) if (i4[n3] !== void 0 && typeof i4[n3] !== "boolean") bad8(`${n3} must be true or false`);
   const before2 = await sendingSettings(env);
   const next2 = { ...before2 };
   for (const n3 of SETTING_NAMES) if (i4[n3] !== void 0) next2[n3] = whole(i4[n3], n3);
-  if (typeof i4.trackClicks === "boolean") next2.trackClicks = i4.trackClicks;
-  const num = (s3, n3) => n3 === "trackClicks" ? Number(s3.trackClicks) : s3[n3];
-  const changed = [...SETTING_NAMES, "trackClicks"].filter((n3) => num(next2, n3) !== num(before2, n3));
+  for (const n3 of SWITCH_NAMES) {
+    const v = i4[n3];
+    if (typeof v === "boolean") next2[n3] = v;
+  }
+  const num = (s3, n3) => isSwitch(n3) ? Number(s3[n3]) : s3[n3];
+  const changed = [...SETTING_NAMES, ...SWITCH_NAMES].filter((n3) => num(next2, n3) !== num(before2, n3));
   if (changed.length === 0) return { settings: before2, changes: [] };
   const db = await database(env);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.batch([
     db.prepare(
-      "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, per_person_daily = excluded.per_person_daily, track_clicks = excluded.track_clicks, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-    ).bind(next2.sendRecipients, next2.dailyMessages, next2.pendingPerPlugin, next2.perPersonDaily, Number(next2.trackClicks), now, userId),
+      "INSERT INTO sending_settings (id, send_recipients, daily_messages, pending_per_plugin, per_person_daily, track_clicks, track_opens, track_transactional, updated_at, updated_by) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET send_recipients = excluded.send_recipients, daily_messages = excluded.daily_messages, pending_per_plugin = excluded.pending_per_plugin, per_person_daily = excluded.per_person_daily, track_clicks = excluded.track_clicks, track_opens = excluded.track_opens, track_transactional = excluded.track_transactional, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+    ).bind(next2.sendRecipients, next2.dailyMessages, next2.pendingPerPlugin, next2.perPersonDaily, Number(next2.trackClicks), Number(next2.trackOpens), Number(next2.trackTransactional), now, userId),
     ...changed.map((n3) => db.prepare("INSERT INTO sending_limit_changes (id, at, by, setting, from_value, to_value) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), now, userId, n3, num(before2, n3), num(next2, n3)))
   ]);
   for (const n3 of changed) if (isRaise(n3, num(before2, n3), num(next2, n3))) console.log(`sending limit ${n3} raised from ${num(before2, n3)} to ${num(next2, n3)} by ${userId}`);
@@ -16637,14 +16767,16 @@ async function askItem(env, plugin, input2, runBy) {
     // Issue #288: an image field's file counts as used, like an address.
     files: await filesUsed(env, [...texts, ...imagesOf(kind, item.data).map((i4) => `${PUBLIC_FILE_PATH}${i4.id}`)]),
     flow,
-    trackClicks: ap.purpose === "marketing" && settings.trackClicks
+    trackClicks: (ap.purpose === "marketing" || settings.trackTransactional) && settings.trackClicks,
+    trackOpens: (ap.purpose === "marketing" || settings.trackTransactional) && settings.trackOpens,
+    trackTransactional: settings.trackTransactional
   };
   const title = flow && on ? `${kind.title} "${item.name}": a flow of at most ${flow.maxEmails} email${flow.maxEmails === 1 ? "" : "s"} to each person per run (each time the trigger fires), started each time ${triggerText(on)}` : on ? `${kind.title} "${item.name}": an email to the person each time ${triggerText(on)}` : `${kind.title} "${item.name}": email to ${reach.length} contact${reach.length === 1 ? "" : "s"}`;
   const ticket = await queueSend(env, { plugin: owner, scope: SEND_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   await db.batch([
-    db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, track_clicks, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, Number(request.trackClicks), now),
+    db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, flow, business, sender, recipients, track_clicks, track_opens, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, request.purpose, on ? JSON.stringify(on) : null, flow ? JSON.stringify(flow) : null, JSON.stringify(business), JSON.stringify(sender), reach.length, Number(request.trackClicks), Number(request.trackOpens), now),
     ...chunks(reach, 200).map(
       (part) => db.prepare("INSERT INTO item_audience (approval_id, contact_id, address) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, JSON.stringify(part.map((c2) => [c2.id, c2.email])))
     ),
@@ -16975,7 +17107,7 @@ async function approvalHolds(env, approvalId) {
   const sender = frozenSender(row);
   const senderGone = await senderProblem(env, sender, item);
   if (senderGone) return { stop: senderGone };
-  return { business, sender, trackClicks: row.track_clicks === 1 };
+  return { business, sender, trackClicks: row.track_clicks === 1, trackOpens: row.track_opens === 1 };
 }
 async function sendOne(env, s3) {
   const db = await database(env);
@@ -17029,11 +17161,14 @@ async function sendOne(env, s3) {
   try {
     const marketing = s3.purpose === "marketing";
     const origin = publicOrigin(env);
+    const settings = await sendingSettings(env);
     const body = await trackedEmail(env, {
       sendId: s3.id,
       purpose: s3.purpose,
-      approvedWithTracking: holds.trackClicks,
-      trackingOn: (await sendingSettings(env)).trackClicks,
+      // Issue #336: turning it off stops transactional tracking at once.
+      transactional: settings.trackTransactional,
+      clicks: holds.trackClicks && settings.trackClicks,
+      opens: holds.trackOpens && settings.trackOpens,
       html: marketing ? markHtml(s3.html, origin, s3.id) : s3.html,
       text: marketing ? markText(s3.text, origin, s3.id) : s3.text
     });
@@ -18715,6 +18850,12 @@ var ApprovalQueue = class extends DurableObject {
     if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1e3).toISOString(), id);
     return this.get(id);
   }
+  // Test routes only (issue #336): drops trackTransactional from a ticket's
+  // request, as a ticket an older kernel asked lacks it.
+  dropTrackTransactionalForTest(id) {
+    this.ctx.storage.sql.exec("UPDATE approvals SET request = json_remove(request, '$.trackTransactional') WHERE id = ?", id);
+    return this.get(id);
+  }
 };
 var isKernelScope = (scope) => scope.startsWith("kernel.");
 var PENDING_LIMIT_ERROR = "pending-limit";
@@ -18807,7 +18948,7 @@ async function shellPayload(env, a2) {
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r3 = req;
-      return { kind: "email_item", item: r3.item, purpose: r3.purpose, on: r3.on, fields: r3.fields, samples: r3.samples !== null, recipients: r3.recipients, leftOut: r3.leftOut, missing: r3.missing, search: r3.search, sample: r3.sample, business: r3.business, sender: r3.sender ?? null, files: r3.files ?? [], flow: r3.flow ?? null, trackClicks: r3.trackClicks };
+      return { kind: "email_item", item: r3.item, purpose: r3.purpose, on: r3.on, fields: r3.fields, samples: r3.samples !== null, recipients: r3.recipients, leftOut: r3.leftOut, missing: r3.missing, search: r3.search, sample: r3.sample, business: r3.business, sender: r3.sender ?? null, files: r3.files ?? [], flow: r3.flow ?? null, trackClicks: r3.trackClicks, trackOpens: r3.trackOpens, trackTransactional: r3.trackTransactional === true };
     }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
@@ -45771,6 +45912,7 @@ export {
   SENSITIVE_INPUT_MESSAGE,
   PAGE_MENU_MESSAGE,
   linkTrackingText,
+  openTrackingText,
   triggerText,
   knownTrigger,
   triggerEventText,
@@ -45848,6 +45990,9 @@ export {
   getHistory,
   CLICK_TARGET,
   handleClick,
+  OPEN_TARGET,
+  openImageResponse,
+  handleOpen,
   pruneLinks,
   suppressedText,
   suppressionsFor,
