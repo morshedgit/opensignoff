@@ -409,7 +409,9 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   // outside a chain (so the budgets are as before). An email those events
   // cause is checked against the post (sends.ts postRefuses).
   const postId = crypto.randomUUID();
-  const postCause: Cause = { rootId: postId, depth: -1, chain: [], eventId: postId };
+  // Their deliveries are held until form.sent is written (below), so a
+  // handler or a flow they start always finds the post.
+  const postCause: Cause = { rootId: postId, depth: -1, chain: [], eventId: postId, hold: [] };
   let who;
   try {
     who = await publicFormContact(env as KernelEnv, "core", { ...(email ? { email } : {}), ...(name ? { name } : {}), ...(phone ? { phone } : {}), tags: page.form.tags }, postCause);
@@ -452,6 +454,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   // To every subscriber holding forms.read and crm.contacts.read, and to the
   // page's plugin with gate.publish alone (events.ts: caused_by names it).
   const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, postId);
+  for (const eventId of postCause.hold!) await (env as KernelEnv).EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
   // The per-contact event record (issue #307): a flow's conditions read it.
   await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
   if (wantsJson) {

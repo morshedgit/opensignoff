@@ -196,3 +196,24 @@ test("failingPlugins: a failed run or approved action in the last day; registry 
   await register(env, manifest("with-icon", [], []), new Date(now).toISOString(), null);
   assert.equal((await installedPlugins(env)).find((p) => p.name === "with-icon")!.icon, null);
 });
+
+// Issue #323: a form post's own events (its tags, its keep rules, its
+// timeline entry) are stored at once but their deliveries are held until
+// the post's form.sent is written, so nothing that reacts to them checks the
+// post before it is recorded. They sit at depth 0, rooted at the post.
+test("emitEvent: a cause with hold stores the event at depth 0 and holds its delivery for the caller", async () => {
+  const created: string[] = [];
+  const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async (o: { id: string }) => void created.push(o.id) } } as any;
+  await register(env, manifest("sub", ["events.subscribe", "crm.contacts.read"], ["crm.contact.tagged"]), new Date().toISOString());
+  const post: Cause = { rootId: "post-1", depth: -1, chain: [], eventId: "post-1", hold: [] };
+  const r = await emitEvent(env, "core", "crm.contact.tagged", { contactId: "c1", tags: ["t"], by: "core" }, "core", post);
+  assert.equal(r.delivered, true);
+  assert.deepEqual(created, [], "no delivery started before the post is written");
+  assert.deepEqual(post.hold, [r.eventId]);
+  const db = await database(env);
+  const row = (await db.prepare("SELECT root_id, depth FROM events WHERE id = ?").bind(r.eventId).first()) as { root_id: string; depth: number };
+  assert.deepEqual({ ...row }, { root_id: "post-1", depth: 0 });
+  // Without hold, the same event's delivery starts at once.
+  const now = await emitEvent(env, "core", "crm.contact.tagged", { contactId: "c1", tags: ["u"], by: "core" }, "core", null);
+  assert.deepEqual(created, [now.eventId]);
+});

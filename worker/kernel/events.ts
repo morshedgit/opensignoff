@@ -51,7 +51,11 @@ export type EventParams = { eventId: string };
 // `chain` lists the plugins whose handlers are on the path, oldest first.
 // `eventId`: the event whose handler this call is, or whose handler started
 // the workflow (issue #308: the event an automation's send answers).
-export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string };
+// `hold` (issue #323): when set, an event on this cause is stored but its
+// delivery is not started; its id is pushed here for the caller to start
+// later (a form post starts its own events' deliveries once its form.sent is
+// written, so nothing checks the post before it is recorded).
+export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string; hold?: string[] };
 
 // Five hops: enough for a check-in that emits an event, a subscriber that
 // writes the contact, and a few more plugins reacting, while bounding the
@@ -292,7 +296,8 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
   // An active flow with this trigger counts too (issue #307): the delivery
   // starts its runs, and a flow kind need not subscribe.
   if (type !== "crm.contact.deleted" && !(await anySubscriber(env, type)) && !(await anyFlowOn(env, type))) return { eventId, delivered: true };
-  await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
+  if (cause?.hold) cause.hold.push(eventId);
+  else await env.EVENT_DELIVERY.create({ id: eventId, params: { eventId } });
   return { eventId, delivered: true };
 }
 
