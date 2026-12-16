@@ -168,7 +168,7 @@ export interface HistoryInput {
 // One search over contacts: every condition given must hold. It returns ids
 // and how many match, never the people themselves; getContact reads one.
 //   tags    the contact has every tag
-//   fields  one of this plugin's own contact fields ("<plugin>.<name>"):
+//   fields  a contact field of any installed plugin ("<plugin>.<name>"):
 //           `is` a value, `in` a list of values, or neither (the field is set)
 //   event   (needs crm.timeline.read) a timeline entry of this kind (from
 //           `source`, a plugin or "core"; omitted: any), within the last
@@ -212,7 +212,9 @@ export interface CrmTimelineWrite {
 // The plugin's own contact fields, declared in
 // manifest.contactFields. Values by field name: text and choice and date
 // (YYYY-MM-DD) are strings, number a finite number, boolean true or false.
-// A plugin reads and writes only the fields it declares.
+// A plugin reads and writes only the fields it declares; any plugin holding
+// crm.contacts.read may also match them in a search, an audience or a flow
+// condition and put them in a flow email ({{field.<plugin>.<name>}}).
 export type ContactFieldValue = string | number | boolean;
 export interface CrmFieldsWrite {
   // The plugin's own values on the contact (fields without a value are
@@ -239,10 +241,16 @@ export interface EventsEmit {
 //   request. A plugin that keeps anything about contacts subscribes to it and
 //   deletes what it keeps for that contactId; returning without an error
 //   confirms the deletion.
-// - form.sent, with the payload { contactId, path, answers, context }, reaches
-//   every subscriber holding forms.read and crm.contacts.read, and the plugin
-//   that published the page (with gate.publish alone) for its own pages.
-//   `answers` is what the visitor typed, by field name.
+// - form.sent, with the payload { contactId, path, answers, context,
+//   emailTyped }, reaches every subscriber holding forms.read and
+//   crm.contacts.read, and the plugin that published the page (with
+//   gate.publish alone) for its own pages. `answers` is what the visitor
+//   typed, by field name. `emailTyped` (added since 0.7, issue #323): whether
+//   the contact's email address is the one typed in this post; when false (a
+//   phone-only post, or one matched by phone to a contact with another
+//   address), GATE.send is refused under an item triggered by the post or
+//   by an event it caused (its tags and keep rules, and what handlers did
+//   about them), and a flow such an event started skips its email steps.
 // - Added since 0.7 (issue #308): crm.contact.tagged and
 //   crm.contact.untagged, with { contactId, tags, by } (the tags one write
 //   added or removed; a new contact's tags are added), and

@@ -74,8 +74,8 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
     ...(takesStoppedAddress
       ? [
           db
-            .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at) VALUES (?, ?, 'marketing', 'email', 'withdrawn', ?, 'core', ?, ?, ?)")
-            .bind(crypto.randomUUID(), keep.id, "carried over: a contact merged into this one had withdrawn consent", by.userId, now, now),
+            .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'withdrawn', ?, 'core', ?, ?, ?, ?)")
+            .bind(crypto.randomUUID(), keep.id, "carried over: a contact merged into this one had withdrawn consent", by.userId, now, now, other.email),
         ]
       : []),
     db.prepare("DELETE FROM contact_consents WHERE contact_id = ?").bind(other.id),

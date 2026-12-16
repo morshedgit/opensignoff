@@ -70,10 +70,11 @@ describe("schema (issue #294)", () => {
     // later steps added tables, indexes and triggers of their own, and
     // changed the two tables 0045_file_versions changes (issue #297) and
     // the two 0046_flows adds a column to (issue #307), and the three
-    // 0047_email_engagement adds a column to (issue #309), and events and
-    // flow_runs, which 0049_cause_lineage adds a column to (issue #322).
+    // 0047_email_engagement adds a column to (issue #309), contact_consents,
+    // which 0048_consent_address adds a column to (issue #323), and events
+    // and flow_runs, which 0049_cause_lineage adds a column to (issue #322).
     const after = new Set((JSON.parse(master(db)) as unknown[]).map((r) => JSON.stringify(r)));
-    const changedLater = new Set(["files", "public_files", "item_approvals", "sends", "sending_settings", "events", "flow_runs"]);
+    const changedLater = new Set(["files", "public_files", "item_approvals", "sends", "sending_settings", "contact_consents", "events", "flow_runs"]);
     for (const r of JSON.parse(before.master) as { name: string }[]) {
       if (changedLater.has(r.name)) continue;
       assert.ok(after.has(JSON.stringify(r)), `0043_schema did not run: ${JSON.stringify(r)}`);

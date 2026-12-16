@@ -29,7 +29,7 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, knownTrigger, linkTrackingText, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, linkTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
@@ -126,7 +126,8 @@ function installLines(p: Record<string, unknown>): string[] | null {
     `Websites it may call: ${list(hosts)}`,
     `Keys it asks for: ${creds.length ? "" : "none"}`,
     ...credLines,
-    ...(triggers.length ? [`Trigger events: ${list(triggers)}`] : []),
+    // Issue #324: each in plain words, with its key.
+    ...(triggers.length ? [`Trigger events (it sends each time one happens): ${triggers.map(triggerEventText).join("; ")}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
     "Its code is shown in the inbox.",
   ];

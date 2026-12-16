@@ -4,7 +4,7 @@
 // kernel's own check at delivery time, which does not rely on it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, LINEAGE_MAX, lineageRefusal, MAX_HOPS, withPair, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
+import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, LINEAGE_MAX, lineageRefusal, MAX_HOPS, withPair, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, releasingHeld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
 import { installedPlugins, register } from "../worker/kernel/registry.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
@@ -208,4 +208,58 @@ test("failingPlugins: a failed run or approved action in the last day; registry 
   // An upgrade without the icon clears it.
   await register(env, manifest("with-icon", [], []), new Date(now).toISOString(), null);
   assert.equal((await installedPlugins(env)).find((p) => p.name === "with-icon")!.icon, null);
+});
+
+// Issue #323: a form post's own events (its tags, its keep rules, its
+// timeline entry) are stored at once but their deliveries are held until
+// the post's form.sent is written, so nothing that reacts to them checks the
+// post before it is recorded. They sit at depth 0, rooted at the post.
+test("emitEvent: a cause with hold stores the event at depth 0 and holds its delivery for the caller", async () => {
+  const created: string[] = [];
+  const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async (o: { id: string }) => void created.push(o.id) } } as any;
+  await register(env, manifest("sub", ["events.subscribe", "crm.contacts.read"], ["crm.contact.tagged"]), new Date().toISOString());
+  const post: Cause = { rootId: "post-1", depth: -1, chain: [], eventId: "post-1", hold: [] };
+  const r = await emitEvent(env, "core", "crm.contact.tagged", { contactId: "c1", tags: ["t"], by: "core" }, "core", post);
+  assert.equal(r.delivered, true);
+  assert.deepEqual(created, [], "no delivery started before the post is written");
+  assert.deepEqual(post.hold, [r.eventId]);
+  const db = await database(env);
+  const row = (await db.prepare("SELECT root_id, depth FROM events WHERE id = ?").bind(r.eventId).first()) as { root_id: string; depth: number };
+  assert.deepEqual({ ...row }, { root_id: "post-1", depth: 0 });
+  // Without hold, the same event's delivery starts at once.
+  const now = await emitEvent(env, "core", "crm.contact.tagged", { contactId: "c1", tags: ["u"], by: "core" }, "core", null);
+  assert.deepEqual(created, [now.eventId]);
+});
+
+// Issue #323: held deliveries start also when the post fails after its
+// contact write (its form.sent emit throws), so none stays undelivered; the
+// send gate refuses email for a post whose form.sent was never written.
+test("releasingHeld: held deliveries start when the work throws, and one failed start does not stop the rest", async () => {
+  const created: string[] = [];
+  let failOnce = true;
+  const env = {
+    DB: fakeD1(),
+    EVENT_DELIVERY: {
+      create: async (o: { id: string }) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("busy");
+        }
+        created.push(o.id);
+      },
+    },
+  } as any;
+  await register(env, manifest("sub", ["events.subscribe", "crm.contacts.read"], ["crm.contact.tagged"]), new Date().toISOString());
+  const post: Cause = { rootId: "post-2", depth: -1, chain: [], eventId: "post-2", hold: [] };
+  const ids: string[] = [];
+  await assert.rejects(
+    releasingHeld(env, post, async () => {
+      for (const tag of ["a", "b", "c"]) ids.push((await emitEvent(env, "core", "crm.contact.tagged", { contactId: "c1", tags: [tag], by: "core" }, "core", post)).eventId);
+      assert.deepEqual(created, [], "nothing starts while the post runs");
+      throw new Error("form.sent emit failed");
+    }),
+    /form\.sent emit failed/,
+  );
+  assert.deepEqual(created, ids.slice(1), "the first start failed; the others still started");
+  assert.deepEqual(post.hold, [], "released once");
 });

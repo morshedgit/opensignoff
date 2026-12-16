@@ -26,8 +26,9 @@ const P = `engage-${process.pid % 1000}`;
 // Another plugin with gate.send that subscribes too: it never gets P's.
 const Q = `other-${process.pid % 1000}`;
 
-// The probe plugin, subscribed to the four events with gate.send alone (the
-// events of its own emails; it holds no contact read scope): each handler
+// The probe plugin, subscribed to the four events (the events of its own
+// emails). It holds crm.contacts.read, which an item's audience needs (issue
+// #323); the other plugin, Q, holds no contact read scope. Each handler
 // keeps what it got in notes.
 const worker = probeWorker("v1").replace(
   "  actions: {",
@@ -42,7 +43,7 @@ before(async () => {
   marketer = await A.addUser(owner, "marketer", "m@example.test");
   for (const name of [P, Q]) {
     const res = await k.post("/test/plugins/install", {
-      bundle: bundle({ name, scopes: ["gate.send", "events.subscribe"], mail: true, events: { subscribes: ENGAGEMENT }, worker }),
+      bundle: bundle({ name, scopes: ["gate.send", "events.subscribe", ...(name === P ? ["crm.contacts.read"] : [])], mail: name === P, events: { subscribes: ENGAGEMENT }, worker }),
     });
     assert.equal(res.status, 202, JSON.stringify(res.body));
     const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
@@ -180,8 +181,8 @@ describe("tracked links", () => {
         ["email.clicked", P, { contactId: c.id, item: s.item, step: null, sendId: s.sendId, approvalId: s.approvalId, link: { index: 1, url: "https://example.com/offer" } }],
       ],
     );
-    // The sending plugin receives them with gate.send alone; another plugin
-    // with gate.send and no contact read scope does not.
+    // The sending plugin receives them; another plugin with gate.send and
+    // no contact read scope does not.
     const got = await received(s.sendId, 2);
     assert.deepEqual(got.map((g) => [g.type, g.payload.link.index]), [["email.clicked", 0], ["email.clicked", 1]]);
     assert.deepEqual(await received(s.sendId, 1, Q, 3), [], "delivered with P's, so not still on the way");
@@ -355,5 +356,82 @@ describe("provider events", () => {
     const u = await pub("/_os/p/generic", { method: "POST", headers: { "content-type": "application/json", "x-opensignoff-timestamp": String(Math.floor(Date.now() / 1000)) }, body: raw });
     assert.equal(u.status, 401);
     assert.deepEqual((await engagement(s.sendId)).events, []);
+  });
+});
+
+// Issue #323 review: the own-scope path (`own: gate.send`). A plugin with
+// only gate.send and gate.publish (no contact read scope, so no audience)
+// sends under an item its own page's posts trigger, and still receives
+// email.clicked for that email.
+describe("a sender without contact read access", () => {
+  const R = `own-${process.pid % 1000}`;
+  const PAGE = `/own-${process.pid % 1000}`;
+  const call = async (binding: string, method: string, args: unknown[] = []) => {
+    const res = await k.post(`/test/plugins/${R}/actions/call`, { input: { o: { binding, method, args } } });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.result.ok, true, JSON.stringify(res.body.result));
+    return res.body.result.value;
+  };
+  const approve = async (id: string) => {
+    const card = (await A.get(`/approvals/${id}`, owner)).body.approval;
+    const r = await A.post(`/approvals/${id}/decision`, { decision: "approve", shownDigest: await payloadDigest(card.payload) }, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  };
+
+  test("receives email.clicked for the email its own page's post triggered", async () => {
+    const worker = probeWorker("v1").replace(
+      "  actions: {",
+      `  events: {
+    async "form.sent"(event: any, ctx: any) {
+      const p = event.payload.value;
+      for (const t of (await ctx.env.STORE.list("${R}.auto")).things) {
+        if ((await ctx.env.GATE.status(t.id))?.state !== "active") continue;
+        await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: "Offer", html: ${JSON.stringify(HTML)}, text: ${JSON.stringify(TEXT)} });
+      }
+    },
+    "email.clicked"(event: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload.value }));
+    },
+  },
+  actions: {`,
+    );
+    const b = bundle({ name: R, scopes: ["store.write", "gate.send", "gate.publish", "events.subscribe"], events: { subscribes: ["form.sent", "email.clicked"] }, worker });
+    const m = JSON.parse(b["manifest.json"]);
+    m.store = {
+      kinds: [
+        {
+          name: "auto",
+          title: "Automation",
+          plural: "Automations",
+          fields: [{ name: "trigger", title: "Trigger", type: "json", required: true }],
+          approval: { purpose: "marketing", card: { fields: ["trigger"] }, on: { event: "form.sent", filter: "trigger" } },
+        },
+      ],
+    };
+    const res = await k.post("/test/plugins/install", { bundle: { ...b, "manifest.json": JSON.stringify(m) } });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.equal((await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" })).body.approval.result?.value?.ok, true);
+    const html = `<form method="post" action="/_os/f${PAGE}"><input name="email" type="email"><button>Go</button></form>`;
+    await approve((await call("GATE", "publish", [{ path: PAGE, title: "Own", html }])).approvalId);
+    const item = (await call("STORE", "save", [`${R}.auto`, { name: "Offer", data: { trigger: PAGE } }])).id;
+    const ask = await call("GATE", "ask", [{ item }]);
+    await approve(ask.approvalId);
+    const c = await contact();
+    const page = await pub(PAGE);
+    const token = /name="_os_t" value="([^"]+)"/.exec(page.text)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    await new Promise((r) => setTimeout(r, 3100));
+    const post = await pub(`/_os/f${PAGE}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: token, email: c.email }).toString() });
+    assert.ok([200, 303].includes(post.status), post.text);
+    let s: { id: string; status: string } | undefined;
+    for (let i = 0; i < 100 && !s; i++) {
+      s = ((await k.get(`/test/sends/${ask.approvalId}`)).body.sends as { id: string; status: string }[]).find((x) => x.status === "sent");
+      if (!s) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(s, "the triggered email was sent");
+    const email = ((await k.get(`/test/fake-core/log?plugin=${R}`)).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND").map((e) => e.args[0]).find((a) => a.approvalId === ask.approvalId);
+    const [sale] = clickLinks(email.html);
+    assert.equal((await pub(sale)).status, 302);
+    const got = await received(s!.id, 1, R);
+    assert.deepEqual(got.map((g) => g.type), ["email.clicked"]);
   });
 });

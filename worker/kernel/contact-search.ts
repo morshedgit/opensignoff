@@ -155,9 +155,10 @@ export function parseSearch(input: unknown, declOf: (key: string) => FieldDecl |
   return out;
 }
 
-// `by`: a plugin's call (CRM.searchContacts). It may match any installed
-// plugin's declared contact fields (it holds crm.contacts.read), and
-// timeline entries only with crm.timeline.read.
+// `by`: a plugin's call (CRM.searchContacts, or an item's audience; both
+// need crm.contacts.read). It may match any installed plugin's declared
+// contact fields (issue #316; the crm.fields.write consent text says so,
+// issue #323), and timeline entries only with crm.timeline.read.
 export async function searchContacts(env: KernelEnv, input: unknown, by?: { plugin: string; timeline: boolean }, now = Date.now()): Promise<ContactSearchResult> {
   let declared: Map<string, FieldDecl> | undefined;
   if (isObj(input) && input.fields !== undefined) {
