@@ -1255,7 +1255,7 @@ route("GET", "/store/:kind", ANY_ROLE, async (c) => {
 
 route("GET", "/store/:kind/:id", ANY_ROLE, async (c) => {
   try {
-    return c.json(await readThing(c.env, c.req.param("kind")!, c.req.param("id")!));
+    return c.json(await readThing(c.env, c.req.param("kind")!, c.req.param("id")!, { withApproval: true }));
   } catch (err) {
     return thingError(err);
   }
@@ -1265,7 +1265,7 @@ route("POST", "/store/:kind", OWNER_MARKETER, async (c) => {
   const body = c.get("body");
   try {
     const t = await saveThing(c.env, c.req.param("kind")!, { name: body.name, data: body.data }, userActor(c.get("user")));
-    return c.json(await readThing(c.env, t.kind, t.id), 201);
+    return c.json(await readThing(c.env, t.kind, t.id, { withApproval: true }), 201);
   } catch (err) {
     return thingError(err);
   }
@@ -1275,7 +1275,7 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   const body = c.get("body");
   try {
     const t = await saveThing(c.env, c.req.param("kind")!, { id: c.req.param("id")!, name: body.name, data: body.data, revision: body.revision }, userActor(c.get("user")));
-    return c.json(await readThing(c.env, t.kind, t.id));
+    return c.json(await readThing(c.env, t.kind, t.id, { withApproval: true }));
   } catch (err) {
     return thingError(err);
   }

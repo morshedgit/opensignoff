@@ -18,7 +18,7 @@ import manifestSchema from "./manifest.schema.json" with { type: "json" };
 import uiSchema from "./ui.schema.json" with { type: "json" };
 import scopeList from "./scopes.json" with { type: "json" };
 import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonschema.ts";
-import { hasHidden } from "./hidden.ts";
+import { hasHidden, HIDDEN_CLASS } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 import { ICON_FILES, iconProblems } from "./icon.ts";
 
@@ -164,6 +164,14 @@ export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
   "contact.editor": "crm.contacts.write",
 };
 export const experienceFile = (id: string): string => `experiences/${id}.js`;
+// Issue #324: titles an experience may not take, in any case: the names of
+// the app's own detail tab and list view mode.
+export const RESERVED_EXPERIENCE_TITLES: readonly string[] = ["details", "standard"];
+// A title as it is compared with those: compatibility-normalized (NFKC, so
+// fullwidth letters are plain ones), hidden and format characters removed,
+// spaces collapsed, lower case.
+const HIDDEN_ALL = new RegExp(HIDDEN_CLASS, "gu");
+export const reservedTitleKey = (title: string): string => title.normalize("NFKC").replace(HIDDEN_ALL, "").replace(/\s+/g, " ").trim().toLowerCase();
 const EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
 export const MAX_EXPERIENCE_BYTES = 256 * 1024;
 // The kernel puts the code inside a <script> element: text that would end
@@ -1021,6 +1029,9 @@ function checkManifest(m: Manifest, add: Add): void {
     if (aboutKind && e.kind === undefined) add("manifest.experience", F, at, `a ${e.mount} names its kind`);
     if (!aboutKind && e.kind !== undefined) add("manifest.experience", F, `${at}/kind`, `kind belongs to kind.view and thing.panel only`);
     if (aboutKind && e.kind !== undefined && !ownKinds.has(e.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e.kind)) add("manifest.experience", F, `${at}/kind`, `${e.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    // Issue #324: the app's own tab and view mode are "Details" and
+    // "Standard"; a plugin's tab or mode may not pass for either.
+    if (typeof e.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(reservedTitleKey(e.title))) add("manifest.experience", F, `${at}/title`, `"${reservedTitleKey(e.title)}" is the app's own tab or view mode; give the experience a title that says what it shows`);
     needScope(EXPERIENCE_MOUNT_SCOPE[e.mount], `${at}/mount`, `an experience on ${e.mount}`);
     (e.actions ?? []).forEach((name, j) => {
       if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
@@ -1093,6 +1104,9 @@ function checkStore(m: Manifest, add: Add): void {
       ap.card.fields.forEach((f, j) => {
         if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
       });
+      // Issue #324: a flow's card shows its trigger in plain words and every
+      // email, so it may list no fields; any other card lists at least one.
+      if (ap.card.fields.length === 0 && ap.flow === undefined) bad(`${at}/card/fields`, "list at least one of the item's fields on the card (only a flow, whose card shows its trigger and every email, may list none)");
       if ((ap.audience === undefined) === (ap.on === undefined)) bad(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
       if (ap.audience !== undefined && k.fields.find((f) => f.name === ap.audience)?.type !== "json") bad(`${at}/audience`, `audience must name one of ${k.name}'s json fields`);
       if (ap.sender !== undefined && k.fields.find((f) => f.name === ap.sender)?.type !== "text") bad(`${at}/sender`, `sender must name one of ${k.name}'s text fields`);
@@ -1104,13 +1118,23 @@ function checkStore(m: Manifest, add: Add): void {
       // the core event's read scopes here and a plugin event's at install.
       // The filter (issue #276) is a json field.
       if (ap.on !== undefined) {
+        const held = effectiveScopes(m.scopes);
         const events = triggerEvents(ap.on);
         const list = "events" in ap.on;
         events.forEach((ev, j) => {
           const evPath = list ? `${at}/on/events/${j}` : `${at}/on/event`;
           const area = ev.split(".")[0];
           if (RESERVED_NAMES.includes(area)) {
-            if (!CORE_EVENTS.find((e) => e.type === ev)?.trigger) bad(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
+            const core = CORE_EVENTS.find((e) => e.type === ev);
+            if (!core?.trigger) bad(evPath, `${ev} is not a trigger event; the core's are ${CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type).join(", ")}, and a plugin's are the events it declares with a contact`);
+            // Issue #324: the read scope of every core event the kind lists,
+            // as for a subscription (a flow kind subscribes to none), with
+            // the same exemption for the event's own scope. A plugin event's
+            // read scopes are its emitter's, checked at the ask. A subscribed
+            // event's scopes are checked with the subscription.
+            else if (!(core.own && held.includes(core.own)) && !(m.events?.subscribes ?? []).includes(ev)) {
+              for (const r of core.requires) if (!held.includes(r)) add("manifest.scope-missing", "manifest.json", `/store${evPath}`, `triggering on ${ev}${core.own ? ` (or, for its own pages only, "${core.own}")` : ""} requires the scope "${r}"`);
+            }
           } else if (area === m.name) {
             bad(evPath, `${ev} is this plugin's own event, and what a plugin causes itself never fires its own items; name another plugin's event`);
           }
@@ -1292,6 +1316,10 @@ export function triggerText(t: unknown): string {
   return `plugin ${area} reports ${event} about a contact, where ${entries.map(([k, vs]) => `${k} is ${listed(vs as TriggerValue[])}`).join(" and ")}`;
 }
 export const knownTrigger = (t: unknown): boolean => triggerText(t) !== UNKNOWN_TRIGGER;
+// Issue #324: a trigger event a kind may use, as install and update cards
+// list it: in plain words with its key after it ("a tag is added to a
+// contact (crm.contact.tagged)"), or the key alone when it has no words.
+export const triggerEventText = (type: string): string => (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
 
 // Whether `held` includes the core event's `own` scope (issue #276).
 export function holdsOwnScope(held: readonly string[], type: string): boolean {

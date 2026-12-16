@@ -507,12 +507,13 @@ export default {
       await client.close();
     }
     assert.equal(asked.length, 1);
-    assert.match(asked[0], /Trigger events: crm\.contact\.created, crm\.contact\.tagged, crm\.contact\.untagged/);
+    // Issue #324: each in plain words, with its key.
+    assert.match(asked[0], /Trigger events \(it sends each time one happens\): a contact is added \(crm\.contact\.created\); a tag is added to a contact \(crm\.contact\.tagged\); a tag is removed from a contact \(crm\.contact\.untagged\)/);
     // Flow kind ticket consentItems list Trigger event: ... (not subscribed).
     const approvedInstall = (await k.get(`/test/approvals/${res.body.ticket.approvalId}`)).body;
     assert.equal(approvedInstall.result?.value?.ok, true, JSON.stringify(approvedInstall));
     const labels = (approvedInstall.request?.items ?? []).map((i: { label: string }) => i.label);
-    assert.ok(labels.includes("Trigger event: crm.contact.tagged"), JSON.stringify(labels));
+    assert.ok(labels.includes("Trigger event: a tag is added to a contact (crm.contact.tagged)"), JSON.stringify(labels));
     assert.ok(!labels.includes("Receives event: crm.contact.tagged"), JSON.stringify(labels));
 
     const tpl = await stubOk(FLOW_MULTI, "STORE", "save", [`${FLOW_MULTI}.tpl`, { name: "hi", data: { subject: "flow-tag", html: "<p>Hi {{first_name|there}}</p>", text: "Hi {{first_name|there}}" } }]);
@@ -549,9 +550,15 @@ export default {
 
   test("form.sent own-page scoping, plugin events, and missing read scope at GATE.ask in { events, field }", async () => {
     const OWN = "multi-own";
+    // Issue #324: listing a core event without its read scope is refused at
+    // validation, a flow kind's included.
+    const refused = await k.post("/test/plugins/install", { bundle: multiBundle(OWN, { flow: true, scopes: ["store.write", "gate.send", "gate.publish"], events: ["form.sent", "crm.contact.tagged", VISIT] }) });
+    assert.equal(refused.status, 422, JSON.stringify(refused.body));
+    assert.match(JSON.stringify(refused.body), /manifest\.scope-missing.*crm\.contacts\.read/);
     // Holds gate.publish (no forms.read, no crm.contacts.read): can freeze form.sent "*" for its own pages,
-    // but cannot freeze crm.contact.tagged or writer-w.visit at GATE.ask.
-    await install(multiBundle(OWN, { flow: true, scopes: ["store.write", "gate.send", "gate.publish"], events: ["form.sent", "crm.contact.tagged", VISIT] }));
+    // but cannot freeze crm.contact.tagged (not on its list) or writer-w.visit (another plugin's event,
+    // whose read scopes only the ask can check) at GATE.ask.
+    await install(multiBundle(OWN, { flow: true, scopes: ["store.write", "gate.send", "gate.publish"], events: ["form.sent", VISIT] }));
     const tpl = await stubOk(OWN, "STORE", "save", [`${OWN}.tpl`, { name: "hi", data: { subject: "own", html: "<p>Hi</p>", text: "Hi" } }]);
     const flow = { steps: [{ id: "s1", send: { template: tpl.id }, next: "done" }, { id: "done", end: true }] };
 
@@ -562,7 +569,7 @@ export default {
     const tagItem = await stubOk(OWN, "STORE", "save", [`${OWN}.auto`, { name: "no-scope-tag", data: { trigger: { event: "crm.contact.tagged", filter: "vip" }, flow } }]);
     const rTag = await stub(OWN, "GATE", "ask", [{ item: tagItem.id }]);
     assert.equal(rTag.ok, false);
-    assert.match(rTag.error!, /does not hold crm\.contacts\.read, which crm\.contact\.tagged needs/);
+    assert.match(rTag.error!, /is not one of the trigger events this kind declares/);
 
     const visitItem = await stubOk(OWN, "STORE", "save", [`${OWN}.auto`, { name: "no-scope-visit", data: { trigger: { event: VISIT, filter: { kind: "class" } }, flow } }]);
     const rVisit = await stub(OWN, "GATE", "ask", [{ item: visitItem.id }]);

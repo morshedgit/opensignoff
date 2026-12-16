@@ -2515,7 +2515,8 @@ describe("uninstall and kept data (issue #166)", () => {
       ],
     };
     const text = textContent(payloadView({ kind: "plugin_install", next: { ...next, "manifest.json": JSON.stringify(m) } } as never));
-    assert.match(text, /Triggers on form\.sent, crm\.contact\.tagged, crm\.contact\.created, email\.clicked/);
+    assert.match(text, /Sends each time one of these happens:someone sends any form on your site \(form\.sent\)a tag is added to a contact \(crm\.contact\.tagged\)a contact is added \(crm\.contact\.created\)/);
+    assert.match(text, /\(email\.clicked\)/);
   });
 
   test("the uninstall card lists what stops and offers Approve; a changed version or missing facts withdraw it", () => {

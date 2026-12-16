@@ -8,6 +8,7 @@ import { imagesOf, linksOf, mergeData, nameProblem, type FieldDecl, type Kind } 
 import { getFiles, notRasterImages, notRasterMessage, RASTER_TYPES } from "./media.ts";
 import { untrustedData, untrustedText } from "./mcp-shared.ts";
 import { installedPlugins } from "./registry.ts";
+import { database } from "./schema.ts";
 import { itemSaved } from "./sends.ts";
 import { deleteThing, getThing, getThings, insertThing, linkedFrom, listThings, StoreChanged, StoreFull, updateThing, type ListOptions, type Thing } from "./store.ts";
 
@@ -210,7 +211,19 @@ async function refsFor(env: KernelEnv, kind: Kind, list: readonly Thing[]): Prom
   return refs;
 }
 
-export async function readThing(env: KernelEnv, kindName: string, id: string) {
+// Issue #324: where an approvable item's latest approval stands, for the
+// app's header on its screen; null when it was never asked. The state only:
+// the screen links to the inbox, not to one ticket.
+export type ThingApproval = { state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced" };
+export async function approvalOfThing(env: KernelEnv, id: string): Promise<ThingApproval | null> {
+  const db = await database(env);
+  const row = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).first<{ state: ThingApproval["state"] }>();
+  return row ? { state: row.state } : null;
+}
+
+// `withApproval` (issue #324): the app's screen also gets the item's latest
+// approval when the kind declares one.
+export async function readThing(env: KernelEnv, kindName: string, id: string, o: { withApproval?: boolean } = {}) {
   const kind = await kindNamed(env, kindName);
   const t = await getThing(env, id, kind.name);
   if (!t) throw new ThingError(404, "thing.unknown", [`No ${kind.name} has that id.`]);
@@ -221,6 +234,7 @@ export async function readThing(env: KernelEnv, kindName: string, id: string) {
     refs: await refsFor(env, kind, [t]),
     links: links.map((l) => ({ field: l.field, id: l.to, kind: l.kind, name: targets.get(l.to) ? untrustedText(targets.get(l.to)!.name, targets.get(l.to)!.owner === "core" ? "user" : "plugin") : null })),
     linkedFrom: (await linkedFrom(env, t.id)).map((l) => ({ id: l.id, kind: l.kind, field: l.field })),
+    ...(o.withApproval && kind.approval ? { approval: await approvalOfThing(env, t.id) } : {}),
   };
 }
 
