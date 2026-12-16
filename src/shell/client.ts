@@ -236,7 +236,9 @@ export type ContactDeletionInfo = {
 
 // GET /api/settings/sending (issue #164). `changes` (newest first) is sent
 // to Owners only.
-export type SendingSettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin";
+// `perPersonDaily` (issue #322): the most emails one person is sent in 24
+// hours over everything; 0 is off.
+export type SendingSettingName = "sendRecipients" | "dailyMessages" | "pendingPerPlugin" | "perPersonDaily";
 // `trackClicks` (issue #309): links in marketing email go through the click
 // redirect; a change to it is recorded as 1 (on) or 0 (off).
 export type SendingLimitChange = { readonly at: string; readonly by: string; readonly byName: string | null; readonly setting: SendingSettingName | "trackClicks"; readonly from: number; readonly to: number; readonly raised: boolean };

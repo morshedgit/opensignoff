@@ -4,10 +4,23 @@
 // kernel's own check at delivery time, which does not rely on it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, releasingHeld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
+import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, LINEAGE_MAX, lineageRefusal, MAX_HOPS, withPair, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, releasingHeld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
 import { installedPlugins, register } from "../worker/kernel/registry.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
+
+// Issue #322: a pair already on the lineage is a cycle; a full lineage is a
+// runaway; anything else is allowed.
+test("lineageRefusal: a cycle, a runaway at LINEAGE_MAX pairs, otherwise allowed", () => {
+  assert.ok(LINEAGE_MAX >= MAX_HOPS);
+  assert.equal(lineageRefusal([], "i1", "c1"), null);
+  assert.equal(lineageRefusal(withPair([], "i1", "c1"), "i1", "c1"), "cycle");
+  assert.equal(lineageRefusal(withPair([], "i1", "c1"), "i2", "c1"), null);
+  const full = Array.from({ length: LINEAGE_MAX }, (_, i) => `i${i}|c1`);
+  assert.equal(lineageRefusal(full.slice(1), "x", "c1"), null);
+  assert.equal(lineageRefusal(full, "x", "c1"), "runaway");
+  assert.equal(lineageRefusal(full, "i0", "c1"), "cycle");
+});
 
 const manifest = (name: string, scopes: string[], subscribes: string[]) =>
   ({ name, displayName: name, version: "1.0.0", scopes, actions: [], events: { subscribes } }) as any;
@@ -45,7 +58,7 @@ test("subscribersOf: a plugin event declaring readScopes skips subscribers witho
 test("emitEvent: core events of writes outside a chain have their own budget; emits and chained writes keep the plugin limit", async () => {
   const created: string[] = [];
   const env = { DB: fakeD1(), EVENT_DELIVERY: { create: async (o: { id: string }) => void created.push(o.id) } } as any;
-  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"], eventId: "root-1" };
+  const chain: Cause = { rootId: "root-1", depth: 0, chain: ["other"], eventId: "root-1", lineage: [] };
   // An event nobody subscribes to starts no EventWorkflow (issue #308).
   assert.equal((await emitEvent(env, "core", "crm.contact.created", {}, null, null)).delivered, true);
   assert.equal(created.length, 0, "no subscriber, no EventWorkflow");

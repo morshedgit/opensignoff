@@ -55,7 +55,43 @@ export type EventParams = { eventId: string };
 // delivery is not started; its id is pushed here for the caller to start
 // later (a form post starts its own events' deliveries once its form.sent is
 // written, so nothing checks the post before it is recorded).
-export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string; hold?: string[] };
+// `lineage` (issue #322): the event's lineage, below.
+export type Cause = { rootId: string; depth: number; chain: string[]; eventId: string; lineage: string[]; hold?: string[] };
+
+// Lineage (issue #322). Cycle detection: the "<item>|<contact>" pairs on an
+// event's cause chain, one for each flow run started and each email sent
+// under an approved item on the way to it. A run or send of item X to
+// person P is refused when X|P is already in the lineage of the event that
+// would cause it: the item's own email, or what it set off, can never start
+// it again for that person. Everything else is allowed (any trigger, own
+// events included, any fan-out, one item's email starting another item).
+// Kept apart from `depth` and `chain`, which drive the hop limit, the
+// no-echo rule and the budgets: an event raised by a send (its timeline
+// entry, the engagement with it) carries the send's lineage with no Cause.
+export const lineageKey = (item: string, contact: string): string => `${item}|${contact}`;
+// The most pairs one lineage holds. A chain longer than this, with no pair
+// repeated, is a runaway (many items setting each other off): the next run
+// or send is refused like a cycle. Working assumption: a real business
+// chain is a handful of steps (at least MAX_HOPS handler hops fit).
+export const LINEAGE_MAX = 32;
+// Why a run or send of `item` to `contact` under this lineage is refused:
+// "cycle" (the pair is already on it), "runaway" (it is full), or null.
+export function lineageRefusal(lineage: readonly string[], item: string, contact: string): "cycle" | "runaway" | null {
+  if (lineage.includes(lineageKey(item, contact))) return "cycle";
+  return lineage.length >= LINEAGE_MAX ? "runaway" : null;
+}
+export const withPair = (lineage: readonly string[], item: string, contact: string): string[] => {
+  const k = lineageKey(item, contact);
+  return lineage.includes(k) ? [...lineage] : [...lineage, k];
+};
+export function parseLineage(text: string | null | undefined): string[] {
+  try {
+    const v = JSON.parse(text ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 // Five hops: enough for a check-in that emits an event, a subscriber that
 // writes the contact, and a few more plugins reacting, while bounding the
@@ -112,6 +148,19 @@ export async function pluginLog(env: KernelEnv, plugin: string, kind: string, me
     .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(crypto.randomUUID(), plugin, new Date().toISOString(), kind, message, data === undefined ? null : JSON.stringify(data))
     .run();
+}
+
+// One log line per (plugin, kind, data): a refusal met again when an event
+// is delivered twice is not logged twice (issue #322). A failure to write
+// it never changes the refusal.
+export async function logOnce(env: KernelEnv, plugin: string, kind: string, message: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    const db = await database(env);
+    const told = await db.prepare("SELECT 1 AS x FROM plugin_log WHERE plugin = ? AND kind = ? AND data = ? LIMIT 1").bind(plugin, kind, JSON.stringify(data)).first();
+    if (!told) await pluginLog(env, plugin, kind, message, data);
+  } catch (err) {
+    console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err)}`);
+  }
 }
 
 // Plugin log kinds the Owner needs to find later: a cut event chain and a
@@ -245,9 +294,11 @@ export async function recordCut(env: KernelEnv, plugin: string, reason: string, 
 // event); `cause` is set when that call ran inside a handler or in a workflow
 // started from one. A cut event is stored but not delivered. `follows`: the
 // result of the event this one follows (FOLLOW_ON_EVENTS), which settled the
-// budget for both. `id`: the event's id when the caller minted it first (a
-// form post, whose own writes are rooted at it, issue #323).
-export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult, id?: string): Promise<EmitResult> {
+// budget for both. `lineage`: given by the kernel for an event a send raised
+// (issue #322); otherwise the cause's. `id`: the event's id when the caller
+// minted it first (a form post, whose own writes are rooted at it, issue
+// #323).
+export async function emitEvent(env: KernelEnv, source: string, type: string, payload: unknown, causedBy: string | null, cause: Cause | null, follows?: EmitResult, lineage?: readonly string[], id?: string): Promise<EmitResult> {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) throw new EventInputError("payload must be an object");
   const text = JSON.stringify(payload);
   if (text.length > MAX_PAYLOAD) throw new EventInputError(`payload must be at most ${MAX_PAYLOAD} characters as JSON`);
@@ -281,9 +332,16 @@ export async function emitEvent(env: KernelEnv, source: string, type: string, pa
     if (writes && n >= WRITE_EVENT_LIMIT_PER_MINUTE) cut = `Plugin ${causedBy} made more than ${WRITE_EVENT_LIMIT_PER_MINUTE} CRM writes in a minute. The event ${type} was not delivered; the write itself was saved.`;
     if (!outside && n >= emitLimit(env)) cut = `Plugin ${causedBy} caused more than ${emitLimit(env)} events in a minute. The event ${type} was not delivered.`;
   }
+  // A handler's own sends in this call (issue #322): the emails it sent
+  // while handling the event are on the chain of what it raises next.
+  let lin = [...(lineage ?? cause?.lineage ?? [])];
+  if (cause && causedBy && lineage === undefined) {
+    const own = (await db.prepare("SELECT item_id, contact_id FROM sends WHERE event_id = ? AND plugin = ?").bind(cause.eventId, causedBy).all<{ item_id: string; contact_id: string }>()).results;
+    for (const s of own) lin = withPair(lin, s.item_id, s.contact_id);
+  }
   await db
-    .prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(eventId, type, source, text, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut ? "cut" : "delivering")
+    .prepare("INSERT INTO events (id, type, source, payload, occurred_at, root_id, depth, chain, caused_by, status, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(eventId, type, source, text, new Date(now).toISOString(), cause?.rootId ?? eventId, depth, JSON.stringify(chain), causedBy, cut ? "cut" : "delivering", JSON.stringify(lin))
     .run();
   if (cut) {
     // The event a follower follows was already recorded and told.
@@ -334,9 +392,9 @@ async function anyFlowOn(env: KernelEnv, type: string): Promise<boolean> {
 
 // Core events never fail the write that caused them; a failure is logged,
 // and the answer is null.
-export async function emitCoreEvent(env: KernelEnv, type: string, payload: Record<string, unknown>, causedBy: string | null, cause: Cause | null, follows?: EmitResult): Promise<EmitResult | null> {
+export async function emitCoreEvent(env: KernelEnv, type: string, payload: Record<string, unknown>, causedBy: string | null, cause: Cause | null, follows?: EmitResult, lineage?: readonly string[]): Promise<EmitResult | null> {
   try {
-    return await emitEvent(env, "core", type, payload, causedBy, cause, follows);
+    return await emitEvent(env, "core", type, payload, causedBy, cause, follows, lineage);
   } catch (err) {
     console.error(`core event ${type} was not emitted: ${errorMessage(err)}`);
     return null;
@@ -346,14 +404,14 @@ export async function emitCoreEvent(env: KernelEnv, type: string, payload: Recor
 // `causedBy`: the plugin whose call caused the event; for form.sent, the
 // plugin whose page the form is on, which receives it with gate.publish
 // alone (issue #276).
-export type StoredEvent = { event: PluginEvent; rootId: string; depth: number; chain: string[]; causedBy: string | null };
+export type StoredEvent = { event: PluginEvent; rootId: string; depth: number; chain: string[]; causedBy: string | null; lineage: string[] };
 
 export async function loadEvent(env: KernelEnv, eventId: string): Promise<StoredEvent | null> {
   const db = await database(env);
   const r = await db
     .prepare("SELECT * FROM events WHERE id = ? AND status = 'delivering'")
     .bind(eventId)
-    .first<{ id: string; type: string; source: string; payload: string; occurred_at: string; root_id: string; depth: number; chain: string; caused_by: string | null }>();
+    .first<{ id: string; type: string; source: string; payload: string; occurred_at: string; root_id: string; depth: number; chain: string; caused_by: string | null; lineage: string }>();
   if (!r) return null;
   return {
     event: { eventId: r.id, type: r.type, source: r.source, occurredAt: r.occurred_at, payload: { kind: "untrusted_data", value: JSON.parse(r.payload), source: "event" } },
@@ -361,11 +419,12 @@ export async function loadEvent(env: KernelEnv, eventId: string): Promise<Stored
     depth: r.depth,
     chain: JSON.parse(r.chain) as string[],
     causedBy: r.caused_by,
+    lineage: parseLineage(r.lineage),
   };
 }
 
 // The cause a handler for this event runs under: one more plugin on the chain.
-export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chain" | "event">, plugin: string): Cause => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin], eventId: ev.event.eventId });
+export const causeForHandler = (ev: Pick<StoredEvent, "rootId" | "depth" | "chain" | "event" | "lineage">, plugin: string): Cause => ({ rootId: ev.rootId, depth: ev.depth, chain: [...ev.chain, plugin], eventId: ev.event.eventId, lineage: [...ev.lineage] });
 
 // Installed plugins that subscribe to `type` and still hold what it needs:
 // events.subscribe, and its read scopes (a core event's, or those its

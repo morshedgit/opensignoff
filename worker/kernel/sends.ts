@@ -31,8 +31,8 @@
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes, TRIGGER_FIRINGS_PER_DAY, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
-import { EXTERNAL_CAUSE_EVENTS, freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
+import { effectiveScopes, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { recordContactEvent } from "./contact-events.ts";
@@ -41,12 +41,12 @@ import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-sear
 import { trackedEmail } from "./engagement.ts";
 import * as crm from "./crm.ts";
 import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
-import { mayReceiveNow, type Cause } from "./events.ts";
+import { LINEAGE_MAX, lineageRefusal, logOnce, mayReceiveNow, parseLineage, pluginLog, withPair, type Cause } from "./events.ts";
 import { imagesOf, type Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
-import { noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
+import { ceilingText, noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { filesUsed, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
@@ -613,14 +613,6 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     // plugin or one holding forms.read).
     const ev = cause ? await db.prepare("SELECT id, type, caused_by, payload, occurred_at, chain, root_id FROM events WHERE id = ?").bind(cause.eventId).first<{ id: string; type: string; caused_by: string | null; payload: string; occurred_at: string; chain: string; root_id: string }>() : null;
     if (!ev || ev.type !== trigger.event) bad(`this item sends only when its trigger fires: while handling a ${trigger.event} event that matches its trigger (or in a workflow that handler started)`);
-    // The loop guard (issue #308): an event the plugin caused itself never
-    // fires its items: its own write or emit, from an action, a cron, a
-    // workflow or a handler, and anything on a chain its handler is on (the
-    // no-echo rule, events.ts, already keeps those from being delivered).
-    // form.sent is the exception: its caused_by is the page's plugin, and
-    // the post is a visitor's.
-    if (ev && !EXTERNAL_CAUSE_EVENTS.has(ev.type) && ev.caused_by === plugin) bad(`this ${ev.type} event was caused by plugin ${plugin} itself, so it does not fire its items`);
-    if ((JSON.parse(ev!.chain) as string[]).includes(plugin)) bad(`this ${ev!.type} event was caused by plugin ${plugin}'s own handling of an earlier event, so it does not fire its items`);
     const payload = JSON.parse(ev!.payload) as Record<string, unknown>;
     const m = await plugins(env, plugin).manifest();
     if (!m || !(await mayReceiveNow(env, m, ev!.type, ev!.caused_by))) bad(`plugin ${plugin} does not receive this ${ev!.type} event`);
@@ -642,6 +634,20 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     address = a!.address;
     onceKey = `${item.id}|${to}`;
   }
+  // Cycle detection (issue #322, events.ts "Lineage"): a send of this item
+  // to this person is refused when the event that caused it was itself set
+  // off by this item for this person (its own email, or what that led to),
+  // or when the chain is a runaway (LINEAGE_MAX). One log line per event.
+  const lineage = cause?.lineage ?? [];
+  const refused = lineageRefusal(lineage, item.id, to as string);
+  if (refused) {
+    const why =
+      refused === "cycle"
+        ? "the event that would send it was caused by this item's own earlier email or run for the same person, so sending it would start a loop"
+        : `the event that would send it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway`;
+    await logOnce(env, plugin, "send.cycle", `An email of item ${item.id} to a contact was not sent: ${why}.`, { item: item.id, contactId: to, eventId: cause?.eventId ?? null });
+    bad(why);
+  }
   // Issue #297: every address of a file the approval pinned names the
   // version it was approved with, whatever version the plugin wrote; one
   // the kernel could not see (character references, a relative path) is
@@ -653,24 +659,11 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   const sendText = stampFiles(text as string, pins);
   const sendId = crypto.randomUUID();
   const now = new Date().toISOString();
-  // An item with a trigger (issue #308): at most TRIGGER_FIRINGS_PER_DAY
-  // other events per person per item in 24 hours. The count is part of the
-  // insert, one statement, so sends at the same moment cannot pass it
-  // together.
-  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
   const ins = await db
-    .prepare(
-      `INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?
-       WHERE ? IS NULL OR (SELECT COUNT(DISTINCT event_id) FROM sends WHERE item_id = ? AND contact_id = ? AND event_id IS NOT NULL AND event_id <> ? AND created_at > ? AND status IN (${ONCE_STATUSES})) < ?`,
-    )
-    .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, sendHtml, sendText, now, eventId, item.id, to, eventId ?? "", since, TRIGGER_FIRINGS_PER_DAY)
+    .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, status, created_at, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)")
+    .bind(sendId, row!.id, item.id, plugin, to, address!, eventId, onceKey!, row!.purpose, subject, sendHtml, sendText, now, JSON.stringify(withPair(lineage, item.id, to as string)))
     .run();
-  if ((ins.meta.changes ?? 0) === 0) {
-    const once = await db.prepare(`SELECT 1 FROM sends WHERE once_key = ? AND status IN (${ONCE_STATUSES})`).bind(onceKey!).first();
-    if (once || !trigger) bad(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
-    bad(`this item already went to this contact for ${TRIGGER_FIRINGS_PER_DAY} events in the last 24 hours, the most one item with a trigger sends one person in a day`);
-  }
+  if ((ins.meta.changes ?? 0) === 0) bad(trigger ? `this item was already sent for this ${trigger.event} event, or is waiting to go` : "this item was already sent to this contact, or is waiting to go");
   await deliverSends(env, { only: sendId });
   const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
   const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);
@@ -683,7 +676,8 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
 // their pinned versions. Once per item, step pass, person and triggering
 // event (sends_once): a second call for the same pass records nothing.
 // Then it goes through delivery's checks like any email.
-export type FlowRunRef = { approvalId: string; itemId: string; plugin: string; contactId: string; eventId: string };
+// `lineage`: the run's (flows.ts), which already holds its own item and person.
+export type FlowRunRef = { approvalId: string; itemId: string; plugin: string; contactId: string; eventId: string; lineage: string[] };
 const NOT_TYPED = "the form was sent without this contact's email address (with a phone number only, or with another address), so nothing it causes is emailed to the stored address";
 // Issue #323: whether the chain an event is on began with a form post that
 // does not allow email to `address` (forms.ts typedAddress). A post's own
@@ -733,8 +727,8 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all<{ id: string; version: number; name: string }>()).results;
   const sendId = crypto.randomUUID();
   const ins = await db
-    .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
-    .bind(sendId, row.id, run.itemId, run.plugin, contact.id, contact.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, new Date().toISOString())
+    .prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)")
+    .bind(sendId, row.id, run.itemId, run.plugin, contact.id, contact.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, new Date().toISOString(), JSON.stringify(withPair(run.lineage, run.itemId, contact.id)))
     .run();
   if ((ins.meta.changes ?? 0) === 0) return { status: "duplicate" };
   await deliverSends(env, { only: sendId });
@@ -746,7 +740,30 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
 // Delivery (right after a send, and the cron)
 // ---------------------------------------------------------------------------
 
-type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string; step: string | null };
+type SendRow = { id: string; approval_id: string; item_id: string; plugin: string; contact_id: string; address: string; purpose: "marketing" | "transactional"; subject: string; html: string; text: string; step: string | null; lineage: string };
+
+// The plugin log line of a refused cycle or a held send (issue #322); a
+// failure to write it never changes the outcome.
+export async function logCycle(env: KernelEnv, plugin: string, kind: string, message: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    await pluginLog(env, plugin, kind, message, data);
+  } catch (err) {
+    console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err)}`);
+  }
+}
+
+// The Owner's ceiling (issue #322, send-limits.ts perPersonDaily): emails
+// sent to this contact in the last 24 hours, over every plugin and item,
+// and those being sent right now (another delivery run's claimed email,
+// timed by its lease), this one left out.
+async function sentToPersonToday(env: KernelEnv, contactId: string, self: string): Promise<number> {
+  const db = await database(env);
+  const r = await db
+    .prepare("SELECT COUNT(*) AS n FROM sends WHERE contact_id = ? AND status IN ('sending', 'sent', 'unknown') AND id <> ? AND COALESCE(at, lease) > ?")
+    .bind(contactId, self, new Date(Date.now() - 86_400_000).toISOString())
+    .first<{ n: number }>();
+  return r?.n ?? 0;
+}
 
 export const PER_RUN = 50;
 export const RUN_MS = 50_000;
@@ -815,6 +832,17 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     await settle("cancelled", ch.reason);
     return "next";
   }
+  // The Owner's ceiling: the backstop for a chain cycle detection cannot
+  // see (a plugin acting later from its own cron). The email is skipped,
+  // not held for the next day: what a runaway chain would send is not
+  // worth sending late.
+  const ceiling = (await sendingSettings(env)).perPersonDaily;
+  if (ceiling > 0 && (await sentToPersonToday(env, contact.id, s.id)) >= ceiling) {
+    const why = ceilingText(ceiling);
+    await settle("skipped", why);
+    await logCycle(env, s.plugin, "send.ceiling", `An email of item ${s.item_id} to a contact was not sent. ${why}`, { item: s.item_id, sendId: s.id, contactId: contact.id, ceiling });
+    return "next";
+  }
   let slot;
   try {
     slot = await takeSendSlot(env, ch.channel);
@@ -852,11 +880,20 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     return "next";
   }
   await settle("sent", null, res.providerRef, ch.channel.eventsFrom ?? null);
-  await crm.appendHistory(env, "core", contact.id, {
-    kind: "message.sent",
-    summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),
-    data: { channel: ch.channel.name, plugin: s.plugin, approvalId: s.approval_id, item: s.item_id, sendId: s.id, providerRef: res.providerRef },
-  });
+  // Issue #322: the entry's event is caused by the sending plugin and keeps
+  // the send's lineage, so a trigger on it never sends this item again.
+  await crm.appendHistory(
+    env,
+    "core",
+    contact.id,
+    {
+      kind: "message.sent",
+      summary: `Email "${s.subject}" sent to ${s.address}, under approval ${s.approval_id}`.slice(0, 1000),
+      data: { channel: ch.channel.name, plugin: s.plugin, approvalId: s.approval_id, item: s.item_id, sendId: s.id, providerRef: res.providerRef },
+    },
+    null,
+    { causedBy: s.plugin, lineage: parseLineage(s.lineage) },
+  );
   // The per-contact event record (issue #307): a flow's conditions read it.
   await recordContactEvent(env, { contactId: contact.id, type: "email.sent", itemId: s.item_id, step: s.step });
   return "next";

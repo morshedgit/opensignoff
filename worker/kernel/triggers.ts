@@ -26,11 +26,6 @@ const bad = (m: string): never => {
 };
 
 export const FORM_SENT = "form.sent";
-// Events whose `caused_by` names the plugin that published the page or sent
-// the email, while the event itself is raised by an external visitor or email
-// provider — never by the plugin's own writes/emits. They may fire the
-// plugin's own items/flows (still bounded by TRIGGER_FIRINGS_PER_DAY).
-export const EXTERNAL_CAUSE_EVENTS = new Set(["form.sent", "email.clicked", "email.delivered", "email.bounced", "email.opened"]);
 // The fields every contact has, for crm.contact.field_changed (a plugin's
 // contact field is "<plugin>.<field>").
 export const CORE_CONTACT_FIELDS = ["name", "email", "phone", "notes"];

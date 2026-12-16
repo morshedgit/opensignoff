@@ -29,7 +29,7 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, knownTrigger, linkTrackingText, TRIGGER_FIRINGS_PER_DAY, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, linkTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
@@ -190,7 +190,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
           if ("send" in s) lines.push(`Subject: ${s.send.subject}`, "Text:", s.send.text, "HTML:", s.send.html);
         }
         lines.push("", `A person's run stops when they unsubscribe or withdraw consent, their address bounces or complains, the contact is deleted, or the approval is withdrawn or ends${(f.exits ?? []).length ? `, or when ${(f.exits ?? []).map(exitWords).join(", or when ")}` : ""}.`);
-      } else if (p.on) lines.push(`It sends each time its trigger fires: once approved, when ${triggerText(p.on)}, the plugin may email that person, once ${(p.on as FrozenTrigger).event === "form.sent" ? "per post" : "each time"} and at most ${TRIGGER_FIRINGS_PER_DAY} times a day, with no further sign-off.`);
+      } else if (p.on) lines.push(`It sends each time its trigger fires: once approved, when ${triggerText(p.on)}, the plugin may email that person, once ${(p.on as FrozenTrigger).event === "form.sent" ? "per post" : "each time"}, with no further sign-off; never again for an event this item's own email set off for them.`);
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);

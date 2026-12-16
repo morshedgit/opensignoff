@@ -559,7 +559,15 @@
    ["depth", "INTEGER", 1, null, 0, 0],
    ["chain", "TEXT", 1, null, 0, 0],
    ["caused_by", "TEXT", 0, null, 0, 0],
-   ["status", "TEXT", 1, null, 0, 0]
+   ["status", "TEXT", 1, null, 0, 0],
+   [
+    "lineage",
+    "TEXT",
+    1,
+    "'[]'",
+    0,
+    0
+   ]
   ],
   "indexes": [
    {
@@ -585,7 +593,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE events(id TEXT PRIMARY KEY,type TEXT NOT NULL,source TEXT NOT NULL,payload TEXT NOT NULL,occurred_at TEXT NOT NULL,root_id TEXT NOT NULL,depth INTEGER NOT NULL,chain TEXT NOT NULL,caused_by TEXT,status TEXT NOT NULL)"
+  "sql": "CREATE TABLE events(id TEXT PRIMARY KEY,type TEXT NOT NULL,source TEXT NOT NULL,payload TEXT NOT NULL,occurred_at TEXT NOT NULL,root_id TEXT NOT NULL,depth INTEGER NOT NULL,chain TEXT NOT NULL,caused_by TEXT,status TEXT NOT NULL,lineage TEXT NOT NULL DEFAULT '[]')"
  },
  "file_field_tags": {
   "columns": [
@@ -776,7 +784,15 @@
    ["reason", "TEXT", 0, null, 0, 0],
    ["sent", "INTEGER", 1, "0", 0, 0],
    ["started_at", "TEXT", 1, null, 0, 0],
-   ["updated_at", "TEXT", 1, null, 0, 0]
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   [
+    "lineage",
+    "TEXT",
+    1,
+    "'[]'",
+    0,
+    0
+   ]
   ],
   "indexes": [
    {
@@ -835,7 +851,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE flow_runs(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,event_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('running','waiting','done','exited')),step TEXT,reason TEXT,sent INTEGER NOT NULL DEFAULT 0,started_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(item_id,event_id,contact_id))"
+  "sql": "CREATE TABLE flow_runs(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,event_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('running','waiting','done','exited')),step TEXT,reason TEXT,sent INTEGER NOT NULL DEFAULT 0,started_at TEXT NOT NULL,updated_at TEXT NOT NULL,lineage TEXT NOT NULL DEFAULT '[]',UNIQUE(item_id,event_id,contact_id))"
  },
  "form_counters": {
   "columns": [
@@ -1481,11 +1497,12 @@
    ["pending_per_plugin", "INTEGER", 1, null, 0, 0],
    ["updated_at", "TEXT", 1, null, 0, 0],
    ["updated_by", "TEXT", 1, null, 0, 0],
-   ["track_clicks", "INTEGER", 1, "1", 0, 0]
+   ["track_clicks", "INTEGER", 1, "1", 0, 0],
+   ["per_person_daily", "INTEGER", 1, "20", 0, 0]
   ],
   "indexes": [],
   "foreignKeys": [],
-  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,track_clicks INTEGER NOT NULL DEFAULT 1)"
+  "sql": "CREATE TABLE sending_settings(id INTEGER PRIMARY KEY CHECK(id = 1),send_recipients INTEGER NOT NULL,daily_messages INTEGER NOT NULL,pending_per_plugin INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,track_clicks INTEGER NOT NULL DEFAULT 1,per_person_daily INTEGER NOT NULL DEFAULT 20)"
  },
  "sends": {
   "columns": [
@@ -1509,7 +1526,15 @@
    ["created_at", "TEXT", 1, null, 0, 0],
    ["at", "TEXT", 0, null, 0, 0],
    ["step", "TEXT", 0, null, 0, 0],
-   ["provider", "TEXT", 0, null, 0, 0]
+   ["provider", "TEXT", 0, null, 0, 0],
+   [
+    "lineage",
+    "TEXT",
+    1,
+    "'[]'",
+    0,
+    0
+   ]
   ],
   "indexes": [
    {
@@ -1532,6 +1557,28 @@
      ["contact_id", 0]
     ],
     "sql": "CREATE INDEX sends_contact ON sends(contact_id)"
+   },
+   {
+    "name": "sends_contact_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 1,
+    "columns": [
+     ["contact_id", 0],
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX sends_contact_at ON sends(contact_id,at)WHERE status IN('sending','sent','unknown')"
+   },
+   {
+    "name": "sends_event",
+    "unique": 0,
+    "origin": "c",
+    "partial": 1,
+    "columns": [
+     ["event_id", 0],
+     ["plugin", 0]
+    ],
+    "sql": "CREATE INDEX sends_event ON sends(event_id,plugin)WHERE event_id IS NOT NULL"
    },
    {
     "name": "sends_item",
@@ -1588,7 +1635,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE sends(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,address TEXT NOT NULL,event_id TEXT,once_key TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),subject TEXT NOT NULL,html TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('queued','sending','sent','skipped','failed','unknown','cancelled')),reason TEXT,lease TEXT,provider_ref TEXT,waiting_until TEXT,created_at TEXT NOT NULL,at TEXT,step TEXT,provider TEXT)"
+  "sql": "CREATE TABLE sends(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,contact_id TEXT NOT NULL,address TEXT NOT NULL,event_id TEXT,once_key TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),subject TEXT NOT NULL,html TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('queued','sending','sent','skipped','failed','unknown','cancelled')),reason TEXT,lease TEXT,provider_ref TEXT,waiting_until TEXT,created_at TEXT NOT NULL,at TEXT,step TEXT,provider TEXT,lineage TEXT NOT NULL DEFAULT '[]')"
  },
  "sessions": {
   "columns": [

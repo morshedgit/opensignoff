@@ -15,10 +15,17 @@ export type SendingOptions = {
   format?: FormatOptions;
 };
 
-const FIELDS: readonly { name: SendingSettingName; label: string; help: string }[] = [
-  { name: "dailyMessages", label: "Messages per day", help: "Messages to contacts sent in one day (UTC), over every plugin. An approved message over it is not lost: it waits and goes out the next day." },
-  { name: "pendingPerPlugin", label: "Waiting send requests per plugin", help: "Messages and web requests one plugin may have waiting for sign-off. Over it the plugin's new requests are refused, and Owners get one notice a day." },
-  { name: "sendRecipients", label: "Recipients per email send", help: "The most contacts one email sign-off may go to." },
+const FIELDS: readonly { name: SendingSettingName; label: string; help: string; min: number }[] = [
+  { name: "dailyMessages", label: "Messages per day", min: 1, help: "Messages to contacts sent in one day (UTC), over every plugin. An approved message over it is not lost: it waits and goes out the next day." },
+  { name: "pendingPerPlugin", label: "Waiting send requests per plugin", min: 1, help: "Messages and web requests one plugin may have waiting for sign-off. Over it the plugin's new requests are refused, and Owners get one notice a day." },
+  { name: "sendRecipients", label: "Recipients per email send", min: 1, help: "The most contacts one email sign-off may go to." },
+  // Issue #322.
+  {
+    name: "perPersonDaily",
+    label: "Emails to one person per day",
+    min: 0,
+    help: "The most emails one person is sent in 24 hours, over every plugin and automation; 20 by default, 0 is off. A backstop against automations that set each other off: an email over it is not sent, and the plugin's log says so.",
+  },
 ];
 
 // Issue #309.
@@ -55,7 +62,7 @@ export class SendingView {
         { class: "account" },
         h("h1", {}, "Sending limits"),
         intro,
-        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", {}, n(limits.settings[f.name]))]), h("dt", {}, TRACK_LABEL), h("dd", { id: "track-clicks" }, limits.settings.trackClicks ? "On" : "Off")),
+        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), h("dt", {}, TRACK_LABEL), h("dd", { id: "track-clicks" }, limits.settings.trackClicks ? "On" : "Off")),
         h("p", { class: "muted" }, "Only an Owner can change these."),
       );
     }
@@ -75,7 +82,7 @@ export class SendingView {
             "div",
             { class: "field" },
             h("label", { for: `f-${f.name}` }, f.label),
-            h("input", { id: `f-${f.name}`, name: f.name, type: "number", min: "1", step: "1", required: true, value: String(keep?.[f.name] ?? limits.settings[f.name]) }),
+            h("input", { id: `f-${f.name}`, name: f.name, type: "number", min: String(f.min), step: "1", required: true, value: String(keep?.[f.name] ?? limits.settings[f.name]) }),
             h("small", { class: "muted" }, f.help),
           ),
         ),
@@ -111,6 +118,8 @@ export class SendingView {
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
                 c.setting === "trackClicks"
                   ? `: ${TRACK_LABEL} turned ${c.to === 1 ? "on" : "off"} by `
+                  : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
+                  ? `: ${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`} by `
                   : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
                 c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by,
               ),
@@ -125,9 +134,11 @@ export class SendingView {
     const input: Partial<Record<SendingSettingName, number>> & { trackClicks?: boolean } = typeof values.trackClicks === "boolean" ? { trackClicks: values.trackClicks } : {};
     const problems: string[] = [];
     for (const f of FIELDS) {
+      // A field the form did not send is left as it is.
+      if (values[f.name] === undefined) continue;
       const raw = typeof values[f.name] === "string" ? (values[f.name] as string).trim() : "";
       const v = Number(raw);
-      if (raw === "" || !Number.isInteger(v) || v < 1) problems.push(`${f.label} must be a whole number of at least 1.`);
+      if (raw === "" || !Number.isInteger(v) || v < f.min) problems.push(`${f.label} must be a whole number of at least ${f.min}.`);
       else input[f.name] = v;
     }
     if (problems.length) {

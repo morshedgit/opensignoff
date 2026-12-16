@@ -403,7 +403,7 @@ describe("approval inbox", () => {
     const card = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
     assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to the person each time someone sends the form on /spring-sale, published by plugin pages, which the plugin may send each time it happens, requested by plugin event-checkin');
     assert.equal(textContent(byId(card, `trigger-${id}`)), "when someone sends the form on /spring-sale, published by plugin pages");
-    assert.match(textContent(byId(card, `on-trigger-${id}`)), /^If you approve, this item sends each time its trigger fires: when someone sends .*the plugin may email that person, once per post and at most 3 posts a day, with no further sign-off/);
+    assert.match(textContent(byId(card, `on-trigger-${id}`)), /^If you approve, this item sends each time its trigger fires: when someone sends .*the plugin may email that person, once per post, with no further sign-off/);
     assert.doesNotMatch(textContent(card), /automation/i, "the core does not name what the plugin calls it");
     const anyId = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: "*" }, purpose: "transactional", subject: "Any" }));
     const anyCard = byId(await shell.render(parseHash("#/approvals")), `approval-${anyId}`);
@@ -1221,8 +1221,17 @@ describe("content frames, and the Business and Sending settings", () => {
     assert.match(textContent(view), /Messages per day must be a whole number of at least 1\./);
     assert.equal(findAll(view, (e) => e.attrs.name === "dailyMessages")[0].attrs.value, "0", "what was typed is kept");
     assert.equal(kernel.sending.dailyMessages, 1000);
-    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000" });
-    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, trackClicks: true });
+    // Issue #322: the per-person ceiling, 20 by default; 0 turns it off.
+    assert.equal(findAll(view, (e) => e.attrs.name === "perPersonDaily")[0].attrs.min, "0");
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "-1" });
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.match(textContent(view), /Emails to one person per day must be a whole number of at least 0\./);
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "4" });
+    assert.deepEqual(kernel.sending, { sendRecipients: 2000, dailyMessages: 1500, pendingPerPlugin: 20, perPersonDaily: 4, trackClicks: true });
+    await byId(view, "form-sending").on.submit!({ dailyMessages: "1500", pendingPerPlugin: "20", sendRecipients: "2000", perPersonDaily: "0" });
+    assert.equal(kernel.sending.perPersonDaily, 0);
+    view = await shell.render(parseHash("#/settings/sending"));
+    assert.match(textContent(byId(view, "sending-changes")), /Emails to one person per day turned off \(was 4\) by Owner/);
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Saved\./);
     const changes = textContent(byId(view, "sending-changes"));
@@ -1241,6 +1250,7 @@ describe("content frames, and the Business and Sending settings", () => {
       const mv = await m.shell.render(parseHash("#/settings/sending"));
       assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-sending").length, 0, role);
       assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per email send.*2,000/s);
+      assert.equal(textContent(byId(mv, "limit-perPersonDaily")), "20", role);
     }
   });
 

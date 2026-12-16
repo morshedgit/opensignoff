@@ -44,7 +44,7 @@
 import { recordContactEvent } from "./contact-events.ts";
 import { appendHistory } from "./crm.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
-import { emitCoreEvent } from "./events.ts";
+import { emitCoreEvent, parseLineage } from "./events.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 import { database } from "./schema.ts";
 
@@ -244,7 +244,7 @@ export function redirectHeaders(location: string): Record<string, string> {
   return { location, "referrer-policy": "no-referrer", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 }
 
-type ClickRow = { url: string; first_clicked_at: string | null; last_clicked_at: string | null; plugin: string; item_id: string; contact_id: string; approval_id: string; step: string | null; status: string; subject: string };
+type ClickRow = { url: string; first_clicked_at: string | null; last_clicked_at: string | null; plugin: string; item_id: string; contact_id: string; approval_id: string; step: string | null; status: string; subject: string; lineage: string };
 
 // The redirect, or null for the router's 404. `record` is false for HEAD.
 export async function handleClick(env: KernelEnv, token: string, o: { record: boolean; now?: number }): Promise<Response | null> {
@@ -254,7 +254,7 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
   const db = await database(env);
   const row = await db
     .prepare(
-      "SELECT l.url, l.first_clicked_at, l.last_clicked_at, s.plugin, s.item_id, s.contact_id, s.approval_id, s.step, s.status, s.subject FROM send_links l JOIN sends s ON s.id = l.send_id WHERE l.send_id = ? AND l.idx = ?",
+      "SELECT l.url, l.first_clicked_at, l.last_clicked_at, s.plugin, s.item_id, s.contact_id, s.approval_id, s.step, s.status, s.subject, s.lineage FROM send_links l JOIN sends s ON s.id = l.send_id WHERE l.send_id = ? AND l.idx = ?",
     )
     .bind(who.sendId, who.index)
     .first<ClickRow>();
@@ -273,16 +273,24 @@ export async function handleClick(env: KernelEnv, token: string, o: { record: bo
       // first clicks on different links at once still make one.
       const claim = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'clicked', ?)").bind(who.sendId, at).run();
       if (claim.meta.changes > 0) {
-        await appendHistory(env, "core", row.contact_id, {
-          kind: "email.clicked",
-          summary: `Clicked a link in the email "${row.subject}"`.slice(0, 1000),
-          data: { sendId: who.sendId, item: row.item_id, approvalId: row.approval_id, link: who.index },
-        });
+        await appendHistory(
+          env,
+          "core",
+          row.contact_id,
+          {
+            kind: "email.clicked",
+            summary: `Clicked a link in the email "${row.subject}"`.slice(0, 1000),
+            data: { sendId: who.sendId, item: row.item_id, approvalId: row.approval_id, link: who.index },
+          },
+          null,
+          { lineage: parseLineage(row.lineage) },
+        );
       }
       // The link's address without its query or fragment: enough to say
       // which link, without handing a token the sending plugin put in a
-      // person's link to every other subscriber.
-      const ev = await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null);
+      // person's link to every other subscriber. Caused by the send, so it
+      // keeps the send's lineage (issue #322).
+      const ev = await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null, undefined, parseLineage(row.lineage));
       await recordAgainst(env, "email.clicked", row, ev?.eventId ?? null, at);
     }
   } catch (err) {
@@ -323,14 +331,14 @@ export const MESSAGE_ID_MAX = 300;
 export async function recordProviderEngagement(env: KernelEnv, o: { provider: string; messageId: string; address: string; what: ProviderEngagement }, now = Date.now()): Promise<"new" | "repeat" | "unknown"> {
   const db = await database(env);
   const s = await db
-    .prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, address FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1")
+    .prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, address, lineage FROM sends WHERE provider = ? AND provider_ref = ? AND status IN ('sent', 'unknown') ORDER BY created_at DESC LIMIT 1")
     .bind(o.provider, o.messageId)
-    .first<SendFacts & { id: string; plugin: string; address: string }>();
+    .first<SendFacts & { id: string; plugin: string; address: string; lineage: string }>();
   if (!s || s.address.toLowerCase() !== o.address) return "unknown";
   const key = o.what.type === "bounced" ? `bounced_${o.what.bounce ?? "soft"}` : o.what.type;
   const r = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, ?, ?)").bind(s.id, key, new Date(now).toISOString()).run();
   if (r.meta.changes === 0) return "repeat";
-  const ev = await emitCoreEvent(env, `email.${o.what.type}`, { ...base(s.id, s), ...(o.what.bounce ? { bounce: o.what.bounce } : {}) }, s.plugin, null);
+  const ev = await emitCoreEvent(env, `email.${o.what.type}`, { ...base(s.id, s), ...(o.what.bounce ? { bounce: o.what.bounce } : {}) }, s.plugin, null, undefined, parseLineage(s.lineage));
   await recordAgainst(env, `email.${o.what.type}`, s, ev?.eventId ?? null, new Date(now).toISOString());
   return "new";
 }

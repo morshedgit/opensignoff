@@ -411,7 +411,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   const postId = crypto.randomUUID();
   // Their deliveries are held until form.sent is written (below), so a
   // handler or a flow they start always finds the post.
-  const postCause: Cause = { rootId: postId, depth: -1, chain: [], eventId: postId, hold: [] };
+  const postCause: Cause = { rootId: postId, depth: -1, chain: [], eventId: postId, lineage: [], hold: [] };
   // Every held delivery starts once this is done, also when it throws or
   // refuses (events.ts releasingHeld).
   return releasingHeld(env as KernelEnv, postCause, async () => {
@@ -434,7 +434,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
     // by phone), is not: nothing it causes emails the stored address.
     const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first<{ email: string | null }>())?.email ?? null;
     const emailTyped = stored !== null && stored === normalizeEmail(email);
-    await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, postCause, "form");
+    await appendHistory(env as KernelEnv, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...(who.differences.length ? { differences: who.differences.map((d) => d.note) } : {}) } }, postCause, { origin: "form" });
     if (consented) {
       // Express consent to marketing email, with the exact statement shown,
       // when the contact's email is the one typed. A ticked box never lifts a
@@ -456,7 +456,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
     await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
     // To every subscriber holding forms.read and crm.contacts.read, and to the
     // page's plugin with gate.publish alone (events.ts: caused_by names it).
-    const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, postId);
+    const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, undefined, postId);
     // The per-contact event record (issue #307): a flow's conditions read it.
     await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
     if (wantsJson) {

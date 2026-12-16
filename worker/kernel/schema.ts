@@ -769,6 +769,25 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0048_consent_address",
     statements: [`ALTER TABLE contact_consents ADD COLUMN address TEXT`],
   },
+  {
+    // Issue #322: cycle detection (events.ts, "Lineage"). `lineage` is the
+    // list of "<item>|<contact>" pairs already on an event's cause chain: the
+    // flow runs and sends that led to it. An event, a run and a send each
+    // keep theirs, so a run or send of the same item to the same person is
+    // refused further down the chain. per_person_daily is the Owner's
+    // ceiling on emails to one person in 24 hours (0: off; 20 by default).
+    // sends_event finds a handler's own sends for the events it raises.
+    // Numbered after 0048_consent_address (issue #323).
+    name: "0049_cause_lineage",
+    statements: [
+      `ALTER TABLE events ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE sends ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE flow_runs ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE sending_settings ADD COLUMN per_person_daily INTEGER NOT NULL DEFAULT 20`,
+      `CREATE INDEX sends_contact_at ON sends (contact_id, at) WHERE status IN ('sending', 'sent', 'unknown')`,
+      `CREATE INDEX sends_event ON sends (event_id, plugin) WHERE event_id IS NOT NULL`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

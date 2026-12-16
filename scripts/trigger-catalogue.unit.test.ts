@@ -37,11 +37,23 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
     assert.deepEqual(codes(auto("shop.visit", [])), []);
   });
 
-  test("the plugin's own event is refused: what it causes never fires its own items", () => {
+  // Issue #322: cycle detection, not a ban, keeps an item from setting
+  // itself off, so a plugin's own event about a contact is a trigger too.
+  test("the plugin's own event declared with a contact is accepted; one without a contact is refused", () => {
     const own = auto("auto.visit", ["events.emit", "crm.contacts.read"], (m) => {
       m.events.emits = [{ ...VISIT, type: "auto.visit" }];
     });
-    assert.ok(codes(own).some((c) => /is this plugin's own event/.test(c)), codes(own).join("\n"));
+    assert.deepEqual(codes(own), []);
+    const bare = auto("auto.visit", ["events.emit", "crm.contacts.read"], (m) => {
+      const { contact: _c, ...rest } = VISIT;
+      m.events.emits = [{ ...rest, type: "auto.visit" }];
+    });
+    assert.ok(codes(bare).some((c) => /is this plugin's own event, and it does not declare it with a contact/.test(c)), codes(bare).join("\n"));
+  });
+
+  test("crm.timeline.appended as a trigger needs crm.contacts.read as well as crm.timeline.read", () => {
+    assert.ok(codes(auto("crm.timeline.appended", ["crm.timeline.read"])).some((c) => c.startsWith("manifest.scope-missing") && c.includes("crm.contacts.read")));
+    assert.deepEqual(codes(auto("crm.timeline.appended", ["crm.timeline.read", "crm.contacts.read"])), []);
   });
 
   test("an event with a contact needs a required string property and crm.contacts.read in readScopes", () => {
@@ -80,7 +92,7 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
     assert.deepEqual(codes(multi(["crm.contact.tagged", "shop.visit"], ["crm.contacts.read"], { subscribes: ["crm.contact.tagged", "shop.visit"] })), []);
     // A non-trigger core event in on.events is refused with its index.
     assert.ok(codes(multi(["crm.contact.tagged", "crm.contact.deleted"], ["crm.contacts.read"], { subscribes: ["crm.contact.tagged", "crm.contact.deleted"] })).some((c) => c.includes("/kinds/0/approval/on/events/1") && /is not a trigger event/.test(c)));
-    // Own event in on.events is refused.
+    // An own event it does not declare with a contact is refused.
     const own = multi(["crm.contact.tagged", "auto.visit"], ["crm.contacts.read", "events.emit"], { flow: true });
     assert.ok(codes(own).some((c) => c.includes("/kinds/0/approval/on/events/1") && /is this plugin's own event/.test(c)));
     // Missing subscription on a non-flow kind is refused.
@@ -130,10 +142,15 @@ describe("the catalogue rows", () => {
       const r = triggerEntry(t, [])!;
       assert.equal(r.contact, "contactId");
       assert.equal(r.emitter, "core");
-      assert.ok(r.requires.length > 0, t);
+      // Issue #322: every trigger names a contact, so every one needs
+      // crm.contacts.read (a plugin may still get its own events with the
+      // row's `own` scope alone).
+      assert.ok(r.requires.includes("crm.contacts.read"), t);
     }
     assert.equal(triggerEntry("crm.contact.deleted", []), null);
-    assert.ok(triggerEntry("crm.timeline.appended", []) !== null);
+    // Issue #322: the timeline row filters on the payload's own names.
+    assert.deepEqual(triggerEntry("crm.timeline.appended", [])!.fields.map((f) => f.name), ["kind", "by"]);
+    assert.deepEqual(triggerEntry("crm.timeline.appended", [])!.requires, ["crm.contacts.read", "crm.timeline.read"]);
   });
 
   test("a plugin row: its read scopes, its contact, its scalar payload properties", () => {
