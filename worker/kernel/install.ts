@@ -115,7 +115,9 @@ async function eventDescription(env: KernelEnv, type: string): Promise<string> {
 // its database, the install must say whether to restore it or start clean.
 // Restore is checked here (every applied migration unchanged in the bundle)
 // and again when the ticket is approved.
-export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { keptData?: unknown } = {}): Promise<RequestResult> {
+// `catalog` (issue #343): set only by the kernel's catalog path (catalog.ts), which
+// loads the bundle itself; the card then says it is the catalog's.
+export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { keptData?: unknown; catalog?: CatalogTicket } = {}): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
   if (opts.keptData !== undefined && !isKeptChoice(opts.keptData)) return { ok: false, status: 400, error: 'keptData must be "restore" or "clean"' };
   // The contract validator, running in the kernel Worker.
@@ -149,8 +151,8 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
   const ticket = await approvalQueue(env).create({
     plugin: manifest.name,
     scope: "kernel.install",
-    title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}${keptData === "restore" ? " with its kept data" : keptData === "clean" ? ", deleting its kept data" : ""}`,
-    request: { bundle, items: await consentItems(env, manifest), ...(keptData ? { keptData } : {}) },
+    title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}${opts.catalog ? " from the catalog" : ""}${keptData === "restore" ? " with its kept data" : keptData === "clean" ? ", deleting its kept data" : ""}`,
+    request: { bundle, items: await consentItems(env, manifest), ...(keptData ? { keptData } : {}), ...(opts.catalog ? { catalog: catalogLabel(opts.catalog) } : {}) },
   });
   return { ok: true, ticket };
 }
@@ -164,7 +166,19 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
 // install keeps them with the new version, so a later rollback to it knows.
 export type RollbackInfo = { restoredVersion: string; newerMigrations: string[]; codeMigrations: string[] };
 
-export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown, rollback?: RollbackInfo): Promise<RequestResult> {
+// Issue #343: an install or upgrade from the catalog. `replacesOwn`: the
+// installed plugin is the workspace's own version (changed in the workspace,
+// or never installed from the catalog), which the catalog's replaces;
+// `basedOn`, the catalog version it was based on, if any.
+export type CatalogTicket = { version: string; replacesOwn?: boolean; basedOn?: string | null };
+
+// Stored with the ticket and shown on its card as a notice in the kernel's
+// words (src/shell/approvals.ts catalogNotice), above the files' diff.
+function catalogLabel(c: CatalogTicket): CatalogTicket {
+  return { version: c.version, replacesOwn: c.replacesOwn === true, basedOn: c.basedOn ?? null };
+}
+
+export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown, rollback?: RollbackInfo, catalog?: CatalogTicket): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
   const current = await plugins(env, name).installed();
   if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
@@ -182,13 +196,16 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
     scope: "kernel.upgrade",
     title: rollback
       ? `Roll back ${current.name} ${current.version} to the code of ${rollback.restoredVersion}, as ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`
-      : `Upgrade ${current.name} ${current.version} to ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}`,
+      : catalog?.replacesOwn
+        ? `Switch ${current.name} ${current.version} to the catalog version ${manifest.version}, replacing this workspace's own version${report.needsConsent ? " (new permissions)" : ""}`
+        : `Upgrade ${current.name} ${current.version} to ${manifest.version}${catalog ? " from the catalog" : ""}${report.needsConsent ? " (new permissions)" : ""}`,
     request: {
       bundle,
       fromHash: current.hash,
       fromVersion: current.version,
       report,
       items: [...(await consentItems(env, manifest, installedManifest(current.bundle))), ...loosenedItems(report.loosenedEvents)],
+      ...(catalog ? { catalog: catalogLabel(catalog) } : {}),
       ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}),
     },
   });

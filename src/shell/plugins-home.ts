@@ -6,9 +6,16 @@
 // Owner, the kept data of uninstalled plugins follows (issue #166,
 // docs/loader.md "Uninstall path").
 //
+// The Catalog tab (#/catalog, issue #343, docs/catalog.md): the plugins
+// shipped with the release, each with its icon, name, version, description
+// and permissions in plain words, and what this workspace has of it. An
+// Owner asks for an install or an upgrade from here; the ticket is the
+// normal install or upgrade card in the approval inbox, and nothing changes
+// until it is approved.
+//
 // Deleting kept data needs no sign-off (it publishes, sends, spends and
 // installs nothing), but asks for a confirm step first.
-import type { KeptDataInfo, KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
+import type { CatalogPlugin, KeptDataInfo, KernelClient, PluginSummary, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessage, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { pluginIcon } from "./icon.ts";
@@ -44,6 +51,30 @@ export function pluginTile(p: PluginSummary): VNode {
   );
 }
 
+// The tabs of the Plugins screen.
+function tabs(active: "installed" | "catalog"): VNode {
+  const tab = (key: "installed" | "catalog", href: string, label: string) => h("a", { href, class: active === key ? "tab active" : "tab", "aria-current": active === key ? "page" : null, id: `plugins-tab-${key}` }, label);
+  return h("nav", { class: "tabs", "aria-label": "Plugins" }, tab("installed", "#/plugins", "Installed"), tab("catalog", "#/catalog", "Catalog"));
+}
+
+// What this workspace has of a catalog plugin, in plain words.
+export function catalogState(p: CatalogPlugin): { label: string; cls: string; detail: string | null } {
+  switch (p.state) {
+    case "available":
+      return { label: "Not installed", cls: "", detail: null };
+    case "catalog":
+      return { label: "Installed from the catalog", cls: "state-approved", detail: null };
+    case "update":
+      return { label: "Update available", cls: "state-pending", detail: `Installed: catalog version ${one(p.installedVersion)}. The update shows every change and waits for sign-off; the plugin's data is kept.` };
+    case "own":
+      return {
+        label: p.basedOn ? `Your own version, based on catalog ${one(p.basedOn)}` : "Installed, your own version",
+        cls: "state-changes_requested",
+        detail: `Installed: version ${one(p.installedVersion)}, ${p.basedOn ? "changed in this workspace, so it no longer follows the catalog" : "not installed from the catalog"}. Switching to the catalog's version ${one(p.version)} replaces this workspace's own changes; the card shows every difference, and the plugin's data is kept.`,
+      };
+  }
+}
+
 export class PluginsHome {
   readonly #o: PluginsHomeOptions;
   // The kept data waiting for the delete confirm.
@@ -56,12 +87,13 @@ export class PluginsHome {
 
   // Messages and open forms do not survive leaving the screen.
   leave(route: string): void {
-    if (route === "plugins") return;
+    if (route === "plugins" || route === "catalog") return;
     this.#confirmDelete = null;
     this.#status = undefined;
   }
 
-  async render(me: WorkspaceUser): Promise<VNode> {
+  async render(me: WorkspaceUser, tab: "installed" | "catalog" = "installed"): Promise<VNode> {
+    if (tab === "catalog") return this.#catalog(me);
     let plugins: PluginSummary[];
     try {
       plugins = await this.#o.client.listPlugins();
@@ -81,6 +113,7 @@ export class PluginsHome {
       "section",
       {},
       h("h1", {}, "Plugins"),
+      tabs("installed"),
       status(this.#status, "That did not work."),
       plugins.length ? h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile)) : h("p", { class: "card empty" }, "No plugins are installed."),
       h("p", {}, h("a", { href: "#/approvals" }, "Open the approval inbox")),
@@ -89,6 +122,72 @@ export class PluginsHome {
         ? h("p", { class: "muted" }, "Owner: open a plugin to see its permissions and log, or to uninstall it. Invite people on the ", h("a", { href: "#/team" }, "Team"), " page, and connect your AI client with a token from ", h("a", { href: "#/tokens" }, "MCP tokens"), ".")
         : null,
     );
+  }
+
+  async #catalog(me: WorkspaceUser): Promise<VNode> {
+    let list: readonly CatalogPlugin[];
+    try {
+      list = await this.#o.client.listCatalog();
+    } catch (err) {
+      return h("section", {}, h("h1", {}, "Plugins"), tabs("catalog"), errorBox("Could not load the catalog.", errorMessages(err)));
+    }
+    const owner = me.role === "owner";
+    return h(
+      "section",
+      {},
+      h("h1", {}, "Plugins"),
+      tabs("catalog"),
+      h("p", { class: "muted" }, "Plugins proposed in the opensignoff repository and shipped with this release. Nothing here runs until an Owner installs it and the install is approved."),
+      status(this.#status, "That did not work."),
+      list.length ? h("ul", { class: "catalog-list", id: "catalog-list" }, list.map((p) => this.#catalogItem(p, owner))) : h("p", { class: "card empty" }, "This release has no catalog."),
+    );
+  }
+
+  #catalogItem(p: CatalogPlugin, owner: boolean): VNode {
+    const state = catalogState(p);
+    return h(
+      "li",
+      { id: `catalog-${p.name}`, class: "card catalog-item" },
+      h(
+        "div",
+        { class: "catalog-head" },
+        pluginIcon(p, "head"),
+        h("div", {}, h("strong", { class: "tile-name" }, one(p.displayName)), " ", h("code", {}, one(p.name)), " ", h("small", { class: "muted" }, `version ${one(p.version)}`)),
+        h("span", { class: `badge ${state.cls}`, id: `catalog-state-${p.name}` }, state.label),
+      ),
+      h("p", {}, one(p.description)),
+      state.detail ? h("p", { class: "muted", id: `catalog-detail-${p.name}` }, state.detail) : null,
+      h(
+        "details",
+        { class: "catalog-scopes" },
+        h("summary", {}, p.scopes.length === 0 ? "No permissions" : p.scopes.length === 1 ? "1 permission" : `${p.scopes.length} permissions`),
+        p.scopes.length ? h("ul", { id: `catalog-scopes-${p.name}` }, p.scopes.map((s) => h("li", {}, one(s.title), s.needsApproval ? h("small", { class: "muted" }, " (each use waits for your sign-off)") : null))) : null,
+      ),
+      owner ? this.#catalogAction(p) : null,
+    );
+  }
+
+  #catalogAction(p: CatalogPlugin): VNode | null {
+    if (p.waiting) return h("p", {}, h("a", { href: "#/approvals" }, "Waiting for sign-off in the approval inbox"));
+    if (p.blocked) return h("p", { class: "notice", id: `catalog-blocked-${p.name}` }, one(p.blocked));
+    if (!p.offer) return null;
+    const label = p.offer === "install" ? "Install" : p.state === "own" ? "Switch to the catalog version" : `Update to ${one(p.version)}`;
+    return h(
+      "div",
+      { class: "buttons" },
+      hOn("button", { type: "button", class: p.state === "own" ? "danger" : "primary", id: `catalog-request-${p.name}` }, { click: () => this.requestFromCatalog(p.name) }, label),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async requestFromCatalog(plugin: string): Promise<void> {
+    try {
+      const r = await this.#o.client.requestFromCatalog(plugin);
+      this.#status = { kind: "ok", messages: [`The ${r.mode === "install" ? "install" : "upgrade"} of ${one(plugin)} waits for sign-off in the approval inbox, with its permissions and files. Nothing changes until it is approved.`] };
+    } catch (err) {
+      this.#status = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
   }
 
   #kept(kept: readonly KeptDataInfo[] | Error): VNode {

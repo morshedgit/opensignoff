@@ -2641,6 +2641,16 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.doesNotMatch(textContent(payloadView({ kind: "plugin_install", next, keptData: { choice: "restore", exists: true, ...base, missedDeletions: { count: 0, dates: [] } } })), /deleted on request/);
   });
 
+  test("a catalog install or switch says where it comes from; a switch says plainly the workspace's own changes are lost (issue #343)", () => {
+    const next = readExampleBundle("event-checkin");
+    const install = textContent(payloadView({ kind: "plugin_install", next, catalog: { version: "1.1.0", replacesOwn: false, basedOn: null } }));
+    assert.match(install, /From the opensignoff catalog: version 1\.1\.0/);
+    assert.doesNotMatch(install, /is lost/);
+    const sw = textContent(payloadView({ kind: "plugin_upgrade", installed: next, next, catalog: { version: "1.1.0", replacesOwn: true, basedOn: "1.0.0" } }));
+    assert.match(sw, /replaces the workspace's own version of the plugin, based on catalog version 1\.0\.0\. .*any change made in this workspace is lost: the files below show every difference\. Its data is kept/);
+    assert.doesNotMatch(textContent(payloadView({ kind: "plugin_install", next })), /catalog/);
+  });
+
   test("the Plugins screen lists kept data for an Owner; a plugin's own page carries its permissions, log and uninstall (issue #270)", async () => {
     const asked: [string, boolean][] = [];
     const logs: string[] = [];
@@ -2690,6 +2700,46 @@ describe("uninstall and kept data (issue #166)", () => {
     const sv = await staff.render(parseHash("#/plugins/event-checkin"));
     assert.equal(byId(sv, "plugin-about"), undefined, "the panel is an Owner's: the kernel gives the scopes and log to Owners only");
     assert.equal(byId(sv, "uninstall-event-checkin"), undefined);
+  });
+
+  // Issue #343: the Catalog tab lists the catalog's plugins with their state;
+  // an Owner asks for an install or upgrade, which only waits for sign-off.
+  test("the Catalog tab: each plugin's name, version, permissions and state; an Owner's request goes to the inbox", async () => {
+    assert.equal(parseHash("#/catalog").kind, "catalog");
+    const kernel = await createFakeKernel({ seed: false });
+    const requested: string[] = [];
+    const base = httpClient("http://kernel.test/api", kernel.fetch);
+    const client: KernelClient = { ...base, requestFromCatalog: async (name, keptData) => (requested.push(name), base.requestFromCatalog(name, keptData)) };
+    const shell = new Shell(client, () => {});
+    let view = await shell.render(parseHash("#/catalog"));
+    assert.equal(byId(view, "plugins-tab-catalog").attrs["aria-current"], "page");
+    assert.equal(byId(view, "catalog-list").tag, "ul");
+    assert.match(textContent(byId(view, "catalog-greeter")), /Greeter.*greeter.*version 1\.1\.0/);
+    assert.match(textContent(byId(view, "catalog-scopes-greeter")), /Keep its own things in your store.*Email your contacts \(with your approval\) \(each use waits for your sign-off\)/);
+    assert.equal(textContent(byId(view, "catalog-state-greeter")), "Not installed");
+    assert.equal(textContent(byId(view, "catalog-request-greeter")), "Install");
+    assert.equal(textContent(byId(view, "catalog-state-tidy")), "Update available");
+    assert.equal(textContent(byId(view, "catalog-request-tidy")), "Update to 1.1.0");
+    assert.equal(textContent(byId(view, "catalog-state-tally")), "Your own version, based on catalog 1.0.0");
+    assert.match(textContent(byId(view, "catalog-detail-tally")), /no longer follows the catalog.*replaces this workspace's own changes/);
+    assert.equal(textContent(byId(view, "catalog-request-tally")), "Switch to the catalog version");
+    // The request makes a ticket; the screen says it waits for sign-off.
+    const home = (shell as unknown as { "#plugins"?: unknown }) && null;
+    void home;
+    const button = byId(view, "catalog-request-greeter");
+    assert.ok(button.on?.click, "the button runs the request");
+    await (button.on!.click as (e?: unknown) => Promise<void>)();
+    assert.deepEqual(requested, ["greeter"]);
+    view = await shell.render(parseHash("#/catalog"));
+    assert.match(textContent(view), /The install of greeter waits for sign-off in the approval inbox/);
+    // Not an Owner: the list without any request button.
+    const staffKernel = await createFakeKernel({ seed: false, role: "staff" });
+    const sv = await new Shell(httpClient("http://kernel.test/api", staffKernel.fetch), () => {}).render(parseHash("#/catalog"));
+    assert.equal(textContent(byId(sv, "catalog-state-tally")), "Your own version, based on catalog 1.0.0");
+    assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("catalog-request-")).length, 0);
+    // The Installed tab links to the catalog.
+    const installed = await shell.render(parseHash("#/plugins"));
+    assert.equal(byId(installed, "plugins-tab-catalog").attrs.href, "#/catalog");
   });
 
   // Issue #270: an app-store grid of plugin tiles.

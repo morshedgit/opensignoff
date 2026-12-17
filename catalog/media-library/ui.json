@@ -1,0 +1,68 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "import",
+      "title": "Import",
+      "settings": true,
+      "components": [
+        {
+          "type": "StatCard",
+          "id": "stat-files",
+          "label": "Files in Media",
+          "source": "mediaStats",
+          "field": "files",
+          "format": "number",
+          "home": true
+        },
+        {
+          "type": "Form",
+          "id": "import-form",
+          "title": "Copy a file from a listed website",
+          "action": "importFile",
+          "submitLabel": "Import into Media",
+          "fields": [
+            {
+              "name": "url",
+              "label": "File address",
+              "input": "text",
+              "required": true,
+              "placeholder": "https://images.unsplash.com/..."
+            },
+            {
+              "name": "name",
+              "label": "Name in Media",
+              "input": "text",
+              "placeholder": "Optional"
+            }
+          ]
+        },
+        {
+          "type": "DataTable",
+          "id": "imports",
+          "source": "recentImports",
+          "pageSize": 10,
+          "columns": [
+            {
+              "field": "name",
+              "label": "File"
+            },
+            {
+              "field": "source",
+              "label": "From"
+            },
+            {
+              "field": "size",
+              "label": "Size"
+            },
+            {
+              "field": "at",
+              "label": "When",
+              "format": "datetime"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

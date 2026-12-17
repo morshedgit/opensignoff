@@ -885,6 +885,42 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     // Issue #166: the fake keeps no data of uninstalled plugins and does not
     // uninstall; the real kernel's routes are tested in scripts/uninstall.test.ts.
     if (request.method === "GET" && path === "/api/kept-data") return json(200, { kept: [] });
+    // Issue #343: a fixed catalog of three made-up plugins, one in each
+    // state the app shows. The real kernel's catalog is tested in
+    // scripts/catalog.test.ts. A request answers a made-up ticket.
+    if (request.method === "GET" && path === "/api/catalog") {
+      const owner = users[0].role === "owner";
+      const entry = (name: string, displayName: string, state: string, more: Record<string, unknown>) => ({
+        name,
+        displayName,
+        description: `${displayName}, a made-up catalog plugin.`,
+        version: "1.1.0",
+        author: "opensignoff catalog",
+        scopes: [{ name: "store.write", title: "Keep its own things in your store", needsApproval: false }, { name: "gate.send", title: "Email your contacts (with your approval)", needsApproval: true }],
+        icon: null,
+        readme: `# ${displayName}\n`,
+        state,
+        installedVersion: null,
+        basedOn: null,
+        offer: null,
+        blocked: null,
+        waiting: false,
+        ...more,
+        ...(owner ? {} : { offer: null, blocked: null }),
+      });
+      return json(200, {
+        plugins: [
+          entry("greeter", "Greeter", "available", { offer: "install" }),
+          entry("tidy", "Tidy", "update", { installedVersion: "1.0.0", basedOn: "1.0.0", offer: "upgrade" }),
+          entry("tally", "Tally", "own", { installedVersion: "1.0.5", basedOn: "1.0.0", offer: "upgrade" }),
+        ],
+      });
+    }
+    if (request.method === "POST" && (match = m(/^\/api\/catalog\/([^/]+)\/request$/))) {
+      if (users[0].role !== "owner") return error(403, "auth.forbidden", "Only an Owner can do this.");
+      const name = decodeURIComponent(match[1]);
+      return json(202, { ticket: { approvalId: `appr_catalog_${name}`, status: "pending" }, mode: name === "greeter" ? "install" : "upgrade" });
+    }
     if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/ui$/))) {
       const p = plugins.get(decodeURIComponent(match[1]));
       if (!p) return error(404, "plugin.unknown", "No such plugin.");

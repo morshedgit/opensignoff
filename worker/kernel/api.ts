@@ -49,6 +49,7 @@ import { contactFilters, contactListConditions, SearchInputError } from "./conta
 import { declaredFileFields, fileFieldConditions, fileFieldsView, fileFilters, setFileFields } from "./file-fields.ts";
 import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
+import { catalogEntries, catalogSource, requestFromCatalog } from "./catalog.ts";
 import { schemaRefusal } from "./schema.ts";
 import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
 import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, listLimit, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
@@ -789,6 +790,34 @@ route("POST", "/kept-data/:name/delete", OWNER, async (c) => {
   if (!PLUGIN_NAME.test(name)) return apiError(404, "kept-data.unknown", "No data of an uninstalled plugin is kept under this name.");
   const deleted = await deleteKeptData(c.env, name, { userId: c.get("user").id });
   return deleted ? c.json({ ok: true }) : apiError(404, "kept-data.unknown", "No data of an uninstalled plugin is kept under this name.");
+});
+
+// ---------------------------------------------------------------------------
+// The plugin catalog (issue #343, docs/catalog.md): every role sees it; only
+// an Owner asks for an install or upgrade from it, which waits for sign-off.
+// ---------------------------------------------------------------------------
+
+route("GET", "/catalog", ANY_ROLE, async (c) => {
+  const owner = c.get("user").role === "owner";
+  const entries = await catalogEntries(c.env);
+  // What may be asked for is an Owner's business, as installs are.
+  return c.json({ plugins: entries.map((e) => (owner ? e : { ...e, offer: null, blocked: null })) });
+});
+
+route("GET", "/catalog/:name/icon", ANY_ROLE, async (c) => {
+  const source = catalogSource(c.req.param("name")!);
+  if (!source) return apiError(404, "catalog.unknown", "The catalog has no plugin by this name.");
+  return iconResponse(source.bundle, "private, max-age=86400");
+});
+
+route("POST", "/catalog/:name/request", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "catalog.unknown", "The catalog has no plugin by this name.");
+  const r = await requestFromCatalog(c.env, name, { keptData: c.get("body").keptData });
+  if (r.ok) return c.json({ ticket: r.ticket, mode: r.mode }, 202);
+  if (r.status === 404) return apiError(404, "catalog.unknown", r.error);
+  if (r.status === 400) return apiError(400, "input.invalid", r.error);
+  return apiError(r.status === 422 ? 422 : 409, r.status === 422 ? "bundle.invalid" : "catalog.conflict", r.error, r.errors?.map((e) => ({ path: `${e.file}${e.path}`, message: e.message })));
 });
 
 // ---------------------------------------------------------------------------

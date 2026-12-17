@@ -1,5 +1,6 @@
 // A plugin's icon (issue #270). The icon is always an image the kernel
-// serves (`<img>` of /api/plugins/<name>/icon or /api/approvals/<id>/icon),
+// serves (`<img>` of /api/plugins/<name>/icon, /api/approvals/<id>/icon or,
+// for the catalog (issue #343), /api/catalog/<name>/icon),
 // never markup in the page, so an SVG icon runs and loads nothing here. A
 // plugin without one gets a tile of its initials, on one of a few colour
 // pairs from the theme's --os-* values (shell.css `.plugin-icon.tone-N`),
@@ -29,7 +30,7 @@ export function toneOf(name: string): number {
 // install or upgrade card). The name is always shown next to it by the
 // caller, so the image carries no text of its own.
 // Only the kernel's own icon addresses: never another site or a data: URL.
-export const ICON_URL = /^\/api\/(plugins|approvals)\/[A-Za-z0-9_-]{1,64}\/icon(\?v=[\w.+%-]{1,80})?$/;
+export const ICON_URL = /^\/api\/(plugins|approvals|catalog)\/[A-Za-z0-9_-]{1,64}\/icon(\?v=[\w.+%-]{1,80})?$/;
 
 // mini: a Home card's corner and the plugin-text label (issue #280).
 export function pluginIcon(p: { name: string; displayName: string; icon?: string | null }, size: "tile" | "head" | "card" | "mini"): VNode {

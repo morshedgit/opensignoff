@@ -55,6 +55,8 @@ function mentions(text: string, path: string): boolean {
 const KITS = ["scripts/harness.ts", "scripts/kit.ts", "scripts/plugin-test-kit.ts"];
 const SHELL_TEST = "scripts/shell.test.ts";
 function areaRule(path: string): { why: string; shell: boolean } | undefined {
+  // Issue #343: the Worker embeds catalog/ as data (scripts/catalog.ts).
+  if (path.startsWith("catalog/") && !path.includes("/tests/")) return { why: `${path} is embedded in the Worker as data, not imported`, shell: false };
   if (path.startsWith("worker/") || path.startsWith("scripts/fixtures/event-checkin/") || path.startsWith("scripts/fixtures/spike-probe/") || path.startsWith("scripts/probes/")) return { why: `${path} is run by the harness, not imported`, shell: false };
   if (path.startsWith("src/") || path === "scripts/build-shell.ts") return { why: `${path} is part of the shell build`, shell: true };
   return undefined;
@@ -123,7 +125,8 @@ export function buildTests(sources: Map<string, string>, isTest: (p: string) => 
   return tests;
 }
 
-export const isTestFile = (p: string) => /^scripts\/.*\.test\.ts$/.test(p);
+// Issue #343: a catalog plugin's own tests sit next to its bundle.
+export const isTestFile = (p: string) => /^scripts\/.*\.test\.ts$/.test(p) || /^catalog\/[^/]+\/tests\/[^/]+\.test\.ts$/.test(p);
 
 function git(args: string[]): string {
   const r = spawnSync("git", args, { encoding: "utf8" });

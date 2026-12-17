@@ -85,6 +85,8 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `GET`, `POST /api/users`; `POST /api/users/:id/invite`, `/disable`, `/enable` | owner | |
 | `GET /api/mcp/tokens`, `POST /api/mcp/tokens`, `POST /api/mcp/tokens/:id/revoke`, `POST /api/mcp/tokens/:id/approve-switch` | owner | docs/mcp.md section 2 |
 | `GET /api/plugins`, `GET /api/plugins/:name/ui` | any role | each plugin's icon address; for an Owner only, the Plugins grid's badges: `updateWaiting` (a pending `kernel.upgrade` ticket) and `failing` (a `workflow.failed` or `approval.failed` log line in the last 24 hours), and the manifest's scopes with the `ui.json` (issue #270) |
+| `GET /api/catalog`, `GET /api/catalog/:name/icon` | any role | the plugin catalog shipped with the release and each plugin's state in this workspace; `offer` and `blocked` for an Owner only (docs/catalog.md) |
+| `POST /api/catalog/:name/request` | owner | asks for the install, update or switch of a catalog plugin; only creates the normal `kernel.install` or `kernel.upgrade` ticket (docs/catalog.md section 4) |
 | `GET /api/plugins/:name/icon` | any role | the installed bundle's `icon.svg` or `icon.png` as an image (`nosniff`, `content-security-policy: default-src 'none'; sandbox`), 404 without one (issue #270) |
 | `POST /api/plugins/:name/actions/:action` | any role | the action's manifest `roles` may refuse it (`403 action.forbidden`) |
 | `POST /api/plugins/:name/queries` | any role | a page's query actions in one request, each checked as on the action route; a command is refused for its item (issue #266, docs/shell.md section 4) |

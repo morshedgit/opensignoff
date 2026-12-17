@@ -14,6 +14,7 @@
 //   #/activity                  work running and finished lately (issue #261)
 //   #/store/<kind>[/<id>|/new]  a kind a plugin keeps in the store: its list and editor (docs/store.md)
 //   #/plugins                   installed plugins as tiles (Owner: kept data)
+//   #/catalog                   the Plugins screen's Catalog tab (issue #343)
 //   #/plugins/<name>            the plugin's own page (permissions; Owner: log, uninstall)
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/settings/business         business name and address, email sender (Owner sets them)
@@ -65,6 +66,7 @@ import { cachedClient, ClientCache } from "./cache.ts";
 export type Route =
   | { kind: "home" }
   | { kind: "plugins" }
+  | { kind: "catalog" }
   | { kind: "plugin"; plugin: string; page?: string }
   | { kind: "plugin-settings"; plugin: string; page: string }
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
@@ -83,7 +85,7 @@ export type Route =
   | { kind: "invite" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["plugins", "activity", "team", "tokens", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["plugins", "catalog", "activity", "team", "tokens", "sign-in", "setup", "invite"] as const;
 // A contact's id as the kernel writes it into an unsubscribe link: letters,
 // digits and dashes.
 const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -144,8 +146,9 @@ function hashOf(route: Route): string {
       return "#/settings/appearance";
     case "plugin-settings":
       return settingsPageHref(route.plugin, route.page);
-    // A plugin's pages are marked under Plugins.
+    // A plugin's pages and the catalog are marked under Plugins.
     case "plugin":
+    case "catalog":
       return "#/plugins";
     // One thing is marked under its kind's list.
     case "store":
@@ -199,6 +202,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
       return [{ label: "Activity" }];
     case "plugins":
       return [{ label: "Plugins" }];
+    case "catalog":
+      return [{ label: "Plugins", href: "#/plugins" }, { label: "Catalog" }];
     case "plugin": {
       const p = nav.plugins?.find((x) => x.name === route.plugin);
       return [{ label: "Plugins", href: "#/plugins" }, { label: p ? one(p.displayName) : heading() }];
@@ -681,6 +686,8 @@ export class Shell {
         return this.#home.render(me, (this.#nav?.data ?? EMPTY_NAV).cards);
       case "plugins":
         return this.#plugins.render(me);
+      case "catalog":
+        return this.#plugins.render(me, "catalog");
       case "plugin":
         return this.#plugin(route.plugin, route.page, me);
       case "plugin-settings":

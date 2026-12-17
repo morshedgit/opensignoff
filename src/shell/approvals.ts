@@ -41,7 +41,7 @@
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
 import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem, ShellApprovalSummary } from "./client.ts";
+import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem, ShellApprovalSummary } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -795,6 +795,29 @@ function itemProblems(item: unknown): string[] {
   }
 }
 
+function isCatalog(v: unknown): v is CatalogLabel {
+  return isObj(v) && isStr(v.version) && typeof v.replacesOwn === "boolean" && (v.basedOn === null || isStr(v.basedOn));
+}
+
+// Issue #343: an install or upgrade from the plugin catalog, in the kernel's
+// words. When it replaces the workspace's own version it says plainly that
+// the workspace's changes are lost; the files below show each difference.
+function catalogNotice(c: CatalogLabel): VNode {
+  const v = reveal(c.version, { newlines: false });
+  return h(
+    "section",
+    { class: "catalog-notice", id: "catalog-notice" },
+    h("p", { class: "notice" }, `From the opensignoff catalog: version ${v}, as shipped with this release of opensignoff.`),
+    c.replacesOwn
+      ? h(
+          "p",
+          { class: "notice error", role: "alert" },
+          `This replaces the workspace's own version of the plugin${c.basedOn ? `, based on catalog version ${reveal(c.basedOn, { newlines: false })}` : ""}. Approving replaces its code, pages and settings with the catalog's, so any change made in this workspace is lost: the files below show every difference. Its data is kept, and Rollback can restore the earlier code.`,
+        )
+      : null,
+  );
+}
+
 function isRollback(v: unknown): v is RollbackLabel {
   return isObj(v) && isStr(v.restoredVersion) && isStr(v.fromVersion) && Array.isArray(v.newerMigrations) && v.newerMigrations.every(isStr);
 }
@@ -855,15 +878,18 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
         { class: "payload" },
         byAuthor(author, "the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
       );
-    case "plugin_install":
-      return isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
+    case "plugin_install": {
+      const view = isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
+      return isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), view) : view;
+    }
     case "plugin_uninstall":
       return uninstallView(p);
     case "sender_add":
       return senderAddView(p);
     case "plugin_upgrade": {
       const s = isObj(p.sendApprovals) && isCount(p.sendApprovals.stay) && isCount(p.sendApprovals.end) ? p.sendApprovals : null;
-      const view = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, approvalId);
+      const files = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, approvalId);
+      const view = isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), files) : files;
       if (!s || s.stay + s.end === 0) return view;
       return h(
         "div",

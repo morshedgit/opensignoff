@@ -25,6 +25,7 @@ import { plugins } from "./env.ts";
 import { CALL_LIMIT_MS } from "./stubs.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { listUsers, normalizeEmail, type User } from "./identity.ts";
+import { catalogEntries, requestFromCatalog } from "./catalog.ts";
 import { requestInstall, requestUpgrade, type RequestResult, type RollbackInfo } from "./install.ts";
 import { ToolError, untrustedData, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
 import { isPreviewId, PREVIEW_TTL_MS, previewSupervisor } from "./preview.ts";
@@ -682,11 +683,44 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "request_install",
     description:
-      'Ask for a new plugin to be installed. The bundle is validated and put in the approval inbox with its consent screen. It is never installed by this call. Returns the approval id and a link to the inbox. If a plugin of the same name was uninstalled and its database is still kept, keptData is required: "restore" takes that data over (every migration applied to it must be in the bundle unchanged), "clean" deletes it and starts with an empty database. Ask the user which they want.',
+      'Ask for a new plugin to be installed. The bundle is validated and put in the approval inbox with its consent screen. It is never installed by this call. Returns the approval id and a link to the inbox. If a plugin of the same name was uninstalled and its database is still kept, keptData is required: "restore" takes that data over (every migration applied to it must be in the bundle unchanged), "clean" deletes it and starts with an empty database. Ask the user which they want. Send either bundle or catalog: catalog names a plugin of list_catalog, and the kernel uses the catalog\'s own bundle. When that plugin is already installed, the ticket is the upgrade to the catalog\'s version instead (for this workspace\'s own version, the card says it replaces its changes; the data is kept); it is refused with the reason list_catalog gives as blocked.',
     access: OWNER,
     effect: "ticket",
-    inputSchema: obj({ bundle: bundleSchema, keptData: { enum: ["restore", "clean"] } }, ["bundle"]),
-    handler: async (a, ctx) => requestOutcome(await requestInstall(ctx.env, a.bundle, { keptData: a.keptData }), ctx),
+    inputSchema: obj({ bundle: bundleSchema, catalog: pluginNameSchema, keptData: { enum: ["restore", "clean"] } }),
+    handler: async (a, ctx) => {
+      if ((a.bundle === undefined) === (a.catalog === undefined)) throw new ToolError("input.invalid", "Send either bundle or catalog, not both.");
+      if (a.catalog === undefined) return requestOutcome(await requestInstall(ctx.env, a.bundle, { keptData: a.keptData }), ctx);
+      const name = pluginName(a.catalog);
+      const r = await requestFromCatalog(ctx.env, name, { keptData: a.keptData });
+      if (!r.ok && r.status === 404) throw new ToolError("catalog.unknown", r.error);
+      return requestOutcome(r, ctx, { catalog: { plugin: name, mode: r.mode } });
+    },
+  },
+  {
+    name: "list_catalog",
+    description:
+      'The plugin catalog shipped with this release of opensignoff: each plugin with its version, description, permissions and what this workspace has of it. state is "available" (not installed), "catalog" (installed, the catalog\'s version), "update" (installed from an older catalog version; a newer one is offered) or "own" (installed, but its bundle is this workspace\'s own version; basedOn names the catalog version it was based on, if any). For an Owner, offer says what request_install with catalog would ask for (install or upgrade) and blocked why it cannot. Nothing is installed by the catalog itself.',
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({}),
+    handler: async (_a, ctx) => {
+      const owner = ctx.user.role === "owner";
+      return {
+        plugins: (await catalogEntries(ctx.env)).map((e) => ({
+          name: e.name,
+          displayName: untrustedText(e.displayName, "plugin"),
+          version: ver(e.version),
+          description: untrustedText(e.description, "plugin"),
+          scopes: e.scopes.map((x) => x.name),
+          state: e.state,
+          installedVersion: e.installedVersion === null ? null : ver(e.installedVersion),
+          basedOn: e.basedOn === null ? null : ver(e.basedOn),
+          waiting: e.waiting,
+          ...(owner ? { offer: e.offer, blocked: e.blocked } : {}),
+          readme: untrustedText(e.readme, "plugin"),
+        })),
+      };
+    },
   },
   {
     name: "request_uninstall",

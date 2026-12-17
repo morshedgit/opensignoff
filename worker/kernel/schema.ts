@@ -808,6 +808,23 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0051_track_transactional",
     statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`],
   },
+  {
+    // Issue #343: every catalog bundle the kernel turned into an install or
+    // upgrade ticket, by its bundle hash. Only the kernel's catalog path
+    // writes it, never a caller's bundle. An installed plugin whose hash is
+    // here follows the catalog; one whose earlier version's hash is here is
+    // the workspace's own version, based on that catalog version (catalog.ts).
+    name: "0052_catalog",
+    statements: [
+      `CREATE TABLE catalog_bundles (
+        name TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        version TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY (name, hash)
+      )`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

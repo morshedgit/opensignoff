@@ -46,6 +46,8 @@ The endpoint needs a token in the `Authorization` header. A token belongs to one
 | `preview_call_action` | owner, marketer | Runs one action of a preview and returns its result and its effects, none of which really happened |
 | `request_install` | owner | Validates the bundle and puts it in the inbox with its consent screen. For a name whose data is kept from an uninstall, `keptData` is `restore` or `clean`. |
 | `request_upgrade` | owner | The same for a new version of an installed plugin |
+| `list_catalog` | any | The plugin catalog shipped with this release (docs/catalog.md): each plugin's name, description, README, version, permissions, and what this workspace has of it (`state`: available, catalog, update or own, with `basedOn`). Owners also get `offer` and, when the catalog's version cannot be taken, `blocked` with the reason. |
+| `request_install` with `catalog` | owner | Instead of `bundle`, `catalog` names a catalog plugin; the kernel uses its own copy. For an installed plugin the ticket is the update, or the switch from the workspace's own version (the card says its changes are lost; data is kept). Refused with the `blocked` reason. |
 | `rollback_plugin` | owner | Asks to restore an earlier version's code as a new, higher version (section 5) |
 | `request_uninstall` | owner | Asks to uninstall a plugin; `deleteData` deletes its data when approved |
 | `list_plugins`, `get_plugin`, `list_plugin_actions` | any | Installed plugins, their versions (Owners also get every file), their actions with input schemas |

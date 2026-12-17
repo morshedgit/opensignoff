@@ -678,6 +678,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       return {
         kind: "plugin_install",
         next: req.bundle,
+        // Issue #343: from the catalog (kernel-written, install.ts).
+        ...(req.catalog ? { catalog: req.catalog } : {}),
         ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined, req.bundle as Bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
       };
     case UNINSTALL_SCOPE:
@@ -692,6 +694,9 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         installed: installed?.bundle ?? {},
         next: req.bundle,
         ...(rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {}),
+        // Issue #343: from the catalog, and whether it replaces the
+        // workspace's own version (kernel-written, install.ts).
+        ...(req.catalog ? { catalog: req.catalog } : {}),
         // Issue #244: the plugin's active send approvals, read now (so the
         // digest changes if they do): how many stay active under the new
         // code, and how many it ends.

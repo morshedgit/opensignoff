@@ -505,6 +505,7 @@ describe("roles: every route declares who may call it", () => {
       "GET /suppressions",
       "GET /users",
       "POST /appearance",
+      "POST /catalog/:name/request",
       "POST /contacts/:id/delete",
       "POST /do-not-contact/check",
       "POST /do-not-contact/remove",

@@ -1,0 +1,632 @@
+{
+  "contractVersion": "0.7",
+  "name": "campaigns",
+  "displayName": "Campaigns",
+  "version": "5.6.0",
+  "description": "Email one segment with one template. Prepare fixes who gets it and what they get, one approval covers everyone, and Send shows each person's result.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "crm.contacts.read",
+    "crm.timeline.read",
+    "gate.send",
+    "activity.report",
+    "workflows.run",
+    "events.subscribe"
+  ],
+  "events": {
+    "subscribes": [
+      "crm.contact.deleted",
+      "email.delivered",
+      "email.clicked",
+      "email.bounced",
+      "email.opened"
+    ]
+  },
+  "workflows": [
+    {
+      "name": "sendRun",
+      "description": "Send an approved campaign in batches of 50, a few seconds apart, reporting progress on the campaign and in Activity.",
+      "steps": [
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "call": "finishSend"
+        }
+      ]
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "campaign",
+        "title": "Campaign",
+        "plural": "Campaigns",
+        "description": "One email to one segment. Pick a template and a segment, then Prepare, Ask for approval, and Send once approved.",
+        "menu": {
+          "section": "Marketing",
+          "order": 10
+        },
+        "approval": {
+          "purpose": "marketing",
+          "card": {
+            "fields": [
+              "subject",
+              "segmentName",
+              "recipients",
+              "sender",
+              "text"
+            ],
+            "samples": "campaign-samples"
+          },
+          "audience": "audience",
+          "sender": "sender"
+        },
+        "list": {
+          "view": "cards",
+          "status": "status",
+          "people": "audience",
+          "meta": [
+            "status",
+            "recipients"
+          ],
+          "columns": [
+            "subject"
+          ],
+          "card": "campaignCards",
+          "empty": "campaign-empty"
+        },
+        "detail": {
+          "summary": [
+            "subject",
+            "segmentName",
+            "recipients",
+            "status"
+          ],
+          "groups": [
+            {
+              "title": "Sender and template",
+              "fields": [
+                "sender",
+                "template",
+                "segment"
+              ],
+              "open": true
+            },
+            {
+              "title": "Notes",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "actions": [
+            "prepareCampaign",
+            "askCampaign",
+            "sendCampaign",
+            "duplicateCampaign"
+          ],
+          "related": [
+            {
+              "title": "Recipients",
+              "source": "campaignRecipients",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "result",
+                  "label": "Status",
+                  "format": "badge"
+                }
+              ],
+              "empty": "No recipients yet. Press Prepare to fix who gets it."
+            },
+            {
+              "title": "Engagement",
+              "source": "campaignEngagement",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "event",
+                  "label": "Event",
+                  "format": "badge"
+                },
+                {
+                  "field": "detail",
+                  "label": "Detail"
+                },
+                {
+                  "field": "at",
+                  "label": "When",
+                  "format": "datetime"
+                }
+              ],
+              "empty": "No deliveries, clicks or bounces recorded yet."
+            }
+          ],
+          "view": "campaign-samples",
+          "code": [
+            "html",
+            "text",
+            "audience",
+            "approvalId"
+          ]
+        },
+        "fields": [
+          {
+            "name": "template",
+            "title": "Template",
+            "type": "link",
+            "to": "templates.template"
+          },
+          {
+            "name": "segment",
+            "title": "Segment to send to",
+            "type": "link",
+            "to": "segments.segment"
+          },
+          {
+            "name": "sender",
+            "title": "Send from",
+            "type": "text",
+            "max": 200,
+            "description": "An approved sender address. Empty: the workspace's default sender."
+          },
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "max": 200,
+            "description": "Copied from the template by Prepare."
+          },
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "description": "Copied from the template by Prepare. Merge fields: {{first_name}}, {{name}}, {{email}}, with a fallback like {{first_name|there}}."
+          },
+          {
+            "name": "text",
+            "title": "Plain text",
+            "type": "longtext",
+            "description": "Copied from the template by Prepare."
+          },
+          {
+            "name": "audience",
+            "title": "Recipient ids",
+            "type": "json",
+            "description": "Contact ids, fixed by Prepare from the segment."
+          },
+          {
+            "name": "segmentName",
+            "title": "Segment",
+            "type": "text",
+            "max": 120,
+            "description": "The segment as it was when you pressed Prepare."
+          },
+          {
+            "name": "recipients",
+            "title": "Recipients",
+            "type": "number"
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "draft",
+              "ready",
+              "asked",
+              "sent",
+              "stopped"
+            ]
+          },
+          {
+            "name": "approvalId",
+            "title": "Approval id",
+            "type": "text"
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext"
+          }
+        ],
+        "stats": [
+          "stat-sent",
+          "stat-clicked",
+          "stat-waiting",
+          "stat-drafts"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "prepareCampaign",
+      "kind": "command",
+      "title": "Prepare to send",
+      "description": "Copy the template and the segment's members right now onto this campaign. Ends any approval: ask again after.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "askCampaign",
+      "kind": "command",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve this campaign. Nothing is sent until they do.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "sendCampaign",
+      "kind": "command",
+      "title": "Send now",
+      "description": "Start sending the approved campaign to everyone it was approved for who has not had it yet. Progress shows on the campaign and in Activity.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "duplicateCampaign",
+      "kind": "command",
+      "title": "Make a copy",
+      "description": "A new draft with the same template, segment and sender. Use it to send again: an approved campaign never goes to the same person twice.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "refreshCampaign",
+      "kind": "query",
+      "title": "Check progress",
+      "description": "The approval state, and how many were sent and are left.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "sendBatch",
+      "kind": "command",
+      "title": "Send the next batch",
+      "description": "Used by the send workflow: sends the next 50 emails of a send it started.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "handle"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "finishSend",
+      "kind": "command",
+      "title": "Finish a send",
+      "description": "Used by the send workflow: closes the send's progress record.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "handle"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignSamples",
+      "kind": "query",
+      "title": "Samples",
+      "description": "The email as the first recipients get it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignStats",
+      "kind": "query",
+      "title": "Campaign totals",
+      "description": "How many campaigns are in each state and how many emails they have sent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "campaignRecipients",
+      "kind": "query",
+      "title": "Recipients",
+      "description": "Each person this campaign is for and what happened: sent, waiting, skipped or failed.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignCards",
+      "kind": "query",
+      "title": "Campaign cards",
+      "description": "Each campaign's card: the top of its email, who it goes to and how far it got.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignEngagement",
+      "kind": "query",
+      "title": "Campaign engagement",
+      "description": "Deliveries, link clicks, bounces and opens recorded for this campaign.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no campaigns yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "components": [
+        {
+          "type": "StatCard",
+          "id": "stat-sent",
+          "label": "Campaign emails sent",
+          "source": "campaignStats",
+          "field": "emailsSent",
+          "format": "number",
+          "home": true
+        },
+        {
+          "type": "StatCard",
+          "id": "stat-clicked",
+          "label": "Campaign links clicked",
+          "source": "campaignStats",
+          "field": "clicks",
+          "format": "number"
+        },
+        {
+          "type": "StatCard",
+          "id": "stat-waiting",
+          "label": "Campaigns waiting for approval",
+          "source": "campaignStats",
+          "field": "waiting",
+          "format": "number",
+          "home": true
+        },
+        {
+          "type": "StatCard",
+          "id": "stat-drafts",
+          "label": "Drafts to finish",
+          "source": "campaignStats",
+          "field": "drafts",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "id": "samples",
+      "title": "Samples",
+      "components": [
+        {
+          "type": "View",
+          "id": "campaign-samples",
+          "title": "The email as people get it",
+          "source": "campaignSamples",
+          "height": 900
+        },
+        {
+          "type": "View",
+          "id": "campaign-empty",
+          "title": "Getting started",
+          "source": "campaignEmpty",
+          "height": 340
+        }
+      ]
+    }
+  ]
+}

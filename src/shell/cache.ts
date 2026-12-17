@@ -40,6 +40,7 @@ const PASS: ReadonlySet<string> = new Set([
   "getPluginLog",
   "listSenders",
   "listKeptData",
+  "listCatalog",
   "listFiles",
   "fileInfo",
   "experiences",
