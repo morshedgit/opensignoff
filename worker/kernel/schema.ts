@@ -870,6 +870,105 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #351: backups (backups.ts, docs/kernel.md section 34).
+    // - backup_settings: one row. The public half of the Owner's backup key
+    //   (never a key that decrypts), the schedule in the workspace's time
+    //   zone, retention, the last due time a run started for, and the last
+    //   self-check.
+    // - backup_destination: one row. Where backups go (the R2 binding, or a
+    //   plugin with backup.destination), the target and the plugin's hosts as
+    //   approved; 'pending' until an Owner signs off the kernel.backup ticket.
+    // - backup_runs: one row per backup, dry run or restore, advanced in
+    //   steps by the minute cron. `data_key` is the run's data key sealed
+    //   under a key derived from VAULT_KEY, only while the run lasts.
+    // - backups: every backup that finished, until retention deletes it.
+    name: "0056_backups",
+    statements: [
+      `CREATE TABLE backup_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        public_key TEXT,
+        key_created_at TEXT,
+        key_created_by TEXT,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        frequency TEXT NOT NULL DEFAULT 'daily' CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+        day INTEGER NOT NULL DEFAULT 0,
+        time TEXT NOT NULL DEFAULT '03:00',
+        time_zone TEXT NOT NULL DEFAULT 'UTC',
+        keep_daily INTEGER NOT NULL DEFAULT 7,
+        keep_weekly INTEGER NOT NULL DEFAULT 4,
+        keep_monthly INTEGER NOT NULL DEFAULT 12,
+        keep_yearly INTEGER NOT NULL DEFAULT 2,
+        last_due INTEGER,
+        missed_at TEXT,
+        selfcheck_at TEXT,
+        selfcheck_backup TEXT,
+        selfcheck_ok INTEGER,
+        selfcheck_message TEXT,
+        include_files INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT,
+        updated_by TEXT
+      )`,
+      // A version restored from a backup that did not hold its bytes (files
+      // left out, or missing when it was made): when, so it shows as missing.
+      `ALTER TABLE file_versions ADD COLUMN missing_since TEXT`,
+      `CREATE TABLE backup_destination (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        kind TEXT NOT NULL CHECK (kind IN ('r2', 'plugin')),
+        plugin TEXT,
+        target TEXT NOT NULL,
+        hosts TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active')),
+        approval_id TEXT,
+        requested_by TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        approved_at TEXT
+      )`,
+      `CREATE TABLE backup_runs (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('backup', 'dryrun', 'restore')),
+        backup_id TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed')),
+        phase TEXT NOT NULL,
+        cursor TEXT NOT NULL,
+        tallies TEXT NOT NULL,
+        parts TEXT NOT NULL,
+        data_key TEXT,
+        selfcheck INTEGER NOT NULL DEFAULT 0,
+        report TEXT,
+        error TEXT,
+        started_by TEXT,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT,
+        lease_until INTEGER NOT NULL DEFAULT 0,
+        lease TEXT,
+        cleaned INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX backup_runs_state ON backup_runs (state, kind)`,
+      `CREATE TABLE backups (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        finished_at TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        parts INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        destination TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('kept', 'deleted')),
+        verified INTEGER NOT NULL DEFAULT 0,
+        deleted_at TEXT
+      )`,
+      // The change log of the backup settings: who changed what, and when.
+      `CREATE TABLE backup_changes (
+        id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        by TEXT,
+        what TEXT NOT NULL
+      )`,
+      `CREATE INDEX backup_changes_at ON backup_changes (at)`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

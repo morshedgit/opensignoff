@@ -140,6 +140,161 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE approval_shares(approval_id TEXT NOT NULL,file_id TEXT NOT NULL,version INTEGER NOT NULL,field TEXT NOT NULL,links INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(approval_id,file_id))"
  },
+ "backup_changes": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["at", "TEXT", 1, null, 0, 0],
+   ["by", "TEXT", 0, null, 0, 0],
+   ["what", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "backup_changes_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["at", 0]
+    ],
+    "sql": "CREATE INDEX backup_changes_at ON backup_changes(at)"
+   },
+   {
+    "name": "sqlite_autoindex_backup_changes_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backup_changes(id TEXT PRIMARY KEY,at TEXT NOT NULL,by TEXT,what TEXT NOT NULL)"
+ },
+ "backup_destination": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 0, null, 0, 0],
+   ["target", "TEXT", 1, null, 0, 0],
+   ["hosts", "TEXT", 1, null, 0, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["approval_id", "TEXT", 0, null, 0, 0],
+   ["requested_by", "TEXT", 1, null, 0, 0],
+   ["requested_at", "TEXT", 1, null, 0, 0],
+   ["approved_at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backup_destination(id INTEGER PRIMARY KEY CHECK(id = 1),kind TEXT NOT NULL CHECK(kind IN('r2','plugin')),plugin TEXT,target TEXT NOT NULL,hosts TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','active')),approval_id TEXT,requested_by TEXT NOT NULL,requested_at TEXT NOT NULL,approved_at TEXT)"
+ },
+ "backup_runs": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["backup_id", "TEXT", 1, null, 0, 0],
+   ["trigger", "TEXT", 1, null, 0, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["phase", "TEXT", 1, null, 0, 0],
+   ["cursor", "TEXT", 1, null, 0, 0],
+   ["tallies", "TEXT", 1, null, 0, 0],
+   ["parts", "TEXT", 1, null, 0, 0],
+   ["data_key", "TEXT", 0, null, 0, 0],
+   ["selfcheck", "INTEGER", 1, "0", 0, 0],
+   ["report", "TEXT", 0, null, 0, 0],
+   ["error", "TEXT", 0, null, 0, 0],
+   ["started_by", "TEXT", 0, null, 0, 0],
+   ["started_at", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["finished_at", "TEXT", 0, null, 0, 0],
+   ["lease_until", "INTEGER", 1, "0", 0, 0],
+   ["lease", "TEXT", 0, null, 0, 0],
+   ["cleaned", "INTEGER", 1, "0", 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "backup_runs_state",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["state", 0],
+     ["kind", 0]
+    ],
+    "sql": "CREATE INDEX backup_runs_state ON backup_runs(state,kind)"
+   },
+   {
+    "name": "sqlite_autoindex_backup_runs_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backup_runs(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN('backup','dryrun','restore')),backup_id TEXT NOT NULL,trigger TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('running','done','failed')),phase TEXT NOT NULL,cursor TEXT NOT NULL,tallies TEXT NOT NULL,parts TEXT NOT NULL,data_key TEXT,selfcheck INTEGER NOT NULL DEFAULT 0,report TEXT,error TEXT,started_by TEXT,started_at TEXT NOT NULL,updated_at TEXT NOT NULL,finished_at TEXT,lease_until INTEGER NOT NULL DEFAULT 0,lease TEXT,cleaned INTEGER NOT NULL DEFAULT 0)"
+ },
+ "backup_settings": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["public_key", "TEXT", 0, null, 0, 0],
+   ["key_created_at", "TEXT", 0, null, 0, 0],
+   ["key_created_by", "TEXT", 0, null, 0, 0],
+   ["enabled", "INTEGER", 1, "0", 0, 0],
+   ["frequency", "TEXT", 1, "'daily'", 0, 0],
+   ["day", "INTEGER", 1, "0", 0, 0],
+   ["time", "TEXT", 1, "'03:00'", 0, 0],
+   ["time_zone", "TEXT", 1, "'UTC'", 0, 0],
+   ["keep_daily", "INTEGER", 1, "7", 0, 0],
+   ["keep_weekly", "INTEGER", 1, "4", 0, 0],
+   ["keep_monthly", "INTEGER", 1, "12", 0, 0],
+   ["keep_yearly", "INTEGER", 1, "2", 0, 0],
+   ["last_due", "INTEGER", 0, null, 0, 0],
+   ["missed_at", "TEXT", 0, null, 0, 0],
+   ["selfcheck_at", "TEXT", 0, null, 0, 0],
+   ["selfcheck_backup", "TEXT", 0, null, 0, 0],
+   ["selfcheck_ok", "INTEGER", 0, null, 0, 0],
+   ["selfcheck_message", "TEXT", 0, null, 0, 0],
+   ["include_files", "INTEGER", 1, "1", 0, 0],
+   ["updated_at", "TEXT", 0, null, 0, 0],
+   ["updated_by", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backup_settings(id INTEGER PRIMARY KEY CHECK(id = 1),public_key TEXT,key_created_at TEXT,key_created_by TEXT,enabled INTEGER NOT NULL DEFAULT 0,frequency TEXT NOT NULL DEFAULT 'daily' CHECK(frequency IN('daily','weekly','monthly')),day INTEGER NOT NULL DEFAULT 0,time TEXT NOT NULL DEFAULT '03:00',time_zone TEXT NOT NULL DEFAULT 'UTC',keep_daily INTEGER NOT NULL DEFAULT 7,keep_weekly INTEGER NOT NULL DEFAULT 4,keep_monthly INTEGER NOT NULL DEFAULT 12,keep_yearly INTEGER NOT NULL DEFAULT 2,last_due INTEGER,missed_at TEXT,selfcheck_at TEXT,selfcheck_backup TEXT,selfcheck_ok INTEGER,selfcheck_message TEXT,include_files INTEGER NOT NULL DEFAULT 1,updated_at TEXT,updated_by TEXT)"
+ },
+ "backups": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["finished_at", "TEXT", 1, null, 0, 0],
+   ["trigger", "TEXT", 1, null, 0, 0],
+   ["parts", "INTEGER", 1, null, 0, 0],
+   ["bytes", "INTEGER", 1, null, 0, 0],
+   ["destination", "TEXT", 1, null, 0, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["verified", "INTEGER", 1, "0", 0, 0],
+   ["deleted_at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_backups_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backups(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,finished_at TEXT NOT NULL,trigger TEXT NOT NULL,parts INTEGER NOT NULL,bytes INTEGER NOT NULL,destination TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('kept','deleted')),verified INTEGER NOT NULL DEFAULT 0,deleted_at TEXT)"
+ },
  "business_identity": {
   "columns": [
    ["id", "INTEGER", 0, null, 1, 0],
@@ -760,7 +915,8 @@
    ["object_key", "TEXT", 1, null, 0, 0],
    ["plugin", "TEXT", 0, null, 0, 0],
    ["added_by", "TEXT", 0, null, 0, 0],
-   ["created_at", "TEXT", 1, null, 0, 0]
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["missing_since", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -778,7 +934,7 @@
   "foreignKeys": [
    ["files", "file_id", "id"]
   ],
-  "sql": "CREATE TABLE file_versions(file_id TEXT NOT NULL REFERENCES files(id)ON DELETE CASCADE,version INTEGER NOT NULL,name TEXT NOT NULL,content_type TEXT NOT NULL,size INTEGER NOT NULL,object_key TEXT NOT NULL,plugin TEXT,added_by TEXT,created_at TEXT NOT NULL,PRIMARY KEY(file_id,version))"
+  "sql": "CREATE TABLE file_versions(file_id TEXT NOT NULL REFERENCES files(id)ON DELETE CASCADE,version INTEGER NOT NULL,name TEXT NOT NULL,content_type TEXT NOT NULL,size INTEGER NOT NULL,object_key TEXT NOT NULL,plugin TEXT,added_by TEXT,created_at TEXT NOT NULL,missing_since TEXT,PRIMARY KEY(file_id,version))"
  },
  "files": {
   "columns": [

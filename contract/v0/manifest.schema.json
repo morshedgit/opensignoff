@@ -94,7 +94,8 @@
           "media.import",
           "media.fields",
           "media.write",
-          "inbound.receive"
+          "inbound.receive",
+          "backup.destination"
         ]
       }
     },

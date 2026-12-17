@@ -41,11 +41,14 @@ export function pluginSource(name: string): string {
 // `config` (issue #131): another Wrangler config instead of wrangler.jsonc,
 // for example scripts/fixtures/embed-worker.jsonc (the kernel embedded in a
 // stand-in site, every kernel name with the OS_ prefix).
-export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string; config?: string } = {}): Promise<Started> {
+export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string; config?: string; r2?: string[] } = {}): Promise<Started> {
   const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
   // The Worker embeds the catalog as data (issue #343); test:affected skips the build.
   writeCatalogModule();
-  const bindings: Record<string, { type: "plain_text" | "secret_text"; value: string }> = {};
+  const bindings: Record<string, { type: "plain_text" | "secret_text"; value: string } | { type: "r2_bucket"; bucket_name: string }> = {};
+  // Issue #351: extra R2 buckets, such as BACKUP_BUCKET (commented out in
+  // wrangler.jsonc), each local to this kernel.
+  for (const name of opts.r2 ?? []) bindings[name] = { type: "r2_bucket", bucket_name: name.toLowerCase().replace(/_/g, "-") };
   if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
   if (fakeCore) bindings.FAKE_CORE_ON = { type: "plain_text", value: "1" };
   for (const [name, value] of Object.entries(vars)) bindings[name] = { type: "plain_text", value };

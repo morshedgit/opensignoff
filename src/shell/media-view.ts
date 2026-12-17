@@ -257,9 +257,11 @@ export class MediaView {
             h(
               "a",
               { href: mediaHref(f.id), id: `media-${f.id}`, "aria-current": f.id === selected ? "true" : null },
-              RASTER.test(f.contentType) ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"),
+              RASTER.test(f.contentType) && !f.missing ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"),
               h("span", { class: "media-name" }, one(f.name)),
               h("small", { class: "muted" }, `${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`),
+              // Issue #351: restored from a backup that left its contents out.
+              f.missing ? h("small", { class: "warn", id: `media-missing-${f.id}` }, "Missing: not in the backup") : null,
             ),
             // Issue #295: plugins' actions on this file, outside its link.
             this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null,
@@ -288,7 +290,8 @@ export class MediaView {
       "aside",
       { class: "media-details", id: "media-details", "aria-label": `Details of ${name}` },
       h("h2", {}, name),
-      RASTER.test(f.contentType) ? h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, thumb(f.id, name, "media-preview")) : h("p", {}, h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, "Download it")),
+      f.missing ? h("p", { class: "warn", id: "media-details-missing" }, "This file's contents are missing: they were not in the backup it was restored from. Upload it again.") : null,
+      f.missing ? null : RASTER.test(f.contentType) ? h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, thumb(f.id, name, "media-preview")) : h("p", {}, h("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, "Download it")),
       h(
         "dl",
         { class: "media-facts" },
@@ -478,6 +481,7 @@ function versionsPart(me: WorkspaceUser, f: MediaFile, uses: FileUses, useLatest
   const versions = uses.versions ?? [];
   const older = uses.older;
   const n = (older?.pages.length ?? 0) + (older?.items.filter((i) => i.state === "active").length ?? 0);
+  // Issue #351: restored from a backup that did not hold its contents.
   if (versions.length < 2 && n === 0 && !older?.items.length && !older?.waitingPages.length) return null;
   return h(
     "section",
@@ -487,7 +491,7 @@ function versionsPart(me: WorkspaceUser, f: MediaFile, uses: FileUses, useLatest
       "ul",
       { id: "media-version-list" },
       versions.map((v) =>
-        h("li", { id: `media-version-${v.version}` }, h("a", { href: v.previewUrl, target: "_blank", rel: "noopener noreferrer" }, `Version ${v.version}`), v.current ? " (shown in Media)" : "", v.public ? [", public at ", h("code", {}, one(v.publicPath))] : "", `, ${sizeText(v.size)}`, v.plugin ? `, saved in the editor of ${pluginLabel(v.plugin) ?? v.plugin}` : ""),
+        h("li", { id: `media-version-${v.version}` }, h("a", { href: v.previewUrl, target: "_blank", rel: "noopener noreferrer" }, `Version ${v.version}`), v.current ? " (shown in Media)" : "", v.public ? [", public at ", h("code", {}, one(v.publicPath))] : "", `, ${sizeText(v.size)}`, v.plugin ? `, saved in the editor of ${pluginLabel(v.plugin) ?? v.plugin}` : "", v.missing ? ", missing (not in the backup)" : ""),
       ),
     ),
     older && (older.pages.length || older.items.length || older.waitingPages.length)

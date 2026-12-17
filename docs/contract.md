@@ -234,6 +234,7 @@ The consent text below is what the install and update screens show, word for wor
 - `gate.publish` (`GATE`: `publish`, `unpublish`; needs approval). **Publish pages on your site (with your approval).** Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts.
 - `gate.share` (`GATE`: `ask`, `status`, `shareLink`; needs approval; added since 0.7, issue #350). **Give out links to your files (with your approval).** Ask for approval of items that name files from your workspace, and once one is approved, give anyone a short-lived download link to exactly the version of those files you approved, for example in its answer to a visitor of your website. Nothing is shared until an Owner or a Marketer approves the item, and editing it or withdrawing the approval stops the links at once. It cannot share any other file.
 - `inbound.receive` (no stub; added since 0.7, issue #341). **Receive calls from outside.** Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here.
+- `backup.destination` (`HTTP`: `transfer`; needs `http.allowedHosts` and an Owner's approval of the destination; added since 0.7, issue #351). **Store your encrypted backups.** Store the workspace's backups at its listed web addresses, once an Owner approves it as the backup destination. It gets only encrypted files it cannot read, and can upload, list, download and delete its own backups there. After that one approval, scheduled backups go without asking; a change of its addresses or of where it stores them needs approval again. See section 7c.
 
 ### Core events
 
@@ -370,7 +371,7 @@ export default {
 ```
 
 - A plain object, default-exported. The kernel wraps it in its own Durable Object class and runs it as the plugin's facet. The keys of `actions`, `events` and `crons` match the manifest.
-- `ctx.env` holds the granted stubs; `ctx.sql` is the plugin's own SQLite database; `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`, `inbound`); `ctx.actor` is the signed-in user when there is one.
+- `ctx.env` holds the granted stubs; `ctx.sql` is the plugin's own SQLite database; `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`, `inbound`, `backup`); `ctx.actor` is the signed-in user when there is one.
 - `ctx.env` is minted for one call. Await every stub call before the handler returns, and never keep a stub for later; the kernel refuses a stub whose call has ended. A call may use its stubs for at most 5 minutes.
 - `approvalDecided` is called when a ticket this plugin caused is decided. An approved ticket can still fail when the kernel performs it: check `result.value.ok`, not only the state.
 
@@ -384,6 +385,25 @@ A plugin with `inbound` and `inbound.receive` answers `GET` and `POST` at `/_os/
 - **Limits.** A key: 60 a minute and 5,000 a day. Without a key: 10 a minute per client and 1,000 a day per plugin. A deploy-wide daily cap on top. A refused call is `429` with `Retry-After`, and the Owners get one notice a day.
 - **Idempotency-Key** (key calls, at most 100 characters): a repeat within 24 hours gets the stored answer with `Idempotent-Replayed: true`, and the action does not run again, also after a `502` or `504` (a timed-out action may still be running). A call the action never ran for is not kept.
 - The call runs as the system principal `inbound` (`ctx.origin` is `inbound`, no `ctx.actor`) with only the plugin's scopes. Each call is in the plugin log (method, path, status, time, key label), never its body. `preview_plugin` and `preview_call_action` take `inbound` to simulate one.
+
+## 7c. Backup destinations (added since 0.7, issue #351)
+
+The kernel makes every backup itself (docs/kernel.md section 34); a plugin can only carry the sealed archive somewhere. A plugin with `backup.destination` exports `backup` next to `actions`, with exactly `put`, `get`, `list` and `delete` (`BackupHandlers` in `types.ts`); the install refuses a bundle with the scope and without them, or with them and without the scope. The scope needs `http.allowedHosts`.
+
+```ts
+backup: {
+  async put({ target, name, data }, ctx) { /* data: Uint8Array, encrypted */ },
+  async get({ target, name }, ctx) { /* return the bytes, or null */ },
+  async list({ target, prefix }, ctx) { /* return names under prefix */ },
+  async delete({ target, name }, ctx) { /* remove one object */ },
+},
+```
+
+- **Only the kernel calls them**, with `ctx.origin` `backup`, after an Owner approved this plugin as the destination (a `kernel.backup` ticket: the plugin, its version, the `target` and its `http.allowedHosts` as frozen). After that, scheduled backups, retention's deletes, a restore's reads and the monthly self-check call them without asking again. The approval ends at once, and the Owners are told, when the plugin is uninstalled or upgraded (or rolled back) to a version that lists other allowed hosts or no longer holds `backup.destination`; a new target or plugin needs a new approval. Backups stop until an Owner approves again.
+- **`name`** is `<backup id>/manifest.json` or `<backup id>/part-NNNNNN.bin`. `target` is the place the Owner typed (a folder name, say); the plugin decides what it means. `data` is encrypted with a key the workspace does not hold; the plugin cannot read it.
+- **In these handlers `ctx.env` holds `HTTP` with `transfer` alone**: none of the plugin's other stubs, whatever its other scopes.
+- **`HTTP.transfer(request)`** works only inside these handlers: the gateway's checks (https, a host in `http.allowedHosts`, no redirect, the gateway's timeout, a connected credential in its header), a body of text or bytes up to 32 MiB, and the answer as text or, with `response: "bytes"`, as bytes. No ticket. Anywhere else it throws.
+- A part is at most about 9 MiB (filled to 4 MiB plus one record, a file slice being at most 5 MiB), and compressed before it is sealed, so one `put` stays well inside the 32 MiB of a transfer.
 
 ## 8. Actions and MCP
 
@@ -435,6 +455,7 @@ Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle tha
 - Issue #349: the manifest field `uses` (section 3), the error `manifest.uses`, and "Works with" and "Used by" on the install, uninstall and update cards, the plugin's page, the Catalog tab and MCP `get_plugin` and `list_catalog`. `uses` is optional, so every valid bundle stays valid until it refers to another plugin's kind or event (in `events.subscribes`, `approval.on`, a link `to`, an experience's `kind`, or a literal `STORE.get` or `STORE.list` in `worker.ts`); such a bundle needs `uses`. A plugin already installed keeps running untouched: the rule applies when a bundle is validated, never to what runs. A kernel without this addition refuses a bundle with `uses` (an unknown manifest field).
 - Issue #341, optional, so every valid bundle stays valid: the manifest field `inbound`, the scope `inbound.receive` (sections 3 and 4), calls from outside at `/_os/h/<name>/<rest>` (section 7b), the types `InboundRequest` and `InboundAnswer`, and `ctx.origin` `inbound`. A kernel without this addition refuses a bundle that uses them.
 - Issue #350, optional, so every valid bundle stays valid: the store field type `file`, a kind's `approval.share` (section 3), the scope `gate.share` (section 4), `GATE.shareLink` and the share form of `GATE.status` (section 5), the types `GateShare`, `ShareLink` and `ShareApprovalStatus`, and signed links at `/_os/s/<token>` on the business site. The issue named the method `MEDIA.shareLink`; it is on `GATE` because a scope grants one binding and `gate.share` also needs `GATE.ask`. A kernel without this addition refuses a bundle that uses them.
+- Issue #351, optional, so every valid bundle stays valid: the scope `backup.destination` with `HTTP.transfer` (section 4), the `backup` handlers `put`, `get`, `list` and `delete` (section 7c), the types `BackupHandlers`, `BackupTransfer`, `BackupTransferRequest` and `BackupTransferResponse`, and `ctx.origin` `backup`. A kernel without this addition refuses a bundle that uses them.
 
 ### What 0.7 adds
 

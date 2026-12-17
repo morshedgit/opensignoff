@@ -237,7 +237,7 @@ export function settingsTabs(me: WorkspaceUser, plugins: readonly SettingsPage[]
   const tabs: SettingsTab[] = [];
   if (owner) tabs.push({ href: "#/settings/business", label: "Business" });
   if (owner || me.role === "marketer") tabs.push({ href: "#/settings/sending", label: "Sending limits" });
-  if (owner) tabs.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/tokens", label: "MCP tokens" });
+  if (owner) tabs.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/tokens", label: "MCP tokens" }, { href: "#/settings/backups", label: "Backups" });
   if (settingsHref(me)) tabs.push(...plugins.map((p) => ({ href: p.href, label: one(p.label), plugin: { name: p.plugin, displayName: p.pluginName, icon: p.icon } })));
   return tabs;
 }

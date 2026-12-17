@@ -176,8 +176,10 @@ describe("config/required.json", () => {
     assert.deepEqual(req.assets, { binding: "ASSETS", run_worker_first: true });
     // Every name the kernel reads in embedded mode (worker/kernel/env.ts),
     // and no other: bindings, secrets and the public origin var.
-    const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.r2_buckets.map((b: any) => b.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.send_email.map((b: any) => b.name), ...req.secrets.required, "OS_PUBLIC_ORIGIN"];
+    const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.r2_buckets.map((b: any) => b.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.send_email.map((b: any) => b.name), ...req.backup_bucket.map((b: any) => b.binding), ...req.secrets.required, "OS_PUBLIC_ORIGIN"];
     assert.deepEqual(names.map(plain).sort(), [...KERNEL_ENV_NAMES].sort());
+    // Issue #351: the backup bucket is optional, one per instance.
+    assert.deepEqual(req.backup_bucket, [{ binding: "OS_BACKUP_BUCKET", bucket_name: "{instance}-backups" }]);
     assert.deepEqual(req.vars, { required: ["OS_APP_HOST", "OS_PUBLIC_ORIGIN"], optional: ["OS_PUBLIC_ALIASES"] });
   });
 

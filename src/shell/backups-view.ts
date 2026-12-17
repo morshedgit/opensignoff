@@ -1,0 +1,391 @@
+// Settings, Backups (issue #351, docs/kernel.md section 34), Owner only.
+// The backup key (shown once), where backups are kept (approved once), the
+// schedule and how many to keep, Back up now, the last good backup, a missed
+// run and the monthly self-check, the backups kept, and a restore: pick a
+// backup, enter the key, a dry run first, then the restore into an empty
+// workspace and what to set up again. The kernel enforces every rule; this
+// screen says them plainly.
+import type { BackupOverview, BackupRun, KernelClient, WorkspaceUser } from "./client.ts";
+import { errorBox, errorMessages } from "./common.ts";
+import { formatValue, type FormatOptions } from "./format.ts";
+import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { reveal } from "./visible.ts";
+
+export type BackupsOptions = {
+  client: KernelClient;
+  onChange: () => void;
+  format?: FormatOptions;
+};
+
+type Status = { kind: "ok" | "error"; messages: string[] };
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const LOST_KEY = "Keep this key somewhere safe, apart from this workspace (a password manager, or printed and locked away). opensignoff keeps no copy: if the key is lost, every backup made with it can never be read or restored, by anyone.";
+const KIND_WORDS: Record<BackupRun["kind"], string> = { backup: "Backup", dryrun: "Dry run", restore: "Restore" };
+// How often the screen looks again while a run is going.
+const POLL_MS = 3000;
+
+export class BackupsView {
+  readonly #o: BackupsOptions;
+  #status: Status | undefined;
+  // The key just created: shown on this screen until the Owner leaves it.
+  #newKey: string | undefined;
+  // The restore being prepared: the backups at the destination, the one
+  // picked, and the key typed (kept only in this page's memory).
+  #available: readonly { id: string }[] | undefined;
+  #poll: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(o: BackupsOptions) {
+    this.#o = o;
+  }
+
+  // Counts the times the Owner left this page: a key that arrives after they
+  // left is dropped, never shown on a later visit (as MCP tokens, issue #33).
+  #visit = 0;
+
+  leave(route: string): void {
+    if (route === "backups") return;
+    this.#visit++;
+    this.#status = undefined;
+    this.#newKey = undefined;
+    this.#available = undefined;
+    if (this.#poll) clearTimeout(this.#poll);
+    this.#poll = undefined;
+  }
+
+  async render(me: WorkspaceUser): Promise<VNode> {
+    if (me.role !== "owner") return h("section", { class: "account" }, h("h1", {}, "Backups"), h("p", { class: "muted" }, "Only an Owner can see and change backups."));
+    let v: BackupOverview;
+    try {
+      v = await this.#o.client.getBackups();
+    } catch (err) {
+      return h("section", { class: "account" }, h("h1", {}, "Backups"), errorBox("Could not load the backups.", errorMessages(err)));
+    }
+    this.#watch(v);
+    return h(
+      "section",
+      { class: "account", id: "backups" },
+      h("h1", {}, "Backups"),
+      h("p", { class: "muted" }, "A backup is one encrypted copy of everything in this workspace: contacts, consent and do-not-contact lists, plugins and their data, files with every version, and approvals. Secrets are never in it (connected keys, provider secrets, sign-ins): after a restore they are set up again."),
+      this.#status ? (this.#status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#status.messages.join(" ")) : errorBox("That did not work.", this.#status.messages)) : null,
+      this.#health(v),
+      this.#key(v),
+      this.#destination(v),
+      this.#schedule(v),
+      this.#runs(v),
+      this.#kept(v),
+      this.#restore(v),
+      this.#changes(v),
+    );
+  }
+
+  // While a run is going, look again every few seconds.
+  #watch(v: BackupOverview): void {
+    if (this.#poll) clearTimeout(this.#poll);
+    this.#poll = v.runs.some((r) => r.state === "running") ? setTimeout(() => this.#o.onChange(), POLL_MS) : undefined;
+  }
+
+  #when(at: string | null | undefined): VNode | string {
+    return at ? h("time", { datetime: at }, formatValue(at, "datetime", this.#o.format)) : "never";
+  }
+
+  #health(v: BackupOverview): VNode {
+    return h(
+      "dl",
+      { class: "meta", id: "backup-health" },
+      h("dt", {}, "Last good backup"),
+      h("dd", { id: "backup-last-good" }, v.lastGood ? [this.#when(v.lastGood.finishedAt), ` (${size(v.lastGood.bytes)})`] : "None yet"),
+      v.missedAt ? [h("dt", {}, "Missed"), h("dd", { id: "backup-missed", class: "warn" }, "A scheduled backup did not run at ", this.#when(v.missedAt), ". The Owners were told; the next one runs on schedule, or back up now.")] : null,
+      h("dt", {}, "Self-check"),
+      h(
+        "dd",
+        { id: "backup-self-check" },
+        v.selfCheck
+          ? [v.selfCheck.ok ? "Passed " : "Failed ", this.#when(v.selfCheck.at), ": ", reveal(v.selfCheck.message, { newlines: false })]
+          : "Not run yet. Once a month a backup is read back from where it is kept, decrypted and counted against its manifest.",
+      ),
+    );
+  }
+
+  #key(v: BackupOverview): VNode {
+    return h(
+      "section",
+      { id: "backup-key" },
+      h("h2", {}, "Backup key"),
+      this.#newKey
+        ? h(
+            "div",
+            { class: "notice warn", role: "alert", id: "backup-new-key" },
+            h("p", {}, h("strong", {}, "Your backup key. It is shown this once.")),
+            h("p", {}, h("code", { id: "backup-key-value" }, this.#newKey)),
+            h("p", {}, LOST_KEY),
+          )
+        : null,
+      v.key.set
+        ? h("p", {}, "A key was created ", this.#when(v.key.createdAt), ". Backups are encrypted so that only that key opens them.")
+        : h("p", {}, "Create a key before the first backup. ", LOST_KEY),
+      hOn(
+        "form",
+        { class: "form", id: "form-backup-key" },
+        { submit: () => this.createKey(v.key.set) },
+        h("button", { type: "submit", class: v.key.set ? "" : "primary" }, v.key.set ? "Replace the key" : "Create the backup key"),
+        v.key.set ? h("small", { class: "muted" }, "Backups made before still need the old key.") : null,
+      ),
+    );
+  }
+
+  #destination(v: BackupOverview): VNode {
+    const d = v.destination;
+    const options = [...(v.available.r2 ? [h("option", { value: "r2" }, "This deploy's own backup storage")] : []), ...v.available.plugins.map((p) => h("option", { value: `plugin:${p.name}` }, `Plugin ${p.displayName} (${p.hosts.join(", ")})`))];
+    return h(
+      "section",
+      { id: "backup-destination" },
+      h("h2", {}, "Where backups are kept"),
+      d
+        ? h(
+            "p",
+            { id: "backup-destination-now" },
+            d.kind === "r2" ? `This deploy's own backup storage, in the folder ${d.target}` : `Plugin ${d.plugin ?? "?"}, at ${d.target}`,
+            d.state === "active" ? [", approved ", this.#when(d.approvedAt), "."] : d.approvalId ? h("span", {}, ". Waiting for an Owner's sign-off: ", h("a", { href: `#/approvals/${d.approvalId}` }, "open it")) : ". Its approval ended (the plugin changed or was removed); ask again.",
+          )
+        : h("p", { class: "muted" }, "None yet. Backups need a place approved by an Owner."),
+      options.length
+        ? hOn(
+            "form",
+            { class: "form", id: "form-backup-destination" },
+            { submit: (f) => this.requestDestination(f) },
+            h("div", { class: "field" }, h("label", { for: "f-backup-where" }, "Keep them in"), h("select", { id: "f-backup-where", name: "where" }, options)),
+            h("div", { class: "field" }, h("label", { for: "f-backup-target" }, "Folder"), h("input", { id: "f-backup-target", name: "target", required: true, value: d?.target ?? "backups" }), h("small", { class: "muted" }, "Letters, digits, dots, dashes, underscores or slashes.")),
+            h("small", { class: "muted" }, "An Owner approves it once. A plugin gets only encrypted files it cannot read; a change of its web addresses ends the approval."),
+            h("button", { type: "submit" }, "Ask for approval"),
+          )
+        : h("p", { class: "muted" }, "Nothing can keep backups yet. Whoever deploys opensignoff can add its own backup storage (the deploy guide says how), or an Owner can install a plugin that stores backups."),
+    );
+  }
+
+  #schedule(v: BackupOverview): VNode {
+    const s = v.schedule;
+    const r = v.retention;
+    const num = (name: string, label: string, value: number) => h("div", { class: "field" }, h("label", { for: `f-${name}` }, label), h("input", { id: `f-${name}`, name, type: "number", min: "0", max: "1000", step: "1", required: true, value: String(value) }));
+    return h(
+      "section",
+      { id: "backup-schedule" },
+      h("h2", {}, "Schedule"),
+      hOn(
+        "form",
+        { class: "form card", id: "form-backup-schedule" },
+        { submit: (f) => this.saveSchedule(f) },
+        h("div", { class: "field check" }, h("input", { id: "f-backup-enabled", name: "enabled", type: "checkbox", checked: s.enabled }), h("label", { for: "f-backup-enabled" }, "Back up on a schedule")),
+        h(
+          "div",
+          { class: "field check" },
+          h("input", { id: "f-backup-files", name: "includeFiles", type: "checkbox", checked: v.includeFiles !== false }),
+          h("label", { for: "f-backup-files" }, "Include files"),
+          h("small", { class: "muted" }, "Files (images, PDFs) take the most space. Turn this off to back up only your data."),
+        ),
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: "f-backup-frequency" }, "How often"),
+          h("select", { id: "f-backup-frequency", name: "frequency" }, (["daily", "weekly", "monthly"] as const).map((f) => h("option", { value: f, selected: s.frequency === f }, f[0].toUpperCase() + f.slice(1)))),
+        ),
+        h("div", { class: "field" }, h("label", { for: "f-backup-day" }, "Day"), h("input", { id: "f-backup-day", name: "day", type: "number", min: "0", max: "28", step: "1", value: String(s.day) }), h("small", { class: "muted" }, `Weekly: 0 is Sunday to 6 Saturday (now ${DAYS[s.day] ?? "?"}). Monthly: the day of the month, 1 to 28.`)),
+        h("div", { class: "field" }, h("label", { for: "f-backup-time" }, "Time"), h("input", { id: "f-backup-time", name: "time", type: "time", required: true, value: s.time })),
+        h("div", { class: "field" }, h("label", { for: "f-backup-zone" }, "Time zone"), h("input", { id: "f-backup-zone", name: "timeZone", required: true, value: s.timeZone }), h("small", { class: "muted" }, "Such as America/Toronto or UTC.")),
+        h("h3", {}, "How many to keep"),
+        h("p", { class: "muted" }, "The newest backup of each of the last days, weeks, months and years, by these numbers. Older ones are deleted where they are kept."),
+        num("keepDaily", "Daily", r.daily),
+        num("keepWeekly", "Weekly", r.weekly),
+        num("keepMonthly", "Monthly", r.monthly),
+        num("keepYearly", "Yearly", r.yearly),
+        h("button", { type: "submit", class: "primary" }, "Save"),
+      ),
+      hOn("form", { class: "form", id: "form-backup-now" }, { submit: () => this.backUpNow() }, h("button", { type: "submit", disabled: v.runs.some((x) => x.state === "running") }, "Back up now")),
+    );
+  }
+
+  #runs(v: BackupOverview): VNode {
+    return h(
+      "section",
+      { id: "backup-runs" },
+      h("h2", {}, "Recent runs"),
+      v.runs.length
+        ? h(
+            "ul",
+            {},
+            v.runs.slice(0, 10).map((r) =>
+              h(
+                "li",
+                { id: `backup-run-${r.id}` },
+                `${KIND_WORDS[r.kind] ?? r.kind} of ${r.backupId}, `,
+                this.#when(r.startedAt),
+                `: ${r.state === "running" ? `running (${r.stage})` : r.state === "done" ? (r.report?.ok === false ? "finished with problems" : "done") : "failed"}`,
+                r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "",
+                r.error ? [": ", reveal(r.error, { newlines: false })] : "",
+                r.kind !== "backup" && r.report ? this.#report(r) : null,
+                r.state === "running"
+                  ? hOn("form", { class: "form inline", id: `form-backup-stop-${r.id}` }, { submit: () => this.stop(r.id) }, h("button", { type: "submit" }, "Stop"), h("small", { class: "muted" }, "Ends it as failed; a backup's partial files are deleted."))
+                  : null,
+              ),
+            ),
+          )
+        : h("p", { class: "muted" }, "No runs yet."),
+    );
+  }
+
+  #report(r: BackupRun): VNode {
+    const rep = r.report!;
+    return h(
+      "div",
+      { class: "card" },
+      rep.checks ? h("ul", { class: "checks" }, rep.checks.map((c) => h("li", { class: c.ok ? "ok" : "warn" }, `${c.ok ? "Yes" : "No"}: ${c.detail}`))) : null,
+      rep.counts ? h("p", { class: "muted" }, Object.entries(rep.counts).map(([k, n]) => `${k} ${n}`).join(", ")) : null,
+      rep.differences?.length ? h("ul", {}, rep.differences.map((d) => h("li", { class: "warn" }, d))) : null,
+      rep.recreate?.length ? [h("h3", {}, "Set up again"), h("ul", { id: "backup-recreate" }, rep.recreate.map((x) => h("li", {}, x)))] : null,
+      rep.reinvite?.length
+        ? [
+            h("h3", {}, "People to invite"),
+            h("p", { class: "muted" }, "A backup holds no passwords. Give each of them a new invite in Settings, Users."),
+            h("ul", { id: "backup-reinvite" }, rep.reinvite.map((p) => h("li", {}, `${p.name} (${p.email}), ${p.role}`))),
+          ]
+        : null,
+    );
+  }
+
+  #kept(v: BackupOverview): VNode {
+    return h(
+      "section",
+      { id: "backup-list" },
+      h("h2", {}, "Backups kept"),
+      v.backups.length ? h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`))) : h("p", { class: "muted" }, "None yet."),
+    );
+  }
+
+  #restore(v: BackupOverview): VNode {
+    const list = this.#available;
+    return h(
+      "section",
+      { id: "backup-restore" },
+      h("h2", {}, "Restore"),
+      h("p", {}, "A restore goes only into an empty workspace (a new deploy with the same VAULT_KEY and version), never over live data. Pick a backup and enter its key; a dry run reads every part and says what the restore would bring back. The restore starts only after a dry run of the same backup passed."),
+      v.destination?.state === "active"
+        ? list === undefined
+          ? hOn("form", { class: "form", id: "form-backup-list" }, { submit: () => this.loadAvailable() }, h("button", { type: "submit" }, "List the backups where they are kept"))
+          : list.length === 0
+            ? h("p", { class: "muted" }, "There are no backups there.")
+            : hOn(
+                "form",
+                { class: "form card", id: "form-backup-restore" },
+                { submit: (f) => this.restore(f) },
+                h("div", { class: "field" }, h("label", { for: "f-restore-id" }, "Backup"), h("select", { id: "f-restore-id", name: "backupId" }, list.map((b) => h("option", { value: b.id }, b.id)))),
+                h("div", { class: "field" }, h("label", { for: "f-restore-key" }, "Backup key"), h("input", { id: "f-restore-key", name: "key", type: "password", autocomplete: "off", required: true })),
+                h("div", { class: "field check" }, h("input", { id: "f-restore-go", name: "restore", type: "checkbox" }), h("label", { for: "f-restore-go" }, "Restore now (after a passed dry run): everyone signs in again with the accounts in the backup")),
+                h("button", { type: "submit" }, "Run"),
+              )
+        : h("p", { class: "muted" }, "Approve where backups are kept first: a new deploy points at the same place to find them."),
+    );
+  }
+
+  #changes(v: BackupOverview): VNode {
+    return h(
+      "section",
+      { id: "backup-changes" },
+      h("h2", {}, "Changes"),
+      v.changes.length ? h("ul", {}, v.changes.map((c) => h("li", {}, this.#when(c.at), ": ", reveal(c.what, { newlines: false })))) : h("p", { class: "muted" }, "No changes yet."),
+    );
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  async #do(fn: () => Promise<string>): Promise<void> {
+    try {
+      this.#status = { kind: "ok", messages: [await fn()] };
+    } catch (err) {
+      this.#status = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
+  }
+
+  async createKey(replace: boolean): Promise<void> {
+    const visit = this.#visit;
+    try {
+      const { key } = await this.#o.client.createBackupKey(replace);
+      if (visit !== this.#visit) return;
+      this.#newKey = key;
+      this.#status = { kind: "ok", messages: ["The key was created. Copy it now: it is not shown again."] };
+    } catch (err) {
+      if (visit !== this.#visit) return;
+      this.#status = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#o.onChange();
+  }
+
+  async requestDestination(f: FormValues): Promise<void> {
+    const where = String(f.where ?? "");
+    const target = String(f.target ?? "").trim();
+    await this.#do(async () => {
+      const input = where === "r2" ? { kind: "r2" as const, target } : { kind: "plugin" as const, plugin: where.replace(/^plugin:/, ""), target };
+      await this.#o.client.requestBackupDestination(input);
+      return "Asked. An Owner approves it in Approvals.";
+    });
+  }
+
+  async saveSchedule(f: FormValues): Promise<void> {
+    const n = (k: string) => Number(String(f[k] ?? "").trim());
+    await this.#do(async () => {
+      await this.#o.client.setBackupSettings({
+        enabled: f.enabled === true,
+        includeFiles: f.includeFiles === true,
+        frequency: String(f.frequency) as "daily" | "weekly" | "monthly",
+        day: n("day"),
+        time: String(f.time ?? ""),
+        timeZone: String(f.timeZone ?? "").trim(),
+        keepDaily: n("keepDaily"),
+        keepWeekly: n("keepWeekly"),
+        keepMonthly: n("keepMonthly"),
+        keepYearly: n("keepYearly"),
+      });
+      return "Saved.";
+    });
+  }
+
+  async backUpNow(): Promise<void> {
+    await this.#do(async () => {
+      await this.#o.client.startBackup();
+      return "The backup started. This page follows it.";
+    });
+  }
+
+  async stop(id: string): Promise<void> {
+    await this.#do(async () => {
+      await this.#o.client.stopBackupRun(id);
+      return "Stopped.";
+    });
+  }
+
+  async loadAvailable(): Promise<void> {
+    await this.#do(async () => {
+      this.#available = await this.#o.client.listBackupsAtDestination();
+      return `${this.#available.length} backups found.`;
+    });
+  }
+
+  async restore(f: FormValues): Promise<void> {
+    const backupId = String(f.backupId ?? "");
+    const key = String(f.key ?? "").trim();
+    await this.#do(async () => {
+      if (f.restore === true) {
+        await this.#o.client.startRestore(backupId, key);
+        return "The restore started. When it ends, everyone signs in again with the accounts in the backup.";
+      }
+      await this.#o.client.startBackupDryRun(backupId, key);
+      return "The dry run started. Its result shows under Recent runs.";
+    });
+  }
+}
+
+function size(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

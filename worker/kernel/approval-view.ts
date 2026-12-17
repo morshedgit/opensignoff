@@ -31,6 +31,7 @@ export const KIND_OF_SCOPE: Readonly<Record<string, string>> = {
   "kernel.uninstall": "plugin_uninstall",
   "kernel.upgrade": "plugin_upgrade",
   "gate.publish": "page_publish",
+  "kernel.backup": "backup_destination",
 };
 export const kindOfScope = (scope: string) => KIND_OF_SCOPE[scope] ?? `unknown:${scope}`;
 
@@ -68,6 +69,7 @@ export type ApprovalLine =
   | { kind: "plugin_upgrade"; version: string | null; installedVersion: string | null; rollback: { restoredVersion: string; fromVersion: string } | null }
   | { kind: "plugin_uninstall"; fromVersion: string; deleteData: boolean }
   | { kind: "sender_add"; channel: string; address: string; everyone: boolean }
+  | { kind: "backup_destination"; destination: string; plugin: string | null; target: string }
   | { kind: `unknown:${string}` };
 
 function bundleManifest(bundle: unknown): (Manifest & { displayName?: string }) | null {
@@ -118,6 +120,8 @@ export function lineOf(scope: string, request: unknown): ApprovalLine {
       return { kind: "plugin_uninstall", fromVersion: str(r.fromVersion), deleteData: r.deleteData === true };
     case "kernel.sender":
       return { kind: "sender_add", channel: str(r.channel), address: str(r.address), everyone: !Array.isArray(r.users) };
+    case "kernel.backup":
+      return { kind: "backup_destination", destination: str(r.kind), plugin: typeof r.plugin === "string" ? r.plugin : null, target: str(r.target) };
     default:
       return { kind: `unknown:${scope}` };
   }

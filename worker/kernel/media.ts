@@ -115,14 +115,17 @@ export type FileInfo = {
   // version is public.
   publicPath: string;
   public: boolean;
+  // Issue #351: the current version was restored from a backup that did not
+  // hold its contents. Absent otherwise.
+  missing?: true;
 };
 // What a card shows of each file an item or page uses: the version the ask
 // pinned, with its own preview address (`?v=`) and public address.
 export type FileCard = Pick<FileInfo, "id" | "name" | "contentType" | "size" | "previewUrl" | "publicPath" | "version">;
 
-type FileRow = { id: string; name: string; content_type: string; size: number; source: FileSource; plugin: string | null; source_url: string | null; added_by: string | null; created_at: string; version: number; published_at?: string | null };
-const COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, f.version, p.published_at";
-const FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id AND p.version = f.version";
+type FileRow = { id: string; name: string; content_type: string; size: number; source: FileSource; plugin: string | null; source_url: string | null; added_by: string | null; created_at: string; version: number; published_at?: string | null; missing_since?: string | null };
+const COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, f.version, p.published_at, cv.missing_since";
+const FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id AND p.version = f.version LEFT JOIN file_versions cv ON cv.file_id = f.id AND cv.version = f.version";
 
 const info = (r: FileRow): FileInfo => ({
   id: r.id,
@@ -138,6 +141,7 @@ const info = (r: FileRow): FileInfo => ({
   previewUrl: previewUrl(r.id),
   publicPath: publicPath(r.id, r.name, r.version),
   public: r.published_at != null,
+  ...(r.missing_since ? { missing: true as const } : {}),
 });
 export const fileCard = (f: FileInfo): FileCard => ({ id: f.id, name: f.name, contentType: f.contentType, size: f.size, version: f.version, previewUrl: versionPreviewUrl(f.id, f.version), publicPath: f.publicPath });
 
@@ -493,7 +497,8 @@ export async function fileVersion(env: Pick<KernelEnv, "DB">, id: string, versio
 }
 
 // Every version kept, newest first, with whether each is public.
-export type VersionInfo = { version: number; name: string; contentType: string; size: number; addedBy: string | null; plugin: string | null; addedAt: string; current: boolean; public: boolean; previewUrl: string; publicPath: string };
+// `missing` (issue #351): restored from a backup that did not hold its bytes.
+export type VersionInfo = { version: number; name: string; contentType: string; size: number; addedBy: string | null; plugin: string | null; addedAt: string; current: boolean; public: boolean; previewUrl: string; publicPath: string; missing?: true };
 export async function fileVersions(env: Pick<KernelEnv, "DB">, id: string): Promise<VersionInfo[]> {
   const db = await database(env);
   const rows = (
@@ -502,7 +507,7 @@ export async function fileVersions(env: Pick<KernelEnv, "DB">, id: string): Prom
       .bind(id)
       .all<VersionRow & { current_version: number; published_at: string | null }>()
   ).results;
-  return rows.map((r) => ({ version: r.version, name: r.name, contentType: r.content_type, size: r.size, addedBy: r.added_by, plugin: r.plugin, addedAt: r.created_at, current: r.version === r.current_version, public: r.published_at != null, previewUrl: versionPreviewUrl(id, r.version), publicPath: publicPath(id, r.name, r.version) }));
+  return rows.map((r) => ({ version: r.version, name: r.name, contentType: r.content_type, size: r.size, addedBy: r.added_by, plugin: r.plugin, addedAt: r.created_at, current: r.version === r.current_version, public: r.published_at != null, previewUrl: versionPreviewUrl(id, r.version), publicPath: publicPath(id, r.name, r.version), ...((r as { missing_since?: string | null }).missing_since ? { missing: true as const } : {}) }));
 }
 
 // Removes one old version (never the current one) in one statement guarded

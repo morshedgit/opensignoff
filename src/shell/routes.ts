@@ -19,6 +19,7 @@
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/settings/business         business name and address, email sender (Owner sets them)
 //   #/settings/sending          sending limits (Owner sets them, issue #164)
+//   #/settings/backups          backups and restore (Owner, issue #351)
 //   #/settings/plugin/<name>/<page>  a plugin's page with settings: true (Owner, Marketer; issue #287)
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
@@ -57,6 +58,7 @@ import { StoreView, storeHref } from "./store-view.ts";
 import { MediaView } from "./media-view.ts";
 import type { DialogHost } from "./dialog.ts";
 import { SendingView } from "./sending-view.ts";
+import { BackupsView } from "./backups-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
 import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
@@ -79,6 +81,7 @@ export type Route =
   | { kind: "store"; thingKind: string; id?: string }
   | { kind: "business" }
   | { kind: "sending" }
+  | { kind: "backups" }
   | { kind: "appearance" }
   | { kind: "sign-in" }
   | { kind: "setup" }
@@ -112,6 +115,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "store" && STORE_KIND.test(parts[1] ?? "") && STORE_ID.test(parts[2] ?? "") && parts.length === 3) return { kind: "store", thingKind: parts[1], id: parts[2] };
   if (parts[0] === "settings" && parts[1] === "business" && parts.length === 2) return { kind: "business" };
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
+  if (parts[0] === "settings" && parts[1] === "backups" && parts.length === 2) return { kind: "backups" };
   if (parts[0] === "settings" && parts[1] === "appearance" && parts.length === 2) return { kind: "appearance" };
   if (parts[0] === "settings" && parts[1] === "plugin" && NAME.test(parts[2] ?? "") && PAGE.test(parts[3] ?? "") && parts.length === 4) return { kind: "plugin-settings", plugin: parts[2], page: parts[3] };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
@@ -142,6 +146,8 @@ function hashOf(route: Route): string {
       return "#/settings/business";
     case "sending":
       return "#/settings/sending";
+    case "backups":
+      return "#/settings/backups";
     case "appearance":
       return "#/settings/appearance";
     case "plugin-settings":
@@ -212,6 +218,7 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     case "tokens":
     case "business":
     case "sending":
+    case "backups":
     case "appearance":
     case "plugin-settings": {
       const at = tabs.find((t) => t.href === hashOf(route));
@@ -333,6 +340,7 @@ export class Shell {
   #contacts!: ContactsView;
   #contact!: ContactView;
   #sending!: SendingView;
+  #backups!: BackupsView;
   #store!: StoreView;
   #media!: MediaView;
   #plugins!: PluginsHome;
@@ -414,6 +422,7 @@ export class Shell {
     const mounted = { dialog: this.#dialog, focus: this.#focus, started: () => this.#poller.kick() };
     this.#contact = new ContactView({ ...o, ...mounted });
     this.#sending = new SendingView(o);
+    this.#backups = new BackupsView(o);
     this.#store = new StoreView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), replace: this.#replace, focus: this.#focus, started: () => this.#poller.kick(), fill: this.#fill, dialog: this.#dialog, format: this.#format, iconOf: (kind) => this.#kindIcon(kind), copy: this.#copy });
     this.#media = new MediaView({ client: this.#client, onChange: this.#rerender, navigate: (hash) => this.#navigate(hash), format: this.#format, replace: this.#replace, ...mounted });
     this.#activity = new ActivityView(this.#client);
@@ -491,6 +500,7 @@ export class Shell {
     this.#contacts.leave(route.kind);
     this.#contact.leave(route.kind);
     this.#sending.leave(route.kind);
+    this.#backups.leave(route.kind);
     this.#store.leave(route.kind);
     this.#media.leave(route.kind);
     this.#plugins.leave(route.kind);
@@ -671,6 +681,8 @@ export class Shell {
         return this.#business.business(me);
       case "sending":
         return this.#sending.render(me);
+      case "backups":
+        return this.#backups.render(me);
       case "appearance":
         return this.#appearance.render(me);
       case "store": {

@@ -21,8 +21,23 @@ import { deliverSends } from "./sends.ts";
 import { runCrons } from "./workflows.ts";
 import { tidyActivity } from "./activity.ts";
 import { sweepVersions } from "./media-use.ts";
+import { backupCron, restoreRunning } from "./backups.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
+  // Issue #351: while a restore runs, nothing else does: no plugin crons, no
+  // sends, no tidying, so the restored data is compared with the backup as
+  // it was loaded.
+  ctx.waitUntil(
+    restoreRunning(env)
+      .catch(() => false)
+      .then((restoring) => {
+        if (!restoring) runKernelJobs(controller, env, ctx);
+        return backupCron(env).catch((err) => console.error(`backups failed: ${err}`));
+      }),
+  );
+}
+
+function runKernelJobs(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
   ctx.waitUntil(runCrons(env, new Date(controller.scheduledTime)).then((runs) => {
     for (const r of runs) if (!r.ok) console.error(`cron ${r.plugin}/${r.cron} failed: ${r.error}`);
   }));

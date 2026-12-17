@@ -19,6 +19,10 @@ export interface KernelEnv {
   // R2: the workspace's files, one object per file (media.ts, issue #262).
   // Absent: nothing can be uploaded, imported or served (fails closed).
   FILES?: R2Bucket;
+  // Issue #351: the built-in backup destination, an R2 bucket the Owner
+  // binds in the deploy config (docs/deploy.md). Absent: only a plugin with
+  // backup.destination can hold backups.
+  BACKUP_BUCKET?: R2Bucket;
   // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
   // VAULT_KEY: base64 of 32 random bytes, the AES-256-GCM key of the vault.
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.
@@ -63,6 +67,10 @@ export interface KernelEnv {
   // call timeout ("timeoutMs") (inbound.ts inboundLimits), only when
   // SPIKE_ROUTES is "1". Never in wrangler.jsonc.
   TEST_INBOUND_LIMITS?: string;
+  // Test-only: the size a backup part is filled to (backups.ts partTarget),
+  // lower than PART_TARGET, only when SPIKE_ROUTES is "1", so a test gets
+  // many parts from a small workspace.
+  TEST_BACKUP_PART_BYTES?: string;
   // The public form endpoint's front gate (issue #78, docs/public.md section
   // 7): Workers Rate Limiting bindings, approximate and per Cloudflare
   // location. FORM_CLIENT_GATE: 10 posts a minute per client key (and per
@@ -99,6 +107,7 @@ export const KERNEL_ENV_NAMES = [
   "EVENT_DELIVERY",
   "DB",
   "FILES",
+  "BACKUP_BUCKET",
   "VAULT_KEY",
   "SETUP_TOKEN",
   "PUBLIC_ORIGIN",
@@ -122,6 +131,7 @@ export const TEST_ENV_NAMES = [
   "TEST_GATEWAY_TIMEOUT_MS",
   "TEST_FORM_LIMITS",
   "TEST_INBOUND_LIMITS",
+  "TEST_BACKUP_PART_BYTES",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
 // Every KernelEnv name is in exactly one of the two lists (tsc fails here

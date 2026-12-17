@@ -668,6 +668,8 @@ function headlineOf(a: Headed): HeadPart[] | string {
       return `Install ${who} version ${one(p.version ?? "?")}${p.keptData === "restore" ? ", restoring its kept data" : p.keptData === "clean" ? ", deleting its kept data" : ""}`;
     case "plugin_uninstall":
       return `Uninstall ${who} version ${one(p.fromVersion)}${p.deleteData === true ? " and delete its data" : ""}`;
+    case "backup_destination":
+      return p.destination === "plugin" ? `Keep encrypted backups with plugin ${one(p.plugin ?? "?")}, at ${one(p.target)}` : `Keep encrypted backups in this deploy's R2 bucket, under ${one(p.target)}`;
     case "sender_add":
       return [`Add the ${one(p.channel)} sender ${one(p.address)}${p.everyone ? ", for everyone" : ", for named users only"}${isObj(a.requestedBy) ? `, requested by ${a.requestedBy.email ? one(a.requestedBy.email) : one(a.requestedBy.userId)}${a.requestedBy.you ? " (you)" : ""}` : ""}`];
     case "plugin_upgrade":
@@ -818,6 +820,12 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.users !== null && (!Array.isArray(p.users) || !p.users.every((u) => isObj(u) && isStr(u.id) && strOrNull(u.email)))) out.push("Whom the sender is limited to is not known.");
       if (!isStr(p.checkedText)) out.push("How the sender's domain was checked is not known.");
       return out;
+    }
+    case "backup_destination": {
+      if ((p.destination !== "r2" && p.destination !== "plugin") || !isStr(p.target) || !Array.isArray(p.hosts) || !p.hosts.every(isStr)) return ["Where the backups would be kept is not known."];
+      if (p.destination === "plugin" && (!isStr(p.plugin) || !isStr(p.version))) return ["Which plugin would keep the backups is not known."];
+      if (p.sameAsInstalled === false) return ["The plugin changed after this was asked for (its version or its web addresses). Reject it and ask again."];
+      return [];
     }
     default:
       return [`Unknown kind of request: ${one((p as { kind?: unknown }).kind)}.`];
@@ -1069,6 +1077,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return uninstallView(p);
     case "sender_add":
       return senderAddView(p);
+    case "backup_destination":
+      return backupDestinationView(p);
     case "plugin_upgrade": {
       const s = isObj(p.sendApprovals) && isCount(p.sendApprovals.stay) && isCount(p.sendApprovals.end) ? p.sendApprovals : null;
       const bundle = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, approvalId);
@@ -1524,6 +1534,28 @@ function senderAddView(p: Extract<ApprovalPayload, { kind: "sender_add" }>): VNo
       h("dt", {}, "Domain"),
       h("dd", { id: "sender-domain" }, one(p.domain), ". ", one(p.checkedText)),
     ),
+  );
+}
+
+// Issue #351: where the workspace's backups are kept. Approved once: after
+// it, scheduled backups go there without asking, until the place or the
+// plugin's web addresses change.
+function backupDestinationView(p: Extract<ApprovalPayload, { kind: "backup_destination" }>): VNode {
+  const hosts = Array.isArray(p.hosts) ? p.hosts.filter(isStr) : [];
+  return h(
+    "div",
+    { class: "payload" },
+    h("p", {}, "If you approve, every backup of this workspace is uploaded here, on its schedule and when an Owner backs up now, without asking again. Backups are encrypted with your backup key before they leave: whoever keeps them cannot read them. Old backups are deleted here by your retention rules."),
+    h(
+      "dl",
+      { class: "meta", id: "backup-destination" },
+      h("dt", {}, "Kept by"),
+      h("dd", {}, p.destination === "plugin" ? `Plugin ${one(p.plugin ?? "?")}, version ${one(p.version ?? "?")}` : "This deploy's own backup storage (on Cloudflare, in the same account)"),
+      h("dt", {}, "Where"),
+      h("dd", {}, one(p.target)),
+      p.destination === "plugin" ? [h("dt", {}, "Web addresses it uploads to"), h("dd", { id: "backup-hosts" }, hosts.length ? hosts.map((x, i) => [i ? ", " : "", one(x)]) : "(none)")] : null,
+    ),
+    p.destination === "plugin" ? h("p", { class: "muted" }, "A change of where, of the plugin, or of its web addresses needs your approval again.") : null,
   );
 }
 

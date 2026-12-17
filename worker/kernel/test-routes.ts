@@ -32,6 +32,8 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -587,5 +589,132 @@ app.post("/workflow-row/seed", async (c) => {
   await (await database(c.env)).prepare("INSERT INTO workflow_runs (instance_id, plugin, workflow, phase, outcome, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(b.instanceId, b.plugin, b.workflow, b.phase, b.outcome === undefined ? null : JSON.stringify(b.outcome), at, at).run();
   return c.json({ ok: true });
 });
+
+// Issue #351: backups. `drive` runs the schedule check at `now` (when given)
+// and then steps the running run until it ends (at most `steps`), as the
+// minute cron would over many invocations.
+app.post("/backups/drive", async (c) => {
+  const b = await c.req.json<{ now?: number; steps?: number; cron?: boolean; interruptEachPart?: boolean }>().catch(() => ({}) as { now?: number; steps?: number; cron?: boolean; interruptEachPart?: boolean });
+  interruptForTest(b.interruptEachPart === true);
+  if (b.cron) await backupCron(c.env, b.now ?? Date.now());
+  const db = await database(c.env);
+  let steps = 0;
+  for (; steps < (b.steps ?? 500); steps++) {
+    const r = await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>();
+    if (!r) break;
+    // Claims the run as the cron does: a step still holding it (the one a
+    // start runs at once) is waited for, never taken over.
+    let lease: string | null = null;
+    for (let i = 0; i < 1200 && !lease; i++) {
+      lease = await claimRun(c.env, r.id);
+      if (!lease) {
+        if (!(await db.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running'").bind(r.id).first())) break;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+    }
+    if (!lease) continue;
+    await stepBackups(c.env, lease);
+  }
+  return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
+});
+// The lease of the running run: a claim, a save in the middle of a step,
+// a second claim (refused while the first step holds it), and a release.
+app.post("/backups/lease", async (c) => {
+  const db = await database(c.env);
+  // A backup started here takes no step (no waitUntil), so nothing races.
+  const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
+  const r = { id };
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(r.id).run();
+  const first = await claimRun(c.env, r.id);
+  if (!first) return c.json({ error: "no first claim" }, 500);
+  await saveForTest(c.env, r.id, first);
+  const second = await claimRun(c.env, r.id);
+  await releaseRun(c.env, r.id, first);
+  const third = await claimRun(c.env, r.id);
+  if (third) await releaseRun(c.env, r.id, third);
+  return c.json({ runId: r.id, first: !!first, secondDuringStep: !!second, afterRelease: !!third });
+});
+// What a restore would find in this workspace, and a catalog record to add.
+app.get("/backups/emptiness", async (c) => c.json(await emptiness(c.env)));
+app.post("/backups/catalog-record", async (c) => {
+  const { name } = await c.req.json<{ name: string }>();
+  const db = await database(c.env);
+  await db.prepare("INSERT OR REPLACE INTO catalog_bundles (name, hash, version, recorded_at) VALUES (?, ?, '1.0.0', ?)").bind(name, `h-${name}`, new Date().toISOString()).run();
+  return c.json({ ok: true });
+});
+// A step that lost the run and then fails: the run goes on. The first
+// step's lease is taken over by a second claim; the first step throws.
+app.post("/backups/stale-step", async (c) => {
+  const db = await database(c.env);
+  const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const first = (await claimRun(c.env, id))!;
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const second = (await claimRun(c.env, id))!;
+  failNextStepForTest("a stale step failed");
+  await stepBackups(c.env, first);
+  failNextStepForTest(null);
+  const r = await db.prepare("SELECT state, error, lease FROM backup_runs WHERE id = ?").bind(id).first<{ state: string; error: string | null; lease: string | null }>();
+  return c.json({ runId: id, state: r?.state, error: r?.error, heldBySecond: r?.lease === second });
+});
+// The lost-lease path of a part: the step holding the run and a step that
+// lost it both write part N, in the order asked (lostLeaseForTest).
+app.post("/backups/lost-lease", async (c) => {
+  const { loserFirst } = await c.req.json<{ loserFirst?: boolean }>().catch(() => ({ loserFirst: false }));
+  const db = await database(c.env);
+  const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const loser = (await claimRun(c.env, id))!;
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const winner = (await claimRun(c.env, id))!;
+  const result = await lostLeaseForTest(c.env, id, winner, loser, loserFirst === true);
+  await releaseRun(c.env, id, winner);
+  return c.json({ runId: id, ...result });
+});
+// Moves a run's start back, to reach its age limit.
+app.post("/backups/runs/:id/started", async (c) => {
+  const db = await database(c.env);
+  const { at } = await c.req.json<{ at: string }>();
+  await db.prepare("UPDATE backup_runs SET started_at = ? WHERE id = ?").bind(at, c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+// The backup bucket's objects: names and sizes, one object's bytes, and a
+// put or delete to tamper with them or copy them to another deploy.
+app.get("/backups/bucket", async (c) => {
+  const l = await c.env.BACKUP_BUCKET!.list({ prefix: c.req.query("prefix") ?? "", limit: 1000 });
+  return c.json({ objects: l.objects.map((o) => ({ key: o.key, size: o.size })) });
+});
+app.get("/backups/bucket/object", async (c) => {
+  const o = await c.env.BACKUP_BUCKET!.get(c.req.query("key") ?? "");
+  return o ? new Response(o.body) : c.json({ error: "none" }, 404);
+});
+app.post("/backups/bucket/object", async (c) => {
+  const key = c.req.query("key") ?? "";
+  if (c.req.query("delete") === "1") await c.env.BACKUP_BUCKET!.delete(key);
+  else await c.env.BACKUP_BUCKET!.put(key, new Uint8Array(await c.req.arrayBuffer()));
+  return c.json({ ok: true });
+});
+// A table's rows, for comparing two deploys.
+app.get("/backups/rows/:table", async (c) => {
+  const t = c.req.param("table");
+  const db = await database(c.env);
+  if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").bind(t).first())) return c.json({ error: "no such table" }, 404);
+  return c.json({ rows: (await db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all()).results });
+});
+app.post("/backups/rows/:table/clear", async (c) => {
+  const t = c.req.param("table");
+  if (!BACKED_UP_TABLES.includes(t)) return c.json({ error: "not a backed-up table" }, 404);
+  await (await database(c.env)).prepare(`DELETE FROM "${t}"`).run();
+  return c.json({ ok: true });
+});
+app.get("/backups/approvals",async (c) => c.json({ page: await approvalQueue(c.env).backupPage(0, 500) }));
+// The live schema's tables, and how backups.ts places each.
+app.get("/backups/tables", async (c) => {
+  const db = await database(c.env);
+  const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'").all<{ name: string }>()).results.map((r) => r.name);
+  return c.json({ tables, backedUp: BACKED_UP_TABLES, leftOut: Object.keys(LEFT_OUT_TABLES) });
+});
+// A new version of a file, the body its bytes (as a plugin's saveFile would).
+app.post("/files/:id/version", async (c) => c.json({ file: await saveVersion(c.env, c.req.param("id"), c.req.raw.body, statedLength(c.req.raw.headers), { declaredType: c.req.header("x-file-type"), plugin: "test", addedBy: "test" }) }));
 
 export default app;
