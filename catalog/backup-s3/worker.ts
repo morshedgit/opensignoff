@@ -122,7 +122,7 @@ export default {
   actions: {
     async statusView(_input: Record<string, never>, ctx: Ctx) {
       const last = ctx.sql.exec("SELECT key, place, size, parts, at FROM uploads ORDER BY at DESC, key DESC LIMIT 1").toArray()[0] as { key: string; place: string; size: number; parts: number; at: string } | undefined;
-      const count = (ctx.sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM uploads").toArray()[0] ?? { n: 0, bytes: 0 }) as { n: number; bytes: number };
+      const count = (ctx.sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM uploads WHERE place = ?", last?.place ?? "").toArray()[0] ?? { n: 0, bytes: 0 }) as { n: number; bytes: number };
       const setup = `<ol><li>Make a bucket at your storage provider and an access key that may read, write and delete in that bucket only.</li><li>An Owner connects the key to this plugin: its access key id, its secret, the region (<code>auto</code> for Cloudflare R2) and the service <code>s3</code>.</li><li>In Settings, Backups, choose this plugin and type the place: <code>&lt;storage address&gt;/&lt;bucket&gt;</code>, or <code>&lt;storage address&gt;/&lt;bucket&gt;/&lt;folder&gt;</code>. An Owner approves it once; another address, bucket or folder needs a new approval.</li></ol>`;
       if (!last) {
         return { html: `${STYLE}<div class="box"><h2>No backups uploaded yet</h2><p>This plugin saves your encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase.</p>${setup}</div>` };
@@ -130,8 +130,11 @@ export default {
       const p = placeOf(last.place);
       const provider = providerOf(p.host) ?? p.host;
       const when = last.at.replace("T", " ").slice(0, 16) + " UTC";
+      // The last backup: every object under its backup id.
+      const id = /(^|\/)(bk-[^/]+)\//.exec(last.key)?.[2] ?? "";
+      const backup = (ctx.sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM uploads WHERE place = ? AND instr(key, ?) > 0", last.place, `${id}/`).toArray()[0] ?? { n: 0, bytes: 0 }) as { n: number; bytes: number };
       return {
-        html: `${STYLE}<div class="box"><h2>Saves your encrypted backups to bucket ${esc(p.bucket)} at ${esc(provider)}</h2><p>Last upload ${esc(when)}, ${esc(sizeText(last.size))}. ${count.n} ${count.n === 1 ? "object" : "objects"} uploaded by this plugin are there now, ${esc(sizeText(count.bytes))} in all.</p><p class="muted">The backups are encrypted before they leave this workspace. Your storage provider, and this plugin, cannot read them.</p><details><summary>Technical details</summary><dl><dt>Address</dt><dd><code>https://${esc(p.host)}</code></dd><dt>Bucket</dt><dd><code>${esc(p.bucket)}</code></dd><dt>Folder</dt><dd>${p.folder ? `<code>${esc(p.folder)}</code>` : "none (the top of the bucket)"}</dd><dt>Last object</dt><dd><code>${esc(last.key)}</code>${last.parts > 1 ? `, uploaded in ${last.parts} pieces` : ""}</dd><dt>Signing</dt><dd>AWS Signature Version 4, made by the core with the connected key</dd></dl><p class="muted">How to set it up again:</p>${setup}</details></div>`,
+        html: `${STYLE}<div class="box"><h2>Saves your encrypted backups to bucket ${esc(p.bucket)} at ${esc(provider)}</h2><p>Last upload ${esc(when)}: a backup of ${esc(sizeText(backup.bytes))} in ${backup.n} ${backup.n === 1 ? "file" : "files"}. ${count.n} ${count.n === 1 ? "object" : "objects"} uploaded by this plugin are in this place now, ${esc(sizeText(count.bytes))} in all.</p><p class="muted">The backups are encrypted before they leave this workspace. Your storage provider, and this plugin, cannot read them.</p><details><summary>Technical details</summary><dl><dt>Address</dt><dd><code>https://${esc(p.host)}</code></dd><dt>Bucket</dt><dd><code>${esc(p.bucket)}</code></dd><dt>Folder</dt><dd>${p.folder ? `<code>${esc(p.folder)}</code>` : "none (the top of the bucket)"}</dd><dt>Last object</dt><dd><code>${esc(last.key)}</code>${last.parts > 1 ? `, uploaded in ${last.parts} pieces` : ""}</dd><dt>Signing</dt><dd>AWS Signature Version 4, made by the core with the connected key</dd></dl><p class="muted">How to set it up again:</p>${setup}</details></div>`,
       };
     },
   },

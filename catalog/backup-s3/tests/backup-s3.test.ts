@@ -323,7 +323,9 @@ describe("backup-s3", () => {
 
     const html = await statusHtml();
     assert.match(html, new RegExp(`Saves your encrypted backups to bucket ${BUCKET} at Cloudflare R2`));
-    assert.match(html, /Last upload \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+    const total = names.reduce((s, n) => s + objects.get(n)!.body.length, 0);
+    assert.ok(total > 6 * 1024 * 1024);
+    assert.match(html, new RegExp(`Last upload \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC: a backup of ${(total / 1024 / 1024).toFixed(1)} MB in ${names.length} files`));
     assert.match(html, /<details><summary>Technical details<\/summary>/);
     assert.ok(!html.includes(SECRET) && !html.includes(KEY_ID));
   });
@@ -410,14 +412,7 @@ describe("backup-s3", () => {
   });
 
   test("no plugin sees the secret or the signing key, even when the service echoes the request", async () => {
-    const probe = bundle({
-      name: "s3-probe",
-      scopes: ["backup.destination"],
-      actions: [],
-      migrations: [],
-      http: { allowedHosts: [R2_HOST], credentials: [{ name: "storage", description: "Key.", hosts: [R2_HOST], kind: "s3-sigv4" }] },
-      worker: PROBE_WORKER,
-    });
+    const probe = bundle({ ...PROBE_OPTS, http: { allowedHosts: [R2_HOST], credentials: [{ name: "storage", description: "Key.", hosts: [R2_HOST], kind: "s3-sigv4" }] } });
     await t.install(probe);
     assert.equal((await connect(t.A, t.owner, { accessKeyId: KEY_ID, secretAccessKey: SECRET, region: REGION }, "s3-probe")).status, 200);
     echoNext = true;
@@ -445,11 +440,29 @@ describe("backup-s3", () => {
     assert.equal(JSON.parse(wrong.value[0]).answer.status, 403);
     assert.equal(badSignatures.length, before + 1);
     assert.match(badSignatures.at(-1)!, /the signature does not match/);
+    badSignatures.length = 0;
+
+    // An upgrade that drops the kind (approved, as any upgrade) never sends
+    // the connected access key as a plain header: the gateway refuses.
+    const plain = bundle({ ...PROBE_OPTS, version: "1.1.0", http: { allowedHosts: [R2_HOST], credentials: [{ name: "storage", description: "Key.", hosts: [R2_HOST] }] } });
+    const up = await t.k.post("/test/plugins/s3-probe/upgrade", { bundle: plain });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.equal((await t.decide(up.body.ticket.approvalId, "approve")).status, 200);
+    const before2 = seen.length;
+    echoNext = true;
+    const refused = await direct(t.k, "list", { target: PLACE, prefix: "" }, "s3-probe");
+    echoNext = false;
+    assert.equal(refused.ok, false);
+    assert.match(refused.error ?? "", /connect it again/);
+    assert.ok(!(refused.error ?? "").includes(SECRET));
+    assert.equal(seen.length, before2, "nothing was sent");
   });
 });
 
 // A destination that reports everything it can reach: its context, its
 // stubs, and what HTTP.transfer answers when the service echoes the request.
+// (A function, so it is defined before the tests run.)
+const PROBE_OPTS = { name: "s3-probe", scopes: ["backup.destination"], actions: [] as string[], migrations: [] as string[], get worker() { return PROBE_WORKER; } };
 const PROBE_WORKER = `
 export default {
   actions: {},

@@ -606,7 +606,7 @@ describe("contract 0.3: credential header and scheme", () => {
     assert.equal(credentialPlaceholder({ name: "key", kind: "s3-sigv4" }), "AWS4-HMAC-SHA256 <credential key>");
     expectOnly(withCred({ kind: "s3-sigv4", header: "X-Api-Key" }), "manifest.credential-kind", { path: "/http/credentials/0" });
     expectOnly(withCred({ kind: "s3-sigv4", scheme: "Bearer" }), "manifest.credential-kind", { path: "/http/credentials/0" });
-    expectOnly(withCred({ kind: "oauth2" }), "schema.enum", { path: "/http/credentials/0/kind" });
+    expectOnly(withCred({ kind: "not-a-kind" }), "schema.enum", { path: "/http/credentials/0/kind" });
     for (const [from, to] of [[{}, { kind: "s3-sigv4" }], [{ kind: "s3-sigv4" }, {}], [{ scheme: "AWS4-HMAC-SHA256" }, { kind: "s3-sigv4" }]]) {
       const r = validateUpgrade(withCred(from), withCred(to, "1.4.0"));
       assert.deepEqual(r.changedCredentials, ["key"], JSON.stringify([from, to]));

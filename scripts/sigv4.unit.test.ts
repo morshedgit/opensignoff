@@ -2,9 +2,12 @@
 // AWS's published test vectors.
 // - The AWS Signature Version 4 Test Suite (service "service": the path is
 //   normalized and encoded as sent), from botocore, in
-//   scripts/fixtures/aws4-testsuite/ with its LICENSE and NOTICE. The case
-//   get-vanilla-with-session-token is left out: the gateway sends no session
-//   token. Repeated header names (get-header-value-order) are signed joined.
+//   scripts/fixtures/aws4-testsuite/ with its LICENSE and NOTICE. Left out:
+//   get-vanilla-with-session-token and post-sts-token (the gateway sends no
+//   session token), get-header-key-duplicate and get-header-value-multiline
+//   (a header name the request repeats with line breaks, or a value folded
+//   over lines, which a Fetch Headers object cannot hold). Repeated header
+//   names with plain values (get-header-value-order) are signed joined.
 // - The four worked S3 examples of the Amazon S3 API reference ("Signature
 //   calculations for the Authorization header", service "s3": the key is
 //   encoded once). The signatures below are AWS's published values; the page

@@ -231,6 +231,16 @@ async function signRequest(
   return { path: credential.service === "s3" ? path : r.path, query };
 }
 
+function connectedForSigning(secret: string): boolean {
+  if (!secret.startsWith("{")) return false;
+  try {
+    const o = JSON.parse(secret) as Record<string, unknown>;
+    return typeof o === "object" && o !== null && "secretAccessKey" in o;
+  } catch {
+    return false;
+  }
+}
+
 export async function gatewayResponse(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env), rawBody?: string | Uint8Array): Promise<{ res: Response; url: string }> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
@@ -247,13 +257,16 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
       path = signed.path;
       search = signed.query ? `?${signed.query}` : "";
     } else {
+      // A key connected for signing, after an upgrade dropped its kind, is
+      // never sent as it is: it holds the secret access key.
+      if (connectedForSigning(secret)) throw new Error(`credential ${prepared.credential} was connected as an access key for signing; connect it again`);
       // The credential's header and scheme (contract 0.3, issue #14); by
       // default `Authorization: Bearer <secret>` (owner decision 2026-12-02).
       const { header, scheme } = credentialWire(cred);
       setCredentialHeader(headers, prepared.credential, header, scheme, secret);
     }
   }
-  let target = `${url.origin}${path}${search}`;
+  let target = path === url.pathname && search === url.search ? prepared.url : `${url.origin}${path}${search}`;
   const local = testOrigin(env, host);
   if (local !== null) {
     target = `${local}${path}${search}`;
