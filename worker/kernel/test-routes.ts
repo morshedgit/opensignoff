@@ -32,6 +32,8 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
+import { BACKED_UP_TABLES, backupCron, LEFT_OUT_TABLES, stepBackups } from "./backups.ts";
+import { saveVersion, statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -576,5 +578,54 @@ app.post("/workflow-row/seed", async (c) => {
   await (await database(c.env)).prepare("INSERT INTO workflow_runs (instance_id, plugin, workflow, phase, outcome, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(b.instanceId, b.plugin, b.workflow, b.phase, b.outcome === undefined ? null : JSON.stringify(b.outcome), at, at).run();
   return c.json({ ok: true });
 });
+
+// Issue #351: backups. `drive` runs the schedule check at `now` (when given)
+// and then steps the running run until it ends (at most `steps`), as the
+// minute cron would over many invocations.
+app.post("/backups/drive", async (c) => {
+  const b = await c.req.json<{ now?: number; steps?: number; cron?: boolean }>().catch(() => ({}) as { now?: number; steps?: number; cron?: boolean });
+  if (b.cron) await backupCron(c.env, b.now ?? Date.now());
+  const db = await database(c.env);
+  let steps = 0;
+  for (; steps < (b.steps ?? 500); steps++) {
+    const r = await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>();
+    if (!r) break;
+    await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(r.id).run();
+    await stepBackups(c.env);
+  }
+  return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
+});
+// The backup bucket's objects: names and sizes, one object's bytes, and a
+// put or delete to tamper with them or copy them to another deploy.
+app.get("/backups/bucket", async (c) => {
+  const l = await c.env.BACKUP_BUCKET!.list({ prefix: c.req.query("prefix") ?? "", limit: 1000 });
+  return c.json({ objects: l.objects.map((o) => ({ key: o.key, size: o.size })) });
+});
+app.get("/backups/bucket/object", async (c) => {
+  const o = await c.env.BACKUP_BUCKET!.get(c.req.query("key") ?? "");
+  return o ? new Response(o.body) : c.json({ error: "none" }, 404);
+});
+app.post("/backups/bucket/object", async (c) => {
+  const key = c.req.query("key") ?? "";
+  if (c.req.query("delete") === "1") await c.env.BACKUP_BUCKET!.delete(key);
+  else await c.env.BACKUP_BUCKET!.put(key, new Uint8Array(await c.req.arrayBuffer()));
+  return c.json({ ok: true });
+});
+// A table's rows, for comparing two deploys.
+app.get("/backups/rows/:table", async (c) => {
+  const t = c.req.param("table");
+  const db = await database(c.env);
+  if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").bind(t).first())) return c.json({ error: "no such table" }, 404);
+  return c.json({ rows: (await db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all()).results });
+});
+app.get("/backups/approvals", async (c) => c.json({ page: await approvalQueue(c.env).backupPage(0, 500) }));
+// The live schema's tables, and how backups.ts places each.
+app.get("/backups/tables", async (c) => {
+  const db = await database(c.env);
+  const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations'").all<{ name: string }>()).results.map((r) => r.name);
+  return c.json({ tables, backedUp: BACKED_UP_TABLES, leftOut: Object.keys(LEFT_OUT_TABLES) });
+});
+// A new version of a file, the body its bytes (as a plugin's saveFile would).
+app.post("/files/:id/version", async (c) => c.json({ file: await saveVersion(c.env, c.req.param("id"), c.req.raw.body, statedLength(c.req.raw.headers), { declaredType: c.req.header("x-file-type"), plugin: "test", addedBy: "test" }) }));
 
 export default app;

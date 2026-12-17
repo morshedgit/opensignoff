@@ -67,6 +67,10 @@ export interface KernelEnv {
   // call timeout ("timeoutMs") (inbound.ts inboundLimits), only when
   // SPIKE_ROUTES is "1". Never in wrangler.jsonc.
   TEST_INBOUND_LIMITS?: string;
+  // Test-only: the size a backup part is filled to (backups.ts partTarget),
+  // lower than PART_TARGET, only when SPIKE_ROUTES is "1", so a test gets
+  // many parts from a small workspace.
+  TEST_BACKUP_PART_BYTES?: string;
   // The public form endpoint's front gate (issue #78, docs/public.md section
   // 7): Workers Rate Limiting bindings, approximate and per Cloudflare
   // location. FORM_CLIENT_GATE: 10 posts a minute per client key (and per
@@ -127,6 +131,7 @@ export const TEST_ENV_NAMES = [
   "TEST_GATEWAY_TIMEOUT_MS",
   "TEST_FORM_LIMITS",
   "TEST_INBOUND_LIMITS",
+  "TEST_BACKUP_PART_BYTES",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
 // Every KernelEnv name is in exactly one of the two lists (tsc fails here

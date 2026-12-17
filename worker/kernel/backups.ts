@@ -56,7 +56,7 @@ import {
   type Schedule,
   type Tally,
 } from "./backup-format.ts";
-import { errorMessage, plugins, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { derivedKey } from "./forms.ts";
 import { listUsers } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
@@ -122,6 +122,7 @@ export const BACKED_UP_TABLES: readonly string[] = [
 // Every other D1 table, and why it is left out. A test checks that the two
 // lists name every table of the schema, so a new table must be placed.
 export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
+  _kernel_migrations: "this deploy's own record of its schema; a restore needs the same schema",
   vault: "secrets: plugins' keys and provider secrets are connected again after a restore",
   inbound_keys: "keys for calls from outside: their secrets are in the vault, so they are made again",
   mcp_tokens: "MCP tokens: each person makes a new one",
@@ -163,6 +164,11 @@ const PAGE_ROWS = 500;
 const PAGE_BYTES = 1024 * 1024;
 // The newest runs kept in the list.
 const RUNS_KEPT = 50;
+
+function partTarget(env: KernelEnv): number {
+  const n = testMode(env) ? Number(env.TEST_BACKUP_PART_BYTES) : NaN;
+  return Number.isInteger(n) && n > 0 ? Math.min(n, PART_TARGET) : PART_TARGET;
+}
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -775,7 +781,7 @@ async function backupStep(w: Work): Promise<void> {
       const cursor: Cursor = JSON.parse(JSON.stringify(w.cursor));
       const tallies: Tallies = JSON.parse(JSON.stringify(w.tallies));
       const writer = new PartWriter();
-      while (writer.size < PART_TARGET && cursor.stage !== "manifest") await nextRecords(env, cursor, tallies, writer);
+      while (writer.size < partTarget(env) && cursor.stage !== "manifest") await nextRecords(env, cursor, tallies, writer);
       if (writer.size > 0) await flushPart(w, dest, writer, cursor, tallies);
       else {
         w.cursor = cursor;
