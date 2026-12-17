@@ -26,6 +26,8 @@ import { actionInputProblems, withoutEmptyInputs } from "./kinds.ts";
 import { getFile, notRasterImages, notRasterMessage } from "./media.ts";
 import { mountsOf } from "./mounts.ts";
 import { getContact } from "./crm.ts";
+import { answerOf, type InboundOutcome } from "./inbound-answer.ts";
+import type { InboundRequest } from "../../contract/v0/types.ts";
 import { callLimitMs, consentCallerOf, refusedCallError, STUB_CLASSES, type CallState, type ConsentCaller, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_MADE_ID, PREVIEW_STUB_CLASSES, previewContactExists, previewFileExists, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
@@ -644,6 +646,13 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const t1 = Date.now();
     const def = manifest.actions.find((a) => a.name === action);
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
+    // Issue #341: the inbound action answers only calls from outside, which
+    // the kernel checked (inbound.ts); and a call from outside runs only it.
+    // Otherwise anyone who may run actions could hand it a made-up `auth`.
+    const inbound = manifest.inbound?.action === action;
+    if (inbound !== (meta.origin === "inbound")) {
+      return { ok: false, status: 403, error: inbound ? `action ${action} of plugin ${manifest.name} answers only calls from outside (manifest inbound); it cannot be run from the app, an AI client or a workflow` : `action ${action} of plugin ${manifest.name} is not its inbound action` };
+    }
     // Contract 0.3 per-action roles (issue #22) govern people: a run from the
     // shell or an AI client needs a signed-in user whose role the action
     // lists. Workflow steps, events, crons and approvals run no person's
@@ -704,13 +713,16 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const actor = meta.actor?.userId ?? null;
     // Issue #342: whether this call may record consent (stubs.ts): only a
     // command a person ran themselves, never a query or a read-only View.
-    const consentCaller = personRun && !readOnly && def.kind === "command" ? consentCallerOf(meta) : undefined;
+    // Issue #341: a call from outside to the inbound action may record
+    // consent too. meta.origin "inbound" is set only by callInbound, and the
+    // check above refuses it for any other action.
+    const consentCaller = readOnly ? undefined : meta.origin === "inbound" ? consentCallerOf(meta) : personRun && def.kind === "command" ? consentCallerOf(meta) : undefined;
     const starts = this.#starts;
     const compiles = this.#compiles;
     const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
-      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller);
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? (meta.inbound ?? "public") : null);
       t2 = Date.now();
       return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
     });
@@ -750,6 +762,35 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       }),
     );
     return { ok: true, results, supervisor: Date.now() - t0 };
+  }
+
+  // Issue #341: one call from outside, already let in by inbound.ts (or
+  // simulated by preview_plugin), to the manifest's inbound action. Checked
+  // against the installed manifest: inbound declared with inbound.receive
+  // held, and for a public call `public: true`. The answer is checked here
+  // (inbound.ts answerOf); `ms` is the plugin's time. Never throws: a
+  // refusal, a throw or a timeout comes back as a reason, with the detail
+  // for the plugin log only.
+  async callInbound(request: InboundRequest, timeoutMs: number): Promise<InboundOutcome> {
+    const manifest = this.#current()?.manifest;
+    const decl = manifest?.inbound;
+    if (!manifest || !decl || !effectiveScopes(manifest.scopes).includes("inbound.receive")) return { ok: false, reason: "unreachable", detail: "the plugin declares no inbound action, or does not hold inbound.receive" };
+    if (request.auth.kind === "public" && decl.public !== true) return { ok: false, reason: "unreachable", detail: "the plugin does not allow calls without a key (inbound.public)" };
+    const t0 = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
+    try {
+      const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind }), timeout]);
+      const ms = Date.now() - t0;
+      if (r === "timeout") return { ok: false, reason: "timeout", detail: `the action ${decl.action} did not answer within ${timeoutMs} ms`, ms };
+      if (!r.ok) return { ok: false, reason: r.status === 400 ? "input" : "failed", detail: r.errors ? `${r.error}: ${JSON.stringify(r.errors).slice(0, 1000)}` : r.error, ms };
+      const answer = answerOf(r.result);
+      return "problem" in answer ? { ok: false, reason: "failed", detail: answer.problem, ms } : { ok: true, ...answer, ms };
+    } catch (err) {
+      return { ok: false, reason: "failed", detail: errorMessage(err), ms: Date.now() - t0 };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // Issue #296: an experience frame's code, with the facts the frame needs.
@@ -932,7 +973,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller): Record<string, unknown> {
+  // `inbound` (issue #341): the call is a call from outside to the inbound
+  // action, let in by a key or as a public call; the stubs carry
+  // invokedBy "inbound" and inboundAuth.
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: "key" | "public" | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -958,6 +1002,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           cause,
           actor,
           ...(startedBy ? { startedBy } : {}),
+          ...(inbound ? { invokedBy: "inbound" as const, inboundAuth: inbound } : {}),
           ...(consentCaller ? { consentCaller } : {}),
           call,
           ...(p ? { preview: previewName(p.previewId) } : {}),

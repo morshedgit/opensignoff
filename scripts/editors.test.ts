@@ -206,9 +206,10 @@ describe("saving from a file editor", () => {
     const { join } = await import("node:path");
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".ts") ? [join(d, e.name)] : []));
     // contract-text.ts embeds the contract, whose validator names refused
-    // request headers; it sets nothing.
+    // request headers; it sets nothing. The one setter is calls from outside
+    // (issue #341), which answer only origins an Owner listed, on /_os/h/.
     const setters = walk("worker").filter((p) => !p.endsWith("contract-text.ts") && /access-control-/i.test(readFileSync(p, "utf8")));
-    assert.deepEqual(setters, []);
+    assert.deepEqual(setters.map((p) => p.replace(/\\/g, "/")), ["worker/kernel/inbound.ts"]);
   });
 
   test("a save over the workspace's size limit is refused like an upload", async () => {

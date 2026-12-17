@@ -245,7 +245,7 @@ describe("tracked links", () => {
 
   test("negative: the kernel's control links on the business site are never tracked", async () => {
     const c = await contact();
-    const control = ["/_os/u/v1.email.c-1.sig", "/_os/c/abc", "/_os/f/holidays", "/_os/p/generic", "/_os/%75/v1.email.c-1.sig"].map((p) => `${ORIGIN}${p}`);
+    const control = ["/_os/u/v1.email.c-1.sig", "/_os/c/abc", "/_os/f/holidays", "/_os/p/generic", "/_os/h/example-plugin/orders?id=1", "/_os/%75/v1.email.c-1.sig"].map((p) => `${ORIGIN}${p}`);
     const html = control.map((u, i) => `<a href="${u}">${i}</a>`).join(" ") + ` <a href="https://shop.example.org/">Shop</a>`;
     const s = await sendOne(c.id, { html, text: control.join(" ") });
     for (const u of control) assert.ok(s.html.includes(u) && s.text.includes(u), u);

@@ -36,6 +36,11 @@
       "name": "OS_FORM_GATE",
       "namespace_id": "347871",
       "simple": { "limit": 60, "period": 60 }
+    },
+    {
+      "name": "OS_INBOUND_GATE",
+      "namespace_id": "347872",
+      "simple": { "limit": 120, "period": 60 }
     }
   ],
   "vars": { "OS_APP_HOST": "app.example.com", "OS_PUBLIC_ORIGIN": "https://example.com" },

@@ -177,6 +177,7 @@ describe("pre-deploy checks", () => {
     const expected = [
       { name: "FORM_CLIENT_GATE", namespace_id: "7801", simple: { limit: 10, period: 60 } },
       { name: "FORM_GATE", namespace_id: "7802", simple: { limit: 60, period: 60 } },
+      { name: "INBOUND_GATE", namespace_id: "7803", simple: { limit: 120, period: 60 } },
     ];
     assert.deepEqual(raw.ratelimits, expected);
     assert.deepEqual(deployConfig(raw, {}, { appDomain: "app.example.com", publicOrigin: "https://example.com" }).ratelimits, expected);
@@ -184,7 +185,7 @@ describe("pre-deploy checks", () => {
   });
 
   test("the test-only list is pinned and matches every test switch in KernelEnv", () => {
-    const pinned = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_APPROVALS_LIST_LIMIT"];
+    const pinned = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_INBOUND_LIMITS", "TEST_APPROVALS_LIST_LIMIT"];
     assert.deepEqual([...TEST_ONLY].sort(), [...pinned].sort());
     const env = readFileSync(join(ROOT, "worker", "kernel", "env.ts"), "utf8");
     const declared = [...env.matchAll(/^\s+(SPIKE_ROUTES|FAKE_CORE_ON|TEST_[A-Z_]+)\?:/gm)].map((m) => m[1]);
@@ -356,7 +357,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       database: "opensignoff",
       bucket: "opensignoff-files",
       workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" },
-      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" },
+      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" },
     };
     assert.deepEqual(DEFAULT_NAMES, today);
     assert.deepEqual(instanceNames(raw), today);
@@ -388,7 +389,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       database: ["studio-a-db"],
       bucket: ["studio-a-files"],
       workflows: ["studio-a-approval-workflow", "studio-a-approval-ticket", "studio-a-plugin-workflow", "studio-a-event-delivery"],
-      ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1)],
+      ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1), String(instanceRateLimitBase("studio-a") + 2)],
     });
     for (const key of ["worker", "database", "bucket", "workflows", "ratelimits"] as const) {
       const all = [...names(a)[key], ...names(b)[key], ...names(def)[key]];

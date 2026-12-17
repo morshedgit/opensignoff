@@ -69,6 +69,14 @@ export type StubProps = {
   // later. It is not the actor: the step is not a person's command, so it
   // neither names a requester (issue #27) nor allows a take-down (#109).
   startedBy?: string | null;
+  // Issue #341: set on stubs handed to the manifest's inbound action when
+  // a call from outside runs it (/_os/h/, inbound.ts): the system principal
+  // `inbound`, no person. `inboundAuth` says how the kernel let the call in:
+  // a key an Owner created, or a call without a key from an allowed origin
+  // (untrusted). Only on that call's own stubs: a workflow or an event the
+  // call starts runs with its own origin and without these.
+  invokedBy?: "inbound";
+  inboundAuth?: "key" | "public";
   // Issue #342: who the call is for, when it may record consent
   // (consentCallerOf below); absent otherwise.
   consentCaller?: ConsentCaller;
@@ -102,16 +110,18 @@ export const STUB_CLASSES: Record<string, string> = {
 // of it (callAction's meta and personRun flag, the action's kind), never
 // from the plugin, and puts it in the stubs' props.
 //
-// The inbound endpoint (issue #341) is the other caller allowed: when it
-// lands, its calls are marked here, as "inbound", and nowhere else.
-export type ConsentCaller = "user";
+// The inbound endpoint (issue #341) is the other caller allowed: a call
+// from outside to the plugin's inbound action (origin "inbound", which only
+// PluginSupervisor.callInbound sets), marked here as "inbound".
+export type ConsentCaller = "user" | "inbound";
 export function consentCallerOf(meta: { origin: string; actor?: { role: string } }): ConsentCaller | undefined {
+  if (meta.origin === "inbound") return "inbound";
   if ((meta.origin === "ui" || meta.origin === "mcp") && (meta.actor?.role === "owner" || meta.actor?.role === "marketer")) return "user";
   return undefined;
 }
 export function consentCallAllowed(props: Pick<StubProps, "consentCaller" | "plugin">, method: string): void {
   if (props.consentCaller === undefined) {
-    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
+    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, or while answering a call to its inbound endpoint, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
   }
 }
 

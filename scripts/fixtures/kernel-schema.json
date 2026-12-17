@@ -888,6 +888,100 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE form_counters(key TEXT NOT NULL,window_start INTEGER NOT NULL,lim INTEGER NOT NULL,n INTEGER NOT NULL,ends_at INTEGER NOT NULL,PRIMARY KEY(key,window_start))"
  },
+ "inbound_answers": {
+  "columns": [
+   ["plugin", "TEXT", 1, null, 1, 0],
+   ["key_id", "TEXT", 1, null, 2, 0],
+   ["idem_key", "TEXT", 1, null, 3, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["status", "INTEGER", 0, null, 0, 0],
+   ["body", "TEXT", 0, null, 0, 0],
+   ["expires_at", "INTEGER", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "inbound_answers_expires",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["expires_at", 0]
+    ],
+    "sql": "CREATE INDEX inbound_answers_expires ON inbound_answers(expires_at)"
+   },
+   {
+    "name": "sqlite_autoindex_inbound_answers_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0],
+     ["key_id", 0],
+     ["idem_key", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE inbound_answers(plugin TEXT NOT NULL,key_id TEXT NOT NULL,idem_key TEXT NOT NULL,state TEXT NOT NULL,status INTEGER,body TEXT,expires_at INTEGER NOT NULL,PRIMARY KEY(plugin,key_id,idem_key))"
+ },
+ "inbound_keys": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["label", "TEXT", 1, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["created_by", "TEXT", 1, null, 0, 0],
+   ["last_used_at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "inbound_keys_plugin",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0]
+    ],
+    "sql": "CREATE INDEX inbound_keys_plugin ON inbound_keys(plugin)"
+   },
+   {
+    "name": "sqlite_autoindex_inbound_keys_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE inbound_keys(id TEXT PRIMARY KEY,plugin TEXT NOT NULL,label TEXT NOT NULL,created_at TEXT NOT NULL,created_by TEXT NOT NULL,last_used_at TEXT)"
+ },
+ "inbound_public": {
+  "columns": [
+   ["plugin", "TEXT", 0, null, 1, 0],
+   ["enabled", "INTEGER", 1, null, 0, 0],
+   ["origins", "TEXT", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_inbound_public_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["plugin", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE inbound_public(plugin TEXT PRIMARY KEY,enabled INTEGER NOT NULL,origins TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
+ },
  "item_approvals": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],

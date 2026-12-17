@@ -59,12 +59,19 @@ export interface KernelEnv {
   // Test-only: a JSON map that lowers the public form limits (forms.ts
   // formLimits), only when SPIKE_ROUTES is "1". Never in wrangler.jsonc.
   TEST_FORM_LIMITS?: string;
+  // Test-only: a JSON map that lowers the inbound endpoint's limits and its
+  // call timeout ("timeoutMs") (inbound.ts inboundLimits), only when
+  // SPIKE_ROUTES is "1". Never in wrangler.jsonc.
+  TEST_INBOUND_LIMITS?: string;
   // The public form endpoint's front gate (issue #78, docs/public.md section
   // 7): Workers Rate Limiting bindings, approximate and per Cloudflare
   // location. FORM_CLIENT_GATE: 10 posts a minute per client key (and per
   // form for posts without a client IP); FORM_GATE: 60 a minute per form.
   FORM_CLIENT_GATE?: RateLimit;
   FORM_GATE?: RateLimit;
+  // Issue #341: the front gate of calls from outside (inbound.ts): 120 a
+  // minute per plugin and client, before any key check or D1 read.
+  INBOUND_GATE?: RateLimit;
   // Issue #156: Cloudflare Email Service, the send_email binding (unrestricted:
   // any recipient once a sending domain is onboarded). Absent: no email
   // channel (outbound.ts). The sender is an Owner setting (email-channel.ts).
@@ -97,6 +104,7 @@ export const KERNEL_ENV_NAMES = [
   "PUBLIC_ORIGIN",
   "FORM_CLIENT_GATE",
   "FORM_GATE",
+  "INBOUND_GATE",
   "EMAIL",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
@@ -113,6 +121,7 @@ export const TEST_ENV_NAMES = [
   "TEST_CALL_LIMIT_MS",
   "TEST_GATEWAY_TIMEOUT_MS",
   "TEST_FORM_LIMITS",
+  "TEST_INBOUND_LIMITS",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
 // Every KernelEnv name is in exactly one of the two lists (tsc fails here
