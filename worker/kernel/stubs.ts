@@ -87,8 +87,10 @@ export type StubProps = {
   consentCaller?: ConsentCaller;
   // Issue #351: set only on the stubs of a destination plugin's backup
   // handler (PluginSupervisor.callBackup), which the kernel runs for an
-  // approved destination. HTTP.transfer works only then.
-  backupCall?: true;
+  // approved destination. HTTP.transfer works only then. "check" (issue
+  // #353): the connection check of a place not yet approved, whose
+  // transfer may only read.
+  backupCall?: true | "check";
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has
@@ -410,7 +412,9 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // destination (backups.ts checked the approval before the call).
   async transfer(request: TransferRequest) {
     await admit(this.env, this.ctx.props, "HTTP", "transfer");
-    if (this.ctx.props.backupCall !== true) throw new Error("HTTP.transfer works only inside a backup handler the kernel runs (put, get, list, delete)");
+    if (this.ctx.props.backupCall !== true && this.ctx.props.backupCall !== "check") throw new Error("HTTP.transfer works only inside a backup handler the kernel runs (put, get, list, delete)");
+    // Issue #353: the place is not approved yet, so the check only reads.
+    if (this.ctx.props.backupCall === "check" && !["GET", "HEAD"].includes(String(request?.method))) throw new Error("HTTP.transfer may only read (GET or HEAD) while the kernel checks a place that is not approved yet");
     return gatewayTransfer(this.env, this.ctx.props.plugin, this.ctx.props.http, request);
   }
 }
