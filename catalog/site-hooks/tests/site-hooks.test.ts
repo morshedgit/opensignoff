@@ -45,10 +45,17 @@ const contactByEmail = async (email: string) => {
   return (r.body.contacts as { id: string; email: string }[]).filter((c) => c.email === email);
 };
 const consentOf = async (id: string) => (await t.A.get(`/contacts/${id}/consent`, t.owner)).body.consent.marketing.email;
-const seen = async (): Promise<string> => JSON.stringify((await t.A.post(`/plugins/${LISTENER}/actions/seen`, { input: {} }, t.owner)).body);
+// What the listener heard, each as { type, payload } with the payload unwrapped.
+const heard = async (): Promise<{ type: string; payload: any }[]> =>
+  ((await t.A.post(`/plugins/${LISTENER}/actions/seen`, { input: {} }, t.owner)).body.result.rows as string[]).map((r) => {
+    const e = JSON.parse(r);
+    const p = e.payload && e.payload.kind === "untrusted_data" ? e.payload.value : e.payload;
+    return { type: e.type, payload: p };
+  });
 const runs = async () => (await t.log()).filter((l) => l.kind === "inbound.call").length;
 
-// Another plugin that listens for site-hooks.received, as an automation would.
+// Another plugin that listens for site-hooks.received and crm.contact.tagged,
+// as an automation would.
 const LISTENER_WORKER = `
 export default {
   actions: {
@@ -58,7 +65,10 @@ export default {
   },
   events: {
     async "site-hooks.received"(event: any, ctx: any) {
-      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify(event.payload));
+      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
+    },
+    async "crm.contact.tagged"(event: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
     },
   },
 };
@@ -67,7 +77,7 @@ export default {
 before(async () => {
   t = await catalogTestKernel("site-hooks", { vars: { PUBLIC_ORIGIN: "https://example.com" } });
   await t.installFromCatalog();
-  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received"] }, actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
+  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received", "crm.contact.tagged"] }, actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
   const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
   assert.equal(k.status, 201, JSON.stringify(k.body));
   key = k.body.secret;
@@ -80,6 +90,7 @@ before(async () => {
     access: "With a key, from your site's server",
     emailField: "your_email",
     consentField: "newsletter",
+    phoneField: "tel",
     consentText: "Send me the monthly newsletter. I can unsubscribe at any time.",
     tags: "Download, guides",
     trigger: "Download request",
@@ -148,12 +159,51 @@ describe("site-hooks: a call with a key", () => {
     assert.doesNotMatch(data, /reader@example\.com/, "the mapped fields are not kept as answers");
   });
 
-  test("emits site-hooks.received with the contact, the hook and its trigger name", async () => {
-    const got = await t.until("the listener to hear the event", async () => {
-      const s = await seen();
-      return s.includes(contactId) ? s : null;
-    });
-    assert.match(got, /Download request/);
+  test("emits site-hooks.received with the contact, the hook, its trigger name and emailTyped", async () => {
+    const got = await t.until("the listener to hear the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === contactId));
+    assert.equal(got.payload.hook, "Download request");
+    assert.equal(got.payload.trigger, "Download request");
+    assert.equal(got.payload.emailTyped, true);
+  });
+
+  test("a new tag from the hook raises crm.contact.tagged for that contact, so a tag automation can start", async () => {
+    const got = await t.until("the listener to hear the tag", async () => (await heard()).find((e) => e.type === "crm.contact.tagged" && e.payload.contactId === contactId));
+    assert.deepEqual([...got.payload.tags].sort(), ["download", "guides"]);
+  });
+
+  test("negative: a phone that belongs to someone else never hands their contact to a new email", async () => {
+    const first = await keyed("/download-request", { your_email: "first.person@example.com", name: "First Person", tel: "+12025550181" });
+    assert.equal(first.status, 200, first.text);
+    const other = await keyed("/download-request", { your_email: "second.person@example.com", name: "Second Person", tel: "+12025550181", newsletter: "on" });
+    assert.equal(other.status, 200, other.text);
+    assert.notEqual(other.json.contactId, first.json.contactId);
+    const a = (await t.contact(first.json.contactId)).contact;
+    assert.equal(a.email, "first.person@example.com");
+    assert.equal(a.name.text ?? a.name, "First Person");
+    assert.equal(a.phone, "+12025550181");
+    assert.equal((await consentOf(first.json.contactId)).valid, false, "no consent for an address nobody typed");
+    const b = (await t.contact(other.json.contactId)).contact;
+    assert.equal(b.email, "second.person@example.com");
+    assert.equal(b.phone, null, "the phone stays with its contact");
+    assert.equal(other.json.consent, "recorded");
+  });
+
+  test("negative: a phone only, with the box ticked, records no consent and emits emailTyped false", async () => {
+    const r = await keyed("/download-request", { tel: "+12025550182", newsletter: "on" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.consent, "not-recorded");
+    const got = await t.until("the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.json.contactId));
+    assert.equal(got.payload.emailTyped, false);
+  });
+
+  test("negative: an email or phone of the wrong shape is refused before any lookup", async () => {
+    assert.deepEqual((await keyed("/download-request", { your_email: "not-an-address" })).json, { error: "invalid_email" });
+    assert.deepEqual((await keyed("/download-request", { tel: "call me" })).json, { error: "invalid_phone" });
+    // The same answer for a known and an unknown address with a bad phone.
+    const known = await keyed("/download-request", { your_email: "reader@example.com", tel: "12" });
+    const unknown = await keyed("/download-request", { your_email: "nobody.yet@example.com", tel: "12" });
+    assert.equal(known.text, unknown.text);
+    assert.deepEqual(known.json, { error: "invalid_phone" });
   });
 
   test("the receipt's status, with the key only", async () => {
@@ -228,15 +278,22 @@ describe("site-hooks: the screens", () => {
     const v = await t.act("hookView", { id: ids.download });
     const html: string = v.html;
     assert.match(html, /<h2>Download request<\/h2>/);
-    assert.match(html, /Saves the person as a contact, records their consent to marketing email when they tick the box, tags them <em>download<\/em>, <em>guides<\/em> and starts automations listening for <em>Download request<\/em>\./);
+    assert.match(html, /Saves the person as a contact, records their consent to marketing email when they type their email and tick the box and tags them <em>download<\/em>, <em>guides<\/em>\./);
+    assert.match(html, /Automations start when the tag <em>download<\/em> or <em>guides<\/em> is added \(only the first time/);
+    assert.match(html, /should start only when they typed their email/);
+    assert.doesNotMatch(html, /listening for/);
+    assert.doesNotMatch(html, /consentChannel|consentPurpose/);
     assert.match(html, /class="state live"><i><\/i>Live/);
     assert.match(html, /Last 7 days/);
     const folds = [...html.matchAll(/<details([^>]*)><summary>([^<]+)<\/summary>/g)];
     assert.deepEqual(folds.map((f) => f[2]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Example call"]);
     for (const f of folds) assert.doesNotMatch(f[1], /open/, f[2]);
+    const panel = (title: string) => html.slice(html.indexOf(`<summary>${title}</summary>`)).split("</details>")[0];
+    assert.match(panel("Field mapping"), /Consent wording/);
+    assert.doesNotMatch(panel("Keys and allowed websites"), /Consent wording/);
     // Technical words stay inside the folds.
     const top = html.slice(0, html.indexOf("<details"));
-    for (const word of ["/_os/h/", "your_email", "Bearer", "site-hooks.received"]) assert.ok(!top.includes(word), word);
+    for (const word of ["/_os/h/", "your_email", "Bearer", "Send me the monthly newsletter"]) assert.ok(!top.includes(word), word);
     assert.ok(html.includes("/_os/h/site-hooks/download-request"));
     const empty = await t.act("hookView", {});
     assert.match(empty.html, /Open a hook/);

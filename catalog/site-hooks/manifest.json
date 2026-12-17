@@ -24,13 +24,14 @@
     "emits": [
       {
         "type": "site-hooks.received",
-        "description": "A hook saved a person sent by your website. hook is the hook's name and trigger the name automations listen for.",
+        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped whether the person typed an email address: email them only when it is true.",
         "payloadSchema": {
           "type": "object",
           "required": [
             "contactId",
             "hook",
-            "trigger"
+            "trigger",
+            "emailTyped"
           ],
           "properties": {
             "contactId": {
@@ -41,6 +42,9 @@
             },
             "trigger": {
               "type": "string"
+            },
+            "emailTyped": {
+              "type": "boolean"
             },
             "receipt": {
               "type": "string"
@@ -63,7 +67,7 @@
         "name": "hook",
         "title": "Site hook",
         "plural": "Site hooks",
-        "description": "One place your website sends to, such as a contact form or a download request: what it saves, the consent wording, tags and the name automations listen for.",
+        "description": "One place your website sends to, such as a contact form or a download request: what it saves, the consent wording, tags and the event it emits.",
         "menu": {
           "section": "Marketing",
           "order": 58
@@ -112,9 +116,7 @@
             {
               "title": "Consent",
               "fields": [
-                "consentText",
-                "consentChannel",
-                "consentPurpose"
+                "consentText"
               ],
               "open": false
             },
@@ -189,7 +191,7 @@
             "title": "Phone comes in as",
             "type": "text",
             "max": 50,
-            "description": "Empty means phone."
+            "description": "Empty means phone. A phone that already belongs to another contact is not added."
           },
           {
             "name": "consentField",
@@ -203,37 +205,21 @@
             "title": "Consent wording",
             "type": "longtext",
             "max": 1000,
-            "description": "The exact words next to the tick box on your site. Consent is recorded only when the box is ticked and this is set."
-          },
-          {
-            "name": "consentChannel",
-            "title": "Consent channel",
-            "type": "choice",
-            "options": [
-              "Email"
-            ]
-          },
-          {
-            "name": "consentPurpose",
-            "title": "Consent purpose",
-            "type": "choice",
-            "options": [
-              "Marketing"
-            ]
+            "description": "The exact words next to the tick box on your site. Consent to marketing email is recorded only when the person typed their email, ticked the box, and this is set."
           },
           {
             "name": "tags",
             "title": "Tags to add",
             "type": "text",
             "max": 300,
-            "description": "Separated by commas, up to 10, for example download, guides."
+            "description": "Separated by commas, up to 10, for example download, guides. An automation that starts when one of these tags is added starts only the first time a person gets it."
           },
           {
             "name": "trigger",
             "title": "Name automations listen for",
             "type": "text",
             "max": 60,
-            "description": "Sent with the event site-hooks.received as trigger. Empty means the hook's name."
+            "description": "Sent with the event site-hooks.received as trigger, so a plugin that listens for it can tell hooks apart. Empty means the hook name."
           }
         ]
       }

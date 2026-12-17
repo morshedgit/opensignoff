@@ -117,7 +117,11 @@ const when = (iso: string) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} U
 const answer = (status: number, body: JsonValue): InboundAnswer => ({ status, body });
 const refuse = (status: number, error: string) => answer(status, { error });
 const TICKED = new Set(["true", "on", "yes", "1"]);
-const ticked = (v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));
+const EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+// A phone as people type it: digits with spaces, dots, dashes, brackets and
+// an optional leading +, 7 to 15 digits.
+const phoneShape = (p: string) => /^\+?[0-9 ().-]{7,24}$/.test(p) && (p.match(/[0-9]/g) ?? []).length >= 7 && (p.match(/[0-9]/g) ?? []).length <= 15;
+const ticked =(v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));
 const newId = () => "rcpt_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 async function receipt(req: InboundRequest, ctx: Ctx, id: string): Promise<InboundAnswer> {
@@ -167,35 +171,54 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const email = str(b[h.map.email]).toLowerCase();
   const name = oneLine(str(b[h.map.name]), 200);
   const phone = str(b[h.map.phone]);
+  // Shapes first, before any lookup, so the answer is the same whether or
+  // not the person is known.
   if (!email && !phone) return refuse(400, "email_or_phone_required");
+  if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");
+  if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");
+  const emailTyped = email !== "";
 
-  // Save or update the contact. A person already known keeps the name and
-  // phone they have: a call from a website adds tags and fills what is empty.
+  // Save or update the contact. A call from a website never changes a stored
+  // email or name: it adds tags and fills a name or phone that is empty. A
+  // phone that already belongs to another person is left out, so a typed
+  // email never takes over someone else's contact through their phone.
   let contactId: string;
   let created = false;
   try {
-    const known = (await ctx.env.CRM.findContacts(email ? { email, limit: 1 } : { phone, limit: 1 }))[0];
-    if (known) {
-      const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };
-      if (h.tags.length) up.tags = h.tags;
-      if (name && !known.name) up.name = name;
-      if (phone && !known.phone && email) up.phone = phone;
-      const r = await ctx.env.CRM.upsertContact(up);
-      contactId = r.contact.id;
-    } else {
-      const r = await ctx.env.CRM.upsertContact({ ...(email ? { email } : {}), ...(phone ? { phone } : {}), ...(name ? { name } : {}), ...(h.tags.length ? { tags: h.tags } : {}) });
-      contactId = r.contact.id;
-      created = r.created;
+    const byEmail = email ? (await ctx.env.CRM.findContacts({ email, limit: 1 }))[0] : undefined;
+    const byPhone = phone ? (await ctx.env.CRM.findContacts({ phone, limit: 1 }))[0] : undefined;
+    const known = email ? byEmail : byPhone;
+    const phoneFree = !!phone && (!byPhone || (known !== undefined && byPhone.id === known.id));
+    const save = async (withPhone: boolean) => {
+      if (known) {
+        const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };
+        if (h.tags.length) up.tags = h.tags;
+        if (name && !known.name) up.name = name;
+        if (withPhone && !known.phone) up.phone = phone;
+        return ctx.env.CRM.upsertContact(up);
+      }
+      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(h.tags.length ? { tags: h.tags } : {}) });
+    };
+    let r;
+    try {
+      r = await save(phoneFree);
+    } catch (e) {
+      // A phone the core does not take: keep the person without it.
+      if (!email || !phoneFree) throw e;
+      r = await save(false);
     }
+    contactId = r.contact.id;
+    created = r.created;
   } catch {
     return refuse(400, "invalid_contact");
   }
 
-  // Consent, only for a ticked box and with the hook's wording.
+  // Consent, only for a ticked box, with the hook's wording, and only for an
+  // email address the person typed (the contact was found or made by it).
   let consent: "recorded" | "not-given" | "not-recorded" = "not-given";
   if (ticked(plain(b[h.map.consent]))) {
     consent = "not-recorded";
-    if (h.consentText) {
+    if (h.consentText && emailTyped) {
       try {
         const r = await ctx.env.CRM.recordConsent({ contactId, channel: "email", purpose: "marketing", text: h.consentText, source: oneLine(h.name, 60) });
         if (r.state === "recorded") consent = "recorded";
@@ -212,7 +235,7 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const id = newId();
   await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });
 
-  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, receipt: id });
+  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });
   ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);
 
   // A call without a key learns nothing about the person.
@@ -223,12 +246,18 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
 // --- screens ---------------------------------------------------------------------
 function sentence(h: Hook): string {
   const parts = ["saves the person as a contact"];
-  if (h.consentText) parts.push("records their consent to marketing email when they tick the box");
+  if (h.consentText) parts.push("records their consent to marketing email when they type their email and tick the box");
   if (h.tags.length) parts.push(`tags them ${h.tags.map((t) => `<em>${esc(t)}</em>`).join(", ")}`);
-  parts.push(`starts automations listening for <em>${esc(h.trigger)}</em>`);
   const last = parts.pop()!;
   const s = parts.length ? `${parts.join(", ")} and ${last}` : last;
   return s.charAt(0).toUpperCase() + s.slice(1) + ".";
+}
+
+// How an automation starts from this hook, in plain words.
+function automations(h: Hook): string {
+  const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");
+  const byTag = h.tags.length ? `Automations start when the tag ${tags} is added (only the first time: a person who already has the tag does not start them again), or in a plugin that listens for site-hooks.received.` : "Automations start in a plugin that listens for site-hooks.received; add tags to start them from a tag.";
+  return `${byTag} An automation that emails people should start only when they typed their email (emailTyped).`;
 }
 
 function exampleCall(h: Hook): string {
@@ -292,6 +321,7 @@ export default {
         `<h2>${esc(h.name)}</h2>` +
         (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +
         `<p class="does">${sentence(h)}</p>` +
+        `<p class="muted">${automations(h)}</p>` +
         `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">· last call ${esc(when(w.last))}</span></p>` +
         (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");
       const week =
@@ -310,6 +340,7 @@ export default {
               ["Name", `<code>${esc(h.map.name)}</code>`],
               ["Phone", `<code>${esc(h.map.phone)}</code>`],
               ["Consent box", `<code>${esc(h.map.consent)}</code>`],
+              ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],
             ]),
         ),
         fold(
@@ -318,10 +349,13 @@ export default {
             ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from your site's server")],
             ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],
             ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],
-            ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],
           ]),
         ),
-        fold("Event for automations", `<p>Each call emits this event. An automation can listen for it where trigger is the name below.</p>` + pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`]])),
+        fold(
+          "Event for automations",
+          `<p>Each call emits this event. A plugin that listens for it can tell hooks apart by trigger, and should email the person only when emailTyped is true.</p>` +
+            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),
+        ),
         fold("Example call", `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>`),
       ].join("");
 
