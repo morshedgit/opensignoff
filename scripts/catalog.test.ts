@@ -56,9 +56,11 @@ describe("the catalog folder", () => {
   test("the catalog's author, and text that names no real business, person, address or workspace thing", () => {
     // Addresses only on example domains; no ids of a workspace's files,
     // things or contacts; web addresses only on hosts anyone may use.
-    // Issue #353: the public S3-compatible storage services' own addresses
-    // (Cloudflare R2, Backblaze B2, Amazon S3, Filebase), any account's.
-    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|www\.w3\.org|github\.com|(\*\.|[a-z0-9.-]*\.)?r2\.cloudflarestorage\.com|(\*\.|s3\.[a-z0-9-]+\.)?backblazeb2\.com|s3(\.[a-z0-9-]+)?\.amazonaws\.com|s3\.filebase\.io)$/;
+    // Issue #353: the public S3-compatible storage services' own addresses:
+    // an account's host only as a wildcard (or the suffix written in text)
+    // or as the one made-up placeholder, never a real account; Amazon S3's
+    // and Filebase's shared regional endpoints.
+    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|www\.w3\.org|github\.com|(\*\.|0123456789abcdef0123456789abcdef\.)?(eu\.)?r2\.cloudflarestorage\.com|(\*\.|s3\.us-west-004\.)?backblazeb2\.com|s3(\.[a-z]{2}-[a-z]+-\d)?\.amazonaws\.com|s3\.filebase\.(io|com))$/;
     for (const c of catalog) {
       const manifest = JSON.parse(c.bundle["manifest.json"]);
       assert.deepEqual(manifest.author, { name: "opensignoff catalog", url: "https://github.com/morshedgit/opensignoff" }, c.name);

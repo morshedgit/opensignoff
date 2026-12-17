@@ -336,6 +336,14 @@ export async function requestDestination(env: KernelEnv, input: unknown, userId:
     const p = (await destinationPlugins(env)).find((x) => x.name === i.plugin);
     if (!p) throw new BackupInputError("That plugin is not installed or cannot store backups (it needs backup.destination).", 404, "plugin.unknown");
     req = { kind: "plugin", plugin: p.name, version: p.version, target, hosts: p.hosts };
+    // Issue #353: check the connection first, with a read-only list of the
+    // place, so a wrong address, bucket or key is said now, not at the
+    // first run after the approval. Nothing is written.
+    try {
+      await plugins(env, p.name).callBackup("list", { target, prefix: "" });
+    } catch (err) {
+      throw new BackupInputError(`The plugin could not reach ${target}, so nothing was asked: ${errorMessage(err)}`, 400, "backup.destination_unreachable");
+    }
   } else throw new BackupInputError("A destination is the R2 bucket (r2) or a plugin (plugin).");
   const queue = approvalQueue(env);
   if ((await queue.list({ plugin: CORE_REQUESTER, state: "pending", limit: 500 })).some((a) => a.scope === BACKUP_SCOPE)) {

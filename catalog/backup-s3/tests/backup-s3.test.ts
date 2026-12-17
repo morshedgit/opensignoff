@@ -290,6 +290,22 @@ describe("backup-s3", () => {
     assert.equal(key.status, 200, JSON.stringify(key.body));
     backupKey = key.body.key;
 
+    // The connection is checked before anything is asked: a wrong bucket or
+    // a wrong key is refused with the provider's code, and no ticket exists.
+    const wrongBucket = await t.A.post("/backups/destination", { kind: "plugin", plugin: "backup-s3", target: `${R2_HOST}/no-such-bucket` }, t.owner);
+    assert.equal(wrongBucket.status, 400, JSON.stringify(wrongBucket.body));
+    assert.equal(wrongBucket.body.error.code, "backup.destination_unreachable");
+    assert.match(wrongBucket.body.error.message, /could not reach .*no-such-bucket.*404 NoSuchBucket/);
+    assert.equal((await connect(t.A, t.owner, { accessKeyId: KEY_ID, secretAccessKey: `${SECRET}-wrong`, region: REGION })).status, 200);
+    const wrongKey = await t.A.post("/backups/destination", { kind: "plugin", plugin: "backup-s3", target: PLACE }, t.owner);
+    assert.equal(wrongKey.status, 400, JSON.stringify(wrongKey.body));
+    assert.match(wrongKey.body.error.message, /403 SignatureDoesNotMatch/);
+    assert.ok(!JSON.stringify(wrongKey.body).includes(SECRET));
+    assert.equal(badSignatures.length, 1);
+    badSignatures.length = 0;
+    assert.equal((await connect(t.A, t.owner, { accessKeyId: KEY_ID, secretAccessKey: SECRET, region: REGION })).status, 200);
+    assert.equal((await t.A.get("/backups", t.owner)).body.destination, null, "nothing was asked");
+
     // The place is the approval: an address this plugin may reach, the
     // bucket and a folder.
     const asked = await t.A.post("/backups/destination", { kind: "plugin", plugin: "backup-s3", target: PLACE }, t.owner);
