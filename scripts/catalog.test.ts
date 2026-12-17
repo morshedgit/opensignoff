@@ -27,7 +27,7 @@ import { catalogBundle, catalogTestKernel, type CatalogTestKernel } from "./cata
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const catalog = readCatalog();
-const NAMES = ["automations", "campaigns", "dark-look", "forms", "landing-pages", "media-library", "segments", "site-hooks", "templates"];
+const NAMES = ["automations", "backup-google-drive", "campaigns", "dark-look", "forms", "landing-pages", "media-library", "segments", "site-hooks", "templates"];
 
 describe("the catalog folder", () => {
   test("holds the catalog's plugins, one folder each, named as their manifest", () => {
@@ -55,8 +55,9 @@ describe("the catalog folder", () => {
 
   test("the catalog's author, and text that names no real business, person, address or workspace thing", () => {
     // Addresses only on example domains; no ids of a workspace's files,
-    // things or contacts; web addresses only on hosts anyone may use.
-    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|www\.w3\.org|github\.com)$/;
+    // things or contacts; web addresses only on hosts anyone may use
+    // (public services such as Google's APIs and its developer consoles).
+    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.gstatic\.com|([a-z0-9-]+\.)?googleapis\.com|(developers|console\.cloud)\.google\.com|www\.w3\.org|github\.com)$/;
     for (const c of catalog) {
       const manifest = JSON.parse(c.bundle["manifest.json"]);
       assert.deepEqual(manifest.author, { name: "opensignoff catalog", url: "https://github.com/morshedgit/opensignoff" }, c.name);

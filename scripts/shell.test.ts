@@ -2811,6 +2811,49 @@ describe("uninstall and kept data (issue #166)", () => {
     ]);
   });
 
+  // Issue #352: an Owner connects the keys a plugin declares, a plain one or
+  // an OAuth 2.0 client of three parts, from the plugin's About panel.
+  test("an Owner connects a plugin's keys: a secret, or an OAuth 2.0 client's id, secret and refresh token", async () => {
+    const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
+    const creds = [
+      { name: "google", description: "A Google OAuth client.", hosts: ["www.googleapis.com"], sentAs: "authorization: Bearer <credential google>", oauth2: { tokenUrl: "https://oauth2.googleapis.com/token" }, connected: false },
+      { name: "partner", description: "Partner key.", hosts: ["api.example.com"], sentAs: "authorization: Bearer <credential partner>", connected: true, updatedAt: "2026-12-01T09:00:00.000Z" },
+    ];
+    const calls: unknown[] = [];
+    const client = {
+      me: async () => me,
+      listPlugins: async () => [{ name: "drive", displayName: "Drive", version: "1.0.0" }],
+      listKeptData: async () => [],
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", scopes: ["backup.destination"], ui: { pages: [] } }),
+      getPluginLog: async () => [],
+      getCredentials: async () => creds,
+      connectCredential: async (plugin: string, credential: string, value: unknown) => (calls.push([plugin, credential, value]), undefined),
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [],
+      kernelContract: () => null,
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {});
+    const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
+    let view = await shell.render(parseHash("#/plugins/drive"));
+    assert.equal(byId(view, "plugin-keys"), undefined, "loaded only once the panel is open");
+    byId(view, "plugin-about").on.toggle!(true);
+    view = await shell.render(parseHash("#/plugins/drive"));
+    assert.match(textContent(byId(view, "form-key-drive-google")), /An OAuth 2\.0 client[\s\S]*https:\/\/oauth2\.googleapis\.com\/token/);
+    assert.equal(textContent(byId(view, "key-state-google")), "not connected");
+    assert.ok(byId(view, "f-key-google-refresh-token"));
+    assert.equal(byId(view, "f-key-google-secret"), undefined);
+    assert.equal(byId(view, "f-key-google-client-secret").attrs.type, "password");
+    assert.match(textContent(byId(view, "key-state-partner")), /^connected/);
+    await byId(view, "form-key-drive-google").on.submit!({ clientId: "id-1", clientSecret: "s-1", refreshToken: "r-1" });
+    view = await shell.render(parseHash("#/plugins/drive"));
+    assert.match(textContent(byId(view, "keys-status")), /google is connected/);
+    await byId(view, "form-key-drive-partner").on.submit!({ secret: "k-1" });
+    assert.deepEqual(calls, [
+      ["drive", "google", { clientId: "id-1", clientSecret: "s-1", refreshToken: "r-1" }],
+      ["drive", "partner", { secret: "k-1" }],
+    ]);
+  });
+
   // Issue #270: an app-store grid of plugin tiles.
   test("the Plugins grid: a plugin's icon, a tile of initials without one, name, version and badges", async () => {
     const kernel = await createFakeKernel();

@@ -93,7 +93,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/plugins/:name/queries` | any role | a page's query actions in one request, each checked as on the action route; a command is refused for its item (issue #266, docs/shell.md section 4) |
 | `GET /api/plugins/:name/views/:id` | any role | a View component's HTML, in a sandboxed frame (docs/store.md section 7) |
 | `GET /api/plugins/:name/log` | owner | the plugin log (section 10) |
-| `GET`, `POST`, `DELETE /api/plugins/:name/credentials[/:credential]` | owner | only names the manifest declares; never returns a secret |
+| `GET`, `POST`, `DELETE /api/plugins/:name/credentials[/:credential]` | owner | only names the manifest declares; never returns a secret. `POST` takes `{ secret }`, or for an OAuth 2.0 credential `{ clientId, clientSecret, refreshToken }` (issue #352) |
 | `POST /api/plugins/:name/uninstall`; `GET /api/kept-data`; `POST /api/kept-data/:name/delete` | owner | section 13 |
 | `GET /api/contacts?text=&limit=`; `GET /api/contacts/:id` | any role | the list; one contact with its timeline and its plugin fields |
 | `POST /api/contacts`; `POST /api/contacts/:id` | any role | add a contact (never changes one); correct one's name, email or phone |
@@ -130,6 +130,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 - A fresh 12-byte IV per write. The additional data binds the key version, the plugin name and the credential name, so a row copied elsewhere does not decrypt.
 - The Owner connects only credentials the installed manifest declares. The API never returns a secret. A key with a control or hidden character is refused before it is stored, with a message that never quotes it.
 - Only the HTTP gateway (`gateway.ts`) reads a secret, after all its checks, and sends it in the header and scheme the manifest names (docs/contract.md section 4). The gateway fetch, body read included, stops after 30 seconds.
+- OAuth 2.0 credentials (issue #352, `oauth.ts`; docs/contract.md section 4, Network): one vault row holds the client id, client secret and refresh token as JSON, with the current access token and when it expires. The gateway refreshes the access token at the manifest's `tokenUrl` when it is missing or about to expire, and once on a 401. It writes the new one back only if the row is unchanged (a compare on the ciphertext), so a refresh never overwrites an Owner connecting the key again, or a rotated refresh token another request stored. Who connected it and when stay as they were. An Owner connects any declared key on the plugin's page (About this plugin, Keys it uses): one field, or the three parts of an OAuth 2.0 client. Not verified against a real provider. A refresh token the provider ends (Google ends those of an External app in Testing after 7 days) fails every request until the key is connected again.
 - The same key, through HKDF with one label each, signs form tokens, unsubscribe links and the MCP approve state, and keys the address fingerprints of the suppression and do-not-contact lists. Rotating `VAULT_KEY` is not supported yet.
 
 Generate a key with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and set it with `wrangler secret put VAULT_KEY`.

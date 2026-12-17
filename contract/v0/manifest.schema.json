@@ -155,6 +155,26 @@
                 "description": "the word sent before the secret, such as Bearer, Basic or Token, or \"\" for the secret alone. Omitted: Bearer in the Authorization header, nothing in any other header. The secret is sent as connected (for Basic, connect the base64 of user:password).",
                 "type": "string",
                 "pattern": "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
+              },
+              "oauth2": {
+                "description": "An OAuth 2.0 credential (added since 0.7, issue #352): the Owner connects a client id, client secret and refresh token; the gateway gets a short-lived access token from tokenUrl when it is missing, about to expire or refused with 401, and sends that. The plugin never sees any of them. clientAuth: how the client id and secret go to tokenUrl, in the form body (default) or as HTTP Basic.",
+                "type": "object",
+                "required": [
+                  "tokenUrl"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tokenUrl": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "clientAuth": {
+                    "enum": [
+                      "body",
+                      "basic"
+                    ]
+                  }
+                }
               }
             }
           }

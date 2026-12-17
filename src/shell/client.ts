@@ -48,6 +48,18 @@ export type InboundInfo = {
   readonly public: InboundPublic;
 };
 
+// A key the plugin's manifest declares (GET /api/plugins/:name/credentials).
+// `oauth2` when it is connected as an OAuth 2.0 client (issue #352).
+export type CredentialInfo = {
+  readonly name: string;
+  readonly description: string;
+  readonly hosts: readonly string[];
+  readonly sentAs: string;
+  readonly oauth2?: { readonly tokenUrl: string };
+  readonly connected: boolean;
+  readonly updatedAt?: string;
+};
+
 // A bundle as validate.ts takes it: relative path to file text.
 export type BundleFiles = Record<string, string>;
 
@@ -658,6 +670,11 @@ export interface KernelClient {
   createInboundKey?(plugin: string, label: string): Promise<{ key: InboundKeyInfo; secret: string }>;
   revokeInboundKey?(plugin: string, id: string): Promise<void>;
   setInboundPublic?(plugin: string, enabled: boolean, origins: readonly string[]): Promise<InboundPublic>;
+  // Owner only: the keys the plugin's manifest declares and whether each is
+  // connected, and connecting one (a secret, or an OAuth 2.0 client's three
+  // parts, issue #352). Never returns a secret.
+  getCredentials?(plugin: string): Promise<CredentialInfo[]>;
+  connectCredential?(plugin: string, credential: string, value: { secret: string } | { clientId: string; clientSecret: string; refreshToken: string }): Promise<void>;
   // Sender identities (issue #258): the ones this user may use, and asking
   // an Owner to add one.
   listSenders(): Promise<readonly SenderIdentity[]>;
@@ -983,6 +1000,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async setInboundPublic(plugin, enabled, origins) {
       return (await call<{ public: InboundPublic }>("POST", `/plugins/${seg(plugin)}/inbound/public`, { enabled, origins })).public;
+    },
+    async getCredentials(plugin) {
+      return (await call<{ credentials: CredentialInfo[] }>("GET", `/plugins/${seg(plugin)}/credentials`)).credentials;
+    },
+    async connectCredential(plugin, credential, value) {
+      await call("POST", `/plugins/${seg(plugin)}/credentials/${seg(credential)}`, value);
     },
     async listKeptData() {
       return (await call<{ kept: KeptDataInfo[] }>("GET", "/kept-data")).kept;

@@ -4,7 +4,7 @@
 //
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
-import type { InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
+import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
@@ -92,6 +92,7 @@ export class PluginView {
   #shownKey: { label: string; secret: string } | null = null;
   #revoking: string | null = null;
   #inboundStatus: FormState | undefined;
+  #keysStatus: FormState | undefined;
 
   constructor(opts: PluginViewOptions) {
     this.#opts = opts;
@@ -166,6 +167,14 @@ export class PluginView {
         inbound = errorBox("Could not load the calls from outside.", errorMessages(err));
       }
     }
+    let keys: VNode | null = null;
+    if (owner && this.#aboutOpen && client.getCredentials) {
+      try {
+        keys = this.#keysSection(await client.getCredentials(plugin.name));
+      } catch (err) {
+        keys = errorBox("Could not load its keys.", errorMessages(err));
+      }
+    }
     if (owner && this.#aboutOpen) {
       try {
         const lines = (await client.getPluginLog(plugin.name)).slice(0, ABOUT_LOG_LINES);
@@ -189,6 +198,7 @@ export class PluginView {
       h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}, its log and uninstall`),
       h("h3", {}, "What it may do"),
       scopes.length ? h("ul", { id: "plugin-permissions" }, scopes.map((s) => scopeItem(s, undefined))) : h("p", { class: "muted", id: "plugin-permissions" }, "It holds no permissions."),
+      keys,
       inbound,
       h("h3", {}, "Log"),
       h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`),
@@ -197,6 +207,53 @@ export class PluginView {
       this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null,
       this.#uninstallControl(),
     );
+  }
+
+  // The keys its manifest declares, connected or not, with a form to connect
+  // each: a secret, or an OAuth 2.0 client's id, secret and refresh token
+  // (issue #352). Stored in the vault; never shown again, never to the plugin.
+  #keysSection(creds: readonly CredentialInfo[]): VNode | null {
+    if (!creds.length) return null;
+    const name = this.#opts.plugin.name;
+    const st = this.#keysStatus;
+    const field = (id: string, label: string, field: string) =>
+      h("div", { class: "field" }, h("label", { for: id }, label), h("input", { id, name: field, type: "password", required: true, autocomplete: "off" }));
+    return h(
+      "section",
+      { id: "plugin-keys" },
+      h("h3", {}, "Keys it uses"),
+      h("p", {}, "Kept encrypted. The plugin never sees them; opensignoff adds them to its requests to the websites listed."),
+      st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "keys-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
+      creds.map((c) =>
+        hOn(
+          "form",
+          { class: "form", id: `form-key-${name}-${c.name}` },
+          { submit: (v) => this.connectKey(c, v) },
+          h("h4", {}, h("code", {}, c.name), " ", h("small", { class: "muted", id: `key-state-${c.name}` }, c.connected ? `connected ${c.updatedAt ? formatValue(c.updatedAt, "datetime", this.#opts.format) : ""}` : "not connected")),
+          h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), ` Sent to ${c.hosts.join(", ")}.`),
+          c.oauth2
+            ? [
+                h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), "."),
+                field(`f-key-${c.name}-client-id`, "Client id", "clientId"),
+                field(`f-key-${c.name}-client-secret`, "Client secret", "clientSecret"),
+                field(`f-key-${c.name}-refresh-token`, "Refresh token", "refreshToken"),
+              ]
+            : field(`f-key-${c.name}-secret`, "Key", "secret"),
+          h("button", { type: "submit", id: `key-connect-${c.name}` }, c.connected ? "Replace" : "Connect"),
+        ),
+      ),
+    );
+  }
+
+  async connectKey(c: CredentialInfo, values: FormValues): Promise<void> {
+    const v = (k: string) => String(values[k] ?? "");
+    try {
+      await this.#opts.client.connectCredential!(this.#opts.plugin.name, c.name, c.oauth2 ? { clientId: v("clientId"), clientSecret: v("clientSecret"), refreshToken: v("refreshToken") } : { secret: v("secret") });
+      this.#keysStatus = { kind: "ok", messages: [`The key ${c.name} is connected.`] };
+    } catch (err) {
+      this.#keysStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#opts.onChange();
   }
 
   // Issue #341: where outside systems call the plugin, its keys (create,
