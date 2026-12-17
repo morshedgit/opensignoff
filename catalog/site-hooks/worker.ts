@@ -256,8 +256,7 @@ function sentence(h: Hook): string {
 // How an automation starts from this hook, in plain words.
 function automations(h: Hook): string {
   const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");
-  const byTag = h.tags.length ? `Automations start when the tag ${tags} is added (only the first time: a person who already has the tag does not start them again), or in a plugin that listens for site-hooks.received.` : "Automations start in a plugin that listens for site-hooks.received; add tags to start them from a tag.";
-  return `${byTag} An automation that emails people should start only when they typed their email (emailTyped).`;
+  return h.tags.length ? `Automations start when the tag ${tags} is added, only the first time.` : "Add tags to start automations from this hook.";
 }
 
 function exampleCall(h: Hook): string {
@@ -353,7 +352,7 @@ export default {
         ),
         fold(
           "Event for automations",
-          `<p>Each call emits this event. A plugin that listens for it can tell hooks apart by trigger, and should email the person only when emailTyped is true.</p>` +
+          `<p>Each call emits this event, so automations can also start in a plugin that listens for it. It can tell hooks apart by trigger, and should email the person only when emailTyped is true (they typed an email address).</p>` +
             pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),
         ),
         fold("Example call", `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>`),

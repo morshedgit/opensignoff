@@ -216,7 +216,7 @@
           },
           {
             "name": "trigger",
-            "title": "Name automations listen for",
+            "title": "Trigger name (for plugins listening to the event)",
             "type": "text",
             "max": 60,
             "description": "Sent with the event site-hooks.received as trigger, so a plugin that listens for it can tell hooks apart. Empty means the hook name."

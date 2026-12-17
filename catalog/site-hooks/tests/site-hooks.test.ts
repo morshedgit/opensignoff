@@ -52,6 +52,7 @@ const heard = async (): Promise<{ type: string; payload: any }[]> =>
     const p = e.payload && e.payload.kind === "untrusted_data" ? e.payload.value : e.payload;
     return { type: e.type, payload: p };
   });
+const panelOf = (html: string, title: string) => html.slice(html.indexOf(`<summary>${title}</summary>`)).split("</details>")[0];
 const runs = async () => (await t.log()).filter((l) => l.kind === "inbound.call").length;
 
 // Another plugin that listens for site-hooks.received and crm.contact.tagged,
@@ -279,8 +280,8 @@ describe("site-hooks: the screens", () => {
     const html: string = v.html;
     assert.match(html, /<h2>Download request<\/h2>/);
     assert.match(html, /Saves the person as a contact, records their consent to marketing email when they type their email and tick the box and tags them <em>download<\/em>, <em>guides<\/em>\./);
-    assert.match(html, /Automations start when the tag <em>download<\/em> or <em>guides<\/em> is added \(only the first time/);
-    assert.match(html, /should start only when they typed their email/);
+    assert.match(html, /Automations start when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
+    assert.match(panelOf(html, "Event for automations"), /should email the person only when emailTyped is true/);
     assert.doesNotMatch(html, /listening for/);
     assert.doesNotMatch(html, /consentChannel|consentPurpose/);
     assert.match(html, /class="state live"><i><\/i>Live/);
@@ -288,12 +289,12 @@ describe("site-hooks: the screens", () => {
     const folds = [...html.matchAll(/<details([^>]*)><summary>([^<]+)<\/summary>/g)];
     assert.deepEqual(folds.map((f) => f[2]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Example call"]);
     for (const f of folds) assert.doesNotMatch(f[1], /open/, f[2]);
-    const panel = (title: string) => html.slice(html.indexOf(`<summary>${title}</summary>`)).split("</details>")[0];
+    const panel = (title: string) => panelOf(html, title);
     assert.match(panel("Field mapping"), /Consent wording/);
     assert.doesNotMatch(panel("Keys and allowed websites"), /Consent wording/);
     // Technical words stay inside the folds.
     const top = html.slice(0, html.indexOf("<details"));
-    for (const word of ["/_os/h/", "your_email", "Bearer", "Send me the monthly newsletter"]) assert.ok(!top.includes(word), word);
+    for (const word of ["/_os/h/", "your_email", "Bearer", "Send me the monthly newsletter", "site-hooks.received", "emailTyped"]) assert.ok(!top.includes(word), word);
     assert.ok(html.includes("/_os/h/site-hooks/download-request"));
     const empty = await t.act("hookView", {});
     assert.match(empty.html, /Open a hook/);
