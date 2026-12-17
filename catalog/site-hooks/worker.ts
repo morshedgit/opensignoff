@@ -186,9 +186,12 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const emailTyped = email !== "";
 
   // Save or update the contact. A call from a website never changes a stored
-  // email or name: it adds tags and fills a name or phone that is empty. A
+  // email or name: it adds tags (for a typed email only) and fills a name or phone that is empty. A
   // phone that already belongs to another person is left out, so a typed
   // email never takes over someone else's contact through their phone.
+  // Tags only for a typed email (the contact found or made by it): a tag
+  // can start an automation that emails, and a phone-only call must not.
+  const tags = emailTyped ? h.tags : [];
   let contactId: string;
   let created = false;
   try {
@@ -199,12 +202,12 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
     const save = async (withPhone: boolean) => {
       if (known) {
         const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };
-        if (h.tags.length) up.tags = h.tags;
+        if (tags.length) up.tags = tags;
         if (name && !known.name) up.name = name;
         if (withPhone && !known.phone) up.phone = phone;
         return ctx.env.CRM.upsertContact(up);
       }
-      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(h.tags.length ? { tags: h.tags } : {}) });
+      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });
     };
     let r;
     try {
@@ -360,7 +363,7 @@ export default {
         ),
         fold(
           "Event for automations",
-          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation's other steps still run. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +
+          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation's other steps still run. Such a call adds none of the hook's tags, so no tag starts an automation either: it still saves or updates the contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +
             pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),
         ),
         fold("Example call", `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>`),

@@ -197,6 +197,22 @@ describe("site-hooks: a call with a key", () => {
     assert.equal(got.payload.emailTyped, false);
   });
 
+  test("negative: a phone only, new or matched by phone, adds none of the hook's tags and emits no crm.contact.tagged", async () => {
+    const known = await t.saveContact({ name: "Known By Phone", email: "known.by.phone@example.com", phone: "+12025550184" });
+    const fresh = await keyed("/download-request", { tel: "+12025550183" });
+    const matched = await keyed("/download-request", { tel: "+12025550184" });
+    assert.equal(fresh.status, 200, fresh.text);
+    assert.equal(matched.json.contactId, known);
+    // A later typed email is tagged: once its tag event arrived, the earlier ones would have too.
+    const typed = await keyed("/download-request", { your_email: "tag.check@example.com" });
+    await t.until("the typed call's tag event", async () => (await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === typed.json.contactId));
+    for (const id of [fresh.json.contactId, known]) {
+      assert.deepEqual((await t.contact(id)).contact.tags, [], id);
+      assert.ok(!(await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === id), id);
+      assert.ok((await heard()).some((e) => e.type === "site-hooks.received" && e.payload.contactId === id && e.payload.emailTyped === false), id);
+    }
+  });
+
   test("negative: an email or phone of the wrong shape is refused before any lookup", async () => {
     assert.deepEqual((await keyed("/download-request", { your_email: "not-an-address" })).json, { error: "invalid_email" });
     assert.deepEqual((await keyed("/download-request", { tel: "call me" })).json, { error: "invalid_phone" });
