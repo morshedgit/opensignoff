@@ -69,7 +69,7 @@ export const DEFAULT_NAMES = {
   // Issue #262: the file store.
   bucket: "opensignoff-files",
   workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" } as Record<string, string>,
-  ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" } as Record<string, string>,
+  ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" } as Record<string, string>,
 };
 
 // deploy.local.json: never committed (docs/public.md section 10). Every key

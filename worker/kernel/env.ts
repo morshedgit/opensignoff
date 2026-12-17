@@ -69,6 +69,9 @@ export interface KernelEnv {
   // form for posts without a client IP); FORM_GATE: 60 a minute per form.
   FORM_CLIENT_GATE?: RateLimit;
   FORM_GATE?: RateLimit;
+  // Issue #341: the front gate of calls from outside (inbound.ts): 120 a
+  // minute per plugin and client, before any key check or D1 read.
+  INBOUND_GATE?: RateLimit;
   // Issue #156: Cloudflare Email Service, the send_email binding (unrestricted:
   // any recipient once a sending domain is onboarded). Absent: no email
   // channel (outbound.ts). The sender is an Owner setting (email-channel.ts).
@@ -101,6 +104,7 @@ export const KERNEL_ENV_NAMES = [
   "PUBLIC_ORIGIN",
   "FORM_CLIENT_GATE",
   "FORM_GATE",
+  "INBOUND_GATE",
   "EMAIL",
 ] as const satisfies readonly (keyof KernelEnv)[];
 

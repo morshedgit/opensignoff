@@ -177,6 +177,7 @@ describe("pre-deploy checks", () => {
     const expected = [
       { name: "FORM_CLIENT_GATE", namespace_id: "7801", simple: { limit: 10, period: 60 } },
       { name: "FORM_GATE", namespace_id: "7802", simple: { limit: 60, period: 60 } },
+      { name: "INBOUND_GATE", namespace_id: "7803", simple: { limit: 120, period: 60 } },
     ];
     assert.deepEqual(raw.ratelimits, expected);
     assert.deepEqual(deployConfig(raw, {}, { appDomain: "app.example.com", publicOrigin: "https://example.com" }).ratelimits, expected);
@@ -356,7 +357,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       database: "opensignoff",
       bucket: "opensignoff-files",
       workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" },
-      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" },
+      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" },
     };
     assert.deepEqual(DEFAULT_NAMES, today);
     assert.deepEqual(instanceNames(raw), today);

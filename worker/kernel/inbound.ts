@@ -110,14 +110,16 @@ export const INBOUND_DEPLOY_KEY = "hdd:all";
 
 // Test-only (SPIKE_ROUTES "1"): TEST_INBOUND_LIMITS, a JSON map of limit
 // name to a number, and "timeoutMs", can only lower them.
-export function inboundLimits(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_INBOUND_LIMITS">): { limits: Record<InboundLimitName, { lim: number; windowSec: number }>; timeoutMs: number } {
+export function inboundLimits(env: Pick<KernelEnv, "SPIKE_ROUTES" | "TEST_INBOUND_LIMITS">): { limits: Record<InboundLimitName, { lim: number; windowSec: number }>; timeoutMs: number; unreachable?: string } {
   const limits = { ...INBOUND_LIMITS } as Record<InboundLimitName, { lim: number; windowSec: number }>;
   let timeoutMs = INBOUND_TIMEOUT_MS;
   if (!testMode(env) || !env.TEST_INBOUND_LIMITS) return { limits, timeoutMs };
-  const o = JSON.parse(env.TEST_INBOUND_LIMITS) as Record<string, number>;
+  const o = JSON.parse(env.TEST_INBOUND_LIMITS) as Record<string, number> & { unreachable?: string };
+  // Test-only: the plugin whose supervisor "cannot be reached" (the call throws).
+  const unreachable = typeof o.unreachable === "string" ? o.unreachable : undefined;
   for (const k of Object.keys(limits) as InboundLimitName[]) if (typeof o[k] === "number") limits[k] = { ...limits[k], lim: Math.min(limits[k].lim, o[k]) };
   if (typeof o.timeoutMs === "number") timeoutMs = Math.min(timeoutMs, o.timeoutMs);
-  return { limits, timeoutMs };
+  return { limits, timeoutMs, ...(unreachable ? { unreachable } : {}) };
 }
 
 const windowOf = (now: number, windowSec: number) => {
@@ -380,6 +382,9 @@ async function clientOf(env: KernelEnv, request: Request): Promise<string | null
 // The endpoint
 // ---------------------------------------------------------------------------
 
+// Said once per isolate when the front gate binding is missing.
+let warnedNoGate = false;
+
 // The CORS headers for a public call from an allowed origin.
 const corsFor = (origin: string) => ({ "access-control-allow-origin": origin, vary: "Origin" });
 
@@ -394,8 +399,18 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
   const { plugin, path } = target;
   const method = request.method;
   try {
+    if (method !== "GET" && method !== "POST" && method !== "OPTIONS") return refuse("method_not_allowed", { allow: "GET, POST, OPTIONS" });
+    // 1. The front gate: a Workers Rate Limiting binding, per plugin and
+    // client, before any key check, vault or D1 read, so a flood of wrong
+    // keys or preflights costs nothing behind it.
+    if (env.INBOUND_GATE) {
+      const client = await clientOf(env, request);
+      if (!(await env.INBOUND_GATE.limit({ key: `${plugin}|${client ?? "n"}` })).success) return refuse("rate_limited", { "retry-after": "60" });
+    } else if (!warnedNoGate) {
+      warnedNoGate = true;
+      console.error("inbound: the rate limiting binding INBOUND_GATE is missing; only the D1 counters limit calls");
+    }
     if (method === "OPTIONS") return await preflight(env, plugin, request);
-    if (method !== "GET" && method !== "POST") return refuse("method_not_allowed", { allow: "GET, POST, OPTIONS" });
 
     // 2. Who it is. No plugin code has run, nothing is counted.
     let who: Who;
@@ -415,7 +430,7 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     // 3. The limits.
     const db = await database(env);
     const t = now();
-    const { limits, timeoutMs } = inboundLimits(env);
+    const { limits, timeoutMs, unreachable } = inboundLimits(env);
     const keys = inboundCounterKeys(limits, plugin, who, t);
     const [, counted] = await db.batch(counterStatements(db, keys));
     if ((counted.results as { key: string }[]).length !== keys.length) {
@@ -454,15 +469,41 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     }
 
     // 6. The action.
-    const out = await plugins(env, plugin).callInbound(req, timeoutMs);
-    if (idem !== null && who.kind === "key") {
-      if (out.ok) await db.prepare("UPDATE inbound_answers SET state = 'done', status = ?, body = ? WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(out.status, out.body, plugin, who.keyId, idem).run();
-      // A failure is not kept: the caller may try again.
-      else await db.prepare("DELETE FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, who.keyId, idem).run();
+    const claim = idem !== null && who.kind === "key" ? { keyId: who.keyId, idem } : null;
+    const release = async () => {
+      if (claim) await db.prepare("DELETE FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, claim.keyId, claim.idem).run();
+    };
+    let out: InboundOutcome;
+    try {
+      if (unreachable === plugin) throw new Error("test: the supervisor cannot be reached");
+      out = await plugins(env, plugin).callInbound(req, timeoutMs);
+    } catch (err) {
+      // The supervisor could not be reached: nothing ran, so the claim goes
+      // and the caller may try again.
+      await release().catch(() => {});
+      throw err;
+    }
+    const refusal: InboundRefusal | null = out.ok ? null : out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway";
+    if (claim) {
+      // The action never ran (not reachable, or its input was refused): the
+      // caller may try again. A timeout or a failure may have done part of
+      // the work, and a timed-out action may still be running, so its fixed
+      // 504 or 502 is kept like any answer: a retry never runs it twice.
+      if (out.ok || refusal === "gateway_timeout" || refusal === "bad_gateway") {
+        const status = out.ok ? out.status : REFUSALS[refusal!];
+        const body = out.ok ? out.body : JSON.stringify({ error: refusal });
+        try {
+          await db.prepare("UPDATE inbound_answers SET state = 'done', status = ?, body = ? WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(status, body, plugin, claim.keyId, claim.idem).run();
+        } catch (err) {
+          // Never leave the claim running for a day.
+          await release().catch(() => {});
+          throw err;
+        }
+      } else await release();
     }
     await logCall(env, plugin, req, who, out);
     if (out.ok) return answer(out.status, out.body, cors);
-    return refuse(out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway", cors);
+    return refuse(refusal!, cors);
   } catch (err) {
     console.error(`inbound: ${errorMessage(err)}`);
     return refuse("unavailable");

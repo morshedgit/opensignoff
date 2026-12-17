@@ -17,11 +17,13 @@ let k: Started;
 let A: ReturnType<typeof api>;
 let owner: Session;
 let counter = 0;
+// The plugin whose supervisor "cannot be reached" (test-only, inbound.ts inboundLimits).
+const UNREACHABLE = "hook-unreachable";
 const uniqueName = () => `hook-${process.pid % 1000}-${++counter}`;
 
 before(async () => {
   // A short call timeout, and low per-minute limits a test can reach.
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, timeoutMs: 1500 }) } });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
   A = api(k);
   owner = await A.setup();
 });
@@ -484,6 +486,12 @@ describe("sizes, limits and idempotency", () => {
     assert.equal(second.status, 409);
     assert.deepEqual(second.json, { error: "in_progress" });
     assert.equal((await first).status, 504);
+    // The timed-out action may still be running: a retry gets the kept 504
+    // and never runs it a second time.
+    const retry = await call(`/_os/h/${name}/slow`, { headers: withKey(key.secret, { "idempotency-key": "busy-1" }) });
+    assert.equal(retry.status, 504);
+    assert.deepEqual(retry.json, { error: "gateway_timeout" });
+    assert.equal(retry.headers["idempotent-replayed"], "true");
     assert.equal((await runs(name)).n, before + 1);
   });
 
@@ -530,12 +538,26 @@ describe("negative: a failing action leaks no detail", () => {
       if (path === "/throw") assert.match(line.message, /zebra-7/);
     });
   }
-  test("an Idempotency-Key of a failed call is not kept: the caller may try again", async () => {
+  test("a failed call's 502 is kept for its Idempotency-Key: a retry never runs the action again", async () => {
     const key = await newKey(name, "retry");
     const before = (await runs(name)).n;
     assert.equal((await call(`/_os/h/${name}/throw`, { headers: withKey(key.secret, { "idempotency-key": "t-1" }) })).status, 502);
-    assert.equal((await call(`/_os/h/${name}/throw`, { headers: withKey(key.secret, { "idempotency-key": "t-1" }) })).status, 502);
-    assert.equal((await runs(name)).n, before + 2);
+    const again = await call(`/_os/h/${name}/throw`, { headers: withKey(key.secret, { "idempotency-key": "t-1" }) });
+    assert.equal(again.status, 502);
+    assert.deepEqual(again.json, { error: "bad_gateway" });
+    assert.equal(again.headers["idempotent-replayed"], "true");
+    assert.equal((await runs(name)).n, before + 1);
+  });
+
+  test("negative: when the plugin cannot be reached, the call is 503 and its Idempotency-Key is released, never stuck at 409", async () => {
+    await install(hookBundle(UNREACHABLE));
+    const key = await newKey(UNREACHABLE, "down");
+    for (let i = 0; i < 2; i++) {
+      const r = await call(`/_os/h/${UNREACHABLE}/x`, { headers: withKey(key.secret, { "idempotency-key": "down-1" }) });
+      assert.equal(r.status, 503, r.text);
+      assert.deepEqual(r.json, { error: "unavailable" });
+    }
+    assert.equal((await runs(UNREACHABLE)).n, 0);
   });
 });
 
@@ -602,6 +624,24 @@ describe("negative: the daily caps refuse before the plugin runs", () => {
     assert.equal(r.status, 429);
     assert.ok(Number(r.headers["retry-after"]) >= 1);
     assert.equal((await runs(name)).n, before);
+  });
+  test("the front gate: a flood of wrong keys from one client turns to 429 before any key check, and other clients still get in", async () => {
+    const name = uniqueName();
+    await install(hookBundle(name));
+    const key = await newKey(name);
+    const wrong = { authorization: "Bearer osk_0123456789abcdef_" + "A".repeat(43), "cf-connecting-ip": "198.51.100.70" };
+    let gated: Pub | null = null;
+    for (let i = 0; i < 200 && !gated; i++) {
+      const r = await call(`/_os/h/${name}/x`, { headers: wrong });
+      if (r.status === 429) gated = r;
+      else assert.equal(r.status, 401);
+    }
+    assert.ok(gated, "the gate (120 a minute) refuses within 200 calls");
+    assert.deepEqual(gated.json, { error: "rate_limited" });
+    assert.equal(gated.headers["retry-after"], "60");
+    // The right key from the same client is gated too; from another client it works.
+    assert.equal((await call(`/_os/h/${name}/x`, { headers: withKey(key.secret, { "cf-connecting-ip": "198.51.100.70" }) })).status, 429);
+    assert.equal((await call(`/_os/h/${name}/x`, { headers: withKey(key.secret, { "cf-connecting-ip": "198.51.100.71" }) })).status, 201);
   });
   test("the deploy-wide cap refuses a key call too", async () => {
     const name = uniqueName();

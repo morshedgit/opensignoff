@@ -59,7 +59,10 @@
   // unique in the Cloudflare account, not a secret.
   "ratelimits": [
     { "name": "FORM_CLIENT_GATE", "namespace_id": "7801", "simple": { "limit": 10, "period": 60 } },
-    { "name": "FORM_GATE", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } }
+    { "name": "FORM_GATE", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } },
+    // Issue #341: the front gate of calls from outside to a plugin
+    // (worker/kernel/inbound.ts), per plugin and client, before any key check.
+    { "name": "INBOUND_GATE", "namespace_id": "7803", "simple": { "limit": 120, "period": 60 } }
   ],
   // Issue #156: Cloudflare Email Service, the kernel's email channel
   // (worker/kernel/email-channel.ts). Off by default: Cloudflare's Wrangler

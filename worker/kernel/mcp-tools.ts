@@ -475,16 +475,19 @@ const inboundSimSchema = () => obj({
   idempotencyKey: { type: "string", minLength: 1, maxLength: IDEMPOTENCY_MAX_CHARS },
 });
 
-async function simulateInbound(sup: ReturnType<typeof previewSupervisor>, plugin: string, a: Record<string, unknown>) {
+// The simulated call, checked as the endpoint would before the plugin runs.
+// Throws input.invalid; called before a preview is installed, so a bad
+// simulation never costs a preview.
+function inboundRequestOf(a: Record<string, unknown>): InboundRequest {
   const path = typeof a.path === "string" && a.path !== "" ? a.path : "/";
   const query = parseQuery(new URLSearchParams((a.query ?? {}) as Record<string, string>).toString());
   const body = (a.body ?? null) as JsonValue;
-  const problem = !inboundTarget(`${INBOUND_PATH}${plugin}${path === "/" ? "" : path}`) ? "path must start with / and use only the characters of a web address" : !query ? "query has too many names or too long a value" : !jsonWithin(body) || JSON.stringify(body).length > INBOUND_BODY_MAX_BYTES ? "body is larger than the endpoint takes (16 KiB, objects of at most 50 names, texts of at most 5,000 characters, 8 levels deep)" : null;
+  const problem = !inboundTarget(`${INBOUND_PATH}preview${path === "/" ? "" : path}`) ? "path must start with / and use only the characters of a web address" : !query ? "query has too many names or too long a value" : !jsonWithin(body) || JSON.stringify(body).length > INBOUND_BODY_MAX_BYTES ? "body is larger than the endpoint takes (16 KiB, objects of at most 50 names, texts of at most 5,000 characters, 8 levels deep)" : null;
   if (problem) throw new ToolError("input.invalid", `The simulated call would be refused before the plugin runs: ${problem}.`);
   const isPublic = a.auth === "public";
   if (isPublic && (typeof a.origin !== "string" || originProblem(a.origin))) throw new ToolError("input.invalid", "A call without a key needs origin, such as https://www.example.com.");
   const method = a.method === "GET" ? "GET" : "POST";
-  const req: InboundRequest = {
+  return {
     method,
     path,
     query: query!,
@@ -494,6 +497,9 @@ async function simulateInbound(sup: ReturnType<typeof previewSupervisor>, plugin
     ...(typeof a.idempotencyKey === "string" && !isPublic ? { idempotencyKey: a.idempotencyKey } : {}),
     client: null,
   };
+}
+
+async function simulateInbound(sup: ReturnType<typeof previewSupervisor>, req: InboundRequest) {
   const out = await sup.callInbound(req, INBOUND_TIMEOUT_MS);
   if (out.ok) return { status: out.status, body: untrustedData(JSON.parse(out.body), "plugin"), ms: out.ms };
   const code = out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway";
@@ -682,6 +688,7 @@ export const MCP_TOOLS: McpTool[] = [
           { limit: PREVIEW_CAP, live: slot.live },
         );
       }
+      const simulated = a.inbound ? inboundRequestOf(a.inbound as Record<string, unknown>) : undefined;
       let r;
       try {
         r = await previewSupervisor(ctx.env, previewId).preview(bundle, { previewId, createdBy: ctx.user.id });
@@ -698,7 +705,7 @@ export const MCP_TOOLS: McpTool[] = [
       const sup = previewSupervisor(ctx.env, previewId);
       const ui = await uiSummary(ctx, previewId, bundle);
       const effects = await sup.previewEffects(0);
-      const inbound = a.inbound ? await simulateInbound(sup, r.name, a.inbound as Record<string, unknown>) : undefined;
+      const inbound = simulated ? await simulateInbound(sup, simulated) : undefined;
       const after = inbound ? await sup.previewEffects(effects.length ? effects[effects.length - 1].seq : 0) : [];
       return {
         previewId,
@@ -726,8 +733,7 @@ export const MCP_TOOLS: McpTool[] = [
       const lastSeq = before.length ? before[before.length - 1].seq : 0;
       if ((a.action === undefined) === (a.inbound === undefined)) throw new ToolError("input.invalid", "Give exactly one of action and inbound.");
       if (a.inbound) {
-        const info = await sup.installed();
-        const out = await simulateInbound(sup, info?.name ?? "", a.inbound as Record<string, unknown>);
+        const out = await simulateInbound(sup, inboundRequestOf(a.inbound as Record<string, unknown>));
         return { inbound: out, effects: effectsView(await sup.previewEffects(lastSeq)) };
       }
       const r = await sup.callAction(a.action as string, a.input ?? {}, { origin: "mcp", actor: { userId: ctx.user.id, role: ctx.user.role } });
