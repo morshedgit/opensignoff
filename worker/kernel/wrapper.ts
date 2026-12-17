@@ -63,6 +63,9 @@ export type ActionMeta = {
   // plugin gets the same in the request's `auth`; the stubs get it as
   // StubProps.inboundAuth.
   inbound?: "key" | "public";
+  // Issue #361: "same-deploy" for a call from code in the same deploy (no
+  // key; the request's auth says key). The plugin does not see it.
+  via?: "same-deploy";
 };
 
 export function wrapperSource(pluginModule: string): string {

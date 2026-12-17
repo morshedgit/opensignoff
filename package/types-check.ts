@@ -21,4 +21,9 @@ type D = Declared.OpensignoffOptions<Env>;
 type R = Real.OpensignoffOptions<Env>;
 export const sameOptionNames: Same<keyof D, keyof R> = true;
 export const sameOptionTypes: { [K in keyof D & keyof R]-?: Same<D[K], R[K]> } = { site: true, local: true, scheduled: true };
+// Issue #361: callInbound and its types, each way round.
+export const sameCallInbound: Same<typeof Declared.callInbound<Env>, typeof Real.callInbound<Env>> = true;
+export const sameCallOptions: Same<Declared.CallInboundOptions, Real.CallInboundOptions> = true;
+export const sameCallAnswer: Same<Declared.CallInboundAnswer, Real.CallInboundAnswer> = true;
+export const sameJson: Same<Declared.JsonValue, import("../contract/v0/types.ts").JsonValue> = true;
 export const sameVars: Same<Declared.EmbedVars, import("../worker/kernel/host-dispatch.ts").EmbedVars> = true;

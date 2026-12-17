@@ -23,7 +23,7 @@ const uniqueName = () => `hook-${process.pid % 1000}-${++counter}`;
 
 before(async () => {
   // A short call timeout, and low per-minute limits a test can reach.
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, sameDeployVisitorMinute: 2, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
   A = api(k);
   owner = await A.setup();
 });
@@ -609,6 +609,218 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
 // Daily caps for calls without a key, and for the deploy. Last in the file:
 // the deploy cap refuses every later call.
 // ---------------------------------------------------------------------------
+
+// Issue #361: the site's own server code, in the same deploy, calls the
+// inbound action in-process through callInbound, without a key.
+type SameDeploy = { status: number; body: any; headers: Record<string, string> };
+async function sameDeploy(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, embedded = false, visitor?: string): Promise<SameDeploy> {
+  const r = await k.post("/test/inbound/same-deploy", { plugin, path, body, options, embedded, visitor });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
+}
+
+describe("a call from code in the same deploy (issue #361)", () => {
+  let name: string;
+  let key: { id: string; secret: string };
+  before(async () => {
+    name = uniqueName();
+    await install(hookBundle(name, { public: true }));
+    key = await newKey(name);
+  });
+
+  test("needs no key and gets the answer a key call gets, through the embedded package and the kernel alike", async () => {
+    const keyed = await call(`/_os/h/${name}/orders/new?ref=spring`, postJson(key.secret, { item: "A1" }));
+    assert.equal(keyed.status, 201, keyed.text);
+    for (const embedded of [false, true]) {
+      const r = await sameDeploy(name, "/orders/new?ref=spring", { item: "A1" }, {}, embedded);
+      assert.equal(r.status, 201, JSON.stringify(r));
+      assert.equal(r.headers["content-type"], "application/json; charset=utf-8");
+      // The same answer, but for who the kernel let in and the client.
+      const { auth, client, ...rest } = r.body.got;
+      const { auth: keyedAuth, client: _c, ...keyedRest } = keyed.json.got;
+      assert.deepEqual(rest, keyedRest);
+      assert.deepEqual(keyedAuth, { kind: "key", label: "Website" });
+      assert.deepEqual(auth, { kind: "key", label: "same-deploy" }, "a key call to the plugin, so it gets the receipt");
+      assert.equal(client, null, "no visitor request given");
+      assert.equal(r.body.origin, "inbound");
+      assert.equal(r.body.actor, null);
+      assert.deepEqual(r.body.env, keyed.json.env, "only the plugin's own scopes");
+    }
+    const g = await sameDeploy(name, "", undefined, { method: "GET" });
+    assert.equal(g.status, 201);
+    assert.equal(g.body.got.method, "GET");
+    assert.equal(g.body.got.path, "/");
+    assert.equal(g.body.got.body, null);
+    const teapot = await sameDeploy(name, "/teapot");
+    assert.equal(teapot.status, 418);
+    assert.deepEqual(teapot.body, { error: "no" });
+  });
+
+  test("is in the plugin log as via same-deploy, without a key and never the body", async () => {
+    await sameDeploy(name, "/logged-site", { secretWord: "quince" });
+    const log = (await A.get(`/plugins/${name}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
+    const line = log.find((l) => l.kind === "inbound.call" && l.data.path === "/logged-site");
+    assert.ok(line, JSON.stringify(log));
+    assert.equal(line.data.via, "same-deploy");
+    assert.equal(line.data.key, undefined);
+    assert.equal(line.data.status, 201);
+    assert.match(line.message, /same deploy/);
+    assert.ok(!JSON.stringify(log).includes("quince"), "the body is never logged");
+  });
+
+  test("an idempotency key: a repeat gets the stored answer and the action runs once; a key's same idempotency key is its own", async () => {
+    const before = (await runs(name)).n;
+    const first = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
+    assert.equal(first.status, 201);
+    assert.equal(first.body.got.idempotencyKey, "site-order-1");
+    const again = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" }, true);
+    assert.equal(again.status, 201);
+    assert.deepEqual(again.body, first.body);
+    assert.equal(again.headers["idempotent-replayed"], "true");
+    assert.equal((await runs(name)).n, before + 1, "ran once");
+    const keyed = await call(`/_os/h/${name}/pay`, postJson(key.secret, { amount: 5 }, { "idempotency-key": "site-order-1" }));
+    assert.equal(keyed.status, 201);
+    assert.equal(keyed.headers["idempotent-replayed"], undefined);
+    for (const bad of ["x".repeat(101), "", "line\nbreak", "café"]) assert.equal((await sameDeploy(name, "/pay", {}, { idempotencyKey: bad })).status, 400, JSON.stringify(bad));
+    assert.equal((await runs(name)).n, before + 2, "a refused idempotency key runs nothing");
+  });
+
+  test("a path without its leading slash is the same address", async () => {
+    const r = await sameDeploy(name, "contact-form?ref=footer", { a: 1 });
+    assert.equal(r.status, 201, JSON.stringify(r));
+    assert.equal(r.body.got.path, "/contact-form");
+    assert.deepEqual(r.body.got.query, { ref: "footer" });
+  });
+
+  test("negative: an Owner cannot name a key same-deploy", async () => {
+    for (const label of ["same-deploy", "Same-Deploy"]) {
+      const r = await A.post(`/plugins/${name}/inbound/keys`, { label }, owner);
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+    }
+  });
+
+  test("negative: the request's bounds, the address and an undeclared or unknown plugin still refuse, and nothing runs", async () => {
+    const before = (await runs(name)).n;
+    let deep: unknown = "x";
+    for (let i = 0; i < 10; i++) deep = { d: deep };
+    const wide = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`k${i}`, "v"]));
+    const cases: [string, Promise<SameDeploy>, number][] = [
+      ["over 16 KiB", sameDeploy(name, "/size", { a: "x".repeat(17000) }), 413],
+      ["51 names", sameDeploy(name, "/size", wide), 400],
+      ["too deep", sameDeploy(name, "/size", deep), 400],
+      ["51 query names", sameDeploy(name, `/size?${Array.from({ length: 51 }, (_, i) => `q${i}=1`).join("&")}`), 400],
+      ["a path that leaves the plugin", sameDeploy(name, "/../other"), 404],
+      ["a path without a slash that leaves the plugin", sameDeploy(name, "../other"), 404],
+      ["an invalid plugin name", sameDeploy("Not A Name", "/x"), 404],
+      ["not installed", sameDeploy(uniqueName(), "/x"), 404],
+      ["PUT", sameDeploy(name, "/x", null, { method: "PUT" as "GET" }), 405],
+    ];
+    for (const [what, p, status] of cases) {
+      const r = await p;
+      assert.equal(r.status, status, what);
+      assert.equal(Object.keys(r.body).join(), "error", what);
+    }
+    assert.equal((await runs(name)).n, before, "the plugin never ran");
+    // A plugin that declares no inbound action cannot be reached this way either.
+    const plain = uniqueName();
+    await install(hookBundle(plain, { inbound: false, scope: false }));
+    assert.equal((await sameDeploy(plain, "/x")).status, 404);
+    assert.equal((await runs(plain)).n, 0);
+  });
+
+  test("negative: its own limits refuse before the plugin runs, a key's calls are not counted against them, and the daily cap tells the Owners once", async () => {
+    const own = uniqueName();
+    await install(hookBundle(own));
+    const ownKey = await newKey(own);
+    let refused: SameDeploy | null = null;
+    for (let i = 0; i < 3 && !refused; i++) {
+      assert.equal((await sameDeploy(own, "/m")).status, 201);
+      const minute = Math.floor(Date.now() / 60_000) * 60_000;
+      assert.equal((await k.post("/test/forms/counters/set", { key: `hsm:${own}`, windowStart: minute, n: 300 })).status, 200);
+      const r = await sameDeploy(own, "/m");
+      if (r.status === 429) refused = r;
+    }
+    assert.ok(refused, "300 a minute");
+    assert.deepEqual(refused.body, { error: "rate_limited" });
+    assert.ok(Number(refused.headers["retry-after"]) >= 1);
+    const before = (await runs(own)).n;
+    assert.equal((await call(`/_os/h/${own}/m`, { headers: withKey(ownKey.secret) })).status, 201, "a key has its own bucket");
+    assert.equal((await runs(own)).n, before + 1);
+
+    const daily = uniqueName();
+    await install(hookBundle(daily));
+    assert.equal((await sameDeploy(daily, "/d")).status, 201);
+    const day = Math.floor(Date.now() / 86400_000) * 86400_000;
+    assert.equal((await k.post("/test/forms/counters/set", { key: `hsd:${daily}`, windowStart: day, n: 20000 })).status, 200);
+    const n = (await runs(daily)).n;
+    assert.equal((await sameDeploy(daily, "/d")).status, 429);
+    assert.equal((await sameDeploy(daily, "/d")).status, 429);
+    assert.equal((await runs(daily)).n, n);
+    const notices = ((await A.get("/notifications", owner)).body.notifications as { title: string; body: string }[]).filter((x) => x.title === `Calls to the plugin ${daily} reached their daily limit`);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0].body, /your site's own code/);
+  });
+
+  test("with the visitor's request: the plugin gets client, and one visitor flooding is refused while another still gets through", async () => {
+    const site = uniqueName();
+    await install(hookBundle(site));
+    const a = "198.51.100.80";
+    const b = "198.51.100.81";
+    const first = await sameDeploy(site, "/v", {}, {}, false, a);
+    assert.equal(first.status, 201, JSON.stringify(first));
+    assert.match(first.body.got.client, /^[0-9a-f]{32}$/, "an HMAC of the visitor's address");
+    assert.ok(!JSON.stringify(first.body).includes(a), "never the address");
+    const viaPackage = await sameDeploy(site, "/v", {}, {}, true, b);
+    assert.match(viaPackage.body.got.client, /^[0-9a-f]{32}$/);
+    assert.notEqual(viaPackage.body.got.client, first.body.got.client, "each visitor their own");
+    // At most 2 a minute per visitor (lowered for the test): the flood is
+    // refused before the plugin runs, another visitor still gets in.
+    let refused: SameDeploy | null = null;
+    for (let i = 0; i < 6 && !refused; i++) {
+      const r = await sameDeploy(site, "/v", {}, {}, false, a);
+      if (r.status === 429) refused = r;
+      else assert.equal(r.status, 201);
+    }
+    assert.ok(refused, "the visitor is held to their own limit");
+    assert.deepEqual(refused.body, { error: "rate_limited" });
+    assert.ok(Number(refused.headers["retry-after"]) >= 1);
+    const before = (await runs(site)).n;
+    assert.equal((await sameDeploy(site, "/v", {}, {}, false, a)).status, 429);
+    assert.equal((await runs(site)).n, before);
+    const other = await sameDeploy(site, "/v", {}, {}, false, "198.51.100.82");
+    assert.equal(other.status, 201, "another visitor still gets through");
+    assert.equal((await runs(site)).n, before + 1);
+  });
+
+  test("negative: no header on /_os/h/ turns on the no-key path: forged headers still need a key, and the plugin does not run", async () => {
+    const before = (await runs(name)).n;
+    const forged: [string, Record<string, string>][] = [
+      ["no headers", {}],
+      ["the deploy's own origin", { origin: ORIGIN }],
+      ["the deploy's own host", { host: "example.com", "x-forwarded-host": "example.com" }],
+      ["a loopback address", { "cf-connecting-ip": "127.0.0.1", "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" }],
+      ["a same-origin fetch", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "same-origin", referer: `${ORIGIN}/contact` }],
+      ["a worker marker", { "cf-worker": "example.com", "cf-ew-via": "15" }],
+      ["a made-up switch", { "x-opensignoff-via": "same-deploy", "x-same-deploy": "1", "x-os-inbound": "same-deploy", via: "same-deploy" }],
+      ["a cookie", { cookie: "os_session=anything; same-deploy=1" }],
+      ["an empty bearer", { authorization: "Bearer " }],
+      ["a same-deploy bearer", { authorization: "Bearer same-deploy" }],
+    ];
+    for (const [what, headers] of forged) {
+      const r = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" });
+      assert.equal(r.status, 401, what);
+      assert.deepEqual(r.json, { error: "unauthorized" }, what);
+    }
+    assert.equal((await runs(name)).n, before, "the plugin never ran");
+    // With calls without a key on, the site's own origin is a public call,
+    // never a key call.
+    assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: true, origins: [ORIGIN] }, owner)).status, 200);
+    const pub = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { origin: ORIGIN, "x-opensignoff-via": "same-deploy", "content-type": "application/json" }, body: "{}" });
+    assert.equal(pub.status, 201, pub.text);
+    assert.deepEqual(pub.json.got.auth, { kind: "public", origin: ORIGIN });
+    assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: false, origins: [ORIGIN] }, owner)).status, 200);
+  });
+});
 
 describe("negative: the daily caps refuse before the plugin runs", () => {
   const day = () => Math.floor(Date.now() / 86400_000) * 86400_000;

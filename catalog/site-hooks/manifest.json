@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
@@ -176,7 +176,7 @@
               "With a key, from your site's server",
               "Without a key, from the browser"
             ],
-            "description": "With a key: your site's server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Without a key: a visitor's browser calls it from a website an Owner listed there."
+            "description": "With a key: another server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Your site's own server code, when opensignoff is installed in the same site, needs no key either way. Without a key: a visitor's browser calls it from a website an Owner listed there."
           },
           {
             "name": "origins",

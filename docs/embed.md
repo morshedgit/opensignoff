@@ -309,6 +309,37 @@ Which subdomain is the owner's choice; `add` requires one and suggests `app.` (Q
 
 What the hostname does not protect: the site's **server** code. The site's Astro endpoints, middleware and their npm dependencies run in the same Worker and receive the same `env`. They can read `OS_VAULT_KEY`, query `OS_DB` and call the kernel's Durable Objects. There is no boundary inside one Worker. Risk R1 in section 11, and Q5.
 
+### 5.4 Calling a plugin's inbound action from the site's own code (issue #361)
+
+The site's server code can send to a plugin that takes calls from outside (docs/kernel.md section 32), such as a Site hooks hook, without a key and without an HTTP round trip. A key cannot protect a call that can only come from code in the same deploy, and that code already holds the `env` (above). The package exports one function from `opensignoff/worker`:
+
+```ts
+// src/pages/api/contact.ts, an Astro endpoint in the site
+import type { APIRoute } from "astro";
+import { env } from "cloudflare:workers";
+import { callInbound } from "opensignoff/worker";
+
+export const POST: APIRoute = async ({ request }) => {
+  const form = await request.formData();
+  const r = await callInbound(env, "site-hooks", "/contact-form", {
+    email: String(form.get("email") ?? ""),
+    name: String(form.get("name") ?? ""),
+    consent: form.get("consent") === "on",
+  }, { request }); // the visitor's request: each visitor gets their own limit
+  // r.status, r.body (for Site hooks: { ok, receiptId, contactId, consent, message? }), r.headers
+  // Pass the status on, and Retry-After with a 429, so a visitor who sends
+  // too often is told to wait.
+  const retry = r.headers["retry-after"];
+  return new Response(r.status === 200 ? "Thanks" : "Please try again", { status: r.status, headers: retry ? { "retry-after": retry } : {} });
+};
+```
+
+- **Signature.** `callInbound(env, plugin, path, body?, { method?, idempotencyKey?, request? })`: `env` is the Worker's own env (with adapter 14, `import { env } from "cloudflare:workers"`; `Astro.locals.runtime` was removed in v13), `path` the rest of the address after `/_os/h/<plugin>` (it may carry `?query`), `body` any JSON value (sent as JSON; none for `GET`). It returns `{ status, body, headers }`, the same answer a key call to `https://example.com/_os/h/<plugin><path>` gets, receipt included. Types are in `opensignoff/worker` (`CallInboundOptions`, `CallInboundAnswer`).
+- **Pass the visitor's request.** `request` is the request the site is answering. The kernel reads only its `cf-connecting-ip`: it limits each visitor to 10 calls a minute (as a call without a key) and hands the plugin `client`, an HMAC of the address, never the address. Without `request`, every visitor shares the plugin's limit, so one visitor sending in a loop can use it up for all, and the plugin gets `client: null`.
+- **Checks.** Everything after the key still runs: limits of its own (10 a minute per visitor with `request`; 300 a minute and 20,000 a day per plugin; and the deploy's 20,000 a day for every call from outside together), the size and shape of the body, the idempotency key, the plugin's own validation, the 10-second limit, the answer's check and the plugin log (marked `via: same-deploy`). The plugin sees a key call labelled `same-deploy`.
+- **Not reachable from outside.** The trust comes from the call being made in-process with the deploy's own bindings, never from a header. No header, `Origin`, `Host` or cookie on `/_os/h/` turns this path on: a request without a key or an allowed origin is still `401`.
+- **Where it is not.** Standalone mode has no such call: the site is another Worker and calls over HTTP with a key. Code in a site that does not run in this Worker cannot import it.
+
 ## 6. Static assets: `run_worker_first: true`
 
 Assets are matched by path only, and both hosts share one asset directory. So:
