@@ -41,7 +41,8 @@
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
 import { ANY_TRIGGER_TEXT, CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
+import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
+import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, InternalItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -310,7 +311,14 @@ export class ApprovalInbox {
     // document, every warning, the buttons) is always shown; the rest is in
     // panels that start closed. Approving never needs a panel opened.
     // Issue #350: an item that hands out links to files has the same parts.
-    const email = a.payload?.kind === "email_item" ? itemSendParts(id, a.payload, fold) : a.payload?.kind === "share_item" ? shareItemParts(id, a.payload, String(a.plugin?.name ?? ""), fold) : null;
+    const email =
+      a.payload?.kind === "email_item"
+        ? itemSendParts(id, a.payload, fold)
+        : a.payload?.kind === "share_item"
+          ? shareItemParts(id, a.payload, String(a.plugin?.name ?? ""), fold)
+          : a.payload?.kind === "internal_item"
+            ? internalItemParts(id, a.payload, fold)
+            : null;
     const runBy = requester && !direct ? requester : runner;
     const scopeText = a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin, or adding a sender)";
     const pluginPanel = direct
@@ -413,7 +421,8 @@ export class ApprovalInbox {
     const active = s.state === "active";
     // Issue #350: a share item gives out links; it sends no email.
     const share = a.payload?.kind === "share_item";
-    const label: Record<string, string> = { pending: "Waiting for a decision", active: share ? "Active: the plugin may give out links under it" : "Active: the plugin may send under it", rejected: "Not approved", expired: "Expired", withdrawn: "Withdrawn", changed: "Ended: the item was changed", replaced: "Replaced by a newer approval" };
+    const internal = a.payload?.kind === "internal_item";
+    const label: Record<string, string> = { pending: "Waiting for a decision", active: share ? "Active: the plugin may give out links under it" : internal ? "Active: opensignoff tells your team each time the trigger fires" : "Active: the plugin may send under it", rejected: "Not approved", expired: "Expired", withdrawn: "Withdrawn", changed: "Ended: the item was changed", replaced: "Replaced by a newer approval" };
     const tally = share ? `. ${count(isCount(s.links) ? s.links : 0, "download link")} given out under it.` : `. ${count(s.sent, "email")} sent under it.`;
     return h(
       "div",
@@ -543,7 +552,7 @@ export class ApprovalInbox {
 // full.
 function lineFields(a: ShellApprovalSummary): VNode | null {
   const line = a?.summary;
-  if (!isObj(line) || (line.kind !== "email_item" && line.kind !== "share_item") || !Array.isArray(line.fields) || !line.fields.length) return null;
+  if (!isObj(line) || (line.kind !== "email_item" && line.kind !== "share_item" && line.kind !== "internal_item") || !Array.isArray(line.fields) || !line.fields.length) return null;
   const shownValue = (f: { value: unknown; cut?: true }): string =>
     f.value === null || f.value === undefined ? (f.cut ? "(too long to show here; open it to see it)" : "") : typeof f.value === "string" ? f.value : typeof f.value === "object" ? JSON.stringify(f.value) : String(f.value);
   return h(
@@ -654,6 +663,11 @@ function headlineOf(a: Headed): HeadPart[] | string {
     // Issue #350: what, and that anyone given a link can download the files.
     case "share_item":
       return [{ plugin: one(p.item?.kindTitle) }, ' "', { plugin: one(p.item?.name) }, `": download links to ${count(p.files, "file")} for anyone the plugin gives one, requested by ${who}`];
+    // Issue #367: what, who on the team, and when.
+    case "internal_item": {
+      const who2 = [p.addresses ? `${Number(p.addresses).toLocaleString("en-US")} address${Number(p.addresses) === 1 ? "" : "es"}` : "", ...(Array.isArray(p.roles) ? p.roles.map((r) => `every ${one(r)}`) : [])].filter(Boolean).join(", ");
+      return [{ plugin: one(p.item?.kindTitle) }, ' "', { plugin: one(p.item?.name) }, `": an email to your team (${who2 || "no one"}) each time ${p.on ? one(triggerText(p.on)) : "its trigger fires"}, which opensignoff sends, requested by ${who}`];
+    }
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;
     case "http_send":
@@ -757,6 +771,27 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       const share = p.share as unknown;
       if (!Array.isArray(share) || share.length === 0 || filesProblem(share) || !share.every((f) => isObj(f) && Number.isInteger(f.version) && (f.version as number) > 0 && isStr(f.field) && isStr(f.fieldTitle))) out.push("The files it would share are not in a known shape.");
+      return out;
+    }
+    // Issue #367: who is told, the email and the trigger, each in a shape
+    // the app checks itself with the kernel's own rules.
+    case "internal_item": {
+      const i = p.item as unknown;
+      const out: string[] = [];
+      if (!isObj(i) || !isStr(i.id) || !isStr(i.kind) || !isStr(i.kindTitle) || !isStr(i.name)) out.push("Which item this approves is not known.");
+      if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
+      if (p.purpose !== "internal") out.push("The purpose is not internal.");
+      if (!isTrigger(p.on)) out.push("Its trigger is not one the app can put in plain words.");
+      const team = teamOf(p.team);
+      // The kernel froze it as teamOf gives it: the same list, nothing more.
+      const t0 = p.team as unknown;
+      if (typeof team === "string" || !isObj(t0) || JSON.stringify(team) !== JSON.stringify({ addresses: t0.addresses, roles: t0.roles })) out.push("Who is told is not in a known shape.");
+      if (!Array.isArray(p.members) || !p.members.every((m) => isObj(m) && isStr(m.role) && isStr(m.name) && isStr(m.email))) out.push("Who holds each role is not in a known shape.");
+      const t = p.template as unknown;
+      if (!isObj(t) || templateProblem(t.subject, t.text)) out.push("The email is not in a known shape.");
+      if (!isCount(p.perDay)) out.push("The daily limit is not known.");
+      const b = p.business as unknown;
+      if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address in the footer are not known.");
       return out;
     }
     case "page_publish": {
@@ -1453,6 +1488,80 @@ export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: 
       fields.length
         ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))])))
         : h("p", { class: "muted" }, "The kind lists no other fields on the card."),
+    ),
+  ];
+  const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
+  return { lead, warnings, panels, technical };
+}
+
+// Issue #367, gate.internal: an item that tells the team. The lead, always
+// shown: what approving does and when, in plain words, every address and
+// role (and who holds each role now), the sender, and the email exactly as
+// written, with its placeholders. The panel, closed: the fields the kind
+// lists.
+export function internalItemParts(approvalId: string, p: InternalItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
+  const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
+  const team = isObj(p.team) ? p.team : { addresses: [], roles: [] };
+  const members = Array.isArray(p.members) ? p.members.filter(isObj) : [];
+  const t = isObj(p.template) ? p.template : { subject: "", text: "" };
+  const lead = h(
+    "div",
+    { class: "payload internal" },
+    h(
+      "p",
+      { class: "notice", id: `on-trigger-${approvalId}` },
+      "If you approve, opensignoff emails your team each time ",
+      h("strong", { id: `trigger-${approvalId}` }, isTrigger(p.on) ? one(triggerText(p.on)) : "its trigger fires"),
+      ".",
+    ),
+    h("p", { class: "notice", id: `internal-text-${approvalId}` }, internalCardText(isCount(p.perDay) ? p.perDay : undefined)),
+    h(
+      "dl",
+      { class: "meta", id: `team-${approvalId}` },
+      h("dt", {}, "Who is told"),
+      h(
+        "dd",
+        {},
+        h(
+          "ul",
+          {},
+          (Array.isArray(team.addresses) ? team.addresses : []).map((a) => h("li", {}, one(a))),
+          (Array.isArray(team.roles) ? team.roles : []).map((r) => {
+            const now = members.filter((m) => m.role === r);
+            return h("li", {}, `Every active ${one(r)}`, now.length ? `, now ${now.map((m) => `${one(m.name)} (${one(m.email)})`).join(", ")}` : ", no one now");
+          }),
+        ),
+      ),
+      h("dt", {}, "From"),
+      h("dd", { id: `sender-${approvalId}` }, isObj(p.sender) ? [senderLine(p.sender), p.sender.default ? " (the default sender in Settings)" : ""] : "No sender address is set; the channel in use sends without one."),
+      isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
+      h("dt", {}, "At most"),
+      h("dd", { id: `per-day-${approvalId}` }, `${count(p.perDay, "notice")} a day (UTC) for this item; what is over it is not sent.`),
+    ),
+    byPlugin(
+      "the email",
+      h(
+        "dl",
+        { class: "meta", id: `internal-email-${approvalId}` },
+        h("dt", {}, "Subject"),
+        h("dd", {}, pre(String(t.subject))),
+        h("dt", {}, "Text"),
+        h("dd", {}, pre(String(t.text))),
+      ),
+    ),
+    h("p", { class: "muted" }, "Plain text only. {{event.…}} is filled in from the event and {{contact.name}}, {{contact.email}} and {{contact.phone}} from its contact, as text; line breaks in the subject become spaces."),
+  );
+  const warnings = h(
+    "div",
+    { class: "warnings" },
+    h("p", { class: "muted" }, "Any change to the item ends this approval. It stays active until you withdraw it; it does not expire."),
+  );
+  const panels = [
+    fold(
+      "content",
+      fields.length ? `Content (${count(fields.length, "field")})` : "Content",
+      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)}), added by opensignoff. If they change, nothing more is sent.`) : null,
+      fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
     ),
   ];
   const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;

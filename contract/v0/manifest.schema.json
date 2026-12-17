@@ -592,9 +592,11 @@
                 ],
                 "properties": {
                   "purpose": {
+                    "description": "marketing (the default), transactional, or internal (added since 0.7, issue #367): the kernel itself emails the workspace's team each time the trigger (on) fires, to the addresses and roles the team field names, from the item's subject (a text field) and text (a longtext field) with {{event.<path>}} and {{contact.name|email|phone}} filled in. An Owner approves it; no consent or unsubscribe applies, and the plugin sends nothing under it.",
                     "enum": [
                       "marketing",
-                      "transactional"
+                      "transactional",
+                      "internal"
                     ]
                   },
                   "card": {
@@ -679,6 +681,10 @@
                     "$ref": "#/$defs/identifier"
                   },
                   "sender": {
+                    "$ref": "#/$defs/identifier"
+                  },
+                  "team": {
+                    "description": "Added since 0.7 (issue #367), only with purpose internal: one of this kind's json fields holding who is told, { \"addresses\": [up to 20 email addresses], \"roles\": [\"owner\", \"marketer\", \"staff\"] } (roles become the active users' sign-in addresses when each email goes). Asking freezes it; the card shows every address and role.",
                     "$ref": "#/$defs/identifier"
                   },
                   "share": {

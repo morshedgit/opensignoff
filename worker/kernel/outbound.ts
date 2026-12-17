@@ -18,7 +18,9 @@ export type OutMessage = { contactId: string; subject: string; body: string };
 // bounce). `html`: the HTML part as approved; the channel adds the footer.
 // `sender` (issue #258): the identity the approval froze; without it, the
 // Owner's default sender.
-export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional"; html?: string; sender?: { address: string; name: string | null; replyTo: string | null } };
+// "internal" (issue #367, internal.ts): an email to the workspace's own team;
+// like transactional it has no unsubscribe line and only a hard bounce stops it.
+export type OutboundRef = { approvalId: string | null; plugin: string; purpose: "marketing" | "transactional" | "internal"; html?: string; sender?: { address: string; name: string | null; replyTo: string | null } };
 
 // A failure may carry `reason`, the kernel's own words; provider text is
 // never a reason.
@@ -55,7 +57,7 @@ function guarded(env: KernelEnv, inner: OutboundChannel): OutboundChannel {
     ...(inner.fromEmailSender ? { fromEmailSender: true as const } : {}),
     ...(inner.eventsFrom ? { eventsFrom: inner.eventsFrom } : {}),
     async send(to, message, ref) {
-      const reason = await activeSuppression(env, "email", to, ref.purpose);
+      const reason = await activeSuppression(env, "email", to, ref.purpose === "marketing" ? "marketing" : "transactional");
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, "email")} Nothing was sent.`, suppressed: true };
       return inner.send(to, message, ref);
     },

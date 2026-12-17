@@ -235,7 +235,12 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 // out short-lived links to the files its `file` or `image` fields name
 // (GATE.shareLink, scope gate.share); such a kind takes no audience, on,
 // flow, sender, purpose or samples.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[] };
+// `purpose: "internal"` (added since 0.7, issue #367): the kernel emails the
+// workspace's team, the addresses and roles the item's `team` json field
+// names, each time its trigger (`on`) fires, from the item's `subject` (text)
+// and `text` (longtext) fields; an Owner approves it, and the plugin sends
+// nothing under it. Such a kind takes no audience, flow, share or samples.
+export type ApprovalDecl = { purpose?: "marketing" | "transactional" | "internal"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[]; team?: string };
 export const SHARE_FIELD_TYPES: readonly StoreFieldType[] = ["file", "image"];
 export const SHARE_FIELDS_MAX = 10;
 // Issue #276: the event that fires an item's trigger and the json field
@@ -1211,7 +1216,7 @@ function checkStore(m: Manifest, add: Add): void {
       ap.card.fields.forEach((f, j) => {
         if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
       });
-      for (const part of ["purpose", "audience", "on", "flow", "sender"] as const) {
+      for (const part of ["purpose", "audience", "on", "flow", "sender", "team"] as const) {
         if (ap[part] !== undefined) bad(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
       }
       if (ap.card.samples !== undefined) bad(`${at}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
@@ -1266,8 +1271,9 @@ function checkStore(m: Manifest, add: Add): void {
             bad(evPath, `${ev} is this plugin's own event, and it does not declare it with a contact in events.emits, so it cannot be a trigger`);
           }
           // A flow's runs are started by the kernel, not by the plugin's
-          // handler, so a flow kind needs no subscription (issue #307).
-          if (ap.flow === undefined && !(m.events?.subscribes ?? []).includes(ev)) bad(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+          // handler, so a flow kind needs no subscription (issue #307); nor
+          // does an internal kind, whose emails the kernel sends (issue #367).
+          if (ap.flow === undefined && ap.purpose !== "internal" && !(m.events?.subscribes ?? []).includes(ev)) bad(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
         });
         const field = triggerField(ap.on);
         if (k.fields.find((f) => f.name === field)?.type !== "json") {
@@ -1285,6 +1291,17 @@ function checkStore(m: Manifest, add: Add): void {
       if (ap.flow !== undefined && ap.on === undefined) bad(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
       if (ap.flow !== undefined && k.fields.find((f) => f.name === ap.flow)?.type !== "json") bad(`${at}/flow`, `flow must name one of ${k.name}'s json fields (the flow: { steps, exits? })`);
       if (ap.flow !== undefined && ap.card.samples !== undefined) bad(`${at}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
+      // Issue #367: an internal kind tells the team. The kernel sends it to
+      // the addresses and roles of its team field, from its subject and
+      // text fields, each time its trigger fires; the plugin sends nothing.
+      if (ap.purpose === "internal") {
+        if (ap.on === undefined) bad(`${at}/on`, "an internal kind tells your team each time something happens: give on (the trigger)");
+        if (ap.audience !== undefined) bad(`${at}/audience`, "an internal kind goes only to the team its team field names, never to contacts: it takes no audience");
+        if (ap.flow !== undefined) bad(`${at}/flow`, "an internal kind sends one email to the team each time its trigger fires: it takes no flow");
+        if (ap.card.samples !== undefined) bad(`${at}/card/samples`, "an internal kind's card shows its subject and text as they will be filled in, so it takes no samples View");
+        if (ap.team === undefined || k.fields.find((f) => f.name === ap.team)?.type !== "json") bad(`${at}/team`, `team must name one of ${k.name}'s json fields (who is told: { "addresses": [...], "roles": [...] })`);
+        if (k.fields.find((f) => f.name === "subject")?.type !== "text" || k.fields.find((f) => f.name === "text")?.type !== "longtext") bad(`/kinds/${i}/fields`, "an internal kind keeps its email in a text field named subject and a longtext field named text");
+      } else if (ap.team !== undefined) bad(`${at}/team`, "team is only for a kind with purpose internal");
     }
     // A detail layout names the kind's own fields, each at most once.
     const d = k.detail;

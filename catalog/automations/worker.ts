@@ -11,6 +11,7 @@ import type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEn
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";
 type Ctx = PluginContext<Scopes>;
 const FLOW_KIND = "automations.flow";
+const NOTICE_KIND = "automations.notice";
 
 type FlowStep = {
   id: string;
@@ -231,6 +232,14 @@ export default {
       }
       const ticket = await ctx.env.GATE.ask({ item: f.id });
       return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };
+    },
+    // Tell the team (issue #367): the kernel checks who is told and the
+    // email when it is asked, and sends it once an Owner approves it.
+    async askNotice(input: { id: string }, ctx: Ctx) {
+      const n = await ctx.env.STORE.get(NOTICE_KIND, input.id);
+      if (!n) throw new Error("Team notice not found.");
+      const ticket = await ctx.env.GATE.ask({ item: n.id });
+      return { message: "Asked an Owner to turn this team notice on. It waits in Approvals.", approvalId: ticket.approvalId };
     },
     async flowCards(input: { ids: string[] }, ctx: Ctx) {
       const cards: Record<string, { html: string }> = {};

@@ -1205,7 +1205,8 @@
    ["on_trigger", "TEXT", 0, null, 0, 0],
    ["flow", "TEXT", 0, null, 0, 0],
    ["track_clicks", "INTEGER", 1, "0", 0, 0],
-   ["track_opens", "INTEGER", 1, "0", 0, 0]
+   ["track_opens", "INTEGER", 1, "0", 0, 0],
+   ["team", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -1242,7 +1243,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE item_approvals(id TEXT PRIMARY KEY,item_id TEXT NOT NULL,kind TEXT NOT NULL,plugin TEXT NOT NULL,digest TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional')),business TEXT NOT NULL,recipients INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','active','rejected','expired','withdrawn','changed','replaced')),reason TEXT,created_at TEXT NOT NULL,approved_at TEXT,ended_at TEXT,ended_by TEXT,sender TEXT,on_trigger TEXT,flow TEXT,track_clicks INTEGER NOT NULL DEFAULT 0,track_opens INTEGER NOT NULL DEFAULT 0)"
+  "sql": "CREATE TABLE item_approvals(id TEXT PRIMARY KEY,item_id TEXT NOT NULL,kind TEXT NOT NULL,plugin TEXT NOT NULL,digest TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('marketing','transactional','internal')),business TEXT NOT NULL,recipients INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','active','rejected','expired','withdrawn','changed','replaced')),reason TEXT,created_at TEXT NOT NULL,approved_at TEXT,ended_at TEXT,ended_by TEXT,sender TEXT,on_trigger TEXT,flow TEXT,track_clicks INTEGER NOT NULL DEFAULT 0,track_opens INTEGER NOT NULL DEFAULT 0,team TEXT)"
  },
  "item_audience": {
   "columns": [
@@ -2031,6 +2032,59 @@
   ],
   "foreignKeys": [],
   "sql": "CREATE TABLE suppressions(id TEXT PRIMARY KEY,channel TEXT NOT NULL CHECK(channel = 'email'),fingerprint TEXT NOT NULL,address TEXT,reason TEXT NOT NULL CHECK(reason IN('hard_bounce','complaint')),source TEXT NOT NULL,created_at TEXT NOT NULL,removed_at TEXT,removed_by TEXT,UNIQUE(channel,fingerprint,reason))"
+ },
+ "team_sends": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["approval_id", "TEXT", 1, null, 0, 0],
+   ["item_id", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 1, null, 0, 0],
+   ["event_id", "TEXT", 1, null, 0, 0],
+   ["address", "TEXT", 1, null, 0, 0],
+   ["user_id", "TEXT", 0, null, 0, 0],
+   ["status", "TEXT", 1, null, 0, 0],
+   ["reason", "TEXT", 0, null, 0, 0],
+   ["provider_ref", "TEXT", 0, null, 0, 0],
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["at", "TEXT", 0, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_team_sends_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_team_sends_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["approval_id", 0],
+     ["event_id", 0],
+     ["address", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "team_sends_item",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["item_id", 0],
+     ["created_at", 0]
+    ],
+    "sql": "CREATE INDEX team_sends_item ON team_sends(item_id,created_at)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE team_sends(id TEXT PRIMARY KEY,approval_id TEXT NOT NULL,item_id TEXT NOT NULL,plugin TEXT NOT NULL,event_id TEXT NOT NULL,address TEXT NOT NULL,user_id TEXT,status TEXT NOT NULL CHECK(status IN('sending','sent','skipped','failed','unknown')),reason TEXT,provider_ref TEXT,created_at TEXT NOT NULL,at TEXT,UNIQUE(approval_id,event_id,address))"
  },
  "thing_links": {
   "columns": [

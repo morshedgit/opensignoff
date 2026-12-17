@@ -969,6 +969,66 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX backup_changes_at ON backup_changes (at)`,
     ],
   },
+  {
+    // Issue #367: internal notifications (internal.ts, docs/kernel.md
+    // section 35). An item of a kind with purpose "internal" emails the
+    // workspace's own team each time its trigger fires.
+    // - item_approvals is made again with 'internal' among its purposes, and
+    //   `team`: who is told (fixed addresses and roles) and the email's
+    //   subject and text as the ask froze them, as JSON; NULL for any other
+    //   item. Every row is copied as it is.
+    // - team_sends: one row per notice and recipient, claimed before the
+    //   email goes, unique on the approval, the event and the address, so an
+    //   event delivered twice tells no one twice. It keeps the address and
+    //   how it ended, never the email (no contact's details stay in it).
+    name: "0057_internal",
+    statements: [
+      `ALTER TABLE item_approvals RENAME TO item_approvals_0056`,
+      `CREATE TABLE item_approvals (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional', 'internal')),
+        business TEXT NOT NULL,
+        recipients INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'rejected', 'expired', 'withdrawn', 'changed', 'replaced')),
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        approved_at TEXT,
+        ended_at TEXT,
+        ended_by TEXT,
+        sender TEXT,
+        on_trigger TEXT,
+        flow TEXT,
+        track_clicks INTEGER NOT NULL DEFAULT 0,
+        track_opens INTEGER NOT NULL DEFAULT 0,
+        team TEXT
+      )`,
+      `INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, reason, created_at, approved_at, ended_at, ended_by, sender, on_trigger, flow, track_clicks, track_opens)
+        SELECT id, item_id, kind, plugin, digest, purpose, business, recipients, state, reason, created_at, approved_at, ended_at, ended_by, sender, on_trigger, flow, track_clicks, track_opens FROM item_approvals_0056`,
+      `DROP TABLE item_approvals_0056`,
+      `CREATE INDEX item_approvals_item ON item_approvals (item_id, state)`,
+      `CREATE INDEX item_approvals_plugin ON item_approvals (plugin, state)`,
+      `CREATE TABLE team_sends (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        user_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'skipped', 'failed', 'unknown')),
+        reason TEXT,
+        provider_ref TEXT,
+        created_at TEXT NOT NULL,
+        at TEXT,
+        UNIQUE (approval_id, event_id, address)
+      )`,
+      `CREATE INDEX team_sends_item ON team_sends (item_id, created_at)`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

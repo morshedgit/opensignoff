@@ -98,6 +98,7 @@ export const BACKED_UP_TABLES: readonly string[] = [
   "item_approvals",
   "item_audience",
   "sends",
+  "team_sends",
   "email_sender",
   "sender_identities",
   "sending_settings",

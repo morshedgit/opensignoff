@@ -62,7 +62,9 @@ export type Kind = {
 };
 // `share` (issue #350): the file and image fields whose files an approved
 // item may hand out links to; such a kind sends nothing (`purpose` is unused).
-export type KindApproval = { purpose: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[] };
+// `team` and purpose "internal" (issue #367): the json field naming who on
+// the team is told; the kernel sends it (internal.ts).
+export type KindApproval = { purpose: "marketing" | "transactional" | "internal"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[]; team?: string };
 // `input` (issue #289): what a person gives when they run it, as fields.
 export type KindAction = { name: string; title: string; roles?: string[]; input?: FieldDecl[] };
 

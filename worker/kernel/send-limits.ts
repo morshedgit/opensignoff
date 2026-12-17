@@ -50,7 +50,8 @@ export const ceilingText = (n: number) =>
 
 // The scopes that count as a send request for the per-plugin pending cap
 // (issue #350: a share item asked for counts too).
-export const SEND_SCOPES: readonly string[] = ["gate.send", "gate.share", "http.write"];
+// (issue #367: and an internal item, ticket scope gate.internal).
+export const SEND_SCOPES: readonly string[] = ["gate.send", "gate.share", "gate.internal", "http.write"];
 
 export class SendingInputError extends Error {}
 const bad = (m: string): never => {

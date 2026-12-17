@@ -24,6 +24,7 @@ export const shellLookups = (): ShellLookups => ({ users: new Map() });
 export const KIND_OF_SCOPE: Readonly<Record<string, string>> = {
   "gate.send": "email_item",
   "gate.share": "share_item",
+  "gate.internal": "internal_item",
   "kernel.sender": "sender_add",
   "http.write": "http_send",
   "approvals.request": "request",
@@ -62,6 +63,8 @@ export type ApprovalLine =
     }
   // Issue #350: an item that hands out links to files.
   | { kind: "share_item"; item: { id: string; kind: string; kindTitle: string; name: string }; files: number; fields: LineField[] }
+  // Issue #367: an item that tells the team: its trigger and who is told.
+  | { kind: "internal_item"; item: { id: string; kind: string; kindTitle: string; name: string }; on: FrozenTrigger | null; addresses: number; roles: string[]; fields: LineField[] }
   | { kind: "page_publish"; path: string; title: string }
   | { kind: "http_send"; method: string; url: string }
   | { kind: "request" }
@@ -101,6 +104,15 @@ export function lineOf(scope: string, request: unknown): ApprovalLine {
       };
     case "gate.share":
       return { kind: "share_item", item: r.item, files: Array.isArray(r.share) ? r.share.length : 0, fields: Array.isArray(r.fields) ? r.fields.map(lineField) : [] };
+    case "gate.internal":
+      return {
+        kind: "internal_item",
+        item: r.item,
+        on: r.on ?? null,
+        addresses: Array.isArray(r.team?.addresses) ? r.team.addresses.length : 0,
+        roles: Array.isArray(r.team?.roles) ? r.team.roles.filter((x: unknown) => typeof x === "string") : [],
+        fields: Array.isArray(r.fields) ? r.fields.map(lineField) : [],
+      };
     case "gate.publish":
       return { kind: "page_publish", path: str(r.path), title: str(r.title) };
     case "http.write":

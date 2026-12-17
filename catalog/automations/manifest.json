@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "automations",
   "displayName": "Automations",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
   "author": {
     "name": "opensignoff catalog",
@@ -166,6 +166,77 @@
             "type": "longtext"
           }
         ]
+      },
+      {
+        "name": "notice",
+        "title": "Tell the team",
+        "plural": "Team notices",
+        "description": "An email to your own team (fixed addresses and roles) each time an event happens, such as a website form or hook call. An Owner approves who is told and the email; opensignoff sends it.",
+        "menu": {
+          "section": "Marketing",
+          "order": 25
+        },
+        "approval": {
+          "purpose": "internal",
+          "card": {
+            "fields": [
+              "notes"
+            ]
+          },
+          "on": {
+            "events": "*",
+            "field": "trigger"
+          },
+          "team": "team"
+        },
+        "list": {
+          "columns": [
+            "subject"
+          ],
+          "actions": [
+            "askNotice"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "subject"
+          ],
+          "actions": [
+            "askNotice"
+          ]
+        },
+        "fields": [
+          {
+            "name": "trigger",
+            "title": "When",
+            "type": "json",
+            "description": "The event that sends it, such as {\"event\": \"site-hooks.received\", \"filter\": {\"hook\": \"Contact form\"}}."
+          },
+          {
+            "name": "team",
+            "title": "Who is told",
+            "type": "json",
+            "description": "{\"addresses\": [\"sales@example.com\"], \"roles\": [\"owner\"]}: fixed addresses, and roles (owner, marketer, staff) meaning each active user who has one."
+          },
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "max": 200,
+            "description": "One line. {{event.<name>}} and {{contact.name}}, {{contact.email}}, {{contact.phone}} are filled in, with an optional fallback such as {{contact.name|someone}}."
+          },
+          {
+            "name": "text",
+            "title": "Text",
+            "type": "longtext",
+            "description": "The email as plain text, with the same placeholders as the subject."
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext"
+          }
+        ]
       }
     ]
   },
@@ -266,6 +337,30 @@
       "kind": "query",
       "title": "Flow graph data",
       "description": "Structured flow nodes with deep-link targets (landing pages, email templates, campaigns, segments) for the Interactive Flow experience.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "askNotice",
+      "kind": "command",
+      "title": "Ask to turn on",
+      "description": "Ask an Owner to approve this team notice: who is told, the email and when.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
       "inputSchema": {
         "type": "object",
         "required": [

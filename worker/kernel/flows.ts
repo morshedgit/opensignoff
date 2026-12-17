@@ -23,7 +23,7 @@
 // - send (sendFlowStep in sends.ts): the step's email as the card showed it.
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
-import { effectiveScopes, eventReadScopes, holdsOwnScope, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, eventReadScopes, holdsOwnScope, triggerText, type Manifest } from "../../contract/v0/validate.ts";
 import type { FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { consentFor, standingStop } from "./consent.ts";
 import { contactEventSince } from "./contact-events.ts";
@@ -76,15 +76,7 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
     try {
       const trigger = JSON.parse(r.on_trigger) as FrozenTrigger;
       if (trigger.event !== ev.event.type || ev.event.occurredAt < r.approved_at) continue;
-      const m = await plugins(env, r.plugin).manifest();
-      const scopes = m ? effectiveScopes(m.scopes) : [];
-      if (!scopes.includes("gate.send")) continue;
-      if (ev.event.type === "form.sent") {
-        if (ev.causedBy !== r.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
-      } else {
-        const ownAllowed = ev.causedBy === r.plugin && holdsOwnScope(scopes, ev.event.type);
-        if (!ownAllowed && !eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s) => scopes.includes(s))) continue;
-      }
+      if (!(await itemMayFire(env, r.plugin, ev, installed))) continue;
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
       const refused = lineageRefusal(ev.lineage, r.item_id, contactId);
@@ -101,6 +93,20 @@ export async function startFlowsFor(env: KernelEnv, ev: StoredEvent): Promise<st
     }
   }
   return started;
+}
+
+// Whether an item of `plugin` that the kernel runs on a trigger (a flow, or
+// an internal item, issue #367) may fire on this event: the plugin still
+// holds gate.send and could receive the event: for form.sent, the page's own
+// plugin or one holding forms.read and crm.contacts.read; otherwise the
+// event's read scopes (or, for an event it caused, the core event's own).
+export async function itemMayFire(env: KernelEnv, plugin: string, ev: StoredEvent, installed: readonly { manifest: Manifest }[]): Promise<boolean> {
+  const m = await plugins(env, plugin).manifest();
+  const scopes = m ? effectiveScopes(m.scopes) : [];
+  if (!scopes.includes("gate.send")) return false;
+  if (ev.event.type === "form.sent") return ev.causedBy === plugin || (scopes.includes("forms.read") && scopes.includes("crm.contacts.read"));
+  const ownAllowed = ev.causedBy === plugin && holdsOwnScope(scopes, ev.event.type);
+  return ownAllowed || eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s) => scopes.includes(s));
 }
 
 // One plain line per refused start; an event delivered twice logs it once.

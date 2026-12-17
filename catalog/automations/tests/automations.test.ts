@@ -216,6 +216,32 @@ describe("automations: a website hook's event", () => {
     assert.deepEqual((await runsOf(byHook)).map((x) => x.contact_id), [price.contactId]);
   });
 
+  // Issue #367: Tell the team. An Owner approves who is told and the email;
+  // the kernel sends it on each matching hook call, to the team only.
+  test("Tell the team: approved, a hook call emails the team and not the person who called", async () => {
+    const id = await save("automations.notice", "Guide lead to sales", {
+      trigger: { event: "site-hooks.received", filter: { hook: "Guide download" } },
+      team: { addresses: ["sales@example.com"], roles: ["owner"] },
+      subject: "Guide request from {{contact.email|someone}}",
+      text: "Hook: {{event.hook}}\nContact: {{contact.email}}",
+    });
+    const r = await t.act("askNotice", { id }, t.owner);
+    assert.match(r.message, /waits in Approvals/);
+    const ticket = (await t.approvals()).find((a) => a.approvalId === r.approvalId);
+    assert.equal(ticket?.scope, "gate.internal");
+    assert.equal((await t.decide(r.approvalId, "approve")).status, 200);
+    await call("guide-download", { email: "team.reader@example.com", consent: "on" });
+    await t.until("the team's email", async () => (await mails("sales@example.com")).length === 1);
+    const m = (await mails("sales@example.com"))[0].args[0];
+    assert.equal(m.purpose, "internal");
+    assert.equal(m.message.subject, "Guide request from team.reader@example.com");
+    assert.match(m.text, /^Hook: Guide download\nContact: team\.reader@example\.com/);
+    await t.until("the owner's email", async () => (await mails("owner@example.test")).length === 1);
+    // The guide flow emails the caller once; the notice never does.
+    await t.until("the guide email", async () => (await mails("team.reader@example.com")).length === 1);
+    assert.ok((await mails("team.reader@example.com")).every((e) => e.args[0].purpose !== "internal"));
+  });
+
   test("a call with a phone number only starts the flow and sends no email", async () => {
     const id = await t.saveContact({ name: "Phone Person", email: "phone.person@example.com", phone: "+12025550191", consent: true });
     const p = await call("guide-download", { phone: "+12025550191" });
