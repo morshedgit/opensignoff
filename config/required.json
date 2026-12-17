@@ -101,6 +101,12 @@
       "name": "OS_EMAIL"
     }
   ],
+  "backup_bucket": [
+    {
+      "binding": "OS_BACKUP_BUCKET",
+      "bucket_name": "{instance}-backups"
+    }
+  ],
   "triggers": {
     "crons": [
       "* * * * *"
@@ -146,7 +152,7 @@
     "TicketWorkflow",
     "WorkflowsStub"
   ],
-  "contract_digest": "71bd9de3dba9668ac1e9ee3e31036194fff0559c8516f5716b6c99142c4b7d37",
+  "contract_digest": "e806c5ee02230445fe75f7c37864234bd647fc76080b43bb4a2e2088e1123838",
   "test_only_names": [
     "SPIKE_ROUTES",
     "FAKE_CORE_ON",
@@ -157,6 +163,7 @@
     "TEST_GATEWAY_TIMEOUT_MS",
     "TEST_FORM_LIMITS",
     "TEST_INBOUND_LIMITS",
+    "TEST_BACKUP_PART_BYTES",
     "TEST_APPROVALS_LIST_LIMIT"
   ]
 }

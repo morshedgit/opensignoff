@@ -79,7 +79,7 @@ import {
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-7PAQMC5U.js";
+} from "./shared-SAIGHCP7.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -110,7 +110,7 @@ function answerOf(result) {
 
 // worker/kernel/wrapper.ts
 var WRAPPER_MODULE = "_os_host.js";
-var WRAPPER_VERSION = "w2";
+var WRAPPER_VERSION = "w4";
 var FACET_CLASS = "PluginFacet";
 var DESCRIBE_ENTRYPOINT = "Describe";
 function wrapperSource(pluginModule) {
@@ -126,6 +126,7 @@ export class ${DESCRIBE_ENTRYPOINT} extends WorkerEntrypoint {
       actions: keys(plugin?.actions),
       events: keys(plugin?.events),
       crons: keys(plugin?.crons),
+      backup: keys(plugin?.backup),
     };
   }
 }
@@ -142,9 +143,75 @@ export class ${FACET_CLASS} extends DurableObject {
 
   osTables() {
     return this.ctx.storage.sql
-      .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' AND name <> '_os_restore' ORDER BY name")
       .toArray()
       .map((r) => r.name);
+  }
+
+  osDumpSchema() {
+    return this.ctx.storage.sql
+      .exec("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE '_cf_%' AND tbl_name <> '_os_restore' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, name")
+      .toArray();
+  }
+
+  // A page of one table, cut at limit rows or about maxBytes, by rowid; a
+  // table WITHOUT ROWID is read by offset.
+  osDump(table, after, limit, maxBytes) {
+    const sql = this.ctx.storage.sql;
+    const q = '"' + String(table).replace(/"/g, '""') + '"';
+    let cursor;
+    let byRowid = true;
+    try {
+      cursor = sql.exec("SELECT rowid AS _os_rowid, * FROM " + q + " WHERE rowid > ? ORDER BY rowid LIMIT ?", after, limit);
+    } catch {
+      byRowid = false;
+      cursor = sql.exec("SELECT * FROM " + q + " LIMIT ? OFFSET ?", limit, after);
+    }
+    const cols = cursor.columnNames.filter((c, i) => !(byRowid && i === 0));
+    const rows = [];
+    let size = 0;
+    let last = after;
+    for (const raw of cursor.raw()) {
+      const row = byRowid ? raw.slice(1) : raw;
+      for (const v of row) size += typeof v === "string" ? v.length * 2 : v instanceof ArrayBuffer ? v.byteLength : 8;
+      rows.push(row);
+      last = byRowid ? raw[0] : last + 1;
+      if (size >= maxBytes) break;
+    }
+    const done = rows.length < limit && size < maxBytes;
+    return { cols, rows, next: done ? null : last };
+  }
+
+  // A restore: the schema (into an empty database), then rows, in one
+  // transaction. "marker" names one record of one part: a record already
+  // loaded (the part replayed after an interruption) is not loaded twice.
+  // The markers are in _os_restore, which the dump leaves out and
+  // osRestoreDone drops when the restore ends.
+  osLoad(schema, table, cols, rows, marker) {
+    const storage = this.ctx.storage;
+    storage.transactionSync(() => {
+      for (const s of schema ?? []) storage.sql.exec(s);
+      if (table === null || rows.length === 0) return;
+      if (marker) {
+        storage.sql.exec("CREATE TABLE IF NOT EXISTS _os_restore (k TEXT PRIMARY KEY)");
+        if (storage.sql.exec("SELECT 1 FROM _os_restore WHERE k = ?", marker).toArray().length) return;
+        storage.sql.exec("INSERT INTO _os_restore (k) VALUES (?)", marker);
+      }
+      const q = '"' + String(table).replace(/"/g, '""') + '"';
+      const names = cols.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(", ");
+      const stmt = "INSERT INTO " + q + " (" + names + ") VALUES (" + cols.map(() => "?").join(", ") + ")";
+      for (const r of rows) storage.sql.exec(stmt, ...r);
+    });
+  }
+
+  osRestoreDone() {
+    this.ctx.storage.sql.exec("DROP TABLE IF EXISTS _os_restore");
+  }
+
+  async osBackup(op, input, meta, env) {
+    const handlers = plugin.backup ?? {};
+    if (!Object.hasOwn(handlers, op) || typeof handlers[op] !== "function") throw new Error("no backup handler " + op);
+    return await handlers[op](input, this.osContext(meta, env));
   }
 
   osContext(meta, env) {
@@ -189,6 +256,7 @@ export class ${FACET_CLASS} extends DurableObject {
 
 // worker/kernel/supervisor.ts
 var FACET = "app";
+var BACKUP_HANDLERS = ["delete", "get", "list", "put"];
 var COMPAT_DATE = "2026-11-25";
 async function bundleHash(bundle) {
   const entries = Object.keys(bundle).sort().map((k) => [k, bundle[k]]);
@@ -316,6 +384,14 @@ var PluginSupervisor = class extends DurableObject {
   }
   #row() {
     return this.ctx.storage.sql.exec("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
+  }
+  // The kept version of an uninstalled plugin, as an install row, for the
+  // facet's code only (issue #351).
+  #keptRow() {
+    const k = this.#kept();
+    if (!k) return null;
+    const v = this.ctx.storage.sql.exec("SELECT bundle, installed_at FROM _os_versions WHERE hash = ?", k.hash).toArray()[0];
+    return v ? { name: k.name, version: k.version, bundle: v.bundle, hash: k.hash, installed_at: v.installed_at } : null;
   }
   #kept() {
     const r = this.ctx.storage.sql.exec("SELECT * FROM _os_uninstalled WHERE id = 1").toArray()[0];
@@ -714,7 +790,7 @@ var PluginSupervisor = class extends DurableObject {
     const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
-      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? meta.inbound ?? "public" : null);
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? { auth: meta.inbound ?? "public", ...meta.via ? { via: meta.via } : {} } : null);
       t2 = Date.now();
       return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
     });
@@ -760,8 +836,9 @@ var PluginSupervisor = class extends DurableObject {
   // held, and for a public call `public: true`. The answer is checked here
   // (inbound.ts answerOf); `ms` is the plugin's time. Never throws: a
   // refusal, a throw or a timeout comes back as a reason, with the detail
-  // for the plugin log only.
-  async callInbound(request, timeoutMs) {
+  // for the plugin log only. `via` "same-deploy" (issue #361): inbound.ts
+  // let in a call from code in the same deploy; the request says key.
+  async callInbound(request, timeoutMs, via) {
     const manifest = this.#current()?.manifest;
     const decl = manifest?.inbound;
     if (!manifest || !decl || !effectiveScopes(manifest.scopes).includes("inbound.receive")) return { ok: false, reason: "unreachable", detail: "the plugin declares no inbound action, or does not hold inbound.receive" };
@@ -770,7 +847,7 @@ var PluginSupervisor = class extends DurableObject {
     let timer;
     const timeout = new Promise((resolve) => timer = setTimeout(() => resolve("timeout"), timeoutMs));
     try {
-      const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind }), timeout]);
+      const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind, ...via ? { via } : {} }), timeout]);
       const ms = Date.now() - t0;
       if (r === "timeout") return { ok: false, reason: "timeout", detail: `the action ${decl.action} did not answer within ${timeoutMs} ms`, ms };
       if (!r.ok) return { ok: false, reason: r.status === 400 ? "input" : "failed", detail: r.errors ? `${r.error}: ${JSON.stringify(r.errors).slice(0, 1e3)}` : r.error, ms };
@@ -781,6 +858,94 @@ var PluginSupervisor = class extends DurableObject {
     } finally {
       clearTimeout(timer);
     }
+  }
+  // ---------------------------------------------------------------------
+  // Backups (issue #351, backups.ts). The kernel reads and restores this
+  // supervisor's records and the plugin's database page by page; a
+  // destination plugin's handlers run with stubs that may transfer.
+  // ---------------------------------------------------------------------
+  backupState() {
+    const sql = this.ctx.storage.sql;
+    if (this.#preview()) return { install: null, versions: [], migrations: [], uninstalled: null };
+    return {
+      install: sql.exec("SELECT name, version, bundle, hash, installed_at FROM _os_install WHERE id = 1").toArray()[0] ?? null,
+      versions: sql.exec("SELECT hash, version, bundle, installed_at, code_migrations FROM _os_versions ORDER BY installed_at, hash").toArray(),
+      migrations: sql.exec("SELECT name, sha256, applied_at FROM _os_migrations ORDER BY name").toArray(),
+      uninstalled: sql.exec("SELECT name, version, hash, uninstalled_at, delete_after FROM _os_uninstalled WHERE id = 1").toArray()[0] ?? null
+    };
+  }
+  // The plugin's database: its schema, and one page of a table. Null when
+  // there is no database to read (no install and nothing kept).
+  async backupSchema() {
+    if (!this.#row() && !this.#keptRow()) return null;
+    return this.#facet().osDumpSchema();
+  }
+  async backupDump(table, after, limit, maxBytes) {
+    return this.#facet().osDump(table, after, limit, maxBytes);
+  }
+  // A restore into a workspace where this plugin has nothing: the records
+  // first, then the schema of its database. Refused when anything else is
+  // here; the same state already here (the part replayed after an
+  // interruption) counts as done, with the schema made if it is missing.
+  async restoreState(state, schema) {
+    let out = { ok: true };
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const sql = this.ctx.storage.sql;
+      const here = this.backupState();
+      const same = JSON.stringify(here.install) === JSON.stringify(state.install) && JSON.stringify(here.uninstalled) === JSON.stringify(state.uninstalled) && here.versions.length === state.versions.length && here.migrations.length === state.migrations.length;
+      if (same && (here.install || here.uninstalled)) {
+        try {
+          if (schema.length && (await this.#facet().osTables()).length === 0) await this.#facet().osLoad(schema, null, [], []);
+        } catch (err) {
+          out = { ok: false, error: `its database schema could not be created: ${errorMessage(err)}` };
+        }
+        return;
+      }
+      const busy = sql.exec("SELECT (SELECT COUNT(*) FROM _os_install) + (SELECT COUNT(*) FROM _os_uninstalled) + (SELECT COUNT(*) FROM _os_preview) AS n").one().n;
+      if (busy > 0) {
+        out = { ok: false, error: "this plugin already has an install or kept data here" };
+        return;
+      }
+      this.ctx.facets.delete(FACET);
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("DELETE FROM _os_migrations");
+        sql.exec("DELETE FROM _os_versions");
+        sql.exec("DELETE FROM _os_code");
+        for (const v of state.versions) sql.exec("INSERT INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)", v.hash, v.version, v.bundle, v.installed_at, v.code_migrations);
+        for (const m of state.migrations) sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", m.name, m.sha256, m.applied_at);
+        const i = state.install;
+        if (i) sql.exec("INSERT INTO _os_install (id, name, version, bundle, hash, installed_at) VALUES (1, ?, ?, ?, ?, ?)", i.name, i.version, i.bundle, i.hash, i.installed_at);
+        const u = state.uninstalled;
+        if (u) sql.exec("INSERT INTO _os_uninstalled (id, name, version, hash, uninstalled_at, delete_after) VALUES (1, ?, ?, ?, ?, ?)", u.name, u.version, u.hash, u.uninstalled_at, u.delete_after);
+      });
+      this.#loaded = null;
+      if (state.uninstalled) await this.ctx.storage.setAlarm(Math.max(Date.parse(state.uninstalled.delete_after), Date.now() + 1e3));
+      try {
+        if (schema.length) await this.#facet().osLoad(schema, null, [], []);
+      } catch (err) {
+        out = { ok: false, error: `its database schema could not be created: ${errorMessage(err)}` };
+      }
+    });
+    return out;
+  }
+  // `marker` names the record: one already loaded is not loaded again.
+  async restoreRows(table, cols, rows, marker) {
+    await this.#facet().osLoad(null, table, cols, rows, marker);
+  }
+  // The restore ended: the markers go.
+  async restoreDone() {
+    if (!this.#row() && !this.#keptRow()) return;
+    await this.#facet().osRestoreDone();
+  }
+  // One backup handler of a destination plugin (put, get, list, delete),
+  // with stubs whose HTTP.transfer works for this call alone. `check`
+  // (issue #353): the connection check before a place is approved, whose
+  // transfer may only read (GET or HEAD).
+  async callBackup(op, input, opts = {}) {
+    const m = this.#current()?.manifest;
+    if (!m || !effectiveScopes(m.scopes).includes("backup.destination")) throw new Error("the plugin is not installed or does not hold backup.destination");
+    if (!BACKUP_HANDLERS.includes(op)) throw new Error(`no backup handler ${op}`);
+    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, false, void 0, null, opts.check ? "check" : "backup")));
   }
   // Issue #296: an experience frame's code, with the facts the frame needs.
   // Null when the plugin or the experience is not installed.
@@ -882,7 +1047,7 @@ var PluginSupervisor = class extends DurableObject {
     return this.ctx.facets.get(FACET, async () => {
       let worker = this.#next;
       if (!worker) {
-        const row = this.#row();
+        const row = this.#row() ?? this.#keptRow();
         if (!row) throw new Error("plugin is not installed");
         const bundle = JSON.parse(row.bundle);
         const stored = this.ctx.storage.sql.exec("SELECT code FROM _os_code WHERE hash = ?", row.hash).toArray()[0];
@@ -941,8 +1106,9 @@ var PluginSupervisor = class extends DurableObject {
   // is the running call the stubs belong to (see #calls).
   // `inbound` (issue #341): the call is a call from outside to the inbound
   // action, let in by a key or as a public call; the stubs carry
-  // invokedBy "inbound" and inboundAuth.
-  #stubs(manifest, call, cause = null, actor = null, startedBy = null, readOnly = false, consentCaller, inbound = null) {
+  // invokedBy "inbound" and inboundAuth, and via "same-deploy" for a call
+  // from code in the same deploy (issue #361).
+  #stubs(manifest, call, cause = null, actor = null, startedBy = null, readOnly = false, consentCaller, inbound = null, backup = null) {
     const loopback = this.ctx.exports;
     const env = {};
     const p = this.#preview();
@@ -955,6 +1121,7 @@ var PluginSupervisor = class extends DurableObject {
       bindings = readOnly ? readOnlyBindings(manifest.scopes) : bindingsFor(manifest.scopes);
       if (fromCache) loaded.bindings.set(readOnly, bindings);
     }
+    if (backup) bindings = bindings.HTTP?.includes("transfer") ? { HTTP: ["transfer"] } : {};
     for (const [binding, methods] of Object.entries(bindings)) {
       const cls = classes[binding];
       if (!cls) throw new Error(`no kernel stub for binding ${binding}`);
@@ -965,8 +1132,9 @@ var PluginSupervisor = class extends DurableObject {
           cause,
           actor,
           ...startedBy ? { startedBy } : {},
-          ...inbound ? { invokedBy: "inbound", inboundAuth: inbound } : {},
+          ...inbound ? { invokedBy: "inbound", inboundAuth: inbound.auth, ...inbound.via ? { via: inbound.via } : {} } : {},
           ...consentCaller ? { consentCaller } : {},
+          ...backup ? { backupCall: backup === "check" ? "check" : true } : {},
           call,
           ...p ? { preview: previewName(p.previewId) } : {}
         }
@@ -997,6 +1165,10 @@ function shapeProblem(manifest, shape) {
   const crons = (manifest.crons ?? []).map((c) => c.name).sort();
   const cronHandlers = shape.crons ?? [];
   if (crons.join(",") !== [...cronHandlers].sort().join(",")) return `worker.ts crons handlers (${cronHandlers.join(", ")}) do not match manifest crons (${crons.join(", ")})`;
+  const backup = [...shape.backup ?? []].sort().join(",");
+  if (effectiveScopes(manifest.scopes).includes("backup.destination")) {
+    if (backup !== BACKUP_HANDLERS.join(",")) return `worker.ts must export backup handlers ${BACKUP_HANDLERS.join(", ")} for the scope backup.destination (it has: ${backup || "none"})`;
+  } else if (backup !== "") return "worker.ts exports backup handlers but the manifest does not hold backup.destination";
   return null;
 }
 

@@ -2749,7 +2749,7 @@ is not a problem with esbuild. You need to fix your environment instead.
         }
         throwSyntaxError(bytes, i4);
       }
-      var quote = JSON.stringify;
+      var quote2 = JSON.stringify;
       var buildLogLevelDefault = "warning";
       var transformLogLevelDefault = "silent";
       function validateAndJoinStringArray(values, what) {
@@ -2784,13 +2784,13 @@ is not a problem with esbuild. You need to fix your environment instead.
         keys[key + ""] = true;
         if (value === void 0) return void 0;
         let mustBe = mustBeFn(value);
-        if (mustBe !== null) throw new Error(`${quote(key)} must be ${mustBe}`);
+        if (mustBe !== null) throw new Error(`${quote2(key)} must be ${mustBe}`);
         return value;
       }
       function checkForInvalidFlags(object, keys, where) {
         for (let key in object) {
           if (!(key in keys)) {
-            throw new Error(`Invalid option ${where}: ${quote(key)}`);
+            throw new Error(`Invalid option ${where}: ${quote2(key)}`);
           }
         }
       }
@@ -2815,7 +2815,7 @@ is not a problem with esbuild. You need to fix your environment instead.
             if (typeof value === "string" || value === false) {
               validated[key] = value;
             } else {
-              throw new Error(`Expected ${quote(key)} in mangle cache to map to either a string or false`);
+              throw new Error(`Expected ${quote2(key)} in mangle cache to map to either a string or false`);
             }
           }
         }
@@ -2832,7 +2832,7 @@ is not a problem with esbuild. You need to fix your environment instead.
       }
       function validateStringValue(value, what, key) {
         if (typeof value !== "string") {
-          throw new Error(`Expected value for ${what}${key !== void 0 ? " " + quote(key) : ""} to be a string, got ${typeof value} instead`);
+          throw new Error(`Expected value for ${what}${key !== void 0 ? " " + quote2(key) : ""} to be a string, got ${typeof value} instead`);
         }
         return value;
       }
@@ -2914,7 +2914,7 @@ is not a problem with esbuild. You need to fix your environment instead.
           for (let key in supported) {
             if (key.indexOf("=") >= 0) throw new Error(`Invalid supported: ${key}`);
             const value = supported[key];
-            if (typeof value !== "boolean") throw new Error(`Expected value for supported ${quote(key)} to be a boolean, got ${typeof value} instead`);
+            if (typeof value !== "boolean") throw new Error(`Expected value for supported ${quote2(key)} to be a boolean, got ${typeof value} instead`);
             flags.push(`--supported:${key}=${value}`);
           }
         }
@@ -3178,7 +3178,7 @@ is not a problem with esbuild. You need to fix your environment instead.
             isFirstPacket = false;
             let binaryVersion = String.fromCharCode(...bytes);
             if (binaryVersion !== "0.28.1") {
-              throw new Error(`Cannot start service: Host version "${"0.28.1"}" does not match binary version ${quote(binaryVersion)}`);
+              throw new Error(`Cannot start service: Host version "${"0.28.1"}" does not match binary version ${quote2(binaryVersion)}`);
             }
             return;
           }
@@ -3621,7 +3621,7 @@ is not a problem with esbuild. You need to fix your environment instead.
           try {
             let setup = getFlag(item, keys, "setup", mustBeFunction);
             if (typeof setup !== "function") throw new Error(`Plugin is missing a setup function`);
-            checkForInvalidFlags(item, keys, `on plugin ${quote(name)}`);
+            checkForInvalidFlags(item, keys, `on plugin ${quote2(name)}`);
             let plugin = {
               name,
               onStart: false,
@@ -3693,7 +3693,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 let keys2 = {};
                 let filter = getFlag(options, keys2, "filter", mustBeRegExp);
                 let namespace = getFlag(options, keys2, "namespace", mustBeString);
-                checkForInvalidFlags(options, keys2, `in onResolve() call for plugin ${quote(name)}`);
+                checkForInvalidFlags(options, keys2, `in onResolve() call for plugin ${quote2(name)}`);
                 if (filter == null) throw new Error(`onResolve() call is missing a filter`);
                 let id = nextCallbackID++;
                 onResolveCallbacks[id] = { name, callback, note: registeredNote };
@@ -3705,7 +3705,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 let keys2 = {};
                 let filter = getFlag(options, keys2, "filter", mustBeRegExp);
                 let namespace = getFlag(options, keys2, "namespace", mustBeString);
-                checkForInvalidFlags(options, keys2, `in onLoad() call for plugin ${quote(name)}`);
+                checkForInvalidFlags(options, keys2, `in onLoad() call for plugin ${quote2(name)}`);
                 if (filter == null) throw new Error(`onLoad() call is missing a filter`);
                 let id = nextCallbackID++;
                 onLoadCallbacks[id] = { name, callback, note: registeredNote };
@@ -3729,11 +3729,11 @@ is not a problem with esbuild. You need to fix your environment instead.
             try {
               let result = yield callback();
               if (result != null) {
-                if (typeof result !== "object") throw new Error(`Expected onStart() callback in plugin ${quote(name)} to return an object`);
+                if (typeof result !== "object") throw new Error(`Expected onStart() callback in plugin ${quote2(name)} to return an object`);
                 let keys = {};
                 let errors = getFlag(result, keys, "errors", mustBeArray);
                 let warnings = getFlag(result, keys, "warnings", mustBeArray);
-                checkForInvalidFlags(result, keys, `from onStart() callback in plugin ${quote(name)}`);
+                checkForInvalidFlags(result, keys, `from onStart() callback in plugin ${quote2(name)}`);
                 if (errors != null) response.errors.push(...sanitizeMessages(errors, "errors", details, name, void 0));
                 if (warnings != null) response.warnings.push(...sanitizeMessages(warnings, "warnings", details, name, void 0));
               }
@@ -3758,7 +3758,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 with: request.with
               });
               if (result != null) {
-                if (typeof result !== "object") throw new Error(`Expected onResolve() callback in plugin ${quote(name)} to return an object`);
+                if (typeof result !== "object") throw new Error(`Expected onResolve() callback in plugin ${quote2(name)} to return an object`);
                 let keys = {};
                 let pluginName = getFlag(result, keys, "pluginName", mustBeString);
                 let path = getFlag(result, keys, "path", mustBeString);
@@ -3771,7 +3771,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 let warnings = getFlag(result, keys, "warnings", mustBeArray);
                 let watchFiles = getFlag(result, keys, "watchFiles", mustBeArrayOfStrings);
                 let watchDirs = getFlag(result, keys, "watchDirs", mustBeArrayOfStrings);
-                checkForInvalidFlags(result, keys, `from onResolve() callback in plugin ${quote(name)}`);
+                checkForInvalidFlags(result, keys, `from onResolve() callback in plugin ${quote2(name)}`);
                 response.id = id2;
                 if (pluginName != null) response.pluginName = pluginName;
                 if (path != null) response.path = path;
@@ -3806,7 +3806,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 with: request.with
               });
               if (result != null) {
-                if (typeof result !== "object") throw new Error(`Expected onLoad() callback in plugin ${quote(name)} to return an object`);
+                if (typeof result !== "object") throw new Error(`Expected onLoad() callback in plugin ${quote2(name)} to return an object`);
                 let keys = {};
                 let pluginName = getFlag(result, keys, "pluginName", mustBeString);
                 let contents = getFlag(result, keys, "contents", mustBeStringOrUint8Array);
@@ -3817,7 +3817,7 @@ is not a problem with esbuild. You need to fix your environment instead.
                 let warnings = getFlag(result, keys, "warnings", mustBeArray);
                 let watchFiles = getFlag(result, keys, "watchFiles", mustBeArrayOfStrings);
                 let watchDirs = getFlag(result, keys, "watchDirs", mustBeArrayOfStrings);
-                checkForInvalidFlags(result, keys, `from onLoad() callback in plugin ${quote(name)}`);
+                checkForInvalidFlags(result, keys, `from onLoad() callback in plugin ${quote2(name)}`);
                 response.id = id2;
                 if (pluginName != null) response.pluginName = pluginName;
                 if (contents instanceof Uint8Array) response.contents = contents;
@@ -3850,11 +3850,11 @@ is not a problem with esbuild. You need to fix your environment instead.
                 try {
                   const value = yield callback(result);
                   if (value != null) {
-                    if (typeof value !== "object") throw new Error(`Expected onEnd() callback in plugin ${quote(name)} to return an object`);
+                    if (typeof value !== "object") throw new Error(`Expected onEnd() callback in plugin ${quote2(name)} to return an object`);
                     let keys = {};
                     let errors = getFlag(value, keys, "errors", mustBeArray);
                     let warnings = getFlag(value, keys, "warnings", mustBeArray);
-                    checkForInvalidFlags(value, keys, `from onEnd() callback in plugin ${quote(name)}`);
+                    checkForInvalidFlags(value, keys, `from onEnd() callback in plugin ${quote2(name)}`);
                     if (errors != null) newErrors = sanitizeMessages(errors, "errors", details, name, void 0);
                     if (warnings != null) newWarnings = sanitizeMessages(warnings, "warnings", details, name, void 0);
                   }
@@ -4090,7 +4090,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
       function sanitizeStringArray(values, property) {
         const result = [];
         for (const value of values) {
-          if (typeof value !== "string") throw new Error(`${quote(property)} must be an array of strings`);
+          if (typeof value !== "string") throw new Error(`${quote2(property)} must be an array of strings`);
           result.push(value);
         }
         return result;
@@ -4099,7 +4099,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
         const result = /* @__PURE__ */ Object.create(null);
         for (const key in map) {
           const value = map[key];
-          if (typeof value !== "string") throw new Error(`key ${quote(key)} in object ${quote(property)} must be a string`);
+          if (typeof value !== "string") throw new Error(`key ${quote2(key)} in object ${quote2(property)} must be a string`);
           result[key] = value;
         }
         return result;
@@ -4401,7 +4401,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                     const id = this.mem.getUint32(addr, true);
                     return this._values[id];
                   };
-                  const storeValue = (addr, v) => {
+                  const storeValue2 = (addr, v) => {
                     const nanHead = 2146959360;
                     if (typeof v === "number" && v !== 0) {
                       if (isNaN(v)) {
@@ -4562,14 +4562,14 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                       // func stringVal(value string) ref
                       "syscall/js.stringVal": (sp) => {
                         sp >>>= 0;
-                        storeValue(sp + 24, loadString(sp + 8));
+                        storeValue2(sp + 24, loadString(sp + 8));
                       },
                       // func valueGet(v ref, p string) ref
                       "syscall/js.valueGet": (sp) => {
                         sp >>>= 0;
                         const result = Reflect.get(loadValue(sp + 8), loadString(sp + 16));
                         sp = this._inst.exports.getsp() >>> 0;
-                        storeValue(sp + 32, result);
+                        storeValue2(sp + 32, result);
                       },
                       // func valueSet(v ref, p string, x ref)
                       "syscall/js.valueSet": (sp) => {
@@ -4584,7 +4584,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                       // func valueIndex(v ref, i int) ref
                       "syscall/js.valueIndex": (sp) => {
                         sp >>>= 0;
-                        storeValue(sp + 24, Reflect.get(loadValue(sp + 8), getInt64(sp + 16)));
+                        storeValue2(sp + 24, Reflect.get(loadValue(sp + 8), getInt64(sp + 16)));
                       },
                       // valueSetIndex(v ref, i int, x ref)
                       "syscall/js.valueSetIndex": (sp) => {
@@ -4600,11 +4600,11 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                           const args = loadSliceOfValues(sp + 32);
                           const result = Reflect.apply(m, v, args);
                           sp = this._inst.exports.getsp() >>> 0;
-                          storeValue(sp + 56, result);
+                          storeValue2(sp + 56, result);
                           this.mem.setUint8(sp + 64, 1);
                         } catch (err2) {
                           sp = this._inst.exports.getsp() >>> 0;
-                          storeValue(sp + 56, err2);
+                          storeValue2(sp + 56, err2);
                           this.mem.setUint8(sp + 64, 0);
                         }
                       },
@@ -4616,11 +4616,11 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                           const args = loadSliceOfValues(sp + 16);
                           const result = Reflect.apply(v, void 0, args);
                           sp = this._inst.exports.getsp() >>> 0;
-                          storeValue(sp + 40, result);
+                          storeValue2(sp + 40, result);
                           this.mem.setUint8(sp + 48, 1);
                         } catch (err2) {
                           sp = this._inst.exports.getsp() >>> 0;
-                          storeValue(sp + 40, err2);
+                          storeValue2(sp + 40, err2);
                           this.mem.setUint8(sp + 48, 0);
                         }
                       },
@@ -4632,11 +4632,11 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                           const args = loadSliceOfValues(sp + 16);
                           const result = Reflect.construct(v, args);
                           sp = this._inst.exports.getsp() >>> 0;
-                          storeValue(sp + 40, result);
+                          storeValue2(sp + 40, result);
                           this.mem.setUint8(sp + 48, 1);
                         } catch (err2) {
                           sp = this._inst.exports.getsp() >>> 0;
-                          storeValue(sp + 40, err2);
+                          storeValue2(sp + 40, err2);
                           this.mem.setUint8(sp + 48, 0);
                         }
                       },
@@ -4649,7 +4649,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                       "syscall/js.valuePrepareString": (sp) => {
                         sp >>>= 0;
                         const str3 = encoder.encode(String(loadValue(sp + 8)));
-                        storeValue(sp + 16, str3);
+                        storeValue2(sp + 16, str3);
                         setInt64(sp + 24, str3.length);
                       },
                       // valueLoadString(v ref, b []byte)
@@ -5053,14 +5053,14 @@ var require_resolve_uri_umd = __commonJS({
         return path.slice(0, index + 1);
       }
       function mergePaths(url, base2) {
-        normalizePath2(base2, base2.type);
+        normalizePath3(base2, base2.type);
         if (url.path === "/") {
           url.path = base2.path;
         } else {
           url.path = stripPathFilename(base2.path) + url.path;
         }
       }
-      function normalizePath2(url, type) {
+      function normalizePath3(url, type) {
         const rel = type <= 4;
         const pieces = url.path.split("/");
         let pointer2 = 1;
@@ -5127,7 +5127,7 @@ var require_resolve_uri_umd = __commonJS({
           if (baseType > inputType)
             inputType = baseType;
         }
-        normalizePath2(url, inputType);
+        normalizePath3(url, inputType);
         const queryHash = url.query + url.hash;
         switch (inputType) {
           // This is impossible, because of the empty checks at the start of the function.
@@ -6242,6 +6242,7 @@ var KERNEL_ENV_NAMES = [
   "EVENT_DELIVERY",
   "DB",
   "FILES",
+  "BACKUP_BUCKET",
   "VAULT_KEY",
   "SETUP_TOKEN",
   "PUBLIC_ORIGIN",
@@ -6382,7 +6383,8 @@ var manifest_schema_default = {
           "media.import",
           "media.fields",
           "media.write",
-          "inbound.receive"
+          "inbound.receive",
+          "backup.destination"
         ]
       }
     },
@@ -6442,6 +6444,32 @@ var manifest_schema_default = {
                 description: 'the word sent before the secret, such as Bearer, Basic or Token, or "" for the secret alone. Omitted: Bearer in the Authorization header, nothing in any other header. The secret is sent as connected (for Basic, connect the base64 of user:password).',
                 type: "string",
                 pattern: "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
+              },
+              kind: {
+                description: "Added since 0.7 (issue #353). Omitted: the secret is sent in a header as connected. s3-sigv4: the Owner connects an access key id, a secret, a region and a service, and the gateway signs each request with AWS Signature Version 4 (S3 and S3-compatible storage). Not with header or scheme.",
+                enum: [
+                  "s3-sigv4"
+                ]
+              },
+              oauth2: {
+                description: "An OAuth 2.0 credential (added since 0.7, issue #352): the Owner connects a client id, client secret and refresh token; the gateway gets a short-lived access token from tokenUrl when it is missing, about to expire or refused with 401, and sends that. The plugin never sees any of them. clientAuth: how the client id and secret go to tokenUrl, in the form body (default) or as HTTP Basic.",
+                type: "object",
+                required: [
+                  "tokenUrl"
+                ],
+                additionalProperties: false,
+                properties: {
+                  tokenUrl: {
+                    type: "string",
+                    maxLength: 500
+                  },
+                  clientAuth: {
+                    enum: [
+                      "body",
+                      "basic"
+                    ]
+                  }
+                }
               }
             }
           }
@@ -8990,6 +9018,18 @@ var scopes_default = {
       requiresApproval: false,
       title: "Receive calls from outside",
       consent: "Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here."
+    },
+    {
+      name: "backup.destination",
+      binding: "HTTP",
+      methods: [
+        "transfer"
+      ],
+      implies: [],
+      effect: "write",
+      requiresApproval: false,
+      title: "Store your encrypted backups",
+      consent: "Store the workspace's backups at its listed web addresses, once an Owner approves it as the backup destination. It gets only encrypted files it cannot read, and can upload, list, download and delete its own backups there. After that one approval, scheduled backups go without asking; a change of its addresses or of where it stores them needs approval again."
     }
   ]
 };
@@ -9147,46 +9187,46 @@ function check(schema, v, path, root, errors) {
     return;
   }
   const s3 = schema;
-  const fail = (keyword, message4, at = path) => errors.push({ keyword, path: at, message: message4 });
+  const fail2 = (keyword, message4, at = path) => errors.push({ keyword, path: at, message: message4 });
   if (typeof s3.$ref === "string") check(resolve(s3.$ref, root), v, path, root, errors);
   if (typeof s3.type === "string" && !matchesType(v, s3.type)) {
-    fail("type", `must be ${s3.type}, got ${typeOf(v)}`);
+    fail2("type", `must be ${s3.type}, got ${typeOf(v)}`);
     return;
   }
-  if (Array.isArray(s3.enum) && !s3.enum.some((e3) => deepEqual(e3, v))) fail("enum", `must be one of ${s3.enum.map((e3) => JSON.stringify(e3)).join(", ")}`);
-  if (Object.hasOwn(s3, "const") && !deepEqual(s3.const, v)) fail("const", `must be ${JSON.stringify(s3.const)}`);
+  if (Array.isArray(s3.enum) && !s3.enum.some((e3) => deepEqual(e3, v))) fail2("enum", `must be one of ${s3.enum.map((e3) => JSON.stringify(e3)).join(", ")}`);
+  if (Object.hasOwn(s3, "const") && !deepEqual(s3.const, v)) fail2("const", `must be ${JSON.stringify(s3.const)}`);
   if (typeof v === "string") {
     const length2 = [...v].length;
-    if (typeof s3.minLength === "number" && length2 < s3.minLength) fail("minLength", `must be at least ${s3.minLength} characters`);
-    if (typeof s3.maxLength === "number" && length2 > s3.maxLength) fail("maxLength", `must be at most ${s3.maxLength} characters`);
-    if (typeof s3.pattern === "string" && !new RegExp(s3.pattern, "u").test(v)) fail("pattern", `must match ${s3.pattern}`);
+    if (typeof s3.minLength === "number" && length2 < s3.minLength) fail2("minLength", `must be at least ${s3.minLength} characters`);
+    if (typeof s3.maxLength === "number" && length2 > s3.maxLength) fail2("maxLength", `must be at most ${s3.maxLength} characters`);
+    if (typeof s3.pattern === "string" && !new RegExp(s3.pattern, "u").test(v)) fail2("pattern", `must match ${s3.pattern}`);
   }
   if (typeof v === "number") {
-    if (typeof s3.minimum === "number" && v < s3.minimum) fail("minimum", `must be >= ${s3.minimum}`);
-    if (typeof s3.maximum === "number" && v > s3.maximum) fail("maximum", `must be <= ${s3.maximum}`);
+    if (typeof s3.minimum === "number" && v < s3.minimum) fail2("minimum", `must be >= ${s3.minimum}`);
+    if (typeof s3.maximum === "number" && v > s3.maximum) fail2("maximum", `must be <= ${s3.maximum}`);
   }
   if (Array.isArray(v)) {
-    if (typeof s3.minItems === "number" && v.length < s3.minItems) fail("minItems", `must have at least ${s3.minItems} items`);
-    if (typeof s3.maxItems === "number" && v.length > s3.maxItems) fail("maxItems", `must have at most ${s3.maxItems} items`);
+    if (typeof s3.minItems === "number" && v.length < s3.minItems) fail2("minItems", `must have at least ${s3.minItems} items`);
+    if (typeof s3.maxItems === "number" && v.length > s3.maxItems) fail2("maxItems", `must have at most ${s3.maxItems} items`);
     if (s3.uniqueItems === true) {
       v.forEach((x2, i4) => {
-        if (v.findIndex((y) => deepEqual(x2, y)) !== i4) fail("uniqueItems", "duplicate item", pointer(path, i4));
+        if (v.findIndex((y) => deepEqual(x2, y)) !== i4) fail2("uniqueItems", "duplicate item", pointer(path, i4));
       });
     }
     if (s3.items !== void 0) v.forEach((x2, i4) => check(s3.items, x2, pointer(path, i4), root, errors));
   }
   if (isObject(v)) {
     const keys = Object.keys(v);
-    if (typeof s3.minProperties === "number" && keys.length < s3.minProperties) fail("minProperties", `must have at least ${s3.minProperties} properties`);
-    if (typeof s3.maxProperties === "number" && keys.length > s3.maxProperties) fail("maxProperties", `must have at most ${s3.maxProperties} properties`);
+    if (typeof s3.minProperties === "number" && keys.length < s3.minProperties) fail2("minProperties", `must have at least ${s3.minProperties} properties`);
+    if (typeof s3.maxProperties === "number" && keys.length > s3.maxProperties) fail2("maxProperties", `must have at most ${s3.maxProperties} properties`);
     if (Array.isArray(s3.required)) {
-      for (const k2 of s3.required) if (!Object.hasOwn(v, k2)) fail("required", `missing required property "${k2}"`);
+      for (const k2 of s3.required) if (!Object.hasOwn(v, k2)) fail2("required", `missing required property "${k2}"`);
     }
     const props = isObject(s3.properties) ? s3.properties : {};
     for (const k2 of keys) {
       if (Object.hasOwn(props, k2)) check(props[k2], v[k2], pointer(path, k2), root, errors);
       else if (s3.additionalProperties !== void 0) {
-        if (s3.additionalProperties === false) fail("additionalProperties", `property "${k2}" is not allowed`, pointer(path, k2));
+        if (s3.additionalProperties === false) fail2("additionalProperties", `property "${k2}" is not allowed`, pointer(path, k2));
         else check(s3.additionalProperties, v[k2], pointer(path, k2), root, errors);
       }
     }
@@ -9284,13 +9324,13 @@ var fontStackProblem = (stack) => {
   return null;
 };
 var UNREADABLE_FONT = /^(?:wingdings|webdings|symbol\b|flow\b|redacted|libre barcode)/i;
-var rgb = (hex3) => {
-  const h = hex3.slice(1);
+var rgb = (hex5) => {
+  const h = hex5.slice(1);
   const full2 = h.length === 3 ? [...h].map((c2) => c2 + c2).join("") : h;
   return [0, 2, 4].map((i4) => parseInt(full2.slice(i4, i4 + 2), 16));
 };
-var luminance = (hex3) => {
-  const [r3, g, b3] = rgb(hex3).map((c2) => {
+var luminance = (hex5) => {
+  const [r3, g, b3] = rgb(hex5).map((c2) => {
     const s3 = c2 / 255;
     return s3 <= 0.03928 ? s3 / 12.92 : ((s3 + 0.055) / 1.055) ** 2.4;
   });
@@ -9386,7 +9426,7 @@ function softTint(color, base2, w, texts) {
   }
   return full(base2);
 }
-var full = (hex3) => `#${rgb(hex3).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+var full = (hex5) => `#${rgb(hex5).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 function themeVars(t4, mode) {
   const d = DEFAULT_THEME;
   const p = (t4 ?? d).colors[mode];
@@ -9747,7 +9787,20 @@ var SCOPES = scopes_default.scopes;
 var SCOPE_BY_NAME = new Map(SCOPES.map((s3) => [s3.name, s3]));
 var CORE_EVENTS = scopes_default.coreEvents;
 var RESERVED_NAMES = scopes_default.reservedNames;
+var SIGV4_SCHEME = "AWS4-HMAC-SHA256";
+function oauth2TokenUrlProblem(tokenUrl) {
+  let url;
+  try {
+    url = new URL(tokenUrl);
+  } catch {
+    return "tokenUrl is not a URL";
+  }
+  if (url.protocol !== "https:") return "tokenUrl must be an https address";
+  if (url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "") return "tokenUrl must have no port, user info or fragment";
+  return null;
+}
 function credentialWire(cred) {
+  if (cred.kind === "s3-sigv4") return { header: "authorization", scheme: SIGV4_SCHEME };
   const header = (cred.header ?? "Authorization").toLowerCase();
   return { header, scheme: cred.scheme ?? (header === "authorization" ? "Bearer" : "") };
 }
@@ -10319,9 +10372,9 @@ function checkManifest(m, add) {
   const needScope = (scope, path, what) => {
     if (!scopes.has(scope)) add("manifest.scope-missing", F, path, `${what} requires the scope "${scope}"`);
   };
-  const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import");
-  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write and media.import need http.allowedHosts");
-  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write and media.import");
+  const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import") || scopes.has("backup.destination");
+  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write, media.import and backup.destination need http.allowedHosts");
+  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write, media.import and backup.destination");
   for (const [i4, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
       if (!m.http.allowedHosts.some((allowed) => hostCovers(allowed, host))) {
@@ -10331,6 +10384,11 @@ function checkManifest(m, add) {
     if (cred.header !== void 0 && credentialHeaderForbidden(cred.header)) {
       add("manifest.credential-header", F, `/http/credentials/${i4}/header`, `a credential cannot be sent in the ${cred.header} header`);
     }
+    if (cred.kind === "s3-sigv4" && (cred.header !== void 0 || cred.scheme !== void 0 || cred.oauth2 !== void 0)) {
+      add("manifest.credential-kind", F, `/http/credentials/${i4}`, "an s3-sigv4 credential is signed by the gateway in the Authorization header: leave out header, scheme and oauth2");
+    }
+    const tokenProblem = cred.oauth2 ? oauth2TokenUrlProblem(cred.oauth2.tokenUrl) : null;
+    if (tokenProblem) add("manifest.credential-oauth2", F, `/http/credentials/${i4}/oauth2/tokenUrl`, tokenProblem);
   }
   for (const [i4, e3] of (m.events?.emits ?? []).entries()) {
     if (!e3.type.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `/events/emits/${i4}/type`, `emitted event types start with "${m.name}."`);
@@ -11137,7 +11195,7 @@ function validateUpgrade(installed, next2) {
   const oldHosts = new Set(before2?.http?.allowedHosts ?? []);
   const addedScopes = newScopes.filter((s3) => !oldScopes.has(s3));
   const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
-  const wire = (c2) => JSON.stringify(credentialWire(c2));
+  const wire = (c2) => JSON.stringify({ ...credentialWire(c2), oauth2: c2.oauth2 ? { tokenUrl: c2.oauth2.tokenUrl, clientAuth: c2.oauth2.clientAuth ?? "body" } : null, kind: c2.kind ?? null });
   const oldCredentials = new Map((before2?.http?.credentials ?? []).map((c2) => [c2.name, { hosts: new Set(c2.hosts), wire: wire(c2) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c2) => c2.name).filter((n3) => !oldCredentials.has(n3));
@@ -12083,6 +12141,105 @@ var KERNEL_MIGRATIONS = [
         PRIMARY KEY (approval_id, file_id)
       )`
     ]
+  },
+  {
+    // Issue #351: backups (backups.ts, docs/kernel.md section 34).
+    // - backup_settings: one row. The public half of the Owner's backup key
+    //   (never a key that decrypts), the schedule in the workspace's time
+    //   zone, retention, the last due time a run started for, and the last
+    //   self-check.
+    // - backup_destination: one row. Where backups go (the R2 binding, or a
+    //   plugin with backup.destination), the target and the plugin's hosts as
+    //   approved; 'pending' until an Owner signs off the kernel.backup ticket.
+    // - backup_runs: one row per backup, dry run or restore, advanced in
+    //   steps by the minute cron. `data_key` is the run's data key sealed
+    //   under a key derived from VAULT_KEY, only while the run lasts.
+    // - backups: every backup that finished, until retention deletes it.
+    name: "0056_backups",
+    statements: [
+      `CREATE TABLE backup_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        public_key TEXT,
+        key_created_at TEXT,
+        key_created_by TEXT,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        frequency TEXT NOT NULL DEFAULT 'daily' CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+        day INTEGER NOT NULL DEFAULT 0,
+        time TEXT NOT NULL DEFAULT '03:00',
+        time_zone TEXT NOT NULL DEFAULT 'UTC',
+        keep_daily INTEGER NOT NULL DEFAULT 7,
+        keep_weekly INTEGER NOT NULL DEFAULT 4,
+        keep_monthly INTEGER NOT NULL DEFAULT 12,
+        keep_yearly INTEGER NOT NULL DEFAULT 2,
+        last_due INTEGER,
+        missed_at TEXT,
+        selfcheck_at TEXT,
+        selfcheck_backup TEXT,
+        selfcheck_ok INTEGER,
+        selfcheck_message TEXT,
+        include_files INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT,
+        updated_by TEXT
+      )`,
+      // A version restored from a backup that did not hold its bytes (files
+      // left out, or missing when it was made): when, so it shows as missing.
+      `ALTER TABLE file_versions ADD COLUMN missing_since TEXT`,
+      `CREATE TABLE backup_destination (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        kind TEXT NOT NULL CHECK (kind IN ('r2', 'plugin')),
+        plugin TEXT,
+        target TEXT NOT NULL,
+        hosts TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active')),
+        approval_id TEXT,
+        requested_by TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        approved_at TEXT
+      )`,
+      `CREATE TABLE backup_runs (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('backup', 'dryrun', 'restore')),
+        backup_id TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed')),
+        phase TEXT NOT NULL,
+        cursor TEXT NOT NULL,
+        tallies TEXT NOT NULL,
+        parts TEXT NOT NULL,
+        data_key TEXT,
+        selfcheck INTEGER NOT NULL DEFAULT 0,
+        report TEXT,
+        error TEXT,
+        started_by TEXT,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT,
+        lease_until INTEGER NOT NULL DEFAULT 0,
+        lease TEXT,
+        cleaned INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX backup_runs_state ON backup_runs (state, kind)`,
+      `CREATE TABLE backups (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        finished_at TEXT NOT NULL,
+        trigger TEXT NOT NULL,
+        parts INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        destination TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('kept', 'deleted')),
+        verified INTEGER NOT NULL DEFAULT 0,
+        deleted_at TEXT
+      )`,
+      // The change log of the backup settings: who changed what, and when.
+      `CREATE TABLE backup_changes (
+        id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        by TEXT,
+        what TEXT NOT NULL
+      )`,
+      `CREATE INDEX backup_changes_at ON backup_changes (at)`
+    ]
   }
 ];
 var BASELINE = "0043_schema";
@@ -12761,25 +12918,50 @@ function checkSecret(secret) {
 }
 async function putSecret(env, plugin, name, secret, by) {
   checkSecret(secret);
+  await storeValue(env, plugin, name, secret, by);
+}
+async function seal(env, plugin, name, value) {
   const key = await vaultKey(env);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc2.encode(secret)));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc2.encode(value)));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+function isRecordValue(value) {
+  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return false;
+  try {
+    const v = JSON.parse(value);
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+async function storeValue(env, plugin, name, value, by) {
+  const { iv, ct } = await seal(env, plugin, name, value);
   const db = await database(env);
   await db.prepare(
     "INSERT INTO vault (plugin, name, iv, ciphertext, key_version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (plugin, name) DO UPDATE SET iv = excluded.iv, ciphertext = excluded.ciphertext, key_version = excluded.key_version, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-  ).bind(plugin, name, b64(iv), b64(ct), KEY_VERSION, (/* @__PURE__ */ new Date()).toISOString(), by.userId).run();
+  ).bind(plugin, name, iv, ct, KEY_VERSION, (/* @__PURE__ */ new Date()).toISOString(), by.userId).run();
 }
 async function readSecret(env, plugin, name) {
+  return (await readSecretRow(env, plugin, name))?.value ?? null;
+}
+async function readSecretRow(env, plugin, name) {
   const db = await database(env);
   const row = await db.prepare("SELECT iv, ciphertext, key_version FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).first();
   if (!row) return null;
   const key = await vaultKey(env);
   try {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, name, row.key_version) }, key, unb64(row.ciphertext));
-    return new TextDecoder().decode(pt);
+    return { value: new TextDecoder().decode(pt), ciphertext: row.ciphertext };
   } catch {
     throw new Error(`credential ${name} of plugin ${plugin} could not be decrypted`);
   }
+}
+async function replaceValue(env, plugin, name, ciphertext, value) {
+  const { iv, ct } = await seal(env, plugin, name, value);
+  const db = await database(env);
+  const r3 = await db.prepare("UPDATE vault SET iv = ?, ciphertext = ?, key_version = ? WHERE plugin = ? AND name = ? AND ciphertext = ?").bind(iv, ct, KEY_VERSION, plugin, name, ciphertext).run();
+  return r3.meta.changes > 0;
 }
 async function deleteSecret(env, plugin, name) {
   const db = await database(env);
@@ -12789,6 +12971,203 @@ async function listSecrets(env, plugin) {
   const db = await database(env);
   const rows = (await db.prepare("SELECT name, updated_at, updated_by FROM vault WHERE plugin = ? ORDER BY name").bind(plugin).all()).results;
   return rows.map((r3) => ({ name: r3.name, updatedAt: r3.updated_at, updatedBy: r3.updated_by }));
+}
+
+// worker/kernel/oauth.ts
+var EARLY_MS = 6e4;
+var DEFAULT_LIFETIME_S = 3600;
+var MAX_ANSWER = 64 * 1024;
+function oauth2Value(input2) {
+  for (const [k2, label] of [["clientId", "The client id"], ["clientSecret", "The client secret"], ["refreshToken", "The refresh token"]]) {
+    const v = input2[k2];
+    if (typeof v !== "string" || v === "") throw new VaultInputError(`${label} is required.`);
+    try {
+      checkSecret(v);
+    } catch (err2) {
+      if (err2 instanceof VaultInputError) throw new VaultInputError(`${label}: ${err2.message}`);
+      throw err2;
+    }
+  }
+  const s3 = { kind: "oauth2", clientId: input2.clientId, clientSecret: input2.clientSecret, refreshToken: input2.refreshToken };
+  return JSON.stringify(s3);
+}
+function parseStored(credential, value) {
+  let s3 = null;
+  try {
+    s3 = JSON.parse(value);
+  } catch {
+  }
+  if (!s3 || s3.kind !== "oauth2" || typeof s3.clientId !== "string" || typeof s3.clientSecret !== "string" || typeof s3.refreshToken !== "string") {
+    throw new Error(`credential ${credential} is not connected as an OAuth 2.0 client: connect it again with its client id, client secret and refresh token`);
+  }
+  return s3;
+}
+async function oauth2AccessToken(env, plugin, credential, decl, o3 = {}) {
+  const row = await readSecretRow(env, plugin, credential);
+  if (!row) throw new Error(`credential ${credential} is not connected yet`);
+  const s3 = parseStored(credential, row.value);
+  const now = o3.now ?? Date.now();
+  if (s3.accessToken && s3.expiresAt !== void 0 && s3.refreshAt !== void 0) {
+    if (o3.stale === void 0 ? s3.refreshAt > now : s3.accessToken !== o3.stale && s3.expiresAt > now) return s3.accessToken;
+  }
+  const fresh = await refresh(env, credential, decl, s3);
+  const life = fresh.expiresIn * 1e3;
+  const next2 = { ...s3, accessToken: fresh.accessToken, expiresAt: now + life, refreshAt: now + life - Math.min(EARLY_MS, life / 2), ...fresh.refreshToken ? { refreshToken: fresh.refreshToken } : {} };
+  await replaceValue(env, plugin, credential, row.ciphertext, JSON.stringify(next2));
+  return fresh.accessToken;
+}
+async function refresh(env, credential, decl, s3) {
+  const fail2 = (why) => new Error(`credential ${credential} could not get an access token: ${why}`);
+  const url = new URL(decl.tokenUrl);
+  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") throw fail2("its token address is not a plain https address");
+  const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: s3.refreshToken });
+  const headers = new Headers({ "content-type": "application/x-www-form-urlencoded", accept: "application/json" });
+  if (decl.clientAuth === "basic") {
+    const enc5 = (v) => encodeURIComponent(v).replace(/%20/g, "+");
+    headers.set("authorization", `Basic ${btoa(`${enc5(s3.clientId)}:${enc5(s3.clientSecret)}`)}`);
+  } else {
+    form.set("client_id", s3.clientId);
+    form.set("client_secret", s3.clientSecret);
+  }
+  let target = url.toString();
+  const local = testOrigin(env, normalizeHost(url.hostname));
+  if (local !== null) {
+    target = `${local}${url.pathname}${url.search}`;
+    headers.set("x-test-original-host", normalizeHost(url.hostname));
+  }
+  let res;
+  try {
+    res = await fetch(target, { method: "POST", headers, body: form.toString(), redirect: "manual", signal: AbortSignal.timeout(gatewayTimeoutMs(env)) });
+  } catch {
+    throw fail2("its token address could not be reached");
+  }
+  const text2 = (await res.text()).slice(0, MAX_ANSWER);
+  let body = {};
+  try {
+    const parsed = JSON.parse(text2);
+    if (parsed && typeof parsed === "object") body = parsed;
+  } catch {
+  }
+  if (res.status !== 200) {
+    const code = typeof body.error === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(body.error) ? body.error : null;
+    const again = code === "invalid_grant" ? `. The refresh token was revoked or has expired. Connect the key ${credential} again on the plugin's page: About this plugin, Keys it uses.` : "";
+    throw fail2(`the token address answered ${res.status}${code ? ` (${code})` : ""}${again}`);
+  }
+  const token = body.access_token;
+  if (typeof token !== "string" || token === "") throw fail2("the token address gave no access token");
+  try {
+    checkSecret(token);
+  } catch {
+    throw fail2("the access token it gave cannot be sent in a header");
+  }
+  if (body.token_type !== void 0 && (typeof body.token_type !== "string" || body.token_type.toLowerCase() !== "bearer")) throw fail2("the token address gave a token that is not a bearer token");
+  const expiresIn = typeof body.expires_in === "number" && Number.isFinite(body.expires_in) && body.expires_in > 0 ? body.expires_in : DEFAULT_LIFETIME_S;
+  let rotated;
+  if (typeof body.refresh_token === "string" && body.refresh_token !== "") {
+    try {
+      checkSecret(body.refresh_token);
+      rotated = body.refresh_token;
+    } catch {
+    }
+  }
+  return { accessToken: token, expiresIn, ...rotated ? { refreshToken: rotated } : {} };
+}
+
+// worker/kernel/sigv4.ts
+var enc3 = new TextEncoder();
+var hex = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
+async function sha256Hex(data) {
+  return hex(await crypto.subtle.digest("SHA-256", typeof data === "string" ? enc3.encode(data) : data));
+}
+async function hmac(key, data) {
+  const k2 = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k2, enc3.encode(data)));
+}
+function uriEncode(s3, keepSlash = false) {
+  let out = "";
+  for (const b3 of enc3.encode(s3)) {
+    const c2 = String.fromCharCode(b3);
+    if (/[A-Za-z0-9\-_.~]/.test(c2) || keepSlash && c2 === "/") out += c2;
+    else out += "%" + b3.toString(16).toUpperCase().padStart(2, "0");
+  }
+  return out;
+}
+function decode(s3) {
+  try {
+    return decodeURIComponent(s3);
+  } catch {
+    return s3;
+  }
+}
+function normalizePath(path) {
+  const out = [];
+  for (const seg of path.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") out.pop();
+    else out.push(seg);
+  }
+  const p = "/" + out.join("/");
+  return path.endsWith("/") && p !== "/" ? p + "/" : p;
+}
+function canonicalPath(path, service) {
+  if (path === "") return "/";
+  if (service === "s3") return path.split("/").map((seg) => uriEncode(decode(seg))).join("/");
+  return uriEncode(normalizePath(path), true);
+}
+function canonicalQuery(query) {
+  if (query === "") return "";
+  const pairs = query.split("&").filter((p) => p !== "").map((p) => {
+    const i4 = p.indexOf("=");
+    const name = i4 < 0 ? p : p.slice(0, i4);
+    const value = i4 < 0 ? "" : p.slice(i4 + 1);
+    return [uriEncode(decode(name)), uriEncode(decode(value))];
+  });
+  pairs.sort((a2, b3) => a2[0] < b3[0] ? -1 : a2[0] > b3[0] ? 1 : a2[1] < b3[1] ? -1 : a2[1] > b3[1] ? 1 : 0);
+  return pairs.map(([n3, v]) => `${n3}=${v}`).join("&");
+}
+async function signV4(i4) {
+  const byName = /* @__PURE__ */ new Map();
+  for (const [k2, v] of i4.headers) {
+    const name = k2.toLowerCase().trim();
+    const value = v.trim().replace(/ +/g, " ");
+    byName.set(name, [...byName.get(name) ?? [], value]);
+  }
+  const names = [...byName.keys()].sort();
+  const canonicalHeaders = names.map((n3) => `${n3}:${byName.get(n3).join(",")}
+`).join("");
+  const signedHeaders = names.join(";");
+  const canonicalRequest = [i4.method.toUpperCase(), canonicalPath(i4.path, i4.credential.service), canonicalQuery(i4.query), canonicalHeaders, signedHeaders, i4.payloadHash].join("\n");
+  const day = i4.amzDate.slice(0, 8);
+  const scope = `${day}/${i4.credential.region}/${i4.credential.service}/aws4_request`;
+  const stringToSign = ["AWS4-HMAC-SHA256", i4.amzDate, scope, await sha256Hex(canonicalRequest)].join("\n");
+  let key = await hmac(enc3.encode(`AWS4${i4.credential.secretAccessKey}`), day);
+  key = await hmac(key, i4.credential.region);
+  key = await hmac(key, i4.credential.service);
+  key = await hmac(key, "aws4_request");
+  const signature = hex(await hmac(key, stringToSign));
+  return {
+    authorization: `AWS4-HMAC-SHA256 Credential=${i4.credential.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    canonicalRequest,
+    stringToSign,
+    signature,
+    signedHeaders
+  };
+}
+var amzDate = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+var KEY_ID = /^[A-Za-z0-9]{1,128}$/;
+var SECRET = /^[\x21-\x7e]{1,256}$/;
+var REGION = /^[a-z0-9][a-z0-9-]{0,62}$/;
+function parseSigV4Credential(input2) {
+  const o3 = input2 && typeof input2 === "object" && !Array.isArray(input2) ? input2 : {};
+  const accessKeyId = typeof o3.accessKeyId === "string" ? o3.accessKeyId.trim() : "";
+  const secretAccessKey = typeof o3.secretAccessKey === "string" ? o3.secretAccessKey.trim() : "";
+  const region = o3.region === void 0 || o3.region === "" ? "auto" : typeof o3.region === "string" ? o3.region.trim() : "";
+  const service = o3.service === void 0 || o3.service === "" ? "s3" : typeof o3.service === "string" ? o3.service.trim() : "";
+  if (!KEY_ID.test(accessKeyId)) throw new Error("The access key id must be 1 to 128 letters and digits.");
+  if (!SECRET.test(secretAccessKey)) throw new Error("The secret access key must be 1 to 256 visible characters, with no spaces or line breaks.");
+  if (!REGION.test(region)) throw new Error("The region must be lower-case letters, digits and dashes, such as auto or us-east-1.");
+  if (!REGION.test(service)) throw new Error("The service must be lower-case letters, digits and dashes, such as s3.");
+  return { accessKeyId, secretAccessKey, region, service };
 }
 
 // worker/kernel/gateway.ts
@@ -12878,25 +13257,94 @@ async function gatewayFetch(env, plugin, http, req, expected, timeoutMs = gatewa
   });
   return { status: res.status, headers: out, body: { kind: "untrusted_text", text: text2, source: "http" } };
 }
-async function gatewayResponse(env, plugin, http, req, expected, timeoutMs = gatewayTimeoutMs(env)) {
+var TRANSFER_MAX_BYTES = 32 * 1024 * 1024;
+async function gatewayTransfer(env, plugin, http, req) {
+  if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(req?.method)) throw new Error("method must be GET, POST, PUT, PATCH or DELETE");
+  const raw = req.body;
+  let body;
+  if (raw === void 0 || typeof raw === "string") body = raw;
+  else if (raw instanceof Uint8Array) body = raw;
+  else if (raw instanceof ArrayBuffer) body = new Uint8Array(raw);
+  else throw new Error("body must be text or bytes");
+  const size = typeof body === "string" ? body.length * 3 : body?.length ?? 0;
+  if (size > TRANSFER_MAX_BYTES) throw new Error(`a transfer body is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
+  const { res } = await gatewayResponse(env, plugin, http, { url: req.url, method: req.method, headers: req.headers, credential: req.credential }, void 0, gatewayTimeoutMs(env), body);
+  const headers = {};
+  res.headers.forEach((v, k2) => {
+    if (k2 !== "set-cookie") headers[k2] = v;
+  });
+  if (req.response === "bytes") {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > TRANSFER_MAX_BYTES) throw new Error(`a transfer answer is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
+    return { status: res.status, headers, bytes };
+  }
+  return { status: res.status, headers, body: { kind: "untrusted_text", text: await res.text(), source: "http" } };
+}
+async function signRequest(name, secret, r3) {
+  let credential;
+  try {
+    credential = parseSigV4Credential(JSON.parse(secret));
+  } catch {
+    throw new Error(`credential ${name} is not a connected access key, secret, region and service; connect it again`);
+  }
+  const bytes = r3.body === void 0 ? new Uint8Array() : typeof r3.body === "string" ? new TextEncoder().encode(r3.body) : r3.body;
+  const payloadHash = await sha256Hex(bytes);
+  r3.headers.delete("authorization");
+  r3.headers.delete("x-amz-date");
+  r3.headers.delete("x-amz-content-sha256");
+  r3.headers.set("x-amz-date", amzDate(Date.now()));
+  if (credential.service === "s3") r3.headers.set("x-amz-content-sha256", payloadHash);
+  const signedHeaders = [["host", r3.host]];
+  r3.headers.forEach((v, k2) => {
+    if (k2.startsWith("x-amz-")) signedHeaders.push([k2, v]);
+  });
+  const path = canonicalPath(r3.path, credential.service);
+  const query = canonicalQuery(r3.query);
+  const s3 = await signV4({ method: r3.method, path: credential.service === "s3" ? path : r3.path, query, headers: signedHeaders, payloadHash, amzDate: r3.headers.get("x-amz-date"), credential });
+  r3.headers.set("authorization", s3.authorization);
+  return { path: credential.service === "s3" ? path : r3.path, query };
+}
+async function gatewayResponse(env, plugin, http, req, expected, timeoutMs = gatewayTimeoutMs(env), rawBody) {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== void 0 && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
-  if (prepared.credential !== void 0) {
-    const cred = http.credentials.find((c2) => c2.name === prepared.credential);
-    const secret = await readSecret(env, plugin, prepared.credential);
-    if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
-    const { header, scheme } = credentialWire(cred);
-    setCredentialHeader(headers, prepared.credential, header, scheme, secret);
-  }
   const url = new URL(prepared.url);
-  let target = prepared.url;
+  let path = url.pathname;
+  let search = url.search;
+  const cred = prepared.credential !== void 0 ? http.credentials.find((c2) => c2.name === prepared.credential) : void 0;
+  let token;
+  if (cred) {
+    const { header, scheme } = credentialWire(cred);
+    if (cred.oauth2) {
+      token = await oauth2AccessToken(env, plugin, cred.name, cred.oauth2);
+      setCredentialHeader(headers, cred.name, header, scheme, token);
+    } else {
+      const secret = await readSecret(env, plugin, cred.name);
+      if (secret === null) throw new Error(`credential ${cred.name} is not connected yet`);
+      if (cred.kind === "s3-sigv4") {
+        const signed = await signRequest(cred.name, secret, { method: prepared.method, host, path, query: url.search.slice(1), headers, body: rawBody ?? prepared.body });
+        path = signed.path;
+        search = signed.query ? `?${signed.query}` : "";
+      } else {
+        if (isRecordValue(secret)) throw new Error(`credential ${cred.name} is connected as a key of another kind than this version of the plugin declares: connect it again`);
+        setCredentialHeader(headers, cred.name, header, scheme, secret);
+      }
+    }
+  }
+  let target = path === url.pathname && search === url.search ? prepared.url : `${url.origin}${path}${search}`;
   const local = testOrigin(env, host);
   if (local !== null) {
-    target = `${local}${url.pathname}${url.search}`;
+    target = `${local}${path}${search}`;
     headers.set("x-test-original-host", host);
   }
-  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  const body = rawBody ?? prepared.body;
+  let res = await fetch(target, { method: prepared.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  if (res.status === 401 && cred?.oauth2 && token !== void 0) {
+    await res.body?.cancel();
+    const { header, scheme } = credentialWire(cred);
+    setCredentialHeader(headers, cred.name, header, scheme, await oauth2AccessToken(env, plugin, cred.name, cred.oauth2, { stale: token }));
+    res = await fetch(target, { method: prepared.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  }
   return { res, url: prepared.url };
 }
 
@@ -12911,7 +13359,8 @@ var KIND_OF_SCOPE = {
   "kernel.install": "plugin_install",
   "kernel.uninstall": "plugin_uninstall",
   "kernel.upgrade": "plugin_upgrade",
-  "gate.publish": "page_publish"
+  "gate.publish": "page_publish",
+  "kernel.backup": "backup_destination"
 };
 var kindOfScope = (scope) => KIND_OF_SCOPE[scope] ?? `unknown:${scope}`;
 var FIELD_TEXT_MAX = 200;
@@ -12965,6 +13414,8 @@ function lineOf(scope, request) {
       return { kind: "plugin_uninstall", fromVersion: str(r3.fromVersion), deleteData: r3.deleteData === true };
     case "kernel.sender":
       return { kind: "sender_add", channel: str(r3.channel), address: str(r3.address), everyone: !Array.isArray(r3.users) };
+    case "kernel.backup":
+      return { kind: "backup_destination", destination: str(r3.kind), plugin: typeof r3.plugin === "string" ? r3.plugin : null, target: str(r3.target) };
     default:
       return { kind: `unknown:${scope}` };
   }
@@ -13348,16 +13799,16 @@ async function publicFormContactOnce(env, plugin, input2, cause) {
     await contactEvents(env, { type: "crm.contact.created", payload: { contactId: id, by: plugin } }, id, plugin, { tagsAdded: tags }, plugin, cause);
     return { contactId: id, created: true, differences: [] };
   }
-  const differences = [];
+  const differences2 = [];
   if (email !== void 0 && email !== existing.email) {
-    differences.push({ field: "email", submitted: email, stored: existing.email, note: existing.email ? `submitted email ${email}, stored email ${existing.email}` : `submitted email ${email}, not added to the contact` });
+    differences2.push({ field: "email", submitted: email, stored: existing.email, note: existing.email ? `submitted email ${email}, stored email ${existing.email}` : `submitted email ${email}, not added to the contact` });
   }
   if (phone !== void 0 && !(existing.phone !== null && phoneForms(input2.phone).includes(existing.phone))) {
     const other = byPhone && byPhone.id !== existing.id ? " (it belongs to another contact)" : "";
-    differences.push({ field: "phone", submitted: phone, stored: existing.phone, note: existing.phone ? `submitted phone ${phone}${other}, stored phone ${existing.phone}` : `submitted phone ${phone}${other}, not added to the contact` });
+    differences2.push({ field: "phone", submitted: phone, stored: existing.phone, note: existing.phone ? `submitted phone ${phone}${other}, stored phone ${existing.phone}` : `submitted phone ${phone}${other}, not added to the contact` });
   }
   const storedName = existing.name !== null && existing.name.trim() !== "" ? existing.name : null;
-  if (name !== void 0 && storedName !== null && name !== storedName) differences.push({ field: "name", submitted: name, stored: storedName, note: `submitted name ${name}, stored name ${storedName}` });
+  if (name !== void 0 && storedName !== null && name !== storedName) differences2.push({ field: "name", submitted: name, stored: storedName, note: `submitted name ${name}, stored name ${storedName}` });
   const nextName = storedName === null && name !== void 0 ? name : existing.name;
   const mergedList = [.../* @__PURE__ */ new Set([...JSON.parse(existing.tags), ...tags])].slice(0, LIMITS.tags * 2);
   const mergedTags = JSON.stringify(mergedList);
@@ -13369,7 +13820,7 @@ async function publicFormContactOnce(env, plugin, input2, cause) {
     const oldTags = JSON.parse(existing.tags);
     await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: plugin } }, existing.id, plugin, { tagsAdded: minus(mergedList, oldTags), fields: nextName !== existing.name ? ["name"] : [] }, plugin, cause);
   }
-  return { contactId: existing.id, created: false, differences };
+  return { contactId: existing.id, created: false, differences: differences2 };
 }
 var toHistory = (r3) => {
   const from = r3.origin === "form" ? "form" : r3.source === "core" ? "event" : "plugin";
@@ -13713,14 +14164,14 @@ async function pruneLinks(env, now = Date.now()) {
 
 // worker/kernel/suppression.ts
 var FINGERPRINT_LABEL = "opensignoff-suppression-v1";
-var hex = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
+var hex2 = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
 function normalizeAddress(_channel, raw) {
   return normalizeEmail(raw);
 }
 async function addressFingerprint(env, channel, address) {
   const sig = await crypto.subtle.sign("HMAC", await derivedKey(env, FINGERPRINT_LABEL), new TextEncoder().encode(`${channel}
 ${address}`));
-  return hex(sig);
+  return hex2(sig);
 }
 function suppressedText(reason, _channel) {
   return reason === "hard_bounce" ? "Email to this address bounced permanently, so nothing more is sent to it. An Owner can remove it from the suppression list once the address works again." : "This person marked an earlier email as spam, so no marketing email is sent to this address.";
@@ -14066,12 +14517,12 @@ async function insertTickedBox(db, contactId, channel, address, box) {
   const plugin = box.via === "form" ? box.plugin : box.by.plugin;
   const label = box.via === "form" ? null : box.by.label;
   const [, written] = await db.batch([
-    db.prepare(`INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) SELECT ?, ?, 'marketing', ?, ?, ?, ?, '', ?, ?, ? WHERE ${NOT_STOPPED}`).bind(id, contactId, box.text, await sha256Hex(box.text), form ? "given through a public form" : "given through a plugin", plugin, form?.pagePath ?? "", form?.pageVersionId ?? "", box.at, contactId, channel),
+    db.prepare(`INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) SELECT ?, ?, 'marketing', ?, ?, ?, ?, '', ?, ?, ? WHERE ${NOT_STOPPED}`).bind(id, contactId, box.text, await sha256Hex2(box.text), form ? "given through a public form" : "given through a plugin", plugin, form?.pagePath ?? "", form?.pageVersionId ?? "", box.at, contactId, channel),
     db.prepare(`INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address, label) SELECT ?, ?, 'marketing', ?, 'express', ?, ?, ?, ?, ?, ? WHERE ${NOT_STOPPED}`).bind(id, contactId, channel, form ? "public form" : BY_PLUGIN, plugin, box.at, box.at, address, label, contactId, channel)
   ]);
   return written.meta.changes === 1 ? id : null;
 }
-async function sha256Hex(s3) {
+async function sha256Hex2(s3) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s3));
   return [...new Uint8Array(d)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }
@@ -14313,7 +14764,7 @@ var SEND_MARKER = "os_s";
 var CONTEXT_MAX = 2e3;
 var cut = (v) => v ? v.slice(0, CONTEXT_MAX) : null;
 var CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-var hex2 = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
+var hex3 = (b3) => [...new Uint8Array(b3)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
 var TOKEN_LABEL = "opensignoff-form-token-v1";
 var CLIENT_LABEL = "opensignoff-form-client-v1";
 var keyCache = /* @__PURE__ */ new Map();
@@ -14402,7 +14853,7 @@ async function gateKeys(env, formId, address) {
 }
 async function clientHash(env, address) {
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, CLIENT_LABEL), new TextEncoder().encode(address)));
-  return hex2(sig.buffer).slice(0, 32);
+  return hex3(sig.buffer).slice(0, 32);
 }
 var FORM_LIMITS = {
   clientForm: { lim: 5, windowSec: 600 },
@@ -14719,8 +15170,8 @@ var versionKey = (id) => `files/${id}/${crypto.randomUUID()}`;
 var FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 var FILE_REF = /\/_os\/m\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/v(\d{1,9})(?=\/|[^A-Za-z0-9._-]|$))?(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})?/g;
-var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, f.version, p.published_at";
-var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id AND p.version = f.version";
+var COLUMNS = "f.id, f.name, f.content_type, f.size, f.source, f.plugin, f.source_url, f.added_by, f.created_at, f.version, p.published_at, cv.missing_since";
+var FROM = "FROM files f LEFT JOIN public_files p ON p.file_id = f.id AND p.version = f.version LEFT JOIN file_versions cv ON cv.file_id = f.id AND cv.version = f.version";
 var info = (r3) => ({
   id: r3.id,
   name: r3.name,
@@ -14734,7 +15185,8 @@ var info = (r3) => ({
   version: r3.version,
   previewUrl: previewUrl(r3.id),
   publicPath: publicPath(r3.id, r3.name, r3.version),
-  public: r3.published_at != null
+  public: r3.published_at != null,
+  ...r3.missing_since ? { missing: true } : {}
 });
 var fileCard = (f3) => ({ id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, version: f3.version, previewUrl: versionPreviewUrl(f3.id, f3.version), publicPath: f3.publicPath });
 function bucket(env) {
@@ -14870,7 +15322,7 @@ async function receiveBody(env, body, length2, meta, key) {
   }
   const cap = length2 ?? max2;
   const reader = body.getReader();
-  const fail = async (err2) => {
+  const fail2 = async (err2) => {
     await reader.cancel().catch(() => {
     });
     throw err2;
@@ -14881,7 +15333,7 @@ async function receiveBody(env, body, length2, meta, key) {
     const { done, value } = await reader.read();
     if (done) break;
     n3 += value.length;
-    if (n3 > cap) return fail(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    if (n3 > cap) return fail2(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
     head.push(value);
   }
   const first = head.length === 1 ? head[0] : join(head, n3);
@@ -14890,7 +15342,7 @@ async function receiveBody(env, body, length2, meta, key) {
     try {
       await checkSize(env, length2, settings);
     } catch (err2) {
-      return fail(err2);
+      return fail2(err2);
     }
     const fixed = new FixedLengthStream(length2);
     const writer = fixed.writable.getWriter();
@@ -14927,7 +15379,7 @@ async function receiveBody(env, body, length2, meta, key) {
   for (; ; ) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (at + value.length > cap) return fail(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    if (at + value.length > cap) return fail2(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
     buf.set(value, at);
     at += value.length;
   }
@@ -14998,7 +15450,7 @@ async function fileVersion(env, id, version) {
 async function fileVersions(env, id) {
   const db = await database(env);
   const rows = (await db.prepare("SELECT v.*, f.version AS current_version, p.published_at FROM file_versions v JOIN files f ON f.id = v.file_id LEFT JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? ORDER BY v.version DESC").bind(id).all()).results;
-  return rows.map((r3) => ({ version: r3.version, name: r3.name, contentType: r3.content_type, size: r3.size, addedBy: r3.added_by, plugin: r3.plugin, addedAt: r3.created_at, current: r3.version === r3.current_version, public: r3.published_at != null, previewUrl: versionPreviewUrl(id, r3.version), publicPath: publicPath(id, r3.name, r3.version) }));
+  return rows.map((r3) => ({ version: r3.version, name: r3.name, contentType: r3.content_type, size: r3.size, addedBy: r3.added_by, plugin: r3.plugin, addedAt: r3.created_at, current: r3.version === r3.current_version, public: r3.published_at != null, previewUrl: versionPreviewUrl(id, r3.version), publicPath: publicPath(id, r3.name, r3.version), ...r3.missing_since ? { missing: true } : {} }));
 }
 async function removeVersion(env, id, version, guard) {
   const row = await fileVersion(env, id, version);
@@ -15217,8 +15669,8 @@ function stampFiles(text2, pins) {
 var ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(sol|lowbar|UnderBar|period|amp));?/g;
 var NAMED = { sol: "/", lowbar: "_", UnderBar: "_", period: ".", amp: "&" };
 function decodeCharRefs(text2) {
-  return text2.replace(ENTITY, (whole2, dec, hex3, name) => {
-    const cp = dec !== void 0 ? Number(dec) : hex3 !== void 0 ? parseInt(hex3, 16) : null;
+  return text2.replace(ENTITY, (whole2, dec2, hex5, name) => {
+    const cp = dec2 !== void 0 ? Number(dec2) : hex5 !== void 0 ? parseInt(hex5, 16) : null;
     if (cp !== null) return cp > 0 && cp <= 1114111 ? String.fromCodePoint(cp) : whole2;
     return NAMED[name] ?? whole2;
   });
@@ -17372,10 +17824,10 @@ async function endApprovals(env, where, state2, reason, by = null) {
 async function itemSaved(env, item, deletedId) {
   const db = await database(env);
   const id = item?.id ?? deletedId;
-  const open = (await db.prepare("SELECT id, digest FROM item_approvals WHERE item_id = ? AND state IN ('pending', 'active')").bind(id).all()).results;
-  if (open.length === 0) return;
+  const open2 = (await db.prepare("SELECT id, digest FROM item_approvals WHERE item_id = ? AND state IN ('pending', 'active')").bind(id).all()).results;
+  if (open2.length === 0) return;
   const digest = item ? await itemDigest(item) : null;
-  for (const a2 of open) if (a2.digest !== digest) await endApprovals(env, { id: a2.id }, "changed", item ? CHANGED : "The item was deleted, so nothing more is sent under it.");
+  for (const a2 of open2) if (a2.digest !== digest) await endApprovals(env, { id: a2.id }, "changed", item ? CHANGED : "The item was deleted, so nothing more is sent under it.");
 }
 async function performItemApproval(env, a2) {
   const share = a2.scope === SHARE_SCOPE;
@@ -17491,8 +17943,8 @@ async function endUndeclaredApprovals(env, plugin) {
   const m = await plugins(env, plugin).manifest();
   if (!m) return;
   const db = await database(env);
-  const open = (await db.prepare(`SELECT id, ${OPEN_COLUMNS} FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')`).bind(plugin).all()).results;
-  for (const a2 of open) {
+  const open2 = (await db.prepare(`SELECT id, ${OPEN_COLUMNS} FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')`).bind(plugin).all()).results;
+  for (const a2 of open2) {
     const why = approvalEndReason(plugin, m, a2);
     if (!why) continue;
     await endApprovals(env, { id: a2.id }, "withdrawn", why);
@@ -17714,38 +18166,38 @@ async function approvalHolds(env, approvalId) {
 }
 async function sendOne(env, s3) {
   const db = await database(env);
-  const settle = (status2, reason, ref = null, provider = null) => db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, provider = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status2, reason, ref, provider, (/* @__PURE__ */ new Date()).toISOString(), s3.id).run();
+  const settle2 = (status2, reason, ref = null, provider = null) => db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, provider = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status2, reason, ref, provider, (/* @__PURE__ */ new Date()).toISOString(), s3.id).run();
   const holds = await approvalHolds(env, s3.approval_id);
   if ("stop" in holds) {
-    await settle("cancelled", holds.stop);
+    await settle2("cancelled", holds.stop);
     return "next";
   }
   const contact2 = await getContact(env, s3.contact_id);
   if (!contact2 || contact2.email !== s3.address) {
-    await settle("skipped", "The contact was deleted, or its email address changed, after this was approved. Nothing was sent.");
+    await settle2("skipped", "The contact was deleted, or its email address changed, after this was approved. Nothing was sent.");
     return "next";
   }
   const suppressed = await activeSuppression(env, "email", s3.address, s3.purpose);
   if (suppressed) {
-    await settle("skipped", `${suppressedText(suppressed, "email")} Nothing was sent.`);
+    await settle2("skipped", `${suppressedText(suppressed, "email")} Nothing was sent.`);
     return "next";
   }
   if (s3.purpose === "marketing") {
     const c2 = await consentFor(env, contact2.id, "email");
     if (!c2.valid) {
-      await settle("skipped", `${noConsentText(c2, "email")} Nothing was sent.`);
+      await settle2("skipped", `${noConsentText(c2, "email")} Nothing was sent.`);
       return "next";
     }
   }
   const ch = await resolveChannel(env);
   if (!ch.ok) {
-    await settle("cancelled", ch.reason);
+    await settle2("cancelled", ch.reason);
     return "next";
   }
   const ceiling = (await sendingSettings(env)).perPersonDaily;
   if (ceiling > 0 && await sentToPersonToday(env, contact2.id, s3.id) >= ceiling) {
     const why = ceilingText(ceiling);
-    await settle("skipped", why);
+    await settle2("skipped", why);
     await logCycle(env, s3.plugin, "send.ceiling", `An email of item ${s3.item_id} to a contact was not sent. ${why}`, { item: s3.item_id, sendId: s3.id, contactId: contact2.id, ceiling });
     return "next";
   }
@@ -17778,15 +18230,15 @@ async function sendOne(env, s3) {
     res = await ch.channel.send(s3.address, { contactId: contact2.id, subject: s3.subject, body: body.text }, { approvalId: s3.approval_id, plugin: s3.plugin, purpose: s3.purpose, html: body.html, ...holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {} });
   } catch (err2) {
     console.error(`send ${s3.id}: the channel threw: ${errorMessage(err2)}`);
-    await settle("unknown", THREW_REASON);
+    await settle2("unknown", THREW_REASON);
     return "next";
   }
   if (!res.ok) {
     await slot.release();
-    await settle(res.suppressed ? "skipped" : "failed", res.reason ?? "The channel did not send it.");
+    await settle2(res.suppressed ? "skipped" : "failed", res.reason ?? "The channel did not send it.");
     return "next";
   }
-  await settle("sent", null, res.providerRef, ch.channel.eventsFrom ?? null);
+  await settle2("sent", null, res.providerRef, ch.channel.eventsFrom ?? null);
   await appendHistory(
     env,
     "core",
@@ -17821,6 +18273,1423 @@ async function deliverSends(env, o3 = {}) {
     if (next2 === "day-full") break;
   }
   return { handled };
+}
+
+// worker/kernel/backup-format.ts
+var BACKUP_FORMAT = 1;
+var KEY_PREFIX = "osbk1_";
+var PART_TARGET = 4 * 1024 * 1024;
+var FILE_SLICE = 5 * 1024 * 1024;
+var enc4 = new TextEncoder();
+var dec = new TextDecoder();
+function b64url3(bytes) {
+  let s3 = "";
+  for (let i4 = 0; i4 < bytes.length; i4 += 32768) s3 += String.fromCharCode(...bytes.subarray(i4, i4 + 32768));
+  return btoa(s3).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromB64url(text2) {
+  if (!/^[A-Za-z0-9_-]*$/.test(text2)) throw new Error("not base64url");
+  const s3 = atob(text2.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - text2.length % 4) % 4));
+  const out = new Uint8Array(s3.length);
+  for (let i4 = 0; i4 < s3.length; i4++) out[i4] = s3.charCodeAt(i4);
+  return out;
+}
+var hex4 = (bytes) => [...new Uint8Array(bytes)].map((b3) => b3.toString(16).padStart(2, "0")).join("");
+async function sha256Hex3(bytes) {
+  return hex4(await crypto.subtle.digest("SHA-256", bytes));
+}
+var PKCS8_X25519 = Uint8Array.from([48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 110, 4, 34, 4, 32]);
+var X25519 = { name: "X25519" };
+var BackupKeyError = class extends Error {
+  constructor(message4) {
+    super(message4);
+    this.name = "BackupKeyError";
+  }
+};
+async function newBackupKey() {
+  const pair = await crypto.subtle.generateKey(X25519, true, ["deriveBits"]);
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  return { key: KEY_PREFIX + b64url3(pkcs8.subarray(16)), publicKey: jwk.x };
+}
+async function readBackupKey(text2) {
+  const t4 = String(text2 ?? "").trim();
+  if (!t4.startsWith(KEY_PREFIX)) throw new BackupKeyError(`A backup key starts with ${KEY_PREFIX}.`);
+  let d;
+  try {
+    d = fromB64url(t4.slice(KEY_PREFIX.length));
+  } catch {
+    throw new BackupKeyError("This is not a backup key: it has characters a key never has.");
+  }
+  if (d.length !== 32) throw new BackupKeyError("This is not a backup key: it is not the right length.");
+  const pkcs8 = new Uint8Array(48);
+  pkcs8.set(PKCS8_X25519);
+  pkcs8.set(d, 16);
+  const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, X25519, true, ["deriveBits"]);
+  const jwk = await crypto.subtle.exportKey("jwk", privateKey);
+  return { privateKey, publicKey: jwk.x };
+}
+async function kek(shared, epk, owner) {
+  const base2 = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc4.encode(`${epk}.${owner}`), info: enc4.encode("opensignoff-backup-wrap-v1") }, base2, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function newDataKey(ownerPublicKey, backupId) {
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  return { raw, wrapped: await wrapKey(raw, ownerPublicKey, backupId) };
+}
+async function wrapKey(raw, ownerPublicKey, backupId) {
+  const owner = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "X25519", x: ownerPublicKey }, X25519, true, []);
+  const eph = await crypto.subtle.generateKey(X25519, true, ["deriveBits"]);
+  const epk = (await crypto.subtle.exportKey("jwk", eph.publicKey)).x;
+  const shared = await crypto.subtle.deriveBits({ name: "X25519", public: owner }, eph.privateKey, 256);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc4.encode(`opensignoff-backup|key|${backupId}`) }, await kek(shared, epk, ownerPublicKey), raw);
+  return { epk, iv: b64url3(iv), data: b64url3(new Uint8Array(data)) };
+}
+async function unwrapKey(wrapped, privateKey, ownerPublicKey, backupId) {
+  try {
+    const eph = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "X25519", x: wrapped.epk }, X25519, true, []);
+    const shared = await crypto.subtle.deriveBits({ name: "X25519", public: eph }, privateKey, 256);
+    const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(wrapped.iv), additionalData: enc4.encode(`opensignoff-backup|key|${backupId}`) }, await kek(shared, wrapped.epk, ownerPublicKey), fromB64url(wrapped.data));
+    return new Uint8Array(raw);
+  } catch {
+    throw new BackupKeyError("This key does not open this backup.");
+  }
+}
+var aesKey = (raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+var partAad = (backupId, index) => enc4.encode(`opensignoff-backup|v${BACKUP_FORMAT}|${backupId}|${index}`);
+async function seal2(raw, backupId, index, plain2) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: partAad(backupId, index) }, await aesKey(raw), plain2));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv);
+  out.set(ct, 12);
+  return out;
+}
+async function open(raw, backupId, index, sealed) {
+  if (sealed.length < 28) throw new Error(`part ${index} is too short`);
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData: partAad(backupId, index) }, await aesKey(raw), sealed.subarray(12)));
+  } catch {
+    throw new Error(index === "manifest" ? "the manifest does not decrypt: it was changed, or belongs to another backup" : `part ${index} does not decrypt: it was changed, moved, or belongs to another backup`);
+  }
+}
+async function through(bytes, stream) {
+  const out = new Response(new Response(bytes).body.pipeThrough(stream));
+  return new Uint8Array(await out.arrayBuffer());
+}
+var gzip = (b3) => through(b3, new CompressionStream("gzip"));
+var gunzip = (b3) => through(b3, new DecompressionStream("gzip"));
+async function sealManifest(raw, header, manifest) {
+  const sealed = await seal2(raw, header.backupId, "manifest", enc4.encode(JSON.stringify(manifest)));
+  return enc4.encode(JSON.stringify({ format: BACKUP_FORMAT, ...header, manifest: b64url3(sealed) }));
+}
+function readHeader(bytes) {
+  let h;
+  try {
+    h = JSON.parse(dec.decode(bytes));
+  } catch {
+    throw new Error("this is not an opensignoff backup manifest");
+  }
+  if (!h || typeof h !== "object" || typeof h.backupId !== "string" || typeof h.manifest !== "string" || !h.key || typeof h.publicKey !== "string") throw new Error("this is not an opensignoff backup manifest");
+  if (h.format !== BACKUP_FORMAT) throw new Error(`this backup has format ${h.format}; this version reads format ${BACKUP_FORMAT} only`);
+  return h;
+}
+async function openManifest(raw, h) {
+  return JSON.parse(dec.decode(await open(raw, h.backupId, "manifest", fromB64url(h.manifest))));
+}
+function cellOf(v) {
+  if (v === null || v === void 0) return null;
+  if (typeof v === "string" || typeof v === "number") return v;
+  if (typeof v === "bigint") return Number(v);
+  if (v instanceof ArrayBuffer) return { $b: b64url3(new Uint8Array(v)) };
+  if (ArrayBuffer.isView(v)) return { $b: b64url3(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) };
+  if (typeof v === "boolean") return v ? 1 : 0;
+  throw new Error(`a value of type ${typeof v} cannot be backed up`);
+}
+function valueOf2(c2) {
+  if (c2 !== null && typeof c2 === "object") {
+    const b3 = fromB64url(c2.$b);
+    return b3.buffer.slice(b3.byteOffset, b3.byteOffset + b3.byteLength);
+  }
+  return c2;
+}
+var MASK = (1n << 64n) - 1n;
+function fnv64(bytes) {
+  let a2 = 2166136261;
+  let b3 = 84696351;
+  for (let i4 = 0; i4 < bytes.length; i4++) {
+    a2 = Math.imul(a2 ^ bytes[i4], 16777619);
+    b3 = Math.imul(b3 ^ bytes[i4], 16777619) ^ b3 >>> 15;
+  }
+  return BigInt(a2 >>> 0) << 32n | BigInt(b3 >>> 0);
+}
+var rowHash = (row) => fnv64(enc4.encode(JSON.stringify(row)));
+function addTally(t4, hashes, bytes = 0) {
+  let sum = BigInt(t4?.sum ?? "0");
+  for (const h of hashes) sum = sum + h & MASK;
+  const out = { rows: (t4?.rows ?? 0) + hashes.length, sum: sum.toString() };
+  if (bytes || t4?.bytes !== void 0) out.bytes = (t4?.bytes ?? 0) + bytes;
+  return out;
+}
+function sliceHash(offset, bytes) {
+  return (fnv64(bytes) ^ BigInt(offset) ^ BigInt(bytes.length) << 32n) & MASK;
+}
+var PartWriter = class {
+  #chunks = [];
+  size = 0;
+  add(header, body) {
+    const h = enc4.encode(JSON.stringify(header));
+    const lens = new Uint8Array(4);
+    new DataView(lens.buffer).setUint32(0, h.length);
+    const blen = new Uint8Array(4);
+    new DataView(blen.buffer).setUint32(0, body.length);
+    this.#chunks.push(lens, h, blen, body);
+    this.size += 8 + h.length + body.length;
+  }
+  addJson(header, body) {
+    this.add(header, enc4.encode(JSON.stringify(body)));
+  }
+  bytes() {
+    const out = new Uint8Array(this.size);
+    let at = 0;
+    for (const c2 of this.#chunks) out.set(c2, at), at += c2.length;
+    return out;
+  }
+};
+function* readRecords(plain2) {
+  const view = new DataView(plain2.buffer, plain2.byteOffset, plain2.byteLength);
+  let at = 0;
+  while (at < plain2.length) {
+    if (at + 4 > plain2.length) throw new Error("a part ends inside a record");
+    const hl = view.getUint32(at);
+    const header = JSON.parse(dec.decode(plain2.subarray(at + 4, at + 4 + hl)));
+    at += 4 + hl;
+    if (at + 4 > plain2.length) throw new Error("a part ends inside a record");
+    const bl = view.getUint32(at);
+    const body = plain2.subarray(at + 4, at + 4 + bl);
+    if (body.length !== bl) throw new Error("a part ends inside a record");
+    at += 4 + bl;
+    yield { header, body };
+  }
+}
+var jsonBody = (body) => JSON.parse(dec.decode(body));
+var manifestName = (backupId) => `${backupId}/manifest.json`;
+var partName = (backupId, index, tag) => `${backupId}/part-${String(index).padStart(6, "0")}-${tag}.bin`;
+var BACKUP_ID = /^bk-\d{8}T\d{6}Z-[a-z0-9]{6}$/;
+function newBackupId(now = /* @__PURE__ */ new Date()) {
+  const t4 = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const r3 = b64url3(crypto.getRandomValues(new Uint8Array(6))).toLowerCase().replace(/[^a-z0-9]/g, "0").slice(0, 6);
+  return `bk-${t4}-${r3}`;
+}
+function scheduleProblem(s3) {
+  if (!["daily", "weekly", "monthly"].includes(s3.frequency)) return "How often must be daily, weekly or monthly.";
+  if (s3.frequency === "weekly" && !(Number.isInteger(s3.day) && s3.day >= 0 && s3.day <= 6)) return "A weekly backup needs a day of the week.";
+  if (s3.frequency === "monthly" && !(Number.isInteger(s3.day) && s3.day >= 1 && s3.day <= 28)) return "A monthly backup needs a day from 1 to 28.";
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s3.time)) return "The time must be HH:MM, 24-hour.";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: s3.timeZone });
+  } catch {
+    return "The time zone is not known.";
+  }
+  return null;
+}
+function zoned(at, timeZone) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short" }).formatToParts(new Date(at)).map((p) => [p.type, p.value])
+  );
+  const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
+  return { y: +parts.year, m: +parts.month, d: +parts.day, hh: +parts.hour % 24, mm: +parts.minute, wd };
+}
+function instant(y, m, d, hh, mm, timeZone) {
+  let guess = Date.UTC(y, m - 1, d, hh, mm);
+  for (let i4 = 0; i4 < 3; i4++) {
+    const z = zoned(guess, timeZone);
+    const diff = Date.UTC(z.y, z.m - 1, z.d, z.hh, z.mm) - Date.UTC(y, m - 1, d, hh, mm);
+    if (diff === 0) break;
+    guess -= diff;
+  }
+  return guess;
+}
+function lastDue(s3, now) {
+  const [hh, mm] = s3.time.split(":").map(Number);
+  for (let back = 0; back <= 62; back++) {
+    const z = zoned(now - back * 864e5, s3.timeZone);
+    if (s3.frequency === "weekly" && z.wd !== s3.day) continue;
+    if (s3.frequency === "monthly" && z.d !== s3.day) continue;
+    const at = instant(z.y, z.m, z.d, hh, mm, s3.timeZone);
+    if (at <= now) return at;
+  }
+  return 0;
+}
+function retentionProblem(r3) {
+  for (const k2 of ["daily", "weekly", "monthly", "yearly"]) {
+    if (!Number.isInteger(r3[k2]) || r3[k2] < 0 || r3[k2] > 1e3) return `Keep ${k2} must be a whole number from 0 to 1000.`;
+  }
+  if (r3.daily + r3.weekly + r3.monthly + r3.yearly === 0) return "Keep at least one backup.";
+  return null;
+}
+function isoWeek(z) {
+  const t4 = new Date(Date.UTC(z.y, z.m - 1, z.d));
+  const day = (t4.getUTCDay() + 6) % 7;
+  t4.setUTCDate(t4.getUTCDate() - day + 3);
+  const year = t4.getUTCFullYear();
+  const first = new Date(Date.UTC(year, 0, 4));
+  const week = 1 + Math.round(((t4.getTime() - first.getTime()) / 864e5 - 3 + (first.getUTCDay() + 6) % 7) / 7);
+  return `${year}-W${week}`;
+}
+function toDelete(backups, r3, timeZone) {
+  const sorted = [...backups].sort((a2, b3) => a2.createdAt < b3.createdAt ? 1 : a2.createdAt > b3.createdAt ? -1 : 0);
+  const keep = /* @__PURE__ */ new Set();
+  if (sorted[0]) keep.add(sorted[0].id);
+  const buckets = { daily: /* @__PURE__ */ new Set(), weekly: /* @__PURE__ */ new Set(), monthly: /* @__PURE__ */ new Set(), yearly: /* @__PURE__ */ new Set() };
+  for (const b3 of sorted) {
+    const z = zoned(Date.parse(b3.createdAt), timeZone);
+    const keys = { daily: `${z.y}-${z.m}-${z.d}`, weekly: isoWeek(z), monthly: `${z.y}-${z.m}`, yearly: `${z.y}` };
+    for (const k2 of ["daily", "weekly", "monthly", "yearly"]) {
+      if (buckets[k2].has(keys[k2]) || buckets[k2].size >= r3[k2]) continue;
+      buckets[k2].add(keys[k2]);
+      keep.add(b3.id);
+    }
+  }
+  return sorted.filter((b3) => !keep.has(b3.id)).map((b3) => b3.id);
+}
+
+// worker/kernel/backups.ts
+var BACKUP_SCOPE = "kernel.backup";
+var BACKED_UP_TABLES = [
+  "users",
+  "contacts",
+  "timeline",
+  "contact_field_values",
+  "contact_tags",
+  "consents",
+  "contact_consents",
+  "suppressions",
+  "contact_deletions",
+  "contact_deletion_plugins",
+  "do_not_contact",
+  "do_not_contact_removals",
+  "plugins",
+  "kept_plugin_data",
+  "plugin_log",
+  "appearance",
+  "events",
+  "notifications",
+  "activity",
+  "things",
+  "thing_links",
+  "item_approvals",
+  "item_audience",
+  "sends",
+  "email_sender",
+  "sender_identities",
+  "sending_settings",
+  "sending_limit_changes",
+  "business_identity",
+  "published_pages",
+  "files",
+  "file_versions",
+  "public_files",
+  "media_settings",
+  "file_field_values",
+  "file_field_tags",
+  "approval_files",
+  "approval_shares",
+  "contact_events",
+  "flow_runs",
+  "send_links",
+  "send_engagement",
+  "inbound_public",
+  "catalog_bundles"
+];
+var MAY_HOLD_ROWS = ["users", "notifications", "plugins", "plugin_log", "events"];
+var MUST_BE_EMPTY = BACKED_UP_TABLES.filter((t4) => !MAY_HOLD_ROWS.includes(t4));
+var RESTORED = "Restored from a backup. Ask again if it is still needed.";
+var RUN_STEP_MS = 2e4;
+var LEASE_MS = 8 * 6e4;
+var RUN_MAX_AGE_MS = 24 * 36e5;
+var PAGE_ROWS = 500;
+var PAGE_BYTES = 1024 * 1024;
+var RUNS_KEPT = 50;
+function partTarget(env) {
+  const n3 = testMode(env) ? Number(env.TEST_BACKUP_PART_BYTES) : NaN;
+  return Number.isInteger(n3) && n3 > 0 ? Math.min(n3, PART_TARGET) : PART_TARGET;
+}
+var BackupInputError = class extends Error {
+  status;
+  code;
+  constructor(message4, status2 = 400, code = "input.invalid") {
+    super(message4);
+    this.status = status2;
+    this.code = code;
+  }
+};
+async function settingsRow(env) {
+  const db = await database(env);
+  await db.prepare("INSERT OR IGNORE INTO backup_settings (id) VALUES (1)").run();
+  return await db.prepare("SELECT * FROM backup_settings WHERE id = 1").first();
+}
+var scheduleOf = (s3) => ({ frequency: s3.frequency, day: s3.day, time: s3.time, timeZone: s3.time_zone });
+var retentionOf = (s3) => ({ daily: s3.keep_daily, weekly: s3.keep_weekly, monthly: s3.keep_monthly, yearly: s3.keep_yearly });
+async function logChange(env, by, what) {
+  const db = await database(env);
+  await db.prepare("INSERT INTO backup_changes (id, at, by, what) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), (/* @__PURE__ */ new Date()).toISOString(), by, what).run();
+}
+async function createKey(env, userId, replace) {
+  const s3 = await settingsRow(env);
+  if (s3.public_key && !replace) throw new BackupInputError("There is a backup key already. Replacing it means the backups made so far still need the old key.", 409, "backup.key_exists");
+  const k2 = await newBackupKey();
+  const db = await database(env);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.prepare("UPDATE backup_settings SET public_key = ?, key_created_at = ?, key_created_by = ?, updated_at = ?, updated_by = ? WHERE id = 1").bind(k2.publicKey, now, userId, now, userId).run();
+  await logChange(env, userId, s3.public_key ? "Replaced the backup key" : "Created the backup key");
+  return k2;
+}
+async function setSettings(env, input2, userId) {
+  const i4 = input2 ?? {};
+  const s3 = await settingsRow(env);
+  const schedule = {
+    frequency: i4.frequency ?? s3.frequency,
+    day: Number(i4.day ?? s3.day),
+    time: String(i4.time ?? s3.time),
+    timeZone: String(i4.timeZone ?? s3.time_zone)
+  };
+  const sp = scheduleProblem(schedule);
+  if (sp) throw new BackupInputError(sp);
+  const r3 = {
+    daily: Number(i4.keepDaily ?? s3.keep_daily),
+    weekly: Number(i4.keepWeekly ?? s3.keep_weekly),
+    monthly: Number(i4.keepMonthly ?? s3.keep_monthly),
+    yearly: Number(i4.keepYearly ?? s3.keep_yearly)
+  };
+  const rp = retentionProblem(r3);
+  if (rp) throw new BackupInputError(rp);
+  const enabled = i4.enabled === void 0 ? s3.enabled === 1 : i4.enabled === true;
+  if (i4.includeFiles !== void 0 && typeof i4.includeFiles !== "boolean") throw new BackupInputError("includeFiles is true or false.");
+  const includeFiles = i4.includeFiles === void 0 ? s3.include_files === 1 : i4.includeFiles === true;
+  if (enabled && !s3.public_key) throw new BackupInputError("Create a backup key first.");
+  const db = await database(env);
+  const now = /* @__PURE__ */ new Date();
+  await db.prepare("UPDATE backup_settings SET enabled = ?, frequency = ?, day = ?, time = ?, time_zone = ?, keep_daily = ?, keep_weekly = ?, keep_monthly = ?, keep_yearly = ?, include_files = ?, last_due = ?, updated_at = ?, updated_by = ? WHERE id = 1").bind(enabled ? 1 : 0, schedule.frequency, schedule.day, schedule.time, schedule.timeZone, r3.daily, r3.weekly, r3.monthly, r3.yearly, includeFiles ? 1 : 0, lastDue(schedule, now.getTime()), now.toISOString(), userId).run();
+  const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const when = schedule.frequency === "daily" ? "daily" : schedule.frequency === "weekly" ? `weekly on ${days[schedule.day]}` : `monthly on day ${schedule.day}`;
+  await logChange(env, userId, `${enabled ? "Scheduled backups" : "Turned scheduled backups off"}: ${when} at ${schedule.time} ${schedule.timeZone}; keep ${r3.daily} daily, ${r3.weekly} weekly, ${r3.monthly} monthly, ${r3.yearly} yearly; ${includeFiles ? "files included" : "files left out"}`);
+}
+var DestinationError = class extends Error {
+};
+var TARGET = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,199}$/;
+async function destRow(env) {
+  const db = await database(env);
+  return db.prepare("SELECT * FROM backup_destination WHERE id = 1").first();
+}
+function hostsOf(m) {
+  return [...m?.http?.allowedHosts ?? []].sort();
+}
+async function destinationPlugins(env) {
+  return (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, hosts: hostsOf(p.manifest) }));
+}
+async function requestDestination(env, input2, userId) {
+  const i4 = input2 ?? {};
+  const kind = i4.kind;
+  const target = typeof i4.target === "string" ? i4.target.trim() : "";
+  if (!TARGET.test(target) || target.includes("..")) throw new BackupInputError("Where to keep them must be 1 to 200 letters, digits, dots, dashes, underscores or slashes, starting with a letter or digit.");
+  let req;
+  if (kind === "r2") {
+    if (!env.BACKUP_BUCKET) throw new BackupInputError("This deploy has no backup storage of its own (docs/deploy.md says how to add it).", 409, "backup.no_bucket");
+    req = { kind: "r2", plugin: null, version: null, target, hosts: [] };
+  } else if (kind === "plugin") {
+    const p = (await destinationPlugins(env)).find((x2) => x2.name === i4.plugin);
+    if (!p) throw new BackupInputError("That plugin is not installed or cannot store backups (it needs backup.destination).", 404, "plugin.unknown");
+    req = { kind: "plugin", plugin: p.name, version: p.version, target, hosts: p.hosts };
+    try {
+      await plugins(env, p.name).callBackup("list", { target, prefix: "" }, { check: true });
+    } catch (err2) {
+      throw new BackupInputError(`The plugin could not reach ${target}, so nothing was asked: ${errorMessage(err2)}`, 400, "backup.destination_unreachable");
+    }
+  } else throw new BackupInputError("A destination is the R2 bucket (r2) or a plugin (plugin).");
+  const queue = approvalQueue(env);
+  if ((await queue.list({ plugin: CORE_REQUESTER, state: "pending", limit: 500 })).some((a2) => a2.scope === BACKUP_SCOPE)) {
+    throw new BackupInputError("A backup destination is already waiting for an Owner's sign-off.", 409, "backup.destination_pending");
+  }
+  const where = req.kind === "r2" ? `this deploy's own backup storage, in the folder ${target}` : `plugin ${req.plugin}, at ${target}`;
+  const t4 = await queue.create({ plugin: CORE_REQUESTER, scope: BACKUP_SCOPE, title: `Upload scheduled encrypted backups to ${where}`, request: req, requestedBy: userId });
+  const db = await database(env);
+  await db.prepare("INSERT OR REPLACE INTO backup_destination (id, kind, plugin, target, hosts, state, approval_id, requested_by, requested_at, approved_at) VALUES (1, ?, ?, ?, ?, 'pending', ?, ?, ?, NULL)").bind(req.kind, req.plugin, req.target, JSON.stringify(req.hosts), t4.approvalId, userId, (/* @__PURE__ */ new Date()).toISOString()).run();
+  await logChange(env, userId, `Asked for the backup destination ${where}`);
+  return { approvalId: t4.approvalId };
+}
+async function destinationPayload(env, a2) {
+  const r3 = a2.request;
+  let current = null;
+  if (r3.kind === "plugin" && a2.state === "pending") {
+    const p = (await destinationPlugins(env)).find((x2) => x2.name === r3.plugin);
+    current = p ? { version: p.version, hosts: p.hosts } : null;
+  }
+  return {
+    kind: "backup_destination",
+    destination: r3.kind,
+    plugin: r3.plugin,
+    version: r3.version,
+    target: r3.target,
+    hosts: r3.hosts,
+    ...a2.state === "pending" ? { sameAsInstalled: r3.kind === "r2" ? true : current !== null && current.version === r3.version && JSON.stringify(current.hosts) === JSON.stringify(r3.hosts) } : {}
+  };
+}
+async function performDestination(env, a2) {
+  const r3 = a2.request;
+  const row = await destRow(env);
+  const fail2 = (reason) => ({ ok: false, error: reason, reason });
+  if (!row || row.approval_id !== a2.approvalId) return fail2("Another backup destination was asked for after this one, so nothing changed.");
+  if (r3.kind === "plugin") {
+    const p = (await destinationPlugins(env)).find((x2) => x2.name === r3.plugin);
+    if (!p || p.version !== r3.version || JSON.stringify(p.hosts) !== JSON.stringify(r3.hosts)) return fail2("The plugin changed after this was asked for (its version or its web addresses), so nothing changed. Ask again.");
+  }
+  const db = await database(env);
+  await db.prepare("UPDATE backup_destination SET state = 'active', approved_at = ? WHERE id = 1 AND approval_id = ?").bind((/* @__PURE__ */ new Date()).toISOString(), a2.approvalId).run();
+  await logChange(env, a2.decidedBy?.userId ?? null, `Approved the backup destination ${r3.kind === "r2" ? "this deploy's own backup storage" : `plugin ${r3.plugin}`} at ${r3.target}`);
+  return { ok: true };
+}
+async function reviewDestination(env, plugin) {
+  const row = await destRow(env);
+  if (!row || row.kind !== "plugin" || row.plugin !== plugin || row.state !== "active") return false;
+  const p = (await destinationPlugins(env)).find((x2) => x2.name === plugin);
+  if (p && JSON.stringify(p.hosts) === JSON.stringify(JSON.parse(row.hosts))) return false;
+  const db = await database(env);
+  await db.prepare("UPDATE backup_destination SET state = 'pending', approval_id = NULL WHERE id = 1 AND kind = 'plugin' AND plugin = ?").bind(plugin).run();
+  const why = p ? "changed its web addresses" : "was uninstalled or no longer stores backups";
+  await logChange(env, null, `The backup destination plugin ${plugin} ${why}; its approval ended`);
+  await tellOwners(env, "Backups have no destination", `The backup destination plugin ${plugin} ${why}, so its approval ended. Backups stop until an Owner approves a destination again in Settings, Backups.`);
+  return true;
+}
+async function activeDestination(env) {
+  const row = await destRow(env);
+  if (!row || row.state !== "active") throw new DestinationError("No backup destination is approved yet.");
+  if (row.kind === "r2") {
+    const bucket2 = env.BACKUP_BUCKET;
+    if (!bucket2) throw new DestinationError("This deploy's own backup storage is not there any more (it was removed from the deploy).");
+    const key = (name) => `${row.target}/${name}`;
+    return {
+      label: `this deploy's own backup storage, folder ${row.target}`,
+      identity: `r2:${row.target}`,
+      async put(name, data) {
+        await bucket2.put(key(name), data);
+      },
+      async get(name) {
+        const o3 = await bucket2.get(key(name));
+        return o3 ? new Uint8Array(await o3.arrayBuffer()) : null;
+      },
+      async list(prefix) {
+        const out = [];
+        let cursor;
+        do {
+          const l2 = await bucket2.list({ prefix: key(prefix), cursor, limit: 1e3 });
+          for (const o3 of l2.objects) out.push(o3.key.slice(row.target.length + 1));
+          cursor = l2.truncated ? l2.cursor : void 0;
+        } while (cursor);
+        return out;
+      },
+      async delete(name) {
+        await bucket2.delete(key(name));
+      }
+    };
+  }
+  const p = (await destinationPlugins(env)).find((x2) => x2.name === row.plugin);
+  if (!p || JSON.stringify(p.hosts) !== JSON.stringify(JSON.parse(row.hosts))) {
+    const db = await database(env);
+    await db.prepare("UPDATE backup_destination SET state = 'pending', approval_id = NULL WHERE id = 1").run();
+    await logChange(env, null, `The backup destination plugin ${row.plugin} was ${p ? "changed (its web addresses)" : "uninstalled"}; its approval ended`);
+    throw new DestinationError(`The backup destination plugin ${row.plugin} ${p ? "changed its web addresses" : "is not installed"}; an Owner must approve a destination again.`);
+  }
+  const sup = plugins(env, p.name);
+  const call = async (op, input2) => {
+    try {
+      return await sup.callBackup(op, { target: row.target, ...input2 });
+    } catch (err2) {
+      throw new DestinationError(`plugin ${p.name} could not ${op} ${String(input2.name ?? input2.prefix ?? "")}: ${errorMessage(err2)}`);
+    }
+  };
+  return {
+    label: `plugin ${p.displayName}, ${row.target}`,
+    identity: `plugin:${p.name}:${row.target}`,
+    async put(name, data) {
+      await call("put", { name, data });
+    },
+    async get(name) {
+      const r3 = await call("get", { name });
+      if (r3 === null || r3 === void 0) return null;
+      if (r3 instanceof Uint8Array) return r3;
+      if (r3 instanceof ArrayBuffer) return new Uint8Array(r3);
+      throw new DestinationError(`plugin ${p.name} returned something other than bytes for ${name}`);
+    },
+    async list(prefix) {
+      const r3 = await call("list", { prefix });
+      if (!Array.isArray(r3) || !r3.every((x2) => typeof x2 === "string")) throw new DestinationError(`plugin ${p.name} did not list names`);
+      return r3;
+    },
+    async delete(name) {
+      await call("delete", { name });
+    }
+  };
+}
+async function runKey(env) {
+  const secret = env.VAULT_KEY?.trim();
+  if (!secret) throw new Error("the vault key (VAULT_KEY) is not configured");
+  const raw = Uint8Array.from(atob(secret), (c2) => c2.charCodeAt(0));
+  const base2 = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode("opensignoff-backup-run-v1") }, base2, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function sealRunKey(env, runId, raw) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(runId) }, await runKey(env), raw));
+  return `${b64url3(iv)}.${b64url3(ct)}`;
+}
+async function openRunKey(env, runId, sealed) {
+  const [iv, ct] = sealed.split(".");
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv), additionalData: new TextEncoder().encode(runId) }, await runKey(env), fromB64url(ct)));
+}
+async function vaultCheck(env) {
+  const k2 = await derivedKey(env, "opensignoff-backup-vault-check-v1");
+  return hex4(await crypto.subtle.sign("HMAC", k2, new TextEncoder().encode("check"))).slice(0, 32);
+}
+var schemaNow = () => KERNEL_MIGRATIONS.map((m) => m.name);
+function viewOf(r3) {
+  const parts = JSON.parse(r3.parts);
+  return {
+    id: r3.id,
+    kind: r3.kind,
+    backupId: r3.backup_id,
+    trigger: r3.trigger,
+    state: r3.state,
+    stage: JSON.parse(r3.cursor).stage,
+    parts: parts.length,
+    bytes: parts.reduce((n3, p) => n3 + p.bytes, 0),
+    selfCheck: r3.selfcheck === 1,
+    report: r3.report ? JSON.parse(r3.report) : null,
+    error: r3.error,
+    startedAt: r3.started_at,
+    finishedAt: r3.finished_at
+  };
+}
+async function running(env) {
+  const db = await database(env);
+  return db.prepare("SELECT * FROM backup_runs WHERE state = 'running' ORDER BY started_at LIMIT 1").first();
+}
+async function restoreRunning(env) {
+  const db = await database(env);
+  return await db.prepare("SELECT 1 FROM backup_runs WHERE state = 'running' AND kind = 'restore' LIMIT 1").first() !== null;
+}
+async function insertRun(env, r3) {
+  const db = await database(env);
+  const id = r3.kind === "backup" ? r3.backupId : `${r3.kind}-${crypto.randomUUID()}`;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const sealed = r3.dataKey ? await sealRunKey(env, id, r3.dataKey) : null;
+  const res = await db.prepare(
+    "INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, data_key, selfcheck, started_by, started_at, updated_at) SELECT ?, ?, ?, ?, 'running', ?, ?, ?, '[]', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM backup_runs WHERE state = 'running')"
+  ).bind(id, r3.kind, r3.backupId, r3.trigger, r3.cursor.stage, JSON.stringify(r3.cursor), JSON.stringify(r3.tallies ?? {}), sealed, r3.selfcheck ? 1 : 0, r3.startedBy, now, now).run();
+  if (!res.meta.changes) throw new BackupInputError("A backup, dry run or restore is already running. Wait for it to finish.", 409, "backup.busy");
+  await db.prepare(`DELETE FROM backup_runs WHERE state <> 'running' AND id NOT IN (SELECT id FROM backup_runs ORDER BY started_at DESC LIMIT ${RUNS_KEPT})`).run();
+  return id;
+}
+async function startBackup(env, opts) {
+  const s3 = await settingsRow(env);
+  if (!s3.public_key) throw new BackupInputError("Create a backup key first.", 409, "backup.no_key");
+  await activeDestination(env).catch((err2) => {
+    throw new BackupInputError(errorMessage(err2), 409, "backup.no_destination");
+  });
+  const backupId = newBackupId();
+  const { raw } = await newDataKey(s3.public_key, backupId);
+  const monthAgo = new Date(Date.now() - 30 * 864e5).toISOString();
+  const selfcheck = opts.selfCheck === true || !s3.selfcheck_at || s3.selfcheck_at < monthAgo || s3.selfcheck_ok !== 1;
+  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s3.include_files === 1 }, dataKey: raw, selfcheck, startedBy: opts.userId });
+}
+async function startDryRun(env, input2, userId) {
+  const { backupId, raw } = await openBackup(env, input2);
+  return insertRun(env, { kind: "dryrun", backupId, trigger: "manual", cursor: { stage: "verify", i: 0, after: 0 }, dataKey: raw, selfcheck: false, startedBy: userId });
+}
+async function openBackup(env, input2) {
+  const i4 = input2 ?? {};
+  const backupId = String(i4.backupId ?? "");
+  if (!BACKUP_ID.test(backupId)) throw new BackupInputError("Name a backup by its id (bk-...).");
+  const dest = await activeDestination(env).catch((err2) => {
+    throw new BackupInputError(errorMessage(err2), 409, "backup.no_destination");
+  });
+  const bytes = await dest.get(manifestName(backupId));
+  if (!bytes) throw new BackupInputError(`There is no backup ${backupId} at ${dest.label}.`, 404, "backup.unknown");
+  try {
+    const h = readHeader(bytes);
+    if (h.backupId !== backupId) throw new Error("the manifest names another backup");
+    const key = await readBackupKey(String(i4.key ?? ""));
+    if (key.publicKey !== h.publicKey) throw new BackupKeyError("This is not the key this backup was made with.");
+    const raw = await unwrapKey(h.key, key.privateKey, h.publicKey, backupId);
+    return { backupId, raw, manifest: await openManifest(raw, h) };
+  } catch (err2) {
+    if (err2 instanceof BackupKeyError) throw new BackupInputError(err2.message, 400, "backup.key");
+    throw new BackupInputError(`Backup ${backupId} cannot be read: ${errorMessage(err2)}`, 422, "backup.unreadable");
+  }
+}
+async function emptiness(env) {
+  const db = await database(env);
+  const found = [];
+  const installed = await installedPlugins(env);
+  const keep = installed.filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
+  const keepList = keep.length ? keep : [""];
+  const counts3 = await db.batch(
+    MUST_BE_EMPTY.map((t4) => t4 === "catalog_bundles" ? db.prepare(`SELECT COUNT(*) AS n FROM catalog_bundles WHERE name NOT IN (${keepList.map(() => "?").join(", ")})`).bind(...keepList) : db.prepare(`SELECT COUNT(*) AS n FROM ${t4}`))
+  );
+  MUST_BE_EMPTY.forEach((t4, i4) => {
+    const n3 = counts3[i4].results[0].n;
+    if (n3 > 0) found.push(`${n3} ${t4.replace(/_/g, " ")}`);
+  });
+  const users = (await db.prepare("SELECT COUNT(*) AS n FROM users").first())?.n ?? 0;
+  if (users > 1) found.push(`${users} users`);
+  const others = installed.filter((p) => !keep.includes(p.name));
+  if (others.length) found.push(`installed plugins (${others.map((p) => p.name).join(", ")})`);
+  const tickets = await approvalQueue(env).countExcept([BACKUP_SCOPE, "kernel.install", "kernel.upgrade"]);
+  if (tickets > 0) found.push(`${tickets} approvals`);
+  return { empty: found.length === 0, found, keep };
+}
+async function startRestore(env, input2, userId) {
+  const { backupId, raw, manifest } = await openBackup(env, input2);
+  const db = await database(env);
+  const since = new Date(Date.now() - 864e5).toISOString();
+  const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first();
+  if (!dry || JSON.parse(dry.report).ok !== true) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
+  if (JSON.stringify(manifest.schema) !== JSON.stringify(schemaNow())) throw new BackupInputError("This backup was made by another version of opensignoff (its database schema differs). Deploy that version to restore it.", 409, "backup.schema");
+  if (manifest.vaultCheck !== await vaultCheck(env)) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
+  const e3 = await emptiness(env);
+  if (!e3.empty) throw new BackupInputError(`A restore goes only into an empty workspace, never over live data. This one has: ${e3.found.join("; ")}.`, 409, "backup.not_empty");
+  return insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e3.keep }, dataKey: raw, selfcheck: false, startedBy: userId });
+}
+var LeaseLost = class extends Error {
+};
+var TestInterrupt = class extends Error {
+};
+async function claimRun(env, runId, now = Date.now()) {
+  const db = await database(env);
+  const token = crypto.randomUUID();
+  const claimed = await db.prepare("UPDATE backup_runs SET lease = ?, lease_until = ? WHERE id = ? AND state = 'running' AND lease_until < ?").bind(token, now + LEASE_MS, runId, now).run();
+  return claimed.meta.changes ? token : null;
+}
+async function releaseRun(env, runId, token) {
+  const db = await database(env);
+  await db.prepare("UPDATE backup_runs SET lease = NULL, lease_until = 0 WHERE id = ? AND lease = ?").bind(runId, token).run();
+}
+var failNextStep = null;
+async function stepBackups(env, stale) {
+  const r3 = await running(env);
+  if (!r3) return;
+  if (Date.now() - Date.parse(r3.started_at) > RUN_MAX_AGE_MS) {
+    await endRun(env, r3, `it ran longer than ${RUN_MAX_AGE_MS / 36e5} hours, so it was stopped.`);
+    return;
+  }
+  const now = Date.now();
+  const lease = stale ?? await claimRun(env, r3.id, now);
+  if (!lease) return;
+  const w = { env, row: r3, cursor: JSON.parse(r3.cursor), tallies: JSON.parse(r3.tallies), parts: JSON.parse(r3.parts), raw: new Uint8Array(0), deadline: now + RUN_STEP_MS, lease };
+  try {
+    if (failNextStep) {
+      const message4 = failNextStep;
+      failNextStep = null;
+      throw new Error(message4);
+    }
+    if (!r3.data_key) throw new Error("the run's key is gone");
+    w.raw = await openRunKey(env, r3.id, r3.data_key);
+    if (r3.kind === "backup") await backupStep(w);
+    else if (r3.kind === "dryrun") await dryRunStep(w);
+    else await restoreStep(w);
+    if (w.cursor.stage !== "done") await save(w);
+  } catch (err2) {
+    if (err2 instanceof LeaseLost) return;
+    if (err2 instanceof TestInterrupt) {
+      await releaseRun(env, r3.id, lease);
+      return;
+    }
+    if (!await holdsRun(w)) return;
+    await fail(w, errorMessage(err2));
+    return;
+  }
+  await releaseRun(env, r3.id, lease);
+}
+async function saveStatement(w) {
+  const db = await database(w.env);
+  return db.prepare("UPDATE backup_runs SET phase = ?, cursor = ?, tallies = ?, parts = ?, updated_at = ?, lease_until = ? WHERE id = ? AND state = 'running' AND lease = ?").bind(w.cursor.stage, JSON.stringify(w.cursor), JSON.stringify(w.tallies), JSON.stringify(w.parts), (/* @__PURE__ */ new Date()).toISOString(), Date.now() + LEASE_MS, w.row.id, w.lease);
+}
+async function save(w) {
+  const r3 = await (await saveStatement(w)).run();
+  if (!r3.meta.changes) throw new LeaseLost();
+}
+async function finish(w, report) {
+  w.cursor.stage = "done";
+  const db = await database(w.env);
+  const r3 = await db.prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?").bind(JSON.stringify(w.cursor), JSON.stringify(w.tallies), JSON.stringify(w.parts), JSON.stringify(report), (/* @__PURE__ */ new Date()).toISOString(), (/* @__PURE__ */ new Date()).toISOString(), w.row.id, w.lease).run();
+  if (!r3.meta.changes) throw new LeaseLost();
+}
+var RUN_WORDS = { backup: "A backup", dryrun: "A backup dry run", restore: "A restore from a backup" };
+async function fail(w, error) {
+  if (w.row.kind === "backup" && w.cursor.stage === "verify") {
+    const db = await database(w.env);
+    await db.prepare("UPDATE backup_settings SET selfcheck_at = ?, selfcheck_backup = ?, selfcheck_ok = 0, selfcheck_message = ? WHERE id = 1").bind((/* @__PURE__ */ new Date()).toISOString(), w.row.backup_id, `It could not read the backup back: ${error.slice(0, 500)}`).run();
+  }
+  await endRun(w.env, w.row, error);
+}
+async function endRun(env, row, error) {
+  const db = await database(env);
+  const ended = await db.prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'").bind(error.slice(0, 1e3), (/* @__PURE__ */ new Date()).toISOString(), (/* @__PURE__ */ new Date()).toISOString(), row.id).run();
+  if (!ended.meta.changes) return false;
+  if (row.kind === "backup") {
+    if (row.trigger === "scheduled") await db.prepare("UPDATE backup_settings SET missed_at = ? WHERE id = 1").bind(row.started_at).run();
+    if (!await keptRow(env, row.backup_id)) {
+      try {
+        await removeBackup(env, row.backup_id);
+        await db.prepare("UPDATE backup_runs SET cleaned = 1 WHERE id = ?").bind(row.id).run();
+      } catch (err2) {
+        console.error(`could not delete the parts of ${row.backup_id}: ${errorMessage(err2)}`);
+      }
+    }
+  }
+  const why = error.slice(0, 500).trim();
+  await tellOwners(env, `${RUN_WORDS[row.kind]} did not finish`, `${RUN_WORDS[row.kind]} (${row.backup_id}) stopped: ${why}${/[.!?]$/.test(why) ? "" : "."} See Settings, Backups.`);
+  return true;
+}
+async function removeBackup(env, backupId) {
+  const dest = await activeDestination(env);
+  const names = await dest.list(`${backupId}/`);
+  for (const n3 of names.filter((n4) => n4 !== manifestName(backupId))) await dest.delete(n3);
+  if (names.includes(manifestName(backupId))) await dest.delete(manifestName(backupId));
+  const db = await database(env);
+  await db.prepare("UPDATE backups SET state = 'deleted', deleted_at = ? WHERE id = ? AND state = 'kept'").bind((/* @__PURE__ */ new Date()).toISOString(), backupId).run();
+}
+async function keptRow(env, backupId) {
+  const db = await database(env);
+  return !!await db.prepare("SELECT 1 AS x FROM backups WHERE id = ? AND state = 'kept'").bind(backupId).first();
+}
+async function cleanFailed(env) {
+  const db = await database(env);
+  const runs = (await db.prepare("SELECT id, backup_id FROM backup_runs WHERE kind = 'backup' AND state = 'failed' AND cleaned = 0 AND backup_id NOT IN (SELECT id FROM backups WHERE state = 'kept') LIMIT 20").all()).results;
+  for (const r3 of runs) {
+    await removeBackup(env, r3.backup_id);
+    await db.prepare("UPDATE backup_runs SET cleaned = 1 WHERE id = ?").bind(r3.id).run();
+  }
+  return runs.length;
+}
+async function stopRun(env, runId, userId) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT * FROM backup_runs WHERE id = ?").bind(runId).first();
+  if (!r3) throw new BackupInputError("No such backup run.", 404, "backup.run_unknown");
+  if (r3.state !== "running" || !await endRun(env, r3, "an Owner stopped it.")) throw new BackupInputError("That run is not running.", 409, "backup.not_running");
+  await logChange(env, userId, `Stopped ${RUN_WORDS[r3.kind].toLowerCase()} (${r3.backup_id})`);
+}
+async function tellOwners(env, title, body) {
+  try {
+    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id);
+    await notifyUsers(env, "core", owners, { title: title.slice(0, 120), body: body.slice(0, 2e3), link: "#/settings/backups" });
+  } catch (err2) {
+    console.error(`could not tell the Owners about a backup: ${errorMessage(err2)}`);
+  }
+}
+var quote = (name) => `"${name.replace(/"/g, '""')}"`;
+async function d1Page(env, table, after) {
+  const db = await database(env);
+  const raw = await db.prepare(`SELECT rowid AS _os_rowid, * FROM ${quote(table)} WHERE rowid > ? ORDER BY rowid LIMIT ?`).bind(after, PAGE_ROWS).raw({ columnNames: true });
+  const [names, ...rows] = raw;
+  const cols = (names ?? []).slice(1);
+  let size = 0;
+  const out = [];
+  let last = after;
+  for (const r3 of rows) {
+    out.push(table === "users" ? stripUser(cols, r3.slice(1)) : r3.slice(1));
+    last = r3[0];
+    for (const v of r3) size += typeof v === "string" ? v.length * 2 : 8;
+    if (size >= PAGE_BYTES) break;
+  }
+  return { cols, rows: out, next: out.length < PAGE_ROWS && size < PAGE_BYTES ? null : last };
+}
+function addRows(writer, tallies, section, cols, rows) {
+  const cells = rows.map((r3) => r3.map(cellOf));
+  tallies[section] = addTally(tallies[section], cells.map(rowHash));
+  if (cells.length) writer.addJson({ t: "rows", s: section, cols }, cells);
+}
+async function flushPart(w, dest, writer, cursor, tallies) {
+  const index = w.parts.length + 1;
+  const tag = [...crypto.getRandomValues(new Uint8Array(4))].map((b3) => b3.toString(16).padStart(2, "0")).join("");
+  const name = partName(w.row.backup_id, index, tag);
+  const sealed = await seal2(w.raw, w.row.backup_id, index, await gzip(writer.bytes()));
+  await dest.put(name, sealed);
+  w.parts = [...w.parts, { index, bytes: sealed.length, sha256: await sha256Hex3(sealed), tag }];
+  w.cursor = cursor;
+  w.tallies = tallies;
+  try {
+    await save(w);
+  } catch (err2) {
+    if (err2 instanceof LeaseLost) await dest.delete(name).catch(() => {
+    });
+    throw err2;
+  }
+}
+async function backupStep(w) {
+  const env = w.env;
+  if (["d1", "approvals", "plugins", "files"].includes(w.cursor.stage)) {
+    const dest = await activeDestination(env);
+    while (Date.now() < w.deadline && ["d1", "approvals", "plugins", "files"].includes(w.cursor.stage)) {
+      const cursor = JSON.parse(JSON.stringify(w.cursor));
+      const tallies = JSON.parse(JSON.stringify(w.tallies));
+      const writer = new PartWriter();
+      while (writer.size < partTarget(env) && cursor.stage !== "manifest") await nextRecords(env, cursor, tallies, writer);
+      if (writer.size > 0) await flushPart(w, dest, writer, cursor, tallies);
+      else {
+        w.cursor = cursor;
+        w.tallies = tallies;
+      }
+    }
+  }
+  if (w.cursor.stage === "manifest" && Date.now() < w.deadline) await writeManifest(w);
+  if (w.cursor.stage === "verify" && Date.now() < w.deadline) await verifyStep(w, true);
+  if (w.cursor.stage === "retention" && Date.now() < w.deadline) {
+    await applyRetention(env).catch((err2) => console.error(`backup retention failed: ${errorMessage(err2)}`));
+    await cleanFailed(env).catch((err2) => console.error(`could not clean up failed backups: ${errorMessage(err2)}`));
+    await finishBackup(w);
+  }
+}
+async function nextRecords(env, c2, tallies, writer) {
+  if (c2.stage === "d1") {
+    const table = BACKED_UP_TABLES[c2.i];
+    if (table === void 0) return void Object.assign(c2, { stage: "approvals", i: 0, after: 0 });
+    const page = await d1Page(env, table, c2.after);
+    addRows(writer, tallies, `d1:${table}`, page.cols, page.rows);
+    tallies[`d1:${table}`] ??= { rows: 0, sum: "0" };
+    if (page.next === null) Object.assign(c2, { i: c2.i + 1, after: 0 });
+    else c2.after = page.next;
+    return;
+  }
+  if (c2.stage === "approvals") {
+    const page = await approvalQueue(env).backupPage(c2.after, PAGE_ROWS);
+    addRows(writer, tallies, "approvals", page.cols, page.rows);
+    tallies.approvals ??= { rows: 0, sum: "0" };
+    if (page.next === null) {
+      const db = await database(env);
+      const names = /* @__PURE__ */ new Set([
+        ...(await db.prepare("SELECT name FROM plugins").all()).results.map((r3) => r3.name),
+        ...(await db.prepare("SELECT name FROM kept_plugin_data").all()).results.map((r3) => r3.name)
+      ]);
+      Object.assign(c2, { stage: "plugins", i: 0, after: 0, plugins: [...names].sort(), tables: void 0, t: 0 });
+    } else c2.after = page.next;
+    return;
+  }
+  if (c2.stage === "plugins") {
+    const name = c2.plugins[c2.i];
+    if (name === void 0) return void Object.assign(c2, { stage: c2.files === false ? "manifest" : "files", i: 0, after: 0, file: null, offset: 0, plugins: void 0, tables: void 0 });
+    const sup = plugins(env, name);
+    if (c2.tables === void 0) {
+      const state2 = await sup.backupState();
+      const schema = state2.install || state2.uninstalled ? await sup.backupSchema() ?? [] : [];
+      const body = { state: state2, schema };
+      tallies[`plugin:${name}`] = addTally(void 0, [rowHash([JSON.stringify(body)])]);
+      writer.addJson({ t: "plugin", s: `plugin:${name}`, name }, body);
+      c2.tables = schema.filter((s3) => s3.type === "table").map((s3) => s3.name);
+      c2.t = 0;
+      c2.after = 0;
+      return;
+    }
+    const table = c2.tables[c2.t];
+    if (table === void 0) return void Object.assign(c2, { i: c2.i + 1, tables: void 0, t: 0, after: 0 });
+    const page = await sup.backupDump(table, c2.after, PAGE_ROWS, PAGE_BYTES);
+    const section = `plugin:${name}:${table}`;
+    addRows(writer, tallies, section, page.cols, page.rows);
+    tallies[section] ??= { rows: 0, sum: "0" };
+    if (page.next === null) Object.assign(c2, { t: c2.t + 1, after: 0 });
+    else c2.after = page.next;
+    return;
+  }
+  if (c2.stage === "files") {
+    const db = await database(env);
+    if (!c2.file) {
+      const last = c2.lastFile ?? { id: "", version: 0 };
+      const next3 = await db.prepare("SELECT file_id, version FROM file_versions WHERE file_id > ? OR (file_id = ? AND version > ?) ORDER BY file_id, version LIMIT 1").bind(last.id, last.id, last.version).first();
+      if (!next3) return void Object.assign(c2, { stage: "manifest", file: null, offset: 0 });
+      c2.file = { id: next3.file_id, version: next3.version };
+      c2.offset = 0;
+    }
+    const f3 = await db.prepare("SELECT file_id, version, object_key FROM file_versions WHERE file_id = ? AND version = ?").bind(c2.file.id, c2.file.version).first();
+    if (!f3) {
+      delete tallies[`file:${c2.file.id}:${c2.file.version}`];
+      return void Object.assign(c2, { lastFile: c2.file, file: null, offset: 0 });
+    }
+    const section = `file:${f3.file_id}:${f3.version}`;
+    const obj3 = env.FILES ? await env.FILES.get(f3.object_key, { range: { offset: c2.offset ?? 0, length: FILE_SLICE } }) : null;
+    const total = obj3?.size ?? 0;
+    const bytes = obj3 ? new Uint8Array(await obj3.arrayBuffer()) : new Uint8Array(0);
+    if (obj3 && (bytes.length > 0 || total === 0)) {
+      writer.add({ t: "file", s: section, fileId: f3.file_id, version: f3.version, key: f3.object_key, offset: c2.offset ?? 0, total }, bytes);
+      tallies[section] = addTally(tallies[section], [sliceHash(c2.offset ?? 0, bytes)], bytes.length);
+    } else {
+      tallies[section] = { rows: 0, sum: "0", bytes: 0, missing: true };
+    }
+    const next2 = (c2.offset ?? 0) + bytes.length;
+    if (!obj3 || next2 >= total) Object.assign(c2, { lastFile: c2.file, file: null, offset: 0 });
+    else c2.offset = next2;
+    return;
+  }
+}
+async function writeManifest(w) {
+  const env = w.env;
+  const s3 = await settingsRow(env);
+  const dest = await activeDestination(env);
+  const missing = Object.entries(w.tallies).filter(([, t4]) => t4.missing).map(([k2]) => k2);
+  const manifest = {
+    format: BACKUP_FORMAT,
+    backupId: w.row.backup_id,
+    createdAt: w.row.started_at,
+    finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    trigger: w.row.trigger,
+    schema: schemaNow(),
+    vaultCheck: await vaultCheck(env),
+    sections: w.tallies,
+    plugins: Object.keys(w.tallies).filter((k2) => /^plugin:[^:]+$/.test(k2)).map((k2) => k2.slice(7)),
+    parts: w.parts,
+    missing,
+    files: w.cursor.files !== false
+  };
+  const wrapped = await wrapKey(w.raw, s3.public_key, w.row.backup_id);
+  await dest.put(manifestName(w.row.backup_id), await sealManifest(w.raw, { backupId: w.row.backup_id, createdAt: w.row.started_at, publicKey: s3.public_key, key: wrapped }, manifest));
+  const db = await database(env);
+  const bytes = w.parts.reduce((n3, p) => n3 + p.bytes, 0);
+  await db.prepare("INSERT OR REPLACE INTO backups (id, created_at, finished_at, trigger, parts, bytes, destination, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'kept')").bind(w.row.backup_id, w.row.started_at, manifest.finishedAt, w.row.trigger, w.parts.length, bytes, dest.identity).run();
+  await db.prepare("UPDATE backup_settings SET missed_at = CASE WHEN ? = 'scheduled' THEN NULL ELSE missed_at END WHERE id = 1").bind(w.row.trigger).run();
+  w.cursor = { stage: w.row.selfcheck === 1 ? "verify" : "retention", i: 0, after: 0 };
+  w.tallies = {};
+  await save(w);
+}
+async function finishBackup(w) {
+  const parts = w.parts;
+  await finish(w, { ok: true, parts: parts.length, bytes: parts.reduce((n3, p) => n3 + p.bytes, 0) });
+}
+async function readManifest(w, dest) {
+  const bytes = await dest.get(manifestName(w.row.backup_id));
+  if (!bytes) throw new Error(`the manifest of ${w.row.backup_id} is not at ${dest.label}`);
+  return openManifest(w.raw, readHeader(bytes));
+}
+async function readPart(w, dest, m, index) {
+  const p = m.parts[index - 1];
+  const bytes = await dest.get(partName(w.row.backup_id, index, p.tag));
+  if (!bytes) throw new Error(`part ${index} of ${m.parts.length} is missing at ${dest.label}`);
+  if (bytes.length !== p.bytes || await sha256Hex3(bytes) !== p.sha256) throw new Error(`part ${index} is not the part the manifest lists (changed or replaced)`);
+  return gunzip(await open(w.raw, w.row.backup_id, index, bytes));
+}
+function tallyRecords(plain2, tallies) {
+  for (const { header, body } of readRecords(plain2)) {
+    if (header.t === "rows") tallies[header.s] = addTally(tallies[header.s], jsonBody(body).map(rowHash));
+    else if (header.t === "plugin") tallies[header.s] = addTally(tallies[header.s], [rowHash([new TextDecoder().decode(body)])]);
+    else tallies[header.s] = addTally(tallies[header.s], [sliceHash(header.offset, body)], body.length);
+  }
+}
+function differences(expected, actual, only3) {
+  const out = [];
+  const keys = /* @__PURE__ */ new Set([...Object.keys(expected), ...Object.keys(actual)]);
+  for (const k2 of [...keys].sort()) {
+    if (only3 && !only3(k2)) continue;
+    const e3 = expected[k2] ?? { rows: 0, sum: "0" };
+    const a2 = actual[k2] ?? { rows: 0, sum: "0" };
+    if (e3.rows !== a2.rows || e3.sum !== a2.sum || (e3.bytes ?? 0) !== (a2.bytes ?? 0)) out.push(`${k2}: expected ${e3.rows} rows${e3.bytes ? ` (${e3.bytes} bytes)` : ""}, found ${a2.rows}${a2.bytes ? ` (${a2.bytes} bytes)` : ""}${e3.rows === a2.rows ? " with different content" : ""}`);
+  }
+  return out;
+}
+function summary(m) {
+  const n3 = (k2) => m.sections[k2]?.rows ?? 0;
+  const files = Object.keys(m.sections).filter((k2) => k2.startsWith("file:"));
+  return {
+    contacts: n3("d1:contacts"),
+    timeline: n3("d1:timeline"),
+    consents: n3("d1:consents") + n3("d1:contact_consents"),
+    suppressions: n3("d1:suppressions"),
+    doNotContact: n3("d1:do_not_contact"),
+    things: n3("d1:things"),
+    approvals: n3("approvals"),
+    sends: n3("d1:sends"),
+    users: n3("d1:users"),
+    plugins: m.plugins.length,
+    fileVersions: n3("d1:file_versions"),
+    // File versions whose bytes are not in it (left out, or missing).
+    filesMissing: m.files === false ? n3("d1:file_versions") : (m.missing ?? []).length,
+    fileBytes: files.reduce((s3, k2) => s3 + (m.sections[k2].bytes ?? 0), 0),
+    parts: m.parts.length
+  };
+}
+async function verifyStep(w, selfCheck) {
+  const dest = await activeDestination(w.env);
+  const m = await readManifest(w, dest);
+  while (Date.now() < w.deadline && w.cursor.i < m.parts.length) {
+    tallyRecords(await readPart(w, dest, m, w.cursor.i + 1), w.tallies);
+    w.cursor.i++;
+    await save(w);
+  }
+  if (w.cursor.i < m.parts.length) return;
+  const diff = differences(m.sections, w.tallies);
+  const missing = m.missing ?? [];
+  const ok = diff.length === 0;
+  const db = await database(w.env);
+  if (selfCheck) {
+    const message4 = ok ? `Read back all ${m.parts.length} parts of ${m.backupId}; every count and checksum matched${missing.length ? `; ${missing.length} file versions were missing from storage when it was made` : ""}.` : `${diff.length} sections did not match: ${diff.slice(0, 5).join("; ")}`;
+    await db.prepare("UPDATE backup_settings SET selfcheck_at = ?, selfcheck_backup = ?, selfcheck_ok = ?, selfcheck_message = ? WHERE id = 1").bind((/* @__PURE__ */ new Date()).toISOString(), m.backupId, ok ? 1 : 0, message4).run();
+    if (!ok) {
+      await tellOwners(w.env, "The backup self-check found a problem", `${message4} See Settings, Backups.`);
+      await finish(w, { ok: false, parts: m.parts.length, bytes: m.parts.reduce((n3, p) => n3 + p.bytes, 0), selfCheck: message4, retention: "skipped" });
+      return;
+    }
+    await db.prepare("UPDATE backups SET verified = 1 WHERE id = ?").bind(m.backupId).run();
+    w.cursor = { stage: "retention", i: 0, after: 0 };
+    w.tallies = {};
+    await save(w);
+    return;
+  }
+  const vault = m.vaultCheck === await vaultCheck(w.env);
+  const schema = JSON.stringify(m.schema) === JSON.stringify(schemaNow());
+  const e3 = await emptiness(w.env);
+  const checks = [
+    { name: "parts", ok: true, detail: `all ${m.parts.length} parts are there, unchanged, and decrypt` },
+    { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
+    { name: "schema", ok: schema, detail: schema ? "made by this version of opensignoff" : "made by another version: deploy that version to restore it" },
+    { name: "vaultKey", ok: vault, detail: vault ? "this deploy's VAULT_KEY is the one it was made with" : "this deploy's VAULT_KEY differs: the do-not-contact list and suppression lookups would not work; set the same VAULT_KEY" },
+    {
+      name: "files",
+      ok: m.files !== false && missing.length === 0,
+      detail: m.files === false ? `files were not included in this backup: after a restore its ${summary(m).fileVersions} file versions show as missing (their details come back, their contents do not)` : missing.length ? `${missing.length} file versions were missing from storage when it was made` : "every file version is in it"
+    },
+    { name: "empty", ok: e3.empty, detail: e3.empty ? "this workspace is empty, so it can be restored here" : `this workspace is not empty (${e3.found.join("; ")}), so it cannot be restored here` }
+  ];
+  await finish(w, { ok: ok && checks.slice(0, 2).every((c2) => c2.ok), canRestore: checks.every((c2) => c2.ok || c2.name === "files"), backupId: m.backupId, createdAt: m.createdAt, counts: summary(m), checks, plugins: m.plugins });
+}
+async function dryRunStep(w) {
+  await verifyStep(w, false);
+}
+async function applyRetention(env) {
+  const s3 = await settingsRow(env);
+  const dest = await activeDestination(env);
+  const db = await database(env);
+  const kept = (await db.prepare("SELECT id, created_at, verified FROM backups WHERE state = 'kept' AND destination = ?").bind(dest.identity).all()).results;
+  const newestGood = kept.filter((b3) => b3.verified === 1).sort((a2, b3) => a2.created_at < b3.created_at ? 1 : -1)[0]?.id;
+  const gone = toDelete(kept.map((b3) => ({ id: b3.id, createdAt: b3.created_at })), retentionOf(s3), s3.time_zone).filter((id) => id !== newestGood);
+  for (const id of gone) {
+    await removeBackup(env, id);
+  }
+  return gone;
+}
+function settle(table, cols, row) {
+  const at = (c2) => cols.indexOf(c2);
+  const r3 = [...row];
+  if (table === "sends" && ["queued", "sending"].includes(r3[at("status")])) {
+    r3[at("status")] = "cancelled";
+    r3[at("reason")] = RESTORED;
+    r3[at("lease")] = null;
+  } else if (table === "flow_runs" && ["running", "waiting"].includes(r3[at("state")])) {
+    r3[at("state")] = "exited";
+    r3[at("reason")] = RESTORED;
+  } else if (table === "item_approvals" && r3[at("state")] === "pending") {
+    r3[at("state")] = "withdrawn";
+    r3[at("reason")] = RESTORED;
+  } else if (table === "approvals" && r3[at("state")] === "pending") {
+    r3[at("state")] = "withdrawn";
+    r3[at("withdrawn_reason")] = RESTORED;
+  } else if (table === "activity" && ["queued", "running"].includes(r3[at("state")])) {
+    r3[at("state")] = "failed";
+    r3[at("message")] = RESTORED;
+  }
+  return r3;
+}
+async function restoreStep(w) {
+  const env = w.env;
+  const db = await database(env);
+  const dest = await activeDestination(env);
+  const m = await readManifest(w, dest);
+  const skip = new Set(w.cursor.skip ?? []);
+  if (w.cursor.stage === "prepare") {
+    const keep = w.row.started_by ? await db.prepare("SELECT id, email FROM users WHERE id = ?").bind(w.row.started_by).first() : null;
+    const keepId = keep?.id ?? "";
+    w.tallies = { ...await readBack(env, null, skip), "approvals:before": await approvalsTally(env) };
+    delete w.tallies["d1:notifications"];
+    w.cursor = { ...w.cursor, stage: "load", i: 0, keep };
+    await db.batch([
+      leaseGuard(db, w),
+      db.prepare("DELETE FROM sessions WHERE user_id <> ?").bind(keepId),
+      db.prepare("DELETE FROM mcp_tokens WHERE user_id <> ?").bind(keepId),
+      db.prepare("DELETE FROM notifications"),
+      db.prepare("DELETE FROM login_attempts"),
+      db.prepare("DELETE FROM users WHERE id <> ?").bind(keepId),
+      await saveStatement(w)
+    ]);
+  }
+  while (w.cursor.stage === "load" && Date.now() < w.deadline && w.cursor.i < m.parts.length) {
+    const plain2 = await readPart(w, dest, m, w.cursor.i + 1);
+    const statements = await loadPart(w, plain2, skip, w.cursor.i + 1, noBytes(m));
+    if (interruptBefore(w.cursor.i + 1)) throw new TestInterrupt();
+    w.cursor.i++;
+    try {
+      await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
+    } catch (err2) {
+      if (!await holdsRun(w)) throw new LeaseLost();
+      throw err2;
+    }
+  }
+  if (w.cursor.stage === "load" && w.cursor.i >= m.parts.length) {
+    w.cursor = { ...w.cursor, stage: "check", i: 0 };
+    await db.batch([leaseGuard(db, w), await saveStatement(w)]);
+  }
+  if (w.cursor.stage === "check" && Date.now() < w.deadline) {
+    const actual = await readBack(env, m, skip);
+    const expected = w.tallies;
+    const diff = differences(expected, actual, (k2) => !k2.startsWith("approvals"));
+    const now = await approvalsTally(env);
+    const before2 = expected["approvals:before"] ?? { rows: 0, sum: "0" };
+    const restored = expected.approvals ?? { rows: 0, sum: "0" };
+    const sum = (BigInt(before2.sum) + BigInt(restored.sum) & (1n << 64n) - 1n).toString();
+    if (now.rows !== before2.rows + restored.rows || now.sum !== sum) diff.push(`approvals: expected ${before2.rows + restored.rows}, found ${now.rows}${now.rows === before2.rows + restored.rows ? " with different content" : ""}`);
+    const ok = diff.length === 0;
+    for (const name of m.plugins.filter((p) => !skip.has(p))) await plugins(env, name).restoreDone();
+    const counts3 = summary(m);
+    const files = { included: m.files !== false, missing: counts3.filesMissing };
+    const recreate = await recreateList(env);
+    if (files.missing) recreate.unshift(files.included ? `${files.missing} file versions were missing when the backup was made; they show as missing. Upload them again if you have them.` : `Files were not included in this backup: ${files.missing} file versions show as missing. Upload the ones you need again.`);
+    await finish(w, { ok, backupId: m.backupId, counts: counts3, files, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
+    await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched. Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ. See Settings, Backups.`);
+  }
+}
+var USER_SECRETS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at"];
+function stripUser(cols, row) {
+  return row.map((c2, i4) => USER_SECRETS.includes(cols[i4]) ? null : c2);
+}
+async function keepLogin(w, db, cols, rows) {
+  const k2 = w.cursor.keep;
+  if (!k2) return [];
+  const at = rows.findIndex((r3) => String(r3[cols.indexOf("email")] ?? "").toLowerCase() === k2.email.toLowerCase());
+  if (at < 0) return [];
+  const kept = await db.prepare("SELECT * FROM users WHERE id = ?").bind(k2.id).first();
+  if (!kept) return [];
+  if (rows[at][cols.indexOf("id")] === k2.id) return [];
+  rows[at] = rows[at].map((c2, i4) => {
+    const name = cols[i4];
+    if (USER_SECRETS.includes(name)) return cellOf(kept[name]);
+    if (name === "role") return "owner";
+    if (name === "disabled_at" || name === "disabled_by") return null;
+    return c2;
+  });
+  const keys = Object.keys(kept);
+  const before2 = w.tallies["d1:users"] ?? { rows: 0, sum: "0" };
+  const h = rowHash(stripUser(keys, keys.map((c2) => cellOf(kept[c2]))));
+  w.tallies["d1:users"] = { rows: before2.rows - 1, sum: (BigInt(before2.sum) - h & (1n << 64n) - 1n).toString() };
+  return [
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(k2.id),
+    db.prepare("DELETE FROM mcp_tokens WHERE user_id = ?").bind(k2.id),
+    db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(k2.id),
+    db.prepare("DELETE FROM users WHERE id = ?").bind(k2.id)
+  ];
+}
+async function reinviteList(env) {
+  const db = await database(env);
+  return (await db.prepare("SELECT id, name, email, role FROM users WHERE pw_hash IS NULL AND disabled_at IS NULL ORDER BY name").all()).results;
+}
+function leaseGuard(db, w) {
+  return db.prepare("SELECT CASE WHEN (SELECT lease FROM backup_runs WHERE id = ? AND state = 'running') = ? THEN 1 ELSE json('lease lost') END AS ok").bind(w.row.id, w.lease);
+}
+async function holdsRun(w) {
+  const db = await database(w.env);
+  return !!await db.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running' AND lease = ?").bind(w.row.id, w.lease).first();
+}
+var interruptEach = false;
+var interrupted = /* @__PURE__ */ new Set();
+function interruptBefore(part) {
+  if (!interruptEach || interrupted.has(part)) return false;
+  interrupted.add(part);
+  return true;
+}
+async function approvalsTally(env) {
+  let t4 = { rows: 0, sum: "0" };
+  let after = 0;
+  for (; ; ) {
+    const page = await approvalQueue(env).backupPage(after, PAGE_ROWS);
+    t4 = addTally(t4, page.rows.map((r3) => rowHash(r3.map(cellOf))));
+    if (page.next === null) return t4;
+    after = page.next;
+  }
+}
+async function readBack(env, m, skip) {
+  const out = {};
+  for (const table of BACKED_UP_TABLES) {
+    let after = 0;
+    for (; ; ) {
+      const page = await d1Page(env, table, after);
+      if (page.rows.length) out[`d1:${table}`] = addTally(out[`d1:${table}`], page.rows.map((r3) => rowHash(r3.map(cellOf))));
+      if (page.next === null) break;
+      after = page.next;
+    }
+  }
+  if (!m) return out;
+  for (const name of m.plugins.filter((p) => !skip.has(p))) {
+    const tables = Object.keys(m.sections).filter((k2) => k2.startsWith(`plugin:${name}:`)).map((k2) => k2.slice(`plugin:${name}:`.length));
+    for (const table of tables) {
+      let after = 0;
+      for (; ; ) {
+        const page = await plugins(env, name).backupDump(table, after, PAGE_ROWS, PAGE_BYTES);
+        if (page.rows.length) out[`plugin:${name}:${table}`] = addTally(out[`plugin:${name}:${table}`], page.rows.map((r3) => rowHash(r3.map(cellOf))));
+        if (page.next === null) break;
+        after = page.next;
+      }
+    }
+  }
+  for (const k2 of Object.keys(m.sections).filter((k3) => k3.startsWith("file:"))) {
+    const [, id, v] = k2.split(":");
+    const db = await database(env);
+    const f3 = await db.prepare("SELECT object_key FROM file_versions WHERE file_id = ? AND version = ?").bind(id, Number(v)).first();
+    const head = f3 && env.FILES ? await env.FILES.head(f3.object_key) : null;
+    if (head) out[k2] = { ...m.sections[k2], bytes: head.size };
+  }
+  return out;
+}
+function noBytes(m) {
+  if (m.files === false) return () => true;
+  const missing = new Set(m.missing ?? []);
+  return (fileId, version) => missing.has(`file:${fileId}:${version}`);
+}
+async function loadPart(w, plain2, skip, part, absent = () => false) {
+  const env = w.env;
+  const db = await database(env);
+  const statements = [];
+  const expect2 = (section, rows) => w.tallies[section] = addTally(w.tallies[section], rows.map(rowHash));
+  let record2 = 0;
+  for (const { header, body } of readRecords(plain2)) {
+    record2++;
+    if (header.t === "rows" && header.s.startsWith("d1:")) {
+      const table = header.s.slice(3);
+      if (!BACKED_UP_TABLES.includes(table)) throw new Error(`the backup holds a table this version does not restore: ${table}`);
+      let rows = jsonBody(body).map((r3) => settle(table, header.cols, r3));
+      if (table === "users") statements.push(...await keepLogin(w, db, header.cols, rows));
+      if (table === "file_versions") {
+        const [fi, vi, mi] = ["file_id", "version", "missing_since"].map((c2) => header.cols.indexOf(c2));
+        const at = (/* @__PURE__ */ new Date()).toISOString();
+        if (mi >= 0) rows = rows.map((r3) => absent(r3[fi], r3[vi]) && r3[mi] === null ? r3.map((c2, i4) => i4 === mi ? at : c2) : r3);
+      }
+      if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r3) => !skip.has(r3[header.cols.indexOf("name")]));
+      expect2(header.s, table === "users" ? rows.map((r3) => stripUser(header.cols, r3)) : rows);
+      const per = Math.max(1, Math.floor(100 / header.cols.length));
+      const cols = header.cols.map(quote).join(", ");
+      for (let i4 = 0; i4 < rows.length; i4 += per) {
+        const chunk = rows.slice(i4, i4 + per);
+        statements.push(
+          db.prepare(`INSERT INTO ${quote(table)} (${cols}) VALUES ${chunk.map(() => `(${header.cols.map(() => "?").join(", ")})`).join(", ")}`).bind(...chunk.flat().map((c2) => valueOf2(c2)))
+        );
+      }
+    } else if (header.t === "rows" && header.s === "approvals") {
+      const rows = jsonBody(body).map((r3) => settle("approvals", header.cols, r3));
+      expect2("approvals", rows);
+      await approvalQueue(env).restoreRows(header.cols, rows.map((r3) => r3.map(valueOf2)));
+    } else if (header.t === "plugin") {
+      if (skip.has(header.name)) continue;
+      const { state: state2, schema } = jsonBody(body);
+      const r3 = await plugins(env, header.name).restoreState(state2, schema.map((s3) => s3.sql));
+      if (!r3.ok) throw new Error(`plugin ${header.name} could not be restored: ${r3.error}`);
+    } else if (header.t === "rows" && header.s.startsWith("plugin:")) {
+      const [, name, ...rest] = header.s.split(":");
+      if (skip.has(name)) continue;
+      const rows = jsonBody(body);
+      expect2(header.s, rows);
+      await plugins(env, name).restoreRows(rest.join(":"), header.cols, rows.map((r3) => r3.map(valueOf2)), `${w.row.backup_id}:${part}:${record2}`);
+    } else if (header.t === "file") {
+      await restoreSlice(w, header, body);
+    }
+  }
+  return statements;
+}
+async function restoreSlice(w, h, body) {
+  const files = w.env.FILES;
+  if (!files) throw new Error("this deploy has no FILES bucket to restore files into");
+  w.tallies[h.s] = { ...addTally(w.tallies[h.s], [sliceHash(h.offset, body)], body.length) };
+  if (h.offset === 0 && body.length >= h.total) {
+    await files.put(h.key, body);
+    return;
+  }
+  const c2 = w.cursor;
+  if (h.offset === 0) {
+    const up2 = await files.createMultipartUpload(h.key);
+    c2.upload = { key: h.key, uploadId: up2.uploadId, parts: [] };
+  }
+  if (!c2.upload || c2.upload.key !== h.key) throw new Error(`a slice of ${h.key} came without its start`);
+  const up = files.resumeMultipartUpload(h.key, c2.upload.uploadId);
+  const partNumber = Math.floor(h.offset / FILE_SLICE) + 1;
+  const last = h.offset + body.length >= h.total;
+  try {
+    const part = await up.uploadPart(partNumber, body);
+    c2.upload.parts = [...c2.upload.parts.filter((p) => p.partNumber !== partNumber), { partNumber, etag: part.etag }];
+    if (last) await up.complete(c2.upload.parts);
+  } catch (err2) {
+    const head = last ? await files.head(h.key) : null;
+    if (!head || head.size !== h.total) throw err2;
+  }
+  if (last) c2.upload = null;
+}
+async function recreateList(env) {
+  const out = ["A backup holds no passwords: invite again each person listed under People to invite (Settings, Users, new invite). Each person who uses an AI client makes a new MCP token."];
+  for (const p of await installedPlugins(env)) {
+    const creds = (p.manifest.http?.credentials ?? []).map((c2) => c2.name);
+    if (creds.length) out.push(`Connect the keys of ${p.displayName}: ${creds.join(", ")}.`);
+    if (p.manifest.inbound) out.push(`Make new keys for calls from outside to ${p.displayName}.`);
+  }
+  out.push("Set the signing secrets of provider events again (Settings, Email), if any were set.");
+  out.push("Create a new backup key here; backups made before still need the old key.");
+  return out;
+}
+async function backupCron(env, now = Date.now()) {
+  const s3 = await settingsRow(env);
+  if (s3.enabled === 1 && s3.public_key) {
+    const due = lastDue(scheduleOf(s3), now);
+    if (due > (s3.last_due ?? 0)) {
+      const db = await database(env);
+      const claimed = await db.prepare("UPDATE backup_settings SET last_due = ? WHERE id = 1 AND (last_due IS NULL OR last_due < ?)").bind(due, due).run();
+      if (claimed.meta.changes) {
+        if (now - due > 30 * 6e4) await db.prepare("UPDATE backup_settings SET missed_at = ? WHERE id = 1").bind(new Date(due).toISOString()).run();
+        try {
+          await startBackup(env, { trigger: "scheduled", userId: null });
+        } catch (err2) {
+          await db.prepare("UPDATE backup_settings SET missed_at = ? WHERE id = 1").bind(new Date(due).toISOString()).run();
+          await tellOwners(env, "A scheduled backup did not start", `${errorMessage(err2)} See Settings, Backups.`);
+        }
+      }
+    }
+  }
+  await stepBackups(env);
+}
+async function backupOverview(env) {
+  const s3 = await settingsRow(env);
+  const db = await database(env);
+  const row = await destRow(env);
+  const lastGood = await db.prepare("SELECT id, finished_at, parts, bytes FROM backups WHERE state = 'kept' AND verified = 1 ORDER BY finished_at DESC LIMIT 1").first();
+  const runs = (await db.prepare("SELECT * FROM backup_runs ORDER BY started_at DESC LIMIT 20").all()).results.map(viewOf);
+  const kept = (await db.prepare("SELECT id, created_at, finished_at, trigger, parts, bytes, destination, verified FROM backups WHERE state = 'kept' ORDER BY created_at DESC LIMIT 200").all()).results;
+  const changes = (await db.prepare("SELECT at, by, what FROM backup_changes ORDER BY at DESC LIMIT 20").all()).results;
+  return {
+    key: { set: s3.public_key !== null, createdAt: s3.key_created_at },
+    schedule: { enabled: s3.enabled === 1, ...scheduleOf(s3) },
+    includeFiles: s3.include_files === 1,
+    retention: retentionOf(s3),
+    destination: row ? { kind: row.kind, plugin: row.plugin, target: row.target, hosts: JSON.parse(row.hosts), state: row.state, approvalId: row.approval_id, approvedAt: row.approved_at } : null,
+    available: { r2: env.BACKUP_BUCKET !== void 0, plugins: await destinationPlugins(env) },
+    lastGood: lastGood ? { id: lastGood.id, finishedAt: lastGood.finished_at, parts: lastGood.parts, bytes: lastGood.bytes } : null,
+    missedAt: s3.missed_at,
+    selfCheck: s3.selfcheck_at ? { at: s3.selfcheck_at, backupId: s3.selfcheck_backup, ok: s3.selfcheck_ok === 1, message: s3.selfcheck_message } : null,
+    runs,
+    backups: kept,
+    changes
+  };
+}
+async function backupsAtDestination(env) {
+  const dest = await activeDestination(env).catch((err2) => {
+    throw new BackupInputError(errorMessage(err2), 409, "backup.no_destination");
+  });
+  const names = await dest.list("");
+  return names.filter((n3) => n3.endsWith("/manifest.json")).map((n3) => n3.split("/")[0]).filter((id) => BACKUP_ID.test(id)).sort().reverse().map((id) => ({ id }));
+}
+async function runView(env, id) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT * FROM backup_runs WHERE id = ?").bind(id).first();
+  return r3 ? viewOf(r3) : null;
 }
 
 // worker/kernel/time.ts
@@ -18152,9 +20021,9 @@ var INBOUND_TIMEOUT_MS = 1e4;
 var MAX_KEYS = 20;
 var MAX_ORIGINS = 10;
 var LABEL_MAX_CHARS = 60;
-var TARGET = new RegExp(`^/_os/h/([a-z][a-z0-9-]{1,39})(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,${PATH_MAX_CHARS}})?$`);
+var TARGET2 = new RegExp(`^/_os/h/([a-z][a-z0-9-]{1,39})(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,${PATH_MAX_CHARS}})?$`);
 function inboundTarget(rawPath) {
-  const m = TARGET.exec(rawPath);
+  const m = TARGET2.exec(rawPath);
   return m ? { plugin: m[1], path: m[2] ?? "/" } : null;
 }
 var JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
@@ -18185,6 +20054,12 @@ var INBOUND_LIMITS = {
   // Public calls without a client address share one bucket per plugin.
   publicNoIpMinute: { lim: 10, windowSec: 60 },
   publicDay: { lim: 1e3, windowSec: 86400 },
+  // Issue #361: calls from code in the same deploy, per plugin.
+  // Per plugin, every visitor together; per visitor when the site passes
+  // the visitor's request (the same limit as a call without a key).
+  sameDeployMinute: { lim: 300, windowSec: 60 },
+  sameDeployDay: { lim: 2e4, windowSec: 86400 },
+  sameDeployVisitorMinute: { lim: 10, windowSec: 60 },
   deployDay: { lim: 2e4, windowSec: 86400 }
 };
 var INBOUND_DEPLOY_KEY = "hdd:all";
@@ -18203,9 +20078,11 @@ var windowOf2 = (now, windowSec) => {
   const start = Math.floor(now / ms) * ms;
   return { windowStart: start, endsAt: start + ms };
 };
+var SAME_DEPLOY_LABEL = "same-deploy";
+var SAME_DEPLOY_KEY_ID = "same-deploy";
 function inboundCounterKeys(limits, plugin, who, now) {
   const k2 = (name, key) => ({ key, lim: limits[name].lim, ...windowOf2(now, limits[name].windowSec) });
-  const own = who.kind === "key" ? [k2("keyMinute", `hkm:${who.keyId}`), k2("keyDay", `hkd:${who.keyId}`)] : [who.client === null ? k2("publicNoIpMinute", `hpn:${plugin}`) : k2("publicClientMinute", `hpc:${plugin}:${who.client}`), k2("publicDay", `hpd:${plugin}`)];
+  const own = who.kind === "key" ? [k2("keyMinute", `hkm:${who.keyId}`), k2("keyDay", `hkd:${who.keyId}`)] : who.kind === "same-deploy" ? [...who.client === null ? [] : [k2("sameDeployVisitorMinute", `hsv:${plugin}:${who.client}`)], k2("sameDeployMinute", `hsm:${plugin}`), k2("sameDeployDay", `hsd:${plugin}`)] : [who.client === null ? k2("publicNoIpMinute", `hpn:${plugin}`) : k2("publicClientMinute", `hpc:${plugin}:${who.client}`), k2("publicDay", `hpd:${plugin}`)];
   return [...own, k2("deployDay", INBOUND_DEPLOY_KEY)];
 }
 async function overLimit2(env, db, keys, plugin, who, now) {
@@ -18214,11 +20091,11 @@ async function overLimit2(env, db, keys, plugin, who, now) {
   const day = Math.floor(now / 864e5) * 864e5;
   const once = async (marker2) => (await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)").bind(marker2, day, day + 864e5).run()).meta.changes > 0;
   try {
-    if (hit.some((r3) => r3.key.startsWith("hkd:") || r3.key.startsWith("hpd:")) && await once(`notice:h:${plugin}`)) {
-      const what = who.kind === "key" ? `the key "${who.label}"` : "calls without a key";
+    if (hit.some((r3) => r3.key.startsWith("hkd:") || r3.key.startsWith("hpd:") || r3.key.startsWith("hsd:")) && await once(`notice:h:${plugin}`)) {
+      const what = who.kind === "key" ? `from outside through the key "${who.label}"` : who.kind === "same-deploy" ? "from your site's own code" : "from outside without a key";
       await notifyTeam(env, "core", {
         title: `Calls to the plugin ${plugin} reached their daily limit`,
-        body: `Calls from outside to the plugin ${plugin} through ${what} reached the daily limit, so further calls are refused until midnight UTC. This can be a flood of automated calls, or a caller that retries in a loop. You get this notice at most once a day per plugin.`
+        body: `Calls to the plugin ${plugin} ${what} reached the daily limit, so further calls are refused until midnight UTC. This can be a flood of automated calls, or a caller that retries in a loop. You get this notice at most once a day per plugin.`
       });
     }
     if (hit.some((r3) => r3.key === INBOUND_DEPLOY_KEY) && await once("notice:h:all")) {
@@ -18243,13 +20120,14 @@ var InboundInputError = class extends Error {
 function labelProblem(label) {
   if (typeof label !== "string" || label.trim() === "" || label.length > LABEL_MAX_CHARS || label.trim() !== label) return `A label is 1 to ${LABEL_MAX_CHARS} characters, with no spaces at either end.`;
   if (hasHidden(label)) return "A label cannot hold line breaks or hidden characters.";
+  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code in the same deploy. Choose another label.`;
   return null;
 }
 async function listKeys(env, plugin) {
   const db = await database(env);
   return (await db.prepare("SELECT id, label, created_at, created_by, last_used_at FROM inbound_keys WHERE plugin = ? ORDER BY created_at, id").bind(plugin).all()).results.map(keyInfo);
 }
-async function createKey(env, plugin, label, by) {
+async function createKey2(env, plugin, label, by) {
   const problem = labelProblem(label);
   if (problem) throw new InboundInputError(problem);
   const db = await database(env);
@@ -18281,9 +20159,9 @@ async function checkKey(env, plugin, authorization) {
   const stored = await readSecret(env, VAULT_OWNER2, vaultName2(plugin, k2[1]));
   if (stored === null) return null;
   const key = await derivedKey(env, COMPARE_LABEL);
-  const enc3 = new TextEncoder();
-  const mac2 = await crypto.subtle.sign("HMAC", key, enc3.encode(stored));
-  return await crypto.subtle.verify("HMAC", key, mac2, enc3.encode(k2[2])) ? { keyId: k2[1], label: row.label } : null;
+  const enc5 = new TextEncoder();
+  const mac2 = await crypto.subtle.sign("HMAC", key, enc5.encode(stored));
+  return await crypto.subtle.verify("HMAC", key, mac2, enc5.encode(k2[2])) ? { keyId: k2[1], label: row.label } : null;
 }
 async function publicSetting(env, plugin) {
   const db = await database(env);
@@ -18415,6 +20293,16 @@ async function handleInbound(request, env, authorization, opts = {}) {
       who = { kind: "public", origin, client: await clientOf(env, request) };
       cors = corsFor(origin);
     }
+    return await admitted(request, env, plugin, path, who, cors, now);
+  } catch (err2) {
+    console.error(`inbound: ${errorMessage(err2)}`);
+    return refuse3("unavailable");
+  }
+}
+async function admitted(request, env, plugin, path, who, cors, now) {
+  const url = new URL(request.url);
+  const method = request.method;
+  {
     const db = await database(env);
     const t4 = now();
     const { limits, timeoutMs, unreachable } = inboundLimits(env);
@@ -18430,33 +20318,34 @@ async function handleInbound(request, env, authorization, opts = {}) {
     const parsed = await parseBody(request);
     if (!parsed.ok) return refuse3(parsed.code, cors);
     const idem = request.headers.get("idempotency-key");
-    if (idem !== null && (who.kind !== "key" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse3("bad_request", cors);
+    if (idem !== null && (who.kind === "public" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse3("bad_request", cors);
     const req = {
       method,
       path,
       query,
       contentType: parsed.contentType,
       body: parsed.body,
-      auth: who.kind === "key" ? { kind: "key", label: who.label } : { kind: "public", origin: who.origin },
+      auth: who.kind === "key" ? { kind: "key", label: who.label } : who.kind === "same-deploy" ? { kind: "key", label: SAME_DEPLOY_LABEL } : { kind: "public", origin: who.origin },
       ...idem !== null ? { idempotencyKey: idem } : {},
-      client: who.kind === "public" ? who.client : await clientOf(env, request)
+      client: who.kind === "key" ? await clientOf(env, request) : who.client
     };
-    if (idem !== null && who.kind === "key") {
-      const claimed = (await db.prepare("INSERT OR IGNORE INTO inbound_answers (plugin, key_id, idem_key, state, status, body, expires_at) VALUES (?, ?, ?, 'running', NULL, NULL, ?)").bind(plugin, who.keyId, idem, t4 + ANSWER_KEEP_MS).run()).meta.changes > 0;
+    const keyId = who.kind === "key" ? who.keyId : who.kind === "same-deploy" ? SAME_DEPLOY_KEY_ID : null;
+    if (idem !== null && keyId !== null) {
+      const claimed = (await db.prepare("INSERT OR IGNORE INTO inbound_answers (plugin, key_id, idem_key, state, status, body, expires_at) VALUES (?, ?, ?, 'running', NULL, NULL, ?)").bind(plugin, keyId, idem, t4 + ANSWER_KEEP_MS).run()).meta.changes > 0;
       if (!claimed) {
-        const row = await db.prepare("SELECT state, status, body, expires_at FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, who.keyId, idem).first();
+        const row = await db.prepare("SELECT state, status, body, expires_at FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, keyId, idem).first();
         if (row?.state === "done" && row.status !== null && row.expires_at > t4) return answer(row.status, row.body ?? "null", { "idempotent-replayed": "true" });
         return refuse3("in_progress", { "retry-after": "1" });
       }
     }
-    const claim = idem !== null && who.kind === "key" ? { keyId: who.keyId, idem } : null;
+    const claim = idem !== null && keyId !== null ? { keyId, idem } : null;
     const release = async () => {
       if (claim) await db.prepare("DELETE FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, claim.keyId, claim.idem).run();
     };
     let out;
     try {
       if (unreachable === plugin) throw new Error("test: the supervisor cannot be reached");
-      out = await plugins(env, plugin).callInbound(req, timeoutMs);
+      out = await plugins(env, plugin).callInbound(req, timeoutMs, who.kind === "same-deploy" ? "same-deploy" : void 0);
     } catch (err2) {
       await release().catch(() => {
       });
@@ -18479,6 +20368,41 @@ async function handleInbound(request, env, authorization, opts = {}) {
     await logCall(env, plugin, req, who, out);
     if (out.ok) return answer(out.status, out.body, cors);
     return refuse3(refusal, cors);
+  }
+}
+async function callInbound(env, plugin, path, body, options = {}) {
+  const res = await sameDeploy(env, plugin, path, body, options);
+  const text2 = await res.text();
+  let parsed = null;
+  try {
+    if (text2 !== "") parsed = JSON.parse(text2);
+  } catch {
+  }
+  return { status: res.status, body: parsed, headers: Object.fromEntries(res.headers) };
+}
+async function sameDeploy(env, plugin, path, body, options) {
+  const method = options.method ?? "POST";
+  if (method !== "GET" && method !== "POST") return refuse3("method_not_allowed", { allow: "GET, POST" });
+  if (typeof plugin !== "string" || typeof path !== "string") return refuse3("not_found");
+  const idem = options.idempotencyKey;
+  if (idem !== void 0 && (typeof idem !== "string" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse3("bad_request");
+  let url;
+  try {
+    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
+  } catch {
+    return refuse3("not_found");
+  }
+  const target = inboundTarget(url.pathname);
+  if (!target || target.plugin !== plugin) return refuse3("not_found");
+  const headers = {};
+  if (idem !== void 0) headers["idempotency-key"] = idem;
+  const hasBody = method === "POST" && body !== void 0 && body !== null;
+  if (hasBody) headers["content-type"] = "application/json";
+  try {
+    const request = new Request(url, { method, headers, ...hasBody ? { body: JSON.stringify(body) } : {} });
+    const client = options.request instanceof Request ? await clientOf(env, options.request) : null;
+    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|same-deploy|${client ?? "n"}` })).success) return refuse3("rate_limited", { "retry-after": "60" });
+    return await admitted(request, env, plugin, target.path, { kind: "same-deploy", client }, {}, Date.now);
   } catch (err2) {
     console.error(`inbound: ${errorMessage(err2)}`);
     return refuse3("unavailable");
@@ -18494,9 +20418,9 @@ async function preflight(env, plugin, request) {
   });
 }
 async function logCall(env, plugin, req, who, out) {
-  const by = who.kind === "key" ? `key "${who.label}"` : `a call without a key from ${who.origin}`;
+  const by = who.kind === "key" ? `key "${who.label}"` : who.kind === "same-deploy" ? "your site's own code in the same deploy, without a key" : `a call without a key from ${who.origin}`;
   const ms = out.ms ?? 0;
-  const data = { method: req.method, path: req.path, ms, ...who.kind === "key" ? { key: who.label } : { origin: who.origin } };
+  const data = { method: req.method, path: req.path, ms, ...who.kind === "key" ? { key: who.label } : who.kind === "same-deploy" ? { via: "same-deploy" } : { origin: who.origin } };
   try {
     if (out.ok) await pluginLog(env, plugin, "inbound.call", `${req.method} ${req.path} answered ${out.status} in ${ms} ms, through ${by}.`, { ...data, status: out.status });
     else {
@@ -19143,8 +21067,8 @@ async function startActivity(env, plugin, work, startedBy) {
          AND (SELECT COUNT(*) FROM activity WHERE plugin = ?2 AND started_at >= ?8) < ${STARTS_PER_DAY}`
   ).bind(id, plugin, title, item, total, startedBy, at, day).run();
   if (r3.meta.changes === 0) {
-    const open = await db.prepare("SELECT COUNT(*) AS n FROM activity WHERE plugin = ? AND state = 'running'").bind(plugin).first();
-    if ((open?.n ?? 0) >= OPEN_PER_PLUGIN) bad11(`this plugin already has ${OPEN_PER_PLUGIN} pieces of work running; finish some first`);
+    const open2 = await db.prepare("SELECT COUNT(*) AS n FROM activity WHERE plugin = ? AND state = 'running'").bind(plugin).first();
+    if ((open2?.n ?? 0) >= OPEN_PER_PLUGIN) bad11(`this plugin already has ${OPEN_PER_PLUGIN} pieces of work running; finish some first`);
     bad11(`this plugin already started ${STARTS_PER_DAY} pieces of work today (UTC); report bigger pieces, not one per contact`);
   }
   return id;
@@ -19370,9 +21294,9 @@ async function activitySummary(env, userId, now = Date.now()) {
     db.prepare("SELECT id, title, body, created_at FROM notifications WHERE user_id = ? AND source = ? AND read_at IS NULL ORDER BY created_at DESC LIMIT 5").bind(userId, ACTIVITY_SOURCE).all()
   ]);
   const sendWork = sends.map(sendEntry);
-  const running = (own?.n ?? 0) + (runs?.n ?? 0) + sendWork.filter(counts2).length;
+  const running2 = (own?.n ?? 0) + (runs?.n ?? 0) + sendWork.filter(counts2).length;
   const moving = (own?.n ?? 0) + (runs?.moving ?? 0) + sendWork.filter((e3) => e3.state === "running" || e3.state === "queued").length;
-  return { running, moving, notices: notices.results.map((n3) => ({ id: n3.id, title: n3.title, body: n3.body, createdAt: n3.created_at })) };
+  return { running: running2, moving, notices: notices.results.map((n3) => ({ id: n3.id, title: n3.title, body: n3.body, createdAt: n3.created_at })) };
 }
 
 // worker/kernel/catalog-data.ts
@@ -19688,7 +21612,123 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
     }
   ]
 }
-`, "migrations/0001_followups.sql": "-- Delayed emails waiting in a workflow, so a deleted contact's can be cancelled.\nCREATE TABLE followups (\n  instance TEXT PRIMARY KEY,\n  contact TEXT NOT NULL,\n  automation TEXT NOT NULL,\n  handle TEXT,\n  due TEXT NOT NULL\n);\nCREATE INDEX followups_contact ON followups (contact);\nCREATE INDEX followups_automation ON followups (automation);\n", "migrations/0002_engagement.sql": "-- Email engagement events reported by the kernel (delivered, clicked, bounced, opened).\nCREATE TABLE engagement (\n  item TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  detail TEXT NOT NULL DEFAULT '',\n  at TEXT NOT NULL,\n  PRIMARY KEY (item, contact, kind, detail)\n);\nCREATE INDEX engagement_item ON engagement (item);\nCREATE INDEX engagement_contact ON engagement (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-on",\n          "label": "Automations on",\n          "source": "automationStats",\n          "field": "on",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-sent",\n          "label": "Automation emails sent",\n          "source": "automationStats",\n          "field": "sent",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-clicked",\n          "label": "Automation links clicked",\n          "source": "automationStats",\n          "field": "clicks",\n          "format": "number"\n        },\n        {\n          "type": "View",\n          "id": "flow-empty",\n          "title": "Getting started",\n          "source": "flowEmpty",\n          "height": 220\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Automations 2.7: any event of the trigger catalogue can start an\n// automation (approval.on.events "*"); a trigger the plugin has no words of\n// its own for is shown with the kernel\'s (GATE.triggers).\n// Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):\n// was 2.3: single unified store kind (automations.flow) supporting\n// any trigger via approval.on { events, field }, any branch, direct\n// templates.template references (frozen at GATE.ask by the engine), and\n// a draggable SVG node-graph canvas via the flowcanvas experience.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEntry } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";\ntype Ctx = PluginContext<Scopes>;\nconst FLOW_KIND = "automations.flow";\n\ntype FlowStep = {\n  id: string;\n  send?: { template?: string };\n  wait?: string;\n  if?: { event?: string; since?: string; tag?: string; field?: string; is?: unknown; in?: unknown[]; thisFlow?: boolean };\n  then?: string;\n  else?: string;\n  loop?: string;\n  max?: number;\n  next?: string;\n  end?: boolean;\n};\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\nfunction onWords(state: string | null): string {\n  if (!state) return "Off: not asked yet";\n  if (state === "active") return "On";\n  if (state === "pending") return "Waiting for approval";\n  if (state === "changed") return "Off: changed since approval, ask again";\n  return "Off";\n}\nconst laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");\n\nconst EMPTY_CSS = `<style>\nbody{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}\n.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}\nh2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}\np{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}\n</style>`;\nconst emptyView = (title: string, body: string) => ({ html: `${EMPTY_CSS}<div class="box"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });\n\nfunction cardHtml(kicker: string, headline: string, pre: string, lines: { label: string; value: string }[]): string {\n  const css = `<style>\n.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:124px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;color:var(--os-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const kept = lines.filter((l) => l.value);\n  return css +\n    `<div class="m"><p class="k">${esc(kicker)}</p><p class="h">${esc(headline)}</p>${pre ? `<p class="p">${esc(pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "");\n}\n\nasync function emailInfo(ctx: Ctx, id: string): Promise<{ label: string; target?: { kind: string; id: string } }> {\n  if (!id) return { label: "Untitled email" };\n  const tpl = await ctx.env.STORE.get("templates.template", id).catch(() => null);\n  if (tpl) return { label: str(tpl.name) || str(tpl.data.subject) || id, target: { kind: "templates.template", id: tpl.id } };\n  return { label: "A template that no longer exists" };\n}\n\nasync function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: string; id: string; hint: string } | null> {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return null;\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";\n  if (!firstVal || firstVal === "*") return null;\n\n  if (ev === "form.sent") {\n    const pages = await ctx.env.STORE.list("landing-pages.page", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = pages.things.find((p) => str(p.data.path) === firstVal);\n    if (hit) return { kind: "landing-pages.page", id: hit.id, hint: `Open ${firstVal}` };\n  }\n  if (ev === "crm.contact.tagged" || ev === "crm.contact.untagged") {\n    const segs = await ctx.env.STORE.list("segments.segment", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = segs.things.find((s) => str(s.data.tags).split(",").map((x) => x.trim()).includes(firstVal));\n    if (hit) return { kind: "segments.segment", id: hit.id, hint: "Open segment" };\n  }\n  if (ev === "email.clicked" || ev === "email.delivered" || ev === "email.bounced") {\n    for (const k of ["campaigns.campaign", FLOW_KIND]) {\n      const hit = await ctx.env.STORE.get(k, firstVal).catch(() => null);\n      if (hit) return { kind: k, id: hit.id, hint: "Open item" };\n    }\n  }\n  return null;\n}\n\n// The trigger catalogue by event, read once per action. Empty when it cannot\n// be read: each trigger then falls back to plain words of its own.\ntype Catalogue = Map<string, TriggerCatalogueEntry>;\nasync function catalogue(ctx: Ctx): Promise<Catalogue> {\n  const list = await ctx.env.GATE.triggers().catch(() => [] as TriggerCatalogueEntry[]);\n  return new Map(list.map((e) => [e.event, e]));\n}\n// A filter in words: "*" any; a value or list of the first filter field;\n// an object of fields to a value or list.\nfunction filterWords(flt: unknown, entry: TriggerCatalogueEntry): string {\n  if (flt === "*" || flt === undefined || flt === null) return "Any";\n  const vals = (v: unknown) => (Array.isArray(v) ? v : [v]).map((x) => JSON.stringify(x)).join(" or ");\n  if (typeof flt !== "object" || Array.isArray(flt)) return `${entry.fields[0]?.name ?? "value"} is ${vals(flt)}`;\n  return Object.entries(flt as Record<string, unknown>).map(([k, v]) => `${k} is ${vals(v)}`).join(", and ");\n}\n\nfunction formatTrigger(raw: unknown, cat: Catalogue = new Map()): { headline: string; sub: string; short: string } {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return { headline: "Trigger not set", sub: "Choose what starts this automation under Code", short: "trigger not set" };\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const fltStr = flt === "*" ? "any" : Array.isArray(flt) ? flt.join(", ") : typeof flt === "string" && flt ? flt : "*";\n  if (ev === "form.sent") {\n    const target = fltStr === "any" || fltStr === "*" ? "any landing page" : fltStr;\n    return { headline: `On ${target} sign-up`, sub: "Runs whenever someone submits the form", short: `on ${target} sign-up` };\n  }\n  if (ev === "crm.contact.created") return { headline: "When a new contact is added", sub: "Runs whenever a contact is created anywhere in the CRM", short: "on new contact" };\n  if (ev === "crm.contact.tagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When tagged ${target}`, sub: "Runs whenever a contact receives this tag", short: `when tagged ${target}` };\n  }\n  if (ev === "crm.contact.untagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When untagged ${target}`, sub: "Runs whenever this tag is removed from a contact", short: `when untagged ${target}` };\n  }\n  if (ev === "crm.contact.field_changed") {\n    const target = fltStr === "any" || fltStr === "*" ? "any field" : fltStr;\n    return { headline: `When ${target} changes`, sub: "Runs whenever this contact field is updated", short: `when ${target} changes` };\n  }\n  if (ev === "email.clicked") return { headline: "When a link is clicked", sub: fltStr === "any" || fltStr === "*" ? "In any tracked email" : "In one specific email", short: "on link click" };\n  if (ev === "email.delivered") return { headline: "When an email is delivered", sub: fltStr === "any" || fltStr === "*" ? "Any delivered email" : "One specific email", short: "on email delivered" };\n  if (ev === "email.bounced") return { headline: "When an email bounces", sub: fltStr === "any" || fltStr === "*" ? "Any bounced email" : "One specific email", short: "on email bounce" };\n  // Any other event of the catalogue (another plugin\'s): the kernel\'s words.\n  const entry = cat.get(ev);\n  if (entry) {\n    const words = filterWords(flt, entry);\n    return { headline: `When ${entry.label}`, sub: words === "Any" ? "Runs each time it happens" : `Only when ${words}`, short: `on ${ev}` };\n  }\n  return { headline: "On another activity", sub: `${ev} is not an event that can start an automation now: its plugin may have been removed`, short: "on activity" };\n}\n\nfunction condWords(cond: FlowStep["if"], namesByStep: Map<string, string>): string {\n  if (!cond) return "Condition";\n  if (cond.event === "email.clicked") {\n    const target = cond.since ? namesByStep.get(cond.since) : "";\n    return target ? `Clicked link in "${target}"` : "Clicked a link in the email";\n  }\n  if (cond.event) return ({ "email.opened": "Opened the email", "email.delivered": "Got the email", "email.bounced": "Email bounced", "form.sent": "Sent a form", "crm.contact.tagged": "Got a tag", "crm.contact.untagged": "Lost a tag", "crm.contact.created": "Was added as a contact", "crm.contact.field_changed": "Had a field change" } as Record<string, string>)[cond.event] ?? "Did something else";\n  if (cond.tag) return `Has tag "${cond.tag}"`;\n  if (cond.field) {\n    const fname = cond.field.split(".").pop() || "field";\n    if (cond.is !== undefined) return `${fname} is "${String(cond.is)}"`;\n    if (Array.isArray(cond.in)) return `${fname} is one of ${cond.in.map(String).join(", ")}`;\n    return `${fname} is filled in`;\n  }\n  return "Condition";\n}\n\nfunction engSummary(ctx: Ctx, itemId: string): string {\n  const rows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", itemId).toArray();\n  const counts: Record<string, number> = {};\n  for (const r of rows) counts[r.kind as string] = (r.n as number) ?? 0;\n  return [\n    counts.delivered ? `${counts.delivered} delivered` : "",\n    counts.clicked ? `${counts.clicked} clicked` : "",\n    counts.bounced ? `${counts.bounced} bounced` : "",\n  ].filter(Boolean).join(" \xB7 ");\n}\n\nexport default {\n  actions: {\n    async automationStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      let on = 0, sent = 0;\n      const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n      for (const f of flows) {\n        const s = await ctx.env.GATE.status(f.id);\n        if (s?.state === "active") on++;\n        sent += s?.sent ?? 0;\n      }\n      const clicks = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM engagement WHERE kind = \'clicked\'").one().n as number) ?? 0;\n      return { on, sent, clicks };\n    },\n    async automationEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const raw = ctx.sql.exec<{ contact: string; kind: string; detail: string; at: string }>(\n        "SELECT contact, kind, detail, at FROM engagement WHERE item = ? ORDER BY at DESC LIMIT 200",\n        input.id,\n      ).toArray();\n      const labels: Record<string, string> = { delivered: "Delivered", clicked: "Clicked", bounced: "Bounced", opened: "Opened" };\n      const rows: JsonObject[] = [];\n      for (const r of raw) {\n        const contactId = r.contact as string;\n        const c = await ctx.env.CRM.getContact(contactId);\n        rows.push({\n          contactId,\n          name: c?.name ? c.name.text : "(deleted contact)",\n          email: c?.email ?? "",\n          event: labels[r.kind as string] ?? (r.kind as string),\n          detail: (r.detail as string) || "",\n          at: r.at as string,\n        });\n      }\n      return { rows };\n    },\n    async askFlow(input: { id: string }, ctx: Ctx) {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const rawFlow = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      if (!rawFlow || typeof rawFlow !== "object" || !Array.isArray(rawFlow.steps) || rawFlow.steps.length === 0) {\n        throw new Error("Add at least one step to the flow before asking for approval.");\n      }\n      if (str(f.data.status) !== "asked") {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: "asked" } });\n      }\n      const ticket = await ctx.env.GATE.ask({ item: f.id });\n      return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };\n    },\n    async flowCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const cat = await catalogue(ctx);\n      for (const id of input.ids) {\n        const f = await ctx.env.STORE.get(FLOW_KIND, id);\n        if (!f) continue;\n        const s = await ctx.env.GATE.status(f.id);\n        const trig = formatTrigger(f.data.trigger, cat);\n        const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n        const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n        const firstSend = steps.find((st) => st.send?.template);\n        const firstLabel = firstSend?.send?.template ? (await emailInfo(ctx, firstSend.send.template)).label : "";\n        const hasBranch = steps.some((st) => Boolean(st.if));\n        const sendCount = steps.filter((st) => Boolean(st.send)).length;\n        const summaryPath = [trig.short, firstLabel, hasBranch ? "branched" : ""].filter(Boolean).join(" \u2192 ");\n        cards[id] = {\n          html: cardHtml("AUTOMATION", str(f.name) || "Automation", summaryPath || `${steps.length} steps`, [\n            { label: "Trigger", value: trig.headline },\n            { label: "Emails", value: `${sendCount} email${sendCount === 1 ? "" : "s"}${hasBranch ? " \xB7 branched" : ""}` },\n            { label: "State", value: onWords(s ? s.state : null) + (s && s.sent ? ` \xB7 ${s.sent} sent` : "") },\n            { label: "Engagement", value: engSummary(ctx, f.id) },\n          ]),\n        };\n      }\n      return { cards };\n    },\n    async flowGraph(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const s = await ctx.env.GATE.status(f.id);\n      const trig = formatTrigger(f.data.trigger, await catalogue(ctx));\n      const trigTarget = await resolveTriggerTarget(ctx, f.data.trigger);\n      const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n\n      const namesByStep = new Map<string, string>();\n      const infoByStep = new Map<string, { label: string; target?: { kind: string; id: string } }>();\n      for (const st of steps) {\n        if (st.send?.template) {\n          const info = await emailInfo(ctx, st.send.template);\n          namesByStep.set(st.id, info.label);\n          infoByStep.set(st.id, info);\n        }\n      }\n\n      const outSteps: JsonObject[] = steps.map((st) => {\n        if (st.end) return { id: st.id, type: "end" };\n        if (st.send) {\n          const info = infoByStep.get(st.id) ?? { label: "Send email" };\n          const o: JsonObject = {\n            id: st.id,\n            type: "send",\n            title: info.label,\n            sub: `From ${str(f.data.sender) || "default sender"}`,\n            next: st.next ?? null,\n          };\n          if (info.target) o.target = { kind: info.target.kind, id: info.target.id, hint: "Template" };\n          return o;\n        }\n        if (st.wait) return { id: st.id, type: "wait", title: st.wait, sub: "Pauses before checking the next step", next: st.next ?? null };\n        if (st.if) {\n          return {\n            id: st.id,\n            type: "if",\n            title: condWords(st.if, namesByStep),\n            sub: "Splits contacts based on their action",\n            then: st.then ?? null,\n            else: st.else ?? null,\n          };\n        }\n        if (st.loop) return { id: st.id, type: "loop", title: `Go back to "${namesByStep.get(st.loop) ?? "an earlier step"}"`, sub: `Up to ${st.max ?? 1} more time${(st.max ?? 1) === 1 ? "" : "s"}`, next: st.next ?? null };\n        return { id: st.id, type: "other", next: st.next ?? null };\n      });\n\n      const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", f.id).toArray();\n      const eng: Record<string, number> = {};\n      for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n\n      return {\n        name: str(f.name) || "Automation",\n        state: s ? s.state : null,\n        stateLabel: onWords(s ? s.state : null),\n        stats: { sent: s ? s.sent : 0, delivered: eng.delivered ?? 0, clicked: eng.clicked ?? 0, bounced: eng.bounced ?? 0 },\n        trigger: {\n          title: trig.headline,\n          sub: trig.sub,\n          target: trigTarget ? { kind: trigTarget.kind, id: trigTarget.id, hint: trigTarget.hint } : null,\n        },\n        steps: outSteps,\n      };\n    },\n    async flowEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return emptyView(\n        "No automations yet",\n        "Create an automation with any trigger, any Email Template, and any wait or branch \u2014 approve once and it runs automatically.",\n      );\n    },\n  },\n  events: {\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") {\n        ctx.sql.exec("DELETE FROM followups WHERE contact = ?", p.contactId);\n        ctx.sql.exec("DELETE FROM engagement WHERE contact = ?", p.contactId);\n      }\n    },\n    async "email.delivered"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'delivered\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.clicked"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; link?: { url?: unknown } } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const url = typeof p.link?.url === "string" ? p.link.url.slice(0, 300) : "";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'clicked\', ?, ?)", p.item, p.contactId, url, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.bounced"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; bounce?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const bounce = typeof p.bounce === "string" ? p.bounce : "bounce";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'bounced\', ?, ?)", p.item, p.contactId, bounce, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.opened"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'opened\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending" || decision.state === "approved") return;\n    const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n    for (const f of flows) {\n      const st = await ctx.env.GATE.status(f.id);\n      if (st && st.approvalId === decision.approvalId) {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: laneFor(decision.state) } });\n        return;\n      }\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Automations\n\nEmail automations that open straight on their flowchart. Each automation has a trigger (a form sign-up, a new contact, a tag added or removed, a contact field change, an email delivered, clicked or bounced, or any event another installed plugin reports about a contact, such as a website form it received) and a flow of steps: send an email template, wait, branch on what the contact did, loop back, end. An Owner or Marketer approves the automation as a whole, and the kernel then runs it for every contact it covers. The plugin also records deliveries, clicks, bounces and opens for each automation and shows them on its card and detail page.\n\n## Permissions\n- `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.\n- `gate.send`: asks for approval of an automation, reads its send status and count, and reads the list of events that can start an automation (the trigger catalogue) to show each trigger in plain words.\n- `crm.contacts.read`: shows the name and email of each contact on the Engagement table.\n- `events.subscribe`: listens for email delivered, clicked, bounced and opened events to record engagement, and for deleted contacts to remove their rows.\n- `forms.read`: lets a form sign-up (`form.sent`) start an automation.\n\n## What it sends or publishes\nEmails, built from Email Templates, to the contacts an automation covers. Nothing is sent until an Owner or Marketer approves the automation (\"Ask to turn on\"); a change to an approved automation turns it off until it is approved again. Sends are marketing email and follow the kernel's consent, unsubscribe and sending limits.\n\n## Settings\nNone. The sender is a field on each automation; empty means the workspace's default sender.\n" }, { "name": "campaigns", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0369a1"/><path d="M9 23 39 10 31 39 23 29 Z" fill="#ffffff"/><path d="M23 29 39 10 19 27 Z" fill="#bae6fd"/></svg>', "manifest.json": `{
+`, "migrations/0001_followups.sql": "-- Delayed emails waiting in a workflow, so a deleted contact's can be cancelled.\nCREATE TABLE followups (\n  instance TEXT PRIMARY KEY,\n  contact TEXT NOT NULL,\n  automation TEXT NOT NULL,\n  handle TEXT,\n  due TEXT NOT NULL\n);\nCREATE INDEX followups_contact ON followups (contact);\nCREATE INDEX followups_automation ON followups (automation);\n", "migrations/0002_engagement.sql": "-- Email engagement events reported by the kernel (delivered, clicked, bounced, opened).\nCREATE TABLE engagement (\n  item TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  detail TEXT NOT NULL DEFAULT '',\n  at TEXT NOT NULL,\n  PRIMARY KEY (item, contact, kind, detail)\n);\nCREATE INDEX engagement_item ON engagement (item);\nCREATE INDEX engagement_contact ON engagement (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-on",\n          "label": "Automations on",\n          "source": "automationStats",\n          "field": "on",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-sent",\n          "label": "Automation emails sent",\n          "source": "automationStats",\n          "field": "sent",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-clicked",\n          "label": "Automation links clicked",\n          "source": "automationStats",\n          "field": "clicks",\n          "format": "number"\n        },\n        {\n          "type": "View",\n          "id": "flow-empty",\n          "title": "Getting started",\n          "source": "flowEmpty",\n          "height": 220\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Automations 2.7: any event of the trigger catalogue can start an\n// automation (approval.on.events "*"); a trigger the plugin has no words of\n// its own for is shown with the kernel\'s (GATE.triggers).\n// Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):\n// was 2.3: single unified store kind (automations.flow) supporting\n// any trigger via approval.on { events, field }, any branch, direct\n// templates.template references (frozen at GATE.ask by the engine), and\n// a draggable SVG node-graph canvas via the flowcanvas experience.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEntry } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";\ntype Ctx = PluginContext<Scopes>;\nconst FLOW_KIND = "automations.flow";\n\ntype FlowStep = {\n  id: string;\n  send?: { template?: string };\n  wait?: string;\n  if?: { event?: string; since?: string; tag?: string; field?: string; is?: unknown; in?: unknown[]; thisFlow?: boolean };\n  then?: string;\n  else?: string;\n  loop?: string;\n  max?: number;\n  next?: string;\n  end?: boolean;\n};\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\nfunction onWords(state: string | null): string {\n  if (!state) return "Off: not asked yet";\n  if (state === "active") return "On";\n  if (state === "pending") return "Waiting for approval";\n  if (state === "changed") return "Off: changed since approval, ask again";\n  return "Off";\n}\nconst laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");\n\nconst EMPTY_CSS = `<style>\nbody{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}\n.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}\nh2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}\np{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}\n</style>`;\nconst emptyView = (title: string, body: string) => ({ html: `${EMPTY_CSS}<div class="box"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });\n\nfunction cardHtml(kicker: string, headline: string, pre: string, lines: { label: string; value: string }[]): string {\n  const css = `<style>\n.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:124px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;color:var(--os-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const kept = lines.filter((l) => l.value);\n  return css +\n    `<div class="m"><p class="k">${esc(kicker)}</p><p class="h">${esc(headline)}</p>${pre ? `<p class="p">${esc(pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "");\n}\n\nasync function emailInfo(ctx: Ctx, id: string): Promise<{ label: string; target?: { kind: string; id: string } }> {\n  if (!id) return { label: "Untitled email" };\n  const tpl = await ctx.env.STORE.get("templates.template", id).catch(() => null);\n  if (tpl) return { label: str(tpl.name) || str(tpl.data.subject) || id, target: { kind: "templates.template", id: tpl.id } };\n  return { label: "A template that no longer exists" };\n}\n\nasync function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: string; id: string; hint: string } | null> {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return null;\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";\n  if (!firstVal || firstVal === "*") return null;\n\n  if (ev === "form.sent") {\n    const pages = await ctx.env.STORE.list("landing-pages.page", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = pages.things.find((p) => str(p.data.path) === firstVal);\n    if (hit) return { kind: "landing-pages.page", id: hit.id, hint: `Open ${firstVal}` };\n  }\n  if (ev === "crm.contact.tagged" || ev === "crm.contact.untagged") {\n    const segs = await ctx.env.STORE.list("segments.segment", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = segs.things.find((s) => str(s.data.tags).split(",").map((x) => x.trim()).includes(firstVal));\n    if (hit) return { kind: "segments.segment", id: hit.id, hint: "Open segment" };\n  }\n  if (ev === "email.clicked" || ev === "email.delivered" || ev === "email.bounced") {\n    for (const k of ["campaigns.campaign", FLOW_KIND]) {\n      const hit = await ctx.env.STORE.get(k, firstVal).catch(() => null);\n      if (hit) return { kind: k, id: hit.id, hint: "Open item" };\n    }\n  }\n  return null;\n}\n\n// The trigger catalogue by event, read once per action. Empty when it cannot\n// be read: each trigger then falls back to plain words of its own.\ntype Catalogue = Map<string, TriggerCatalogueEntry>;\nasync function catalogue(ctx: Ctx): Promise<Catalogue> {\n  const list = await ctx.env.GATE.triggers().catch(() => [] as TriggerCatalogueEntry[]);\n  return new Map(list.map((e) => [e.event, e]));\n}\n// A filter in words: "*" any; a value or list of the first filter field;\n// an object of fields to a value or list.\nfunction filterWords(flt: unknown, entry: TriggerCatalogueEntry): string {\n  if (flt === "*" || flt === undefined || flt === null) return "Any";\n  const vals = (v: unknown) => (Array.isArray(v) ? v : [v]).map((x) => JSON.stringify(x)).join(" or ");\n  if (typeof flt !== "object" || Array.isArray(flt)) return `${entry.fields[0]?.name ?? "value"} is ${vals(flt)}`;\n  return Object.entries(flt as Record<string, unknown>).map(([k, v]) => `${k} is ${vals(v)}`).join(", and ");\n}\n\nfunction formatTrigger(raw: unknown, cat: Catalogue = new Map()): { headline: string; sub: string; short: string } {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return { headline: "Trigger not set", sub: "Choose what starts this automation under Code", short: "trigger not set" };\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const fltStr = flt === "*" ? "any" : Array.isArray(flt) ? flt.join(", ") : typeof flt === "string" && flt ? flt : "*";\n  if (ev === "form.sent") {\n    const target = fltStr === "any" || fltStr === "*" ? "any landing page" : fltStr;\n    return { headline: `On ${target} sign-up`, sub: "Runs whenever someone submits the form", short: `on ${target} sign-up` };\n  }\n  if (ev === "crm.contact.created") return { headline: "When a new contact is added", sub: "Runs whenever a contact is created anywhere in the CRM", short: "on new contact" };\n  if (ev === "crm.contact.tagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When tagged ${target}`, sub: "Runs whenever a contact receives this tag", short: `when tagged ${target}` };\n  }\n  if (ev === "crm.contact.untagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When untagged ${target}`, sub: "Runs whenever this tag is removed from a contact", short: `when untagged ${target}` };\n  }\n  if (ev === "crm.contact.field_changed") {\n    const target = fltStr === "any" || fltStr === "*" ? "any field" : fltStr;\n    return { headline: `When ${target} changes`, sub: "Runs whenever this contact field is updated", short: `when ${target} changes` };\n  }\n  if (ev === "email.clicked") return { headline: "When a link is clicked", sub: fltStr === "any" || fltStr === "*" ? "In any tracked email" : "In one specific email", short: "on link click" };\n  if (ev === "email.delivered") return { headline: "When an email is delivered", sub: fltStr === "any" || fltStr === "*" ? "Any delivered email" : "One specific email", short: "on email delivered" };\n  if (ev === "email.bounced") return { headline: "When an email bounces", sub: fltStr === "any" || fltStr === "*" ? "Any bounced email" : "One specific email", short: "on email bounce" };\n  // Any other event of the catalogue (another plugin\'s): the kernel\'s words.\n  const entry = cat.get(ev);\n  if (entry) {\n    const words = filterWords(flt, entry);\n    return { headline: `When ${entry.label}`, sub: words === "Any" ? "Runs each time it happens" : `Only when ${words}`, short: `on ${ev}` };\n  }\n  return { headline: "On another activity", sub: `${ev} is not an event that can start an automation now: its plugin may have been removed`, short: "on activity" };\n}\n\nfunction condWords(cond: FlowStep["if"], namesByStep: Map<string, string>): string {\n  if (!cond) return "Condition";\n  if (cond.event === "email.clicked") {\n    const target = cond.since ? namesByStep.get(cond.since) : "";\n    return target ? `Clicked link in "${target}"` : "Clicked a link in the email";\n  }\n  if (cond.event) return ({ "email.opened": "Opened the email", "email.delivered": "Got the email", "email.bounced": "Email bounced", "form.sent": "Sent a form", "crm.contact.tagged": "Got a tag", "crm.contact.untagged": "Lost a tag", "crm.contact.created": "Was added as a contact", "crm.contact.field_changed": "Had a field change" } as Record<string, string>)[cond.event] ?? "Did something else";\n  if (cond.tag) return `Has tag "${cond.tag}"`;\n  if (cond.field) {\n    const fname = cond.field.split(".").pop() || "field";\n    if (cond.is !== undefined) return `${fname} is "${String(cond.is)}"`;\n    if (Array.isArray(cond.in)) return `${fname} is one of ${cond.in.map(String).join(", ")}`;\n    return `${fname} is filled in`;\n  }\n  return "Condition";\n}\n\nfunction engSummary(ctx: Ctx, itemId: string): string {\n  const rows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", itemId).toArray();\n  const counts: Record<string, number> = {};\n  for (const r of rows) counts[r.kind as string] = (r.n as number) ?? 0;\n  return [\n    counts.delivered ? `${counts.delivered} delivered` : "",\n    counts.clicked ? `${counts.clicked} clicked` : "",\n    counts.bounced ? `${counts.bounced} bounced` : "",\n  ].filter(Boolean).join(" \xB7 ");\n}\n\nexport default {\n  actions: {\n    async automationStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      let on = 0, sent = 0;\n      const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n      for (const f of flows) {\n        const s = await ctx.env.GATE.status(f.id);\n        if (s?.state === "active") on++;\n        sent += s?.sent ?? 0;\n      }\n      const clicks = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM engagement WHERE kind = \'clicked\'").one().n as number) ?? 0;\n      return { on, sent, clicks };\n    },\n    async automationEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const raw = ctx.sql.exec<{ contact: string; kind: string; detail: string; at: string }>(\n        "SELECT contact, kind, detail, at FROM engagement WHERE item = ? ORDER BY at DESC LIMIT 200",\n        input.id,\n      ).toArray();\n      const labels: Record<string, string> = { delivered: "Delivered", clicked: "Clicked", bounced: "Bounced", opened: "Opened" };\n      const rows: JsonObject[] = [];\n      for (const r of raw) {\n        const contactId = r.contact as string;\n        const c = await ctx.env.CRM.getContact(contactId);\n        rows.push({\n          contactId,\n          name: c?.name ? c.name.text : "(deleted contact)",\n          email: c?.email ?? "",\n          event: labels[r.kind as string] ?? (r.kind as string),\n          detail: (r.detail as string) || "",\n          at: r.at as string,\n        });\n      }\n      return { rows };\n    },\n    async askFlow(input: { id: string }, ctx: Ctx) {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const rawFlow = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      if (!rawFlow || typeof rawFlow !== "object" || !Array.isArray(rawFlow.steps) || rawFlow.steps.length === 0) {\n        throw new Error("Add at least one step to the flow before asking for approval.");\n      }\n      if (str(f.data.status) !== "asked") {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: "asked" } });\n      }\n      const ticket = await ctx.env.GATE.ask({ item: f.id });\n      return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };\n    },\n    async flowCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const cat = await catalogue(ctx);\n      for (const id of input.ids) {\n        const f = await ctx.env.STORE.get(FLOW_KIND, id);\n        if (!f) continue;\n        const s = await ctx.env.GATE.status(f.id);\n        const trig = formatTrigger(f.data.trigger, cat);\n        const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n        const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n        const firstSend = steps.find((st) => st.send?.template);\n        const firstLabel = firstSend?.send?.template ? (await emailInfo(ctx, firstSend.send.template)).label : "";\n        const hasBranch = steps.some((st) => Boolean(st.if));\n        const sendCount = steps.filter((st) => Boolean(st.send)).length;\n        const summaryPath = [trig.short, firstLabel, hasBranch ? "branched" : ""].filter(Boolean).join(" \u2192 ");\n        cards[id] = {\n          html: cardHtml("AUTOMATION", str(f.name) || "Automation", summaryPath || `${steps.length} steps`, [\n            { label: "Trigger", value: trig.headline },\n            { label: "Emails", value: `${sendCount} email${sendCount === 1 ? "" : "s"}${hasBranch ? " \xB7 branched" : ""}` },\n            { label: "State", value: onWords(s ? s.state : null) + (s && s.sent ? ` \xB7 ${s.sent} sent` : "") },\n            { label: "Engagement", value: engSummary(ctx, f.id) },\n          ]),\n        };\n      }\n      return { cards };\n    },\n    async flowGraph(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const s = await ctx.env.GATE.status(f.id);\n      const trig = formatTrigger(f.data.trigger, await catalogue(ctx));\n      const trigTarget = await resolveTriggerTarget(ctx, f.data.trigger);\n      const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n\n      const namesByStep = new Map<string, string>();\n      const infoByStep = new Map<string, { label: string; target?: { kind: string; id: string } }>();\n      for (const st of steps) {\n        if (st.send?.template) {\n          const info = await emailInfo(ctx, st.send.template);\n          namesByStep.set(st.id, info.label);\n          infoByStep.set(st.id, info);\n        }\n      }\n\n      const outSteps: JsonObject[] = steps.map((st) => {\n        if (st.end) return { id: st.id, type: "end" };\n        if (st.send) {\n          const info = infoByStep.get(st.id) ?? { label: "Send email" };\n          const o: JsonObject = {\n            id: st.id,\n            type: "send",\n            title: info.label,\n            sub: `From ${str(f.data.sender) || "default sender"}`,\n            next: st.next ?? null,\n          };\n          if (info.target) o.target = { kind: info.target.kind, id: info.target.id, hint: "Template" };\n          return o;\n        }\n        if (st.wait) return { id: st.id, type: "wait", title: st.wait, sub: "Pauses before checking the next step", next: st.next ?? null };\n        if (st.if) {\n          return {\n            id: st.id,\n            type: "if",\n            title: condWords(st.if, namesByStep),\n            sub: "Splits contacts based on their action",\n            then: st.then ?? null,\n            else: st.else ?? null,\n          };\n        }\n        if (st.loop) return { id: st.id, type: "loop", title: `Go back to "${namesByStep.get(st.loop) ?? "an earlier step"}"`, sub: `Up to ${st.max ?? 1} more time${(st.max ?? 1) === 1 ? "" : "s"}`, next: st.next ?? null };\n        return { id: st.id, type: "other", next: st.next ?? null };\n      });\n\n      const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", f.id).toArray();\n      const eng: Record<string, number> = {};\n      for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n\n      return {\n        name: str(f.name) || "Automation",\n        state: s ? s.state : null,\n        stateLabel: onWords(s ? s.state : null),\n        stats: { sent: s ? s.sent : 0, delivered: eng.delivered ?? 0, clicked: eng.clicked ?? 0, bounced: eng.bounced ?? 0 },\n        trigger: {\n          title: trig.headline,\n          sub: trig.sub,\n          target: trigTarget ? { kind: trigTarget.kind, id: trigTarget.id, hint: trigTarget.hint } : null,\n        },\n        steps: outSteps,\n      };\n    },\n    async flowEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return emptyView(\n        "No automations yet",\n        "Create an automation with any trigger, any Email Template, and any wait or branch \u2014 approve once and it runs automatically.",\n      );\n    },\n  },\n  events: {\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") {\n        ctx.sql.exec("DELETE FROM followups WHERE contact = ?", p.contactId);\n        ctx.sql.exec("DELETE FROM engagement WHERE contact = ?", p.contactId);\n      }\n    },\n    async "email.delivered"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'delivered\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.clicked"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; link?: { url?: unknown } } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const url = typeof p.link?.url === "string" ? p.link.url.slice(0, 300) : "";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'clicked\', ?, ?)", p.item, p.contactId, url, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.bounced"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; bounce?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const bounce = typeof p.bounce === "string" ? p.bounce : "bounce";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'bounced\', ?, ?)", p.item, p.contactId, bounce, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.opened"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'opened\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending" || decision.state === "approved") return;\n    const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n    for (const f of flows) {\n      const st = await ctx.env.GATE.status(f.id);\n      if (st && st.approvalId === decision.approvalId) {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: laneFor(decision.state) } });\n        return;\n      }\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Automations\n\nEmail automations that open straight on their flowchart. Each automation has a trigger (a form sign-up, a new contact, a tag added or removed, a contact field change, an email delivered, clicked or bounced, or any event another installed plugin reports about a contact, such as a website form it received) and a flow of steps: send an email template, wait, branch on what the contact did, loop back, end. An Owner or Marketer approves the automation as a whole, and the kernel then runs it for every contact it covers. The plugin also records deliveries, clicks, bounces and opens for each automation and shows them on its card and detail page.\n\n## Permissions\n- `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.\n- `gate.send`: asks for approval of an automation, reads its send status and count, and reads the list of events that can start an automation (the trigger catalogue) to show each trigger in plain words.\n- `crm.contacts.read`: shows the name and email of each contact on the Engagement table.\n- `events.subscribe`: listens for email delivered, clicked, bounced and opened events to record engagement, and for deleted contacts to remove their rows.\n- `forms.read`: lets a form sign-up (`form.sent`) start an automation.\n\n## What it sends or publishes\nEmails, built from Email Templates, to the contacts an automation covers. Nothing is sent until an Owner or Marketer approves the automation (\"Ask to turn on\"); a change to an approved automation turns it off until it is approved again. Sends are marketing email and follow the kernel's consent, unsubscribe and sending limits.\n\n## Settings\nNone. The sender is a field on each automation; empty means the workspace's default sender.\n" }, { "name": "backup-google-drive", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0f766e"/><path d="M14 31a7 7 0 0 1 1-13.9A9 9 0 0 1 32.4 15 7.5 7.5 0 0 1 34 31z" fill="#ffffff"/><path d="M24 21v9m-4-4 4 4 4-4" stroke="#0f766e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 24 25.5)"/></svg>\n', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "backup-google-drive",
+  "displayName": "Backup to Google Drive",
+  "version": "1.0.0",
+  "description": "Saves your workspace's encrypted backups to a folder in your Google Drive, and fetches them back for a restore. It only ever sees encrypted files and touches only the files it made.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "backup.destination"
+  ],
+  "http": {
+    "allowedHosts": [
+      "www.googleapis.com"
+    ],
+    "credentials": [
+      {
+        "name": "google",
+        "description": "A Google OAuth client with access to the files this app makes in your Drive (drive.file). Used to upload, list, download and delete your backups.",
+        "hosts": [
+          "www.googleapis.com"
+        ],
+        "oauth2": {
+          "tokenUrl": "https://oauth2.googleapis.com/token"
+        }
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "driveView",
+      "kind": "query",
+      "title": "Google Drive",
+      "description": "Where the backups go in plain words, the last upload and its size, and the setup steps folded.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "migrations/0001_init.sql": "-- The Drive folder of each target (the folder name an Owner approved), found\n-- or made by this plugin, so it is not looked up on every call.\nCREATE TABLE folders (\n  target TEXT PRIMARY KEY,\n  id TEXT NOT NULL,\n  at TEXT NOT NULL\n);\n\n-- What the kernel asked for, for the screen: the newest 2000 uploads and\n-- failed calls.\nCREATE TABLE calls (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  at TEXT NOT NULL,\n  op TEXT NOT NULL,\n  target TEXT NOT NULL,\n  name TEXT NOT NULL,\n  size INTEGER,\n  error TEXT\n);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "View",\n          "id": "drive-view",\n          "title": "Google Drive",\n          "source": "driveView",\n          "height": 640\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Backup to Google Drive 1.0 (issue #352): a backup destination\n// (docs/contract.md section 7c). The kernel makes and encrypts every backup;\n// this plugin only carries the sealed parts and manifest to one Drive folder\n// and fetches them back for a self-check or a restore.\n// - Every Drive call goes through HTTP.transfer with the credential "google",\n//   an OAuth 2.0 client the Owner connects. The kernel gets and refreshes the\n//   access token; the plugin never sees it or the client secret.\n// - With the drive.file scope Drive shows this app only the files and folders\n//   it made, so the folder named by the target is found among those, or made.\n// - put is a resumable upload in chunks of 4 MiB (a multiple of 256 KiB, as\n//   Drive asks), resumed from where Drive says it got to. A file of the same\n//   name made earlier in the folder is deleted after the new one is complete,\n//   so a repeated put replaces. get takes the newest of that name, delete\n//   removes every one, list pages through the folder.\n// - The screen reads only the plugin\'s own table: outside a backup call the\n//   plugin has no network at all.\nimport type { Plugin, PluginContext, BackupTransferRequest, BackupTransferResponse } from "@opensignoff/contract/v0";\n\ntype Ctx = PluginContext<"backup.destination">;\nconst API = "https://www.googleapis.com/drive/v3/files";\nconst UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";\nconst FOLDER = "application/vnd.google-apps.folder";\nconst CREDENTIAL = "google";\n// 16 x 256 KiB. A part is at most about 9 MiB, so at most 3 chunks.\nconst CHUNK = 4 * 1024 * 1024;\n// Tries for one chunk after a 5xx or a lost connection, asking Drive each\n// time how much it already has.\nconst RETRIES = 4;\nconst KEEP_CALLS = 2000;\n// A private marker on the folder and every file this plugin makes, and in\n// every query, so even a key with a broader Drive scope than drive.file\n// lists, reads and deletes only the plugin\'s own files.\nconst MARK = { opensignoff: "backup" };\nconst MARKED = "appProperties has { key=\'opensignoff\' and value=\'backup\' }";\n\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\n// A string inside a Drive query: backslash and single quote escaped.\nconst q = (s: string) => `\'${s.replace(/\\\\/g, "\\\\\\\\").replace(/\'/g, "\\\\\'")}\'`;\nconst now = () => new Date().toISOString();\n\nclass DriveError extends Error {}\n\nasync function drive(ctx: Ctx, req: Omit<BackupTransferRequest, "credential">): Promise<BackupTransferResponse> {\n  return ctx.env.HTTP.transfer({ ...req, credential: CREDENTIAL });\n}\n\n// Drive\'s reason for a refusal, when it gives a short code: never its free text.\nfunction reason(r: BackupTransferResponse): string {\n  try {\n    const j = JSON.parse(r.body?.text ?? "");\n    const code = j?.error?.errors?.[0]?.reason ?? j?.error?.status;\n    if (typeof code === "string" && /^[A-Za-z0-9_]{1,60}$/.test(code)) return ` (${code})`;\n  } catch {}\n  return "";\n}\nconst refused = (what: string, r: BackupTransferResponse) => new DriveError(`Google Drive answered ${r.status}${reason(r)} while ${what}`);\nconst json = (r: BackupTransferResponse): any => JSON.parse(r.body?.text ?? "null");\n\n// ---------------------------------------------------------------------------\n// The folder\n// ---------------------------------------------------------------------------\n\nasync function folderId(ctx: Ctx, target: string, create: boolean): Promise<string | null> {\n  const known = ctx.sql.exec("SELECT id FROM folders WHERE target = ?", target).toArray()[0] as { id: string } | undefined;\n  if (known) {\n    // Still there and not in the trash (an upload into a trashed folder\n    // would succeed and be lost with it)?\n    const r = await drive(ctx, { method: "GET", url: `${API}/${encodeURIComponent(known.id)}?fields=${encodeURIComponent("id,trashed,appProperties")}` });\n    if (r.status === 200 && json(r)?.trashed !== true && json(r)?.appProperties?.opensignoff === MARK.opensignoff) return known.id;\n    if (r.status !== 200 && r.status !== 404) throw refused(`checking the folder ${target}`, r);\n    ctx.sql.exec("DELETE FROM folders WHERE target = ?", target);\n  }\n  const query = `name = ${q(target)} and mimeType = ${q(FOLDER)} and trashed = false and ${MARKED}`;\n  const found = await drive(ctx, { method: "GET", url: `${API}?q=${encodeURIComponent(query)}&pageSize=100&spaces=drive&fields=${encodeURIComponent("files(id,createdTime)")}` });\n  if (found.status !== 200) throw refused(`looking for the folder ${target}`, found);\n  // The oldest, if there are several of the name.\n  const all = ((json(found)?.files ?? []) as { id?: unknown; createdTime?: unknown }[]).filter((f) => typeof f.id === "string").sort((a, b) => String(a.createdTime ?? "").localeCompare(String(b.createdTime ?? "")));\n  let id = all[0]?.id as string | undefined;\n  if (!id && !create) return null;\n  if (!id) {\n    const made = await drive(ctx, { method: "POST", url: `${API}?fields=id`, headers: { "content-type": "application/json; charset=UTF-8" }, body: JSON.stringify({ name: target, mimeType: FOLDER, appProperties: MARK }) });\n    if (made.status !== 200) throw refused(`making the folder ${target}`, made);\n    id = json(made)?.id;\n    if (typeof id !== "string") throw new DriveError(`Google Drive made the folder ${target} but gave no id`);\n  }\n  ctx.sql.exec("INSERT OR REPLACE INTO folders (target, id, at) VALUES (?, ?, ?)", target, id, now());\n  return id;\n}\n\n// Runs fn with the folder\'s id. Without `missing` (a put) the folder is made\n// when there is none; with it, `missing` is the answer then, so a list, get\n// or delete never makes an empty folder. When Drive says the folder is gone\n// (deleted in Drive), it is looked up (or made) again once.\nasync function inFolder<T>(ctx: Ctx, target: string, fn: (folder: string) => Promise<T>, missing?: T): Promise<T> {\n  const create = missing === undefined;\n  const run = async () => {\n    const id = await folderId(ctx, target, create);\n    return id === null ? (missing as T) : fn(id);\n  };\n  try {\n    return await run();\n  } catch (err) {\n    if (!(err instanceof FolderGone)) throw err;\n    ctx.sql.exec("DELETE FROM folders WHERE target = ?", target);\n    return run();\n  }\n}\nclass FolderGone extends Error {}\n\ntype DriveFile = { id: string; name: string; size?: string; createdTime?: string };\n\n// Every file in the folder, or those of one name, newest first (sorted here:\n// Drive advises against ordering by createdTime on large collections).\nasync function files(ctx: Ctx, folder: string, name?: string): Promise<DriveFile[]> {\n  const query = `${q(folder)} in parents and trashed = false and ${MARKED}${name !== undefined ? ` and name = ${q(name)}` : ""}`;\n  const out: DriveFile[] = [];\n  let page: string | undefined;\n  do {\n    const r = await drive(ctx, {\n      method: "GET",\n      url: `${API}?q=${encodeURIComponent(query)}&pageSize=1000&spaces=drive&fields=${encodeURIComponent("nextPageToken,files(id,name,size,createdTime)")}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`,\n    });\n    if (r.status === 404) throw new FolderGone();\n    if (r.status !== 200) throw refused("listing the folder", r);\n    const j = json(r);\n    for (const f of j?.files ?? []) if (typeof f?.id === "string" && typeof f?.name === "string") out.push(f);\n    page = typeof j?.nextPageToken === "string" ? j.nextPageToken : undefined;\n  } while (page);\n  return out.sort((a, b) => String(b.createdTime ?? "").localeCompare(String(a.createdTime ?? "")));\n}\n\nasync function remove(ctx: Ctx, id: string, what: string): Promise<void> {\n  const r = await drive(ctx, { method: "DELETE", url: `${API}/${encodeURIComponent(id)}` });\n  if (r.status !== 204 && r.status !== 200 && r.status !== 404) throw refused(`deleting ${what}`, r);\n}\n\n// ---------------------------------------------------------------------------\n// The resumable upload\n// ---------------------------------------------------------------------------\n\n// The next byte Drive wants, from a 308\'s Range header ("bytes=0-N"); 0 when\n// it has none.\nfunction nextByte(r: BackupTransferResponse): number {\n  const m = /^bytes=0-(\\d+)$/.exec(r.headers["range"] ?? "");\n  return m ? Number(m[1]) + 1 : 0;\n}\n\nasync function upload(ctx: Ctx, folder: string, name: string, data: Uint8Array): Promise<string> {\n  const total = data.length;\n  const start = await drive(ctx, {\n    method: "POST",\n    url: `${UPLOAD}?uploadType=resumable&fields=id`,\n    headers: { "content-type": "application/json; charset=UTF-8", "x-upload-content-type": "application/octet-stream", "x-upload-content-length": String(total) },\n    body: JSON.stringify({ name, parents: [folder], mimeType: "application/octet-stream", appProperties: MARK }),\n  });\n  if (start.status === 404) throw new FolderGone();\n  if (start.status !== 200) throw refused(`starting the upload of ${name}`, start);\n  const session = start.headers["location"];\n  if (!session) throw new DriveError(`Google Drive gave no upload address for ${name}`);\n\n  let at = 0;\n  let tries = 0;\n  for (;;) {\n    const end = Math.min(at + CHUNK, total);\n    let r: BackupTransferResponse | null = null;\n    try {\n      r = await drive(ctx, {\n        method: "PUT",\n        url: session,\n        headers: { "content-range": total === 0 ? "bytes */0" : `bytes ${at}-${end - 1}/${total}` },\n        body: data.subarray(at, end),\n      });\n    } catch {\n      r = null; // a lost connection: ask Drive below\n    }\n    if (r && (r.status === 200 || r.status === 201)) {\n      const id = json(r)?.id;\n      if (typeof id !== "string") throw new DriveError(`Google Drive finished the upload of ${name} but gave no id`);\n      return id;\n    }\n    if (r && r.status === 308) {\n      // Progress resets the tries; a Range that does not move counts as one.\n      const next = nextByte(r);\n      if (next > at) {\n        at = next;\n        tries = 0;\n        continue;\n      }\n      at = next;\n      if (++tries > RETRIES) throw new DriveError(`Google Drive kept taking none of ${name} (stuck at byte ${at})`);\n      continue;\n    }\n    if (r && r.status === 404) throw new DriveError(`Google Drive\'s upload address for ${name} expired`);\n    if (r && r.status < 500) throw refused(`uploading ${name}`, r);\n    // A 5xx or no answer: ask how much Drive has, then go on from there.\n    if (++tries > RETRIES) throw r ? refused(`uploading ${name}`, r) : new DriveError(`Google Drive could not be reached while uploading ${name}`);\n    const status = await drive(ctx, { method: "PUT", url: session, headers: { "content-range": `bytes */${total}` } });\n    if (status.status === 200 || status.status === 201) {\n      const id = json(status)?.id;\n      if (typeof id !== "string") throw new DriveError(`Google Drive finished the upload of ${name} but gave no id`);\n      return id;\n    }\n    if (status.status !== 308) throw refused(`asking how much of ${name} arrived`, status);\n    at = nextByte(status);\n  }\n}\n\n// ---------------------------------------------------------------------------\n// The screen\'s record\n// ---------------------------------------------------------------------------\n\nfunction note(ctx: Ctx, op: string, target: string, name: string, size: number | null, error: string | null) {\n  ctx.sql.exec("INSERT INTO calls (at, op, target, name, size, error) VALUES (?, ?, ?, ?, ?, ?)", now(), op, target, name, size, error);\n  ctx.sql.exec("DELETE FROM calls WHERE id <= (SELECT MAX(id) FROM calls) - ?", KEEP_CALLS);\n}\n\nasync function noted<T>(ctx: Ctx, op: string, target: string, name: string, size: number | null, fn: () => Promise<T>): Promise<T> {\n  try {\n    const v = await fn();\n    if (op === "put") note(ctx, op, target, name, size, null);\n    return v;\n  } catch (err) {\n    note(ctx, op, target, name, size, String((err as Error)?.message ?? err).slice(0, 300));\n    throw err;\n  }\n}\n\nconst VIEW_CSS = `<style>\n*{box-sizing:border-box}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}\nh2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}\n.does{margin:0;font-size:var(--os-size-base)}\n.does em{font-style:normal;font-weight:600}\n.muted{color:var(--os-muted);margin:0}\n.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}\n.in p,.in li{color:var(--os-muted)}\nol{margin:0;padding-left:1.25em}\ndl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}\ndt{color:var(--os-muted)}dd{margin:0}\ncode{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}\n</style>`;\n\nconst fold = (title: string, inner: string, id: string) => `<details id="${id}"><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;\nconst size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);\nconst when = (iso: string) => iso.replace("T", " ").slice(0, 16) + " UTC";\n\nconst SETUP = `<ol>\n<li>In the Google Cloud console, make a project (or pick one) and turn on the Google Drive API.</li>\n<li>Set up the OAuth consent screen. Add the scope <code>https://www.googleapis.com/auth/drive.file</code> only. Publish the app ("In production"): while it is in Testing, Google ends its refresh tokens after 7 days and backups stop.</li>\n<li>Make an OAuth client ID of type "Web application" and note its client id and client secret.</li>\n<li>Get a refresh token for that client with the <code>drive.file</code> scope and offline access, signed in as the Google account whose Drive keeps the backups. The plugin\'s README shows one way.</li>\n<li>Here, open About this plugin, Keys it uses, and connect <code>google</code> with the client id, client secret and refresh token.</li>\n<li>In Settings, Backups, choose this plugin as the destination and type the folder name, such as <code>opensignoff-backups</code>. An Owner approves it once; the folder is made in My Drive at the first backup.</li>\n</ol>`;\n\nexport default {\n  actions: {\n    async driveView(_input: Record<string, never>, ctx: Ctx) {\n      const last = ctx.sql.exec("SELECT at, target, name, size FROM calls WHERE op = \'put\' AND error IS NULL ORDER BY id DESC LIMIT 1").toArray()[0] as { at: string; target: string; name: string; size: number } | undefined;\n      // The size of that whole backup: its parts and manifest uploaded.\n      const backup = last ? last.name.split("/")[0] : "";\n      const total = last ? Number((ctx.sql.exec("SELECT COALESCE(SUM(size), 0) AS n FROM calls WHERE op = \'put\' AND error IS NULL AND target = ? AND substr(name, 1, ?) = ?", last.target, backup.length + 1, `${backup}/`).toArray()[0] as { n: number }).n) : 0;\n      const failed = ctx.sql.exec("SELECT at, op, name, error FROM calls WHERE error IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0] as { at: string; op: string; name: string; error: string } | undefined;\n      const folder = ctx.sql.exec("SELECT target, id FROM folders ORDER BY at DESC LIMIT 1").toArray()[0] as { target: string; id: string } | undefined;\n      const target = last?.target ?? folder?.target;\n      const head = target\n        ? `<p class="does" id="drive-does">Saves your encrypted backups to the folder <em>${esc(target)}</em> in Google Drive.</p>`\n        : `<p class="does" id="drive-does">Saves your encrypted backups to a folder in your Google Drive, once it is set up and an Owner chose it under Settings, Backups.</p>`;\n      const lastLine = last\n        ? `<p class="muted" id="drive-last">Last upload ${esc(when(last.at))}: a backup of ${esc(size(total))}.</p>`\n        : `<p class="muted" id="drive-last">Nothing uploaded yet.</p>`;\n      const problem = failed && (!last || failed.at > last.at) ? `<p class="warn" id="drive-problem">The last try did not work (${esc(when(failed.at))}): ${esc(failed.error)}</p>` : "";\n      const technical = [\n        fold("How to set it up", SETUP, "drive-setup"),\n        fold(\n          "Technical details",\n          `<dl>` +\n            `<dt>Folder</dt><dd>${folder ? `<code>${esc(folder.target)}</code>, Drive id <code>${esc(folder.id)}</code>` : "Not made yet"}</dd>` +\n            `<dt>Files</dt><dd>One per backup part and one manifest per backup, named <code>&lt;backup id&gt;/part-\u2026</code> and <code>&lt;backup id&gt;/manifest.json</code>. They are encrypted; neither Google nor this plugin can read them.</dd>` +\n            `<dt>Access</dt><dd>The <code>drive.file</code> scope: only the files and folders this plugin made. It cannot see anything else in the Drive.</dd>` +\n            `<dt>Uploads</dt><dd>Resumable, in chunks of 4 MB; old backups are deleted by the retention you set under Settings, Backups.</dd>` +\n            `<dt>Key</dt><dd>The credential <code>google</code>. opensignoff keeps it and gets short-lived access tokens with it; this plugin never sees them.</dd>` +\n            `</dl>`,\n          "drive-technical",\n        ),\n      ].join("");\n      return { html: `${VIEW_CSS}<div class="wrap"><h2>Backup to Google Drive</h2>${head}${lastLine}${problem}${technical}</div>` };\n    },\n  },\n  backup: {\n    async put({ target, name, data }, ctx) {\n      await noted(ctx, "put", target, name, data.length, () =>\n        inFolder(ctx, target, async (folder) => {\n          const id = await upload(ctx, folder, name, data);\n          // A repeated put replaces: earlier files of the same name go.\n          for (const f of await files(ctx, folder, name)) if (f.id !== id) await remove(ctx, f.id, name);\n        }),\n      );\n    },\n    async get({ target, name }, ctx) {\n      return noted(ctx, "get", target, name, null, () =>\n        inFolder(ctx, target, async (folder) => {\n          const f = (await files(ctx, folder, name))[0];\n          if (!f) return null;\n          const r = await drive(ctx, { method: "GET", url: `${API}/${encodeURIComponent(f.id)}?alt=media`, response: "bytes" });\n          if (r.status === 404) return null;\n          if (r.status !== 200 || !r.bytes) throw refused(`downloading ${name}`, r);\n          return r.bytes;\n        }, null),\n      );\n    },\n    async list({ target, prefix }, ctx) {\n      return noted(ctx, "list", target, prefix, null, () =>\n        inFolder(ctx, target, async (folder) => [...new Set((await files(ctx, folder)).map((f) => f.name).filter((n) => n.startsWith(prefix)))].sort(), [] as string[]),\n      );\n    },\n    async delete({ target, name }, ctx) {\n      await noted(ctx, "delete", target, name, null, () =>\n        inFolder(ctx, target, async (folder) => {\n          for (const f of await files(ctx, folder, name)) await remove(ctx, f.id, name);\n          return true;\n        }, false),\n      );\n    },\n  },\n} satisfies Plugin<"backup.destination">;\n' }, "readme": '# Backup to Google Drive\n\nSaves your workspace\'s encrypted backups to a folder in your Google Drive, and fetches them back for the monthly self-check and for a restore. opensignoff makes and encrypts every backup itself (Settings, Backups); this plugin only carries the sealed files to Drive. It cannot read them, and Google cannot either. It sees only the files and folders it made in the Drive, never anything else there. Its screen says in plain words where the backups go ("Saves your encrypted backups to the folder opensignoff-backups in Google Drive"), the last upload and its size, and folds the setup steps and technical details.\n\n## How it works\n- The folder is the name an Owner types when choosing this plugin under Settings, Backups. The plugin makes it in My Drive at the first backup, or finds the one it made before (also from a new workspace that restores from it).\n- Each backup is one file per part and one manifest, named `<backup id>/part-\u2026` and `<backup id>/manifest.json`, side by side in the folder. Parts are uploaded with Drive\'s resumable upload in chunks of 4 MB, and resumed from where Drive says it got to after an error.\n- Retention (Settings, Backups) deletes old backups through the plugin, only inside its folder and only files it made. The folder and every file carry a private marker (`appProperties` `opensignoff=backup`), and every search asks for it, so even a key with a broader Drive scope touches only these.\n- Google\'s access tokens last about an hour. opensignoff keeps the client id, client secret and refresh token in its encrypted vault, gets a new access token from `https://oauth2.googleapis.com/token` when the old one is about to expire or is refused, and adds it to each request. The plugin never sees any of them.\n\n## Setting it up\nDo this once, as an Owner, with the Google account whose Drive keeps the backups.\n\n1. In the Google Cloud console (`https://console.cloud.google.com`), make a project or pick one, and turn on the **Google Drive API** (APIs & Services, Library).\n2. Set up the **OAuth consent screen** (Google Auth Platform, Branding and Audience). Choose External unless you use Google Workspace and want Internal. Under Data Access add one scope: `https://www.googleapis.com/auth/drive.file`. **Publish the app** ("In production"): while an External app is in Testing, Google ends its refresh tokens after 7 days and backups stop. Google lists `drive.file` as a non-sensitive scope, so publishing should need no security review.\n3. Under Clients, make an **OAuth client ID** of type **Web application**. Add `https://developers.google.com/oauthplayground` as an authorized redirect URI (for step 4). Note the client id and the client secret.\n4. Get a **refresh token** for that client. One way is the OAuth 2.0 Playground (`https://developers.google.com/oauthplayground`): open its settings (the gear), tick "Use your own OAuth credentials" and paste the client id and secret; in step 1 type the scope `https://www.googleapis.com/auth/drive.file` and authorize with the Google account for the backups; in step 2 press "Exchange authorization code for tokens" and copy the refresh token. Any OAuth tool that asks for `access_type=offline` gives one too.\n5. Install this plugin from the Catalog tab and approve it. Then on its screen open **About this plugin**, **Keys it uses**, and connect `google` with the client id, the client secret and the refresh token. They are stored encrypted and never shown again.\n6. In **Settings, Backups**, choose "Backup to Google Drive" as the destination and type a folder name, such as `opensignoff-backups`. An Owner approves it once. A different folder, or a version of this plugin that reaches other web addresses, needs a new approval.\n\nFor example, with the folder `opensignoff-backups`, a backup made for a workspace at `https://admin.example.com` lands in My Drive, `opensignoff-backups`, as `<backup id>/manifest.json` and its parts.\n\nTo restore into a new workspace, install this plugin there, connect the same OAuth client and a refresh token for the same Google account, choose the same folder and approve it; Settings, Backups then lists the backups in it. Use the same OAuth client (or at least the same Google Cloud project): with `drive.file`, Drive shows an app only the files that app made.\n\n## Permissions\n- `backup.destination`: stores the workspace\'s encrypted backups in Google Drive, once an Owner approves it as the destination. In those calls it gets only encrypted files and can reach only `www.googleapis.com`, through opensignoff, which adds the Google key; outside them it has no network at all.\n- The key `google` is an OAuth 2.0 client with the Google scope `https://www.googleapis.com/auth/drive.file`. That scope lets it make files and folders in the Drive and see, change and delete only those it made. It is the narrowest Drive scope that can store files; the plugin asks for nothing else.\n\n## What it sends or publishes\nNothing to people. It uploads the encrypted backup files to the Owner\'s own Google Drive folder after an Owner approves it as the backup destination, and deletes old ones there as the retention settings say.\n' }, { "name": "backup-s3", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0f766e"/><ellipse cx="24" cy="14" rx="12" ry="4" fill="#ffffff"/><path d="M12 14v20c0 2.2 5.4 4 12 4s12-1.8 12-4V14" fill="#ccfbf1"/><path d="M12 24c0 2.2 5.4 4 12 4s12-1.8 12-4" stroke="#0f766e" stroke-width="2" fill="none"/><path d="M24 31v-9m-4 4 4-4 4 4" stroke="#0f766e" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>\n', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "backup-s3",
+  "displayName": "Backup to S3-compatible storage",
+  "version": "1.0.0",
+  "description": "Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase. The core signs each request; the plugin never sees your keys.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "backup.destination"
+  ],
+  "http": {
+    "allowedHosts": [
+      "*.r2.cloudflarestorage.com",
+      "*.backblazeb2.com",
+      "s3.filebase.io",
+      "s3.amazonaws.com",
+      "s3.us-east-1.amazonaws.com",
+      "s3.us-east-2.amazonaws.com",
+      "s3.us-west-1.amazonaws.com",
+      "s3.us-west-2.amazonaws.com",
+      "s3.ca-central-1.amazonaws.com",
+      "s3.eu-west-1.amazonaws.com",
+      "s3.eu-west-2.amazonaws.com",
+      "s3.eu-central-1.amazonaws.com",
+      "s3.ap-south-1.amazonaws.com",
+      "s3.ap-southeast-1.amazonaws.com",
+      "s3.ap-southeast-2.amazonaws.com",
+      "s3.ap-northeast-1.amazonaws.com"
+    ],
+    "credentials": [
+      {
+        "name": "storage",
+        "description": "The bucket's access key: an access key id, its secret, the region (auto for Cloudflare R2) and the service (s3). The core signs each request with it.",
+        "kind": "s3-sigv4",
+        "hosts": [
+          "*.r2.cloudflarestorage.com",
+          "*.backblazeb2.com",
+          "s3.filebase.io",
+          "s3.amazonaws.com",
+          "s3.us-east-1.amazonaws.com",
+          "s3.us-east-2.amazonaws.com",
+          "s3.us-west-1.amazonaws.com",
+          "s3.us-west-2.amazonaws.com",
+          "s3.ca-central-1.amazonaws.com",
+          "s3.eu-west-1.amazonaws.com",
+          "s3.eu-west-2.amazonaws.com",
+          "s3.eu-central-1.amazonaws.com",
+          "s3.ap-south-1.amazonaws.com",
+          "s3.ap-southeast-1.amazonaws.com",
+          "s3.ap-southeast-2.amazonaws.com",
+          "s3.ap-northeast-1.amazonaws.com"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "statusView",
+      "kind": "query",
+      "title": "Backups in your bucket",
+      "description": "Where the backups go in plain words, the last upload and its size, and the technical details folded.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "migrations/0001_uploads.sql": "-- One row per object this plugin uploaded and has not deleted: what the\n-- screen shows (the last upload, its size). Names and sizes only; the bytes\n-- are encrypted and stay in the bucket.\nCREATE TABLE uploads (\n  key TEXT PRIMARY KEY,\n  place TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  parts INTEGER NOT NULL,\n  at TEXT NOT NULL\n);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "View",\n          "id": "status",\n          "title": "Backups in your bucket",\n          "source": "statusView",\n          "height": 640\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Backup to S3-compatible storage 1.0 (GitHub issue 353): a backup destination\n// (docs/contract.md section 7c) that keeps the workspace\'s sealed backups in\n// a bucket on Cloudflare R2, Backblaze B2, Amazon S3 or Filebase.\n// - The place is the target an Owner approves in Settings, Backups:\n//   "<endpoint host>/<bucket>" or "<endpoint host>/<bucket>/<folder>". The\n//   approval freezes it, so another endpoint, bucket or folder needs a new\n//   approval.\n// - Requests go through HTTP.transfer with the credential "storage" (kind\n//   s3-sigv4): the core signs each one with AWS Signature Version 4. This\n//   code never sees the key, its secret or the signature.\n// - Path-style addresses (https://<endpoint>/<bucket>/<key>), which every\n//   provider listed supports. A part larger than 5 MiB goes up as a\n//   multipart upload of 5 MiB pieces (the last one smaller), as R2 needs\n//   pieces of one size.\n// - It only touches backup objects under its folder: names shaped as the\n//   kernel makes them (<backup id>/manifest.json, <backup id>/part-NNNNNN-\n//   <tag>.bin). It deletes only objects carrying its own mark\n//   (x-amz-meta-opensignoff: backup), set on every upload. Reading and\n//   listing need no mark, so a new workspace can restore what another made.\n// - Its database keeps one row per upload (name, size, time) for the screen;\n//   get and list write nothing.\nimport type { Plugin, PluginContext } from "@opensignoff/contract/v0";\n\ntype Scopes = "backup.destination";\ntype Ctx = PluginContext<Scopes>;\n\nconst CREDENTIAL = "storage";\nconst PIECE = 5 * 1024 * 1024;\nconst MARK = "x-amz-meta-opensignoff";\nconst MARK_VALUE = "backup";\n// The kernel\'s object names (worker/kernel/backup-format.ts).\nconst NAME = /^bk-\\d{8}T\\d{6}Z-[a-z0-9]{6}\\/(manifest\\.json|part-\\d{6}(-[a-z0-9]+)?\\.bin)$/;\nconst PREFIX = /^(bk-\\d{8}T\\d{6}Z-[a-z0-9]{6}\\/)?$/;\nconst HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;\nconst BUCKET = /^[A-Za-z0-9][A-Za-z0-9.-]{1,61}[A-Za-z0-9]$/;\nconst FOLDER = /^[A-Za-z0-9._-]+(\\/[A-Za-z0-9._-]+)*$/;\n\ntype Place = { host: string; bucket: string; folder: string };\n\n// "<host>/<bucket>[/<folder>]". The gateway checks the host against the\n// manifest\'s allowed hosts too; this check names the problem in plain words.\nfunction placeOf(target: string): Place {\n  const [host = "", bucket = "", ...rest] = target.split("/");\n  const folder = rest.join("/");\n  if (!HOST.test(host) || !providerOf(host)) throw new Error(`the place must start with a storage address this plugin may reach, such as <account id>.r2.cloudflarestorage.com or s3.<region>.backblazeb2.com; got ${host || "nothing"}`);\n  if (!BUCKET.test(bucket)) throw new Error("the place must name a bucket after the address: <address>/<bucket>, or <address>/<bucket>/<folder>");\n  if (folder !== "" && (!FOLDER.test(folder) || folder.split("/").some((s) => s === "." || s === ".."))) throw new Error("the folder may hold letters, digits, dots, dashes, underscores and single slashes");\n  return { host, bucket, folder };\n}\n\nfunction providerOf(host: string): string | null {\n  if (host.endsWith(".r2.cloudflarestorage.com")) return "Cloudflare R2";\n  if (host.endsWith(".backblazeb2.com")) return "Backblaze B2";\n  if (host === "s3.filebase.io") return "Filebase";\n  if (/^s3(\\.[a-z0-9-]+)?\\.amazonaws\\.com$/.test(host)) return "Amazon S3";\n  return null;\n}\n\nconst keyOf = (p: Place, name: string) => (p.folder ? `${p.folder}/${name}` : name);\nconst encKey = (key: string) => key.split("/").map(encodeURIComponent).join("/");\nconst objectUrl = (p: Place, key: string, query = "") => `https://${p.host}/${encodeURIComponent(p.bucket)}/${encKey(key)}${query}`;\nconst bucketUrl = (p: Place, query: string) => `https://${p.host}/${encodeURIComponent(p.bucket)}${query}`;\n\nfunction checkName(name: string): void {\n  if (typeof name !== "string" || !NAME.test(name)) throw new Error("only backup objects named as the core names them are kept here");\n}\n\nconst xmlText = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, \'"\').replace(/&apos;/g, "\'").replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, "&");\nconst xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");\nconst tag = (xml: string, name: string) => {\n  const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml);\n  return m ? xmlText(m[1]) : null;\n};\n\ntype Answer = { status: number; headers: Record<string, string>; body?: { text: string }; bytes?: Uint8Array };\n\nasync function send(ctx: Ctx, req: { url: string; method: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string | Uint8Array; bytes?: boolean }): Promise<Answer> {\n  return (await ctx.env.HTTP.transfer({ url: req.url, method: req.method, headers: req.headers, body: req.body, credential: CREDENTIAL, response: req.bytes ? "bytes" : "text" })) as Answer;\n}\n\n// The storage service\'s own words for a refusal, short, as data.\nfunction refused(what: string, a: Answer): Error {\n  const text = a.body?.text ?? "";\n  const code = tag(text, "Code");\n  return new Error(`the storage service refused to ${what} (${a.status}${code ? ` ${code.slice(0, 60)}` : ""})`);\n}\n\nasync function putSingle(ctx: Ctx, p: Place, key: string, data: Uint8Array): Promise<void> {\n  const a = await send(ctx, { url: objectUrl(p, key), method: "PUT", headers: { "content-type": "application/octet-stream", [MARK]: MARK_VALUE }, body: data });\n  if (a.status !== 200) throw refused("store a backup part", a);\n}\n\nasync function putMultipart(ctx: Ctx, p: Place, key: string, data: Uint8Array): Promise<number> {\n  const started = await send(ctx, { url: objectUrl(p, key, "?uploads"), method: "POST", headers: { "content-type": "application/octet-stream", [MARK]: MARK_VALUE } });\n  const uploadId = started.status === 200 ? tag(started.body?.text ?? "", "UploadId") : null;\n  if (!uploadId) throw refused("start a multipart upload", started);\n  const q = (extra: string) => `?${extra}uploadId=${encodeURIComponent(uploadId)}`;\n  try {\n    const etags: string[] = [];\n    for (let at = 0, n = 1; at < data.length; at += PIECE, n++) {\n      const a = await send(ctx, { url: objectUrl(p, key, q(`partNumber=${n}&`)), method: "PUT", body: data.slice(at, Math.min(at + PIECE, data.length)) });\n      const etag = a.headers.etag;\n      if (a.status !== 200 || !etag) throw refused(`store piece ${n} of a backup part`, a);\n      etags.push(etag);\n    }\n    const xml = `<CompleteMultipartUpload>${etags.map((e, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>${xmlEscape(e)}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;\n    const done = await send(ctx, { url: objectUrl(p, key, q("")), method: "POST", headers: { "content-type": "application/xml" }, body: xml });\n    // S3 can answer 200 with an error in the body.\n    if (done.status !== 200 || /<Error>/.test(done.body?.text ?? "")) throw refused("finish a multipart upload", done);\n    return etags.length;\n  } catch (err) {\n    await send(ctx, { url: objectUrl(p, key, q("")), method: "DELETE" }).catch(() => undefined);\n    throw err;\n  }\n}\n\nconst sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst STYLE = `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent;font-size:var(--os-size-sm);line-height:1.5}.box{padding:var(--os-space-lg);border:1px solid var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 0 var(--os-space-sm)}.muted{color:var(--os-muted)}details{margin-top:var(--os-space-md)}summary{cursor:pointer;color:var(--os-muted)}code{font-family:var(--os-font-mono, monospace)}ol{margin:0 0 var(--os-space-sm);padding-left:1.2em}dl{display:grid;grid-template-columns:max-content 1fr;gap:var(--os-space-xs) var(--os-space-md);margin:var(--os-space-sm) 0 0}dt{color:var(--os-muted)}dd{margin:0}</style>`;\n\nexport default {\n  actions: {\n    async statusView(_input: Record<string, never>, ctx: Ctx) {\n      const last = ctx.sql.exec("SELECT key, place, size, parts, at FROM uploads ORDER BY at DESC, key DESC LIMIT 1").toArray()[0] as { key: string; place: string; size: number; parts: number; at: string } | undefined;\n      const count = (ctx.sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM uploads WHERE place = ?", last?.place ?? "").toArray()[0] ?? { n: 0, bytes: 0 }) as { n: number; bytes: number };\n      const setup = `<ol><li>Make a bucket at your storage provider and an access key that may read, write and delete in that bucket only.</li><li>An Owner connects the key to this plugin: its access key id, its secret, the region (<code>auto</code> for Cloudflare R2) and the service <code>s3</code>.</li><li>In Settings, Backups, choose this plugin and type the place: <code>&lt;storage address&gt;/&lt;bucket&gt;</code>, or <code>&lt;storage address&gt;/&lt;bucket&gt;/&lt;folder&gt;</code>. An Owner approves it once; another address, bucket or folder needs a new approval.</li></ol>`;\n      if (!last) {\n        return { html: `${STYLE}<div class="box"><h2>No backups uploaded yet</h2><p>This plugin saves your encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase.</p>${setup}</div>` };\n      }\n      const p = placeOf(last.place);\n      const provider = providerOf(p.host) ?? p.host;\n      const when = last.at.replace("T", " ").slice(0, 16) + " UTC";\n      // The last backup: every object under its backup id.\n      const id = /(^|\\/)(bk-[^/]+)\\//.exec(last.key)?.[2] ?? "";\n      const backup = (ctx.sql.exec("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM uploads WHERE place = ? AND instr(key, ?) > 0", last.place, `${id}/`).toArray()[0] ?? { n: 0, bytes: 0 }) as { n: number; bytes: number };\n      return {\n        html: `${STYLE}<div class="box"><h2>Saves your encrypted backups to bucket ${esc(p.bucket)} at ${esc(provider)}</h2><p>Last upload ${esc(when)}: a backup of ${esc(sizeText(backup.bytes))} in ${backup.n} ${backup.n === 1 ? "file" : "files"}. ${count.n} ${count.n === 1 ? "object" : "objects"} uploaded by this plugin are in this place now, ${esc(sizeText(count.bytes))} in all.</p><p class="muted">The backups are encrypted before they leave this workspace. Your storage provider, and this plugin, cannot read them.</p><details><summary>Technical details</summary><dl><dt>Address</dt><dd><code>https://${esc(p.host)}</code></dd><dt>Bucket</dt><dd><code>${esc(p.bucket)}</code></dd><dt>Folder</dt><dd>${p.folder ? `<code>${esc(p.folder)}</code>` : "none (the top of the bucket)"}</dd><dt>Last object</dt><dd><code>${esc(last.key)}</code>${last.parts > 1 ? `, uploaded in ${last.parts} pieces` : ""}</dd><dt>Signing</dt><dd>AWS Signature Version 4, made by the core with the connected key</dd></dl><p class="muted">How to set it up again:</p>${setup}</details></div>`,\n      };\n    },\n  },\n  backup: {\n    async put({ target, name, data }, ctx: Ctx) {\n      checkName(name);\n      const p = placeOf(target);\n      const key = keyOf(p, name);\n      const parts = data.length > PIECE ? await putMultipart(ctx, p, key, data) : (await putSingle(ctx, p, key, data), 1);\n      ctx.sql.exec("INSERT OR REPLACE INTO uploads (key, place, size, parts, at) VALUES (?, ?, ?, ?, ?)", key, target, data.length, parts, new Date().toISOString());\n    },\n    async get({ target, name }, ctx: Ctx) {\n      checkName(name);\n      const p = placeOf(target);\n      const a = await send(ctx, { url: objectUrl(p, keyOf(p, name)), method: "GET", bytes: true });\n      if (a.status === 404) return null;\n      if (a.status !== 200 || !a.bytes) throw refused("read a backup part", a);\n      return a.bytes;\n    },\n    async list({ target, prefix }, ctx: Ctx) {\n      if (typeof prefix !== "string" || !PREFIX.test(prefix)) throw new Error("only backups are listed here");\n      const p = placeOf(target);\n      const base = p.folder ? `${p.folder}/` : "";\n      const out: string[] = [];\n      let token: string | null = null;\n      for (let page = 0; page < 10_000; page++) {\n        const query = `?list-type=2&prefix=${encodeURIComponent(base + prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`;\n        const a = await send(ctx, { url: bucketUrl(p, query), method: "GET" });\n        if (a.status !== 200) throw refused("list the backups", a);\n        const xml = a.body?.text ?? "";\n        for (const m of xml.matchAll(/<Key>([^<]*)<\\/Key>/g)) {\n          const key = xmlText(m[1]);\n          if (!key.startsWith(base)) continue;\n          const name = key.slice(base.length);\n          if (NAME.test(name)) out.push(name);\n        }\n        token = /<IsTruncated>true<\\/IsTruncated>/.test(xml) ? tag(xml, "NextContinuationToken") : null;\n        if (!token) break;\n      }\n      return out;\n    },\n    async delete({ target, name }, ctx: Ctx) {\n      checkName(name);\n      const p = placeOf(target);\n      const key = keyOf(p, name);\n      // Only an object this plugin made: read its mark (one byte of it).\n      const head = await send(ctx, { url: objectUrl(p, key), method: "GET", headers: { range: "bytes=0-0" }, bytes: true });\n      if (head.status === 404) {\n        ctx.sql.exec("DELETE FROM uploads WHERE key = ?", key);\n        return;\n      }\n      if (head.status !== 200 && head.status !== 206) throw refused("check a backup part before deleting it", head);\n      if (head.headers[MARK] !== MARK_VALUE) throw new Error(`${name} was not uploaded by this plugin, so it is left in place`);\n      const a = await send(ctx, { url: objectUrl(p, key), method: "DELETE" });\n      if (a.status !== 204 && a.status !== 200 && a.status !== 404) throw refused("delete an old backup part", a);\n      ctx.sql.exec("DELETE FROM uploads WHERE key = ?", key);\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Backup to S3-compatible storage\n\nSaves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another Cloudflare account, Backblaze B2, Amazon S3 or Filebase. The core makes each backup and encrypts it with your backup key before this plugin gets it, so neither the plugin nor the storage provider can read it. The plugin uploads each part (a part over 5 MiB as a multipart upload in 5 MiB pieces), lists and reads them back for the monthly self-check and for a restore, and deletes old copies when retention says so. The core signs every request with AWS Signature Version 4 using the key you connect; the secret never leaves the core, and the plugin is never handed the key or the signature. Its screen says in plain words where the backups go, with the last upload and its size, and folds the technical details.\n\n## How it works\n- **The place** is what an Owner types in Settings, Backups after choosing this plugin: `<storage address>/<bucket>`, or `<storage address>/<bucket>/<folder>` to keep the backups in a folder. For example `0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/my-backups/workspace` or `s3.us-west-004.backblazeb2.com/my-backups`. Before anything is asked, the core checks the connection with a read-only listing of the place; a wrong address, bucket or key is refused at once with the provider's own error code (such as `NoSuchBucket` or `SignatureDoesNotMatch`), and no approval is created. An Owner approves the place once. Another address, bucket or folder is a new place and needs a new approval; until then no backup is uploaded.\n- **The key** is one credential, `storage`, of kind `s3-sigv4`: an access key id, its secret, the region and the service (always `s3` here, so the screen does not ask). An Owner connects it on the plugin's page: About this plugin, Keys it uses, `storage`, with the access key id, the secret access key and the region (filled in as `auto`, which Cloudflare R2 wants; change it for another provider). The secret goes into the core's vault and is never shown again; the panel says only whether a key is connected and when. Replace connects a new key in its place.\n- **Only its own objects.** It reads and lists only backup objects under its folder (named as the core names them: `<backup id>/manifest.json` and `<backup id>/part-NNNNNN-<tag>.bin`), so a new workspace can find and restore backups another workspace made. It marks everything it uploads (`x-amz-meta-opensignoff: backup`) and deletes only marked objects. Other files in the bucket are never touched.\n- **Scope the key to this bucket.** The plugin only touches its own backup objects, but that is its code's promise; the real limit is the key. Give it a key that reaches this one bucket and nothing else, so no request it signs (a copy from another bucket, a listing of other buckets) can reach anything more.\n- **Clean up unfinished uploads.** A multipart upload stopped half-way (the Worker restarted, the network dropped) leaves pieces in the bucket that are billed but not listed. Add a lifecycle rule to the bucket that aborts incomplete multipart uploads after 1 day. Cloudflare R2 aborts them by itself after 7 days; a rule of 1 day is still worth adding there.\n- **Addresses.** Requests use path-style addresses (`https://<storage address>/<bucket>/<key>`), which all the providers below accept. The plugin may reach only the addresses in its manifest: `*.r2.cloudflarestorage.com` (R2, also its `eu.` and `fedramp.` jurisdictions), `*.backblazeb2.com`, `s3.filebase.io`, and Amazon S3's global address `s3.amazonaws.com` and the regional addresses of us-east-1, us-east-2, us-west-1, us-west-2, ca-central-1, eu-west-1, eu-west-2, eu-central-1, ap-south-1, ap-southeast-1, ap-southeast-2 and ap-northeast-1 (a manifest lists at most 16 addresses). Another Amazon region, or a self-hosted MinIO, needs a workspace's own version of this plugin with that address added; the core's gateway reaches only https on the default port, so a MinIO server must be served at an https address on port 443.\n\n## Setup: Cloudflare R2 in another Cloudflare account\n1. In that account's dashboard, open R2 object storage and create a bucket, for example `my-backups`.\n2. Under R2, Manage API tokens, create an API token with the permission **Object Read and Write**, scoped to that one bucket. Copy the **Access Key ID** and the **Secret Access Key** shown; the secret is shown only once.\n3. The storage address is `<account id>.r2.cloudflarestorage.com`, where the account id is the one shown on the R2 overview page (a bucket in a jurisdiction uses `<account id>.eu.r2.cloudflarestorage.com` and the like). The region is `auto`.\n4. Install this plugin from the Catalog tab and, on its page under About this plugin, Keys it uses, connect the key (access key id, secret access key, region `auto` as filled in). Then in Settings, Backups choose this plugin and type `<account id>.r2.cloudflarestorage.com/my-backups` (add `/<folder>` if you like). Approve it.\n\n## Setup: Backblaze B2\n1. Create a private bucket, for example `my-backups`. Its page shows the S3 endpoint, such as `s3.us-west-004.backblazeb2.com`; the region is the part after `s3.` (here `us-west-004`).\n2. Under Application Keys, add a key restricted to that bucket, allowed to read and write (deletes need `deleteFiles`, which \"Read and Write\" includes). The master application key does not work with B2's S3 API. The **keyID** is the access key id and the **applicationKey** is the secret; the key is shown only once.\n3. Install this plugin and, under About this plugin, Keys it uses, connect the key: keyID as the access key id, applicationKey as the secret access key, and the region in place of `auto` (such as `us-west-004`). Then in Settings, Backups choose this plugin and type `s3.us-west-004.backblazeb2.com/my-backups`. Approve it.\n\nFor Amazon S3 the address is the regional one, such as `s3.us-east-2.amazonaws.com` with the region `us-east-2` for a bucket there; use an IAM key that may only put, get, list and delete in that bucket. For Filebase the address is `s3.filebase.io` and the region `auto`. Older Filebase buckets use `s3.filebase.com`, which this plugin does not list (a manifest lists at most 16 addresses); such a bucket needs a workspace's own version of this plugin with that address added.\n\n## Permissions\n- `backup.destination`: lets the core hand this plugin the sealed backup parts and ask for them back, and lets the plugin upload, list, read and delete them at its allowed addresses during those calls only (`HTTP.transfer`, no other stub). It works only after an Owner approved the place in Settings, Backups. The key `storage` is sent only to the addresses listed above, as an AWS Signature Version 4 signature the core makes.\n\n## What it sends or publishes\nNothing to people. It uploads the workspace's encrypted backups to the bucket an Owner approved, and deletes the old copies retention removes. Every place needs an Owner's sign-off first.\n" }, { "name": "campaigns", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0369a1"/><path d="M9 23 39 10 31 39 23 29 Z" fill="#ffffff"/><path d="M23 29 39 10 19 27 Z" fill="#bae6fd"/></svg>', "manifest.json": `{
   "contractVersion": "0.7",
   "name": "campaigns",
   "displayName": "Campaigns",
@@ -21535,7 +23575,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
@@ -21709,7 +23749,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
               "With a key, from your site's server",
               "Without a key, from the browser"
             ],
-            "description": "With a key: your site's server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Without a key: a visitor's browser calls it from a website an Owner listed there."
+            "description": "With a key: another server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Your site's own server code, when opensignoff is installed in the same site, needs no key either way. Without a key: a visitor's browser calls it from a website an Owner listed there."
           },
           {
             "name": "origins",
@@ -21923,7 +23963,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
     }
   ]
 }
-`, "migrations/0001_calls.sql": "-- One row per call a hook accepted: its receipt. Counts only (a new contact,\n-- consent), never what the person typed: the answers go on the contact's\n-- timeline. contact_id is cleared when the contact is deleted on request.\nCREATE TABLE calls (\n  id TEXT PRIMARY KEY,\n  hook_id TEXT NOT NULL,\n  at TEXT NOT NULL,\n  keyed INTEGER NOT NULL,\n  contact_id TEXT,\n  new_contact INTEGER NOT NULL,\n  consent TEXT NOT NULL,\n  event_id TEXT\n);\nCREATE INDEX calls_hook_at ON calls (hook_id, at);\nCREATE INDEX calls_at ON calls (at);\nCREATE INDEX calls_contact ON calls (contact_id);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-week",\n          "label": "Site hooks, last 7 days",\n          "source": "hookStats",\n          "field": "week",\n          "format": "text",\n          "home": true\n        },\n        {\n          "type": "View",\n          "id": "hook-view",\n          "title": "Hook",\n          "source": "hookView",\n          "height": 720\n        },\n        {\n          "type": "View",\n          "id": "hook-empty",\n          "title": "Getting started",\n          "source": "hookEmpty",\n          "height": 320\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Site hooks 1.0: a website\'s own forms keep doing what they do, and also\n// send opensignoff what it needs.\n// - A hook is a store kind: one place the site sends to (a contact form, a\n//   download request). It says which incoming names are the email, name,\n//   phone and consent box, the consent wording, tags to add and the name\n//   automations listen for. An AI client sets it up over MCP; the screens are\n//   for reading.\n// - Each call reaches the inbound action at /_os/h/site-hooks/<address>. The\n//   kernel has already checked the key, or the website for a call without a\n//   key, the limits and the size. The hook then: is it live, and does it take\n//   this kind of call; save or update the contact with its tags; record\n//   consent only when the box was ticked; keep the other answers on the\n//   contact\'s timeline; emit site-hooks.received for approved automations.\n// - A call with a key gets a receipt (receiptId, contactId, consent); a call\n//   without a key only { ok } or an error code, never whether the person was\n//   already known. GET /receipts/<id>, with a key, gives a receipt\'s status.\n// - The plugin sends nothing itself. Its own table keeps one row per call,\n//   counts only: what the person typed goes on the timeline.\n// - 1.1 (issue #350): a hook can answer the visitor at once: a message, a\n//   page to go to (a path, or an address on one of the hook\'s websites), and\n//   a file to download. The file goes out only as a core-signed link\n//   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer\n//   approved for this hook (Ask for approval); until then, or after any\n//   change to the hook, a call to it is refused with download_not_approved.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "site-hooks.hook";\nconst EVENT = "site-hooks.received";\nconst BASE = "/_os/h/site-hooks/";\nconst SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;\nconst RESERVED = new Set(["receipts"]);\nconst WEEK = 7 * 86400e3;\nconst ACCESS_PUBLIC = "Without a key, from the browser";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nconst str = (v: unknown): string => {\n  const p = plain(v);\n  return typeof p === "string" ? p.trim() : typeof p === "number" && Number.isFinite(p) ? String(p) : "";\n};\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst list = (s: string, max: number) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, max);\n// One line, no control or hidden characters, at most n characters.\nconst HIDDEN = /[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]/g;\nconst oneLine = (s: string, n: number) => s.replace(HIDDEN, " ").replace(/\\s+/g, " ").trim().slice(0, n);\n\n// --- a hook, read -----------------------------------------------------------\ntype Hook = {\n  id: string;\n  name: string;\n  purpose: string;\n  live: boolean;\n  slug: string;\n  publicCalls: boolean;\n  origins: string[];\n  map: { email: string; name: string; phone: string; consent: string };\n  consentText: string;\n  tags: string[];\n  trigger: string;\n  // What the visitor gets back (1.1): each optional.\n  message: string;\n  redirect: string;\n  download: string;\n};\n// A page on the business\'s own site: a path, or an https address on one of\n// the hook\'s websites.\nconst PATH = /^\\/(?!\\/)[A-Za-z0-9._~!$&\'()*+,;=:@%\\/?#-]*$/;\nfunction redirectOk(r: string, origins: string[]): boolean {\n  if (PATH.test(r)) return true;\n  try {\n    const u = new URL(r);\n    return u.protocol === "https:" && !u.username && !u.password && origins.includes(u.origin.toLowerCase());\n  } catch {\n    return false;\n  }\n}\nfunction hookOf(t: StoredThing): Hook {\n  const d = t.data;\n  const name = oneLine(str(t.name), 120) || "Untitled hook";\n  return {\n    id: t.id,\n    name,\n    purpose: str(d.purpose),\n    live: str(d.status) === "Live",\n    slug: str(d.slug),\n    publicCalls: str(d.access) === ACCESS_PUBLIC,\n    origins: list(str(d.origins), 20).map((o) => o.replace(/\\/+$/, "").toLowerCase()),\n    map: { email: str(d.emailField) || "email", name: str(d.nameField) || "name", phone: str(d.phoneField) || "phone", consent: str(d.consentField) || "consent" },\n    consentText: str(d.consentText),\n    tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),\n    trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),\n    message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),\n    redirect: str(d.answerRedirect),\n    download: str(d.download),\n  };\n}\n\n// What needs fixing before the hook can take calls; nothing about wording.\n// `others`: the other live hooks, so two hooks never share a trigger name or a\n// name (one automation would start for both).\nfunction problems(h: Hook, others: Hook[] = []): string[] {\n  const p: string[] = [];\n  const sameTrigger = others.find((o) => o.id !== h.id && o.trigger.toLowerCase() === h.trigger.toLowerCase());\n  if (sameTrigger) p.push(`The hook ${sameTrigger.name} has the same trigger name, ${h.trigger}, so an automation would start for both. Give one of them another trigger name.`);\n  const sameName = others.find((o) => o.id !== h.id && o.name.toLowerCase() === h.name.toLowerCase());\n  if (sameName && sameName !== sameTrigger) p.push(`Another hook is also named ${h.name}. Give one of them another name.`);\n  if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");\n  const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];\n  if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");\n  for (const o of h.origins) if (!/^https?:\\/\\/[a-z0-9.-]+(:\\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);\n  if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook\'s websites.");\n  return p;\n}\n\nconst liveHooks = async (ctx: Ctx): Promise<Hook[]> => (await allHooks(ctx)).map(hookOf).filter((h) => h.live);\nasync function allHooks(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 1000) break;\n    after = page.next;\n  }\n  return out;\n}\n\n// --- counts (own table) -------------------------------------------------------\nconst since = () => new Date(Date.now() - WEEK).toISOString();\ntype Week = { calls: number; newContacts: number; consents: number; last: string };\nfunction weekOf(ctx: Ctx, hookId?: string): Week {\n  const where = hookId ? "hook_id = ? AND at >= ?" : "at >= ?";\n  const args = hookId ? [hookId, since()] : [since()];\n  const r = ctx.sql.exec<{ calls: number; fresh: number | null; consents: number | null }>(`SELECT COUNT(*) AS calls, SUM(new_contact) AS fresh, SUM(consent = \'recorded\') AS consents FROM calls WHERE ${where}`, ...args).toArray()[0];\n  const last = hookId ? ((ctx.sql.exec<{ at: string | null }>("SELECT MAX(at) AS at FROM calls WHERE hook_id = ?", hookId).toArray()[0]?.at as string | null) ?? "") : "";\n  return { calls: (r?.calls as number) ?? 0, newContacts: (r?.fresh as number) ?? 0, consents: (r?.consents as number) ?? 0, last };\n}\nconst plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;\nconst when = (iso: string) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : "never");\n\n// --- the call ------------------------------------------------------------------\nconst answer = (status: number, body: JsonValue): InboundAnswer => ({ status, body });\nconst refuse = (status: number, error: string) => answer(status, { error });\nconst TICKED = new Set(["true", "on", "yes", "1"]);\nconst EMAIL = /^[a-z0-9.!#$%&\'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;\n// A phone as people type it: digits with spaces, dots, dashes, brackets and\n// an optional leading +, 7 to 15 digits.\nconst phoneShape = (p: string) => /^\\+?[0-9 ().-]{7,24}$/.test(p) && (p.match(/[0-9]/g) ?? []).length >= 7 && (p.match(/[0-9]/g) ?? []).length <= 15;\nconst ticked =(v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));\nconst newId = () => "rcpt_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");\n\nasync function receipt(req: InboundRequest, ctx: Ctx, id: string): Promise<InboundAnswer> {\n  if (req.auth.kind !== "key") return refuse(401, "key_required");\n  if (req.method !== "GET") return refuse(405, "method_not_allowed");\n  const r = ctx.sql.exec<{ id: string; hook_id: string; at: string; contact_id: string | null; consent: string; event_id: string | null }>("SELECT id, hook_id, at, contact_id, consent, event_id FROM calls WHERE id = ? AND keyed = 1", id).toArray()[0];\n  if (!r) return refuse(404, "not_found");\n  const t = await ctx.env.STORE.get(KIND, r.hook_id as string);\n  return answer(200, {\n    ok: true,\n    receiptId: r.id as string,\n    status: "done",\n    at: r.at as string,\n    hook: t ? hookOf(t).name : null,\n    contactId: (r.contact_id as string | null) ?? null,\n    consent: r.consent as string,\n    eventSent: !!r.event_id,\n  });\n}\n\nasync function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {\n  const path = req.path.replace(/\\/+$/, "");\n  const rm = path.match(/^\\/receipts\\/(rcpt_[0-9a-f]{24})$/);\n  if (rm) return receipt(req, ctx, rm[1]);\n  const slug = path.slice(1);\n  if (!SLUG.test(slug) || RESERVED.has(slug)) return refuse(404, "not_found");\n  const found = (await ctx.env.STORE.list(KIND, { where: { slug }, limit: 10 })).things.map(hookOf);\n  if (!found.length) return refuse(404, "not_found");\n  const live = found.filter((h) => h.live);\n  if (!live.length) return refuse(403, "hook_off");\n  if (live.length > 1) return refuse(409, "hook_ambiguous");\n  const h = live[0];\n  if (req.method !== "POST") return refuse(405, "method_not_allowed");\n  if (problems(h, await liveHooks(ctx)).length) return refuse(409, "hook_not_ready");\n\n  // Who may call: a key always; without a key only a hook that says so, and\n  // only from its own websites when it lists any.\n  const keyed = req.auth.kind === "key";\n  if (req.auth.kind === "public") {\n    if (!h.publicCalls) return refuse(401, "key_required");\n    if (h.origins.length && !h.origins.includes(req.auth.origin.toLowerCase())) return refuse(403, "origin_not_allowed");\n  }\n  // A file answer only once the hook is approved as it is now: refused\n  // before anything is saved, so the visitor can try again later.\n  if (h.download) {\n    const s = await ctx.env.GATE.status(h.id);\n    if (!s || s.state !== "active") return refuse(409, "download_not_approved");\n  }\n\n  const body = req.body;\n  if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "invalid_body");\n  const b = body as JsonObject;\n  const email = str(b[h.map.email]).toLowerCase();\n  const name = oneLine(str(b[h.map.name]), 200);\n  const phone = str(b[h.map.phone]);\n  // Shapes first, before any lookup, so the answer is the same whether or\n  // not the person is known.\n  if (!email && !phone) return refuse(400, "email_or_phone_required");\n  if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");\n  if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");\n  const emailTyped = email !== "";\n\n  // Save or update the contact. A call from a website never changes a stored\n  // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A\n  // phone that already belongs to another person is left out, so a typed\n  // email never takes over someone else\'s contact through their phone.\n  // Tags only for a typed email (the contact found or made by it): a tag\n  // can start an automation that emails, and a phone-only call must not.\n  const tags = emailTyped ? h.tags : [];\n  let contactId: string;\n  let created = false;\n  try {\n    const byEmail = email ? (await ctx.env.CRM.findContacts({ email, limit: 1 }))[0] : undefined;\n    const byPhone = phone ? (await ctx.env.CRM.findContacts({ phone, limit: 1 }))[0] : undefined;\n    const known = email ? byEmail : byPhone;\n    const phoneFree = !!phone && (!byPhone || (known !== undefined && byPhone.id === known.id));\n    const save = async (withPhone: boolean) => {\n      if (known) {\n        // Found by phone only: nothing about the stored contact changes (no\n        // tag, no name, no detail), as for tags.\n        if (!emailTyped) return { contact: known, created: false };\n        const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };\n        if (tags.length) up.tags = tags;\n        if (name && !known.name) up.name = name;\n        if (withPhone && !known.phone) up.phone = phone;\n        return ctx.env.CRM.upsertContact(up);\n      }\n      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });\n    };\n    let r;\n    try {\n      r = await save(phoneFree);\n    } catch (e) {\n      // A phone the core does not take: keep the person without it.\n      if (!email || !phoneFree) throw e;\n      r = await save(false);\n    }\n    contactId = r.contact.id;\n    created = r.created;\n  } catch {\n    return refuse(400, "invalid_contact");\n  }\n\n  // Consent, only for a ticked box, with the hook\'s wording, and only for an\n  // email address the person typed (the contact was found or made by it).\n  let consent: "recorded" | "not-given" | "not-recorded" = "not-given";\n  if (ticked(plain(b[h.map.consent]))) {\n    consent = "not-recorded";\n    if (h.consentText && emailTyped) {\n      try {\n        const r = await ctx.env.CRM.recordConsent({ contactId, channel: "email", purpose: "marketing", text: h.consentText, source: oneLine(h.name, 60) });\n        if (r.state === "recorded") consent = "recorded";\n      } catch {\n        consent = "not-recorded";\n      }\n    }\n  }\n\n  // The rest of what the site sent, on the timeline as the person\'s answers.\n  const mapped = new Set([h.map.email, h.map.name, h.map.phone, h.map.consent]);\n  const answers: JsonObject = {};\n  for (const [k, v] of Object.entries(b)) if (!mapped.has(k)) answers[k] = v;\n  const id = newId();\n  await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });\n\n  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });\n  ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);\n\n  // What the visitor gets back. A call without a key learns nothing about\n  // the person: only the hook\'s own answer.\n  const back: JsonObject = { ok: true };\n  if (h.message) back.message = h.message;\n  if (h.redirect) back.redirect = h.redirect;\n  if (h.download) {\n    try {\n      const link = await ctx.env.GATE.shareLink(h.id, h.download);\n      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };\n    } catch {\n      // The approval ended between the check above and now.\n      back.downloadError = "download_not_approved";\n    }\n  }\n  if (!keyed) return answer(200, back);\n  return answer(200, { ...back, receiptId: id, contactId, consent });\n}\n\n// The answer in plain words, for the hook\'s screen.\nfunction answerWords(h: Hook, file: string): string {\n  const parts: string[] = [];\n  if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);\n  if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);\n  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);\n  if (!parts.length) return "Then your site answers the visitor as it always has.";\n  const last = parts.pop()!;\n  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;\n}\n// Where the file answer stands, in plain words; "" when there is none.\nasync function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {\n  if (!h.download) return { file: "", words: "", ok: true, links: 0 };\n  const s = await ctx.env.GATE.status(h.id);\n  const f = s && "share" in s ? s.files.find((x) => x.id === h.download) : undefined;\n  const file = f?.name ?? "";\n  const links = s && "share" in s ? s.files.reduce((n, x) => n + x.links, 0) : 0;\n  if (s?.state === "active") return { file, ok: true, links, words: `The file is approved: each visitor gets their own link to exactly the version approved. ${plural(links, "link", "links")} given out so far.` };\n  if (s?.state === "pending") return { file, ok: false, links, words: "The file waits for approval in Approvals. Until an Owner or a Marketer approves it, calls to this hook are refused." };\n  return { file, ok: false, links, words: "The file needs approval before the hook hands it out: press Ask for approval. Until then calls to this hook are refused. Any change to the hook needs a new approval." };\n}\n\n// --- screens ---------------------------------------------------------------------\nfunction sentence(h: Hook): string {\n  const parts = ["saves the person as a contact"];\n  if (h.consentText) parts.push("records their consent to marketing email when they type their email and tick the box");\n  if (h.tags.length) parts.push(`tags them ${h.tags.map((t) => `<em>${esc(t)}</em>`).join(", ")}`);\n  const last = parts.pop()!;\n  const s = parts.length ? `${parts.join(", ")} and ${last}` : last;\n  return s.charAt(0).toUpperCase() + s.slice(1) + ".";\n}\n\n// How an automation starts from this hook, in plain words.\nfunction automations(h: Hook): string {\n  const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");\n  const each = `Automations in the Automations plugin can start each time someone sends <em>${esc(h.trigger)}</em>.`;\n  return h.tags.length ? `${each} Or start them when the tag ${tags} is added, only the first time.` : each;\n}\n\nfunction exampleCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  sample.message = "Hello";\n  const url = `https://example.com${BASE}${h.slug || "your-address"}`;\n  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");\n  if (h.publicCalls) {\n    return `fetch("${url}", {\\n  method: "POST",\\n  headers: { "Content-Type": "application/json" },\\n  body: JSON.stringify(${JSON.stringify(sample)})\\n})\\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;\n  }\n  return `curl -X POST ${url} \\\\\\n  -H "Authorization: Bearer YOUR_KEY" \\\\\\n  -H "Content-Type: application/json" \\\\\\n  -H "Idempotency-Key: post-1" \\\\\\n  -d \'${JSON.stringify(sample)}\'\\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\\n# Show message as text, never as HTML." : ""}\\n# consent is recorded, not-given or not-recorded.\\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;\n}\n\nconst VIEW_CSS = `<style>\n*{box-sizing:border-box}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}\nh2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}\n.does{margin:0;font-size:var(--os-size-base)}\n.does em{font-style:normal;font-weight:600}\n.state{display:inline-flex;align-items:center;gap:6px;font-weight:600}\n.state i{width:8px;height:8px;border-radius:50%;background:var(--os-muted)}\n.state.live i{background:var(--os-success)}\n.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}\n.week{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--os-space-sm)}\n.week div{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}\n.week b{display:block;font-size:var(--os-size-xl);font-family:var(--os-font-heading)}\n.week span{color:var(--os-muted);font-size:var(--os-size-xs)}\n.muted{color:var(--os-muted);margin:0}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}\n.in p{margin:0 0 var(--os-space-xs);color:var(--os-muted)}\ndl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}\ndt{color:var(--os-muted)}dd{margin:0}\ncode,pre{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}\npre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small, 4px);padding:var(--os-space-sm)}\n</style>`;\n\nconst fold = (title: string, inner: string) => `<details><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;\nconst pairs = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;\nconst emptyView = (title: string, body: string) => ({ html: `${VIEW_CSS}<div class="wrap"><h2>${esc(title)}</h2><p class="muted">${esc(body)}</p></div>` });\n\nexport default {\n  actions: {\n    // The kernel calls it with an InboundRequest (contract section 7b).\n    async receive(input: JsonObject, ctx: Ctx): Promise<JsonObject> {\n      return (await receive(input as unknown as InboundRequest, ctx)) as JsonObject;\n    },\n\n    // Issue #350: the sign-off for the file a hook hands out.\n    async askDownload(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) throw new Error("This hook was deleted.");\n      const h = hookOf(t);\n      if (!h.download) throw new Error("This hook gives no file: choose one under Answer first.");\n      const s = await ctx.env.GATE.status(h.id);\n      if (s?.state === "active") return { message: "The file is already approved for this hook." };\n      if (s?.state === "pending") return { message: "Already waiting for approval in Approvals.", approvalId: s.approvalId };\n      const ticket = await ctx.env.GATE.ask({ item: h.id });\n      return { message: "Asked for approval of the file. It waits in Approvals; no link is given until an Owner or a Marketer approves it.", approvalId: ticket.approvalId };\n    },\n\n    async hookView(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) return emptyView("Nothing to show", "This hook was deleted.");\n      const h = hookOf(t);\n      const w = weekOf(ctx, h.id);\n      const bad = problems(h, await liveHooks(ctx));\n      const address = `${BASE}${h.slug || "your-address"}`;\n      const dl = await downloadState(h, ctx);\n\n      const head =\n        `<h2>${esc(h.name)}</h2>` +\n        (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +\n        `<p class="does">${sentence(h)}</p>` +\n        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +\n        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +\n        `<p class="muted">${automations(h)}</p>` +\n        `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">\xB7 last call ${esc(when(w.last))}</span></p>` +\n        (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");\n      const week =\n        `<p class="muted">Last 7 days</p><div class="week">` +\n        `<div><b>${w.calls}</b><span>${w.calls === 1 ? "call" : "calls"}</span></div>` +\n        `<div><b>${w.newContacts}</b><span>new ${w.newContacts === 1 ? "contact" : "contacts"}</span></div>` +\n        `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;\n\n      const technical = [\n        fold("Endpoint address", `<p>Your business site\'s address followed by this path. Plugins, Site hooks, Calls from outside shows the full address.</p><pre>${esc(address)}</pre>`),\n        fold(\n          "Field mapping",\n          `<p>What your site sends under each name. Everything else is kept on the contact\'s timeline as their answers.</p>` +\n            pairs([\n              ["Email", `<code>${esc(h.map.email)}</code>`],\n              ["Name", `<code>${esc(h.map.name)}</code>`],\n              ["Phone", `<code>${esc(h.map.phone)}</code>`],\n              ["Consent box", `<code>${esc(h.map.consent)}</code>`],\n              ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],\n            ]),\n        ),\n        fold(\n          "Keys and allowed websites",\n          pairs([\n            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from your site\'s server")],\n            ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],\n            ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],\n          ]),\n        ),\n        fold(\n          "Event for automations",\n          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation\'s other steps still run. Such a call adds none of the hook\'s tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +\n            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),\n        ),\n        fold(\n          "Answer to the call",\n          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +\n            pairs([\n              ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],\n              ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],\n              ["download", h.download ? `<code>{ url, expiresAt, name }</code>${dl.file ? ` for ${esc(dl.file)}` : ""}` : "None"],\n              ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],\n            ]),\n        ),\n        fold("Example call", `<p>For a site developer. Replace https://example.com with your business site\'s address.</p><pre>${esc(exampleCall(h))}</pre>`),\n      ].join("");\n\n      return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };\n    },\n\n    async hookCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const t = await ctx.env.STORE.get(KIND, id);\n        if (!t) continue;\n        const h = hookOf(t);\n        const w = weekOf(ctx, h.id);\n        const dot = h.live ? "var(--os-success)" : "var(--os-muted)";\n        cards[id] = {\n          html:\n            `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text)}</style>` +\n            `<p class="h">${esc(h.name)}</p><p class="s"><i></i>${h.live ? "Live" : "Off"}</p>` +\n            `<dl class="d"><dt>Last call</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "call", "calls"))}</dd></dl>`,\n        };\n      }\n      return { cards };\n    },\n\n    async hookStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const w = weekOf(ctx);\n      return { week: `${plural(w.calls, "call", "calls")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };\n    },\n\n    async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. Then an Owner makes a key under Plugins, Site hooks, Calls from outside for your site.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A contact deleted on request: forget which calls were theirs.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      const id = p && typeof p.contactId === "string" ? p.contactId : "";\n      if (id) ctx.sql.exec("UPDATE calls SET contact_id = NULL WHERE contact_id = ?", id);\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Site hooks\n\nYour website's own forms keep doing what they do (a thank-you, a download, a longer process) and also send opensignoff what it needs. Each hook is one place your site sends to, such as a contact form or a download request, called at `/_os/h/site-hooks/<address>` on your site. On each call a live hook saves the person as a contact with the hook's tags, records their consent to marketing email only when they typed their email address and ticked the box, keeps the rest of what they sent on the contact's timeline, and emits `site-hooks.received`. A call never changes a contact's stored email or name, and a phone that already belongs to another contact is not added. A call from your site's server with a key gets a receipt (`receiptId`, `contactId`, and `consent`: `recorded`, `not-given` or `not-recorded`), and `GET /_os/h/site-hooks/receipts/<id>` with the key gives its status. A call from a visitor's browser without a key gets only `{ \"ok\": true }` or an error code, the same whether or not the person was already known. An AI client sets hooks up; each hook's screen says in plain words what it does, with its last 7 days, and folds the technical details.\n\n## Answering the visitor (1.1)\nA hook can answer the call at once, for your site to show or follow: a message (`message`), a page to send the visitor to (`redirect`: a path such as `/thanks`, or a full https address on one of the hook's websites), and a file to download (`download`: `{ url, expiresAt, name }`). The answer is `{ ok, message?, redirect?, download?, downloadError? }`, plus the receipt for a call with a key; `downloadError` (`download_not_approved`) comes instead of `download` only when the approval ended during the call itself. Show `message` as text (for example with `textContent`), never as HTML. A file is handed out only after an Owner or a Marketer approves the hook (the hook's Ask for approval button); the approval card shows the file. Each call then gets its own download link, made and signed by opensignoff on your business site, which works for 15 minutes and gives exactly the approved version of the file; the file itself never becomes public. Until the hook is approved, and again after any change to it, a call is refused with `download_not_approved` (409) and nothing is saved, and links already given out stop working.\n\n## Starting automations\n- **Each time a hook is sent, through the Automations plugin.** An automation whose trigger is a website hook (`site-hooks.received`, filtered by the hook's trigger name) starts on every submission, under the automation's own rules for running again. A call with a phone number only starts it too, and the kernel sends no email because of it (the event says `emailTyped: false`); the automation's other steps still run.\n- **Through the hook's tags, as an alternative.** An approved automation whose trigger is a tag being added (`crm.contact.tagged`) starts when a hook adds that tag. It fires only when the tag is new to the person: someone who already has the tag does not start it again. Tags are added only when the person typed an email address: a call with a phone number only (or matched by phone) adds no tags, so no tag starts an automation, and changes nothing on a contact it matches by phone, not even an empty name; it still saves a new contact by phone, puts the answers on the timeline and emits `site-hooks.received` with `emailTyped: false`.\n- **In any other plugin.** A plugin that listens for `site-hooks.received` gets the contact, the trigger name (`trigger`), the hook's name (`hook`) and `emailTyped`. `emailTyped` is false when the person gave only a phone number, and the kernel then sends no email because of the event.\n\n## Permissions\n- `store.write`: keeps the hooks themselves (a `hook` kind under Marketing): address, field mapping, consent wording, tags and the trigger name.\n- `gate.share`: asks for approval of a hook that gives a file, and once it is approved, gives each visitor a 15-minute download link to the approved version of that file.\n- `inbound.receive`: answers your website's calls at `/_os/h/site-hooks/...`. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Site hooks, Calls from outside.\n- `crm.consent.write`: records the consent a person gave by ticking the box, with the hook's exact wording and its name as the source. It works only while answering a call, and it includes finding, saving and updating contacts with their tags.\n- `crm.timeline.write`: keeps what the person sent, besides their email, name, phone and consent box, on their timeline.\n- `events.emit`: emits `site-hooks.received` with the contact, the hook's name, its trigger name and `emailTyped`, for plugins that listen for it.\n- `events.subscribe`: hears `crm.contact.deleted`, so a contact deleted on request is taken off the hook's call records.\n\n## What it sends or publishes\nNo email or page. It saves contacts, consent and timeline entries, adds tags and emits an event. A hook that gives a file hands out short-lived download links to it, only after its own sign-off. An automation that emails people when a hook adds a tag or emits its event sends only after its own sign-off.\n" }, { "name": "templates", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0e7490"/><rect x="9" y="14" width="30" height="21" rx="3" fill="#ffffff"/><path d="M10 16 24 27 38 16" fill="none" stroke="#0e7490" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>', "manifest.json": `{
+`, "migrations/0001_calls.sql": "-- One row per call a hook accepted: its receipt. Counts only (a new contact,\n-- consent), never what the person typed: the answers go on the contact's\n-- timeline. contact_id is cleared when the contact is deleted on request.\nCREATE TABLE calls (\n  id TEXT PRIMARY KEY,\n  hook_id TEXT NOT NULL,\n  at TEXT NOT NULL,\n  keyed INTEGER NOT NULL,\n  contact_id TEXT,\n  new_contact INTEGER NOT NULL,\n  consent TEXT NOT NULL,\n  event_id TEXT\n);\nCREATE INDEX calls_hook_at ON calls (hook_id, at);\nCREATE INDEX calls_at ON calls (at);\nCREATE INDEX calls_contact ON calls (contact_id);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-week",\n          "label": "Site hooks, last 7 days",\n          "source": "hookStats",\n          "field": "week",\n          "format": "text",\n          "home": true\n        },\n        {\n          "type": "View",\n          "id": "hook-view",\n          "title": "Hook",\n          "source": "hookView",\n          "height": 720\n        },\n        {\n          "type": "View",\n          "id": "hook-empty",\n          "title": "Getting started",\n          "source": "hookEmpty",\n          "height": 320\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Site hooks 1.0: a website\'s own forms keep doing what they do, and also\n// send opensignoff what it needs.\n// - A hook is a store kind: one place the site sends to (a contact form, a\n//   download request). It says which incoming names are the email, name,\n//   phone and consent box, the consent wording, tags to add and the name\n//   automations listen for. An AI client sets it up over MCP; the screens are\n//   for reading.\n// - Each call reaches the inbound action at /_os/h/site-hooks/<address>. The\n//   kernel has already checked the key, or the website for a call without a\n//   key, the limits and the size. The hook then: is it live, and does it take\n//   this kind of call; save or update the contact with its tags; record\n//   consent only when the box was ticked; keep the other answers on the\n//   contact\'s timeline; emit site-hooks.received for approved automations.\n// - A call with a key gets a receipt (receiptId, contactId, consent); a call\n//   without a key only { ok } or an error code, never whether the person was\n//   already known. GET /receipts/<id>, with a key, gives a receipt\'s status.\n// - 1.2 (issue #361): the site\'s own server code in the same deploy calls\n//   the hook in-process with callInbound, without a key. The kernel hands it\n//   in as a key call (auth.kind "key"), so it gets the receipt; the hook\n//   needs no change, only its screen and README name the three callers.\n// - The plugin sends nothing itself. Its own table keeps one row per call,\n//   counts only: what the person typed goes on the timeline.\n// - 1.1 (issue #350): a hook can answer the visitor at once: a message, a\n//   page to go to (a path, or an address on one of the hook\'s websites), and\n//   a file to download. The file goes out only as a core-signed link\n//   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer\n//   approved for this hook (Ask for approval); until then, or after any\n//   change to the hook, a call to it is refused with download_not_approved.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "site-hooks.hook";\nconst EVENT = "site-hooks.received";\nconst BASE = "/_os/h/site-hooks/";\nconst SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;\nconst RESERVED = new Set(["receipts"]);\nconst WEEK = 7 * 86400e3;\nconst ACCESS_PUBLIC = "Without a key, from the browser";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nconst str = (v: unknown): string => {\n  const p = plain(v);\n  return typeof p === "string" ? p.trim() : typeof p === "number" && Number.isFinite(p) ? String(p) : "";\n};\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst list = (s: string, max: number) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, max);\n// One line, no control or hidden characters, at most n characters.\nconst HIDDEN = /[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]/g;\nconst oneLine = (s: string, n: number) => s.replace(HIDDEN, " ").replace(/\\s+/g, " ").trim().slice(0, n);\n\n// --- a hook, read -----------------------------------------------------------\ntype Hook = {\n  id: string;\n  name: string;\n  purpose: string;\n  live: boolean;\n  slug: string;\n  publicCalls: boolean;\n  origins: string[];\n  map: { email: string; name: string; phone: string; consent: string };\n  consentText: string;\n  tags: string[];\n  trigger: string;\n  // What the visitor gets back (1.1): each optional.\n  message: string;\n  redirect: string;\n  download: string;\n};\n// A page on the business\'s own site: a path, or an https address on one of\n// the hook\'s websites.\nconst PATH = /^\\/(?!\\/)[A-Za-z0-9._~!$&\'()*+,;=:@%\\/?#-]*$/;\nfunction redirectOk(r: string, origins: string[]): boolean {\n  if (PATH.test(r)) return true;\n  try {\n    const u = new URL(r);\n    return u.protocol === "https:" && !u.username && !u.password && origins.includes(u.origin.toLowerCase());\n  } catch {\n    return false;\n  }\n}\nfunction hookOf(t: StoredThing): Hook {\n  const d = t.data;\n  const name = oneLine(str(t.name), 120) || "Untitled hook";\n  return {\n    id: t.id,\n    name,\n    purpose: str(d.purpose),\n    live: str(d.status) === "Live",\n    slug: str(d.slug),\n    publicCalls: str(d.access) === ACCESS_PUBLIC,\n    origins: list(str(d.origins), 20).map((o) => o.replace(/\\/+$/, "").toLowerCase()),\n    map: { email: str(d.emailField) || "email", name: str(d.nameField) || "name", phone: str(d.phoneField) || "phone", consent: str(d.consentField) || "consent" },\n    consentText: str(d.consentText),\n    tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),\n    trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),\n    message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),\n    redirect: str(d.answerRedirect),\n    download: str(d.download),\n  };\n}\n\n// What needs fixing before the hook can take calls; nothing about wording.\n// `others`: the other live hooks, so two hooks never share a trigger name or a\n// name (one automation would start for both).\nfunction problems(h: Hook, others: Hook[] = []): string[] {\n  const p: string[] = [];\n  const sameTrigger = others.find((o) => o.id !== h.id && o.trigger.toLowerCase() === h.trigger.toLowerCase());\n  if (sameTrigger) p.push(`The hook ${sameTrigger.name} has the same trigger name, ${h.trigger}, so an automation would start for both. Give one of them another trigger name.`);\n  const sameName = others.find((o) => o.id !== h.id && o.name.toLowerCase() === h.name.toLowerCase());\n  if (sameName && sameName !== sameTrigger) p.push(`Another hook is also named ${h.name}. Give one of them another name.`);\n  if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");\n  const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];\n  if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");\n  for (const o of h.origins) if (!/^https?:\\/\\/[a-z0-9.-]+(:\\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);\n  if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook\'s websites.");\n  return p;\n}\n\nconst liveHooks = async (ctx: Ctx): Promise<Hook[]> => (await allHooks(ctx)).map(hookOf).filter((h) => h.live);\nasync function allHooks(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 1000) break;\n    after = page.next;\n  }\n  return out;\n}\n\n// --- counts (own table) -------------------------------------------------------\nconst since = () => new Date(Date.now() - WEEK).toISOString();\ntype Week = { calls: number; newContacts: number; consents: number; last: string };\nfunction weekOf(ctx: Ctx, hookId?: string): Week {\n  const where = hookId ? "hook_id = ? AND at >= ?" : "at >= ?";\n  const args = hookId ? [hookId, since()] : [since()];\n  const r = ctx.sql.exec<{ calls: number; fresh: number | null; consents: number | null }>(`SELECT COUNT(*) AS calls, SUM(new_contact) AS fresh, SUM(consent = \'recorded\') AS consents FROM calls WHERE ${where}`, ...args).toArray()[0];\n  const last = hookId ? ((ctx.sql.exec<{ at: string | null }>("SELECT MAX(at) AS at FROM calls WHERE hook_id = ?", hookId).toArray()[0]?.at as string | null) ?? "") : "";\n  return { calls: (r?.calls as number) ?? 0, newContacts: (r?.fresh as number) ?? 0, consents: (r?.consents as number) ?? 0, last };\n}\nconst plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;\nconst when = (iso: string) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : "never");\n\n// --- the call ------------------------------------------------------------------\nconst answer = (status: number, body: JsonValue): InboundAnswer => ({ status, body });\nconst refuse = (status: number, error: string) => answer(status, { error });\nconst TICKED = new Set(["true", "on", "yes", "1"]);\nconst EMAIL = /^[a-z0-9.!#$%&\'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;\n// A phone as people type it: digits with spaces, dots, dashes, brackets and\n// an optional leading +, 7 to 15 digits.\nconst phoneShape = (p: string) => /^\\+?[0-9 ().-]{7,24}$/.test(p) && (p.match(/[0-9]/g) ?? []).length >= 7 && (p.match(/[0-9]/g) ?? []).length <= 15;\nconst ticked =(v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));\nconst newId = () => "rcpt_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");\n\nasync function receipt(req: InboundRequest, ctx: Ctx, id: string): Promise<InboundAnswer> {\n  if (req.auth.kind !== "key") return refuse(401, "key_required");\n  if (req.method !== "GET") return refuse(405, "method_not_allowed");\n  const r = ctx.sql.exec<{ id: string; hook_id: string; at: string; contact_id: string | null; consent: string; event_id: string | null }>("SELECT id, hook_id, at, contact_id, consent, event_id FROM calls WHERE id = ? AND keyed = 1", id).toArray()[0];\n  if (!r) return refuse(404, "not_found");\n  const t = await ctx.env.STORE.get(KIND, r.hook_id as string);\n  return answer(200, {\n    ok: true,\n    receiptId: r.id as string,\n    status: "done",\n    at: r.at as string,\n    hook: t ? hookOf(t).name : null,\n    contactId: (r.contact_id as string | null) ?? null,\n    consent: r.consent as string,\n    eventSent: !!r.event_id,\n  });\n}\n\nasync function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {\n  const path = req.path.replace(/\\/+$/, "");\n  const rm = path.match(/^\\/receipts\\/(rcpt_[0-9a-f]{24})$/);\n  if (rm) return receipt(req, ctx, rm[1]);\n  const slug = path.slice(1);\n  if (!SLUG.test(slug) || RESERVED.has(slug)) return refuse(404, "not_found");\n  const found = (await ctx.env.STORE.list(KIND, { where: { slug }, limit: 10 })).things.map(hookOf);\n  if (!found.length) return refuse(404, "not_found");\n  const live = found.filter((h) => h.live);\n  if (!live.length) return refuse(403, "hook_off");\n  if (live.length > 1) return refuse(409, "hook_ambiguous");\n  const h = live[0];\n  if (req.method !== "POST") return refuse(405, "method_not_allowed");\n  if (problems(h, await liveHooks(ctx)).length) return refuse(409, "hook_not_ready");\n\n  // Who may call: a key always; without a key only a hook that says so, and\n  // only from its own websites when it lists any.\n  const keyed = req.auth.kind === "key";\n  if (req.auth.kind === "public") {\n    if (!h.publicCalls) return refuse(401, "key_required");\n    if (h.origins.length && !h.origins.includes(req.auth.origin.toLowerCase())) return refuse(403, "origin_not_allowed");\n  }\n  // A file answer only once the hook is approved as it is now: refused\n  // before anything is saved, so the visitor can try again later.\n  if (h.download) {\n    const s = await ctx.env.GATE.status(h.id);\n    if (!s || s.state !== "active") return refuse(409, "download_not_approved");\n  }\n\n  const body = req.body;\n  if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "invalid_body");\n  const b = body as JsonObject;\n  const email = str(b[h.map.email]).toLowerCase();\n  const name = oneLine(str(b[h.map.name]), 200);\n  const phone = str(b[h.map.phone]);\n  // Shapes first, before any lookup, so the answer is the same whether or\n  // not the person is known.\n  if (!email && !phone) return refuse(400, "email_or_phone_required");\n  if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");\n  if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");\n  const emailTyped = email !== "";\n\n  // Save or update the contact. A call from a website never changes a stored\n  // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A\n  // phone that already belongs to another person is left out, so a typed\n  // email never takes over someone else\'s contact through their phone.\n  // Tags only for a typed email (the contact found or made by it): a tag\n  // can start an automation that emails, and a phone-only call must not.\n  const tags = emailTyped ? h.tags : [];\n  let contactId: string;\n  let created = false;\n  try {\n    const byEmail = email ? (await ctx.env.CRM.findContacts({ email, limit: 1 }))[0] : undefined;\n    const byPhone = phone ? (await ctx.env.CRM.findContacts({ phone, limit: 1 }))[0] : undefined;\n    const known = email ? byEmail : byPhone;\n    const phoneFree = !!phone && (!byPhone || (known !== undefined && byPhone.id === known.id));\n    const save = async (withPhone: boolean) => {\n      if (known) {\n        // Found by phone only: nothing about the stored contact changes (no\n        // tag, no name, no detail), as for tags.\n        if (!emailTyped) return { contact: known, created: false };\n        const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };\n        if (tags.length) up.tags = tags;\n        if (name && !known.name) up.name = name;\n        if (withPhone && !known.phone) up.phone = phone;\n        return ctx.env.CRM.upsertContact(up);\n      }\n      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });\n    };\n    let r;\n    try {\n      r = await save(phoneFree);\n    } catch (e) {\n      // A phone the core does not take: keep the person without it.\n      if (!email || !phoneFree) throw e;\n      r = await save(false);\n    }\n    contactId = r.contact.id;\n    created = r.created;\n  } catch {\n    return refuse(400, "invalid_contact");\n  }\n\n  // Consent, only for a ticked box, with the hook\'s wording, and only for an\n  // email address the person typed (the contact was found or made by it).\n  let consent: "recorded" | "not-given" | "not-recorded" = "not-given";\n  if (ticked(plain(b[h.map.consent]))) {\n    consent = "not-recorded";\n    if (h.consentText && emailTyped) {\n      try {\n        const r = await ctx.env.CRM.recordConsent({ contactId, channel: "email", purpose: "marketing", text: h.consentText, source: oneLine(h.name, 60) });\n        if (r.state === "recorded") consent = "recorded";\n      } catch {\n        consent = "not-recorded";\n      }\n    }\n  }\n\n  // The rest of what the site sent, on the timeline as the person\'s answers.\n  const mapped = new Set([h.map.email, h.map.name, h.map.phone, h.map.consent]);\n  const answers: JsonObject = {};\n  for (const [k, v] of Object.entries(b)) if (!mapped.has(k)) answers[k] = v;\n  const id = newId();\n  await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });\n\n  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });\n  ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);\n\n  // What the visitor gets back. A call without a key learns nothing about\n  // the person: only the hook\'s own answer.\n  const back: JsonObject = { ok: true };\n  if (h.message) back.message = h.message;\n  if (h.redirect) back.redirect = h.redirect;\n  if (h.download) {\n    try {\n      const link = await ctx.env.GATE.shareLink(h.id, h.download);\n      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };\n    } catch {\n      // The approval ended between the check above and now.\n      back.downloadError = "download_not_approved";\n    }\n  }\n  if (!keyed) return answer(200, back);\n  return answer(200, { ...back, receiptId: id, contactId, consent });\n}\n\n// The answer in plain words, for the hook\'s screen.\nfunction answerWords(h: Hook, file: string): string {\n  const parts: string[] = [];\n  if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);\n  if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);\n  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);\n  if (!parts.length) return "Then your site answers the visitor as it always has.";\n  const last = parts.pop()!;\n  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;\n}\n// Where the file answer stands, in plain words; "" when there is none.\nasync function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {\n  if (!h.download) return { file: "", words: "", ok: true, links: 0 };\n  const s = await ctx.env.GATE.status(h.id);\n  const f = s && "share" in s ? s.files.find((x) => x.id === h.download) : undefined;\n  const file = f?.name ?? "";\n  const links = s && "share" in s ? s.files.reduce((n, x) => n + x.links, 0) : 0;\n  if (s?.state === "active") return { file, ok: true, links, words: `The file is approved: each visitor gets their own link to exactly the version approved. ${plural(links, "link", "links")} given out so far.` };\n  if (s?.state === "pending") return { file, ok: false, links, words: "The file waits for approval in Approvals. Until an Owner or a Marketer approves it, calls to this hook are refused." };\n  return { file, ok: false, links, words: "The file needs approval before the hook hands it out: press Ask for approval. Until then calls to this hook are refused. Any change to the hook needs a new approval." };\n}\n\n// --- screens ---------------------------------------------------------------------\nfunction sentence(h: Hook): string {\n  const parts = ["saves the person as a contact"];\n  if (h.consentText) parts.push("records their consent to marketing email when they type their email and tick the box");\n  if (h.tags.length) parts.push(`tags them ${h.tags.map((t) => `<em>${esc(t)}</em>`).join(", ")}`);\n  const last = parts.pop()!;\n  const s = parts.length ? `${parts.join(", ")} and ${last}` : last;\n  return s.charAt(0).toUpperCase() + s.slice(1) + ".";\n}\n\n// Who can send to this hook, in plain words: three kinds of caller.\nfunction callers(h: Hook): string {\n  const browsers = h.publicCalls\n    ? h.origins.length\n      ? "visitors\' browsers, without a key, only on the websites listed for this hook"\n      : "visitors\' browsers, without a key, only on the websites an Owner listed for Site hooks"\n    : null;\n  return (\n    "Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes" +\n    (browsers ? `; and ${browsers}.` : ". Visitors\' browsers cannot: this hook takes calls from servers only.")\n  );\n}\n\n// How an automation starts from this hook, in plain words.\nfunction automations(h: Hook): string {\n  const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");\n  const each = `Automations in the Automations plugin can start each time someone sends <em>${esc(h.trigger)}</em>.`;\n  return h.tags.length ? `${each} Or start them when the tag ${tags} is added, only the first time.` : each;\n}\n\nfunction exampleCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  sample.message = "Hello";\n  const url = `https://example.com${BASE}${h.slug || "your-address"}`;\n  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");\n  if (h.publicCalls) {\n    return `fetch("${url}", {\\n  method: "POST",\\n  headers: { "Content-Type": "application/json" },\\n  body: JSON.stringify(${JSON.stringify(sample)})\\n})\\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;\n  }\n  return `curl -X POST ${url} \\\\\\n  -H "Authorization: Bearer YOUR_KEY" \\\\\\n  -H "Content-Type: application/json" \\\\\\n  -H "Idempotency-Key: post-1" \\\\\\n  -d \'${JSON.stringify(sample)}\'\\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\\n# Show message as text, never as HTML." : ""}\\n# consent is recorded, not-given or not-recorded.\\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;\n}\n\n// Issue #361: the site\'s own server code in the same deploy calls the hook\n// in-process, without a key.\nfunction sameSiteCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  return `// env: the Worker\'s own env, which an Astro page or endpoint imports\\n// from the cloudflare:workers module.\\nimport { callInbound } from "opensignoff/worker";\\n\\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\\n// request: the visitor\'s request your code is answering, so each visitor has their own limit.\\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;\n}\n\nconst VIEW_CSS = `<style>\n*{box-sizing:border-box}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}\nh2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}\n.does{margin:0;font-size:var(--os-size-base)}\n.does em{font-style:normal;font-weight:600}\n.state{display:inline-flex;align-items:center;gap:6px;font-weight:600}\n.state i{width:8px;height:8px;border-radius:50%;background:var(--os-muted)}\n.state.live i{background:var(--os-success)}\n.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}\n.week{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--os-space-sm)}\n.week div{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}\n.week b{display:block;font-size:var(--os-size-xl);font-family:var(--os-font-heading)}\n.week span{color:var(--os-muted);font-size:var(--os-size-xs)}\n.muted{color:var(--os-muted);margin:0}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}\n.in p{margin:0 0 var(--os-space-xs);color:var(--os-muted)}\ndl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}\ndt{color:var(--os-muted)}dd{margin:0}\ncode,pre{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}\npre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small, 4px);padding:var(--os-space-sm)}\n</style>`;\n\nconst fold = (title: string, inner: string) => `<details><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;\nconst pairs = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;\nconst emptyView = (title: string, body: string) => ({ html: `${VIEW_CSS}<div class="wrap"><h2>${esc(title)}</h2><p class="muted">${esc(body)}</p></div>` });\n\nexport default {\n  actions: {\n    // The kernel calls it with an InboundRequest (contract section 7b).\n    async receive(input: JsonObject, ctx: Ctx): Promise<JsonObject> {\n      return (await receive(input as unknown as InboundRequest, ctx)) as JsonObject;\n    },\n\n    // Issue #350: the sign-off for the file a hook hands out.\n    async askDownload(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) throw new Error("This hook was deleted.");\n      const h = hookOf(t);\n      if (!h.download) throw new Error("This hook gives no file: choose one under Answer first.");\n      const s = await ctx.env.GATE.status(h.id);\n      if (s?.state === "active") return { message: "The file is already approved for this hook." };\n      if (s?.state === "pending") return { message: "Already waiting for approval in Approvals.", approvalId: s.approvalId };\n      const ticket = await ctx.env.GATE.ask({ item: h.id });\n      return { message: "Asked for approval of the file. It waits in Approvals; no link is given until an Owner or a Marketer approves it.", approvalId: ticket.approvalId };\n    },\n\n    async hookView(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) return emptyView("Nothing to show", "This hook was deleted.");\n      const h = hookOf(t);\n      const w = weekOf(ctx, h.id);\n      const bad = problems(h, await liveHooks(ctx));\n      const address = `${BASE}${h.slug || "your-address"}`;\n      const dl = await downloadState(h, ctx);\n\n      const head =\n        `<h2>${esc(h.name)}</h2>` +\n        (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +\n        `<p class="does">${sentence(h)}</p>` +\n        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +\n        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +\n        `<p class="muted" id="callers">${esc(callers(h))}</p>` +\n        `<p class="muted">${automations(h)}</p>` +\n        `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">\xB7 last call ${esc(when(w.last))}</span></p>` +\n        (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");\n      const week =\n        `<p class="muted">Last 7 days</p><div class="week">` +\n        `<div><b>${w.calls}</b><span>${w.calls === 1 ? "call" : "calls"}</span></div>` +\n        `<div><b>${w.newContacts}</b><span>new ${w.newContacts === 1 ? "contact" : "contacts"}</span></div>` +\n        `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;\n\n      const technical = [\n        fold("Endpoint address", `<p>Your business site\'s address followed by this path. Plugins, Site hooks, Calls from outside shows the full address.</p><pre>${esc(address)}</pre>`),\n        fold(\n          "Field mapping",\n          `<p>What your site sends under each name. Everything else is kept on the contact\'s timeline as their answers.</p>` +\n            pairs([\n              ["Email", `<code>${esc(h.map.email)}</code>`],\n              ["Name", `<code>${esc(h.map.name)}</code>`],\n              ["Phone", `<code>${esc(h.map.phone)}</code>`],\n              ["Consent box", `<code>${esc(h.map.consent)}</code>`],\n              ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],\n            ]),\n        ),\n        fold(\n          "Keys and allowed websites",\n          pairs([\n            ["Same site", "Your site\'s own server code, when opensignoff is installed in the same site (embedded mode), calls <code>callInbound</code> from <code>opensignoff/worker</code>. No key: it never leaves the site, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],\n            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],\n            ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],\n            ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],\n          ]),\n        ),\n        fold(\n          "Event for automations",\n          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation\'s other steps still run. Such a call adds none of the hook\'s tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +\n            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),\n        ),\n        fold(\n          "Answer to the call",\n          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +\n            pairs([\n              ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],\n              ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],\n              ["download", h.download ? `<code>{ url, expiresAt, name }</code>${dl.file ? ` for ${esc(dl.file)}` : ""}` : "None"],\n              ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],\n            ]),\n        ),\n        fold(\n          "Example call",\n          `<p>For a site developer. Replace https://example.com with your business site\'s address.</p><pre>${esc(exampleCall(h))}</pre>` +\n            `<p>From your site\'s own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>`,\n        ),\n      ].join("");\n\n      return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };\n    },\n\n    async hookCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const t = await ctx.env.STORE.get(KIND, id);\n        if (!t) continue;\n        const h = hookOf(t);\n        const w = weekOf(ctx, h.id);\n        const dot = h.live ? "var(--os-success)" : "var(--os-muted)";\n        cards[id] = {\n          html:\n            `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text)}</style>` +\n            `<p class="h">${esc(h.name)}</p><p class="s"><i></i>${h.live ? "Live" : "Off"}</p>` +\n            `<dl class="d"><dt>Last call</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "call", "calls"))}</dd></dl>`,\n        };\n      }\n      return { cards };\n    },\n\n    async hookStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const w = weekOf(ctx);\n      return { week: `${plural(w.calls, "call", "calls")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };\n    },\n\n    async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. When opensignoff is installed in your site, its own code needs no key; another server needs a key an Owner makes under Plugins, Site hooks, Calls from outside.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A contact deleted on request: forget which calls were theirs.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      const id = p && typeof p.contactId === "string" ? p.contactId : "";\n      if (id) ctx.sql.exec("UPDATE calls SET contact_id = NULL WHERE contact_id = ?", id);\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Site hooks\n\nYour website's own forms keep doing what they do (a thank-you, a download, a longer process) and also send opensignoff what it needs. Each hook is one place your site sends to, such as a contact form or a download request, called at `/_os/h/site-hooks/<address>` on your site. On each call a live hook saves the person as a contact with the hook's tags, records their consent to marketing email only when they typed their email address and ticked the box, keeps the rest of what they sent on the contact's timeline, and emits `site-hooks.received`. A call never changes a contact's stored email or name, and a phone that already belongs to another contact is not added. A call from your site's own code in the same deploy (no key) or from a server with a key gets a receipt (`receiptId`, `contactId`, and `consent`: `recorded`, `not-given` or `not-recorded`), and `GET /_os/h/site-hooks/receipts/<id>` with the key gives its status. A call from a visitor's browser without a key gets only `{ \"ok\": true }` or an error code, the same whether or not the person was already known. An AI client sets hooks up; each hook's screen says in plain words what it does, with its last 7 days, and folds the technical details.\n\n## Who can call a hook (1.2)\nThree kinds of caller:\n- **Your site itself.** When opensignoff is installed inside your site (one deploy), your site's own server code calls the hook directly, with no key. The call never leaves your site, so a key would protect nothing. It gets the same answer as a call with a key, receipt included.\n- **Another server, with a key.** A separate backend, a booking tool or a payment tool sends a key an Owner made under Plugins, Site hooks, Calls from outside.\n- **Visitors' browsers, without a key.** Only for a hook that says so, and only from the websites an Owner listed. The answer is `{ ok }` or an error code, never a receipt.\n\nEvery other check applies to all three: the hook's own checks, consent only when the box was ticked, the limits, the size, the log, and no email to a stored address for a call that gave a phone only. The plugin needs no extra permission for the first kind: the kernel decides which path a call took.\n\n<details>\n<summary>For a site developer: calling a hook from your site's own code</summary>\n\n`callInbound` from `opensignoff/worker` (embedded mode, docs/embed.md section 5.4) runs the hook in-process, with the Worker's own `env`:\n\n```ts\nimport { env } from \"cloudflare:workers\";\nimport { callInbound } from \"opensignoff/worker\";\n\nconst r = await callInbound(env, \"site-hooks\", \"/contact-form\", { email: \"person@example.com\", name: \"Sam Example\", consent: true }, { idempotencyKey: \"post-1\", request }); // request: the visitor's request your code is answering\n// r.status 200, r.body { ok: true, receiptId, contactId, consent }\nconst s = await callInbound(env, \"site-hooks\", `/receipts/${r.body.receiptId}`, undefined, { method: \"GET\" });\n```\n\nThe hook sees it as a key call (`auth: { kind: \"key\", label: \"same-deploy\" }`); the plugin log marks it `via: \"same-deploy\"`. It counts against its own limits (300 a minute and 20,000 a day), not a key's. Pass the visitor's request as `request` (`{ idempotencyKey, request }`): each visitor is then held to 10 a minute, so one visitor sending in a loop cannot use up the limit for everyone, and the hook gets `client`. Nothing a request sends (a header, Origin, Host, a cookie) can make an outside call take this path: an outside call without a key or an allowed website is refused.\n</details>\n\n## Answering the visitor (1.1)\nA hook can answer the call at once, for your site to show or follow: a message (`message`), a page to send the visitor to (`redirect`: a path such as `/thanks`, or a full https address on one of the hook's websites), and a file to download (`download`: `{ url, expiresAt, name }`). The answer is `{ ok, message?, redirect?, download?, downloadError? }`, plus the receipt for a call with a key; `downloadError` (`download_not_approved`) comes instead of `download` only when the approval ended during the call itself. Show `message` as text (for example with `textContent`), never as HTML. A file is handed out only after an Owner or a Marketer approves the hook (the hook's Ask for approval button); the approval card shows the file. Each call then gets its own download link, made and signed by opensignoff on your business site, which works for 15 minutes and gives exactly the approved version of the file; the file itself never becomes public. Until the hook is approved, and again after any change to it, a call is refused with `download_not_approved` (409) and nothing is saved, and links already given out stop working.\n\n## Starting automations\n- **Each time a hook is sent, through the Automations plugin.** An automation whose trigger is a website hook (`site-hooks.received`, filtered by the hook's trigger name) starts on every submission, under the automation's own rules for running again. A call with a phone number only starts it too, and the kernel sends no email because of it (the event says `emailTyped: false`); the automation's other steps still run.\n- **Through the hook's tags, as an alternative.** An approved automation whose trigger is a tag being added (`crm.contact.tagged`) starts when a hook adds that tag. It fires only when the tag is new to the person: someone who already has the tag does not start it again. Tags are added only when the person typed an email address: a call with a phone number only (or matched by phone) adds no tags, so no tag starts an automation, and changes nothing on a contact it matches by phone, not even an empty name; it still saves a new contact by phone, puts the answers on the timeline and emits `site-hooks.received` with `emailTyped: false`.\n- **In any other plugin.** A plugin that listens for `site-hooks.received` gets the contact, the trigger name (`trigger`), the hook's name (`hook`) and `emailTyped`. `emailTyped` is false when the person gave only a phone number, and the kernel then sends no email because of the event.\n\n## Permissions\n- `store.write`: keeps the hooks themselves (a `hook` kind under Marketing): address, field mapping, consent wording, tags and the trigger name.\n- `gate.share`: asks for approval of a hook that gives a file, and once it is approved, gives each visitor a 15-minute download link to the approved version of that file.\n- `inbound.receive`: answers your website's calls at `/_os/h/site-hooks/...`, and calls from your site's own code in the same deploy. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Site hooks, Calls from outside.\n- `crm.consent.write`: records the consent a person gave by ticking the box, with the hook's exact wording and its name as the source. It works only while answering a call, and it includes finding, saving and updating contacts with their tags.\n- `crm.timeline.write`: keeps what the person sent, besides their email, name, phone and consent box, on their timeline.\n- `events.emit`: emits `site-hooks.received` with the contact, the hook's name, its trigger name and `emailTyped`, for plugins that listen for it.\n- `events.subscribe`: hears `crm.contact.deleted`, so a contact deleted on request is taken off the hook's call records.\n\n## What it sends or publishes\nNo email or page. It saves contacts, consent and timeline entries, adds tags and emits an event. A hook that gives a file hands out short-lived download links to it, only after its own sign-off. An automation that emails people when a hook adds a tag or emits its event sends only after its own sign-off.\n" }, { "name": "templates", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0e7490"/><rect x="9" y="14" width="30" height="21" rx="3" fill="#ffffff"/><path d="M10 16 24 27 38 16" fill="none" stroke="#0e7490" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>', "manifest.json": `{
   "contractVersion": "0.7",
   "name": "templates",
   "displayName": "Email Templates",
@@ -22218,14 +24258,14 @@ function parseString(ctx) {
         let value = 0;
         let len2 = c2 === 120 ? 2 : c2 === 117 ? 4 : 8;
         for (let j = 0; j < len2; j++, ctx.p++) {
-          let hex3 = ctx.s.charCodeAt(ctx.p);
+          let hex5 = ctx.s.charCodeAt(ctx.p);
           let digit = (
             /* 0-9 */
-            hex3 >= 48 && hex3 <= 57 ? hex3 - 48 : (
+            hex5 >= 48 && hex5 <= 57 ? hex5 - 48 : (
               /* A-F */
-              hex3 >= 65 && hex3 <= 70 ? hex3 - 65 + 10 : (
+              hex5 >= 65 && hex5 <= 70 ? hex5 - 65 + 10 : (
                 /* a-f */
-                hex3 >= 97 && hex3 <= 102 ? hex3 - 97 + 10 : -1
+                hex5 >= 97 && hex5 <= 102 ? hex5 - 97 + 10 : -1
               )
             )
           );
@@ -37534,7 +39574,7 @@ function readNumber(startsWithDot) {
   }
   finishToken(TokenType.num);
 }
-function readString2(quote) {
+function readString2(quote2) {
   state.pos++;
   for (; ; ) {
     if (state.pos >= input.length) {
@@ -37544,7 +39584,7 @@ function readString2(quote) {
     const ch = input.charCodeAt(state.pos);
     if (ch === charCodes.backslash) {
       state.pos++;
-    } else if (ch === quote) {
+    } else if (ch === quote2) {
       break;
     }
     state.pos++;
@@ -40933,7 +42973,7 @@ function jsxReadToken() {
     state.pos++;
   }
 }
-function jsxReadString(quote) {
+function jsxReadString(quote2) {
   state.pos++;
   for (; ; ) {
     if (state.pos >= input.length) {
@@ -40941,7 +42981,7 @@ function jsxReadString(quote) {
       return;
     }
     const ch = input.charCodeAt(state.pos);
-    if (ch === quote) {
+    if (ch === quote2) {
       state.pos++;
       break;
     }
@@ -46789,7 +48829,7 @@ function resolvePackage(specifier, files, conditions, extensions) {
   };
 }
 function resolveWithExtensions(path, files, extensions) {
-  const normalized = normalizePath(path);
+  const normalized = normalizePath2(path);
   if (files.read(normalized) !== null) return normalized;
   for (const ext of extensions) {
     const withExt = normalized + ext;
@@ -46831,7 +48871,7 @@ function joinPaths(base2, relative) {
   else if (part !== ".") baseParts.push(part);
   return baseParts.join("/");
 }
-function normalizePath(path) {
+function normalizePath2(path) {
   return path.replace(/^\.\//, "").replace(/\/+/g, "/").replace(/\/$/, "");
 }
 function normalizeRelativePath(path) {
@@ -47255,7 +49295,7 @@ async function transformAndResolve(files, entryPoint, externals) {
 function rewriteImports(code, importer, files, pathMap, externals) {
   const importExportRegex = /(\bimport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+from\s+)?|\bexport\b\s+(?:(?:(?!\b(?:import|export)\b)[\w*{},])+(?:\s+(?:(?!\b(?:import|export)\b)[\w*{},])+)*\s+)?from\s+)(['"])([^'"]+)\2/g;
   const importerOutputPath = pathMap.get(importer) ?? importer;
-  return code.replace(importExportRegex, (match2, prefix, quote, specifier) => {
+  return code.replace(importExportRegex, (match2, prefix, quote2, specifier) => {
     if (externals.includes(specifier) || externals.some((e3) => specifier.startsWith(`${e3}/`) || specifier.startsWith(e3))) return match2;
     if (!specifier.startsWith(".") && !specifier.startsWith("/")) try {
       const resolved = resolveModule(specifier, {
@@ -47264,8 +49304,8 @@ function rewriteImports(code, importer, files, pathMap, externals) {
       });
       if (resolved.external) return match2;
       const resolvedOutputPath = pathMap.get(resolved.path) ?? resolved.path;
-      if (resolved.path.startsWith("node_modules/")) return `${prefix}${quote}/${resolvedOutputPath}${quote}`;
-      return `${prefix}${quote}${calculateRelativePath(importerOutputPath, resolvedOutputPath)}${quote}`;
+      if (resolved.path.startsWith("node_modules/")) return `${prefix}${quote2}/${resolvedOutputPath}${quote2}`;
+      return `${prefix}${quote2}${calculateRelativePath(importerOutputPath, resolvedOutputPath)}${quote2}`;
     } catch {
       return match2;
     }
@@ -47275,7 +49315,7 @@ function rewriteImports(code, importer, files, pathMap, externals) {
         importer
       });
       if (resolved.external) return match2;
-      return `${prefix}${quote}${calculateRelativePath(importerOutputPath, pathMap.get(resolved.path) ?? resolved.path)}${quote}`;
+      return `${prefix}${quote2}${calculateRelativePath(importerOutputPath, pathMap.get(resolved.path) ?? resolved.path)}${quote2}`;
     } catch {
       return match2;
     }
@@ -47475,7 +49515,7 @@ async function consentItems(env, manifest, before2) {
   if (manifest.http) {
     items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
     for (const c2 of manifest.http.credentials ?? []) {
-      items.push({ kind: "text", label: `Key: ${c2.name}`, text: `${c2.description} Sent only to: ${c2.hosts.join(", ")}, as ${credentialWire(c2).header}: ${credentialPlaceholder(c2)}.` });
+      items.push({ kind: "text", label: `Key: ${c2.name}`, text: `${c2.description} Sent only to: ${c2.hosts.join(", ")}, as ${credentialWire(c2).header}: ${credentialPlaceholder(c2)}${c2.kind === "s3-sigv4" ? " (an AWS Signature Version 4 signature the core makes; the key never leaves it)" : ""}.` });
     }
   }
   const subscribed = new Set(manifest.events?.subscribes ?? []);
@@ -47861,6 +49901,7 @@ async function performUninstall(env, a2) {
   await step("give back the theme and layout", () => forgetAppearance(env, name), void 0);
   await step("take its pages down", () => unpublishAllOf(env, name), 0);
   await step("end its send approvals", () => endApprovalsOf(env, name), void 0);
+  await step("end its approval as the backup destination", () => reviewDestination(env, name), false);
   const reason = `The plugin ${name} was uninstalled (sign-off ${a2.approvalId}), so this request was withdrawn and nothing was performed.`;
   const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), []);
   for (const id of withdrawn) await signalTicket(env, id);
@@ -48003,6 +50044,29 @@ var ApprovalQueue = class extends DurableObject {
     this.ctx.storage.sql.exec(
       "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'"
     );
+  }
+  // Issue #351 (backups.ts): the tickets for a backup, a page at a time by
+  // rowid, every column; and a restore's rows, added to what is here.
+  backupPage(after, limit) {
+    const cursor = this.ctx.storage.sql.exec("SELECT rowid AS _os_rowid, * FROM approvals WHERE rowid > ? ORDER BY rowid LIMIT ?", after, limit);
+    const cols = cursor.columnNames.slice(1);
+    const raw = [...cursor.raw()];
+    return { cols, rows: raw.map((r3) => r3.slice(1)), next: raw.length < limit ? null : raw[raw.length - 1][0] };
+  }
+  restoreRows(cols, rows) {
+    const known = new Set(this.ctx.storage.sql.exec("PRAGMA table_info(approvals)").toArray().map((c2) => c2.name));
+    const bad15 = cols.find((c2) => !known.has(c2));
+    if (bad15) throw new Error(`the approvals in the backup have a column this version does not know: ${bad15}`);
+    const stmt = `INSERT OR IGNORE INTO approvals (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
+    let n3 = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const r3 of rows) n3 += this.ctx.storage.sql.exec(stmt, ...r3).rowsWritten > 0 ? 1 : 0;
+    });
+    return n3;
+  }
+  // Tickets other than the given scopes (a restore's "empty workspace").
+  countExcept(scopes) {
+    return this.ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM approvals WHERE scope NOT IN (${scopes.map(() => "?").join(", ") || "''"})`, ...scopes).one().n;
   }
   // Test routes only (issue #31): resets this object, so the next call runs
   // the constructor again, as after an eviction or a deploy.
@@ -48252,7 +50316,7 @@ async function approvalCounts(env, user, view, filter = {}) {
   return { counts: counts3, pendingByKind };
 }
 async function shellSummary(env, s3, viewer, lookups) {
-  const [{ plugin, requester, runner }, summary2] = await Promise.all([shellPeople(env, s3, viewer, lookups, s3.named), withInstalled(env, s3.plugin, s3.line, lookups)]);
+  const [{ plugin, requester, runner }, summary3] = await Promise.all([shellPeople(env, s3, viewer, lookups, s3.named), withInstalled(env, s3.plugin, s3.line, lookups)]);
   return {
     approvalId: s3.approvalId,
     state: s3.state,
@@ -48268,7 +50332,7 @@ async function shellSummary(env, s3, viewer, lookups) {
     ...runner ? { runBy: runner } : {},
     ...s3.failure ? { failure: s3.failure } : {},
     ...s3.withdrawnReason ? { withdrawnReason: s3.withdrawnReason } : {},
-    summary: summary2
+    summary: summary3
   };
 }
 async function shellSummaries(env, rows, viewer) {
@@ -48311,6 +50375,9 @@ async function shellPayload(env, a2) {
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
       return senderPayload(env, req);
+    // Issue #351: a backup destination to approve once.
+    case "kernel.backup":
+      return destinationPayload(env, a2);
     case "http.write":
       return { kind: "http_send", request: req };
     case "approvals.request":
@@ -48361,7 +50428,7 @@ async function shellPayload(env, a2) {
 }
 async function toShell(env, a2, viewer) {
   const lookups = shellLookups();
-  const [payload, { plugin, requester, runner }, standing, summary2] = await Promise.all([
+  const [payload, { plugin, requester, runner }, standing, summary3] = await Promise.all([
     shellPayload(env, a2),
     shellPeople(env, a2, viewer, lookups),
     isItemScope(a2.scope) ? standingOf(env, a2.approvalId) : null,
@@ -48385,7 +50452,7 @@ async function toShell(env, a2, viewer) {
     ...failure ? { failure } : {},
     ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
     ...standing ? { standing } : {},
-    summary: summary2
+    summary: summary3
   };
   return { approval, digest };
 }
@@ -48407,6 +50474,7 @@ var PERFORMERS = {
     const { bundle, fromHash, rollback } = a2.request;
     const result = await plugins(env, a2.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {} });
     await endUndeclaredApprovals(env, a2.plugin);
+    await reviewDestination(env, a2.plugin).catch((err2) => console.error(`could not review the backup destination: ${errorMessage(err2)}`));
     return result;
   },
   // Makes the item's approval active (sends.ts).
@@ -48452,6 +50520,8 @@ var PERFORMERS = {
   [UNINSTALL_SCOPE]: async (env, a2) => performUninstall(env, a2),
   // Issue #258: the sender identity is added (senders.ts).
   [SENDER_SCOPE]: async (env, a2) => performSenderAdd(env, a2),
+  // Issue #351: the backup destination becomes active (backups.ts).
+  "kernel.backup": async (env, a2) => performDestination(env, a2),
   // The decision is the outcome; there is nothing to perform.
   "approvals.request": async () => ({ ok: true }),
   // The ticket's own document becomes the live page at its path.
@@ -48651,7 +50721,7 @@ function columns2(decl, value) {
   if (decl.type === "tags") return { text: JSON.stringify(value), num: null, tags: value };
   return { text: value, num: null, tags: [] };
 }
-function valueOf2(decl, r3) {
+function valueOf3(decl, r3) {
   if (!decl || decl.type !== r3.type) return void 0;
   let v;
   if (decl.type === "number") v = r3.num_value;
@@ -48676,7 +50746,7 @@ async function ownValues2(env, plugin, decls, fileId) {
   const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ? AND plugin = ? ORDER BY field").bind(fileId, plugin).all()).results;
   const out = {};
   for (const r3 of rows) {
-    const v = valueOf2(byName.get(r3.field), r3);
+    const v = valueOf3(byName.get(r3.field), r3);
     if (v !== void 0) out[r3.field] = v;
   }
   return out;
@@ -48742,7 +50812,7 @@ async function fileFieldsView(env, fileId, installed) {
     displayName: p.displayName,
     fields: declaredFileFields(p.manifest).map((d) => {
       const r3 = rows.find((x2) => x2.plugin === p.name && x2.field === d.name);
-      const v = r3 ? valueOf2(d, r3) : void 0;
+      const v = r3 ? valueOf3(d, r3) : void 0;
       return { ...d, value: v ?? null, updatedAt: v !== void 0 ? r3.updated_at : null };
     })
   }));
@@ -49059,6 +51129,16 @@ var HttpStub = class extends WorkerEntrypoint {
       request: { ...prepared, purpose: request.purpose },
       runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null
     });
+  }
+  // Issue #351 (backup.destination): a request to the plugin's declared
+  // hosts with the gateway's checks and credentials, a body of bytes, and no
+  // ticket. Only inside a backup handler the kernel runs for the approved
+  // destination (backups.ts checked the approval before the call).
+  async transfer(request) {
+    await admit(this.env, this.ctx.props, "HTTP", "transfer");
+    if (this.ctx.props.backupCall !== true && this.ctx.props.backupCall !== "check") throw new Error("HTTP.transfer works only inside a backup handler the kernel runs (put, get, list, delete)");
+    if (this.ctx.props.backupCall === "check" && !["GET", "HEAD"].includes(String(request?.method))) throw new Error("HTTP.transfer may only read (GET or HEAD) while the kernel checks a place that is not approved yet");
+    return gatewayTransfer(this.env, this.ctx.props.plugin, this.ctx.props.http, request);
   }
 };
 async function storeCall(fn) {
@@ -49587,6 +51667,11 @@ var PreviewHttpStub = class extends PreviewStub {
     const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
     return this.op("HTTP", "send", [{ ...prepared, purpose: request?.purpose }]);
   }
+  // Issue #351: a preview never runs a backup handler, and nothing leaves it.
+  transfer(_request) {
+    allow(this.ctx.props, "HTTP", "transfer");
+    return Promise.reject(new Error("HTTP.transfer is not available in a preview: nothing leaves the preview"));
+  }
 };
 var PreviewStoreStub = class extends PreviewStub {
   list(kind, options) {
@@ -49922,7 +52007,7 @@ function mountsOf(manifest, action) {
 // worker/kernel/contact-save.ts
 var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
 var listed = (words2) => words2.length < 2 ? words2.join("") : `${words2.slice(0, -1).join(", ")} and ${words2[words2.length - 1]}`;
-function summary(saved, by) {
+function summary2(saved, by) {
   const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f3) => FIELD_WORDS[f3]))}`;
   return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : by.via === "editor" ? ` in the editor of plugin ${by.plugin ?? "?"}` : ""}`;
 }
@@ -49957,7 +52042,7 @@ async function noteOnTimeline(env, saved, by) {
   const changes = addressChanges(saved);
   await appendHistory(env, CORE_REQUESTER, saved.contact.id, {
     kind: "contact.saved",
-    summary: summary(saved, by),
+    summary: summary2(saved, by),
     data: { by: by.userId, via: by.via, ...by.plugin ? { plugin: by.plugin } : {}, created: saved.created, fields: saved.fields, ...changes ? { changes } : {} }
   });
 }
@@ -50088,9 +52173,12 @@ export {
   cookieToken,
   VaultInputError,
   checkSecret,
-  putSecret,
+  isRecordValue,
+  storeValue,
   deleteSecret,
   listSecrets,
+  oauth2Value,
+  parseSigV4Credential,
   listNotifications,
   markRead,
   pluginLog,
@@ -50160,6 +52248,7 @@ export {
   mediaUsage,
   statedLength,
   saveVersion,
+  fileVersion,
   fileVersions,
   removeVersion,
   uploadRequest,
@@ -50249,6 +52338,20 @@ export {
   standingOf,
   standingsOf,
   deliverSends,
+  BackupInputError,
+  createKey,
+  setSettings,
+  requestDestination,
+  restoreRunning,
+  startBackup,
+  startDryRun,
+  startRestore,
+  stepBackups,
+  stopRun,
+  backupCron,
+  backupOverview,
+  backupsAtDestination,
+  runView,
   compilePlugin,
   requestInstall,
   requestUpgrade,
@@ -50283,7 +52386,7 @@ export {
   REFUSALS2 as REFUSALS,
   InboundInputError,
   listKeys,
-  createKey,
+  createKey2,
   revokeKey,
   publicSetting,
   originProblem,
@@ -50292,6 +52395,7 @@ export {
   jsonWithin,
   parseQuery,
   handleInbound,
+  callInbound,
   TicketWorkflow,
   PluginWorkflow,
   EventWorkflow,

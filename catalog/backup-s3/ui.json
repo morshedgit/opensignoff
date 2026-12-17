@@ -1,0 +1,18 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "components": [
+        {
+          "type": "View",
+          "id": "status",
+          "title": "Backups in your bucket",
+          "source": "statusView",
+          "height": 640
+        }
+      ]
+    }
+  ]
+}

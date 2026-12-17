@@ -14,6 +14,10 @@
 // - A call with a key gets a receipt (receiptId, contactId, consent); a call
 //   without a key only { ok } or an error code, never whether the person was
 //   already known. GET /receipts/<id>, with a key, gives a receipt's status.
+// - 1.2 (issue #361): the site's own server code in the same deploy calls
+//   the hook in-process with callInbound, without a key. The kernel hands it
+//   in as a key call (auth.kind "key"), so it gets the receipt; the hook
+//   needs no change, only its screen and README name the three callers.
 // - The plugin sends nothing itself. Its own table keeps one row per call,
 //   counts only: what the person typed goes on the timeline.
 // - 1.1 (issue #350): a hook can answer the visitor at once: a message, a
@@ -333,6 +337,19 @@ function sentence(h: Hook): string {
   return s.charAt(0).toUpperCase() + s.slice(1) + ".";
 }
 
+// Who can send to this hook, in plain words: three kinds of caller.
+function callers(h: Hook): string {
+  const browsers = h.publicCalls
+    ? h.origins.length
+      ? "visitors' browsers, without a key, only on the websites listed for this hook"
+      : "visitors' browsers, without a key, only on the websites an Owner listed for Site hooks"
+    : null;
+  return (
+    "Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes" +
+    (browsers ? `; and ${browsers}.` : ". Visitors' browsers cannot: this hook takes calls from servers only.")
+  );
+}
+
 // How an automation starts from this hook, in plain words.
 function automations(h: Hook): string {
   const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");
@@ -350,6 +367,14 @@ function exampleCall(h: Hook): string {
     return `fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(sample)})\n})\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;
   }
   return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\n# Show message as text, never as HTML." : ""}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
+}
+
+// Issue #361: the site's own server code in the same deploy calls the hook
+// in-process, without a key.
+function sameSiteCall(h: Hook): string {
+  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };
+  if (h.consentText) sample[h.map.consent] = true;
+  return `// env: the Worker's own env, which an Astro page or endpoint imports\n// from the cloudflare:workers module.\nimport { callInbound } from "opensignoff/worker";\n\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\n// request: the visitor's request your code is answering, so each visitor has their own limit.\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;
 }
 
 const VIEW_CSS = `<style>
@@ -418,6 +443,7 @@ export default {
         `<p class="does">${sentence(h)}</p>` +
         `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +
         (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +
+        `<p class="muted" id="callers">${esc(callers(h))}</p>` +
         `<p class="muted">${automations(h)}</p>` +
         `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">· last call ${esc(when(w.last))}</span></p>` +
         (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");
@@ -443,7 +469,8 @@ export default {
         fold(
           "Keys and allowed websites",
           pairs([
-            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from your site's server")],
+            ["Same site", "Your site's own server code, when opensignoff is installed in the same site (embedded mode), calls <code>callInbound</code> from <code>opensignoff/worker</code>. No key: it never leaves the site, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],
+            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],
             ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],
             ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],
           ]),
@@ -463,7 +490,11 @@ export default {
               ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],
             ]),
         ),
-        fold("Example call", `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>`),
+        fold(
+          "Example call",
+          `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>` +
+            `<p>From your site's own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>`,
+        ),
       ].join("");
 
       return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };
@@ -494,7 +525,7 @@ export default {
 
     async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {
       return {
-        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. Then an Owner makes a key under Plugins, Site hooks, Calls from outside for your site.</p></div>`,
+        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. When opensignoff is installed in your site, its own code needs no key; another server needs a key an Owner makes under Plugins, Site hooks, Calls from outside.</p></div>`,
       };
     },
   },
