@@ -474,6 +474,28 @@ describe("sizes, limits and idempotency", () => {
     const long = await newKey(name, "Idem long");
     assert.equal((await call(`/_os/h/${name}/pay`, postJson(long.secret, {}, { "idempotency-key": "x".repeat(101) }))).status, 400);
   });
+
+  test("negative: a repeat while the first call still runs is 409, and the action runs once", async () => {
+    const key = await newKey(name, "Idem busy");
+    const before = (await runs(name)).n;
+    const first = call(`/_os/h/${name}/slow`, { headers: withKey(key.secret, { "idempotency-key": "busy-1" }) });
+    await new Promise((r) => setTimeout(r, 400));
+    const second = await call(`/_os/h/${name}/slow`, { headers: withKey(key.secret, { "idempotency-key": "busy-1" }) });
+    assert.equal(second.status, 409);
+    assert.deepEqual(second.json, { error: "in_progress" });
+    assert.equal((await first).status, 504);
+    assert.equal((await runs(name)).n, before + 1);
+  });
+
+  test("multipart form fields reach the action as fields", async () => {
+    const key = await newKey(name, "Multipart");
+    const b = "----osboundary";
+    const body = `--${b}\r\nContent-Disposition: form-data; name="a"\r\n\r\n1\r\n--${b}\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--${b}--\r\n`;
+    const r = await call(`/_os/h/${name}/mp`, { method: "POST", headers: withKey(key.secret, { "content-type": `multipart/form-data; boundary=${b}` }), body });
+    assert.equal(r.status, 201, r.text);
+    assert.equal(r.json.got.contentType, "multipart/form-data");
+    assert.deepEqual(r.json.got.body, { a: "1", note: "hello" });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -558,5 +580,39 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
     } finally {
       await client.close();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Daily caps for calls without a key, and for the deploy. Last in the file:
+// the deploy cap refuses every later call.
+// ---------------------------------------------------------------------------
+
+describe("negative: the daily caps refuse before the plugin runs", () => {
+  const day = () => Math.floor(Date.now() / 86400_000) * 86400_000;
+  test("calls without a key: 1,000 a day per plugin", async () => {
+    const name = uniqueName();
+    await install(hookBundle(name, { public: true }));
+    assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: true, origins: [SITE] }, owner)).status, 200);
+    const pub = () => call(`/_os/h/${name}/d`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.60", "content-type": "application/json" }, body: "{}" });
+    assert.equal((await pub()).status, 201);
+    assert.equal((await k.post("/test/forms/counters/set", { key: `hpd:${name}`, windowStart: day(), n: 1000 })).status, 200);
+    const before = (await runs(name)).n;
+    const r = await pub();
+    assert.equal(r.status, 429);
+    assert.ok(Number(r.headers["retry-after"]) >= 1);
+    assert.equal((await runs(name)).n, before);
+  });
+  test("the deploy-wide cap refuses a key call too", async () => {
+    const name = uniqueName();
+    await install(hookBundle(name));
+    const key = await newKey(name);
+    assert.equal((await call(`/_os/h/${name}/d`, { headers: withKey(key.secret) })).status, 201);
+    assert.equal((await k.post("/test/forms/counters/set", { key: "hdd:all", windowStart: day(), n: 20000 })).status, 200);
+    const before = (await runs(name)).n;
+    const r = await call(`/_os/h/${name}/d`, { headers: withKey(key.secret) });
+    assert.equal(r.status, 429);
+    assert.deepEqual(r.json, { error: "rate_limited" });
+    assert.equal((await runs(name)).n, before);
   });
 });
