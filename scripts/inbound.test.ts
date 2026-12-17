@@ -110,8 +110,9 @@ async function call(path: string, o: { method?: string; headers?: Record<string,
   return { status: r.status, headers: Object.fromEntries(r.headers), text, json };
 }
 // Issue #368: a call without a key carries a token the core made, here
-// back-dated past the 3-second minimum rather than waited for.
-async function tokenFor(plugin: string, path: string, ageMs = 5000): Promise<string> {
+// back-dated a minute (past the 3-second minimum, and any lag of the
+// kernel's clock under load) rather than waited for.
+async function tokenFor(plugin: string, path: string, ageMs = 60_000): Promise<string> {
   const r = await k.post("/test/inbound/token", { plugin, path, at: Date.now() - ageMs });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.token;

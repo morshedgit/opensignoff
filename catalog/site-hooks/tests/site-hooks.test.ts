@@ -33,8 +33,9 @@ async function call(path: string, o: { method?: string; headers?: Record<string,
 }
 const keyed = (path: string, body?: unknown, method?: string) => call(path, { body, method, headers: { authorization: `Bearer ${key}` } });
 // Issue #368: a browser's call carries a token the core made for the hook's
-// address, back-dated past the 3-second minimum rather than waited for.
-const tokenFor = async (path: string): Promise<string> => (await t.k.post("/test/inbound/token", { plugin: "site-hooks", path: path.split("?")[0], at: Date.now() - 5000 })).body.token;
+// address, back-dated a minute (past the 3-second minimum, and any lag of the
+// kernel's clock under load) rather than waited for.
+const tokenFor = async (path: string): Promise<string> => (await t.k.post("/test/inbound/token", { plugin: "site-hooks", path: path.split("?")[0], at: Date.now() - 60_000 })).body.token;
 const browser = async (path: string, body: unknown, origin = SITE) => call(path, { body: { ...(body as object), _os_t: await tokenFor(path), _os_hp: "" }, headers: { origin } });
 
 async function saveHook(name: string, data: Record<string, unknown>): Promise<string> {
