@@ -20,7 +20,8 @@
 //
 // Always:
 //   - Cookie and Authorization are deleted before forwarding: the site's
-//     cookies belong to the site.
+//     cookies belong to the site. Only a call to a plugin under /_os/h/
+//     keeps Authorization: it carries the key opensignoff checks.
 //   - Set-Cookie is deleted from whatever comes back: opensignoff never sets a
 //     cookie on the business's domain.
 //   - A path containing "//" is never forwarded (the local service binding
@@ -47,7 +48,9 @@ const NOT_FOUND = () => new Response("Not found", { status: 404, headers: { "con
 async function forward(request: Request, env: SignoffEnv): Promise<Response> {
   const headers = new Headers(request.headers);
   headers.delete("cookie");
-  headers.delete("authorization");
+  // A call to a plugin (/_os/h/) carries its key in Authorization; only
+  // opensignoff's key check reads it.
+  if (!new URL(request.url).pathname.startsWith("/_os/h/")) headers.delete("authorization");
   const res = await env.SIGNOFF.fetch(new Request(request, { headers, redirect: "manual" }));
   const out = new Response(res.body, res);
   out.headers.delete("set-cookie");

@@ -33,6 +33,19 @@ export type PluginUi = PluginSummary & { readonly ui: unknown; readonly scopes?:
 // GET /api/plugins/:name/log (Owner): the plugin's run log, newest first.
 export type PluginLogLine = { readonly id: string; readonly at: string; readonly kind: string; readonly message: string; readonly data: unknown };
 
+// Issue #341: calls from outside to a plugin (GET /api/plugins/:name/inbound).
+// `declared` is null when the plugin takes none; `endpoint` is null until the
+// business site's address is set. A key's secret is never in here: only the
+// answer that creates it carries it, once.
+export type InboundKeyInfo = { readonly id: string; readonly label: string; readonly createdAt: string; readonly createdBy: string; readonly lastUsedAt: string | null };
+export type InboundPublic = { readonly enabled: boolean; readonly origins: readonly string[]; readonly updatedAt: string | null; readonly updatedBy: string | null };
+export type InboundInfo = {
+  readonly declared: { readonly action: string; readonly public: boolean } | null;
+  readonly endpoint: string | null;
+  readonly keys: readonly InboundKeyInfo[];
+  readonly public: InboundPublic;
+};
+
 // A bundle as validate.ts takes it: relative path to file text.
 export type BundleFiles = Record<string, string>;
 
@@ -527,6 +540,12 @@ export interface KernelClient {
   // Issue #166, Owner only. Asks for an uninstall: resolves with the ticket
   // id; nothing changes until an Owner approves it in the inbox.
   requestUninstall(plugin: string, deleteData: boolean): Promise<{ approvalId: string }>;
+  // Issue #341, Owner only: the plugin's keys for calls from outside and
+  // its calls without a key. createInboundKey's secret is shown once.
+  getInbound?(plugin: string): Promise<InboundInfo>;
+  createInboundKey?(plugin: string, label: string): Promise<{ key: InboundKeyInfo; secret: string }>;
+  revokeInboundKey?(plugin: string, id: string): Promise<void>;
+  setInboundPublic?(plugin: string, enabled: boolean, origins: readonly string[]): Promise<InboundPublic>;
   // Sender identities (issue #258): the ones this user may use, and asking
   // an Owner to add one.
   listSenders(): Promise<readonly SenderIdentity[]>;
@@ -828,6 +847,18 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async requestUninstall(plugin, deleteData) {
       return (await call<{ ticket: { approvalId: string } }>("POST", `/plugins/${seg(plugin)}/uninstall`, { deleteData })).ticket;
+    },
+    async getInbound(plugin) {
+      return call<InboundInfo>("GET", `/plugins/${seg(plugin)}/inbound`);
+    },
+    async createInboundKey(plugin, label) {
+      return call<{ key: InboundKeyInfo; secret: string }>("POST", `/plugins/${seg(plugin)}/inbound/keys`, { label });
+    },
+    async revokeInboundKey(plugin, id) {
+      await call("DELETE", `/plugins/${seg(plugin)}/inbound/keys/${seg(id)}`, {});
+    },
+    async setInboundPublic(plugin, enabled, origins) {
+      return (await call<{ public: InboundPublic }>("POST", `/plugins/${seg(plugin)}/inbound/public`, { enabled, origins })).public;
     },
     async listKeptData() {
       return (await call<{ kept: KeptDataInfo[] }>("GET", "/kept-data")).kept;

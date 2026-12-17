@@ -818,12 +818,30 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     statements: [`ALTER TABLE contact_consents ADD COLUMN label TEXT`],
   },
   {
+    // Issue #341: calls from outside to a plugin's inbound action
+    // (inbound.ts). inbound_keys: the keys an Owner created per plugin, the
+    // secret itself in the vault (owner _kernel, name inbound:<plugin>:<id>);
+    // a revoked key's row and secret are deleted. inbound_public: calls
+    // without a key, on or off, and the origins allowed. inbound_answers:
+    // the answer to a key call with an Idempotency-Key, kept 24 hours
+    // ('running' while the action runs, so a repeat cannot run it twice).
+    // The limits count in form_counters, under keys starting with "h".
+    name: "0053_inbound",
+    statements: [
+      `CREATE TABLE inbound_keys (id TEXT PRIMARY KEY, plugin TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, last_used_at TEXT)`,
+      `CREATE INDEX inbound_keys_plugin ON inbound_keys (plugin)`,
+      `CREATE TABLE inbound_public (plugin TEXT PRIMARY KEY, enabled INTEGER NOT NULL, origins TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
+      `CREATE TABLE inbound_answers (plugin TEXT NOT NULL, key_id TEXT NOT NULL, idem_key TEXT NOT NULL, state TEXT NOT NULL, status INTEGER, body TEXT, expires_at INTEGER NOT NULL, PRIMARY KEY (plugin, key_id, idem_key))`,
+      `CREATE INDEX inbound_answers_expires ON inbound_answers (expires_at)`,
+    ],
+  },
+  {
     // Issue #343: every catalog bundle the kernel turned into an install or
     // upgrade ticket, by its bundle hash. Only the kernel's catalog path
     // writes it, never a caller's bundle. An installed plugin whose hash is
     // here follows the catalog; one whose earlier version's hash is here is
     // the workspace's own version, based on that catalog version (catalog.ts).
-    name: "0053_catalog",
+    name: "0054_catalog",
     statements: [
       `CREATE TABLE catalog_bundles (
         name TEXT NOT NULL,

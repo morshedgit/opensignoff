@@ -30,7 +30,8 @@
   ],
   "ratelimits": [
     { "name": "OS_FORM_CLIENT_GATE", "namespace_id": "13101", "simple": { "limit": 10, "period": 60 } },
-    { "name": "OS_FORM_GATE", "namespace_id": "13102", "simple": { "limit": 60, "period": 60 } }
+    { "name": "OS_FORM_GATE", "namespace_id": "13102", "simple": { "limit": 60, "period": 60 } },
+    { "name": "OS_INBOUND_GATE", "namespace_id": "13103", "simple": { "limit": 120, "period": 60 } }
   ],
   "send_email": [{ "name": "OS_EMAIL" }],
   "vars": {

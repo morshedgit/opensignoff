@@ -2756,6 +2756,59 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.equal(byId(installed, "plugins-tab-catalog").attrs.href, "#/catalog");
   });
 
+  // Issue #341: calls from outside on the plugin's own page.
+  test("an Owner sees where outside systems call a plugin, makes a key shown once, revokes one, and turns calls without a key on", async () => {
+    const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
+    const keys = [{ id: "0123456789abcdef", label: "Website", createdAt: "2026-12-01T09:00:00.000Z", createdBy: "u1", lastUsedAt: null as string | null }];
+    let pub = { enabled: false, origins: [] as string[], updatedAt: null, updatedBy: null };
+    const calls: unknown[] = [];
+    const client = {
+      me: async () => me,
+      listPlugins: async () => [{ name: "hooks", displayName: "Hooks", version: "1.0.0" }],
+      listKeptData: async () => [],
+      getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", scopes: ["inbound.receive"], ui: { pages: [] } }),
+      getPluginLog: async () => [],
+      getInbound: async () => ({ declared: { action: "hook", public: true }, endpoint: "https://example.com/_os/h/hooks", keys: [...keys], public: pub }),
+      createInboundKey: async (plugin: string, label: string) => (calls.push(["create", plugin, label]), { key: { ...keys[0], id: "fedcba9876543210", label }, secret: "osk_fedcba9876543210_" + "S".repeat(43) }),
+      revokeInboundKey: async (plugin: string, id: string) => (calls.push(["revoke", plugin, id]), keys.splice(0, 1), undefined),
+      setInboundPublic: async (plugin: string, enabled: boolean, origins: string[]) => (calls.push(["public", plugin, enabled, origins]), (pub = { ...pub, enabled, origins }), pub),
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [],
+      kernelContract: () => null,
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {});
+    const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
+    let view = await shell.render(parseHash("#/plugins/hooks"));
+    assert.equal(byId(view, "plugin-inbound"), undefined, "loaded only once the panel is open");
+    byId(view, "plugin-about").on.toggle!(true);
+    view = await shell.render(parseHash("#/plugins/hooks"));
+    assert.equal(textContent(byId(view, "inbound-endpoint")), "https://example.com/_os/h/hooks");
+    assert.match(textContent(byId(view, "inbound-keys")), /Website[\s\S]*never used/);
+    // A new key is shown once, until the Owner says it is copied.
+    await byId(view, "form-inbound-key-hooks").on.submit!({ label: " Booking tool " });
+    view = await shell.render(parseHash("#/plugins/hooks"));
+    assert.equal(textContent(byId(view, "inbound-new-key")), "osk_fedcba9876543210_" + "S".repeat(43));
+    await byId(view, "inbound-key-done").on.click!();
+    view = await shell.render(parseHash("#/plugins/hooks"));
+    assert.equal(byId(view, "inbound-new-key"), undefined, "never shown again");
+    // Revoke asks to confirm first.
+    await byId(view, "inbound-revoke-0123456789abcdef").on.click!();
+    view = await shell.render(parseHash("#/plugins/hooks"));
+    await byId(view, "inbound-revoke-now-0123456789abcdef").on.click!();
+    view = await shell.render(parseHash("#/plugins/hooks"));
+    assert.match(textContent(byId(view, "inbound-status")), /revoked/);
+    // Calls without a key, from the websites listed one per line.
+    assert.match(textContent(byId(view, "form-inbound-public-hooks")), /anyone visiting them can/);
+    await byId(view, "form-inbound-public-hooks").on.submit!({ enabled: true, origins: "https://www.example.com\r\n\r\n https://shop.example.com " });
+    view = await shell.render(parseHash("#/plugins/hooks"));
+    assert.match(textContent(byId(view, "inbound-status")), /allowed from 2 websites/);
+    assert.deepEqual(calls, [
+      ["create", "hooks", "Booking tool"],
+      ["revoke", "hooks", "0123456789abcdef"],
+      ["public", "hooks", true, ["https://www.example.com", "https://shop.example.com"]],
+    ]);
+  });
+
   // Issue #270: an app-store grid of plugin tiles.
   test("the Plugins grid: a plugin's icon, a tile of initials without one, name, version and badges", async () => {
     const kernel = await createFakeKernel();

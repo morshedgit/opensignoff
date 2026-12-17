@@ -14,8 +14,8 @@
 // - a preview records consent only for its own contacts.
 // The core keeps no double opt-in for any channel, so there is no
 // confirmation to send and no "confirmation-sent" answer to test.
-// The inbound endpoint (issue #341) is not built yet: its calls are not
-// covered here.
+// - issue #341: a call from outside to the plugin's inbound action may
+//   record consent; the same plugin's cron and event handler may not.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -65,6 +65,11 @@ export default {
     },
     sql(input: any, ctx: any) { return attempt(() => ctx.sql.exec(input.s).toArray()); },
     step(input: any, ctx: any) { return tryBoth(ctx, input.s, "workflow"); },
+    // Issue #341: the inbound action, run only by a call from outside.
+    async hook(req: any, ctx: any) {
+      const r = await attempt(() => ctx.env.CRM.recordConsent({ contactId: req.body.contactId, channel: "email", purpose: "marketing", text: "Yes, email me.", source: "site-hook" }));
+      return { body: { origin: ctx.origin, r } };
+    },
     start(input: any, ctx: any) { return attempt(() => ctx.env.WORKFLOWS.start("w", { s: input.s })); },
     target(input: any, ctx: any) { ctx.sql.exec("INSERT INTO targets (id) VALUES (?)", input.s); return { ok: true }; },
     // Run when a page is opened: a query, and a View's source.
@@ -95,7 +100,7 @@ function consentBundle(name: string, scopes = ["crm.consent.write", "workflows.r
   const b = bundle({
     name,
     scopes,
-    actions: ["call", "sql", "step", "start", "target", "peek", "look"],
+    actions: ["call", "sql", "step", "start", "target", "peek", "look", "hook"],
     worker: WORKER,
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL); CREATE TABLE targets (id TEXT NOT NULL);"],
     events: { subscribes: ["crm.contact.created"] },
@@ -103,6 +108,10 @@ function consentBundle(name: string, scopes = ["crm.consent.write", "workflows.r
   const m = JSON.parse(b["manifest.json"]);
   m.workflows = [{ name: "w", description: "Try consent from a step.", steps: [{ call: "step" }] }];
   m.crons = [{ name: "tick", schedule: "* * * * *", description: "Every minute." }];
+  // Issue #341: calls from outside reach `hook`.
+  m.scopes = [...m.scopes, "inbound.receive"];
+  m.inbound = { action: "hook" };
+  m.actions = m.actions.map((a: { name: string }) => (a.name === "hook" ? { ...a, inputSchema: { type: "object", additionalProperties: false, properties: { method: {}, path: {}, query: {}, contentType: {}, body: {}, auth: {}, idempotencyKey: {}, client: {} } } } : a));
   // A page's queries and a View's source are queries (the validator says so).
   m.actions = m.actions.map((a: { name: string }) =>
     a.name === "peek" ? { ...a, kind: "query", inputSchema: { type: "object", additionalProperties: false, properties: { id: { type: "string", maxLength: 100 } } } } : a.name === "look" ? { ...a, kind: "query" } : a,
@@ -243,6 +252,21 @@ describe("CRM.recordConsent and withdrawConsent", () => {
       }
     }
     for (const id of [wf, ev, cr]) assert.equal((await consentOf(id)).consent.marketing.email.status, "none");
+  });
+
+  test("issue #341: a call from outside to the inbound action may record consent (its cron and event handler may not, above)", async () => {
+    const id = await newContact(`inbound.${p}@example.com`);
+    const key = await A.post(`/plugins/${p}/inbound/keys`, { label: "Website" }, owner);
+    assert.equal(key.status, 201, JSON.stringify(key.body));
+    const res = (await k.post("/test/public-loopback", { path: `/_os/h/${p}/signup`, method: "POST", headers: { authorization: `Bearer ${key.body.secret}`, "content-type": "application/json" }, body: JSON.stringify({ contactId: id }) })).body;
+    const out = JSON.parse(Buffer.from(res.body, "base64").toString("utf8"));
+    assert.equal(res.status, 200, JSON.stringify(out));
+    assert.equal(out.origin, "inbound");
+    assert.equal(out.r.ok, true, JSON.stringify(out));
+    assert.equal(out.r.value.state, "recorded");
+    const c = await consentOf(id);
+    assert.equal(c.consent.marketing.email.valid, true);
+    assert.equal(c.consent.marketing.email.label, "site-hook");
   });
 
   test("a query or a View that runs when an Owner opens a page may not", async () => {

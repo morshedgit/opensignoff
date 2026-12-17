@@ -43,7 +43,7 @@ import { committedDigest, contractDigest } from "./gen-contract-digest.ts";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // Read only when SPIKE_ROUTES is "1", but none of them belongs in a deploy.
-export const TEST_ONLY = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_APPROVALS_LIST_LIMIT"] as const;
+export const TEST_ONLY = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_INBOUND_LIMITS", "TEST_APPROVALS_LIST_LIMIT"] as const;
 export const REQUIRED_SECRETS = ["VAULT_KEY", "SETUP_TOKEN"] as const;
 
 export type CheckOptions = { workersDev?: boolean; newWorker?: boolean };
@@ -69,7 +69,7 @@ export const DEFAULT_NAMES = {
   // Issue #262: the file store.
   bucket: "opensignoff-files",
   workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" } as Record<string, string>,
-  ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802" } as Record<string, string>,
+  ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" } as Record<string, string>,
 };
 
 // deploy.local.json: never committed (docs/public.md section 10). Every key

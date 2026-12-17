@@ -306,7 +306,7 @@ Published pages are served by the business's own site, not by opensignoff's addr
 - Default (fallback) mode: the site runs first. Only when it answers `404` to a `GET` or `HEAD` does the request go to opensignoff, and if opensignoff answers `404` too the visitor gets the site's own `404`. The site's pages always win: a page published at `/login` is never served. A new page needs no change to the site.
 - `/_os/*` always goes to opensignoff, for every method: form posts and page images.
 - Prefix mode, only for a site that never answers `404` (a single-page app serving `index.html` for every path): `withSignoff(site, { prefix: "/p/" })` forwards every path under `/p/` before the site runs, with the path unchanged, so a page is published at `/p/holidays`. Pages outside the prefix are not served.
-- `Cookie` and `Authorization` are deleted before forwarding, and every `Set-Cookie` is deleted from what comes back. The kernel ignores both on its own side as well (docs/public.md section 3).
+- `Cookie` is deleted before forwarding, and `Authorization` too except on `/_os/h/` (a key for a plugin's calls from outside, issue #341), and every `Set-Cookie` is deleted from what comes back. The kernel ignores both on its own side as well (docs/public.md section 3).
 - A path containing `//` is never forwarded: through a binding the local runtime collapses `//` to `/`, which would serve one page at two URLs. Under `/_os/` or the prefix the snippet answers its own `404`; elsewhere the site's own answer stands.
 - Cost: every `404` the site answers for a `GET` or `HEAD` is one extra call to opensignoff (bots probing `/wp-login.php` included). A site that cares can answer its known-bad paths itself before the snippet runs.
 

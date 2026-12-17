@@ -883,6 +883,12 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (!plugins.has(decodeURIComponent(match[1]))) return error(404, "plugin.unknown", "No such plugin.");
       return json(200, { log: [{ id: "l1", at: "2026-12-01T09:00:00.000Z", kind: "plugin.installed", message: "Installed after an Owner's sign-off.", data: null }], next: null });
     }
+    // Issue #341: the fake's plugins take no calls from outside; the real
+    // kernel's routes are tested in scripts/inbound.test.ts.
+    if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/inbound$/))) {
+      if (!plugins.has(decodeURIComponent(match[1]))) return error(404, "plugin.unknown", "No such plugin.");
+      return json(200, { declared: null, endpoint: null, keys: [], public: { enabled: false, origins: [], updatedAt: null, updatedBy: null } });
+    }
     // Issue #166: the fake keeps no data of uninstalled plugins and does not
     // uninstall; the real kernel's routes are tested in scripts/uninstall.test.ts.
     if (request.method === "GET" && path === "/api/kept-data") return json(200, { kept: [] });

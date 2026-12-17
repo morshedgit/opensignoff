@@ -167,8 +167,10 @@ export async function logOnce(env: KernelEnv, plugin: string, kind: string, mess
 // failed workflow. Pruning keeps them longer than the routine lines, and
 // `kinds` can ask for them alone.
 // A plugin that did not confirm a contact deletion (issue #163) is one too:
-// data it keeps about the deleted contact may remain.
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"] as const;
+// data it keeps about the deleted contact may remain. So is a call from
+// outside the plugin's inbound action failed or did not answer in time
+// (issue #341).
+export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed"] as const;
 
 // Issue #270: a plugin is "failing" on the Plugins grid while its log has a
 // failed workflow run or a failed approved action from the last day.

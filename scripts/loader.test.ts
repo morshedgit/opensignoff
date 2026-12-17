@@ -302,7 +302,8 @@ describe("only the stubs the granted scopes allow", () => {
 
   test("every method of every scope in scopes.json is implemented by its kernel stub", async () => {
     const name = uniqueName();
-    const all = SCOPES.map((sc) => sc.name);
+    // inbound.receive needs a manifest `inbound` and has no stub (scripts/inbound.test.ts).
+    const all = SCOPES.map((sc) => sc.name).filter((s) => s !== "inbound.receive");
     await install(bundle({ name, scopes: all, http: { allowedHosts: ["api.partner.test"] }, contactFields: [{ name: "x", title: "X", type: "text" }] }));
     const env = await act(name, "envKeys");
     const bindings = [...new Set(SCOPES.map((sc) => sc.binding).filter((b): b is string => b !== null))].sort();

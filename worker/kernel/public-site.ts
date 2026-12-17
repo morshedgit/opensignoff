@@ -12,13 +12,15 @@
 // - GET/HEAD /_os/c/<token>  a tracked link in an email (engagement.ts)
 // - GET/HEAD /_os/o/<token>  the open image in an HTML email (engagement.ts)
 // - POST /_os/p/<provider>   signed provider events (suppression.ts)
+// - GET/POST/OPTIONS /_os/h/<plugin>/<rest>  a call from outside to a
+//                           plugin's inbound action (inbound.ts)
 // - anything else           404, plain text
 //
 // Requests are classified on the raw URL path, before any database query: a
 // page path must be exactly a valid page path (contract pagePathProblem), so
 // a different spelling (case, a trailing slash, //, %-escapes, a dot) is never
-// mapped onto a page. No cookie or Authorization header is read or logged,
-// and no response sets a cookie.
+// mapped onto a page. No cookie is read or logged, and no response sets a
+// cookie. Authorization is read only for /_os/h/, by the kernel's key check.
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
@@ -28,6 +30,11 @@ import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from ".
 import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
 import { handleUnsubscribe } from "./unsubscribe.ts";
+import { handleInbound, INBOUND_PATH } from "./inbound.ts";
+
+// Issue #341: the Authorization value of a call to /_os/h/, by the request
+// the router gets (servePublic), so it travels beside the request.
+const AUTHORIZATION = new WeakMap<Request, string>();
 
 // The route table, each route marked content or control (public-routes.ts,
 // issue #335). A test compares it with what Hono registered
@@ -143,6 +150,15 @@ publicApp.post("/_os/p/:provider", async (c) => {
   return isProvider(m[1]) ? handleProviderEvents(c.req.raw, c.env, m[1]) : notFound();
 });
 
+// Issue #341: a call from outside to a plugin's inbound action. The
+// Authorization header was lifted out by servePublic before it was dropped,
+// and comes in through AUTHORIZATION, never as a header. HEAD (answered from
+// the GET handler) is 405 and runs nothing.
+const inbound = (c: { req: { raw: Request }; env: KernelEnv }) => handleInbound(c.req.raw, c.env, AUTHORIZATION.get(c.req.raw) ?? null);
+publicApp.get("/_os/h/*", (c) => inbound(c));
+publicApp.post("/_os/h/*", (c) => inbound(c));
+publicApp.options("/_os/h/*", (c) => inbound(c));
+
 publicApp.get("/*", async (c) => {
   const t = publicTarget(new URL(c.req.url).pathname);
   if (t?.kind !== "page") return notFound();
@@ -179,6 +195,11 @@ export async function servePublic(request: Request, env: KernelEnv, ctx: Executi
   headers.delete("cookie");
   headers.delete("authorization");
   const stripped = new Request(request, { headers });
+  // Issue #341: only a call to a plugin's inbound endpoint keeps its
+  // Authorization value, for the kernel's key check; no handler reads it
+  // as a header, and the plugin never sees it.
+  const authorization = request.headers.get("authorization");
+  if (authorization !== null && new URL(request.url).pathname.startsWith(INBOUND_PATH)) AUTHORIZATION.set(stripped, authorization);
   let res: Response;
   try {
     res = await publicApp.fetch(stripped, env, ctx);
