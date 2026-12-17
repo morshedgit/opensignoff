@@ -33,6 +33,7 @@ import { effectiveScopes, knownTrigger, linkTrackingText, openTrackingText, trig
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
+import { usedByLines, worksWithLines } from "./uses-lines.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
 
@@ -129,6 +130,7 @@ function installLines(p: Record<string, unknown>): string[] | null {
     // Issue #324: each in plain words, with its key.
     ...(triggers.length ? [`Trigger events (it sends each time one happens): ${triggers.map(triggerEventText).join("; ")}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
+    ...worksWithLines(p.worksWith),
     "Its code is shown in the inbox.",
   ];
 }
@@ -227,6 +229,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
         ...(typeof p.activeSendApprovals === "number" ? [`It ends ${String(p.activeSendApprovals)} active send approval(s); nothing more is sent under them.`] : []),
         `Keys removed: ${list(creds)}`,
         ...(pages.length ? [`Pages taken down: ${list(pages)}`] : []),
+        ...usedByLines(p.usedBy),
       );
       break;
     }

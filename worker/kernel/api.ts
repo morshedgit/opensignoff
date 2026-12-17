@@ -50,6 +50,7 @@ import { declaredFileFields, fileFieldConditions, fileFieldsView, fileFilters, s
 import { mountActions } from "./mounts.ts";
 import { deleteKeptData, requestUninstall } from "./uninstall.ts";
 import { catalogEntries, catalogSource, requestFromCatalog } from "./catalog.ts";
+import { usedByOf, worksWith } from "./uses.ts";
 import { schemaRefusal } from "./schema.ts";
 import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
 import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, listLimit, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
@@ -295,6 +296,10 @@ async function pluginPage(name: string, env: KernelEnv): Promise<PluginPage | nu
 route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
   const page = await pluginPage(c.req.param("name")!, c.env);
   if (!page) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  // Issue #349: the plugins it works with and the installed plugins that use
+  // it, from the installed manifests.
+  const list = await installedPlugins(c.env);
+  const self = list.find((p) => p.name === page.name);
   return c.json({
     name: page.name,
     displayName: page.displayName,
@@ -303,6 +308,8 @@ route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
     ...(c.get("user").role === "owner" ? { scopes: page.scopes } : {}),
     icon: iconUrl({ name: page.name, version: page.version, icon: page.icon }),
     ui: page.ui,
+    worksWith: self ? await worksWith(c.env, self.manifest) : [],
+    usedBy: usedByOf(page.name, list),
   });
 });
 

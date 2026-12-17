@@ -2,7 +2,7 @@
 
 Email one segment with one template. Prepare copies the template's subject, HTML and plain text and the segment's current members onto the campaign, one approval covers everyone on it, and Send mails them in batches of 50 while progress shows on the campaign and in Activity. Each person's result (sent, skipped, failed) and the deliveries, clicks, bounces and opens the kernel reports are listed on the campaign.
 
-It reads templates from the `templates` plugin (`templates.template`) and segments from the `segments` plugin (`segments.segment`), so install those first.
+It reads templates from the `templates` plugin (`templates.template`) and segments from the `segments` plugin (`segments.segment`). Its manifest lists both as required (`uses`); it can be installed before them, and works once they are installed too.
 
 ## Permissions
 - `store.write`: keeps campaigns as items in the store and reads the linked templates and segments.

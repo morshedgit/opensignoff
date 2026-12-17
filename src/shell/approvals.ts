@@ -41,7 +41,7 @@
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
 import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem, ShellApprovalSummary } from "./client.ts";
+import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -52,6 +52,7 @@ import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
+import { usedByChanges } from "./uses-words.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
@@ -109,6 +110,9 @@ export class ApprovalInbox {
   // render after a decision or an error leaves them as they were.
   readonly #lines = new Set<string>();
   readonly #panels = new Map<string, boolean>();
+  // Issue #349: the outcome of a catalog request made from a card, by
+  // "<approval id>:<plugin>".
+  readonly #offerNotes = new Map<string, { text: string; error: boolean }>();
 
   constructor(opts: InboxOptions) {
     this.#opts = opts;
@@ -356,6 +360,7 @@ export class ApprovalInbox {
           a.comment ? h("dl", { class: "meta" }, h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))) : null,
           direct ? h("dl", { class: "meta", id: `requested-by-${id}` }, h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))) : null,
           gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin", id),
+          a.state === "pending" && !readOnly ? this.#catalogOffers(a) : null,
           hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
           email?.warnings,
           // A person who asked for it, or ran the action, and is now disabled
@@ -421,6 +426,38 @@ export class ApprovalInbox {
           )
         : null,
     );
+  }
+
+  // Issue #349: on an install or update card, a button for each plugin it
+  // works with that is not installed, the catalog has, and no install of it
+  // waits for: it asks for that plugin's own install, a ticket of its own.
+  #catalogOffers(a: ShellApproval): VNode | null {
+    const p = a.payload;
+    if ((p?.kind !== "plugin_install" && p?.kind !== "plugin_upgrade") || !isWorksWith(p.worksWith)) return null;
+    const offers = p.worksWith.filter((u) => u.catalog && !u.installed && !u.waiting);
+    const notes = p.worksWith.map((u) => [u.plugin, this.#offerNotes.get(`${a.approvalId}:${u.plugin}`)] as const).filter(([, n]) => n !== undefined);
+    if (!offers.length && !notes.length) return null;
+    return h(
+      "div",
+      { class: "catalog-offers", id: `catalog-offers-${a.approvalId}` },
+      notes.map(([plugin, n]) => h("p", { class: n!.error ? "notice error" : "notice", role: n!.error ? "alert" : null, id: `catalog-offer-note-${plugin}` }, n!.text)),
+      offers.length ? h("p", { class: "muted" }, "Each plugin is its own install, with its own sign-off in Approvals.") : null,
+      offers.map((u) =>
+        hOn("button", { type: "button", id: `catalog-offer-${u.plugin}` }, { click: () => this.requestFromCatalog(a.approvalId, u.plugin) }, `Request ${u.plugin} from the catalog too`),
+      ),
+    );
+  }
+
+  // Public so tests can drive it the same way the DOM applier does.
+  async requestFromCatalog(approvalId: string, plugin: string): Promise<void> {
+    const key = `${approvalId}:${plugin}`;
+    try {
+      await this.#opts.client.requestFromCatalog(plugin);
+      this.#offerNotes.set(key, { text: `Requested ${plugin} from the catalog. Its install waits for its own sign-off in Approvals.`, error: false });
+    } catch (err) {
+      this.#offerNotes.set(key, { text: `Could not request ${plugin}: ${errorMessage(err)}`, error: true });
+    }
+    this.#opts.onChange();
   }
 
   // Public so tests can drive it the same way the DOM applier does.
@@ -746,6 +783,9 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       const hidden = hiddenLines(p.next);
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
       if (p.kind === "plugin_install" && p.keptData !== undefined) out.push(...keptDataProblems(p.keptData));
+      // Issue #349: read while the ticket waits.
+      if (p.worksWith !== undefined && !isWorksWith(p.worksWith)) out.push("Which plugins it works with is not known.");
+      if (p.kind === "plugin_upgrade" && p.usesLosses !== undefined && !isLosses(p.usesLosses)) out.push("What the update takes from the plugins that use it is not known.");
       return out;
     }
     case "plugin_uninstall": {
@@ -753,6 +793,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.livePages) || !p.livePages.every(isStr) || typeof p.pendingTickets !== "number" || typeof p.runningWorkflows !== "number" || !Array.isArray(p.credentials) || !p.credentials.every(isStr)) {
         return ["What the uninstall would stop is not known."];
       }
+      if (p.usedBy !== undefined && !isUsedBy(p.usedBy)) return ["Which installed plugins use it is not known."];
       if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${one(p.installedVersion ?? "none")}). Reject it and ask again.`];
       return [];
     }
@@ -826,6 +867,130 @@ function catalogNotice(c: CatalogLabel): VNode {
   );
 }
 
+// Issue #349: plugin dependencies, as the kernel reads them.
+const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr);
+function isWorksWith(v: unknown): v is WorksWithEntry[] {
+  return Array.isArray(v) && v.every((u) => isObj(u) && isStr(u.plugin) && PLUGIN_NAME.test(u.plugin) && strOrNull(u.displayName) && typeof u.installed === "boolean" && strOrNull(u.version) && typeof u.required === "boolean" && isStrList(u.kinds) && isStrList(u.events) && typeof u.catalog === "boolean" && typeof u.waiting === "boolean");
+}
+const isUsedByEntry = (u: unknown): u is UsedByEntry => isObj(u) && isStr(u.plugin) && PLUGIN_NAME.test(u.plugin) && isStr(u.displayName) && typeof u.required === "boolean" && isStrList(u.kinds) && isStrList(u.events);
+const isUsedBy = (v: unknown): v is UsedByEntry[] => Array.isArray(v) && v.every(isUsedByEntry);
+const isLosses = (v: unknown): v is UsesLossEntry[] => Array.isArray(v) && v.every((u) => isUsedByEntry(u) && Array.isArray((u as Record<string, unknown>).fields) && ((u as Record<string, unknown>).fields as unknown[]).every((f) => isObj(f) && isStr(f.kind) && isStr(f.field)));
+const nameList = (xs: readonly string[]) => xs.map((x, i) => [i ? ", " : "", h("code", {}, one(x))]);
+
+// What a plugin uses of another, in a line: its kinds and events.
+function usesWhat(kinds: readonly string[], events: readonly string[]): Child[] {
+  const parts: Child[] = [];
+  if (kinds.length) parts.push(kinds.length === 1 ? "the kind " : "the kinds ", nameList(kinds));
+  if (events.length) parts.push(kinds.length ? "; " : "", events.length === 1 ? "the event " : "the events ", nameList(events));
+  return parts;
+}
+
+// A plugin by its id, with the name it shows for itself (plugin text).
+const pluginNamed = (plugin: string, displayName: string | null): Child[] => (displayName && displayName !== plugin ? [one(displayName), " (", h("code", {}, one(plugin)), ")"] : [h("code", {}, one(plugin))]);
+
+// The install and update cards' "Works with": each plugin it uses, whether
+// it is installed and whether it is required. A required one that is not
+// installed is said plainly; the install is still allowed.
+export function worksWithView(list: readonly WorksWithEntry[]): VNode | null {
+  if (!list.length) return null;
+  const missing = list.filter((u) => u.required && !u.installed);
+  return h(
+    "section",
+    { class: "works-with", id: "works-with" },
+    h("h3", {}, "Works with"),
+    missing.length
+      ? h(
+          "p",
+          { class: "notice error", role: "alert", id: "works-with-missing" },
+          `Required and not installed: ${missing.map((u) => u.plugin).join(", ")}. This plugin cannot do its job until ${missing.length === 1 ? "that plugin is" : "those plugins are"} installed too. You can still approve this first: the order does not matter.`,
+        )
+      : null,
+    h(
+      "ul",
+      {},
+      list.map((u) =>
+        h(
+          "li",
+          { id: `works-with-${u.plugin}`, class: u.required && !u.installed ? "flag" : null },
+          pluginNamed(u.plugin, u.displayName),
+          ": ",
+          u.installed ? `installed${u.version ? ` (version ${one(u.version)})` : ""}` : u.waiting ? "not installed; its install waits for sign-off" : "not installed",
+          u.required ? ", required" : ", optional",
+          u.kinds.length || u.events.length ? [". It uses ", usesWhat(u.kinds, u.events)] : "",
+          ".",
+        ),
+      ),
+    ),
+  );
+}
+
+// Issue #349: a plugin's "Works with" and "Used by" line, on its own page and
+// on the Catalog tab. Entries that are not in a known shape are left out.
+type RelationEntry = { plugin: string; displayName: string | null; required: boolean; installed?: boolean };
+const isRelation = (u: unknown): u is RelationEntry => isObj(u) && isStr(u.plugin) && PLUGIN_NAME.test(u.plugin) && strOrNull(u.displayName) && typeof u.required === "boolean" && (u.installed === undefined || typeof u.installed === "boolean");
+export function relationsLine(id: string, worksWith: unknown, usedBy: unknown): VNode | null {
+  const works = Array.isArray(worksWith) ? worksWith.filter(isRelation) : [];
+  const users = Array.isArray(usedBy) ? usedBy.filter(isRelation) : [];
+  if (!works.length && !users.length) return null;
+  const item = (u: RelationEntry, notes: string[]) => [pluginNamed(u.plugin, u.displayName), notes.length ? ` (${notes.join(", ")})` : ""];
+  return h(
+    "p",
+    { class: "muted relations", id },
+    works.length ? ["Works with: ", works.map((u, i) => [i ? ", " : "", item(u, [u.installed ? "installed" : "not installed", ...(u.required ? ["required"] : [])])]), "."] : null,
+    users.length ? [works.length ? " " : "", "Used by: ", users.map((u, i) => [i ? ", " : "", item(u, [...(u.required ? ["requires it"] : []), ...(u.installed === false ? ["not installed"] : [])])]), "."] : null,
+  );
+}
+
+// The update card: what the installed plugins that use this one lose.
+function usesLossesView(list: readonly UsesLossEntry[]): VNode | null {
+  if (!list.length) return null;
+  return h(
+    "section",
+    { class: "uses-losses", id: "uses-losses" },
+    h("p", { class: "notice error", role: "alert" }, "This update removes what other installed plugins use. What they already had approved keeps its frozen copies; from now on they cannot find what is removed."),
+    h(
+      "ul",
+      {},
+      list.map((u) =>
+        h(
+          "li",
+          { id: `uses-loss-${u.plugin}` },
+          pluginNamed(u.plugin, u.displayName),
+          u.required ? " (requires this plugin)" : "",
+          " loses ",
+          [
+            ...u.kinds.map((k) => ["the kind ", h("code", {}, one(k))]),
+            ...u.fields.map((f) => ["the field ", h("code", {}, one(f.field)), " of ", h("code", {}, one(f.kind)), " (removed or renamed)"]),
+            ...u.events.map((e) => ["the event ", h("code", {}, one(e))]),
+          ].map((part, i) => [i ? "; " : "", part]),
+          ".",
+        ),
+      ),
+    ),
+  );
+}
+
+// The uninstall card: the installed plugins that use this one. A plugin that
+// requires it is said first, before the Owner confirms.
+function usedByView(list: readonly UsedByEntry[]): VNode | null {
+  if (!list.length) return null;
+  const required = list.filter((u) => u.required);
+  return h(
+    "section",
+    { class: "used-by", id: "used-by" },
+    required.length
+      ? h("p", { class: "notice error", role: "alert", id: "used-by-required" }, `Required by ${required.map((u) => u.plugin).join(", ")}: ${required.length === 1 ? "that plugin cannot do its" : "those plugins cannot do their"} job without this one.`)
+      : null,
+    h("p", {}, "Installed plugins that use it:"),
+    h(
+      "ul",
+      {},
+      list.map((u) => h("li", { id: `used-by-${u.plugin}` }, pluginNamed(u.plugin, u.displayName), u.required ? " (requires it)" : "", u.kinds.length || u.events.length ? [": ", usesWhat(u.kinds, u.events)] : "")),
+    ),
+    h("p", {}, usedByChanges(list)),
+  );
+}
+
 function isRollback(v: unknown): v is RollbackLabel {
   return isObj(v) && isStr(v.restoredVersion) && isStr(v.fromVersion) && Array.isArray(v.newerMigrations) && v.newerMigrations.every(isStr);
 }
@@ -887,7 +1052,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
         byAuthor(author, "the title, labels and contents below", h("h3", { class: "plugin-title" }, reveal(String(p.title))), (Array.isArray(p.items) ? p.items : []).map(itemView)),
       );
     case "plugin_install": {
-      const view = isObj(p.keptData) ? h("div", {}, keptDataView(p.keptData), bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
+      const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
+      const view = isObj(p.keptData) || works ? h("div", {}, isObj(p.keptData) ? keptDataView(p.keptData) : null, works, bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
       return isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), view) : view;
     }
     case "plugin_uninstall":
@@ -898,7 +1064,11 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       return backupDestinationView(p);
     case "plugin_upgrade": {
       const s = isObj(p.sendApprovals) && isCount(p.sendApprovals.stay) && isCount(p.sendApprovals.end) ? p.sendApprovals : null;
-      const files = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, approvalId);
+      const bundle = bundleView(p.installed, p.next, isRollback(p.rollback) ? p.rollback : undefined, approvalId);
+      // Issue #349: what the plugins that use it lose, then what it uses.
+      const losses = isLosses(p.usesLosses) ? usesLossesView(p.usesLosses) : null;
+      const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
+      const files = losses || works ? h("div", {}, losses, works, bundle) : bundle;
       const view = isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), files) : files;
       if (!s || s.stay + s.end === 0) return view;
       return h(
@@ -1339,6 +1509,9 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
   return h(
     "div",
     { class: "payload" },
+    // Issue #349: the plugins that use it, first, so a required one is read
+    // before the decision.
+    isUsedBy(p.usedBy) ? usedByView(p.usedBy) : null,
     h("p", {}, "If you approve, opensignoff uninstalls this plugin:"),
     h(
       "ul",

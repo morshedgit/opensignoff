@@ -65,7 +65,8 @@ describe("the package tree", () => {
     const catalogNames = readdirSync(join(ROOT, "catalog"));
     for (const n of catalogNames) assert.ok(tree.includes(`catalog/${n}/manifest.json`) && tree.includes(`catalog/${n}/README.md`), `catalog/${n} is in the package`);
     assert.ok(!tree.some((p) => /^catalog\/[^/]+\/tests\//.test(p)), "no catalog tests in the package");
-    assert.ok(read("worker/index.js").includes("opensignoff catalog"), "the Worker embeds the catalog");
+    // In index.js or a shared chunk: the approval cards read it too (issue #349).
+    assert.ok(tree.filter((p) => /^worker\/[^/]+\.js$/.test(p)).some((p) => read(p).includes("opensignoff catalog")), "the Worker embeds the catalog");
     assert.ok(!tree.some((p) => p.endsWith(".map")), "no source maps");
     for (const p of tree.filter((f) => !f.endsWith(".wasm"))) assert.ok(!read(p).includes(String.fromCharCode(13)), `${p} has CR line endings`);
     assert.deepEqual(filesWithCR(PKG), [], "filesWithCR finds no CR in the package");
