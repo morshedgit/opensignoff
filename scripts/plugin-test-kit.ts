@@ -31,7 +31,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // to startKernel: for example PUBLIC_ORIGIN for a plugin that publishes
 // pages, and a Worker name and private dev registry so a stand-in business
 // site can bind to the kernel's PublicSite entrypoint (issue #80).
-export async function pluginTestKernel(name: string, opts: { timeScale?: number; vars?: Record<string, string>; workerName?: string; registry?: string } = {}) {
+// `bundle` (issue #343): a bundle read elsewhere, such as a catalog plugin's
+// (scripts/catalog-kit.ts); `name` is then its manifest name.
+export async function pluginTestKernel(name: string, opts: { timeScale?: number; vars?: Record<string, string>; workerName?: string; registry?: string; bundle?: Bundle } = {}) {
   const vars: Record<string, string> = { ...opts.vars };
   if (opts.timeScale !== undefined) vars.TEST_TIME_SCALE = String(opts.timeScale);
   const k: Started = await startKernel({ vars, name: opts.workerName, registry: opts.registry });
@@ -40,7 +42,7 @@ export async function pluginTestKernel(name: string, opts: { timeScale?: number;
   const staff = await A.addUser(owner, "staff", "front-desk@example.test");
   // A marketing email needs the business name and address.
   await setBusiness(A, owner);
-  const bundle: Bundle = readPluginBundle(name);
+  const bundle: Bundle = opts.bundle ?? readPluginBundle(name);
 
   // Polls until `fn` returns something truthy.
   async function until<T>(what: string, fn: () => Promise<T | null | undefined | false>, ms = 15_000): Promise<T> {

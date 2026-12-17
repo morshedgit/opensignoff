@@ -1,0 +1,485 @@
+{
+  "contractVersion": "0.7",
+  "name": "segments",
+  "displayName": "Segments",
+  "version": "4.3.0",
+  "description": "Groups of contacts: people you list by email, plus everyone matching tags and recent activity. Each segment shows its members right now.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "crm.contacts.read",
+    "crm.timeline.read",
+    "events.subscribe"
+  ],
+  "events": {
+    "subscribes": [
+      "crm.contact.deleted"
+    ]
+  },
+  "store": {
+    "kinds": [
+      {
+        "name": "segment",
+        "title": "Segment",
+        "plural": "Segments",
+        "description": "Members are the people you listed plus, when any rule is set, every contact matching all the rules.",
+        "menu": {
+          "section": "Marketing",
+          "order": 30
+        },
+        "list": {
+          "view": "table",
+          "card": "segmentCards",
+          "empty": "segment-empty",
+          "columns": [
+            "memberCount",
+            "description"
+          ],
+          "actions": [
+            "countMembers"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "memberCount",
+            "description"
+          ],
+          "actions": [
+            "changePeople",
+            "countMembers"
+          ],
+          "groups": [
+            {
+              "title": "Rules: also include everyone who…",
+              "fields": [
+                "tags",
+                "eventKind",
+                "eventSource",
+                "withinDays",
+                "eventAbsent"
+              ],
+              "open": true
+            }
+          ],
+          "related": [
+            {
+              "title": "Members",
+              "source": "segmentPeople",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "how",
+                  "label": "Why",
+                  "format": "badge"
+                },
+                {
+                  "field": "tags",
+                  "label": "Tags"
+                }
+              ],
+              "empty": "No one is in this segment yet. Use Add or remove people, or set a rule."
+            }
+          ],
+          "code": [
+            "contactIds"
+          ]
+        },
+        "fields": [
+          {
+            "name": "description",
+            "title": "Description",
+            "type": "longtext"
+          },
+          {
+            "name": "memberCount",
+            "title": "Members",
+            "type": "number",
+            "description": "Members at the last count. Count members now updates it."
+          },
+          {
+            "name": "contactIds",
+            "title": "Listed contacts",
+            "type": "json",
+            "description": "People always in the segment. Use Add or remove people instead of editing this."
+          },
+          {
+            "name": "tags",
+            "title": "Has all these tags",
+            "type": "text",
+            "max": 500,
+            "description": "Comma-separated, for example: newsletter, vip."
+          },
+          {
+            "name": "eventKind",
+            "title": "Did this",
+            "type": "text",
+            "max": 100,
+            "description": "Leave empty for none. For example: Sent a form (form.sent), Clicked an email link (email.clicked), Opened an email (email.opened)."
+          },
+          {
+            "name": "eventSource",
+            "title": "Through this tool",
+            "type": "text",
+            "max": 40,
+            "description": "Optional, for example landing-pages or campaigns. Empty: any."
+          },
+          {
+            "name": "withinDays",
+            "title": "In the last N days",
+            "type": "number",
+            "min": 1,
+            "description": "Empty: ever."
+          },
+          {
+            "name": "eventAbsent",
+            "title": "Has NOT done it",
+            "type": "boolean"
+          }
+        ],
+        "stats": [
+          "stat-segments",
+          "stat-people"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "countMembers",
+      "kind": "command",
+      "title": "Count members now",
+      "description": "Work out the members right now and keep the count on the segment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "createSegment",
+      "kind": "command",
+      "title": "Create the segment",
+      "description": "Make a segment from a list of emails and optional rules, and count it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "emails": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "tags": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "eventKind": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "eventSource": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "withinDays": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "eventAbsent": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "changeListed",
+      "kind": "command",
+      "title": "Update the list",
+      "description": "Add people to a segment's list, or take them off, by email. People who match its rules stay in.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segment",
+          "emails",
+          "mode"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "The segment's name or id."
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentStats",
+      "kind": "query",
+      "title": "Segment totals",
+      "description": "How many segments there are and how many different people they reach right now.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "listSegments",
+      "kind": "query",
+      "title": "List segments",
+      "description": "Every segment with its members right now and its rules.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "segmentMembers",
+      "kind": "query",
+      "title": "Segment members",
+      "description": "The contact ids in a segment right now, and how many.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segmentId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "addContacts",
+      "kind": "command",
+      "title": "Add contacts by email",
+      "description": "Add contacts to a segment's list by email, separated by commas, spaces or new lines.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segmentId",
+          "emails"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "removeContacts",
+      "kind": "command",
+      "title": "Remove contacts by email",
+      "description": "Remove contacts from a segment's list by email. Contacts that match its rules stay in.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segmentId",
+          "emails"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentPeople",
+      "kind": "query",
+      "title": "Members",
+      "description": "Everyone in this segment now: listed people first, then those matching the rules, up to 500.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "changePeople",
+      "kind": "command",
+      "title": "Add or remove people",
+      "description": "Add people to this segment's list by email, or take them off it. People who match a rule stay in while they match it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "input": [
+        {
+          "name": "change",
+          "title": "Change",
+          "type": "choice",
+          "options": [
+            "Add them",
+            "Remove them"
+          ],
+          "required": true
+        },
+        {
+          "name": "emails",
+          "title": "Email addresses",
+          "type": "longtext",
+          "max": 20000,
+          "required": true,
+          "description": "One per line, or separated by commas."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "change",
+          "emails"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "Add them",
+              "Remove them"
+            ]
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentCards",
+      "kind": "query",
+      "title": "Segment cards",
+      "description": "Each segment's card: live member count, tag and activity rules, and listed contacts.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no segments yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

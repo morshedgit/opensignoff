@@ -128,6 +128,29 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE business_identity(id INTEGER PRIMARY KEY CHECK(id = 1),name TEXT NOT NULL,address TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
  },
+ "catalog_bundles": {
+  "columns": [
+   ["name", "TEXT", 1, null, 1, 0],
+   ["hash", "TEXT", 1, null, 2, 0],
+   ["version", "TEXT", 1, null, 0, 0],
+   ["recorded_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_catalog_bundles_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["name", 0],
+     ["hash", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE catalog_bundles(name TEXT NOT NULL,hash TEXT NOT NULL,version TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(name,hash))"
+ },
  "consents": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],

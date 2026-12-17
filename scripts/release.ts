@@ -22,6 +22,8 @@
 //   shell/                the admin shell built with base /_os/app/, and
 //                         contract-digest.txt
 //   contract/v0/          the plugin contract, as in this repo
+//   catalog/              the plugin catalog (issue #343): proposed plugins, each
+//                         with its README; data only, the kernel embeds its own copy
 //   config/required.json  what the kernel needs in the site's wrangler.jsonc
 //   LICENSE, THIRD-PARTY-LICENSES.txt
 //
@@ -32,12 +34,13 @@
 // replaced by a module whose switch is always off). The build fails when
 // anything imports one of them.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EMBED_PREFIX } from "../worker/kernel/env.ts";
 import { SHELL_BASE } from "../worker/kernel/host-dispatch.ts";
+import { CATALOG_DIR, writeCatalogModule } from "./catalog.ts";
 import { committedDigest, contractDigest } from "./gen-contract-digest.ts";
 import { readWranglerConfig, TEST_ONLY } from "./predeploy-check.ts";
 
@@ -270,6 +273,18 @@ function copyText(from: string, to: string): void {
   writeFileSync(to, readFileSync(from, "utf8").replace(/\r\n/g, "\n"));
 }
 
+// The catalog: text with LF line endings, an icon.png byte for byte, no tests/.
+function copyCatalog(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const name of readdirSync(from)) {
+    if (name === "tests") continue;
+    const p = join(from, name);
+    if (statSync(p).isDirectory()) copyCatalog(p, join(to, name));
+    else if (name.endsWith(".png")) copyFileSync(p, join(to, name));
+    else copyText(p, join(to, name));
+  }
+}
+
 // The output folder is emptied first, so it must not be the repo, a folder
 // above it, or a folder holding anything but an earlier package build.
 export function outProblem(out: string): string | null {
@@ -302,7 +317,8 @@ export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT), opts: 
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
-  // The kernel.
+  // The kernel, with the catalog as data (issue #343, scripts/catalog.ts).
+  writeCatalogModule();
   const worker = join(out, "worker");
   const result = await bundleWorker(ENTRIES, worker);
   const outputs = Object.entries(result.metafile!.outputs);
@@ -327,6 +343,10 @@ export async function buildPackage(out: string = join(ROOT, DEFAULT_OUT), opts: 
   writeFileSync(join(out, "config/required.json"), JSON.stringify(requiredConfig(await readWranglerConfig(), classes, digest), null, 2) + "\n");
   for (const dir of ["bin", "lib", "astro"]) copyText(join(ROOT, "package", dir), join(out, dir));
   copyText(join(ROOT, "LICENSE"), join(out, "LICENSE"));
+  // The catalog's folders as they are in the repository, READMEs included
+  // and each plugin's own tests left out; the kernel reads only its copy in
+  // worker/. No catalog/ folder: none in the package either.
+  if (existsSync(join(ROOT, CATALOG_DIR))) copyCatalog(join(ROOT, CATALOG_DIR), join(out, CATALOG_DIR));
 
   const pkg = {
     name: "opensignoff",

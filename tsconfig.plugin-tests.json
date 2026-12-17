@@ -15,5 +15,5 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts/fixtures/*/tests/**/*.ts"]
+  "include": ["scripts/fixtures/*/tests/**/*.ts", "catalog/*/tests/**/*.ts"]
 }

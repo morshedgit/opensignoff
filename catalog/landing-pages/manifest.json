@@ -1,0 +1,323 @@
+{
+  "contractVersion": "0.7",
+  "name": "landing-pages",
+  "displayName": "Landing Pages",
+  "version": "4.5.0",
+  "description": "Pages for your public site, with forms that add people to your contacts. A page goes live when you approve it; automations on its form live in the Automations plugin.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.publish",
+    "crm.contacts.read",
+    "events.subscribe",
+    "crm.fields.write"
+  ],
+  "events": {
+    "subscribes": [
+      "form.sent",
+      "crm.contact.deleted"
+    ]
+  },
+  "contactFields": [
+    {
+      "name": "firstSource",
+      "title": "First source (utm_source)",
+      "type": "text",
+      "description": "utm_source of the first landing-page visit that sent a form."
+    },
+    {
+      "name": "latestCampaign",
+      "title": "Latest campaign (utm_campaign)",
+      "type": "text",
+      "description": "utm_campaign of the most recent landing-page form post."
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "page",
+        "title": "Page",
+        "plural": "Pages",
+        "description": "A page for the public site: its path, title and whole HTML document, and the form settings if it has a form.",
+        "menu": {
+          "section": "Marketing",
+          "order": 50
+        },
+        "list": {
+          "view": "cards",
+          "card": "pageCards",
+          "empty": "page-empty",
+          "status": "status",
+          "columns": [
+            "path",
+            "title"
+          ],
+          "actions": [
+            "publishPage",
+            "unpublishPage"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "path",
+            "status",
+            "hasForm"
+          ],
+          "groups": [
+            {
+              "title": "Page",
+              "fields": [
+                "title"
+              ],
+              "open": true
+            },
+            {
+              "title": "Form settings",
+              "fields": [
+                "consentText",
+                "thanksPath"
+              ]
+            }
+          ],
+          "actions": [
+            "publishPage",
+            "unpublishPage"
+          ],
+          "related": [
+            {
+              "title": "Sign-ups by day",
+              "source": "pageSignups",
+              "columns": [
+                {
+                  "field": "day",
+                  "label": "Day",
+                  "format": "date"
+                },
+                {
+                  "field": "signups",
+                  "label": "Sign-ups",
+                  "format": "number"
+                }
+              ],
+              "empty": "No sign-ups on this page in the last 30 days."
+            }
+          ],
+          "view": "page-preview",
+          "code": [
+            "html",
+            "tags",
+            "approvalId"
+          ]
+        },
+        "fields": [
+          {
+            "name": "path",
+            "title": "Path",
+            "type": "text",
+            "required": true,
+            "max": 200,
+            "description": "Where it is served, for example /offer. Lowercase letters, digits, - and /."
+          },
+          {
+            "name": "title",
+            "title": "Page title",
+            "type": "text",
+            "required": true,
+            "max": 200
+          },
+          {
+            "name": "html",
+            "title": "HTML document",
+            "type": "html",
+            "required": true,
+            "max": 200000
+          },
+          {
+            "name": "hasForm",
+            "title": "Has a form",
+            "type": "boolean",
+            "description": "On when the page has a form that posts to /_os/f + its path."
+          },
+          {
+            "name": "consentText",
+            "title": "Consent text",
+            "type": "longtext",
+            "max": 500,
+            "description": "The exact words next to the consent checkbox. Needed to record marketing consent."
+          },
+          {
+            "name": "tags",
+            "title": "Tags for new contacts",
+            "type": "json",
+            "description": "A JSON array of up to 10 tags."
+          },
+          {
+            "name": "thanksPath",
+            "title": "Thank-you page path",
+            "type": "text",
+            "max": 200
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "draft",
+              "pending_approval",
+              "live",
+              "rejected",
+              "taken_down"
+            ]
+          },
+          {
+            "name": "approvalId",
+            "title": "Approval id",
+            "type": "text"
+          }
+        ],
+        "stats": [
+          "stat-signups",
+          "stat-live",
+          "stat-total"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "publishPage",
+      "kind": "command",
+      "title": "Ask to publish",
+      "description": "Ask to publish this page exactly as stored. Nothing goes live until an Owner approves it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "unpublishPage",
+      "kind": "command",
+      "title": "Take down now",
+      "description": "Take this page down at once.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "pagePreview",
+      "kind": "query",
+      "title": "Preview",
+      "description": "The page's HTML as it will be served.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "pageStats",
+      "kind": "query",
+      "title": "Sign-up totals",
+      "description": "Form sign-ups this week and in all, and live pages.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "pageSignups",
+      "kind": "query",
+      "title": "Sign-ups by day",
+      "description": "How many people sent this page's form each day, last 30 days.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "pageCards",
+      "kind": "query",
+      "title": "Page cards",
+      "description": "Each page's card: the top of the page, its address, whether it is live and its sign-ups this week.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "pageEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no landing pages yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

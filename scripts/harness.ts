@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { unstable_startWorker } from "wrangler";
+import { writeCatalogModule } from "./catalog.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -42,6 +43,8 @@ export function pluginSource(name: string): string {
 // stand-in site, every kernel name with the OS_ prefix).
 export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string; config?: string } = {}): Promise<Started> {
   const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
+  // The Worker embeds the catalog as data (issue #343); test:affected skips the build.
+  writeCatalogModule();
   const bindings: Record<string, { type: "plain_text" | "secret_text"; value: string }> = {};
   if (spikeRoutes) bindings.SPIKE_ROUTES = { type: "plain_text", value: "1" };
   if (fakeCore) bindings.FAKE_CORE_ON = { type: "plain_text", value: "1" };

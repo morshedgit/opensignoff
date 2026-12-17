@@ -1,0 +1,230 @@
+{
+  "contractVersion": "0.7",
+  "name": "forms",
+  "displayName": "Forms",
+  "version": "1.4.0",
+  "description": "Forms for your website. Each form shows as visitors will see it, in light, dark and on a phone, with where it stands and the snippet to add it to any page of your site. It goes live once an Owner approves it.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.publish",
+    "events.subscribe"
+  ],
+  "events": {
+    "subscribes": [
+      "form.sent"
+    ]
+  },
+  "store": {
+    "kinds": [
+      {
+        "name": "form",
+        "title": "Form",
+        "plural": "Forms",
+        "description": "A form for the website: its address, how it looks and what it asks, consent wording and tags for new contacts. It goes live at /forms/<address> when an Owner approves it.",
+        "menu": {
+          "section": "Marketing",
+          "order": 55
+        },
+        "list": {
+          "view": "cards",
+          "card": "formCards",
+          "empty": "form-empty",
+          "status": "status",
+          "columns": [
+            "slug"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "slug",
+            "status",
+            "tags"
+          ],
+          "view": "form-preview",
+          "groups": [
+            {
+              "title": "Consent",
+              "fields": [
+                "consentText"
+              ]
+            }
+          ],
+          "actions": [
+            "publishForm",
+            "unpublishForm"
+          ],
+          "code": [
+            "html"
+          ]
+        },
+        "fields": [
+          {
+            "name": "slug",
+            "title": "Address",
+            "type": "text",
+            "required": true,
+            "max": 60,
+            "description": "The form lives at /forms/ on your site followed by this, for example newsletter. Lowercase letters, digits and dashes."
+          },
+          {
+            "name": "html",
+            "title": "Form HTML",
+            "type": "html",
+            "required": true,
+            "max": 100000,
+            "description": "The form with its own fields, styles and thank-you message: a whole page or just the <form>. It needs one required field named email."
+          },
+          {
+            "name": "consentText",
+            "title": "Consent text",
+            "type": "longtext",
+            "max": 500,
+            "description": "The exact words next to the checkbox named consent, as they appear on the form. Needed to record marketing consent. Leave empty if the form has no consent checkbox."
+          },
+          {
+            "name": "tags",
+            "title": "Tags for new contacts",
+            "type": "text",
+            "max": 300,
+            "description": "Separated by commas, up to 10, for example newsletter, footer."
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "Draft",
+              "Waiting for approval",
+              "Live",
+              "Not approved",
+              "Taken down"
+            ]
+          }
+        ],
+        "stats": [
+          "stat-signups",
+          "stat-live",
+          "stat-total"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "publishForm",
+      "kind": "command",
+      "title": "Ask to put it live",
+      "description": "Ask an Owner to put this form live exactly as it is now. After any change, ask again.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "unpublishForm",
+      "kind": "command",
+      "title": "Take it down",
+      "description": "Take this form off the site at once. Pages that show it will show an empty box.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "formPreview",
+      "kind": "query",
+      "title": "Preview",
+      "description": "The form as visitors see it, where it stands, and the snippet to add it to a page.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "formStats",
+      "kind": "query",
+      "title": "Sign-up totals",
+      "description": "Form sign-ups this week and in all, and live forms.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "formCards",
+      "kind": "query",
+      "title": "Form cards",
+      "description": "Each form's card.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "formEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no forms yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

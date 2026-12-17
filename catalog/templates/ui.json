@@ -1,0 +1,39 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "components": [
+        {
+          "type": "StatCard",
+          "id": "stat-templates",
+          "label": "Email templates",
+          "source": "templateStats",
+          "field": "total",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "title": "Preview",
+      "components": [
+        {
+          "type": "View",
+          "id": "template-preview",
+          "title": "Template preview",
+          "source": "templatePreview",
+          "height": 1200
+        },
+        {
+          "type": "View",
+          "id": "template-empty",
+          "title": "Getting started",
+          "source": "templateEmpty",
+          "height": 340
+        }
+      ]
+    }
+  ]
+}

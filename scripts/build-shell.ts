@@ -7,6 +7,9 @@
 process.env.ASTRO_TELEMETRY_DISABLED = "1";
 const { writeDigestModule } = await import("./gen-contract-digest.ts");
 writeDigestModule();
+// The catalog as data for the Worker (scripts/catalog.ts, issue #343).
+const { writeCatalogModule } = await import("./catalog.ts");
+writeCatalogModule();
 const { build } = await import("astro");
 const root = new URL("..", import.meta.url);
 await build({ root, logLevel: "warn" });

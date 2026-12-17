@@ -74,7 +74,7 @@ export type ApprovalPayload =
   // reads consent text from its own copy of contract/v0/scopes.json.
   // `keptData` (issue #166): a reinstall over the kept database of an
   // uninstalled plugin of the same name, and whether it restores it.
-  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel }
+  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel }
   // Kernel uninstall (issue #166). The live facts (pages, waiting sign-offs,
   // runs, keys) are present only while the ticket waits.
   | {
@@ -94,7 +94,7 @@ export type ApprovalPayload =
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly sendApprovals?: { readonly stay: number; readonly end: number } };
+  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly sendApprovals?: { readonly stay: number; readonly end: number }; readonly catalog?: CatalogLabel };
 
 // The business name and address the email's footer carries.
 export type EmailBusiness = { readonly name: string; readonly address: string };
@@ -273,6 +273,10 @@ export type SendingLimits = {
   readonly changes?: readonly SendingLimitChange[];
 };
 
+// Issue #343: an install or upgrade from the plugin catalog. `replacesOwn`:
+// it replaces the workspace's own version of the plugin, `basedOn` the
+// catalog version that one was based on.
+export type CatalogLabel = { readonly version: string; readonly replacesOwn: boolean; readonly basedOn: string | null };
 export type RollbackLabel = { readonly restoredVersion: string; readonly fromVersion: string; readonly newerMigrations: readonly string[] };
 
 // The workspace user who asked for an ad-hoc sign-off, from the kernel's
@@ -351,6 +355,26 @@ export type ApprovalPage = { approvals: ShellApprovalSummary[]; next: string | n
 export type ShellApprovalState = ApprovalState | "withdrawn";
 
 // GET /api/kept-data (Owner): the databases uninstalled plugins left behind.
+// Issue #343: one plugin of the catalog shipped with the release, and what
+// this workspace has of it (worker/kernel/catalog.ts CatalogEntry). `offer`
+// and `blocked` are an Owner's; other roles get null.
+export type CatalogPlugin = {
+  readonly name: string;
+  readonly displayName: string;
+  readonly description: string;
+  readonly version: string;
+  readonly author: string;
+  readonly scopes: readonly { readonly name: string; readonly title: string; readonly needsApproval: boolean }[];
+  readonly icon: string | null;
+  readonly readme: string;
+  readonly state: "available" | "catalog" | "update" | "own";
+  readonly installedVersion: string | null;
+  readonly basedOn: string | null;
+  readonly offer: "install" | "upgrade" | null;
+  readonly blocked: string | null;
+  readonly waiting: boolean;
+};
+
 export type KeptDataInfo = { readonly name: string; readonly displayName: string; readonly version: string; readonly uninstalledAt: string; readonly deleteAfter: string; readonly uninstalledBy: string };
 
 // The kept-data part of an install sign-off (issue #166). `choice` is null
@@ -527,6 +551,10 @@ export interface KernelClient {
   listSenders(): Promise<readonly SenderIdentity[]>;
   requestSender(input: { address: string; name: string; replyTo: string; users: string[] | null }): Promise<{ approvalId: string }>;
   listKeptData(): Promise<readonly KeptDataInfo[]>;
+  // Issue #343: the plugin catalog (any role), and an Owner's request for a
+  // catalog plugin: the install or upgrade ticket, which waits for sign-off.
+  listCatalog(): Promise<readonly CatalogPlugin[]>;
+  requestFromCatalog(plugin: string, keptData?: "restore" | "clean"): Promise<{ approvalId: string; mode: "install" | "upgrade" }>;
   deleteKeptData(plugin: string): Promise<void>;
   // Issue #262, Owner or Marketer: adds a file to the workspace's files and
   // resolves with it (a plugin Form's file field passes its id on).
@@ -834,6 +862,13 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async listKeptData() {
       return (await call<{ kept: KeptDataInfo[] }>("GET", "/kept-data")).kept;
+    },
+    async listCatalog() {
+      return (await call<{ plugins: CatalogPlugin[] }>("GET", "/catalog")).plugins;
+    },
+    async requestFromCatalog(plugin, keptData) {
+      const r = await call<{ ticket: { approvalId: string }; mode: "install" | "upgrade" }>("POST", `/catalog/${seg(plugin)}/request`, keptData ? { keptData } : {});
+      return { approvalId: r.ticket.approvalId, mode: r.mode };
     },
     async deleteKeptData(plugin) {
       await call("POST", `/kept-data/${seg(plugin)}/delete`, {});

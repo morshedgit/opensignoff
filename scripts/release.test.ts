@@ -60,6 +60,12 @@ describe("the package tree", () => {
     for (const p of ["package.json", "bin/opensignoff.js", "worker/index.js", "worker/index.d.ts", "worker/classes.js", "worker/classes.d.ts", "worker/esbuild.wasm", "shell/index.html", "shell/contract-digest.txt", "contract/v0/scopes.json", "config/required.json", "LICENSE", "THIRD-PARTY-LICENSES.txt"]) {
       assert.ok(tree.includes(p), `${p} is missing; the tree has ${tree.join(", ")}`);
     }
+    // Issue #343: the catalog ships as data, without its tests, and the
+    // Worker carries it.
+    const catalogNames = readdirSync(join(ROOT, "catalog"));
+    for (const n of catalogNames) assert.ok(tree.includes(`catalog/${n}/manifest.json`) && tree.includes(`catalog/${n}/README.md`), `catalog/${n} is in the package`);
+    assert.ok(!tree.some((p) => /^catalog\/[^/]+\/tests\//.test(p)), "no catalog tests in the package");
+    assert.ok(read("worker/index.js").includes("opensignoff catalog"), "the Worker embeds the catalog");
     assert.ok(!tree.some((p) => p.endsWith(".map")), "no source maps");
     for (const p of tree.filter((f) => !f.endsWith(".wasm"))) assert.ok(!read(p).includes(String.fromCharCode(13)), `${p} has CR line endings`);
     assert.deepEqual(filesWithCR(PKG), [], "filesWithCR finds no CR in the package");
