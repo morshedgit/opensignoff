@@ -52,6 +52,10 @@ const PASS: ReadonlySet<string> = new Set([
   "runRelated",
   "listApprovals",
   "listApprovalPage",
+  // Issue #351: Settings, Backups reads fresh each time (a run moves on).
+  "getBackups",
+  "listBackupsAtDestination",
+  "getBackupRun",
   "getApproval",
   "getEmailSettings",
   "findContacts",

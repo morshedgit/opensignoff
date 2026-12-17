@@ -62,6 +62,8 @@ export type ApprovalPayload =
   | EmailItemPayload
   // Issue #258: a sender identity to add (kernel.sender, Owner only).
   | SenderAddPayload
+  // Issue #351: the place backups are kept (kernel.backup, Owner only).
+  | BackupDestinationPayload
   // gate.publish: the page exactly as it will be served. The list leaves
   // `document` out.
   | PagePublishPayload
@@ -151,6 +153,56 @@ export type SenderAddPayload = {
   // How the domain was checked, in the kernel's words.
   readonly checkedText: string;
 };
+// Issue #351: a backup destination to approve once. `sameAsInstalled`
+// (pending only): the plugin still has the version and web addresses shown.
+export type BackupDestinationPayload = {
+  readonly kind: "backup_destination";
+  readonly destination: "r2" | "plugin";
+  readonly plugin: string | null;
+  readonly version: string | null;
+  readonly target: string;
+  readonly hosts: readonly string[];
+  readonly sameAsInstalled?: boolean;
+};
+// GET /api/backups (issue #351, Owner only): Settings, Backups.
+export type BackupRun = {
+  readonly id: string;
+  readonly kind: "backup" | "dryrun" | "restore";
+  readonly backupId: string;
+  readonly trigger: string;
+  readonly state: "running" | "done" | "failed";
+  readonly stage: string;
+  readonly parts: number;
+  readonly bytes: number;
+  readonly selfCheck: boolean;
+  readonly report: BackupReport | null;
+  readonly error: string | null;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+};
+export type BackupReport = {
+  readonly ok?: boolean;
+  readonly canRestore?: boolean;
+  readonly counts?: Readonly<Record<string, number>>;
+  readonly checks?: readonly { readonly name: string; readonly ok: boolean; readonly detail: string }[];
+  readonly differences?: readonly string[];
+  readonly recreate?: readonly string[];
+};
+export type BackupFrequency = "daily" | "weekly" | "monthly";
+export type BackupOverview = {
+  readonly key: { readonly set: boolean; readonly createdAt: string | null };
+  readonly schedule: { readonly enabled: boolean; readonly frequency: BackupFrequency; readonly day: number; readonly time: string; readonly timeZone: string };
+  readonly retention: { readonly daily: number; readonly weekly: number; readonly monthly: number; readonly yearly: number };
+  readonly destination: { readonly kind: "r2" | "plugin"; readonly plugin: string | null; readonly target: string; readonly hosts: readonly string[]; readonly state: "pending" | "active"; readonly approvalId: string | null; readonly approvedAt: string | null } | null;
+  readonly available: { readonly r2: boolean; readonly plugins: readonly { readonly name: string; readonly displayName: string; readonly version: string; readonly hosts: readonly string[] }[] };
+  readonly lastGood: { readonly id: string; readonly finishedAt: string; readonly parts: number; readonly bytes: number } | null;
+  readonly missedAt: string | null;
+  readonly selfCheck: { readonly at: string; readonly backupId: string; readonly ok: boolean; readonly message: string } | null;
+  readonly runs: readonly BackupRun[];
+  readonly backups: readonly { readonly id: string; readonly created_at: string; readonly trigger: string; readonly parts: number; readonly bytes: number }[];
+  readonly changes: readonly { readonly at: string; readonly by: string | null; readonly what: string }[];
+};
+export type BackupSettingsInput = { enabled?: boolean; frequency?: BackupFrequency; day?: number; time?: string; timeZone?: string; keepDaily?: number; keepWeekly?: number; keepMonthly?: number; keepYearly?: number };
 // GET /api/senders (issue #258): the sender identities this user may use
 // (an Owner: all of them, with whom each is limited to).
 export type SenderIdentity = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly users: readonly string[] | null; readonly default: boolean; readonly checked: string };
@@ -336,6 +388,7 @@ export type ApprovalLine =
   | { readonly kind: "plugin_upgrade"; readonly version: string | null; readonly installedVersion: string | null; readonly rollback: { readonly restoredVersion: string; readonly fromVersion: string } | null }
   | { readonly kind: "plugin_uninstall"; readonly fromVersion: string; readonly deleteData: boolean }
   | { readonly kind: "sender_add"; readonly channel: string; readonly address: string; readonly everyone: boolean }
+  | { readonly kind: "backup_destination"; readonly destination: string; readonly plugin: string | null; readonly target: string }
   | { readonly kind: `unknown:${string}` };
 
 // Issue #331: one ticket in the approval list: its line, who asked and
@@ -655,6 +708,17 @@ export interface KernelClient {
   // Sending limits (issue #164): anyone reads them; an Owner sets them and
   // sees every change.
   getSendingLimits(): Promise<SendingLimits>;
+  // Backups (issue #351), Owner only. The key comes back once, from
+  // createBackupKey, and never again.
+  getBackups(): Promise<BackupOverview>;
+  createBackupKey(replace: boolean): Promise<{ key: string }>;
+  setBackupSettings(input: BackupSettingsInput): Promise<BackupOverview>;
+  requestBackupDestination(input: { kind: "r2" | "plugin"; plugin?: string; target: string }): Promise<{ approvalId: string }>;
+  startBackup(): Promise<{ runId: string }>;
+  listBackupsAtDestination(): Promise<readonly { readonly id: string }[]>;
+  startBackupDryRun(backupId: string, key: string): Promise<{ runId: string }>;
+  startRestore(backupId: string, key: string): Promise<{ runId: string }>;
+  getBackupRun(id: string): Promise<BackupRun>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>> & Partial<Record<SendingSwitchName, boolean>>): Promise<SendingLimits>;
   // Issue #259: the active theme and layout; an Owner chooses them (null:
   // the app's own).
@@ -1034,6 +1098,33 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async getSendingLimits() {
       return call<SendingLimits>("GET", "/settings/sending");
+    },
+    async getBackups() {
+      return call<BackupOverview>("GET", "/backups");
+    },
+    async createBackupKey(replace) {
+      return call<{ key: string }>("POST", "/backups/key", { replace });
+    },
+    async setBackupSettings(input) {
+      return call<BackupOverview>("POST", "/backups/settings", input);
+    },
+    async requestBackupDestination(input) {
+      return call<{ approvalId: string }>("POST", "/backups/destination", input);
+    },
+    async startBackup() {
+      return call<{ runId: string }>("POST", "/backups/run", {});
+    },
+    async listBackupsAtDestination() {
+      return (await call<{ backups: { id: string }[] }>("GET", "/backups/available")).backups;
+    },
+    async startBackupDryRun(backupId, key) {
+      return call<{ runId: string }>("POST", "/backups/dry-run", { backupId, key });
+    },
+    async startRestore(backupId, key) {
+      return call<{ runId: string }>("POST", "/backups/restore", { backupId, key });
+    },
+    async getBackupRun(id) {
+      return (await call<{ run: BackupRun }>("GET", `/backups/runs/${encodeURIComponent(id)}`)).run;
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);

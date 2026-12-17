@@ -2937,7 +2937,7 @@ describe("sidebar and Home (issue #154)", () => {
     // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
     assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
     const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
-    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens"]);
+    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/backups"]);
     assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
     // The kind's name is text; its plugin is named only in the tooltip (issue #280).
@@ -2952,11 +2952,63 @@ describe("sidebar and Home (issue #154)", () => {
 
     const marketer = byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/")), "sidebar");
     assert.ok(links(marketer).includes("#/settings/sending"));
-    for (const href of ["#/team", "#/tokens", "#/settings/business"]) assert.ok(!links(marketer).includes(href), href);
+    for (const href of ["#/team", "#/tokens", "#/settings/business", "#/settings/backups"]) assert.ok(!links(marketer).includes(href), href);
     assert.deepEqual(links(byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/settings/sending")), "settings-tabs")), ["#/settings/sending"]);
     const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
     assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings for Staff");
     assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts") && links(staff).includes("#/plugins"));
+  });
+
+  // Issue #351.
+  test("Settings, Backups: Owner only; the key is shown once and dropped when it comes after the Owner left; the state is shown plainly", async () => {
+    const overview = (keySet: boolean) => ({
+      key: { set: keySet, createdAt: keySet ? "2026-12-10T00:00:00Z" : null },
+      schedule: { enabled: true, frequency: "weekly", day: 1, time: "03:00", timeZone: "UTC" },
+      retention: { daily: 7, weekly: 4, monthly: 12, yearly: 3 },
+      destination: { kind: "plugin", plugin: "drive-store", target: "<b>backups</b>", hosts: ["store.example.com"], state: "active", approvalId: "t1", approvedAt: "2026-12-10T00:00:00Z" },
+      available: { r2: true, plugins: [{ name: "drive-store", displayName: "Drive store", version: "1.0.0", hosts: ["store.example.com"] }] },
+      lastGood: { id: "bk-20261216T030000Z-abcdef", finishedAt: "2026-12-16T03:01:00Z", parts: 3, bytes: 3 * 1024 * 1024 },
+      missedAt: "2026-12-15T03:00:00Z",
+      selfCheck: { at: "2026-12-16T03:02:00Z", backupId: "bk-20261216T030000Z-abcdef", ok: true, message: "Read back all 3 parts." },
+      runs: [],
+      backups: [],
+      changes: [{ at: "2026-12-10T00:00:00Z", by: "u1", what: "Created the backup key" }],
+    });
+    let keySet = false;
+    const held: Array<() => void> = [];
+    const client = clientFor("owner", {
+      getBackups: async () => overview(keySet),
+      createBackupKey: () =>
+        new Promise((ok) =>
+          held.push(() => {
+            keySet = true;
+            ok({ key: "osbk1_secretkeymaterial" });
+          }),
+        ),
+    });
+    const shell = new Shell(client, () => {}, FORMAT);
+    let page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-key")), /if the key is lost, every backup made with it can never be read or restored/);
+    assert.match(textContent(byId(page, "backup-missed")), /did not run/);
+    assert.match(textContent(byId(page, "backup-self-check")), /^Passed/);
+    assert.match(textContent(byId(page, "backup-destination-now")), /<b>backups<\/b>/, "the folder name is text");
+    // The key comes back once and is shown on this visit.
+    const made = byId(page, "form-backup-key").on.submit!({});
+    held.pop()!();
+    await made;
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.equal(textContent(byId(page, "backup-key-value")), "osbk1_secretkeymaterial");
+    // Gone after leaving; and a key that arrives after the Owner left is never shown.
+    await shell.render(parseHash("#/"));
+    assert.ok(!JSON.stringify(await shell.render(parseHash("#/settings/backups"))).includes("osbk1_"));
+    const late = byId(await shell.render(parseHash("#/settings/backups")), "form-backup-key").on.submit!({});
+    await shell.render(parseHash("#/"));
+    held.pop()!();
+    await late;
+    assert.ok(!JSON.stringify(await shell.render(parseHash("#/settings/backups"))).includes("osbk1_"));
+    // Not for a Marketer.
+    const m = await new Shell(clientFor("marketer", { getBackups: async () => assert.fail("not loaded") }), () => {}).render(parseHash("#/settings/backups"));
+    assert.match(textContent(m), /Only an Owner can see and change backups/);
   });
 
   test("an approvable kind's sender field offers the senders the user may use (issue #258)", async () => {
@@ -3130,7 +3182,7 @@ describe("sidebar and Home (issue #154)", () => {
     const { kernel, shell } = await marketing();
     const page = await shell.render(parseHash("#/settings/plugin/audiences/setup"));
     const tabs = byId(page, "settings-tabs");
-    assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/plugin/audiences/setup"]);
+    assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/backups", "#/settings/plugin/audiences/setup"]);
     // The plugin's tabs sit apart, under Plugins, each with its plugin's icon
     // and named as the plugin's: a plugin cannot pass for the app's own tab.
     const group = byId(tabs, "settings-plugin-tabs");

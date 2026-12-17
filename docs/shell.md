@@ -37,6 +37,7 @@ The admin app is the web UI for the Owner and the team. It shows the kernel's ow
 | `#/settings/appearance` | The active theme and layout: an Owner chooses one of the installed ones or the app's own; others read. Every role picks light or dark for this browser (section 3e) |
 | `#/settings/plugin/<name>/<page>` | Owner and Marketer: a plugin's page with `settings: true`, a Settings tab named for the plugin (issue #287). Staff see that Settings are for Owners and Marketers; the page stays a tab on the plugin's own screen for everyone |
 | `#/team`, `#/tokens` | Owner: workspace users and invites; MCP tokens (section 3a) |
+| `#/settings/backups` | Owner: backups (docs/kernel.md section 33): the backup key, shown once with the warning that a lost key means unreadable backups (a key that arrives after the Owner left the page is dropped); where backups are kept; the schedule and how many to keep; Back up now; the last good backup, a missed run and the self-check; recent runs with dry-run and restore reports; the backups kept; a restore (pick a backup, enter the key, a dry run, then the restore); the change log |
 | `#/sign-in`, `#/setup`, `#/invite` | Sign in; create the first Owner with the setup token; set a password from an invite |
 
 Every route but the last three needs a session.

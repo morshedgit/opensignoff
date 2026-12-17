@@ -355,24 +355,6 @@ export default {
 - `ctx.env` is minted for one call. Await every stub call before the handler returns, and never keep a stub for later; the kernel refuses a stub whose call has ended. A call may use its stubs for at most 5 minutes.
 - `approvalDecided` is called when a ticket this plugin caused is decided. An approved ticket can still fail when the kernel performs it: check `result.value.ok`, not only the state.
 
-## 7c. Backup destinations (added since 0.7, issue #351)
-
-The kernel makes every backup itself (docs/kernel.md section 33); a plugin can only carry the sealed archive somewhere. A plugin with `backup.destination` exports `backup` next to `actions`, with exactly `put`, `get`, `list` and `delete` (`BackupHandlers` in `types.ts`); the install refuses a bundle with the scope and without them, or with them and without the scope.
-
-```ts
-backup: {
-  async put({ target, name, data }, ctx) { /* data: Uint8Array, encrypted */ },
-  async get({ target, name }, ctx) { /* return the bytes, or null */ },
-  async list({ target, prefix }, ctx) { /* return names under prefix */ },
-  async delete({ target, name }, ctx) { /* remove one object */ },
-},
-```
-
-- **Only the kernel calls them**, with `ctx.origin` `backup`, after an Owner approved this plugin as the destination (a `kernel.backup` ticket: the plugin, its version, the `target` and its `http.allowedHosts` as frozen). After that, scheduled backups, retention's deletes, a restore's reads and the monthly self-check call them without asking again. An upgrade that changes the allowed hosts, or a new target or plugin, ends that approval until an Owner approves again.
-- **`name`** is `<backup id>/manifest.json` or `<backup id>/part-NNNNNN.bin`. `target` is the place the Owner typed (a folder name, say); the plugin decides what it means. `data` is encrypted with a key the workspace does not hold; the plugin cannot read it.
-- **`HTTP.transfer(request)`** works only inside these handlers: the gateway's checks (https, a host in `http.allowedHosts`, no redirect, 30 seconds, a connected credential in its header), a body of text or bytes up to 32 MiB, and the answer as text or, with `response: "bytes"`, as bytes. No ticket. Anywhere else it throws.
-- A part is at most about 4 MiB before compression, so one `put` stays well inside a call's limits.
-
 ## 7b. Calls from outside (added since 0.7, issue #341)
 
 A plugin with `inbound` and `inbound.receive` answers `GET` and `POST` at `/_os/h/<name>/<rest>` on the public site. The kernel decides everything before the plugin runs; the plugin decides what a call means.
@@ -383,6 +365,24 @@ A plugin with `inbound` and `inbound.receive` answers `GET` and `POST` at `/_os/
 - **Limits.** A key: 60 a minute and 5,000 a day. Without a key: 10 a minute per client and 1,000 a day per plugin. A deploy-wide daily cap on top. A refused call is `429` with `Retry-After`, and the Owners get one notice a day.
 - **Idempotency-Key** (key calls, at most 100 characters): a repeat within 24 hours gets the stored answer with `Idempotent-Replayed: true`, and the action does not run again, also after a `502` or `504` (a timed-out action may still be running). A call the action never ran for is not kept.
 - The call runs as the system principal `inbound` (`ctx.origin` is `inbound`, no `ctx.actor`) with only the plugin's scopes. Each call is in the plugin log (method, path, status, time, key label), never its body. `preview_plugin` and `preview_call_action` take `inbound` to simulate one.
+
+## 7c. Backup destinations (added since 0.7, issue #351)
+
+The kernel makes every backup itself (docs/kernel.md section 33); a plugin can only carry the sealed archive somewhere. A plugin with `backup.destination` exports `backup` next to `actions`, with exactly `put`, `get`, `list` and `delete` (`BackupHandlers` in `types.ts`); the install refuses a bundle with the scope and without them, or with them and without the scope. The scope needs `http.allowedHosts`.
+
+```ts
+backup: {
+  async put({ target, name, data }, ctx) { /* data: Uint8Array, encrypted */ },
+  async get({ target, name }, ctx) { /* return the bytes, or null */ },
+  async list({ target, prefix }, ctx) { /* return names under prefix */ },
+  async delete({ target, name }, ctx) { /* remove one object */ },
+},
+```
+
+- **Only the kernel calls them**, with `ctx.origin` `backup`, after an Owner approved this plugin as the destination (a `kernel.backup` ticket: the plugin, its version, the `target` and its `http.allowedHosts` as frozen). After that, scheduled backups, retention's deletes, a restore's reads and the monthly self-check call them without asking again. An upgrade that changes the allowed hosts, an uninstall, or a new target or plugin ends that approval until an Owner approves again.
+- **`name`** is `<backup id>/manifest.json` or `<backup id>/part-NNNNNN.bin`. `target` is the place the Owner typed (a folder name, say); the plugin decides what it means. `data` is encrypted with a key the workspace does not hold; the plugin cannot read it.
+- **`HTTP.transfer(request)`** works only inside these handlers: the gateway's checks (https, a host in `http.allowedHosts`, no redirect, the gateway's timeout, a connected credential in its header), a body of text or bytes up to 32 MiB, and the answer as text or, with `response: "bytes"`, as bytes. No ticket. Anywhere else it throws.
+- A part is at most about 9 MiB (filled to 4 MiB plus one record, a file slice being at most 5 MiB), and compressed before it is sealed, so one `put` stays well inside the 32 MiB of a transfer.
 
 ## 8. Actions and MCP
 
