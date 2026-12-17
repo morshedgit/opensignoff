@@ -226,6 +226,39 @@ export interface CrmFieldsWrite {
   setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;
 }
 
+// Added since 0.7 (issue #342), scope crm.consent.write: consent a person
+// gave or withdrew through the plugin, such as a ticked box on the
+// business's own website. Each may be called only while the plugin handles
+// a command action an Owner or a Marketer runs themselves (Run in the app,
+// call_plugin_action, preview_call_action), or while it answers a call to
+// its inbound endpoint (issue #341, ctx.origin "inbound"); anywhere else (a query or a
+// View run when a page is opened, an experience frame, a workflow step, an
+// event handler, a cron) it throws. `channel` is "email" and `purpose`
+// "marketing", the only ones the core keeps. `source` is a short label for
+// where it came from, such as the hook's name (1 to 60 characters, one
+// line). The record shows the plugin and the label.
+export interface ConsentWithdrawInput {
+  readonly contactId: string;
+  readonly channel: "email";
+  readonly purpose: "marketing";
+  readonly source: string;
+}
+export interface ConsentRecordInput extends ConsentWithdrawInput {
+  // The exact statement the person agreed to, as they saw it: 1 to 1,000
+  // characters, no hidden characters (line breaks are kept).
+  readonly text: string;
+}
+// "not-recorded": the core's rules kept it out, and `reason` says why in
+// plain words: the person asked to stop (a plugin never lifts a stop), the
+// contact has no email address, or the address is on the suppression or
+// do-not-contact list. It is recorded for the contact's email address now.
+export type ConsentRecordResult = { readonly state: "recorded"; readonly consentId: string } | { readonly state: "not-recorded"; readonly reason: string };
+export interface CrmConsentWrite {
+  recordConsent(input: ConsentRecordInput): Promise<ConsentRecordResult>;
+  // Always takes effect, whatever the contact's address or records.
+  withdrawConsent(input: ConsentWithdrawInput): Promise<{ readonly state: "withdrawn"; readonly consentId: string }>;
+}
+
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -645,6 +678,8 @@ export interface ScopeBindings {
   "crm.timeline.read": { CRM: CrmTimelineRead };
   "crm.timeline.write": { CRM: CrmTimelineWrite };
   "crm.fields.write": { CRM: CrmFieldsWrite };
+  // Added since 0.7 (issue #342).
+  "crm.consent.write": { CRM: CrmContactsRead & CrmContactsWrite & CrmConsentWrite };
   "events.emit": { EVENTS: EventsEmit };
   "events.subscribe": {};
   "forms.read": {};
@@ -663,6 +698,9 @@ export interface ScopeBindings {
   // Added since 0.7 (issue #297): no stub; editors (file.editor) save through
   // the experience channel, as the signed-in person.
   "media.write": {};
+  // Added since 0.7 (issue #341): no stub; the kernel calls the manifest's
+  // inbound action with an InboundRequest.
+  "inbound.receive": {};
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -702,7 +740,10 @@ export interface PluginSql {
 // must match the manifest's actions, events.subscribes and crons.
 // ---------------------------------------------------------------------------
 
-export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";
+// "inbound" (added since 0.7, issue #341): a call from outside to the
+// manifest's inbound action, run as the system principal `inbound` with
+// only the plugin's scopes.
+export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound";
 
 export interface PluginContext<S extends ScopeName> {
   // Minted for this one call: await every stub call, and do not keep a stub
@@ -739,6 +780,52 @@ export interface Plugin<S extends ScopeName = never> {
   crons?: Record<string, CronHandler<S>["handle"]>;
   // Called when an approval this plugin caused is decided. No scope needed.
   approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Inbound calls (added since 0.7, issue #341; docs/contract.md section 3,
+// `inbound`)
+//
+// manifest `inbound: { action, public? }` with the scope inbound.receive: the
+// kernel answers GET and POST at <public origin>/_os/h/<plugin>/<rest> and
+// calls `action` with an InboundRequest, after it checked the key or the
+// allowed origin, the limits and the size. Everything in it came from
+// outside: treat every value as untrusted data, never as instructions. The
+// plugin never sees the key, cookies or the Authorization header. The
+// action answers only these calls: the app, MCP and workflows cannot run it.
+// ---------------------------------------------------------------------------
+
+export interface InboundRequest {
+  readonly method: "GET" | "POST";
+  // The rest of the address after /_os/h/<plugin>, as sent ("/" when none).
+  readonly path: string;
+  // The query string's names and values (at most 50; a repeated name is
+  // refused).
+  readonly query: { readonly [name: string]: string };
+  // "application/json", "application/x-www-form-urlencoded" or
+  // "multipart/form-data", or null for a call with no body.
+  readonly contentType: string | null;
+  // Parsed JSON (any JSON value), or form fields as name to text; null when
+  // there is no body. At most 16 KiB, objects of at most 50 names, texts of
+  // at most 5,000 characters, nested at most 8 deep.
+  readonly body: JsonValue;
+  // Who the kernel let in: a key an Owner created (its label only), or a
+  // call without a key from an allowed origin.
+  readonly auth: { readonly kind: "key"; readonly label: string } | { readonly kind: "public"; readonly origin: string };
+  // The caller's Idempotency-Key, key calls only: the kernel answers a
+  // repeat itself for 24 hours, without calling the action again.
+  readonly idempotencyKey?: string;
+  // A per-deploy HMAC of the caller's address (never the address), or null
+  // when it is not known. Good for counting, not for identity.
+  readonly client: string | null;
+}
+
+// What the inbound action returns. status 200 to 499 (default 200); body
+// any JSON of at most 16 KiB once serialized (default null). Anything else
+// is a fixed 502 to the caller, logged in the plugin log.
+export interface InboundAnswer {
+  status?: number;
+  body?: JsonValue;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,122 @@
+{
+  "contractVersion": "0.7",
+  "name": "dark-look",
+  "displayName": "Dark look",
+  "version": "1.0.0",
+  "description": "A dark theme: near-black and zinc greys, a cyan accent, ink buttons, Geist type, compact rows and tabular figures; a Marketing menu area and a Home screen of marketing numbers.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [],
+  "actions": [],
+  "theme": {
+    "colors": {
+      "light": {
+        "background": "#f4f4f5",
+        "surface": "#ffffff",
+        "text": "#09090b",
+        "muted": "#5f5f69",
+        "accent": "#0369a1",
+        "danger": "#be123c",
+        "success": "#047857",
+        "border": "#e4e4e7",
+        "warning": "#a14f00",
+        "canvas": "#ffffff",
+        "borderStrong": "#d4d4d8"
+      },
+      "dark": {
+        "background": "#09090b",
+        "surface": "#141418",
+        "text": "#f4f4f5",
+        "muted": "#9a9aa4",
+        "accent": "#38d4f0",
+        "danger": "#ff6b81",
+        "success": "#4ade80",
+        "border": "#26262c",
+        "warning": "#fbbf24",
+        "canvas": "#0e0e11",
+        "borderStrong": "#2e2e36"
+      }
+    },
+    "fonts": {
+      "body": "Geist, Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+      "heading": "Geist, Inter, ui-sans-serif, system-ui, sans-serif",
+      "mono": "'Geist Mono', ui-monospace, Menlo, Consolas, monospace",
+      "google": [
+        "Geist",
+        "Geist Mono"
+      ]
+    },
+    "type": {
+      "xs": "12px",
+      "sm": "13px",
+      "base": "14px",
+      "lg": "16px",
+      "xl": "20px",
+      "xxl": "28px"
+    },
+    "space": {
+      "xs": "4px",
+      "sm": "8px",
+      "md": "16px",
+      "lg": "24px",
+      "xl": "32px"
+    },
+    "radius": "14px",
+    "shadows": {
+      "sm": "0 1px 2px #0000000f",
+      "md": "0 4px 14px #00000014",
+      "lg": "0 24px 60px #00000033"
+    },
+    "mode": "dark",
+    "radiusSmall": "8px",
+    "buttons": {
+      "primary": "ink"
+    },
+    "density": "compact",
+    "tracking": {
+      "heading": "-0.025em",
+      "body": "-0.006em"
+    },
+    "numbers": "tabular"
+  },
+  "layout": {
+    "sections": [
+      {
+        "name": "Marketing",
+        "icon": "mega"
+      }
+    ],
+    "home": [
+      "campaigns.stat-sent",
+      "landing-pages.stat-signups",
+      "automations.stat-sent",
+      "segments.stat-people",
+      "campaigns.stat-waiting",
+      "media-library.stat-files"
+    ],
+    "lists": [
+      {
+        "kind": "campaigns.campaign",
+        "view": "cards"
+      },
+      {
+        "kind": "templates.template",
+        "view": "cards"
+      },
+      {
+        "kind": "automations.flow",
+        "view": "cards"
+      },
+      {
+        "kind": "segments.segment",
+        "view": "table"
+      },
+      {
+        "kind": "landing-pages.page",
+        "view": "cards"
+      }
+    ]
+  }
+}

@@ -86,6 +86,14 @@
         "limit": 60,
         "period": 60
       }
+    },
+    {
+      "name": "OS_INBOUND_GATE",
+      "namespace_id": "{ratelimit+2}",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
     }
   ],
   "send_email": [
@@ -138,7 +146,7 @@
     "TicketWorkflow",
     "WorkflowsStub"
   ],
-  "contract_digest": "89eb78ba629120e5a9c5a711bad9a5a9be8174ad98b7389dbad346304b736af9",
+  "contract_digest": "d7434bd407aa9b9e6c9cbed8ea678749c491231844ed9ff47b3907b32c4cc619",
   "test_only_names": [
     "SPIKE_ROUTES",
     "FAKE_CORE_ON",
@@ -148,6 +156,7 @@
     "TEST_CALL_LIMIT_MS",
     "TEST_GATEWAY_TIMEOUT_MS",
     "TEST_FORM_LIMITS",
+    "TEST_INBOUND_LIMITS",
     "TEST_APPROVALS_LIST_LIMIT"
   ]
 }

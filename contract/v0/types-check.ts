@@ -48,6 +48,17 @@ keeper.CRM.setContactFields("c1", { interests: ["spring promo"] });
 // @ts-expect-error crm.contacts.read does not grant contact fields
 readOnly.CRM.setContactFields("c1", { interests: "spring promo" });
 
+declare const consenter: PluginEnv<"crm.consent.write">;
+consenter.CRM.recordConsent({ contactId: "c1", channel: "email", purpose: "marketing", text: "Yes, email me offers.", source: "signup-hook" });
+consenter.CRM.withdrawConsent({ contactId: "c1", channel: "email", purpose: "marketing", source: "signup-hook" });
+consenter.CRM.upsertContact({ email: "ann@example.com" });
+// @ts-expect-error email is the only channel consent is kept for
+consenter.CRM.recordConsent({ contactId: "c1", channel: "sms", purpose: "marketing", text: "Yes", source: "hook" });
+// @ts-expect-error recordConsent needs the exact text the person agreed to
+consenter.CRM.recordConsent({ contactId: "c1", channel: "email", purpose: "marketing", source: "hook" });
+// @ts-expect-error reading contacts does not grant recording consent
+readOnly.CRM.recordConsent;
+
 declare const reporter: PluginEnv<"activity.report">;
 export const handle: Promise<string> = reporter.ACTIVITY.start({ title: "Import", total: 240, item: "thing-1" });
 reporter.ACTIVITY.progress("h1", { done: 120, message: "Half way" });

@@ -1,0 +1,294 @@
+{
+  "contractVersion": "0.7",
+  "name": "automations",
+  "displayName": "Automations",
+  "version": "2.6.0",
+  "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.send",
+    "crm.contacts.read",
+    "events.subscribe",
+    "forms.read"
+  ],
+  "events": {
+    "subscribes": [
+      "crm.contact.deleted",
+      "email.delivered",
+      "email.clicked",
+      "email.bounced",
+      "email.opened"
+    ]
+  },
+  "experiences": [
+    {
+      "id": "flowcanvas",
+      "title": "Flowchart",
+      "description": "See the automation as a flowchart you can drag, pan and zoom, with links to the pages, templates and segments it uses.",
+      "mount": "thing.panel",
+      "kind": "flow",
+      "actions": [
+        "flowGraph"
+      ]
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "flow",
+        "title": "Automation",
+        "plural": "Automations",
+        "description": "Any automation: pick any trigger (form sign-up, contact created, tag added/removed, field changed, email clicked/delivered/bounced), any Email Template, and any wait/branch/loop flow.",
+        "menu": {
+          "section": "Marketing",
+          "order": 20
+        },
+        "approval": {
+          "purpose": "marketing",
+          "card": {
+            "fields": [
+              "trigger",
+              "sender",
+              "notes"
+            ]
+          },
+          "on": {
+            "events": [
+              "form.sent",
+              "crm.contact.created",
+              "crm.contact.tagged",
+              "crm.contact.untagged",
+              "crm.contact.field_changed",
+              "email.clicked",
+              "email.delivered",
+              "email.bounced"
+            ],
+            "field": "trigger"
+          },
+          "flow": "flow",
+          "sender": "sender"
+        },
+        "stats": [
+          "stat-on",
+          "stat-sent",
+          "stat-clicked"
+        ],
+        "list": {
+          "view": "cards",
+          "card": "flowCards",
+          "empty": "flow-empty",
+          "status": "status",
+          "actions": [
+            "askFlow"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "status",
+            "sender"
+          ],
+          "groups": [
+            {
+              "title": "Notes",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "actions": [
+            "askFlow"
+          ],
+          "related": [
+            {
+              "title": "Engagement",
+              "source": "automationEngagement",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "event",
+                  "label": "Event",
+                  "format": "badge"
+                },
+                {
+                  "field": "detail",
+                  "label": "Detail"
+                },
+                {
+                  "field": "at",
+                  "label": "When",
+                  "format": "datetime"
+                }
+              ],
+              "empty": "No deliveries, clicks or bounces recorded yet."
+            }
+          ],
+          "code": [
+            "trigger",
+            "flow"
+          ],
+          "panel": "flowcanvas"
+        },
+        "fields": [
+          {
+            "name": "trigger",
+            "title": "Starts when",
+            "type": "json",
+            "description": "What starts this automation: a form sign-up, a tag, a new contact or a link click. Shown at the top of the flowchart."
+          },
+          {
+            "name": "sender",
+            "title": "Send from",
+            "type": "text",
+            "max": 200,
+            "description": "An approved sender address. Empty: the default sender."
+          },
+          {
+            "name": "flow",
+            "title": "Flow steps",
+            "type": "json",
+            "description": "The emails, waits and checks people go through. Shown as the flowchart."
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "draft",
+              "asked",
+              "stopped"
+            ]
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext"
+          }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "automationStats",
+      "kind": "query",
+      "title": "Automation totals",
+      "description": "How many automations are on, emails sent, and links clicked.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "automationEngagement",
+      "kind": "query",
+      "title": "Automation engagement",
+      "description": "Deliveries, link clicks, bounces and opens recorded for this automation.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "askFlow",
+      "kind": "command",
+      "title": "Ask to turn on",
+      "description": "Ask an Owner or a Marketer to approve this automation.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "flowCards",
+      "kind": "query",
+      "title": "Automation cards",
+      "description": "Each automation's card: its trigger, email path, state and engagement.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "flowEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no automations yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "flowGraph",
+      "kind": "query",
+      "title": "Flow graph data",
+      "description": "Structured flow nodes with deep-link targets (landing pages, email templates, campaigns, segments) for the Interactive Flow experience.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    }
+  ]
+}

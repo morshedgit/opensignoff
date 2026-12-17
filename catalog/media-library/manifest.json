@@ -1,0 +1,81 @@
+{
+  "contractVersion": "0.7",
+  "name": "media-library",
+  "displayName": "Media Import",
+  "version": "2.2.0",
+  "description": "Copy images and files from a listed website (Unsplash, Pexels) into Media, plus an interactive Gallery & Lightbox view for browsing files.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "media.read",
+    "media.import"
+  ],
+  "http": {
+    "allowedHosts": [
+      "images.unsplash.com",
+      "images.pexels.com"
+    ]
+  },
+  "experiences": [
+    {
+      "id": "gallery",
+      "title": "Gallery & Lightbox",
+      "description": "Browse Media files in a visual grid with search, type filters, zoom and keyboard lightbox navigation.",
+      "mount": "media.view"
+    }
+  ],
+  "actions": [
+    {
+      "name": "mediaStats",
+      "kind": "query",
+      "title": "File totals",
+      "description": "How many files and images are in Media, and how many this plugin imported.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "importFile",
+      "kind": "command",
+      "title": "Import from a website",
+      "description": "Copy one file from a listed website into Media by its https address.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 1000
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    {
+      "name": "recentImports",
+      "kind": "query",
+      "title": "Recent imports",
+      "description": "The files this plugin copied in, newest first.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

@@ -40,12 +40,14 @@ import {
   clearLeftoverFields,
   clearLeftoverFileFields,
   compilePlugin,
+  consentCallerOf,
   contactInputOf,
   declaredFields,
   declaredFileFields,
   deleteFieldValuesOf,
   deleteFileFieldValuesOf,
   deletePluginThings,
+  effectiveScopes,
   embeddedKernelEnv,
   errorMessage,
   experienceFile,
@@ -77,13 +79,34 @@ import {
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-4AAFDDTZ.js";
+} from "./shared-ZIRNFCJX.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
 
 // worker/kernel/supervisor.ts
 import { DurableObject } from "cloudflare:workers";
+
+// worker/kernel/inbound-answer.ts
+var ANSWER_MAX_BYTES = 16 * 1024;
+function answerOf(result) {
+  if (result === void 0 || result === null) return { status: 200, body: "null" };
+  if (typeof result !== "object" || Array.isArray(result)) return { problem: "the inbound action must return { status?, body? } or nothing" };
+  const r = result;
+  const extra = Object.keys(r).filter((k) => k !== "status" && k !== "body");
+  if (extra.length) return { problem: `the inbound action returned keys other than status and body: ${extra.slice(0, 5).join(", ")}` };
+  const status = r.status ?? 200;
+  if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 499) return { problem: "the inbound action's status must be a whole number from 200 to 499" };
+  let body;
+  try {
+    body = JSON.stringify(r.body ?? null);
+  } catch {
+    return { problem: "the inbound action's body is not JSON" };
+  }
+  if (body === void 0) return { problem: "the inbound action's body is not JSON" };
+  if (new TextEncoder().encode(body).byteLength > ANSWER_MAX_BYTES) return { problem: `the inbound action's body is larger than ${ANSWER_MAX_BYTES} bytes as JSON` };
+  return { status, body };
+}
 
 // worker/kernel/wrapper.ts
 var WRAPPER_MODULE = "_os_host.js";
@@ -633,13 +656,20 @@ var PluginSupervisor = class extends DurableObject {
   // readOnlyBindings: the read scopes, and of GATE only `GATE.status`; no
   // writes, no emits, no network, since a GET can carry data out), for a
   // View the kernel shows on a card or in a display slot.
-  async callAction(action, input, meta, cause = null, startedBy = null, readOnly = false) {
+  // `personRun` (issue #342): the person asked for this run themselves (the
+  // app's Run, call_plugin_action, preview_call_action), as opposed to a
+  // call made because a page, a View, a sample or a frame was opened.
+  async callAction(action, input, meta, cause = null, startedBy = null, readOnly = false, personRun = false) {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
     const t1 = Date.now();
     const def = manifest.actions.find((a) => a.name === action);
     if (!def) return { ok: false, status: 404, error: `plugin ${manifest.name} has no action ${action}` };
+    const inbound = manifest.inbound?.action === action;
+    if (inbound !== (meta.origin === "inbound")) {
+      return { ok: false, status: 403, error: inbound ? `action ${action} of plugin ${manifest.name} answers only calls from outside (manifest inbound); it cannot be run from the app, an AI client or a workflow` : `action ${action} of plugin ${manifest.name} is not its inbound action` };
+    }
     if ((meta.origin === "ui" || meta.origin === "mcp") && def.roles !== void 0 && !(meta.actor && roleMayRun(def, meta.actor.role))) {
       return { ok: false, status: 403, error: `action ${action} of plugin ${manifest.name} may be run only by: ${def.roles.join(", ")}` };
     }
@@ -678,12 +708,13 @@ var PluginSupervisor = class extends DurableObject {
       if (!found) return { ok: false, status: 400, error: "input does not match the action's input fields", errors: [{ path: `/${key}`, message: `${key} must be the id of a ${what}` }] };
     }
     const actor = meta.actor?.userId ?? null;
+    const consentCaller = readOnly ? void 0 : meta.origin === "inbound" ? consentCallerOf(meta) : personRun && def.kind === "command" ? consentCallerOf(meta) : void 0;
     const starts = this.#starts;
     const compiles = this.#compiles;
     const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
-      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly);
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? meta.inbound ?? "public" : null);
       t2 = Date.now();
       return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
     });
@@ -722,6 +753,34 @@ var PluginSupervisor = class extends DurableObject {
       })
     );
     return { ok: true, results, supervisor: Date.now() - t0 };
+  }
+  // Issue #341: one call from outside, already let in by inbound.ts (or
+  // simulated by preview_plugin), to the manifest's inbound action. Checked
+  // against the installed manifest: inbound declared with inbound.receive
+  // held, and for a public call `public: true`. The answer is checked here
+  // (inbound.ts answerOf); `ms` is the plugin's time. Never throws: a
+  // refusal, a throw or a timeout comes back as a reason, with the detail
+  // for the plugin log only.
+  async callInbound(request, timeoutMs) {
+    const manifest = this.#current()?.manifest;
+    const decl = manifest?.inbound;
+    if (!manifest || !decl || !effectiveScopes(manifest.scopes).includes("inbound.receive")) return { ok: false, reason: "unreachable", detail: "the plugin declares no inbound action, or does not hold inbound.receive" };
+    if (request.auth.kind === "public" && decl.public !== true) return { ok: false, reason: "unreachable", detail: "the plugin does not allow calls without a key (inbound.public)" };
+    const t0 = Date.now();
+    let timer;
+    const timeout = new Promise((resolve) => timer = setTimeout(() => resolve("timeout"), timeoutMs));
+    try {
+      const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind }), timeout]);
+      const ms = Date.now() - t0;
+      if (r === "timeout") return { ok: false, reason: "timeout", detail: `the action ${decl.action} did not answer within ${timeoutMs} ms`, ms };
+      if (!r.ok) return { ok: false, reason: r.status === 400 ? "input" : "failed", detail: r.errors ? `${r.error}: ${JSON.stringify(r.errors).slice(0, 1e3)}` : r.error, ms };
+      const answer = answerOf(r.result);
+      return "problem" in answer ? { ok: false, reason: "failed", detail: answer.problem, ms } : { ok: true, ...answer, ms };
+    } catch (err) {
+      return { ok: false, reason: "failed", detail: errorMessage(err), ms: Date.now() - t0 };
+    } finally {
+      clearTimeout(timer);
+    }
   }
   // Issue #296: an experience frame's code, with the facts the frame needs.
   // Null when the plugin or the experience is not installed.
@@ -880,7 +939,10 @@ var PluginSupervisor = class extends DurableObject {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest, call, cause = null, actor = null, startedBy = null, readOnly = false) {
+  // `inbound` (issue #341): the call is a call from outside to the inbound
+  // action, let in by a key or as a public call; the stubs carry
+  // invokedBy "inbound" and inboundAuth.
+  #stubs(manifest, call, cause = null, actor = null, startedBy = null, readOnly = false, consentCaller, inbound = null) {
     const loopback = this.ctx.exports;
     const env = {};
     const p = this.#preview();
@@ -903,6 +965,8 @@ var PluginSupervisor = class extends DurableObject {
           cause,
           actor,
           ...startedBy ? { startedBy } : {},
+          ...inbound ? { invokedBy: "inbound", inboundAuth: inbound } : {},
+          ...consentCaller ? { consentCaller } : {},
           call,
           ...p ? { preview: previewName(p.previewId) } : {}
         }

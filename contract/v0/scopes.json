@@ -320,6 +320,21 @@
       "consent": "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. Other plugins that can read your contacts can read these details too, to pick contacts and fill in their messages. It cannot change other contact details or other plugins' details."
     },
     {
+      "name": "crm.consent.write",
+      "binding": "CRM",
+      "methods": [
+        "recordConsent",
+        "withdrawConsent"
+      ],
+      "implies": [
+        "crm.contacts.write"
+      ],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Record consent",
+      "consent": "Record consent people give through the plugin, such as a ticked box on your website, with its exact wording, and record when they ask to stop. The record shows it came from this plugin. It can do this only when an Owner or a Marketer runs one of its commands themselves, or while it answers a call to its inbound endpoint, never just because a page is opened, and never on its own schedule, and it can never undo a person's request to stop. Includes adding and updating contacts."
+    },
+    {
       "name": "events.emit",
       "binding": "EVENTS",
       "methods": [
@@ -521,6 +536,16 @@
       "requiresApproval": false,
       "title": "Edit your files",
       "consent": "Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files."
+    },
+    {
+      "name": "inbound.receive",
+      "binding": null,
+      "methods": [],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Receive calls from outside",
+      "consent": "Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here."
     }
   ]
 }

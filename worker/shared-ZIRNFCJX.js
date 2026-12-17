@@ -2428,10 +2428,10 @@ var require_browser = __commonJS({
           return readUInt32LE(this.buf, this._read(4));
         }
         read() {
-          let length = this.read32();
-          let bytes = new Uint8Array(length);
+          let length2 = this.read32();
+          let bytes = new Uint8Array(length2);
           let ptr = this._read(bytes.length);
-          bytes.set(this.buf.subarray(ptr, ptr + length));
+          bytes.set(this.buf.subarray(ptr, ptr + length2));
           return bytes;
         }
       };
@@ -2494,12 +2494,12 @@ is not a problem with esbuild. You need to fix your environment instead.
         const propertyStack = [];
         const objectStack = [];
         const stateStack = [];
-        const length = bytes.length;
+        const length2 = bytes.length;
         let property = null;
         let state2 = 0;
         let object;
         let i4 = 0;
-        while (i4 < length) {
+        while (i4 < length2) {
           let c2 = bytes[i4++];
           if (c2 <= 32) {
             continue;
@@ -2583,8 +2583,8 @@ is not a problem with esbuild. You need to fix your environment instead.
             case 34: {
               value = "";
               while (true) {
-                if (i4 >= length) {
-                  throwSyntaxError(bytes, length);
+                if (i4 >= length2) {
+                  throwSyntaxError(bytes, length2);
                 }
                 c2 = bytes[i4++];
                 if (c2 === 34) {
@@ -2708,7 +2708,7 @@ is not a problem with esbuild. You need to fix your environment instead.
           }
           switch (state2) {
             case 0: {
-              if (i4 === length) {
+              if (i4 === length2) {
                 return value;
               }
               break;
@@ -3107,13 +3107,13 @@ is not a problem with esbuild. You need to fix your environment instead.
           stdoutUsed += chunk.length;
           let offset = 0;
           while (offset + 4 <= stdoutUsed) {
-            let length = readUInt32LE(stdout, offset);
-            if (offset + 4 + length > stdoutUsed) {
+            let length2 = readUInt32LE(stdout, offset);
+            if (offset + 4 + length2 > stdoutUsed) {
               break;
             }
             offset += 4;
-            handleIncomingPacket(stdout.subarray(offset, offset + length));
-            offset += length;
+            handleIncomingPacket(stdout.subarray(offset, offset + length2));
+            offset += length2;
           }
           if (offset > 0) {
             stdout.copyWithin(0, offset, stdoutUsed);
@@ -3970,13 +3970,13 @@ is not a problem with esbuild. You need to fix your environment instead.
                 }
                 let lineText = contents.split(/\r\n|\r|\n|\u2028|\u2029/)[+match2[2] - 1] || "";
                 let column = +match2[3] - 1;
-                let length = lineText.slice(column, column + ident.length) === ident ? ident.length : 0;
+                let length2 = lineText.slice(column, column + ident.length) === ident ? ident.length : 0;
                 return {
                   file: match2[1],
                   namespace: "file",
                   line: +match2[2],
                   column: encodeUTF8(lineText.slice(0, column)).length,
-                  length: encodeUTF8(lineText.slice(column, column + length)).length,
+                  length: encodeUTF8(lineText.slice(column, column + length2)).length,
                   lineText: lineText + "\n" + lines.slice(1).join("\n"),
                   suggestion: ""
                 };
@@ -4026,14 +4026,14 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
         let namespace = getFlag(location2, keys, "namespace", mustBeString);
         let line = getFlag(location2, keys, "line", mustBeInteger);
         let column = getFlag(location2, keys, "column", mustBeInteger);
-        let length = getFlag(location2, keys, "length", mustBeInteger);
+        let length2 = getFlag(location2, keys, "length", mustBeInteger);
         let lineText = getFlag(location2, keys, "lineText", mustBeString);
         let suggestion = getFlag(location2, keys, "suggestion", mustBeString);
         checkForInvalidFlags(location2, keys, where);
         if (lineText) {
           const relevantASCII = lineText.slice(
             0,
-            (column && column > 0 ? column : 0) + (length && length > 0 ? length : 0) + (terminalWidth && terminalWidth > 0 ? terminalWidth : 80)
+            (column && column > 0 ? column : 0) + (length2 && length2 > 0 ? length2 : 0) + (terminalWidth && terminalWidth > 0 ? terminalWidth : 80)
           );
           if (!/[\x7F-\uFFFF]/.test(relevantASCII) && !/\n/.test(lineText)) {
             lineText = relevantASCII;
@@ -4044,7 +4044,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
           namespace: namespace || "",
           line: line || 0,
           column: column || 0,
-          length: length || 0,
+          length: length2 || 0,
           lineText: lineText || "",
           suggestion: suggestion || ""
         };
@@ -4233,8 +4233,8 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                     }
                     return buf.length;
                   },
-                  write(fd2, buf, offset, length, position, callback) {
-                    if (offset !== 0 || length !== buf.length || position !== null) {
+                  write(fd2, buf, offset, length2, position, callback) {
+                    if (offset !== 0 || length2 !== buf.length || position !== null) {
                       callback(enosys());
                       return;
                     }
@@ -4262,7 +4262,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                   fsync(fd2, callback) {
                     callback(null);
                   },
-                  ftruncate(fd2, length, callback) {
+                  ftruncate(fd2, length2, callback) {
                     callback(enosys());
                   },
                   lchown(path, uid, gid, callback) {
@@ -4280,7 +4280,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                   open(path, flags, mode, callback) {
                     callback(enosys());
                   },
-                  read(fd2, buffer, offset, length, position, callback) {
+                  read(fd2, buffer, offset, length2, position, callback) {
                     callback(enosys());
                   },
                   readdir(path, callback) {
@@ -4301,7 +4301,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                   symlink(path, link, callback) {
                     callback(enosys());
                   },
-                  truncate(path, length, callback) {
+                  truncate(path, length2, callback) {
                     callback(enosys());
                   },
                   unlink(path, callback) {
@@ -4812,16 +4812,16 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
                 }
                 return go2;
               };
-              fs.read = (fd2, buffer, offset, length, position, callback) => {
-                if (fd2 !== 0 || offset !== 0 || length !== buffer.length || position !== null) {
+              fs.read = (fd2, buffer, offset, length2, position, callback) => {
+                if (fd2 !== 0 || offset !== 0 || length2 !== buffer.length || position !== null) {
                   throw new Error("Bad read");
                 }
                 if (stdin.length === 0) {
-                  resumeStdin = () => fs.read(fd2, buffer, offset, length, position, callback);
+                  resumeStdin = () => fs.read(fd2, buffer, offset, length2, position, callback);
                   return;
                 }
                 let first = stdin[0];
-                let count2 = Math.max(0, Math.min(length, first.length - stdinPos));
+                let count2 = Math.max(0, Math.min(length2, first.length - stdinPos));
                 buffer.set(first.subarray(stdinPos, stdinPos + count2), offset);
                 stdinPos += count2;
                 if (stdinPos === first.length) {
@@ -6247,6 +6247,7 @@ var KERNEL_ENV_NAMES = [
   "PUBLIC_ORIGIN",
   "FORM_CLIENT_GATE",
   "FORM_GATE",
+  "INBOUND_GATE",
   "EMAIL"
 ];
 var mappedEnvs = /* @__PURE__ */ new WeakMap();
@@ -6363,6 +6364,7 @@ var manifest_schema_default = {
           "crm.timeline.read",
           "crm.timeline.write",
           "crm.fields.write",
+          "crm.consent.write",
           "events.emit",
           "events.subscribe",
           "forms.read",
@@ -6378,7 +6380,8 @@ var manifest_schema_default = {
           "media.read",
           "media.import",
           "media.fields",
-          "media.write"
+          "media.write",
+          "inbound.receive"
         ]
       }
     },
@@ -6528,6 +6531,23 @@ var manifest_schema_default = {
             minLength: 1,
             maxLength: 200
           }
+        }
+      }
+    },
+    inbound: {
+      description: "Added since 0.7 (issue #341): the plugin answers calls from outside at /_os/h/<name>/<rest> on the business site. action names one of its actions, which gets the request ({ method, path, query, contentType, body, auth, idempotencyKey?, client }) as input and returns { status?, body? }. public: true lets an Owner allow calls without a key from origins they list. Needs the scope inbound.receive.",
+      type: "object",
+      required: [
+        "action"
+      ],
+      additionalProperties: false,
+      properties: {
+        action: {
+          $ref: "#/$defs/identifier"
+        },
+        public: {
+          description: "Calls without a key may be turned on by an Owner, from the origins they list. The plugin must treat every such call as untrusted.",
+          type: "boolean"
         }
       }
     },
@@ -8693,6 +8713,21 @@ var scopes_default = {
       consent: "Keep the details listed below on any of your contacts, and read and change them. They are shown on each contact under this plugin's name, and you can use them to pick contacts and fill in messages. Other plugins that can read your contacts can read these details too, to pick contacts and fill in their messages. It cannot change other contact details or other plugins' details."
     },
     {
+      name: "crm.consent.write",
+      binding: "CRM",
+      methods: [
+        "recordConsent",
+        "withdrawConsent"
+      ],
+      implies: [
+        "crm.contacts.write"
+      ],
+      effect: "write",
+      requiresApproval: false,
+      title: "Record consent",
+      consent: "Record consent people give through the plugin, such as a ticked box on your website, with its exact wording, and record when they ask to stop. The record shows it came from this plugin. It can do this only when an Owner or a Marketer runs one of its commands themselves, or while it answers a call to its inbound endpoint, never just because a page is opened, and never on its own schedule, and it can never undo a person's request to stop. Includes adding and updating contacts."
+    },
+    {
       name: "events.emit",
       binding: "EVENTS",
       methods: [
@@ -8894,6 +8929,16 @@ var scopes_default = {
       requiresApproval: false,
       title: "Edit your files",
       consent: "Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files."
+    },
+    {
+      name: "inbound.receive",
+      binding: null,
+      methods: [],
+      implies: [],
+      effect: "write",
+      requiresApproval: false,
+      title: "Receive calls from outside",
+      consent: "Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here."
     }
   ]
 };
@@ -9060,9 +9105,9 @@ function check(schema, v, path, root, errors) {
   if (Array.isArray(s3.enum) && !s3.enum.some((e3) => deepEqual(e3, v))) fail("enum", `must be one of ${s3.enum.map((e3) => JSON.stringify(e3)).join(", ")}`);
   if (Object.hasOwn(s3, "const") && !deepEqual(s3.const, v)) fail("const", `must be ${JSON.stringify(s3.const)}`);
   if (typeof v === "string") {
-    const length = [...v].length;
-    if (typeof s3.minLength === "number" && length < s3.minLength) fail("minLength", `must be at least ${s3.minLength} characters`);
-    if (typeof s3.maxLength === "number" && length > s3.maxLength) fail("maxLength", `must be at most ${s3.maxLength} characters`);
+    const length2 = [...v].length;
+    if (typeof s3.minLength === "number" && length2 < s3.minLength) fail("minLength", `must be at least ${s3.minLength} characters`);
+    if (typeof s3.maxLength === "number" && length2 > s3.maxLength) fail("maxLength", `must be at most ${s3.maxLength} characters`);
     if (typeof s3.pattern === "string" && !new RegExp(s3.pattern, "u").test(v)) fail("pattern", `must match ${s3.pattern}`);
   }
   if (typeof v === "number") {
@@ -9235,14 +9280,14 @@ function themeProblems(t4) {
       if (p) bad15(`/fonts/${k2}`, p);
     }
   }
-  const length = (path, v, [min, max2]) => {
+  const length2 = (path, v, [min, max2]) => {
     const px = toPx(v);
     if (px === null || px < min || px > max2) bad15(path, `a length in px or rem from ${min}px to ${max2}px`);
   };
-  for (const [k2, v] of Object.entries(t4.type ?? {})) length(`/type/${k2}`, v, BOUNDS.type);
-  for (const [k2, v] of Object.entries(t4.space ?? {})) length(`/space/${k2}`, v, BOUNDS.space);
-  if (t4.radius !== void 0) length("/radius", t4.radius, BOUNDS.radius);
-  if (t4.radiusSmall !== void 0) length("/radiusSmall", t4.radiusSmall, BOUNDS.radius);
+  for (const [k2, v] of Object.entries(t4.type ?? {})) length2(`/type/${k2}`, v, BOUNDS.type);
+  for (const [k2, v] of Object.entries(t4.space ?? {})) length2(`/space/${k2}`, v, BOUNDS.space);
+  if (t4.radius !== void 0) length2("/radius", t4.radius, BOUNDS.radius);
+  if (t4.radiusSmall !== void 0) length2("/radiusSmall", t4.radiusSmall, BOUNDS.radius);
   for (const [k2, v] of Object.entries(t4.shadows ?? {})) {
     const layers = v.split(",").map((l2) => l2.trim());
     if (layers.length > 3 || layers.some((l2) => !SHADOW_LAYER.test(l2))) bad15(`/shadows/${k2}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
@@ -10229,6 +10274,12 @@ function checkManifest(m, add) {
   });
   if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
+  if (m.inbound) {
+    needScope("inbound.receive", "/inbound", "inbound");
+    const named = m.inbound.action;
+    if (!m.actions.some((a2) => a2.name === named)) add("manifest.inbound", F, "/inbound/action", `"${named}" is not one of the plugin's actions`);
+    (m.workflows ?? []).forEach((w, i4) => w.steps.forEach((s3, j) => "call" in s3 && s3.call === named && add("manifest.inbound", F, `/workflows/${i4}/steps/${j}/call`, `"${named}" answers only calls from outside (inbound.action), so a workflow cannot call it`)));
+  } else if (scopes.has("inbound.receive")) add("manifest.inbound", F, "/scopes", `inbound.receive needs inbound: { action } naming the action that answers calls from outside`);
   const unique = (list, path, key) => {
     const seen = /* @__PURE__ */ new Set();
     (list ?? []).forEach((item, i4) => {
@@ -10471,13 +10522,13 @@ function triggerEntry(type, emitters) {
   const decl = emitter?.events?.emits?.find((e3) => e3.type === type);
   if (!emitter || !decl || decl.contact === void 0) return null;
   const props = decl.payloadSchema?.properties ?? {};
-  const fields = [];
+  const fields2 = [];
   for (const [name, p] of Object.entries(props)) {
     if (name === decl.contact) continue;
     const t4 = p?.type === "integer" ? "number" : p?.type;
-    if (t4 === "string" || t4 === "number" || t4 === "boolean") fields.push({ name, type: t4 });
+    if (t4 === "string" || t4 === "number" || t4 === "boolean") fields2.push({ name, type: t4 });
   }
-  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name };
+  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields: fields2, emitter: emitter.name };
 }
 var TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
 function linkTrackingText(trackClicks, purpose, trackTransactional) {
@@ -10664,12 +10715,12 @@ function checkUi(ui, m, add) {
 }
 function checkFormFields(form, action, at, add) {
   const F = "ui.json";
-  const fields = form.fields;
-  fields.forEach((f3, i4) => {
+  const fields2 = form.fields;
+  fields2.forEach((f3, i4) => {
     if (f3.input === "select" && !f3.options) add("ui.form-options", F, `${at}/fields/${i4}`, "a select field needs options");
     if (f3.input !== "select" && f3.options) add("ui.form-options", F, `${at}/fields/${i4}/options`, "options are only for select fields");
   });
-  const fieldNames = new Set(fields.map((f3) => f3.name));
+  const fieldNames = new Set(fields2.map((f3) => f3.name));
   const grouped = /* @__PURE__ */ new Set();
   (form.groups ?? []).forEach(
     (g, j) => g.fields.forEach((name, n3) => {
@@ -10683,14 +10734,14 @@ function checkFormFields(form, action, at, add) {
   const needed = new Set(action.inputSchema.required ?? []);
   (form.groups ?? []).forEach(
     (g, j) => g.fields.forEach((name, n3) => {
-      const f3 = fields.find((x2) => x2.name === name);
+      const f3 = fields2.find((x2) => x2.name === name);
       if (f3 && needed.has(name) && f3.required !== true) add("ui.form-group", F, `${at}/groups/${j}/fields/${n3}`, `${action.name} requires "${name}": mark the field required: true, so its group is shown open`);
     })
   );
   const props = action.inputSchema.properties ?? {};
   const required = action.inputSchema.required ?? [];
-  const names = new Set(fields.map((f3) => f3.name));
-  fields.forEach((f3, i4) => {
+  const names = new Set(fields2.map((f3) => f3.name));
+  fields2.forEach((f3, i4) => {
     if (!Object.hasOwn(props, f3.name)) add("ui.form-field-unknown", F, `${at}/fields/${i4}/name`, `"${f3.name}" is not a property of ${action.name}'s inputSchema`);
   });
   for (const r3 of required) {
@@ -11746,6 +11797,50 @@ var KERNEL_MIGRATIONS = [
     // track_opens, as for marketing email).
     name: "0051_track_transactional",
     statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`]
+  },
+  {
+    // Issue #342: consent a plugin records (CRM.recordConsent,
+    // withdrawConsent). `label` is the plugin's short name for where it came
+    // from (such as the hook's name), shown with the plugin's name; the
+    // kernel's own `reason` says it came through a plugin. The exact text the
+    // person agreed to is in `consents`, under the same id, as for a form.
+    name: "0052_consent_label",
+    statements: [`ALTER TABLE contact_consents ADD COLUMN label TEXT`]
+  },
+  {
+    // Issue #341: calls from outside to a plugin's inbound action
+    // (inbound.ts). inbound_keys: the keys an Owner created per plugin, the
+    // secret itself in the vault (owner _kernel, name inbound:<plugin>:<id>);
+    // a revoked key's row and secret are deleted. inbound_public: calls
+    // without a key, on or off, and the origins allowed. inbound_answers:
+    // the answer to a key call with an Idempotency-Key, kept 24 hours
+    // ('running' while the action runs, so a repeat cannot run it twice).
+    // The limits count in form_counters, under keys starting with "h".
+    name: "0053_inbound",
+    statements: [
+      `CREATE TABLE inbound_keys (id TEXT PRIMARY KEY, plugin TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, last_used_at TEXT)`,
+      `CREATE INDEX inbound_keys_plugin ON inbound_keys (plugin)`,
+      `CREATE TABLE inbound_public (plugin TEXT PRIMARY KEY, enabled INTEGER NOT NULL, origins TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
+      `CREATE TABLE inbound_answers (plugin TEXT NOT NULL, key_id TEXT NOT NULL, idem_key TEXT NOT NULL, state TEXT NOT NULL, status INTEGER, body TEXT, expires_at INTEGER NOT NULL, PRIMARY KEY (plugin, key_id, idem_key))`,
+      `CREATE INDEX inbound_answers_expires ON inbound_answers (expires_at)`
+    ]
+  },
+  {
+    // Issue #343: every catalog bundle the kernel turned into an install or
+    // upgrade ticket, by its bundle hash. Only the kernel's catalog path
+    // writes it, never a caller's bundle. An installed plugin whose hash is
+    // here follows the catalog; one whose earlier version's hash is here is
+    // the workspace's own version, based on that catalog version (catalog.ts).
+    name: "0054_catalog",
+    statements: [
+      `CREATE TABLE catalog_bundles (
+        name TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        version TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY (name, hash)
+      )`
+    ]
   }
 ];
 var BASELINE = "0043_schema";
@@ -12203,7 +12298,7 @@ async function logOnce(env, plugin, kind, message3, data) {
     console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
   }
 }
-var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed"];
+var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed"];
 var FAILING_KINDS = ["workflow.failed", "approval.failed"];
 var FAILING_WINDOW_MS = 24 * 60 * 60 * 1e3;
 async function failingPlugins(env, now = Date.now()) {
@@ -12970,15 +13065,15 @@ async function upsertContactOnce(env, source, input2, cause, how = {}) {
   };
   if (next2.email === null && next2.phone === null) bad("a contact needs an email or a phone");
   if (guard && existing.email !== null && next2.email !== existing.email && await guard({ contactId: existing.id, channel: "email" })) throw new AddressKept();
-  const fields = CONTACT_FIELDS.filter((k2) => next2[k2] !== existing[k2]);
+  const fields2 = CONTACT_FIELDS.filter((k2) => next2[k2] !== existing[k2]);
   const before2 = toContact(existing);
-  if (fields.length === 0) return { contact: before2, created: false, changed: false, fields, before: before2, matched };
+  if (fields2.length === 0) return { contact: before2, created: false, changed: false, fields: fields2, before: before2, matched };
   await db.batch([
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next2.name, next2.email, next2.phone, next2.notes, next2.tags, now, existing.id),
     ...next2.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []
   ]);
-  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: source } }, existing.id, source, { tagsAdded: minus(mergedTags, oldTags), tagsRemoved: minus(oldTags, mergedTags), fields: fields.filter((f3) => f3 !== "tags") }, causedBy, cause, how.lineage);
-  return { contact: toContact({ ...existing, ...next2, updated_at: now }), created: false, changed: true, fields, before: before2, matched };
+  await contactEvents(env, { type: "crm.contact.updated", payload: { contactId: existing.id, by: source } }, existing.id, source, { tagsAdded: minus(mergedTags, oldTags), tagsRemoved: minus(oldTags, mergedTags), fields: fields2.filter((f3) => f3 !== "tags") }, causedBy, cause, how.lineage);
+  return { contact: toContact({ ...existing, ...next2, updated_at: now }), created: false, changed: true, fields: fields2, before: before2, matched };
 }
 async function publicFormContact(env, plugin, input2, cause = null) {
   try {
@@ -13083,6 +13178,9 @@ var PUBLIC_ROUTES = [
   { method: "GET", path: "/_os/c/:token", serves: "a tracked link in an email: records the click and redirects to the link that was sent", link: "control" },
   { method: "GET", path: "/_os/o/:token", serves: "the open image in an HTML email: records the open and answers a 1x1 transparent image", link: "control" },
   { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces, complaints, deliveries and opens)", link: "control" },
+  { method: "GET", path: "/_os/h/*", serves: "a call from outside to a plugin's inbound action (issue #341)", link: "control" },
+  { method: "POST", path: "/_os/h/*", serves: "a call from outside to a plugin's inbound action (issue #341)", link: "control" },
+  { method: "OPTIONS", path: "/_os/h/*", serves: "the CORS preflight of a call without a key to a plugin's inbound action", link: "control" },
   { method: "GET", path: "/*", serves: "the published page at exactly this path", link: "content" }
 ];
 var CONTROL_PREFIXES = [...new Set(PUBLIC_ROUTES.filter((r3) => r3.link === "control").map((r3) => r3.path.replace(/[:*].*$/, "")))];
@@ -13607,19 +13705,45 @@ async function listRemovals(env) {
   return rows.map((r3) => ({ id: r3.id, channel: r3.channel, listedAt: r3.listed_at, removedBy: r3.removed_by, removedByName: r3.user_name, removedAt: r3.removed_at }));
 }
 
-// worker/kernel/consent.ts
+// worker/kernel/consent-input.ts
 var ConsentInputError = class extends Error {
 };
 var bad2 = (m) => {
   throw new ConsentInputError(m);
 };
 var channelOf = (v) => v === "email" ? v : bad2("channel must be email");
+var CONSENT_TEXT_MAX = 1e3;
+var CONSENT_SOURCE_MAX = 60;
+var NO_ADDRESS = "This contact has no email address, so consent to marketing email has nothing to be recorded for.";
+var PLUGIN_NO_LIFT = "This contact asked to stop getting marketing email. A plugin cannot record that they agreed again: a person records it in the opensignoff app.";
+var length = (s3) => [...s3].length;
+function pluginConsentInput(input2, withText) {
+  if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) bad2("input must be an object");
+  const i4 = input2;
+  const keys = withText ? ["contactId", "channel", "purpose", "text", "source"] : ["contactId", "channel", "purpose", "source"];
+  for (const k2 of Object.keys(i4)) if (!keys.includes(k2)) bad2(`unknown field ${k2}`);
+  if (typeof i4.contactId !== "string" || i4.contactId === "" || i4.contactId.length > 100) bad2("contactId must be a contact id");
+  const channel = channelOf(i4.channel);
+  if (i4.purpose !== "marketing") bad2("purpose must be marketing, the workspace's only purpose");
+  if (typeof i4.source !== "string" || i4.source.trim() !== i4.source || i4.source === "" || length(i4.source) > CONSENT_SOURCE_MAX || hasHidden(i4.source)) {
+    bad2(`source must be 1 to ${CONSENT_SOURCE_MAX} characters on one line, with no hidden characters and no spaces at either end`);
+  }
+  const out = { contactId: i4.contactId, channel, purpose: "marketing", source: i4.source };
+  if (!withText) return out;
+  const text2 = i4.text;
+  if (typeof text2 !== "string" || text2.trim() === "" || length(text2) > CONSENT_TEXT_MAX || hasHidden(text2.replace(/\r?\n/g, " "))) {
+    bad2(`text must be the exact statement the person agreed to: 1 to ${CONSENT_TEXT_MAX.toLocaleString("en-US")} characters, with no hidden characters`);
+  }
+  return { ...out, text: text2 };
+}
+
+// worker/kernel/consent.ts
 async function contactExists(db, contactId) {
   if (typeof contactId !== "string" || contactId === "") bad2("contactId must be a string");
   if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad2(`contact ${contactId} does not exist`);
   return contactId;
 }
-var noAddress = () => "This contact has no email address, so consent to marketing email has nothing to be recorded for.";
+var noAddress = () => NO_ADDRESS;
 function noAddressFor(channel, address) {
   if (!address) return noAddress();
   return normalizeAddress(channel, address) === null ? "This contact's email address is not a valid address, so there is no address to record consent to marketing email for." : null;
@@ -13650,6 +13774,7 @@ async function recordByUser(env, contactId, input2, user) {
 }
 var BY_USER = "recorded by a workspace user";
 var BY_USER_MCP = "recorded by a workspace user through an MCP client";
+var BY_PLUGIN = "recorded by a plugin";
 async function insertExpress(db, env, contactId, channel, address, userId, via) {
   const consentId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -13669,20 +13794,70 @@ var WITHDRAWAL = {
   byUser: { reason: BY_USER, summary: (ch) => `A workspace user recorded that the contact withdrew consent to marketing ${ch}` },
   byUserMcp: { reason: BY_USER_MCP, summary: (ch) => `A workspace user recorded through an MCP client that the contact asked to stop getting marketing ${ch}` },
   link: { reason: "unsubscribe link", summary: (ch) => `The contact unsubscribed from marketing ${ch} with the unsubscribe link` },
-  complaint: { reason: "spam complaint", summary: (ch) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` }
+  complaint: { reason: "spam complaint", summary: (ch) => `The email provider reported that the contact marked an email as spam, so consent to marketing ${ch} is withdrawn` },
+  // Issue #342: CRM.withdrawConsent. The plugin's name is the record's
+  // source, and its own label is kept apart (`label`), never as the reason.
+  plugin: { reason: BY_PLUGIN, summary: (ch) => `A plugin recorded that the contact withdrew consent to marketing ${ch}` }
 };
-async function insertWithdrawal(db, env, contactId, channel, how, recordedBy) {
+async function insertWithdrawal(db, env, contactId, channel, how, recordedBy, by = null) {
   const w = WITHDRAWAL[how];
   const consentId = crypto.randomUUID();
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, 'core', ?, ?, ?, (SELECT email FROM contacts WHERE id = ?))").bind(consentId, contactId, channel, w.reason, recordedBy, now, now, contactId).run();
+  await db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address, label) VALUES (?, ?, 'marketing', ?, 'withdrawn', ?, ?, ?, ?, ?, (SELECT email FROM contacts WHERE id = ?), ?)").bind(consentId, contactId, channel, w.reason, by?.plugin ?? "core", recordedBy, now, now, contactId, by?.label ?? null).run();
   await appendHistory(env, "core", contactId, {
     kind: "consent.withdrawn",
-    summary: w.summary(channelWords(channel)),
-    data: { consentId, channel, how: w.reason, ...recordedBy ? { recordedBy } : {}, ...how === "byUserMcp" ? { via: "mcp" } : {} }
+    summary: by ? `The plugin ${by.plugin} recorded that the contact withdrew consent to marketing ${channelWords(channel)}` : w.summary(channelWords(channel)),
+    data: { consentId, channel, how: w.reason, ...recordedBy ? { recordedBy } : {}, ...how === "byUserMcp" ? { via: "mcp" } : {}, ...by ? { plugin: by.plugin, source: by.label } : {} }
   });
   await emitCoreEvent(env, "crm.contact.unsubscribed", { contactId, channel, how: w.reason }, null, null);
   return consentId;
+}
+var NOT_STOPPED = `NOT EXISTS (SELECT 1 FROM contact_consents w WHERE w.contact_id = ? AND w.purpose = 'marketing' AND w.channel = ? AND w.basis = 'withdrawn'
+  AND NOT EXISTS (SELECT 1 FROM contact_consents e WHERE e.contact_id = w.contact_id AND e.purpose = w.purpose AND e.channel = w.channel AND e.basis = 'express' AND e.given_at > w.given_at))`;
+async function insertTickedBox(db, contactId, channel, address, box) {
+  const id = crypto.randomUUID();
+  const form = box.via === "form" ? box : null;
+  const plugin = box.via === "form" ? box.plugin : box.by.plugin;
+  const label = box.via === "form" ? null : box.by.label;
+  const [, written] = await db.batch([
+    db.prepare(`INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) SELECT ?, ?, 'marketing', ?, ?, ?, ?, '', ?, ?, ? WHERE ${NOT_STOPPED}`).bind(id, contactId, box.text, await sha256Hex(box.text), form ? "given through a public form" : "given through a plugin", plugin, form?.pagePath ?? "", form?.pageVersionId ?? "", box.at, contactId, channel),
+    db.prepare(`INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address, label) SELECT ?, ?, 'marketing', ?, 'express', ?, ?, ?, ?, ?, ? WHERE ${NOT_STOPPED}`).bind(id, contactId, channel, form ? "public form" : BY_PLUGIN, plugin, box.at, box.at, address, label, contactId, channel)
+  ]);
+  return written.meta.changes === 1 ? id : null;
+}
+async function sha256Hex(s3) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s3));
+  return [...new Uint8Array(d)].map((x2) => x2.toString(16).padStart(2, "0")).join("");
+}
+async function recordByPlugin(env, plugin, input2) {
+  const i4 = pluginConsentInput(input2, true);
+  const db = await database(env);
+  const id = await contactExists(db, i4.contactId);
+  const ch = channelWords(i4.channel);
+  const not = (reason) => ({ state: "not-recorded", reason });
+  const stopped = not(PLUGIN_NO_LIFT);
+  const now = await consentFor(env, id, i4.channel, i4.purpose);
+  if (!now.valid && now.status === "do_not_contact") return not(noConsentText(now, i4.channel));
+  if (!now.valid && now.status === "withdrawn") return stopped;
+  const address = await addressOf(db, id);
+  const why = noAddressFor(i4.channel, address);
+  if (why !== null) return not(why);
+  const suppressed = await activeSuppression(env, i4.channel, address, "marketing");
+  if (suppressed) return not(`This contact's email address is on the suppression list. ${suppressedText(suppressed, i4.channel)}`);
+  const consentId = await insertTickedBox(db, id, i4.channel, address, { via: "plugin", by: { plugin, label: i4.source }, text: i4.text, at: (/* @__PURE__ */ new Date()).toISOString() });
+  if (consentId === null) return stopped;
+  await appendHistory(env, "core", id, {
+    kind: "consent.express",
+    summary: `The plugin ${plugin} recorded that the contact agreed to marketing ${ch}`,
+    data: { consentId, channel: i4.channel, plugin, source: i4.source, text: i4.text }
+  });
+  return { state: "recorded", consentId };
+}
+async function withdrawByPlugin(env, plugin, input2) {
+  const i4 = pluginConsentInput(input2, false);
+  const db = await database(env);
+  const id = await contactExists(db, i4.contactId);
+  return { state: "withdrawn", consentId: await insertWithdrawal(db, env, id, i4.channel, "plugin", null, { plugin, label: i4.source }) };
 }
 var MCP_AGREED_ROLES = "Only an Owner or a Marketer can record that a contact agreed to marketing messages.";
 var MCP_NO_LIFT = "An MCP client cannot undo that, even with an Owner's token: a person must record it in the opensignoff app.";
@@ -13701,7 +13876,7 @@ async function standingStop(env, contactId, channel) {
   const now = decide(rows, Date.now(), await addressOf(db, contactId));
   if (now.valid || now.status !== "withdrawn") return null;
   const last = rows.filter((r3) => r3.basis === "withdrawn").sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
-  return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last) };
+  return { at: last.given_at, how: last.reason ?? "", recordedBy: recorder(last), source: last.source, label: last.label ?? null };
 }
 async function recordThroughMcp(env, contactId, channel, statement, user) {
   const db = await database(env);
@@ -13744,7 +13919,7 @@ function decide(rows, now, address) {
   const lastWithdrawal = withdrawals.at(-1) ?? null;
   const after = rows.filter((r3) => r3.basis === "express" && (lastWithdrawal === null || r3.given_at > lastWithdrawal));
   const express = after.filter((r3) => address !== null && r3.address === address).sort((a2, b3) => a2.given_at < b3.given_at ? 1 : -1)[0];
-  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", recordedBy: recorder(express) };
+  if (express) return { valid: true, basis: "express", consentId: express.id, givenAt: express.given_at, source: express.source, how: express.reason ?? "", recordedBy: recorder(express), label: express.label ?? null, text: express.text ?? null };
   if (lastWithdrawal !== null && after.length === 0) return { valid: false, status: "withdrawn", at: lastWithdrawal };
   return { valid: false, status: "none", at: null };
 }
@@ -13753,7 +13928,7 @@ async function consentFor(env, contactId, channel, purpose = "marketing", now = 
   const contact2 = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first();
   const listed2 = contact2 ? await listedAt(env, channel, contact2.email) : null;
   if (listed2 !== null) return { valid: false, status: "do_not_contact", at: listed2 };
-  const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?").bind(contactId, purpose, channel).all()).results;
+  const rows = (await db.prepare("SELECT cc.*, u.name AS recorder_name, c.text AS text FROM contact_consents cc LEFT JOIN users u ON u.id = cc.recorded_by LEFT JOIN consents c ON c.id = cc.id WHERE cc.contact_id = ? AND cc.purpose = ? AND cc.channel = ?").bind(contactId, purpose, channel).all()).results;
   return decide(rows, now, contact2?.email ?? null);
 }
 var channelWords = (_channel) => "email";
@@ -14155,13 +14330,8 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
     const emailTyped = stored !== null && stored === normalizeEmail(email);
     await appendHistory(env, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...who.differences.length ? { differences: who.differences.map((d) => d.note) } : {} } }, postCause, { origin: "form" });
     if (consented) {
-      if (emailTyped && !await stoppedOn(env, who.contactId, "email")) {
-        const id = crypto.randomUUID();
-        const iso = new Date(t4).toISOString();
-        await db.batch([
-          db.prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)").bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText), page.plugin, path, page.approvalId, iso),
-          db.prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?, ?)").bind(id, who.contactId, page.plugin, iso, iso, stored)
-        ]);
+      if (emailTyped) {
+        await insertTickedBox(db, who.contactId, "email", stored, { via: "form", plugin: page.plugin, pagePath: path, pageVersionId: page.approvalId, text: page.form.consentText, at: new Date(t4).toISOString() });
       }
     }
     await keepValues(env, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
@@ -14181,7 +14351,6 @@ function typedAddress(payload) {
   const answers = payload.answers;
   return normalizeEmail(answers?.email) ?? null;
 }
-var sha256Hex = async (text2) => hex2(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
 async function overLimit(env, db, keys, path, now) {
   const rows = await counterRows(db, keys);
   const hit = rows.filter((r3) => r3.n >= r3.lim);
@@ -14439,21 +14608,21 @@ function statedLength(headers) {
 }
 var tooLarge = (max2, size) => bad4(`a file can be at most ${mib(max2)}${size === void 0 ? "" : ` (this one is ${mib(size)})`}`, 413, "file.too_large");
 var SNIFF_BYTES = 16;
-async function receiveBody(env, body, length, meta, key) {
+async function receiveBody(env, body, length2, meta, key) {
   const store = bucket(env);
   const settings = await mediaSettings(env);
   const max2 = settings.maxFileBytes;
-  if (length !== null && length > max2) {
+  if (length2 !== null && length2 > max2) {
     await body?.cancel().catch(() => {
     });
-    tooLarge(max2, length);
+    tooLarge(max2, length2);
   }
-  if (!body || length === 0) {
+  if (!body || length2 === 0) {
     await body?.cancel().catch(() => {
     });
     return bad4("the file is empty");
   }
-  const cap = length ?? max2;
+  const cap = length2 ?? max2;
   const reader = body.getReader();
   const fail = async (err2) => {
     await reader.cancel().catch(() => {
@@ -14466,18 +14635,18 @@ async function receiveBody(env, body, length, meta, key) {
     const { done, value } = await reader.read();
     if (done) break;
     n3 += value.length;
-    if (n3 > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    if (n3 > cap) return fail(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
     head.push(value);
   }
   const first = head.length === 1 ? head[0] : join(head, n3);
-  const magic = length !== null && n3 < length ? magicType(first) : null;
-  if (magic && length !== null) {
+  const magic = length2 !== null && n3 < length2 ? magicType(first) : null;
+  if (magic && length2 !== null) {
     try {
-      await checkSize(env, length, settings);
+      await checkSize(env, length2, settings);
     } catch (err2) {
       return fail(err2);
     }
-    const fixed = new FixedLengthStream(length);
+    const fixed = new FixedLengthStream(length2);
     const writer = fixed.writable.getWriter();
     const put2 = store.put(key, fixed.readable, { httpMetadata: { contentType: magic } });
     try {
@@ -14487,10 +14656,10 @@ async function receiveBody(env, body, length, meta, key) {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.length;
-        if (total > length) throw new MediaInputError("the file is longer than its stated length", 400, "input.invalid");
+        if (total > length2) throw new MediaInputError("the file is longer than its stated length", 400, "input.invalid");
         await writer.write(value);
       }
-      if (total !== length) throw new MediaInputError("the file ended before its stated length", 400, "input.invalid");
+      if (total !== length2) throw new MediaInputError("the file ended before its stated length", 400, "input.invalid");
       await writer.close();
       await put2;
     } catch (err2) {
@@ -14504,7 +14673,7 @@ async function receiveBody(env, body, length, meta, key) {
       });
       throw err2 instanceof MediaInputError ? err2 : new MediaInputError("the file could not be stored", 503, "files.unavailable");
     }
-    return { contentType: magic, size: length, name: safeName(meta.name, magic) };
+    return { contentType: magic, size: length2, name: safeName(meta.name, magic) };
   }
   const buf = new Uint8Array(cap);
   let at = 0;
@@ -14512,23 +14681,23 @@ async function receiveBody(env, body, length, meta, key) {
   for (; ; ) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (at + value.length > cap) return fail(length === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    if (at + value.length > cap) return fail(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
     buf.set(value, at);
     at += value.length;
   }
-  if (length !== null && at !== length) bad4("the file ended before its stated length");
+  if (length2 !== null && at !== length2) bad4("the file ended before its stated length");
   return putBytes(env, buf.subarray(0, at), meta, key, settings);
 }
-async function storeBody(env, body, length, meta) {
+async function storeBody(env, body, length2, meta) {
   const id = crypto.randomUUID();
-  const r3 = await receiveBody(env, body, length, meta, firstKey(id));
+  const r3 = await receiveBody(env, body, length2, meta, firstKey(id));
   return insertFile(env, { ...meta, ...r3, id });
 }
 function versionTypeProblem(current, next2) {
   if (RASTER_TYPES.includes(current)) return RASTER_TYPES.includes(next2) ? null : "this file is an image (PNG, JPEG, GIF, WebP or AVIF), so its new version must be one too";
   return next2 === current ? null : `this file is ${current}, so its new version must be too`;
 }
-async function saveVersion(env, fileId, body, length, meta) {
+async function saveVersion(env, fileId, body, length2, meta) {
   const file = await getFile(env, fileId);
   if (!file) {
     await body?.cancel().catch(() => {
@@ -14537,7 +14706,7 @@ async function saveVersion(env, fileId, body, length, meta) {
   }
   const key = versionKey(fileId);
   const base2 = file.name.replace(/\.[A-Za-z0-9]+$/, "");
-  const r3 = await receiveBody(env, body, length, { name: file.name, declaredType: meta.declaredType }, key);
+  const r3 = await receiveBody(env, body, length2, { name: file.name, declaredType: meta.declaredType }, key);
   const problem = versionTypeProblem(file.contentType, r3.contentType);
   const store = bucket(env);
   if (problem) {
@@ -14682,7 +14851,7 @@ async function notRasterImages(env, values) {
 }
 var notRasterMessage = (field) => `${field} must be the id of an image (PNG, JPEG, GIF, WebP or AVIF) in the workspace's files`;
 var TYPE_GROUPS = { image: FILE_TYPES.filter((t4) => t4.startsWith("image/")), pdf: ["application/pdf"], text: ["text/plain"] };
-async function listFiles(env, options, fields = null) {
+async function listFiles(env, options, fields2 = null) {
   const o3 = options ?? {};
   if (typeof o3 !== "object" || Array.isArray(o3)) bad4("MEDIA.list takes { text?, type?, after?, limit? }");
   for (const k2 of Object.keys(o3)) if (!["text", "type", "after", "limit"].includes(k2)) bad4(`unknown field ${k2}`);
@@ -14690,10 +14859,10 @@ async function listFiles(env, options, fields = null) {
   const args = [];
   if (o3.text !== void 0) {
     if (typeof o3.text !== "string" || o3.text.length > 100) bad4("text must be at most 100 characters");
-    where.push(fields?.text ? `(instr(lower(f.name), lower(?)) > 0 OR ${fields.text.sql})` : "instr(lower(f.name), lower(?)) > 0");
-    args.push(o3.text, ...fields?.text?.binds ?? []);
+    where.push(fields2?.text ? `(instr(lower(f.name), lower(?)) > 0 OR ${fields2.text.sql})` : "instr(lower(f.name), lower(?)) > 0");
+    args.push(o3.text, ...fields2?.text?.binds ?? []);
   }
-  for (const c2 of fields?.filters ?? []) {
+  for (const c2 of fields2?.filters ?? []) {
     where.push(c2.sql);
     args.push(...c2.binds);
   }
@@ -14933,8 +15102,8 @@ async function livePages(env) {
 }
 async function askPublish(env, plugin, input2, runBy) {
   const page = checkPublish(input2);
-  const fields = (await plugins(env, plugin).manifest())?.contactFields ?? [];
-  for (const r3 of page.form.keep) if (!fields.some((d) => d.name === r3.field)) bad5(`form.keep: ${r3.field} is not one of the contact fields this plugin declares (${fields.map((d) => d.name).join(", ") || "none"})`);
+  const fields2 = (await plugins(env, plugin).manifest())?.contactFields ?? [];
+  for (const r3 of page.form.keep) if (!fields2.some((d) => d.name === r3.field)) bad5(`form.keep: ${r3.field} is not one of the contact fields this plugin declares (${fields2.map((d) => d.name).join(", ") || "none"})`);
   const live = await livePage(env, page.path);
   if (live && live.plugin !== plugin) bad5(`the path ${page.path} holds a page of plugin ${live.plugin}; it must be taken down first`);
   return approvalQueue(env).create({ plugin, scope: PUBLISH_SCOPE, title: `Publish ${page.path}: ${page.title}`, request: await pinned(env, page), runBy, maxPending: MAX_PENDING_PUBLISH });
@@ -15031,7 +15200,7 @@ function emailProblems(e3, at) {
 }
 function flowProblems(v, o3 = {}) {
   const own = o3.own;
-  const fields = o3.fields;
+  const fields2 = o3.fields;
   const out = [];
   const bad15 = (path, message3) => out.push({ path, message: message3 });
   if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
@@ -15102,7 +15271,7 @@ function flowProblems(v, o3 = {}) {
       }
       case "if": {
         allowed(s3, i4, ["id", "if", "then", "else"]);
-        const problems = conditionProblems(s3.if, `${at}/if`, i4, index, own, fields);
+        const problems = conditionProblems(s3.if, `${at}/if`, i4, index, own, fields2);
         problems.forEach((p) => out.push(p));
         const n3 = problems.length ? 0 : conditionLeaves(s3.if);
         if (n3 > FLOW_CONDITION_LEAVES_MAX) bad15(`${at}/if`, `this condition checks ${n3} things; at most ${FLOW_CONDITION_LEAVES_MAX}, so a person can read it on the card`);
@@ -15153,21 +15322,21 @@ function flowProblems(v, o3 = {}) {
   else if (limits.maxSteps > FLOW_RUN_STEPS_MAX) bad15("/steps", `one person's run could take ${limits.maxSteps} steps; the limit is ${FLOW_RUN_STEPS_MAX}`);
   return out;
 }
-function conditionProblems(c2, at, i4, index, own, fields, depth = 0) {
+function conditionProblems(c2, at, i4, index, own, fields2, depth = 0) {
   const shape = "a condition is { event, since?, thisFlow? }, { tag }, { field, is? | in? | gt? | gte? | lt? | lte? }, { not }, { all } or { any }; nothing else";
   if (depth > 4) return [{ path: at, message: "conditions may be nested at most 4 levels deep" }];
   if (!obj(c2)) return [{ path: at, message: shape }];
   const keys = Object.keys(c2);
   if ("not" in c2) {
     if (keys.length !== 1) return [{ path: at, message: shape }];
-    return conditionProblems(c2.not, `${at}/not`, i4, index, own, fields, depth + 1);
+    return conditionProblems(c2.not, `${at}/not`, i4, index, own, fields2, depth + 1);
   }
   if ("all" in c2 || "any" in c2) {
     const key = "all" in c2 ? "all" : "any";
     if (keys.length !== 1) return [{ path: at, message: shape }];
     const arr = c2[key];
     if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10) return [{ path: `${at}/${key}`, message: `${key} is a list of 1 to 10 conditions` }];
-    return arr.flatMap((sub, j) => conditionProblems(sub, `${at}/${key}/${j}`, i4, index, own, fields, depth + 1));
+    return arr.flatMap((sub, j) => conditionProblems(sub, `${at}/${key}/${j}`, i4, index, own, fields2, depth + 1));
   }
   if ("event" in c2) {
     if (keys.some((k2) => !["event", "since", "thisFlow"].includes(k2))) return [{ path: at, message: shape }];
@@ -15192,8 +15361,8 @@ function conditionProblems(c2, at, i4, index, own, fields, depth = 0) {
       return [{ path: `${at}/field`, message: "field is name, email, phone, notes, or <plugin>.<name>" }];
     }
     if (!CORE_FIELDS.has(c2.field)) {
-      if (fields) {
-        if (!fields.has(c2.field)) return [{ path: `${at}/field`, message: `field ${c2.field} is not a declared contact field this plugin can read` }];
+      if (fields2) {
+        if (!fields2.has(c2.field)) return [{ path: `${at}/field`, message: `field ${c2.field} is not a declared contact field this plugin can read` }];
       } else if (own && (!c2.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c2.field.slice(own.plugin.length + 1)))) {
         return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
       }
@@ -15463,9 +15632,9 @@ async function contactListConditions(env, q) {
 async function contactFilters(env) {
   const db = await database(env);
   const tags = (await db.prepare("SELECT tag FROM contact_tag_counts ORDER BY n DESC, tag LIMIT 50").all()).results.map((r3) => r3.tag).sort();
-  const fields = [];
-  for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) if (f3.type === "choice") fields.push({ plugin: p.name, displayName: p.displayName, field: f3.name, title: f3.title, values: f3.options ?? [] });
-  return { tags, fields };
+  const fields2 = [];
+  for (const p of await installedPlugins(env)) for (const f3 of p.manifest.contactFields ?? []) if (f3.type === "choice") fields2.push({ plugin: p.name, displayName: p.displayName, field: f3.name, title: f3.title, values: f3.options ?? [] });
+  return { tags, fields: fields2 };
 }
 function parseSearch(input2, declOf, by, now = Date.now()) {
   if (!isObj(input2)) bad7("the search must be an object");
@@ -15709,10 +15878,10 @@ function mergeData(kind, before2, patch) {
   if (problems.length === 0 && new TextEncoder().encode(JSON.stringify(data)).length > DATA_MAX_BYTES) problems.push(`a ${kind.name} may hold at most ${DATA_MAX_BYTES} bytes`);
   return { data, problems };
 }
-function actionInputProblems(fields, input2) {
+function actionInputProblems(fields2, input2) {
   const out = [];
   const obj3 = input2 && typeof input2 === "object" && !Array.isArray(input2) ? input2 : {};
-  for (const f3 of fields) {
+  for (const f3 of fields2) {
     const v = obj3[f3.name];
     if (v === void 0 || v === null || v === "") {
       if (f3.required) out.push({ path: `/${f3.name}`, message: `${f3.name} is required` });
@@ -15723,10 +15892,10 @@ function actionInputProblems(fields, input2) {
   }
   return out;
 }
-function withoutEmptyInputs(fields, input2) {
+function withoutEmptyInputs(fields2, input2) {
   if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return input2;
   const out = { ...input2 };
-  for (const f3 of fields) if (out[f3.name] === "" || out[f3.name] === null) delete out[f3.name];
+  for (const f3 of fields2) if (out[f3.name] === "" || out[f3.name] === null) delete out[f3.name];
   return out;
 }
 function imagesOf(kind, data) {
@@ -17039,7 +17208,7 @@ async function sendFlowStep(env, run, email, pass) {
   for (const t4 of [email.subject, email.html, email.text]) {
     for (const m of t4.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));
   }
-  const fields = {};
+  const fields2 = {};
   if (fieldRefs.size > 0) {
     const rm = await plugins(env, run.plugin).manifest();
     const canReadAll = !!rm && effectiveScopes(rm.scopes).includes("crm.contacts.read");
@@ -17055,10 +17224,10 @@ async function sendFlowStep(env, run, email, pass) {
       const fm = fp === run.plugin ? rm : await plugins(env, fp).manifest();
       if (!fm) continue;
       const vals = await getOwnFields(env, fm, contact2.id) ?? {};
-      for (const fn of names) if (vals[fn] !== void 0) fields[`${fp}.${fn}`] = vals[fn];
+      for (const fn of names) if (vals[fn] !== void 0) fields2[`${fp}.${fn}`] = vals[fn];
     }
   }
-  const out = renderFlowEmail(email, { name: contact2.name?.text ?? null, email: contact2.email, phone: contact2.phone, fields });
+  const out = renderFlowEmail(email, { name: contact2.name?.text ?? null, email: contact2.email, phone: contact2.phone, fields: fields2 });
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all()).results;
   const sendId = crypto.randomUUID();
   const ins = await db.prepare("INSERT OR IGNORE INTO sends (id, approval_id, item_id, plugin, contact_id, address, event_id, once_key, purpose, subject, html, text, step, status, created_at, lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)").bind(sendId, row.id, run.itemId, run.plugin, contact2.id, contact2.email, run.eventId, `${run.itemId}|f|${run.eventId}|${contact2.id}|${pass}`, row.purpose, out.subject, stampFiles(out.html, pins), stampFiles(out.text, pins), pass, (/* @__PURE__ */ new Date()).toISOString(), JSON.stringify(withPair(run.lineage, run.itemId, contact2.id))).run();
@@ -17535,6 +17704,376 @@ code { font-family: var(--os-font-mono); }
 </style></head><body>${panel("light")}${panel("dark")}</body></html>`;
 }
 
+// worker/kernel/inbound.ts
+var INBOUND_PATH = "/_os/h/";
+var BODY_MAX_BYTES2 = 16 * 1024;
+var MAX_NAMES2 = 50;
+var VALUE_MAX_CHARS2 = 5e3;
+var NAME_MAX_CHARS = 200;
+var MAX_DEPTH2 = 8;
+var PATH_MAX_CHARS = 500;
+var IDEMPOTENCY_MAX_CHARS = 100;
+var ANSWER_KEEP_MS = 24 * 36e5;
+var INBOUND_TIMEOUT_MS = 1e4;
+var MAX_KEYS = 20;
+var MAX_ORIGINS = 10;
+var LABEL_MAX_CHARS = 60;
+var TARGET = new RegExp(`^/_os/h/([a-z][a-z0-9-]{1,39})(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,${PATH_MAX_CHARS}})?$`);
+function inboundTarget(rawPath) {
+  const m = TARGET.exec(rawPath);
+  return m ? { plugin: m[1], path: m[2] ?? "/" } : null;
+}
+var JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
+var REFUSALS2 = {
+  not_found: 404,
+  method_not_allowed: 405,
+  unauthorized: 401,
+  too_large: 413,
+  unsupported_media_type: 415,
+  bad_request: 400,
+  rate_limited: 429,
+  in_progress: 409,
+  bad_gateway: 502,
+  gateway_timeout: 504,
+  unavailable: 503
+};
+function refuse3(code, headers = {}) {
+  return new Response(JSON.stringify({ error: code }), { status: REFUSALS2[code], headers: { ...JSON_HEADERS, ...headers } });
+}
+var NO_BODY = /* @__PURE__ */ new Set([204, 205, 304]);
+function answer(status, body, headers) {
+  return new Response(NO_BODY.has(status) ? null : body, { status, headers: { ...JSON_HEADERS, ...headers } });
+}
+var INBOUND_LIMITS = {
+  keyMinute: { lim: 60, windowSec: 60 },
+  keyDay: { lim: 5e3, windowSec: 86400 },
+  publicClientMinute: { lim: 10, windowSec: 60 },
+  // Public calls without a client address share one bucket per plugin.
+  publicNoIpMinute: { lim: 10, windowSec: 60 },
+  publicDay: { lim: 1e3, windowSec: 86400 },
+  deployDay: { lim: 2e4, windowSec: 86400 }
+};
+var INBOUND_DEPLOY_KEY = "hdd:all";
+function inboundLimits(env) {
+  const limits = { ...INBOUND_LIMITS };
+  let timeoutMs = INBOUND_TIMEOUT_MS;
+  if (!testMode(env) || !env.TEST_INBOUND_LIMITS) return { limits, timeoutMs };
+  const o3 = JSON.parse(env.TEST_INBOUND_LIMITS);
+  const unreachable = typeof o3.unreachable === "string" ? o3.unreachable : void 0;
+  for (const k2 of Object.keys(limits)) if (typeof o3[k2] === "number") limits[k2] = { ...limits[k2], lim: Math.min(limits[k2].lim, o3[k2]) };
+  if (typeof o3.timeoutMs === "number") timeoutMs = Math.min(timeoutMs, o3.timeoutMs);
+  return { limits, timeoutMs, ...unreachable ? { unreachable } : {} };
+}
+var windowOf2 = (now, windowSec) => {
+  const ms = windowSec * 1e3;
+  const start = Math.floor(now / ms) * ms;
+  return { windowStart: start, endsAt: start + ms };
+};
+function inboundCounterKeys(limits, plugin, who, now) {
+  const k2 = (name, key) => ({ key, lim: limits[name].lim, ...windowOf2(now, limits[name].windowSec) });
+  const own = who.kind === "key" ? [k2("keyMinute", `hkm:${who.keyId}`), k2("keyDay", `hkd:${who.keyId}`)] : [who.client === null ? k2("publicNoIpMinute", `hpn:${plugin}`) : k2("publicClientMinute", `hpc:${plugin}:${who.client}`), k2("publicDay", `hpd:${plugin}`)];
+  return [...own, k2("deployDay", INBOUND_DEPLOY_KEY)];
+}
+async function overLimit2(env, db, keys, plugin, who, now) {
+  const hit = (await counterRows(db, keys)).filter((r3) => r3.n >= r3.lim);
+  const retry = Math.max(1, ...hit.map((r3) => Math.ceil((r3.ends_at - now) / 1e3)));
+  const day = Math.floor(now / 864e5) * 864e5;
+  const once = async (marker2) => (await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)").bind(marker2, day, day + 864e5).run()).meta.changes > 0;
+  try {
+    if (hit.some((r3) => r3.key.startsWith("hkd:") || r3.key.startsWith("hpd:")) && await once(`notice:h:${plugin}`)) {
+      const what = who.kind === "key" ? `the key "${who.label}"` : "calls without a key";
+      await notifyTeam(env, "core", {
+        title: `Calls to the plugin ${plugin} reached their daily limit`,
+        body: `Calls from outside to the plugin ${plugin} through ${what} reached the daily limit, so further calls are refused until midnight UTC. This can be a flood of automated calls, or a caller that retries in a loop. You get this notice at most once a day per plugin.`
+      });
+    }
+    if (hit.some((r3) => r3.key === INBOUND_DEPLOY_KEY) && await once("notice:h:all")) {
+      await notifyTeam(env, "core", {
+        title: "Calls from outside reached the daily limit",
+        body: `Calls from outside to your plugins together reached ${hit.find((r3) => r3.key === INBOUND_DEPLOY_KEY).lim.toLocaleString("en-US")} today (UTC), the most this workspace accepts in a day, so every plugin refuses further calls until midnight UTC. You get this notice at most once a day.`
+      });
+    }
+  } catch (err2) {
+    console.error(`inbound: could not send the limit notice for ${plugin}: ${errorMessage(err2)}`);
+  }
+  return refuse3("rate_limited", { "retry-after": String(retry) });
+}
+var VAULT_OWNER2 = "_kernel";
+var vaultName2 = (plugin, id) => `inbound:${plugin}:${id}`;
+var KEY_FORMAT = /^osk_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/;
+var COMPARE_LABEL = "opensignoff-inbound-key-compare-v1";
+var CLIENT_LABEL2 = "opensignoff-inbound-client-v1";
+var keyInfo = (r3) => ({ id: r3.id, label: r3.label, createdAt: r3.created_at, createdBy: r3.created_by, lastUsedAt: r3.last_used_at });
+var InboundInputError = class extends Error {
+};
+function labelProblem(label) {
+  if (typeof label !== "string" || label.trim() === "" || label.length > LABEL_MAX_CHARS || label.trim() !== label) return `A label is 1 to ${LABEL_MAX_CHARS} characters, with no spaces at either end.`;
+  if (hasHidden(label)) return "A label cannot hold line breaks or hidden characters.";
+  return null;
+}
+async function listKeys(env, plugin) {
+  const db = await database(env);
+  return (await db.prepare("SELECT id, label, created_at, created_by, last_used_at FROM inbound_keys WHERE plugin = ? ORDER BY created_at, id").bind(plugin).all()).results.map(keyInfo);
+}
+async function createKey(env, plugin, label, by) {
+  const problem = labelProblem(label);
+  if (problem) throw new InboundInputError(problem);
+  const db = await database(env);
+  const n3 = (await db.prepare("SELECT COUNT(*) AS n FROM inbound_keys WHERE plugin = ?").bind(plugin).first())?.n ?? 0;
+  if (n3 >= MAX_KEYS) throw new InboundInputError(`A plugin can have at most ${MAX_KEYS} keys. Revoke one it no longer needs first.`);
+  const id = [...crypto.getRandomValues(new Uint8Array(8))].map((b3) => b3.toString(16).padStart(2, "0")).join("");
+  const secret = b64url2(crypto.getRandomValues(new Uint8Array(32)));
+  await putSecret(env, VAULT_OWNER2, vaultName2(plugin, id), secret, by);
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  await db.prepare("INSERT INTO inbound_keys (id, plugin, label, created_at, created_by, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(id, plugin, label, at, by.userId).run();
+  return { key: { id, label, createdAt: at, createdBy: by.userId, lastUsedAt: null }, secret: `osk_${id}_${secret}` };
+}
+async function revokeKey(env, plugin, id) {
+  const db = await database(env);
+  const gone = (await db.prepare("DELETE FROM inbound_keys WHERE plugin = ? AND id = ?").bind(plugin, id).run()).meta.changes > 0;
+  if (gone) {
+    await deleteSecret(env, VAULT_OWNER2, vaultName2(plugin, id));
+    await db.prepare("DELETE FROM inbound_answers WHERE plugin = ? AND key_id = ?").bind(plugin, id).run();
+  }
+  return gone;
+}
+async function checkKey(env, plugin, authorization) {
+  const m = /^Bearer[ ]+(\S+)[ ]*$/i.exec(authorization);
+  const k2 = m ? KEY_FORMAT.exec(m[1]) : null;
+  if (!k2) return null;
+  const db = await database(env);
+  const row = await db.prepare("SELECT label FROM inbound_keys WHERE plugin = ? AND id = ?").bind(plugin, k2[1]).first();
+  if (!row) return null;
+  const stored = await readSecret(env, VAULT_OWNER2, vaultName2(plugin, k2[1]));
+  if (stored === null) return null;
+  const key = await derivedKey(env, COMPARE_LABEL);
+  const enc3 = new TextEncoder();
+  const mac2 = await crypto.subtle.sign("HMAC", key, enc3.encode(stored));
+  return await crypto.subtle.verify("HMAC", key, mac2, enc3.encode(k2[2])) ? { keyId: k2[1], label: row.label } : null;
+}
+async function publicSetting(env, plugin) {
+  const db = await database(env);
+  const r3 = await db.prepare("SELECT enabled, origins, updated_at, updated_by FROM inbound_public WHERE plugin = ?").bind(plugin).first();
+  return r3 ? { enabled: r3.enabled === 1, origins: JSON.parse(r3.origins), updatedAt: r3.updated_at, updatedBy: r3.updated_by } : { enabled: false, origins: [], updatedAt: null, updatedBy: null };
+}
+function originProblem(o3) {
+  if (typeof o3 !== "string" || o3.length > 200) return "An origin is the address of a website, such as https://www.example.com.";
+  try {
+    const u2 = new URL(o3);
+    const local = u2.hostname === "localhost" || u2.hostname === "127.0.0.1" || u2.hostname.endsWith(".localhost");
+    if (u2.origin !== o3 || !(u2.protocol === "https:" || u2.protocol === "http:" && local)) return `${o3} is not an origin: write https:// and the host only, with no path and no slash at the end, such as https://www.example.com.`;
+  } catch {
+    return `${o3} is not an origin: write https:// and the host only, such as https://www.example.com.`;
+  }
+  return null;
+}
+async function setPublic(env, plugin, enabled, origins, by) {
+  if (!Array.isArray(origins) || origins.length > MAX_ORIGINS) throw new InboundInputError(`List at most ${MAX_ORIGINS} origins.`);
+  for (const o3 of origins) {
+    const p = originProblem(o3);
+    if (p) throw new InboundInputError(p);
+  }
+  const list = [...new Set(origins)];
+  if (enabled && list.length === 0) throw new InboundInputError("List at least one origin whose pages may call this plugin without a key.");
+  const db = await database(env);
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  await db.prepare("INSERT INTO inbound_public (plugin, enabled, origins, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (plugin) DO UPDATE SET enabled = excluded.enabled, origins = excluded.origins, updated_at = excluded.updated_at, updated_by = excluded.updated_by").bind(plugin, enabled ? 1 : 0, JSON.stringify(list), at, by.userId).run();
+  return { enabled, origins: list, updatedAt: at, updatedBy: by.userId };
+}
+async function forgetInbound(env, plugin) {
+  const db = await database(env);
+  const keys = (await db.prepare("SELECT id FROM inbound_keys WHERE plugin = ?").bind(plugin).all()).results;
+  for (const k2 of keys) await deleteSecret(env, VAULT_OWNER2, vaultName2(plugin, k2.id));
+  await db.batch([
+    db.prepare("DELETE FROM inbound_keys WHERE plugin = ?").bind(plugin),
+    db.prepare("DELETE FROM inbound_public WHERE plugin = ?").bind(plugin),
+    db.prepare("DELETE FROM inbound_answers WHERE plugin = ?").bind(plugin)
+  ]);
+  return keys.length;
+}
+async function purgeInboundAnswers(env, now = Date.now()) {
+  const db = await database(env);
+  return (await db.prepare("DELETE FROM inbound_answers WHERE expires_at <= ?").bind(now).run()).meta.changes;
+}
+var CONTROL3 = /[\u0000-\u001f\u007f-\u009f]/;
+function fields(entries) {
+  const out = {};
+  let n3 = 0;
+  for (const [k2, v] of entries) {
+    if (typeof v !== "string" || Object.hasOwn(out, k2) || ++n3 > MAX_NAMES2 || k2.length > NAME_MAX_CHARS || v.length > VALUE_MAX_CHARS2 || CONTROL3.test(k2)) return null;
+    out[k2] = v;
+  }
+  return out;
+}
+function jsonWithin(v, depth = 0) {
+  if (depth > MAX_DEPTH2) return false;
+  if (typeof v === "string") return v.length <= VALUE_MAX_CHARS2;
+  if (v === null || typeof v === "number" || typeof v === "boolean") return true;
+  if (Array.isArray(v)) return v.every((x2) => jsonWithin(x2, depth + 1));
+  const keys = Object.keys(v);
+  return keys.length <= MAX_NAMES2 && keys.every((k2) => k2.length <= NAME_MAX_CHARS && jsonWithin(v[k2], depth + 1));
+}
+async function parseBody(request) {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && !(Number(declared) <= BODY_MAX_BYTES2)) return { ok: false, code: "too_large" };
+  if (request.method !== "POST") return { ok: true, contentType: null, body: null };
+  const bytes = await readCapped(request, BODY_MAX_BYTES2);
+  if (bytes === null) return { ok: false, code: "too_large" };
+  if (bytes.byteLength === 0) return { ok: true, contentType: null, body: null };
+  const raw = request.headers.get("content-type") ?? "";
+  const type = raw.split(";")[0].trim().toLowerCase();
+  try {
+    if (type === "application/json") {
+      const v = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+      return jsonWithin(v) ? { ok: true, contentType: type, body: v } : { ok: false, code: "bad_request" };
+    }
+    if (type === "application/x-www-form-urlencoded") {
+      const f3 = fields(new URLSearchParams(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)));
+      return f3 ? { ok: true, contentType: type, body: f3 } : { ok: false, code: "bad_request" };
+    }
+    if (type === "multipart/form-data") {
+      const f3 = fields(await new Response(bytes, { headers: { "content-type": raw } }).formData());
+      return f3 ? { ok: true, contentType: type, body: f3 } : { ok: false, code: "bad_request" };
+    }
+  } catch {
+    return { ok: false, code: "bad_request" };
+  }
+  return { ok: false, code: "unsupported_media_type" };
+}
+function parseQuery(search) {
+  return fields(new URLSearchParams(search));
+}
+async function clientOf(env, request) {
+  const address = clientAddress(request.headers.get("cf-connecting-ip"));
+  if (address === null) return null;
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, CLIENT_LABEL2), new TextEncoder().encode(address)));
+  return [...sig.slice(0, 16)].map((b3) => b3.toString(16).padStart(2, "0")).join("");
+}
+var warnedNoGate2 = false;
+var corsFor = (origin) => ({ "access-control-allow-origin": origin, vary: "Origin" });
+async function handleInbound(request, env, authorization, opts = {}) {
+  const now = opts.now ?? Date.now;
+  const url = new URL(request.url);
+  const target = inboundTarget(url.pathname);
+  if (!target) return refuse3("not_found");
+  const { plugin, path } = target;
+  const method = request.method;
+  try {
+    if (method !== "GET" && method !== "POST" && method !== "OPTIONS") return refuse3("method_not_allowed", { allow: "GET, POST, OPTIONS" });
+    if (env.INBOUND_GATE) {
+      const client = await clientOf(env, request);
+      if (!(await env.INBOUND_GATE.limit({ key: `${plugin}|${client ?? "n"}` })).success) return refuse3("rate_limited", { "retry-after": "60" });
+    } else if (!warnedNoGate2) {
+      warnedNoGate2 = true;
+      console.error("inbound: the rate limiting binding INBOUND_GATE is missing; only the D1 counters limit calls");
+    }
+    if (method === "OPTIONS") return await preflight(env, plugin, request);
+    let who;
+    let cors = {};
+    if (authorization !== null) {
+      const k2 = await checkKey(env, plugin, authorization);
+      if (!k2) return refuse3("unauthorized", { "www-authenticate": "Bearer" });
+      who = { kind: "key", ...k2 };
+    } else {
+      const origin = request.headers.get("origin");
+      const setting = origin === null ? null : await publicSetting(env, plugin);
+      if (origin === null || !setting?.enabled || !setting.origins.includes(origin)) return refuse3("unauthorized", { "www-authenticate": "Bearer" });
+      who = { kind: "public", origin, client: await clientOf(env, request) };
+      cors = corsFor(origin);
+    }
+    const db = await database(env);
+    const t4 = now();
+    const { limits, timeoutMs, unreachable } = inboundLimits(env);
+    const keys = inboundCounterKeys(limits, plugin, who, t4);
+    const [, counted] = await db.batch(counterStatements(db, keys));
+    if (counted.results.length !== keys.length) {
+      const r3 = await overLimit2(env, db, keys, plugin, who, t4);
+      return new Response(r3.body, { status: r3.status, headers: { ...Object.fromEntries(r3.headers), ...cors } });
+    }
+    if (who.kind === "key") await db.prepare("UPDATE inbound_keys SET last_used_at = ? WHERE id = ?").bind(new Date(t4).toISOString(), who.keyId).run();
+    const query = parseQuery(url.search);
+    if (!query) return refuse3("bad_request", cors);
+    const parsed = await parseBody(request);
+    if (!parsed.ok) return refuse3(parsed.code, cors);
+    const idem = request.headers.get("idempotency-key");
+    if (idem !== null && (who.kind !== "key" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse3("bad_request", cors);
+    const req = {
+      method,
+      path,
+      query,
+      contentType: parsed.contentType,
+      body: parsed.body,
+      auth: who.kind === "key" ? { kind: "key", label: who.label } : { kind: "public", origin: who.origin },
+      ...idem !== null ? { idempotencyKey: idem } : {},
+      client: who.kind === "public" ? who.client : await clientOf(env, request)
+    };
+    if (idem !== null && who.kind === "key") {
+      const claimed = (await db.prepare("INSERT OR IGNORE INTO inbound_answers (plugin, key_id, idem_key, state, status, body, expires_at) VALUES (?, ?, ?, 'running', NULL, NULL, ?)").bind(plugin, who.keyId, idem, t4 + ANSWER_KEEP_MS).run()).meta.changes > 0;
+      if (!claimed) {
+        const row = await db.prepare("SELECT state, status, body, expires_at FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, who.keyId, idem).first();
+        if (row?.state === "done" && row.status !== null && row.expires_at > t4) return answer(row.status, row.body ?? "null", { "idempotent-replayed": "true" });
+        return refuse3("in_progress", { "retry-after": "1" });
+      }
+    }
+    const claim = idem !== null && who.kind === "key" ? { keyId: who.keyId, idem } : null;
+    const release = async () => {
+      if (claim) await db.prepare("DELETE FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, claim.keyId, claim.idem).run();
+    };
+    let out;
+    try {
+      if (unreachable === plugin) throw new Error("test: the supervisor cannot be reached");
+      out = await plugins(env, plugin).callInbound(req, timeoutMs);
+    } catch (err2) {
+      await release().catch(() => {
+      });
+      throw err2;
+    }
+    const refusal = out.ok ? null : out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway";
+    if (claim) {
+      if (out.ok || refusal === "gateway_timeout" || refusal === "bad_gateway") {
+        const status = out.ok ? out.status : REFUSALS2[refusal];
+        const body = out.ok ? out.body : JSON.stringify({ error: refusal });
+        try {
+          await db.prepare("UPDATE inbound_answers SET state = 'done', status = ?, body = ? WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(status, body, plugin, claim.keyId, claim.idem).run();
+        } catch (err2) {
+          await release().catch(() => {
+          });
+          throw err2;
+        }
+      } else await release();
+    }
+    await logCall(env, plugin, req, who, out);
+    if (out.ok) return answer(out.status, out.body, cors);
+    return refuse3(refusal, cors);
+  } catch (err2) {
+    console.error(`inbound: ${errorMessage(err2)}`);
+    return refuse3("unavailable");
+  }
+}
+async function preflight(env, plugin, request) {
+  const origin = request.headers.get("origin");
+  const setting = origin === null ? null : await publicSetting(env, plugin);
+  if (origin === null || !setting?.enabled || !setting.origins.includes(origin)) return new Response(null, { status: 204, headers: { "cache-control": "no-store", vary: "Origin" } });
+  return new Response(null, {
+    status: 204,
+    headers: { ...corsFor(origin), "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type", "access-control-max-age": "600", "cache-control": "no-store" }
+  });
+}
+async function logCall(env, plugin, req, who, out) {
+  const by = who.kind === "key" ? `key "${who.label}"` : `a call without a key from ${who.origin}`;
+  const ms = out.ms ?? 0;
+  const data = { method: req.method, path: req.path, ms, ...who.kind === "key" ? { key: who.label } : { origin: who.origin } };
+  try {
+    if (out.ok) await pluginLog(env, plugin, "inbound.call", `${req.method} ${req.path} answered ${out.status} in ${ms} ms, through ${by}.`, { ...data, status: out.status });
+    else {
+      const status = REFUSALS2[out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway"];
+      await pluginLog(env, plugin, out.reason === "input" ? "inbound.refused" : "inbound.failed", `${req.method} ${req.path} through ${by} was answered ${status}: ${out.detail.slice(0, 1e3)}`, { ...data, status, reason: out.reason });
+    }
+  } catch (err2) {
+    console.error(`inbound: could not write the log line for ${plugin}: ${errorMessage(err2)}`);
+  }
+}
+
 // worker/kernel/workflows.ts
 import { WorkflowEntrypoint } from "cloudflare:workers";
 
@@ -17592,10 +18131,10 @@ var memo = (fn) => {
 };
 async function conditionHolds(c2, reads, since, sinceOf) {
   const contact2 = memo(() => reads.contact());
-  const fields = /* @__PURE__ */ new Map();
+  const fields2 = /* @__PURE__ */ new Map();
   const fieldsOf = (plugin) => {
-    if (!fields.has(plugin)) fields.set(plugin, memo(() => reads.fields(plugin)));
-    return fields.get(plugin)();
+    if (!fields2.has(plugin)) fields2.set(plugin, memo(() => reads.fields(plugin)));
+    return fields2.get(plugin)();
   };
   const events = /* @__PURE__ */ new Map();
   const leaf = async (c3) => {
@@ -18519,7 +19058,7 @@ async function performUninstall(env, a2) {
     async () => {
       let n3 = 0;
       for (const s3 of await listSecrets(env, name)) if (await deleteSecret(env, name, s3.name)) n3++;
-      return n3;
+      return n3 + await forgetInbound(env, name);
     },
     0
   );
@@ -18961,6 +19500,8 @@ async function shellPayload(env, a2) {
       return {
         kind: "plugin_install",
         next: req.bundle,
+        // Issue #343: from the catalog (kernel-written, install.ts).
+        ...req.catalog ? { catalog: req.catalog } : {},
         ...a2.state === "pending" ? await keptDataView(env, a2.plugin, req.keptData, req.bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}
       };
     case UNINSTALL_SCOPE:
@@ -18973,6 +19514,9 @@ async function shellPayload(env, a2) {
         installed: installed?.bundle ?? {},
         next: req.bundle,
         ...rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {},
+        // Issue #343: from the catalog, and whether it replaces the
+        // workspace's own version (kernel-written, install.ts).
+        ...req.catalog ? { catalog: req.catalog } : {},
         // Issue #244: the plugin's active send approvals, read now (so the
         // digest changes if they do): how many stay active under the new
         // code, and how many it ends.
@@ -19446,6 +19990,16 @@ var STUB_CLASSES = {
   ACTIVITY: "ActivityStub",
   MEDIA: "MediaStub"
 };
+function consentCallerOf(meta) {
+  if (meta.origin === "inbound") return "inbound";
+  if ((meta.origin === "ui" || meta.origin === "mcp") && (meta.actor?.role === "owner" || meta.actor?.role === "marketer")) return "user";
+  return void 0;
+}
+function consentCallAllowed(props, method) {
+  if (props.consentCaller === void 0) {
+    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, or while answering a call to its inbound endpoint, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
+  }
+}
 function allow(props, binding, method) {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
 }
@@ -19525,6 +20079,20 @@ var CrmStub = class extends WorkerEntrypoint {
     await admit(this.env, this.ctx.props, "CRM", "setContactFields");
     await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
     return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
+  }
+  // crm.consent.write (issue #342): under the core's consent rules
+  // (consent.ts), and only for the callers consentCallAllowed lets in.
+  async recordConsent(input2) {
+    await admit(this.env, this.ctx.props, "CRM", "recordConsent");
+    consentCallAllowed(this.ctx.props, "recordConsent");
+    await spy(this.env, this.ctx.props, "CRM", "recordConsent", [input2]);
+    return recordByPlugin(this.env, this.ctx.props.plugin, input2);
+  }
+  async withdrawConsent(input2) {
+    await admit(this.env, this.ctx.props, "CRM", "withdrawConsent");
+    consentCallAllowed(this.ctx.props, "withdrawConsent");
+    await spy(this.env, this.ctx.props, "CRM", "withdrawConsent", [input2]);
+    return withdrawByPlugin(this.env, this.ctx.props.plugin, input2);
   }
 };
 async function installedManifest(env, plugin) {
@@ -19801,6 +20369,7 @@ function previewTables(sql) {
     CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
     CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_consents (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, basis TEXT NOT NULL, address TEXT, text TEXT, source TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
@@ -19824,7 +20393,7 @@ var bad14 = (m) => {
 };
 var limitOf = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50;
 var previewTicket = () => ({ status: "pending_approval", approvalId: `preview-${crypto.randomUUID()}` });
-function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [], fileFields = []) {
+function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = [], fileFields = []) {
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const result = run();
   sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
@@ -19898,7 +20467,7 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [],
       // Another plugin's contact field is not looked up (a preview reads no
       // real registry or values), so a condition on one matches no one.
       case "CRM.searchContacts": {
-        const own = new Map(fields.map((f3) => [`${plugin}.${f3.name}`, f3]));
+        const own = new Map(fields2.map((f3) => [`${plugin}.${f3.name}`, f3]));
         const spec = parseSearch(args[0] ?? {}, (key2) => own.get(key2) ?? (key2.startsWith(`${plugin}.`) ? void 0 : null), { timeline: effectiveScopes(scopes).includes("crm.timeline.read") });
         const matched = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY id").toArray().filter(
           (r3) => matchesSearch(
@@ -19922,8 +20491,8 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [],
         const values = obj2(args[1], "values");
         if (Object.keys(values).length === 0) throw new Error("values names no field");
         for (const [name, v] of Object.entries(values)) {
-          const decl = fields.find((f3) => f3.name === name);
-          if (!decl) throw new Error(`${name} is not one of the contact fields this plugin declares (${fields.map((f3) => f3.name).join(", ") || "none"})`);
+          const decl = fields2.find((f3) => f3.name === name);
+          if (!decl) throw new Error(`${name} is not one of the contact fields this plugin declares (${fields2.map((f3) => f3.name).join(", ") || "none"})`);
           const problem = v === null ? null : contactFieldProblem(decl, v);
           if (problem) throw new Error(problem);
         }
@@ -19933,6 +20502,28 @@ function previewOp(sql, plugin, binding, method, args, fields = [], scopes = [],
           else sql.exec("INSERT OR REPLACE INTO _os_pv_fields (contact_id, field, value) VALUES (?, ?, ?)", id, name, JSON.stringify(v));
         }
         return previewFields(id);
+      }
+      // Issue #342: the real input checks (consent-input.ts), on this
+      // preview's own contacts only; a real contact id is unknown here. A
+      // stop recorded in the preview is never lifted by it, and consent
+      // needs the contact's email address, as for the real CRM; the lists
+      // a preview cannot read (suppression, do-not-contact) are not checked.
+      case "CRM.recordConsent":
+      case "CRM.withdrawConsent": {
+        const agreed = method === "recordConsent" ? pluginConsentInput(args[0], true) : null;
+        const i4 = agreed ?? pluginConsentInput(args[0], false);
+        const c2 = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", i4.contactId).toArray()[0];
+        if (!c2) throw new Error(`contact ${i4.contactId} does not exist in this preview: a preview records consent only for contacts it made`);
+        const id = `preview-${crypto.randomUUID()}`;
+        if (!agreed) {
+          sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'withdrawn', ?, NULL, ?, ?)", id, c2.id, c2.email, i4.source, now);
+          return { state: "withdrawn", consentId: id };
+        }
+        const last = sql.exec("SELECT basis FROM _os_pv_consents WHERE contact_id = ? ORDER BY seq DESC LIMIT 1", c2.id).toArray()[0];
+        if (last?.basis === "withdrawn") return { state: "not-recorded", reason: PLUGIN_NO_LIFT };
+        if (!c2.email) return { state: "not-recorded", reason: NO_ADDRESS };
+        sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'express', ?, ?, ?, ?)", id, c2.id, c2.email, agreed.text, agreed.source, now);
+        return { state: "recorded", consentId: id };
       }
       case "EVENTS.emit":
         return { eventId: `preview-${crypto.randomUUID()}` };
@@ -20050,6 +20641,18 @@ var PreviewCrmStub = class extends PreviewStub {
   }
   setContactFields(contactId, values) {
     return this.op("CRM", "setContactFields", [contactId, values]);
+  }
+  // Issue #342: the same callers as the real stub (stubs.ts), on the
+  // preview's own contacts only.
+  recordConsent(input2) {
+    allow(this.ctx.props, "CRM", "recordConsent");
+    consentCallAllowed(this.ctx.props, "recordConsent");
+    return this.op("CRM", "recordConsent", [input2]);
+  }
+  withdrawConsent(input2) {
+    allow(this.ctx.props, "CRM", "withdrawConsent");
+    consentCallAllowed(this.ctx.props, "withdrawConsent");
+    return this.op("CRM", "withdrawConsent", [input2]);
   }
 };
 var PreviewEventsStub = class extends PreviewStub {
@@ -20458,49 +21061,6 @@ function mountsOf(manifest, action) {
   if (manifest.media?.actions?.includes(action)) out.push("fileId");
   if (manifest.contacts?.actions?.includes(action)) out.push("contactId");
   return out;
-}
-
-// worker/kernel/contact-save.ts
-var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
-var listed = (words2) => words2.length < 2 ? words2.join("") : `${words2.slice(0, -1).join(", ")} and ${words2[words2.length - 1]}`;
-function summary(saved, by) {
-  const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f3) => FIELD_WORDS[f3]))}`;
-  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : by.via === "editor" ? ` in the editor of plugin ${by.plugin ?? "?"}` : ""}`;
-}
-var CONTACT_INPUT_FIELDS = ["name", "email", "phone"];
-function contactInputOf(body) {
-  const unknown = Object.keys(body).find((k2) => !CONTACT_INPUT_FIELDS.includes(k2));
-  if (unknown !== void 0) throw new CrmInputError(`unknown field ${unknown}`);
-  const { name, ...rest } = body;
-  return typeof name === "string" && name.trim() === "" ? rest : body;
-}
-function addressChanges(saved) {
-  const before2 = saved.before;
-  if (before2 === null) return null;
-  const changes = {};
-  for (const k2 of ["email", "phone"]) if (saved.fields.includes(k2)) changes[k2] = { from: before2[k2], to: saved.contact[k2] };
-  return Object.keys(changes).length > 0 ? changes : null;
-}
-async function saveContactByUser(env, input2, by, how = {}) {
-  const ownersChange = by.via === "app" && by.role === "owner" && how.id !== void 0;
-  const keepsAddress = ownersChange ? void 0 : ({ contactId, channel }) => stoppedOn(env, contactId, channel);
-  const saved = how.id === void 0 ? await saveContact(env, CORE_REQUESTER, input2, null, keepsAddress) : await updateContact(env, CORE_REQUESTER, how.id, input2, null, keepsAddress);
-  await noteOnTimeline(env, saved, by);
-  return saved;
-}
-async function addContactByUser(env, input2, by) {
-  const added = await addContact(env, CORE_REQUESTER, input2);
-  await noteOnTimeline(env, added, by);
-  return added;
-}
-async function noteOnTimeline(env, saved, by) {
-  if (!saved.changed) return;
-  const changes = addressChanges(saved);
-  await appendHistory(env, CORE_REQUESTER, saved.contact.id, {
-    kind: "contact.saved",
-    summary: summary(saved, by),
-    data: { by: by.userId, via: by.via, ...by.plugin ? { plugin: by.plugin } : {}, created: saved.created, fields: saved.fields, ...changes ? { changes } : {} }
-  });
 }
 
 // ../agent-a41bb39334841af41/node_modules/smol-toml/dist/error.js
@@ -22193,8 +22753,8 @@ function findSharedTarRootDirectory(filePaths) {
   }
   return sharedRoot;
 }
-function readString(buffer, offset, length) {
-  const bytes = buffer.slice(offset, offset + length);
+function readString(buffer, offset, length2) {
+  const bytes = buffer.slice(offset, offset + length2);
   const nullIndex = bytes.indexOf(0);
   const relevantBytes = nullIndex >= 0 ? bytes.slice(0, nullIndex) : bytes;
   return new TextDecoder().decode(relevantBytes);
@@ -37371,8 +37931,8 @@ function put(setarr, key) {
   const index = get(setarr, key);
   if (index !== void 0) return index;
   const { array: array2, _indexes: indexes } = cast(setarr);
-  const length = array2.push(key);
-  return indexes[key] = length - 1;
+  const length2 = array2.push(key);
+  return indexes[key] = length2 - 1;
 }
 var COLUMN = 0;
 var SOURCES_INDEX = 1;
@@ -37490,12 +38050,12 @@ function insert(array2, index, value) {
   array2[index] = value;
 }
 function removeEmptyFinalLines(mappings) {
-  const { length } = mappings;
-  let len2 = length;
+  const { length: length2 } = mappings;
+  let len2 = length2;
   for (let i4 = len2 - 1; i4 >= 0; len2 = i4, i4--) {
     if (mappings[i4].length > 0) break;
   }
-  if (len2 < length) mappings.length = len2;
+  if (len2 < length2) mappings.length = len2;
 }
 function skipSourceless(line, index) {
   if (index === 0) return true;
@@ -42388,7 +42948,7 @@ function getClassInfo(rootTransformer, tokens, nameManager, disableESTransforms)
   const instanceInitializerNames = [];
   const staticInitializerNames = [];
   let constructorInsertPos = null;
-  const fields = [];
+  const fields2 = [];
   const rangesToRemove = [];
   const classContextId = tokens.currentToken().contextId;
   if (classContextId == null) {
@@ -42461,7 +43021,7 @@ function getClassInfo(rootTransformer, tokens, nameManager, disableESTransforms)
           initializerName = nameManager.claimFreeName("__init");
           instanceInitializerNames.push(initializerName);
         }
-        fields.push({
+        fields2.push({
           initializerName,
           equalsIndex,
           start: nameStartIndex,
@@ -42490,7 +43050,7 @@ function getClassInfo(rootTransformer, tokens, nameManager, disableESTransforms)
       instanceInitializerNames,
       staticInitializerNames,
       constructorInsertPos,
-      fields,
+      fields: fields2,
       rangesToRemove
     };
   }
@@ -44790,7 +45350,7 @@ var RootTransformer = class _RootTransformer {
       headerInfo,
       constructorInsertPos,
       constructorInitializerStatements,
-      fields,
+      fields: fields2,
       instanceInitializerNames,
       rangesToRemove
     } = classInfo;
@@ -44823,18 +45383,18 @@ var RootTransformer = class _RootTransformer {
       }
     }
     while (!this.tokens.matchesContextIdAndLabel(TokenType.braceR, classContextId)) {
-      if (fieldIndex < fields.length && this.tokens.currentIndex() === fields[fieldIndex].start) {
+      if (fieldIndex < fields2.length && this.tokens.currentIndex() === fields2[fieldIndex].start) {
         let needsCloseBrace = false;
         if (this.tokens.matches1(TokenType.bracketL)) {
-          this.tokens.copyTokenWithPrefix(`${fields[fieldIndex].initializerName}() {this`);
+          this.tokens.copyTokenWithPrefix(`${fields2[fieldIndex].initializerName}() {this`);
         } else if (this.tokens.matches1(TokenType.string) || this.tokens.matches1(TokenType.num)) {
-          this.tokens.copyTokenWithPrefix(`${fields[fieldIndex].initializerName}() {this[`);
+          this.tokens.copyTokenWithPrefix(`${fields2[fieldIndex].initializerName}() {this[`);
           needsCloseBrace = true;
         } else {
-          this.tokens.copyTokenWithPrefix(`${fields[fieldIndex].initializerName}() {this.`);
+          this.tokens.copyTokenWithPrefix(`${fields2[fieldIndex].initializerName}() {this.`);
         }
-        while (this.tokens.currentIndex() < fields[fieldIndex].end) {
-          if (needsCloseBrace && this.tokens.currentIndex() === fields[fieldIndex].equalsIndex) {
+        while (this.tokens.currentIndex() < fields2[fieldIndex].end) {
+          if (needsCloseBrace && this.tokens.currentIndex() === fields2[fieldIndex].equalsIndex) {
             this.tokens.appendCode("]");
           }
           this.processToken();
@@ -45840,6 +46400,49 @@ async function compilePlugin(source) {
   return { mainModule, modules };
 }
 
+// worker/kernel/contact-save.ts
+var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
+var listed = (words2) => words2.length < 2 ? words2.join("") : `${words2.slice(0, -1).join(", ")} and ${words2[words2.length - 1]}`;
+function summary(saved, by) {
+  const what = saved.created ? "added this contact" : `changed this contact's ${listed(saved.fields.map((f3) => FIELD_WORDS[f3]))}`;
+  return `A workspace user ${what}${by.via === "mcp" ? " through an MCP client" : by.via === "editor" ? ` in the editor of plugin ${by.plugin ?? "?"}` : ""}`;
+}
+var CONTACT_INPUT_FIELDS = ["name", "email", "phone"];
+function contactInputOf(body) {
+  const unknown = Object.keys(body).find((k2) => !CONTACT_INPUT_FIELDS.includes(k2));
+  if (unknown !== void 0) throw new CrmInputError(`unknown field ${unknown}`);
+  const { name, ...rest } = body;
+  return typeof name === "string" && name.trim() === "" ? rest : body;
+}
+function addressChanges(saved) {
+  const before2 = saved.before;
+  if (before2 === null) return null;
+  const changes = {};
+  for (const k2 of ["email", "phone"]) if (saved.fields.includes(k2)) changes[k2] = { from: before2[k2], to: saved.contact[k2] };
+  return Object.keys(changes).length > 0 ? changes : null;
+}
+async function saveContactByUser(env, input2, by, how = {}) {
+  const ownersChange = by.via === "app" && by.role === "owner" && how.id !== void 0;
+  const keepsAddress = ownersChange ? void 0 : ({ contactId, channel }) => stoppedOn(env, contactId, channel);
+  const saved = how.id === void 0 ? await saveContact(env, CORE_REQUESTER, input2, null, keepsAddress) : await updateContact(env, CORE_REQUESTER, how.id, input2, null, keepsAddress);
+  await noteOnTimeline(env, saved, by);
+  return saved;
+}
+async function addContactByUser(env, input2, by) {
+  const added = await addContact(env, CORE_REQUESTER, input2);
+  await noteOnTimeline(env, added, by);
+  return added;
+}
+async function noteOnTimeline(env, saved, by) {
+  if (!saved.changed) return;
+  const changes = addressChanges(saved);
+  await appendHistory(env, CORE_REQUESTER, saved.contact.id, {
+    kind: "contact.saved",
+    summary: summary(saved, by),
+    data: { by: by.userId, via: by.via, ...by.plugin ? { plugin: by.plugin } : {}, created: saved.created, fields: saved.fields, ...changes ? { changes } : {} }
+  });
+}
+
 // worker/kernel/preview-cap.ts
 var PREVIEW_CAP = 3;
 var PREVIEW_LOADS_PER_HOUR = 10;
@@ -45921,6 +46524,7 @@ export {
   pagePathProblem,
   migrationFiles,
   validateUpgrade,
+  compareSemver,
   EXPERIENCE_OPS,
   parseChannelCall,
   channelRefusal,
@@ -46143,6 +46747,23 @@ export {
   DeletionError,
   deleteContact,
   listDeletions,
+  INBOUND_PATH,
+  BODY_MAX_BYTES2 as BODY_MAX_BYTES,
+  IDEMPOTENCY_MAX_CHARS,
+  INBOUND_TIMEOUT_MS,
+  inboundTarget,
+  REFUSALS2 as REFUSALS,
+  InboundInputError,
+  listKeys,
+  createKey,
+  revokeKey,
+  publicSetting,
+  originProblem,
+  setPublic,
+  purgeInboundAnswers,
+  jsonWithin,
+  parseQuery,
+  handleInbound,
   TicketWorkflow,
   PluginWorkflow,
   EventWorkflow,
@@ -46155,6 +46776,7 @@ export {
   requestUninstall,
   withdrawLeftovers,
   deleteKeptData,
+  compilePlugin,
   contactInputOf,
   saveContactByUser,
   addContactByUser,
@@ -46163,6 +46785,7 @@ export {
   CALL_LIMIT_MS,
   callLimitMs,
   STUB_CLASSES,
+  consentCallerOf,
   refusedCallError,
   CrmStub,
   EventsStub,
@@ -46173,7 +46796,6 @@ export {
   StoreStub,
   ActivityStub,
   MediaStub,
-  compilePlugin,
   PREVIEW_TTL_MS,
   previewName,
   isPreviewId,

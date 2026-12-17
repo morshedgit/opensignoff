@@ -124,6 +124,10 @@ export type Manifest = {
   http?: { allowedHosts: string[]; credentials?: Credential[] };
   events?: { emits?: EmittedEventDecl[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
+  // Issue #341 (added since 0.7): the action that answers calls from
+  // outside at /_os/h/<name>/..., and whether an Owner may allow calls
+  // without a key.
+  inbound?: InboundDecl;
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { sleepFrom: string } | { call: string })[] }[];
   // Details the plugin keeps on contacts.
@@ -142,6 +146,8 @@ export type Manifest = {
   // Issue #296: the plugin's own script on core screens.
   experiences?: ExperienceDecl[];
 };
+
+export type InboundDecl = { action: string; public?: boolean };
 
 // Issue #296 (added since 0.7): an experience frame and where it mounts. A
 // view mode replaces a core list (Media, Contacts, a kind's list); a panel
@@ -896,6 +902,15 @@ function checkManifest(m: Manifest, add: Add): void {
   });
   if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
+  // Issue #341: the inbound action and its scope come together, and the
+  // action is one of the plugin's own. It answers only calls from outside,
+  // so nothing else in the manifest may run it.
+  if (m.inbound) {
+    needScope("inbound.receive", "/inbound", "inbound");
+    const named = m.inbound.action;
+    if (!m.actions.some((a) => a.name === named)) add("manifest.inbound", F, "/inbound/action", `"${named}" is not one of the plugin's actions`);
+    (m.workflows ?? []).forEach((w, i) => w.steps.forEach((s, j) => "call" in s && s.call === named && add("manifest.inbound", F, `/workflows/${i}/steps/${j}/call`, `"${named}" answers only calls from outside (inbound.action), so a workflow cannot call it`)));
+  } else if (scopes.has("inbound.receive")) add("manifest.inbound", F, "/scopes", `inbound.receive needs inbound: { action } naming the action that answers calls from outside`);
 
   // Names are unique within their list.
   const unique = (list: { name?: string; type?: string }[] | undefined, path: string, key: "name" | "type") => {

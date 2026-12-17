@@ -1,0 +1,193 @@
+{
+  "contractVersion": "0.7",
+  "name": "templates",
+  "displayName": "Email Templates",
+  "version": "4.5.0",
+  "description": "Reusable emails with merge fields ({{first_name|there}}). Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write"
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "template",
+        "title": "Template",
+        "plural": "Templates",
+        "description": "A reusable email. You see it as people get it; the HTML and plain text are under Code. Merge fields: {{first_name}}, {{name}}, {{email}}, with a fallback like {{first_name|there}}.",
+        "menu": {
+          "section": "Marketing",
+          "order": 40
+        },
+        "list": {
+          "view": "cards",
+          "card": "templateCards",
+          "empty": "template-empty",
+          "actions": [
+            "duplicateTemplate"
+          ]
+        },
+        "detail": {
+          "view": "template-preview",
+          "summary": [
+            "subject"
+          ],
+          "actions": [
+            "duplicateTemplate"
+          ],
+          "groups": [
+            {
+              "title": "What it is for",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "code": [
+            "html",
+            "text"
+          ]
+        },
+        "fields": [
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "required": true,
+            "max": 200
+          },
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "required": true
+          },
+          {
+            "name": "text",
+            "title": "Plain text",
+            "type": "longtext",
+            "required": true
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext",
+            "description": "What this template is for. Not sent."
+          }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "duplicateTemplate",
+      "kind": "command",
+      "title": "Make a copy to edit",
+      "description": "Make a copy of this template to edit.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "templatePreview",
+      "kind": "query",
+      "title": "Preview",
+      "description": "The template rendered for a sample reader, with its plain text one tap away.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "getTemplate",
+      "kind": "query",
+      "title": "Read a template",
+      "description": "The subject, HTML and plain text of one template.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "templateId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "templateCards",
+      "kind": "query",
+      "title": "Template cards",
+      "description": "Each template's card: the top of its email and its subject.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "templateEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no templates yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "templateStats",
+      "kind": "query",
+      "title": "Template totals",
+      "description": "How many reusable email templates are saved.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
