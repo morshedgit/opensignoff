@@ -224,15 +224,103 @@ describe("a share item", () => {
     const link = await stubOk(SHARER, "GATE", "shareLink", [id, pdfId]);
     assert.equal((await pub(pathOf(link.url))).status, 200);
     await item(SHARER, { note: "Menu, edited", file: pdfId }, id);
+    // The save alone stops the link already given out.
+    assert.equal((await pub(pathOf(link.url))).status, 404);
+    assert.equal((await card(approvalId)).standing.state, "changed");
     const r = await stub(SHARER, "GATE", "shareLink", [id, pdfId]);
     assert.equal(r.ok, false);
     assert.match(r.error!, /changed/);
-    assert.equal((await pub(pathOf(link.url))).status, 404);
 
     const second = await ask(SHARER, id);
     await decide(second, "reject");
     const no = await stub(SHARER, "GATE", "shareLink", [id, pdfId]);
     assert.equal(no.ok, false);
+  });
+
+  // An approved item of plugin p with one PDF, and a link to it that works.
+  async function shared(p: string): Promise<{ id: string; approvalId: string; url: string }> {
+    const pdfId = await uploaded(PDF, `${p}.pdf`);
+    const id = await item(p, { note: p, file: pdfId });
+    const approvalId = await ask(p, id);
+    await decide(approvalId, "approve");
+    const link = await stubOk(p, "GATE", "shareLink", [id, pdfId]);
+    assert.equal((await pub(pathOf(link.url))).status, 200);
+    return { id, approvalId, url: link.url };
+  }
+
+  test("deleting the item, an uninstall and an upgrade that drops the share stop links given out", async () => {
+    const del = await shared(SHARER);
+    await stubOk(SHARER, "STORE", "delete", [`${SHARER}.doc`, del.id]);
+    assert.equal((await pub(pathOf(del.url))).status, 404, "deleted item");
+
+    const gone = "share-gone";
+    await install(sharer(gone));
+    const g = await shared(gone);
+    const u = await A.post(`/plugins/${gone}/uninstall`, { deleteData: false }, owner);
+    assert.equal(u.status, 202, JSON.stringify(u.body));
+    await k.post(`/test/approvals/${u.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal((await pub(pathOf(g.url))).status, 404, "uninstalled");
+
+    // An upgrade whose kind no longer declares approval.share.
+    const plain = "share-plain";
+    await install(sharer(plain));
+    const pl = await shared(plain);
+    const nb = sharer(plain);
+    const nm = JSON.parse(nb["manifest.json"]);
+    nm.version = "1.1.0";
+    delete nm.store.kinds[0].approval;
+    const up = await k.post(`/test/plugins/${plain}/upgrade`, { bundle: { ...nb, "manifest.json": JSON.stringify(nm) } });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    await k.post(`/test/approvals/${up.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal((await pub(pathOf(pl.url))).status, 404, "approval.share dropped");
+    assert.equal((await card(pl.approvalId)).standing.state, "withdrawn");
+
+    // An upgrade that turns the kind into an email kind (gate.send instead of
+    // gate.share): the share approval ends and never counts as a send one.
+    const esc = "share-esc";
+    await install(sharer(esc));
+    const e = await shared(esc);
+    const eb = bundle({ name: esc, version: "1.1.0", scopes: ["gate.send", "store.write", "crm.contacts.write"] });
+    const em = JSON.parse(eb["manifest.json"]);
+    em.store = {
+      kinds: [
+        {
+          name: "doc",
+          title: "Download",
+          plural: "Downloads",
+          fields: [
+            { name: "note", title: "Note", type: "text" },
+            { name: "file", title: "File", type: "file" },
+            { name: "extra", title: "Extra", type: "image" },
+            { name: "to", title: "To", type: "json" },
+          ],
+          approval: { purpose: "transactional", card: { fields: ["note"] }, audience: "to" },
+        },
+      ],
+    };
+    const up2 = await k.post(`/test/plugins/${esc}/upgrade`, { bundle: { ...eb, "manifest.json": JSON.stringify(em) } });
+    assert.equal(up2.status, 202, JSON.stringify(up2.body));
+    await k.post(`/test/approvals/${up2.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal((await pub(pathOf(e.url))).status, 404, "gate.share dropped");
+    assert.equal((await card(e.approvalId)).standing.state, "withdrawn");
+    const contact = await stubOk(esc, "CRM", "upsertContact", [{ email: "visitor@example.com", name: "Visitor" }]);
+    const send = await stub(esc, "GATE", "send", [{ under: e.id, to: contact.contact.id, subject: "x", html: "<p>x</p>", text: "x" }]);
+    assert.equal(send.ok, false, JSON.stringify(send));
+  });
+
+  test("a Marketer may decide a share card; Staff may not", async () => {
+    const marketer = await A.addUser(owner, "marketer", "m@example.test");
+    const staff = await A.addUser(owner, "staff", "s@example.test");
+    const pdfId = await uploaded(PDF, "roles.pdf");
+    const id = await item(SHARER, { note: "Roles", file: pdfId });
+    const approvalId = await ask(SHARER, id);
+    const c = await card(approvalId);
+    const shown = await payloadDigest(c.payload);
+    const s = await A.post(`/approvals/${approvalId}/decision`, { decision: "approve", shownDigest: shown }, staff);
+    assert.ok(s.status === 403 || s.status === 404, JSON.stringify(s.body));
+    const m = await A.post(`/approvals/${approvalId}/decision`, { decision: "approve", shownDigest: shown }, marketer);
+    assert.equal(m.status, 200, JSON.stringify(m.body));
+    assert.equal((await stub(SHARER, "GATE", "shareLink", [id, pdfId])).ok, true);
   });
 
   test("an item with no file asks for nothing; a file that is not in Media cannot be saved", async () => {

@@ -15,7 +15,7 @@ Tests: `scripts/display-slots.test.ts`, `scripts/card-sanitizer.unit.test.ts` an
 
 A kind is declared in a plugin's manifest under `store.kinds` (docs/contract.md section 3) and named `<plugin>.<name>`. A plugin that holds `store.write` may declare up to 10 kinds. `GET /api/kinds` and MCP `list_kinds` list every kind of every installed plugin, empty until a plugin declares one.
 
-Each kind has a title, a plural, an optional description and up to 30 fields. Field types: `text`, `longtext`, `html`, `json`, `number`, `boolean`, `date`, `choice`, `link`, `image`. Every write is checked against the kind as installed now: required fields, types, lengths, choices, that a link points at an existing thing of the right kind, and that an image field holds the id of a raster image the workspace keeps.
+Each kind has a title, a plural, an optional description and up to 30 fields. Field types: `text`, `longtext`, `html`, `json`, `number`, `boolean`, `date`, `choice`, `link`, `image`, `file` (issue #350: the id of any file the workspace keeps). Every write is checked against the kind as installed now: required fields, types, lengths, choices, that a link points at an existing thing of the right kind, and that an image field holds the id of a raster image the workspace keeps (a file field, of any file it keeps).
 
 **Image fields** (added since 0.7, issue #288). The value is a file's id (docs/kernel.md section 25), and only a PNG, JPEG, GIF, WebP or AVIF image is accepted. The app's form shows the image, a picker over the workspace's images with a search by name, an upload (the file is uploaded first, as a plugin form's file field does, and its id saved), and Remove; a thing's summary and a list column show it as a thumbnail. `STORE.get` gives the id and `MEDIA.get` resolves it (scope `media.read`). A plugin reads image fields on its own kinds, and on other plugins' kinds only while it holds `media.read` (issue #316): without it, `STORE.get` and `STORE.list` leave them out of other plugins' things. Showing them needs no scope, because the app shows them. When an item of an approvable kind is asked for, the files its image fields hold are on the card with the files its text uses, and the yes makes them public.
 
@@ -182,6 +182,8 @@ A srcdoc frame would inherit the app's own CSP (`img-src 'self'; style-src 'self
 ## 9. Approvable kinds
 
 What goes out is a one-time email, a campaign or an automation, and whichever it is, approving it is enough. The kernel does not know which: a plugin registers a kind that needs approval, and the kernel knows only that a person approved one item of it. Each person's email is the plugin's work, so values such as "Hi Ann" are rendered by the plugin.
+
+**Sharing files instead** (issue #350). A kind with `approval.share` and the scope `gate.share` sends no email: approving one of its items lets the plugin give anyone a 15-minute link to exactly the versions of the files the item names (`GATE.shareLink`). Everything below about email, audiences, triggers and senders does not apply to it; the digest, the card's fields, ending on any change and Withdraw do. docs/contract.md section 3 (`approval.share`) and docs/kernel.md section 33.
 
 **Register.** A kind declares `approval` (docs/contract.md section 3), with the `gate.send` scope:
 
