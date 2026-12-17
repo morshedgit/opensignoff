@@ -2293,7 +2293,7 @@ var require_browser = __commonJS({
         analyzeMetafileSync: () => analyzeMetafileSync,
         build: () => build2,
         buildSync: () => buildSync,
-        context: () => context,
+        context: () => context2,
         default: () => browser_default,
         formatMessages: () => formatMessages,
         formatMessagesSync: () => formatMessagesSync,
@@ -2471,7 +2471,7 @@ is not a problem with esbuild. You need to fix your environment instead.
         buffer[offset++] = value >> 24;
       }
       var fromCharCode = String.fromCharCode;
-      function throwSyntaxError(bytes, index, message3) {
+      function throwSyntaxError(bytes, index, message4) {
         const c2 = bytes[index];
         let line = 1;
         let column = 0;
@@ -2484,7 +2484,7 @@ is not a problem with esbuild. You need to fix your environment instead.
           }
         }
         throw new SyntaxError(
-          message3 ? message3 : index === bytes.length ? "Unexpected end of input while parsing JSON" : c2 >= 32 && c2 <= 126 ? `Unexpected character ${fromCharCode(c2)} in JSON at position ${index} (line ${line}, column ${column})` : `Unexpected byte 0x${c2.toString(16)} in JSON at position ${index} (line ${line}, column ${column})`
+          message4 ? message4 : index === bytes.length ? "Unexpected end of input while parsing JSON" : c2 >= 32 && c2 <= 126 ? `Unexpected character ${fromCharCode(c2)} in JSON at position ${index} (line ${line}, column ${column})` : `Unexpected byte 0x${c2.toString(16)} in JSON at position ${index} (line ${line}, column ${column})`
         );
       }
       function JSON_parse(bytes) {
@@ -3369,10 +3369,10 @@ is not a problem with esbuild. You need to fix your environment instead.
             pushLogFlags(flags, options, {}, isTTY, buildLogLevelDefault);
           } catch (e22) {
           }
-          const message3 = extractErrorMessageV8(e3, streamIn, details, void 0, pluginName);
-          sendRequest(refs, { command: "error", flags, error: message3 }, () => {
-            message3.detail = details.load(message3.detail);
-            callback(failureErrorWithLog(isContext ? "Context failed" : "Build failed", [message3], []), null);
+          const message4 = extractErrorMessageV8(e3, streamIn, details, void 0, pluginName);
+          sendRequest(refs, { command: "error", flags, error: message4 }, () => {
+            message4.detail = details.load(message4.detail);
+            callback(failureErrorWithLog(isContext ? "Context failed" : "Build failed", [message4], []), null);
           });
         };
         let plugins2;
@@ -4014,8 +4014,8 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
         return error;
       }
       function replaceDetailsInMessages(messages, stash) {
-        for (const message3 of messages) {
-          message3.detail = stash.load(message3.detail);
+        for (const message4 of messages) {
+          message4.detail = stash.load(message4.detail);
         }
         return messages;
       }
@@ -4052,16 +4052,16 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
       function sanitizeMessages(messages, property, stash, fallbackPluginName, terminalWidth) {
         let messagesClone = [];
         let index = 0;
-        for (const message3 of messages) {
+        for (const message4 of messages) {
           let keys = {};
-          let id = getFlag(message3, keys, "id", mustBeString);
-          let pluginName = getFlag(message3, keys, "pluginName", mustBeString);
-          let text2 = getFlag(message3, keys, "text", mustBeString);
-          let location2 = getFlag(message3, keys, "location", mustBeObjectOrNull);
-          let notes = getFlag(message3, keys, "notes", mustBeArray);
-          let detail = getFlag(message3, keys, "detail", canBeAnything);
+          let id = getFlag(message4, keys, "id", mustBeString);
+          let pluginName = getFlag(message4, keys, "pluginName", mustBeString);
+          let text2 = getFlag(message4, keys, "text", mustBeString);
+          let location2 = getFlag(message4, keys, "location", mustBeObjectOrNull);
+          let notes = getFlag(message4, keys, "notes", mustBeArray);
+          let detail = getFlag(message4, keys, "detail", canBeAnything);
           let where = `in element ${index} of "${property}"`;
-          checkForInvalidFlags(message3, keys, where);
+          checkForInvalidFlags(message4, keys, where);
           let notesClone = [];
           if (notes) {
             for (const note of notes) {
@@ -4136,7 +4136,7 @@ ${file}:${line}:${column}: ERROR: ${pluginText2}${e3.text}`;
       }
       var version = "0.28.1";
       var build2 = (options) => ensureServiceIsRunning().build(options);
-      var context = (options) => ensureServiceIsRunning().context(options);
+      var context2 = (options) => ensureServiceIsRunning().context(options);
       var transform2 = (input2, options) => ensureServiceIsRunning().transform(input2, options);
       var formatMessages = (messages, options) => ensureServiceIsRunning().formatMessages(messages, options);
       var analyzeMetafile = (metafile, options) => ensureServiceIsRunning().analyzeMetafile(metafile, options);
@@ -5182,8 +5182,8 @@ var require_util = __commonJS({
       /** @class */
       (function(_super) {
         __extends(VError2, _super);
-        function VError2(path, message3) {
-          var _this = _super.call(this, message3) || this;
+        function VError2(path, message4) {
+          var _this = _super.call(this, message4) || this;
           _this.path = path;
           Object.setPrototypeOf(_this, VError2.prototype);
           return _this;
@@ -5197,7 +5197,7 @@ var require_util = __commonJS({
       (function() {
         function NoopContext2() {
         }
-        NoopContext2.prototype.fail = function(relPath, message3, score) {
+        NoopContext2.prototype.fail = function(relPath, message4, score) {
           return false;
         };
         NoopContext2.prototype.unionResolver = function() {
@@ -5220,9 +5220,9 @@ var require_util = __commonJS({
           this._messages = [null];
           this._score = 0;
         }
-        DetailContext2.prototype.fail = function(relPath, message3, score) {
+        DetailContext2.prototype.fail = function(relPath, message4, score) {
           this._propNames.push(relPath);
-          this._messages.push(message3);
+          this._messages.push(message4);
           this._score += score;
           return false;
         };
@@ -5261,9 +5261,9 @@ var require_util = __commonJS({
           for (var i4 = this._propNames.length - 1; i4 >= 0; i4--) {
             var p = this._propNames[i4];
             path += typeof p === "number" ? "[" + p + "]" : p ? "." + p : "";
-            var message3 = this._messages[i4];
-            if (message3) {
-              details.push({ path, message: message3 });
+            var message4 = this._messages[i4];
+            if (message4) {
+              details.push({ path, message: message4 });
             }
           }
           var detail = null;
@@ -5848,10 +5848,10 @@ var require_types = __commonJS({
       /** @class */
       (function(_super) {
         __extends(BasicType2, _super);
-        function BasicType2(validator, message3) {
+        function BasicType2(validator, message4) {
           var _this = _super.call(this) || this;
           _this.validator = validator;
-          _this.message = message3;
+          _this.message = message4;
           return _this;
         }
         BasicType2.prototype.getChecker = function(suite, strict) {
@@ -6376,6 +6376,7 @@ var manifest_schema_default = {
           "store.write",
           "gate.send",
           "gate.publish",
+          "gate.share",
           "activity.report",
           "media.read",
           "media.import",
@@ -6911,13 +6912,21 @@ var manifest_schema_default = {
                         ],
                         properties: {
                           events: {
-                            type: "array",
-                            minItems: 1,
-                            maxItems: 32,
-                            uniqueItems: true,
-                            items: {
-                              $ref: "#/$defs/eventType"
-                            }
+                            description: 'The trigger events an item may name, or "*" (added since 0.7, issue #344): any event of the trigger catalogue the plugin may read when the item is asked for.',
+                            oneOf: [
+                              {
+                                type: "array",
+                                minItems: 1,
+                                maxItems: 32,
+                                uniqueItems: true,
+                                items: {
+                                  $ref: "#/$defs/eventType"
+                                }
+                              },
+                              {
+                                const: "*"
+                              }
+                            ]
                           },
                           field: {
                             $ref: "#/$defs/identifier"
@@ -6932,6 +6941,16 @@ var manifest_schema_default = {
                   },
                   sender: {
                     $ref: "#/$defs/identifier"
+                  },
+                  share: {
+                    description: "Added since 0.7 (issue #350): instead of sending, items of this kind hand out links to files (needs gate.share, not gate.send). 1 to 10 of this kind's file or image fields. Asking (GATE.ask) freezes each named file at its current version and puts one card in the inbox showing the files; once an Owner or a Marketer approves it, GATE.shareLink(item, fileId) returns a signed link, valid for 15 minutes, to exactly that version, served by the core. The files are not made public. Any change to the item, or withdrawing the approval, stops the links at once. A share kind takes no purpose, audience, on, flow, sender or card.samples.",
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 10,
+                    uniqueItems: true,
+                    items: {
+                      $ref: "#/$defs/identifier"
+                    }
                   }
                 }
               },
@@ -7506,6 +7525,22 @@ var manifest_schema_default = {
         }
       }
     },
+    uses: {
+      description: `Added since 0.7 (issue #349): the other plugins this one works with, and what of theirs it uses: their store kinds ("<plugin>.<kind>") and their declared events. required (default false) says it cannot do its job without that plugin. The validator refuses a reference to another plugin's kind or event (events.subscribes, approval.on, a link field or input's to, an experience's kind, a STORE.get or STORE.list of a literal kind in worker.ts) that uses does not list. The install card says which are installed, the uninstall card which installed plugins use this one, and the update card what they lose.`,
+      type: "array",
+      maxItems: 20,
+      items: {
+        type: "object",
+        required: ["plugin"],
+        additionalProperties: false,
+        properties: {
+          plugin: { type: "string", pattern: "^[a-z][a-z0-9-]{0,38}[a-z0-9]$" },
+          kinds: { type: "array", maxItems: 10, uniqueItems: true, items: { type: "string", pattern: "^[a-z][a-z0-9-]{0,38}[a-z0-9]\\.[a-z][a-zA-Z0-9]{0,47}$" } },
+          events: { type: "array", maxItems: 32, uniqueItems: true, items: { $ref: "#/$defs/eventType" } },
+          required: { type: "boolean" }
+        }
+      }
+    },
     experiences: {
       description: "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin that can't fetch or send data (the browser may still look up web addresses its code names): it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
       type: "array",
@@ -7723,7 +7758,8 @@ var manifest_schema_default = {
             "choice",
             "date",
             "link",
-            "image"
+            "image",
+            "file"
           ]
         },
         required: {
@@ -8845,7 +8881,8 @@ var scopes_default = {
       methods: [
         "ask",
         "send",
-        "status"
+        "status",
+        "triggers"
       ],
       implies: [],
       effect: "send",
@@ -8865,6 +8902,20 @@ var scopes_default = {
       requiresApproval: true,
       title: "Publish pages on your site (with your approval)",
       consent: "Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts."
+    },
+    {
+      name: "gate.share",
+      binding: "GATE",
+      methods: [
+        "ask",
+        "status",
+        "shareLink"
+      ],
+      implies: [],
+      effect: "publish",
+      requiresApproval: true,
+      title: "Give out links to your files (with your approval)",
+      consent: "Ask for approval of items that name files from your workspace, and once one is approved, give anyone a short-lived download link to exactly the version of those files you approved, for example in its answer to a visitor of your website. Nothing is shared until an Owner or a Marketer approves the item, and editing it or withdrawing the approval stops the links at once. It cannot share any other file."
     },
     {
       name: "activity.report",
@@ -9096,7 +9147,7 @@ function check(schema, v, path, root, errors) {
     return;
   }
   const s3 = schema;
-  const fail = (keyword, message3, at = path) => errors.push({ keyword, path: at, message: message3 });
+  const fail = (keyword, message4, at = path) => errors.push({ keyword, path: at, message: message4 });
   if (typeof s3.$ref === "string") check(resolve(s3.$ref, root), v, path, root, errors);
   if (typeof s3.type === "string" && !matchesType(v, s3.type)) {
     fail("type", `must be ${s3.type}, got ${typeOf(v)}`);
@@ -9253,7 +9304,7 @@ var AA = 4.5;
 var TEXT_COLORS = ["text", "muted", "accent", "danger", "success"];
 function themeProblems(t4) {
   const out = [];
-  const bad15 = (path, message3) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message3 });
+  const bad15 = (path, message4) => out.push({ code: "manifest.theme", path: `/theme${path}`, message: message4 });
   for (const mode of ["light", "dark"]) {
     for (const c2 of THEME_COLORS) if (!COLOR.test(t4.colors[mode][c2] ?? "")) bad15(`/colors/${mode}/${c2}`, "a colour is an opaque hex colour, #rgb or #rrggbb");
     for (const c2 of OPTIONAL_COLORS) {
@@ -9432,8 +9483,8 @@ function iconProblems(files) {
   if (typeof files["icon.svg"] === "string" && typeof files["icon.png"] === "string") {
     out.push({ code: "icon.both", file: "icon.png", message: "a bundle has one icon: icon.svg or icon.png, not both" });
   }
-  if (typeof files["icon.svg"] === "string") out.push(...svgProblems(files["icon.svg"]).map((message3) => ({ code: message3.code, file: "icon.svg", message: message3.message })));
-  if (typeof files["icon.png"] === "string") out.push(...pngProblems(files["icon.png"]).map((message3) => ({ code: message3.code, file: "icon.png", message: message3.message })));
+  if (typeof files["icon.svg"] === "string") out.push(...svgProblems(files["icon.svg"]).map((message4) => ({ code: message4.code, file: "icon.svg", message: message4.message })));
+  if (typeof files["icon.png"] === "string") out.push(...pngProblems(files["icon.png"]).map((message4) => ({ code: message4.code, file: "icon.png", message: message4.message })));
   return out;
 }
 function decodeBase64(text2) {
@@ -9576,10 +9627,10 @@ var localName = (name) => name.slice(name.indexOf(":") + 1).toLowerCase();
 function svgProblems(text2) {
   const problems = [];
   const seen = /* @__PURE__ */ new Set();
-  const add = (code, message3) => {
-    if (seen.has(message3)) return;
-    seen.add(message3);
-    problems.push({ code, message: message3 });
+  const add = (code, message4) => {
+    if (seen.has(message4)) return;
+    seen.add(message4);
+    problems.push({ code, message: message4 });
   };
   const bytes = new TextEncoder().encode(text2).length;
   if (bytes > MAX_ICON_SVG_BYTES) return [{ code: "icon.too-large", message: `icon.svg is ${bytes} bytes; the limit is ${MAX_ICON_SVG_BYTES}` }];
@@ -9771,7 +9822,11 @@ var EXPERIENCE_FILE = /^experiences\/([a-z][a-zA-Z0-9]{0,47})\.js$/;
 var MAX_EXPERIENCE_BYTES = 256 * 1024;
 var EXPERIENCE_SCRIPT_BREAK = /<\/script|<!--|\u0000/i;
 var experienceKind = (plugin, kind) => kind.includes(".") ? kind : `${plugin}.${kind}`;
-var triggerEvents = (on) => "events" in on ? on.events : [on.event];
+var SHARE_FIELD_TYPES = ["file", "image"];
+var SHARE_FIELDS_MAX = 10;
+var triggerAny = (on) => "events" in on && on.events === "*";
+var triggerEvents = (on) => "events" in on ? on.events === "*" ? [] : on.events : [on.event];
+var triggerAllows = (on, ev) => triggerAny(on) || triggerEvents(on).includes(ev);
 var triggerField = (on) => "field" in on ? on.field : on.filter;
 var META_FIELD_TYPES = ["choice", "date", "number", "link"];
 var KERNEL_SECTIONS = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
@@ -9890,7 +9945,7 @@ var APPROVAL_SOURCES = () => SCOPES.filter((s3) => s3.requiresApproval || s3.nam
 var MIGRATION_FILE = /^migrations\/(\d{4})_[a-z0-9_]{1,60}\.sql$/;
 function validateBundle(files) {
   const errors = [];
-  const add = (code, file, path, message3) => errors.push({ code, file, path, message: message3 });
+  const add = (code, file, path, message4) => errors.push({ code, file, path, message: message4 });
   let bytes = 0;
   for (const [file, text2] of Object.entries(files)) {
     bytes += new TextEncoder().encode(text2).length;
@@ -9919,7 +9974,10 @@ function validateBundle(files) {
     const schemaErrors = validateSchema(manifest_schema_default, manifest);
     for (const e3 of schemaErrors) add(`schema.${e3.keyword}`, "manifest.json", e3.path, e3.message);
     manifestOk = schemaErrors.length === 0;
-    if (manifestOk) checkManifest(manifest, add);
+    if (manifestOk) {
+      checkManifest(manifest, add);
+      checkUses(manifest, files["worker.ts"], add);
+    }
   }
   const ui = parseJson(files["ui.json"], "ui.json", errors);
   if (ui !== void 0) {
@@ -10023,6 +10081,16 @@ var OPENERS = { "(": ")", "[": "]", "{": "}" };
 var TYPE_MAX = 400;
 var EXPR_MAX = 2e3;
 var LITERAL_MAX = 200;
+function firstAtOrAfter(xs, from) {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (xs[mid].at < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 var WorkerReader = class {
   #code;
   #plain;
@@ -10035,8 +10103,7 @@ var WorkerReader = class {
     this.#left = budget;
     this.#prefix = `${plugin}.`;
     this.#spend(source.length * 3);
-    this.#code = stripJsComments(source);
-    this.#plain = blankStrings(this.#code);
+    ({ code: this.#code, plain: this.#plain } = workerText(source));
     this.#pair = bracketPairs(this.#plain);
     this.#index();
   }
@@ -10124,6 +10191,27 @@ var WorkerReader = class {
     this.#spend(i4 - start);
     return i4 > start ? [start, i4] : null;
   }
+  // Every STORE call and every call of a defined name in the file, in
+  // order, found in one pass each (bodies nest, so scanning each body on
+  // its own would read the same text again and again). A body's summary
+  // is then the hits inside it.
+  #found = null;
+  #hits() {
+    if (this.#found) return this.#found;
+    const found = { store: [], calls: [] };
+    for (const mt of this.#plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
+      let short2 = "";
+      if (mt[2]) {
+        const q = mt.index + mt[0].length;
+        const literal = this.#code.slice(q, q + LITERAL_MAX);
+        const text2 = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
+        if (text2.startsWith(this.#prefix)) short2 = /^[A-Za-z0-9]*/.exec(text2.slice(this.#prefix.length))[0];
+      }
+      found.store.push({ at: mt.index, write: mt[1] === "save" || mt[1] === "delete", short: short2 });
+    }
+    for (const mt of this.#plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) found.calls.push({ at: mt.index, name: mt[1] });
+    return this.#found = found;
+  }
   #summary(name) {
     if (this.#summaries.has(name)) return this.#summaries.get(name);
     const at = this.#defs.get(name);
@@ -10131,22 +10219,15 @@ var WorkerReader = class {
     if (at) {
       const [start, end] = at;
       this.#spend(end - start);
-      const plain2 = this.#plain.slice(start, end);
+      const hits = this.#hits();
       s3 = { writes: [], reads: [], calls: [] };
-      for (const mt of plain2.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
-        const write = mt[1] === "save" || mt[1] === "delete";
-        let short2 = "";
-        if (mt[2]) {
-          const q = start + mt.index + mt[0].length;
-          const literal = this.#code.slice(q, q + LITERAL_MAX);
-          const text2 = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
-          if (text2.startsWith(this.#prefix)) short2 = /^[A-Za-z0-9]*/.exec(text2.slice(this.#prefix.length))[0];
-        }
-        if (write) s3.writes.push(short2);
-        else if (short2) s3.reads.push(short2);
+      for (let i4 = firstAtOrAfter(hits.store, start); i4 < hits.store.length && hits.store[i4].at < end; i4++) {
+        const h = hits.store[i4];
+        if (h.write) s3.writes.push(h.short);
+        else if (h.short) s3.reads.push(h.short);
       }
       const calls = /* @__PURE__ */ new Set();
-      for (const mt of plain2.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) calls.add(mt[1]);
+      for (let i4 = firstAtOrAfter(hits.calls, start); i4 < hits.calls.length && hits.calls[i4].at < end; i4++) calls.add(hits.calls[i4].name);
       s3.calls = [...calls];
     }
     this.#summaries.set(name, s3);
@@ -10262,6 +10343,8 @@ function checkManifest(m, add) {
       }
       if (!(e3.readScopes ?? []).includes("crm.contacts.read")) add("manifest.event-contact", F, `/events/emits/${i4}/readScopes`, `an event about a contact needs "crm.contacts.read" in readScopes`);
     }
+    const typed = e3.payloadSchema?.properties?.emailTyped;
+    if (typed !== void 0 && typed?.type !== "boolean") add("manifest.event-email-typed", F, `/events/emits/${i4}/payloadSchema/properties/emailTyped`, `emailTyped must be a boolean: false means the person gave no email address in this event, so nothing it causes is emailed`);
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -10386,7 +10469,7 @@ function checkManifest(m, add) {
 }
 function checkStore(m, add) {
   const s3 = m.store;
-  const bad15 = (path, message3) => add("manifest.store", "manifest.json", `/store${path}`, message3);
+  const bad15 = (path, message4) => add("manifest.store", "manifest.json", `/store${path}`, message4);
   const own = new Set(s3.kinds.map((k2) => k2.name));
   const actionNames = new Set(m.actions.map((a2) => a2.name));
   const kindNames = /* @__PURE__ */ new Set();
@@ -10432,7 +10515,25 @@ function checkStore(m, add) {
       }
     }
     const ap = k2.approval;
-    if (ap) {
+    if (ap && ap.share !== void 0) {
+      const at = `/kinds/${i4}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.share")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval.share requires the scope "gate.share"`);
+      ap.card.fields.forEach((f3, j) => {
+        if (!names.has(f3)) bad15(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
+      });
+      for (const part of ["purpose", "audience", "on", "flow", "sender"]) {
+        if (ap[part] !== void 0) bad15(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
+      }
+      if (ap.card.samples !== void 0) bad15(`${at}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
+      if (ap.share.length < 1 || ap.share.length > SHARE_FIELDS_MAX) bad15(`${at}/share`, `share lists 1 to ${SHARE_FIELDS_MAX} of the kind's file or image fields`);
+      const seen = /* @__PURE__ */ new Set();
+      ap.share.forEach((f3, j) => {
+        const t4 = k2.fields.find((x2) => x2.name === f3)?.type;
+        if (!t4 || !SHARE_FIELD_TYPES.includes(t4)) bad15(`${at}/share/${j}`, `share must name ${k2.name}'s file or image fields; "${f3}" is not one`);
+        else if (seen.has(f3)) bad15(`${at}/share/${j}`, `field "${f3}" is named twice in share`);
+        seen.add(f3);
+      });
+    } else if (ap) {
       const at = `/kinds/${i4}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f3, j) => {
@@ -10508,6 +10609,118 @@ function checkStore(m, add) {
     }
   });
 }
+var nameArea = (name) => name.includes(".") ? name.slice(0, name.indexOf(".")) : "";
+var KIND_LITERAL = /^[a-z][a-z0-9-]{0,38}[a-z0-9]\.[a-z][a-zA-Z0-9]{0,47}$/;
+function storeKindLiterals(source) {
+  const { code, plain: plain2 } = workerText(source);
+  const out = /* @__PURE__ */ new Set();
+  for (const mt of plain2.matchAll(/\bSTORE\s*\.\s*(?:list|get)\s*\(\s*(["'`])/g)) {
+    const q = mt.index + mt[0].length;
+    const rest = code.slice(q, q + LITERAL_MAX);
+    const end = rest.indexOf(mt[1]);
+    if (end < 0) continue;
+    const text2 = rest.slice(0, end);
+    if (KIND_LITERAL.test(text2)) out.add(text2);
+  }
+  return [...out];
+}
+function crossPluginRefs(m, worker) {
+  const out = [];
+  const F = "manifest.json";
+  const other = (area) => area !== "" && area !== m.name && !RESERVED_NAMES.includes(area);
+  const event = (type, path) => {
+    if (other(nameArea(type))) out.push({ plugin: nameArea(type), event: type, file: F, path });
+  };
+  const kind = (name, file, path) => {
+    if (KIND_LITERAL.test(name) && other(nameArea(name))) out.push({ plugin: nameArea(name), kind: name, file, path });
+  };
+  (m.events?.subscribes ?? []).forEach((t4, i4) => event(t4, `/events/subscribes/${i4}`));
+  (m.store?.kinds ?? []).forEach((k2, i4) => {
+    k2.fields.forEach((f3, j) => f3.to !== void 0 && kind(f3.to, F, `/store/kinds/${i4}/fields/${j}/to`));
+    const on = k2.approval?.on;
+    if (on) triggerEvents(on).forEach((ev, j) => event(ev, "events" in on ? `/store/kinds/${i4}/approval/on/events/${j}` : `/store/kinds/${i4}/approval/on/event`));
+  });
+  m.actions.forEach((a2, i4) => (a2.input ?? []).forEach((f3, j) => f3.to !== void 0 && kind(f3.to, F, `/actions/${i4}/input/${j}/to`)));
+  (m.experiences ?? []).forEach((e3, i4) => e3.kind !== void 0 && kind(e3.kind, F, `/experiences/${i4}/kind`));
+  if (typeof worker === "string") for (const k2 of storeKindLiterals(worker)) kind(k2, "worker.ts", "");
+  return out;
+}
+var usesOf = (m, plugin) => (m.uses ?? []).find((u2) => u2.plugin === plugin) ?? null;
+function checkUses(m, worker, add) {
+  const F = "manifest.json";
+  const seen = /* @__PURE__ */ new Set();
+  (m.uses ?? []).forEach((u2, i4) => {
+    const at = `/uses/${i4}`;
+    if (u2.plugin === m.name) add("manifest.uses", F, `${at}/plugin`, "a plugin does not list itself in uses");
+    else if (RESERVED_NAMES.includes(u2.plugin)) add("manifest.uses", F, `${at}/plugin`, `"${u2.plugin}" is the kernel's; core events need no uses entry`);
+    if (seen.has(u2.plugin)) add("manifest.uses", F, `${at}/plugin`, `${u2.plugin} is listed twice`);
+    seen.add(u2.plugin);
+    (u2.kinds ?? []).forEach((k2, j) => {
+      if (!k2.startsWith(`${u2.plugin}.`)) add("manifest.uses", F, `${at}/kinds/${j}`, `${k2} is not one of ${u2.plugin}'s kinds: write it "${u2.plugin}.<kind>"`);
+    });
+    (u2.events ?? []).forEach((e3, j) => {
+      if (!e3.startsWith(`${u2.plugin}.`)) add("manifest.uses", F, `${at}/events/${j}`, `${e3} is not one of ${u2.plugin}'s events: its type starts with "${u2.plugin}."`);
+    });
+  });
+  for (const r3 of crossPluginRefs(m, worker)) {
+    const u2 = usesOf(m, r3.plugin);
+    const listed2 = r3.kind !== void 0 ? (u2?.kinds ?? []).includes(r3.kind) : (u2?.events ?? []).includes(r3.event);
+    if (listed2) continue;
+    const what = r3.kind !== void 0 ? `the kind ${r3.kind}` : `the event ${r3.event}`;
+    const key = r3.kind !== void 0 ? "kinds" : "events";
+    const where = r3.file === "worker.ts" ? ` (worker.ts reads it with STORE)` : "";
+    add("manifest.uses", r3.file, r3.path, `${what}${where} belongs to plugin ${r3.plugin}: list it in uses, as { "plugin": "${r3.plugin}", "${key}": ["${r3.kind ?? r3.event}"] }, with "required": true if this plugin cannot do its job without ${r3.plugin}`);
+  }
+}
+function usesCovering(m, worker, lists) {
+  const by = /* @__PURE__ */ new Map();
+  const entry = (plugin, required) => {
+    let u2 = by.get(plugin);
+    if (!u2) by.set(plugin, u2 = { plugin, ...required !== void 0 ? { required } : {} });
+    return u2;
+  };
+  const addTo = (u2, key, xs) => {
+    for (const x2 of xs ?? []) if (x2.startsWith(`${u2.plugin}.`) && !(u2[key] ?? []).includes(x2)) u2[key] = [...u2[key] ?? [], x2];
+  };
+  for (const list of lists) {
+    for (const d of list ?? []) {
+      if (d.plugin === m.name || RESERVED_NAMES.includes(d.plugin)) continue;
+      const u2 = entry(d.plugin, d.required);
+      addTo(u2, "kinds", d.kinds);
+      addTo(u2, "events", d.events);
+    }
+  }
+  for (const r3 of crossPluginRefs(m, worker)) {
+    const u2 = entry(r3.plugin, false);
+    if (r3.kind !== void 0) addTo(u2, "kinds", [r3.kind]);
+    else addTo(u2, "events", [r3.event]);
+  }
+  return [...by.values()];
+}
+function usesLosses(before2, after, others) {
+  if (!before2 || !after) return [];
+  const name = before2.name;
+  const kindsOf = (m) => new Map((m.store?.kinds ?? []).map((k2) => [`${name}.${k2.name}`, new Set(k2.fields.map((f3) => f3.name))]));
+  const eventsOf = (m) => new Set((m.events?.emits ?? []).map((e3) => e3.type));
+  const [oldKinds, newKinds, oldEvents, newEvents] = [kindsOf(before2), kindsOf(after), eventsOf(before2), eventsOf(after)];
+  const out = [];
+  for (const o3 of others) {
+    const u2 = usesOf(o3, name);
+    if (!u2 || o3.name === name) continue;
+    const loss = { plugin: o3.name, required: u2.required === true, kinds: [], fields: [], events: [] };
+    for (const k2 of u2.kinds ?? []) {
+      const had = oldKinds.get(k2);
+      const has = newKinds.get(k2);
+      if (had && !has) loss.kinds.push(k2);
+      else if (had && has) {
+        for (const f3 of had) if (!has.has(f3)) loss.fields.push({ kind: k2, field: f3 });
+      }
+    }
+    for (const e3 of u2.events ?? []) if (oldEvents.has(e3) && !newEvents.has(e3)) loss.events.push(e3);
+    if (loss.kinds.length + loss.fields.length + loss.events.length) out.push(loss);
+  }
+  return out;
+}
 function eventReadScopes(type, emitters) {
   const core = CORE_EVENTS.find((e3) => e3.type === type);
   if (core) return core.requires;
@@ -10531,6 +10744,10 @@ function triggerEntry(type, emitters) {
   return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields: fields2, emitter: emitter.name };
 }
 var TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
+var SHARE_LINK_MINUTES = 15;
+function shareCardText(plugin) {
+  return `If you approve, plugin ${plugin} may give anyone a download link to these files, for example in its answer to someone who sends a form on your website. Each link works for ${SHARE_LINK_MINUTES} minutes and gives exactly the version shown here; the files do not become public. Changing the item or withdrawing this approval stops every link at once.`;
+}
 function linkTrackingText(trackClicks, purpose, trackTransactional) {
   const tx = purpose === "transactional";
   if (trackClicks) {
@@ -10582,7 +10799,8 @@ function triggerText(t4) {
   return `plugin ${area} reports ${event} about a contact, where ${entries.map(([k2, vs]) => `${k2} is ${listed2(vs)}`).join(" and ")}`;
 }
 var knownTrigger = (t4) => triggerText(t4) !== UNKNOWN_TRIGGER;
-var triggerEventText = (type) => knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type;
+var ANY_TRIGGER_TEXT = "any event of the trigger catalogue its permissions let it read, from the core or from any plugin, including plugins installed later; each item names its event, and its approval card shows it";
+var triggerEventText = (type) => type === "*" ? ANY_TRIGGER_TEXT : knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type;
 function holdsOwnScope(held, type) {
   const own = CORE_EVENTS.find((e3) => e3.type === type)?.own;
   return !!own && held.includes(own);
@@ -10778,7 +10996,7 @@ function stripSql(sql) {
 }
 function checkWorker(source, add) {
   const F = "worker.ts";
-  const code = stripJsComments(source);
+  const { code } = workerText(source);
   const lineOf2 = (index) => `line ${code.slice(0, index).split("\n").length}`;
   const staticImport = /(?:^|[^\w$.])(import|export)\b\s*(type\b\s*)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
   for (const m of code.matchAll(staticImport)) {
@@ -10808,6 +11026,12 @@ function importMessage(specifier) {
   return `import of "${specifier}" is not allowed: ${why}. The only allowed import is \`import type { ... } from "${CONTRACT_TYPES_MODULE}"\`.`;
 }
 var REGEX_AFTER_WORD = /* @__PURE__ */ new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+var lastWorker = null;
+function workerText(source) {
+  if (lastWorker?.source !== source) lastWorker = { source, code: stripJsComments(source), plain: null };
+  lastWorker.plain ??= blankStrings(lastWorker.code);
+  return { code: lastWorker.code, plain: lastWorker.plain };
+}
 function stripJsComments(src) {
   const parts = [];
   let i4 = 0;
@@ -10895,7 +11119,7 @@ function stripJsComments(src) {
 function validateUpgrade(installed, next2) {
   const report = validateBundle(next2);
   const errors = [...report.errors];
-  const add = (code, file, path, message3) => errors.push({ code, file, path, message: message3 });
+  const add = (code, file, path, message4) => errors.push({ code, file, path, message: message4 });
   const before2 = safeManifest(installed);
   const after = report.manifest;
   const oldMigrations = migrationFiles(installed);
@@ -11841,6 +12065,24 @@ var KERNEL_MIGRATIONS = [
         PRIMARY KEY (name, hash)
       )`
     ]
+  },
+  {
+    // Issue #350 (share.ts, docs/kernel.md section 33): the files an item of
+    // a share kind may hand out links to, each at the version its ask froze
+    // (also pinned in approval_files, so the version is kept), with the
+    // field that named it and how many links were given out for it. Never
+    // public_files: a share file is served only through a signed link.
+    name: "0055_share_links",
+    statements: [
+      `CREATE TABLE approval_shares (
+        approval_id TEXT NOT NULL,
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        field TEXT NOT NULL,
+        links INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (approval_id, file_id)
+      )`
+    ]
   }
 ];
 var BASELINE = "0043_schema";
@@ -11985,7 +12227,7 @@ async function listUsers(env, filter = {}) {
   const rows = (await db.prepare("SELECT * FROM users ORDER BY created_at, id").all()).results;
   return rows.map(toUser).filter((u2) => !filter.roles || filter.roles.includes(u2.role));
 }
-var refuse = (status, code, message3) => ({ ok: false, status, code, message: message3 });
+var refuse = (status2, code, message4) => ({ ok: false, status: status2, code, message: message4 });
 async function storePassword(password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
@@ -12178,16 +12420,16 @@ function cookieToken(header) {
 // worker/kernel/team.ts
 var NotifyInputError = class extends Error {
 };
-async function notifyTeam(env, source, message3) {
-  if (typeof message3 !== "object" || message3 === null) throw new NotifyInputError("message must be an object");
-  for (const k2 of Object.keys(message3)) if (!["title", "body", "roles"].includes(k2)) throw new NotifyInputError(`unknown field ${k2}`);
-  const { title, body } = message3;
+async function notifyTeam(env, source, message4) {
+  if (typeof message4 !== "object" || message4 === null) throw new NotifyInputError("message must be an object");
+  for (const k2 of Object.keys(message4)) if (!["title", "body", "roles"].includes(k2)) throw new NotifyInputError(`unknown field ${k2}`);
+  const { title, body } = message4;
   if (typeof title !== "string" || title === "" || title.length > 120) throw new NotifyInputError("title must be 1 to 120 characters");
   if (typeof body !== "string" || body.length > 2e3) throw new NotifyInputError("body must be at most 2000 characters");
   let roles = ["owner"];
-  if (message3.roles !== void 0) {
-    if (!Array.isArray(message3.roles) || message3.roles.length === 0 || !message3.roles.every((r3) => ROLES.includes(r3))) throw new NotifyInputError("roles must be a non-empty list of owner, marketer, staff");
-    roles = message3.roles;
+  if (message4.roles !== void 0) {
+    if (!Array.isArray(message4.roles) || message4.roles.length === 0 || !message4.roles.every((r3) => ROLES.includes(r3))) throw new NotifyInputError("roles must be a non-empty list of owner, marketer, staff");
+    roles = message4.roles;
   }
   const users = (await listUsers(env, { roles })).filter((u2) => u2.active);
   return notifyUsers(env, source, users.map((u2) => u2.id), { title, body, link: null });
@@ -12285,15 +12527,15 @@ function emitLimit(env) {
   if (testMode(env) && env.TEST_EMIT_LIMIT) return Number(env.TEST_EMIT_LIMIT);
   return EMIT_LIMIT_PER_MINUTE;
 }
-async function pluginLog(env, plugin, kind, message3, data) {
+async function pluginLog(env, plugin, kind, message4, data) {
   const db = await database(env);
-  await db.prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), plugin, (/* @__PURE__ */ new Date()).toISOString(), kind, message3, data === void 0 ? null : JSON.stringify(data)).run();
+  await db.prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), plugin, (/* @__PURE__ */ new Date()).toISOString(), kind, message4, data === void 0 ? null : JSON.stringify(data)).run();
 }
-async function logOnce(env, plugin, kind, message3, data) {
+async function logOnce(env, plugin, kind, message4, data) {
   try {
     const db = await database(env);
     const told = await db.prepare("SELECT 1 AS x FROM plugin_log WHERE plugin = ? AND kind = ? AND data = ? LIMIT 1").bind(plugin, kind, JSON.stringify(data)).first();
-    if (!told) await pluginLog(env, plugin, kind, message3, data);
+    if (!told) await pluginLog(env, plugin, kind, message4, data);
   } catch (err2) {
     console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
   }
@@ -12662,6 +12904,7 @@ async function gatewayResponse(env, plugin, http, req, expected, timeoutMs = gat
 var shellLookups = () => ({ users: /* @__PURE__ */ new Map() });
 var KIND_OF_SCOPE = {
   "gate.send": "email_item",
+  "gate.share": "share_item",
   "kernel.sender": "sender_add",
   "http.write": "http_send",
   "approvals.request": "request",
@@ -12701,6 +12944,8 @@ function lineOf(scope, request) {
         flow: r3.flow ? { maxEmails: r3.flow.maxEmails } : null,
         fields: Array.isArray(r3.fields) ? r3.fields.map(lineField) : []
       };
+    case "gate.share":
+      return { kind: "share_item", item: r3.item, files: Array.isArray(r3.share) ? r3.share.length : 0, fields: Array.isArray(r3.fields) ? r3.fields.map(lineField) : [] };
     case "gate.publish":
       return { kind: "page_publish", path: str(r3.path), title: str(r3.title) };
     case "http.write":
@@ -12881,8 +13126,8 @@ function phoneForms(phone) {
 // worker/kernel/crm.ts
 var CrmInputError = class extends Error {
 };
-var bad = (message3) => {
-  throw new CrmInputError(message3);
+var bad = (message4) => {
+  throw new CrmInputError(message4);
 };
 var MAX_FUTURE_MS = 24 * 36e5;
 var LIMITS = { name: 200, notes: 5e3, tag: 40, tags: 20, summary: 1e3, title: 200, data: 16384 };
@@ -12920,14 +13165,14 @@ function tagStatements(db, contactId, tags) {
 var isPlainObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 async function contactEvents(env, write, contactId, by, change, causedBy, cause, lineage) {
   const follows = await emitCoreEvent(env, write.type, write.payload, causedBy, cause, void 0, lineage);
-  const record = (type, eventId) => recordContactEvent(env, { contactId, type, eventId });
-  if (write.type === "crm.contact.created") await record(write.type, follows?.eventId);
+  const record2 = (type, eventId) => recordContactEvent(env, { contactId, type, eventId });
+  if (write.type === "crm.contact.created") await record2(write.type, follows?.eventId);
   const tagged = change.tagsAdded?.length && follows ? await emitCoreEvent(env, "crm.contact.tagged", { contactId, tags: [...change.tagsAdded], by }, causedBy, cause, follows, lineage) : null;
-  if (change.tagsAdded?.length) await record("crm.contact.tagged", tagged?.eventId);
+  if (change.tagsAdded?.length) await record2("crm.contact.tagged", tagged?.eventId);
   const untagged = change.tagsRemoved?.length && follows ? await emitCoreEvent(env, "crm.contact.untagged", { contactId, tags: [...change.tagsRemoved], by }, causedBy, cause, follows, lineage) : null;
-  if (change.tagsRemoved?.length) await record("crm.contact.untagged", untagged?.eventId);
+  if (change.tagsRemoved?.length) await record2("crm.contact.untagged", untagged?.eventId);
   const changed = change.fields?.length && follows ? await emitCoreEvent(env, "crm.contact.field_changed", { contactId, fields: [...change.fields], by }, causedBy, cause, follows, lineage) : null;
-  if (change.fields?.length) await record("crm.contact.field_changed", changed?.eventId);
+  if (change.fields?.length) await record2("crm.contact.field_changed", changed?.eventId);
 }
 var minus = (a2, b3) => a2.filter((x2) => !b3.includes(x2));
 var wrap = (text2, source) => text2 === null ? null : { kind: "untrusted_text", text: text2, source };
@@ -13172,6 +13417,7 @@ async function getHistory(env, contactId, options) {
 // worker/kernel/public-routes.ts
 var PUBLIC_ROUTES = [
   { method: "GET", path: "/_os/m/:fileId/:version/:name", serves: "a file version an approved page or email uses", link: "content" },
+  { method: "GET", path: "/_os/s/:token", serves: "a signed link to a file of an approved share item, for 15 minutes (issue #350)", link: "control" },
   { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path", link: "control" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)", link: "control" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target", link: "control" },
@@ -13565,7 +13811,7 @@ async function providerStatus(env) {
 var PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 var PROVIDER_REFUSED_TEXT = "Not accepted.\n";
 var refused = () => new Response(PROVIDER_REFUSED_TEXT, { status: 401, headers: PLAIN });
-var plain = (status, text2) => new Response(text2, { status, headers: PLAIN });
+var plain = (status2, text2) => new Response(text2, { status: status2, headers: PLAIN });
 var SIG_RE = /^v1=([0-9a-f]{64})$/;
 var TS_RE = /^\d{1,12}$/;
 var fromHex = (h) => new Uint8Array(h.match(/../g).map((x2) => parseInt(x2, 16)));
@@ -13945,8 +14191,8 @@ function noConsentText(c2, channel) {
 }
 
 // worker/kernel/contact-fields.ts
-var bad3 = (message3) => {
-  throw new CrmInputError(message3);
+var bad3 = (message4) => {
+  throw new CrmInputError(message4);
 };
 var declaredFields = (m) => m?.contactFields ?? [];
 function columns(decl, value) {
@@ -14324,18 +14570,18 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
       query = pageUrl ? new URL(pageUrl).searchParams : null;
     } catch {
     }
-    const context = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t4).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
+    const context2 = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t4).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
     const consented = page.form.consentText !== null && answers.consent !== void 0 && answers.consent !== "";
     const stored = (await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(who.contactId).first())?.email ?? null;
     const emailTyped = stored !== null && stored === normalizeEmail(email);
-    await appendHistory(env, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context, consent: consented, emailTyped, ...who.differences.length ? { differences: who.differences.map((d) => d.note) } : {} } }, postCause, { origin: "form" });
+    await appendHistory(env, "core", who.contactId, { kind: FORM_SENT_EVENT, summary: `Form sent from the page ${path}`, data: { path, answers, context: context2, consent: consented, emailTyped, ...who.differences.length ? { differences: who.differences.map((d) => d.note) } : {} } }, postCause, { origin: "form" });
     if (consented) {
       if (emailTyped) {
         await insertTickedBox(db, who.contactId, "email", stored, { via: "form", plugin: page.plugin, pagePath: path, pageVersionId: page.approvalId, text: page.form.consentText, at: new Date(t4).toISOString() });
       }
     }
     await keepValues(env, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
-    const sent = await emitEvent(env, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, void 0, void 0, postId);
+    const sent = await emitEvent(env, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context: context2, emailTyped }, page.plugin, null, void 0, void 0, postId);
     await recordContactEvent(env, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
     if (wantsJson) {
       return new Response(JSON.stringify({ ok: true, thanksPath: page.form.thanksPath ?? null }), {
@@ -14439,14 +14685,14 @@ function markText(text2, origin, sendId) {
 var MediaInputError = class extends Error {
   status;
   code;
-  constructor(message3, status = 400, code = "input.invalid") {
-    super(message3);
-    this.status = status;
+  constructor(message4, status2 = 400, code = "input.invalid") {
+    super(message4);
+    this.status = status2;
     this.code = code;
   }
 };
-var bad4 = (m, status = 400, code = "input.invalid") => {
-  throw new MediaInputError(m, status, code);
+var bad4 = (m, status2 = 400, code = "input.invalid") => {
+  throw new MediaInputError(m, status2, code);
 };
 var FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "application/pdf", "text/plain"];
 var RASTER_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
@@ -15188,7 +15434,7 @@ function waitMs(text2) {
 var TEMPLATE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 function emailProblems(e3, at) {
   const out = [];
-  const bad15 = (path, message3) => out.push({ path, message: message3 });
+  const bad15 = (path, message4) => out.push({ path, message: message4 });
   if (typeof e3.subject !== "string" || e3.subject.trim() === "" || e3.subject.length > SUBJECT_MAX || /[\r\n]/.test(e3.subject)) bad15(`${at}/subject`, `the subject is one line of 1 to ${SUBJECT_MAX} characters`);
   if (typeof e3.html !== "string" || e3.html.trim() === "" || e3.html.length > HTML_MAX) bad15(`${at}/html`, `the html is 1 to ${HTML_MAX} characters`);
   if (typeof e3.text !== "string" || e3.text.trim() === "" || e3.text.length > TEXT_MAX) bad15(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
@@ -15202,7 +15448,7 @@ function flowProblems(v, o3 = {}) {
   const own = o3.own;
   const fields2 = o3.fields;
   const out = [];
-  const bad15 = (path, message3) => out.push({ path, message: message3 });
+  const bad15 = (path, message4) => out.push({ path, message: message4 });
   if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
   for (const k2 of Object.keys(v)) if (k2 !== "steps" && k2 !== "exits" && k2 !== "reentry") bad15(`/${k2}`, `a flow has only steps, exits and reentry, not ${JSON.stringify(k2).slice(0, 60)}`);
   if (v.reentry !== void 0 && v.reentry !== "active" && v.reentry !== "once") bad15("/reentry", 'reentry must be "active" (default) or "once"');
@@ -15506,14 +15752,15 @@ async function freezeTrigger(env, owner, m, on, value) {
   let event;
   let filterValue;
   if ("events" in on) {
-    const shape = `must be { "event": "<one of ${on.events.join(", ")}>", "filter": ... }`;
+    const any = triggerAny(on);
+    const shape = `must be { "event": "<${any ? "an event of the trigger catalogue" : `one of ${triggerEvents(on).join(", ")}`}>", "filter": ... }`;
     if (!value || typeof value !== "object" || Array.isArray(value)) return bad6(shape);
     const obj3 = value;
     const unknown = Object.keys(obj3).filter((k2) => k2 !== "event" && k2 !== "filter");
     if (unknown.length) return bad6(`${shape}; unexpected ${unknown.map((k2) => JSON.stringify(k2.slice(0, 64))).join(", ")}`);
     const ev = Object.hasOwn(obj3, "event") ? obj3.event : void 0;
     if (typeof ev !== "string" || !ev) return bad6(shape);
-    if (!on.events.includes(ev)) return bad6(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${on.events.join(", ")}). Nothing was queued.`);
+    if (!triggerAllows(on, ev)) return bad6(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${triggerEvents(on).join(", ")}). Nothing was queued.`);
     if (!Object.hasOwn(obj3, "filter") || obj3.filter === void 0) return bad6(`${shape}: filter is missing`);
     event = ev;
     filterValue = obj3.filter;
@@ -15598,6 +15845,20 @@ async function formMatches(env, t4, path, publisher) {
   if (t4.plugin !== void 0 && t4.plugin !== publisher) return false;
   if (t4.filter !== "*" && !t4.filter.some((p) => p.path === path && p.plugin === publisher)) return false;
   return (await livePage(env, path))?.plugin === publisher;
+}
+async function triggerCatalogue(env, m) {
+  const installed = (await installedPlugins(env)).map((p) => p.manifest);
+  const emitters = [m, ...installed.filter((x2) => x2.name !== m.name)];
+  const types = [...CORE_EVENTS.filter((e3) => e3.trigger).map((e3) => e3.type), ...emitters.flatMap((x2) => (x2.events?.emits ?? []).filter((e3) => e3.contact !== void 0).map((e3) => e3.type))];
+  const held = effectiveScopes(m.scopes);
+  const out = [];
+  for (const type of new Set(types)) {
+    const entry = triggerEntry(type, emitters);
+    if (!entry) continue;
+    if (entry.requires.some((s3) => !held.includes(s3)) && !holdsOwnScope(held, type)) continue;
+    out.push({ event: type, label: triggerText({ event: type, filter: "*" }), fields: entry.fields.map((f3) => ({ name: f3.name, type: f3.type })), emitter: entry.emitter });
+  }
+  return out;
 }
 
 // worker/kernel/contact-search.ts
@@ -15847,6 +16108,8 @@ function fieldProblem(f3, v) {
       return typeof v === "string" && v.length > 0 && v.length <= 100 ? null : `${f3.name} must be the id of a ${f3.to ?? "thing"}`;
     case "image":
       return typeof v === "string" && IMAGE_ID.test(v) ? null : `${f3.name} must be the id of an image in the workspace's files`;
+    case "file":
+      return typeof v === "string" && IMAGE_ID.test(v) ? null : `${f3.name} must be the id of a file in the workspace's files`;
     case "json":
       try {
         return new TextEncoder().encode(JSON.stringify(v)).length <= JSON_MAX_BYTES ? null : `${f3.name} must be at most ${JSON_MAX_BYTES} bytes as JSON`;
@@ -15900,6 +16163,9 @@ function withoutEmptyInputs(fields2, input2) {
 }
 function imagesOf(kind, data) {
   return kind.fields.flatMap((f3) => f3.type === "image" && typeof data[f3.name] === "string" ? [{ field: f3.name, id: data[f3.name] }] : []);
+}
+function filesOf(kind, data) {
+  return kind.fields.flatMap((f3) => f3.type === "file" && typeof data[f3.name] === "string" ? [{ field: f3.name, id: data[f3.name] }] : []);
 }
 function linksOf(kind, data) {
   const out = [];
@@ -16075,22 +16341,22 @@ async function businessIdentity(env) {
   const db = await database(env);
   return db.prepare("SELECT name, address FROM business_identity WHERE id = 1").first();
 }
-async function prepareEmail(env, message3, ref) {
+async function prepareEmail(env, message4, ref) {
   const sender = ref.sender ? { fromAddress: ref.sender.address, fromName: ref.sender.name, replyTo: ref.sender.replyTo, updatedAt: "", updatedBy: "" } : await getEmailSender(env);
   if (!sender) return { ok: false, error: "no sender address is set; nothing was sent", reason: NO_SENDER_REASON };
-  const body = await emailBody(env, message3, ref);
+  const body = await emailBody(env, message4, ref);
   return body.ok ? { ok: true, email: { sender, ...body.email } } : body;
 }
-async function emailBody(env, message3, ref) {
+async function emailBody(env, message4, ref) {
   const business = await businessIdentity(env);
   if (!business) return { ok: false, error: "the business name and address are not set; nothing was sent", reason: NO_BUSINESS_REASON };
-  const subject = message3.subject;
+  const subject = message4.subject;
   if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
   const marketing = ref.purpose === "marketing";
-  const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message3.contactId, channel: "email" }) : null;
+  const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message4.contactId, channel: "email" }) : null;
   const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
   const html = ref.html !== void 0 ? emailHtml(ref.html, { business, marketing, unsubscribeUrl: unsubscribe?.url ?? null }) : null;
-  return { ok: true, email: { subject, text: `${message3.body}
+  return { ok: true, email: { subject, text: `${message4.body}
 
 ${footer}
 `, html, unsubscribe } };
@@ -16099,8 +16365,8 @@ function cloudflareEmailChannel(env, binding) {
   return {
     name: EMAIL_CHANNEL_NAME,
     fromEmailSender: true,
-    async send(to, message3, ref) {
-      const prepared = await prepareEmail(env, message3, ref);
+    async send(to, message4, ref) {
+      const prepared = await prepareEmail(env, message4, ref);
       if (!prepared.ok) return prepared;
       const { sender, subject, text: text2, html, unsubscribe } = prepared.email;
       const builder = {
@@ -16137,12 +16403,12 @@ function fakeCore(_env) {
 var testChannel = (env) => ({
   name: "test-email",
   eventsFrom: "generic",
-  async send(to, message3, ref) {
+  async send(to, message4, ref) {
     if (await fakeCore(env).channelFails()) return { ok: false, error: "the test channel refused the message" };
-    const body = await emailBody(env, message3, ref);
+    const body = await emailBody(env, message4, ref);
     if (!body.ok) return body;
     const { html, text: text2 } = body.email;
-    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel: "email", approvalId: ref.approvalId, purpose: ref.purpose, message: message3, text: text2, ...html !== null ? { html } : {}, ...ref.sender ? { from: ref.sender } : {} }]);
+    const seq = await fakeCore(env).record(ref.plugin, "OUTBOUND", "send", [{ to, channel: "email", approvalId: ref.approvalId, purpose: ref.purpose, message: message4, text: text2, ...html !== null ? { html } : {}, ...ref.sender ? { from: ref.sender } : {} }]);
     return { ok: true, providerRef: `test-${seq}` };
   }
 });
@@ -16151,10 +16417,10 @@ function guarded(env, inner) {
     name: inner.name,
     ...inner.fromEmailSender ? { fromEmailSender: true } : {},
     ...inner.eventsFrom ? { eventsFrom: inner.eventsFrom } : {},
-    async send(to, message3, ref) {
+    async send(to, message4, ref) {
       const reason = await activeSuppression(env, "email", to, ref.purpose);
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, "email")} Nothing was sent.`, suppressed: true };
-      return inner.send(to, message3, ref);
+      return inner.send(to, message4, ref);
     }
   };
 }
@@ -16176,7 +16442,7 @@ var DEFAULT_SENDING_SETTINGS = { sendRecipients: 2e3, dailyMessages: 1e3, pendin
 var SETTING_MAX = { sendRecipients: 1e6, dailyMessages: 1e6, pendingPerPlugin: 1e4, perPersonDaily: 1e3 };
 var SETTING_MIN = { sendRecipients: 1, dailyMessages: 1, pendingPerPlugin: 1, perPersonDaily: 0 };
 var ceilingText = (n3) => `This person was already sent ${n3.toLocaleString("en-US")} email${n3 === 1 ? "" : "s"} in the last 24 hours, the most the Owner allows for one person (Settings, Sending limits).`;
-var SEND_SCOPES = ["gate.send", "http.write"];
+var SEND_SCOPES = ["gate.send", "gate.share", "http.write"];
 var SendingInputError = class extends Error {
 };
 var bad8 = (m) => {
@@ -16454,6 +16720,47 @@ async function deletePluginThings(env, plugin) {
   return r3.meta.changes ?? 0;
 }
 
+// worker/kernel/share.ts
+var SHARE_PATH = "/_os/s/";
+var SHARE_LINK_SECONDS = SHARE_LINK_MINUTES * 60;
+var SHARE_LABEL = "opensignoff-share-link-v1";
+var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var message3 = (approvalId, fileId, version, exp) => new TextEncoder().encode(`share-v1
+${approvalId}
+${fileId}
+${version}
+${exp}`);
+async function signShare(env, t4) {
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, SHARE_LABEL), message3(t4.approvalId, t4.fileId, t4.version, t4.exp)));
+  return `${t4.approvalId}.${t4.fileId}.${t4.version}.${t4.exp}.${b64url2(sig)}`;
+}
+async function verifyShare(env, token, nowSeconds = Math.floor(Date.now() / 1e3)) {
+  const parts = token.split(".");
+  if (parts.length !== 5) return null;
+  const [approvalId, fileId, v, e3, sig] = parts;
+  if (!UUID3.test(approvalId) || !FILE_ID.test(fileId) || !/^[1-9]\d{0,8}$/.test(v) || !/^\d{1,12}$/.test(e3) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return null;
+  const version = Number(v);
+  const exp = Number(e3);
+  if (exp <= nowSeconds || exp > nowSeconds + SHARE_LINK_SECONDS + 60) return null;
+  const bytes = unb64url(sig);
+  if (!bytes || b64url2(bytes) !== sig) return null;
+  const ok = await crypto.subtle.verify("HMAC", await derivedKey(env, SHARE_LABEL), bytes, message3(approvalId, fileId, version, exp));
+  return ok ? { approvalId, fileId, version, exp } : null;
+}
+var NOT_FOUND = () => new Response("Not found.\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" } });
+async function serveShare(env, token) {
+  const t4 = await verifyShare(env, token);
+  if (!t4 || !env.FILES) return NOT_FOUND();
+  const db = await database(env);
+  const v = await db.prepare(
+    "SELECT v.name, v.content_type, v.size, v.object_key FROM approval_shares s JOIN item_approvals a ON a.id = s.approval_id AND a.state = 'active' JOIN file_versions v ON v.file_id = s.file_id AND v.version = s.version WHERE s.approval_id = ? AND s.file_id = ? AND s.version = ?"
+  ).bind(t4.approvalId, t4.fileId, t4.version).first();
+  if (!v) return NOT_FOUND();
+  const obj3 = await env.FILES.get(v.object_key);
+  if (!obj3) return NOT_FOUND();
+  return new Response(obj3.body, { headers: { ...fileHeaders({ name: v.name, contentType: v.content_type, size: v.size }), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
 // worker/kernel/mcp-shared.ts
 var untrustedText = (text2, source) => ({ kind: "untrusted_text", text: text2, source });
 var untrustedData = (value, source) => ({ kind: "untrusted_data", value: value === void 0 ? null : value, source });
@@ -16463,8 +16770,8 @@ var ToolError = class extends Error {
   // load this module in the unit tests.
   code;
   details;
-  constructor(code, message3, details) {
-    super(message3);
+  constructor(code, message4, details) {
+    super(message4);
     this.code = code;
     this.details = details;
   }
@@ -16475,9 +16782,9 @@ var ThingError = class extends Error {
   status;
   code;
   problems;
-  constructor(status, code, problems) {
+  constructor(status2, code, problems) {
     super(problems.join(" "));
-    this.status = status;
+    this.status = status2;
     this.code = code;
     this.problems = problems;
   }
@@ -16517,7 +16824,9 @@ async function allKinds(env, plugins2) {
         ...list ? { list } : {},
         ...detail ? { detail } : {},
         ...k2.stats ? { stats: k2.stats } : {},
-        ...k2.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k2.approval, purpose: k2.approval.purpose ?? "marketing" } } : {},
+        // Issue #350: a share kind is approvable while the plugin holds
+        // gate.share; any other approvable kind while it holds gate.send.
+        ...k2.approval && effectiveScopes(p.manifest.scopes).includes(k2.approval.share ? "gate.share" : "gate.send") ? { approval: { ...k2.approval, purpose: k2.approval.purpose ?? "marketing" } } : {},
         fields: k2.fields.map((f3) => ({ ...f3, ...f3.to ? { to: resolveTo(p.name, f3.to) } : {} }))
       });
     }
@@ -16555,6 +16864,11 @@ async function saveThing(env, kindName, input2, actor) {
     for (const l2 of links2) if (found.get(l2.to)?.kind !== l2.kind) problems.push(`${l2.field} must be the id of a ${l2.kind} that exists`);
     const images = imagesOf(kind, merged.data).filter((i4) => before2?.data[i4.field] !== i4.id);
     for (const field of await notRasterImages(env, images)) problems.push(notRasterMessage(field));
+    const files = filesOf(kind, merged.data).filter((i4) => before2?.data[i4.field] !== i4.id);
+    if (files.length) {
+      const kept = new Set((await getFiles(env, files.map((f3) => f3.id))).map((f3) => f3.id));
+      for (const f3 of files) if (!kept.has(f3.id)) problems.push(`${f3.field} must be the id of a file in the workspace's files`);
+    }
   }
   if (problems.length) throw new ThingError(422, "thing.invalid", problems);
   if (input2.revision !== void 0 && typeof input2.revision !== "number") throw new ThingError(400, "input.invalid", ["revision must be a number"]);
@@ -16589,25 +16903,26 @@ function thingView(t4, kind) {
   for (const f3 of kind.fields) {
     const v = t4.data[f3.name];
     if (v === void 0) continue;
-    data[f3.name] = typeof v === "string" && f3.type !== "link" && f3.type !== "choice" && f3.type !== "date" && f3.type !== "image" ? untrustedText(v, source) : f3.type === "json" ? untrustedData(v, source) : v;
+    data[f3.name] = typeof v === "string" && f3.type !== "link" && f3.type !== "choice" && f3.type !== "date" && f3.type !== "image" && f3.type !== "file" ? untrustedText(v, source) : f3.type === "json" ? untrustedData(v, source) : v;
   }
   return { id: t4.id, kind: t4.kind, owner: t4.owner, name: untrustedText(t4.name, source), data, createdBy: t4.createdBy, createdAt: t4.createdAt, updatedBy: t4.updatedBy, updatedAt: t4.updatedAt, revision: t4.revision };
 }
 function plainData(t4, kind, reader, canReadMedia = false) {
   const out = {};
-  for (const f3 of kind.fields) if (t4.data[f3.name] !== void 0 && !(f3.type === "image" && reader !== void 0 && reader !== kind.owner && !canReadMedia)) out[f3.name] = t4.data[f3.name];
+  for (const f3 of kind.fields) if (t4.data[f3.name] !== void 0 && !((f3.type === "image" || f3.type === "file") && reader !== void 0 && reader !== kind.owner && !canReadMedia)) out[f3.name] = t4.data[f3.name];
   return out;
 }
 var PEOPLE_SHOWN = 3;
 async function refsFor(env, kind, list) {
-  const fileIds = list.flatMap((t4) => imagesOf(kind, t4.data).map((i4) => i4.id));
+  const fileIds = list.flatMap((t4) => [...imagesOf(kind, t4.data), ...filesOf(kind, t4.data)].map((i4) => i4.id));
   const metaLinks = kind.fields.filter((f3) => f3.type === "link" && (kind.list?.meta ?? []).includes(f3.name));
   const thingIds = list.flatMap((t4) => metaLinks.flatMap((f3) => typeof t4.data[f3.name] === "string" ? [t4.data[f3.name]] : []));
   const people = kind.fields.find((f3) => f3.name === kind.list?.people && f3.type === "json");
   const contactIds = people ? list.flatMap((t4) => Array.isArray(t4.data[people.name]) ? t4.data[people.name].filter((x2) => typeof x2 === "string").slice(0, PEOPLE_SHOWN) : []) : [];
   const [files, targets, contacts] = await Promise.all([getFiles(env, fileIds), getThings(env, [...new Set(thingIds)]), getContacts(env, [...new Set(contactIds)])]);
   const refs = { files: {}, things: {}, contacts: {} };
-  for (const f3 of files) if (RASTER_TYPES.includes(f3.contentType)) refs.files[f3.id] = { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size };
+  const anyType = new Set(list.flatMap((t4) => filesOf(kind, t4.data).map((i4) => i4.id)));
+  for (const f3 of files) if (RASTER_TYPES.includes(f3.contentType) || anyType.has(f3.id)) refs.files[f3.id] = { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size };
   for (const x2 of targets) refs.things[x2.id] = untrustedText(x2.name, x2.owner === "core" ? "user" : "plugin");
   for (const c2 of contacts) refs.contacts[c2.id] = { name: c2.name };
   return refs;
@@ -16757,6 +17072,9 @@ async function requestSender(env, input2, userId) {
 
 // worker/kernel/sends.ts
 var SEND_SCOPE = "gate.send";
+var SHARE_SCOPE = "gate.share";
+var ITEM_SCOPES = [SEND_SCOPE, SHARE_SCOPE];
+var isItemScope = (scope) => ITEM_SCOPES.includes(scope);
 var SUBJECT_MAX2 = 200;
 var HTML_MAX2 = 5e5;
 var TEXT_MAX2 = 1e5;
@@ -16848,8 +17166,9 @@ async function askItem(env, plugin, input2, runBy) {
   const { item, kind } = await approvableItem(env, plugin, id);
   const owner = kind.owner;
   const m = await plugins(env, owner).manifest();
-  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad10(`plugin ${owner} does not hold gate.send`);
   const ap = kind.approval;
+  if (ap.share !== void 0) return askShare(env, item, kind, m, runBy);
+  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad10(`plugin ${owner} does not hold gate.send`);
   let sender = null;
   try {
     sender = await senderForAsk(env, ap.sender, ap.sender !== void 0 ? item.data[ap.sender] : void 0, item);
@@ -16955,10 +17274,80 @@ async function askItem(env, plugin, input2, runBy) {
   ]);
   return ticket;
 }
-var failed2 = (reason) => ({ ok: false, error: reason, reason });
-async function stillGranted(env, plugin) {
+async function askShare(env, item, kind, m, runBy) {
+  const owner = kind.owner;
+  if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) bad10(`plugin ${owner} does not hold gate.share`);
+  const ap = kind.approval;
+  const share = [];
+  for (const name of ap.share ?? []) {
+    const field = kind.fields.find((f3) => f3.name === name);
+    const id = item.data[name];
+    if (!field || typeof id !== "string") continue;
+    const file = await getFile(env, id);
+    if (!file) bad10(`the field ${name} names a file that is no longer in Media. Nothing was queued.`);
+    if (share.some((s3) => s3.id === file.id)) continue;
+    share.push({ ...fileCard(file), field: name, fieldTitle: field.title });
+  }
+  if (share.length === 0) bad10(`none of the fields ${(ap.share ?? []).join(", ")} names a file, so there is nothing to share. Nothing was queued.`);
+  const request = {
+    kind: "share",
+    item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
+    digest: await itemDigest(item),
+    fields: ap.card.fields.map((n3) => kind.fields.find((f3) => f3.name === n3)).filter((f3) => !!f3).map((f3) => ({ name: f3.name, title: f3.title, type: f3.type, value: item.data[f3.name] ?? null })),
+    share
+  };
+  const title = `${kind.title} "${item.name}": download links to ${share.length === 1 ? `the file ${share[0].name}` : `${share.length} files`} for anyone the plugin gives one`;
+  const ticket = await queueSend(env, { plugin: owner, scope: SHARE_SCOPE, title: title.slice(0, 200), request, runBy });
+  const db = await database(env);
+  const pins = JSON.stringify(share.map((f3) => [f3.id, f3.version, f3.field]));
+  await db.batch([
+    db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, 'transactional', 'null', 0, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, (/* @__PURE__ */ new Date()).toISOString()),
+    db.prepare("INSERT OR IGNORE INTO approval_shares (approval_id, file_id, version, field) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(?)").bind(ticket.approvalId, pins),
+    db.prepare("INSERT OR IGNORE INTO approval_files (approval_id, file_id, version) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, pins)
+  ]);
+  return ticket;
+}
+var isShareKind = (m, kind) => !!(m?.store?.kinds ?? []).find((k2) => `${m.name}.${k2.name}` === kind)?.approval?.share;
+async function shareLinkFor(env, plugin, itemId, fileId, nowMs = Date.now()) {
+  if (typeof fileId !== "string" || fileId === "") bad10("give the id of one of the item's files: GATE.shareLink(item, fileId)");
+  const { item, kind } = await approvableItem(env, plugin, itemId);
+  if (!kind.approval.share) bad10(`${kind.name} does not declare approval.share, so its items share no files`);
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? AND state = 'active'").bind(item.id, plugin).first();
+  if (!row) {
+    const last = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(item.id, plugin).first();
+    const why = {
+      pending: "this item is waiting for approval; no link is given until an Owner or a Marketer approves it",
+      changed: "this item changed after it was approved, so its approval ended; ask for approval again",
+      withdrawn: "this item's approval was withdrawn; no link is given until it is approved again"
+    };
+    bad10(why[last?.state ?? ""] ?? "this item is not approved; ask for approval (GATE.ask) and wait for a yes");
+  }
+  if (await itemDigest(item) !== row.digest) {
+    await endApprovals(env, { id: row.id }, "changed", CHANGED);
+    bad10("this item changed after it was approved, so its approval ended; ask for approval again");
+  }
   const m = await plugins(env, plugin).manifest();
-  return !!m && effectiveScopes(m.scopes).includes(SEND_SCOPE);
+  if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) bad10(`plugin ${plugin} no longer holds gate.share`);
+  const origin = publicOrigin(env);
+  if (!origin) bad10("the business site's address (PUBLIC_ORIGIN) is not set, so no link can be made");
+  const hit = await db.prepare("UPDATE approval_shares SET links = links + 1 WHERE approval_id = ? AND file_id = ? AND EXISTS (SELECT 1 FROM item_approvals WHERE id = ? AND state = 'active') RETURNING version").bind(row.id, fileId, row.id).first();
+  if (!hit) bad10("this file is not one of the files this item's approval covers; a link is given only for a file shown on its card");
+  const v = await db.prepare("SELECT name FROM file_versions WHERE file_id = ? AND version = ?").bind(fileId, hit.version).first();
+  if (!v) bad10("this file is no longer in Media");
+  const exp = Math.floor(nowMs / 1e3) + SHARE_LINK_SECONDS;
+  const token = await signShare(env, { approvalId: row.id, fileId, version: hit.version, exp });
+  return { url: `${origin}${SHARE_PATH}${token}`, expiresAt: new Date(exp * 1e3).toISOString(), name: v.name, version: hit.version };
+}
+async function shareStatus(env, row) {
+  const db = await database(env);
+  const files = (await db.prepare("SELECT s.field, s.file_id AS id, s.version, s.links, v.name FROM approval_shares s LEFT JOIN file_versions v ON v.file_id = s.file_id AND v.version = s.version WHERE s.approval_id = ? ORDER BY s.rowid").bind(row.id).all()).results;
+  return { approvalId: row.id, state: row.state, share: true, files: files.map((f3) => ({ field: f3.field, id: f3.id, name: f3.name ?? "", version: f3.version, links: f3.links })) };
+}
+var failed2 = (reason) => ({ ok: false, error: reason, reason });
+async function stillGranted(env, plugin, scope = SEND_SCOPE) {
+  const m = await plugins(env, plugin).manifest();
+  return !!m && effectiveScopes(m.scopes).includes(scope);
 }
 var sameBusiness = (a2, b3) => !!a2 && !!b3 && a2.name === b3.name && a2.address === b3.address;
 var BUSINESS_CHANGED = "The business name or address in Settings changed after this was approved, and every email carries them at the bottom, so what was approved is no longer what would go out. Nothing was sent. Ask again.";
@@ -16989,18 +17378,20 @@ async function itemSaved(env, item, deletedId) {
   for (const a2 of open) if (a2.digest !== digest) await endApprovals(env, { id: a2.id }, "changed", item ? CHANGED : "The item was deleted, so nothing more is sent under it.");
 }
 async function performItemApproval(env, a2) {
+  const share = a2.scope === SHARE_SCOPE;
   const req = a2.request;
   const row = await approvalRow(env, a2.approvalId);
   if (!row || row.state !== "pending") return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
-  if (!await stillGranted(env, a2.plugin)) {
-    await endApprovals(env, { id: a2.approvalId }, "withdrawn", `Plugin ${a2.plugin} no longer holds gate.send.`);
-    return failed2(`Plugin ${a2.plugin} no longer holds gate.send, so nothing will be sent.`);
+  if (!await stillGranted(env, a2.plugin, a2.scope)) {
+    await endApprovals(env, { id: a2.approvalId }, "withdrawn", `Plugin ${a2.plugin} no longer holds ${a2.scope}.`);
+    return failed2(`Plugin ${a2.plugin} no longer holds ${a2.scope}, so ${share ? "no file will be shared" : "nothing will be sent"}.`);
   }
   const item = await getThing(env, req.item.id);
   if (!item || await itemDigest(item) !== row.digest) {
     await endApprovals(env, { id: a2.approvalId }, "changed", CHANGED);
     return failed2(CHANGED);
   }
+  if (share) return activateShare(env, row, a2.request.share);
   if (!sameBusiness(req.business, await businessNow(env))) {
     await endApprovals(env, { id: a2.approvalId }, "withdrawn", BUSINESS_CHANGED);
     return failed2(BUSINESS_CHANGED);
@@ -17032,10 +17423,32 @@ async function performItemApproval(env, a2) {
   await publishFiles(env, req.files);
   return { ok: true, item: row.item_id, recipients: row.recipients, ...row.on_trigger ? { on: frozenTrigger(row) } : {}, note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
+async function activateShare(env, row, files) {
+  const gone = await missingFiles(env, files);
+  if (gone.length) {
+    const why = missingFilesMessage(gone, "no file will be shared");
+    await endApprovals(env, { id: row.id }, "withdrawn", why);
+    return failed2(why);
+  }
+  const db = await database(env);
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const [, r3] = await db.batch([
+    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at, row.item_id, row.id),
+    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id)
+  ]);
+  if ((r3.meta.changes ?? 0) === 0) return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
+  const lost = await missingFiles(env, files);
+  if (lost.length) {
+    const why = missingFilesMessage(lost, "no file will be shared");
+    await db.prepare("UPDATE item_approvals SET state = 'withdrawn', reason = ?, ended_at = ? WHERE id = ? AND state = 'active'").bind(why, (/* @__PURE__ */ new Date()).toISOString(), row.id).run();
+    return failed2(why);
+  }
+  return { ok: true, item: row.item_id, files: files.length, note: "Approved. The plugin may now give out short-lived links to exactly these files; changing the item or withdrawing the approval stops them." };
+}
 var ENDED = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
 async function endGateTicket(env, a2) {
   const to = ENDED[a2.state];
-  if (a2.scope !== SEND_SCOPE || !to) return;
+  if (!isItemScope(a2.scope) || !to) return;
   const db = await database(env);
   await db.prepare("UPDATE item_approvals SET state = ?, ended_at = ? WHERE id = ? AND state = 'pending'").bind(to, (/* @__PURE__ */ new Date()).toISOString(), a2.approvalId).run();
 }
@@ -17052,19 +17465,25 @@ async function activeApprovalsOf(env, plugin) {
 async function endApprovalsOf(env, plugin) {
   await endApprovals(env, { plugin }, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
 }
+var OPEN_COLUMNS = "kind, on_trigger, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = item_approvals.id) AS share";
 function approvalEndReason(plugin, m, row) {
+  if (row.share) {
+    if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) return `Plugin ${plugin} no longer holds gate.share, so no more links are given under it.`;
+    if (!isShareKind(m, row.kind)) return `Plugin ${plugin} no longer declares ${row.kind} with approval.share, so no more links are given under it.`;
+    return null;
+  }
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) return `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
-  const k2 = (m.store?.kinds ?? []).find((x2) => `${plugin}.${x2.name}` === row.kind && x2.approval);
+  const k2 = (m.store?.kinds ?? []).find((x2) => `${plugin}.${x2.name}` === row.kind && x2.approval && !x2.approval.share);
   if (!k2) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
   if (row.on_trigger) {
     const ev = JSON.parse(row.on_trigger).event;
-    if (!k2.approval.on || !triggerEvents(k2.approval.on).includes(ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
+    if (!k2.approval.on || !triggerAllows(k2.approval.on, ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
   }
   return null;
 }
 async function sendApprovalsAfter(env, plugin, next2) {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT kind, on_trigger FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all()).results;
+  const rows = (await db.prepare(`SELECT ${OPEN_COLUMNS} FROM item_approvals WHERE plugin = ? AND state = 'active'`).bind(plugin).all()).results;
   const stay = rows.filter((r3) => approvalEndReason(plugin, next2, r3) === null).length;
   return { stay, end: rows.length - stay };
 }
@@ -17072,7 +17491,7 @@ async function endUndeclaredApprovals(env, plugin) {
   const m = await plugins(env, plugin).manifest();
   if (!m) return;
   const db = await database(env);
-  const open = (await db.prepare("SELECT id, kind, on_trigger FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all()).results;
+  const open = (await db.prepare(`SELECT id, ${OPEN_COLUMNS} FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')`).bind(plugin).all()).results;
   for (const a2 of open) {
     const why = approvalEndReason(plugin, m, a2);
     if (!why) continue;
@@ -17083,8 +17502,8 @@ async function standingOf(env, approvalId) {
   const row = await approvalRow(env, approvalId);
   if (!row) return null;
   const db = await database(env);
-  const n3 = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE approval_id = ? AND status = 'sent'").bind(approvalId).first();
-  return { state: row.state, reason: row.reason, sent: n3?.n ?? 0 };
+  const n3 = await db.prepare("SELECT (SELECT COUNT(*) FROM sends WHERE approval_id = ? AND status = 'sent') AS n, (SELECT COALESCE(SUM(links), 0) FROM approval_shares WHERE approval_id = ?) AS links").bind(approvalId, approvalId).first();
+  return { state: row.state, reason: row.reason, sent: n3?.n ?? 0, links: n3?.links ?? 0 };
 }
 async function standingsOf(env, approvalIds) {
   const out = /* @__PURE__ */ new Map();
@@ -17104,6 +17523,7 @@ async function itemStatus(env, plugin, itemId) {
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(itemId, plugin).first();
   if (!row) return null;
+  if (await db.prepare("SELECT 1 FROM approval_shares WHERE approval_id = ? LIMIT 1").bind(row.id).first()) return shareStatus(env, row);
   const unsent = row.on_trigger ? [] : (await db.prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`).bind(row.id, itemId).all()).results.map((r3) => r3.id);
   const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first();
   return { approvalId: row.id, state: row.state, purpose: row.purpose, on: frozenTrigger(row), recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
@@ -17115,7 +17535,8 @@ async function sendUnder(env, plugin, input2, cause) {
   if (typeof subject !== "string" || subject.trim() === "" || subject.length > SUBJECT_MAX2 || /[\r\n]/.test(subject)) bad10(`subject must be one line of 1 to ${SUBJECT_MAX2} characters`);
   if (typeof html !== "string" || html.trim() === "" || html.length > HTML_MAX2) bad10(`html must be 1 to ${HTML_MAX2} characters`);
   if (typeof text2 !== "string" || text2.trim() === "" || text2.length > TEXT_MAX2) bad10(`text must be 1 to ${TEXT_MAX2} characters`);
-  const { item } = await approvableItem(env, plugin, under);
+  const { item, kind: underKind } = await approvableItem(env, plugin, under);
+  if (underKind.approval.share) bad10("this item shares files (approval.share); nothing is emailed under it. Use GATE.shareLink for a link to one of its files");
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND state = 'active'").bind(item.id).first();
   if (!row) {
@@ -17159,7 +17580,8 @@ async function sendUnder(env, plugin, input2, cause) {
     if (about !== to) bad10(`to must be the contact of the ${ev.type} event being handled`);
     const contact2 = await getContact(env, to);
     if (!contact2?.email) bad10("this contact has no email address");
-    if (await postRefuses(db, ev, contact2.email)) bad10(NOT_TYPED);
+    const refused3 = await postRefuses(db, ev, contact2.email);
+    if (refused3) bad10(refused3);
     address = contact2.email;
     eventId = ev.id;
     onceKey = `${item.id}|e|${ev.id}`;
@@ -17191,10 +17613,21 @@ async function sendUnder(env, plugin, input2, cause) {
   return { sendId, status: s3?.status ?? "queued", ...reason ? { reason } : {} };
 }
 var NOT_TYPED = "the form was sent without this contact's email address (with a phone number only, or with another address), so nothing it causes is emailed to the stored address";
+var NOT_TYPED_EVENT = (type) => `the ${type} event says the person did not give an email address in it (emailTyped is false), so nothing it causes is emailed to the stored address`;
+var saysNotTyped = (e3) => {
+  try {
+    const p = JSON.parse(e3.payload);
+    return !!p && typeof p === "object" && !Array.isArray(p) && p.emailTyped === false;
+  } catch {
+    return false;
+  }
+};
 async function postRefuses(db, ev, address) {
+  if (ev.type !== FORM_SENT_EVENT && saysNotTyped(ev)) return NOT_TYPED_EVENT(ev.type);
   const root = ev.root_id === ev.id ? ev : await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(ev.root_id).first();
-  if (!root) return true;
-  return root.type === FORM_SENT_EVENT && typedAddress(JSON.parse(root.payload)) !== address;
+  if (!root) return NOT_TYPED;
+  if (root.type === FORM_SENT_EVENT) return typedAddress(JSON.parse(root.payload)) !== address ? NOT_TYPED : null;
+  return saysNotTyped(root) ? NOT_TYPED_EVENT(root.type) : null;
 }
 async function sendFlowStep(env, run, email, pass) {
   const db = await database(env);
@@ -17203,7 +17636,8 @@ async function sendFlowStep(env, run, email, pass) {
   const contact2 = await getContact(env, run.contactId);
   if (!contact2?.email) return { status: "skipped", reason: "The contact was deleted or has no email address." };
   const ev = await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(run.eventId).first();
-  if (ev && await postRefuses(db, ev, contact2.email)) return { status: "skipped", reason: `Not sent: ${NOT_TYPED}.` };
+  const refused2 = ev ? await postRefuses(db, ev, contact2.email) : null;
+  if (refused2) return { status: "skipped", reason: `Not sent: ${refused2}.` };
   const fieldRefs = /* @__PURE__ */ new Set();
   for (const t4 of [email.subject, email.html, email.text]) {
     for (const m of t4.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));
@@ -17236,9 +17670,9 @@ async function sendFlowStep(env, run, email, pass) {
   const s3 = await db.prepare("SELECT status, reason FROM sends WHERE id = ?").bind(sendId).first();
   return { status: s3?.status ?? "queued", ...s3?.reason ? { reason: s3.reason } : {} };
 }
-async function logCycle(env, plugin, kind, message3, data) {
+async function logCycle(env, plugin, kind, message4, data) {
   try {
-    await pluginLog(env, plugin, kind, message3, data);
+    await pluginLog(env, plugin, kind, message4, data);
   } catch (err2) {
     console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
   }
@@ -17280,7 +17714,7 @@ async function approvalHolds(env, approvalId) {
 }
 async function sendOne(env, s3) {
   const db = await database(env);
-  const settle = (status, reason, ref = null, provider = null) => db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, provider = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, provider, (/* @__PURE__ */ new Date()).toISOString(), s3.id).run();
+  const settle = (status2, reason, ref = null, provider = null) => db.prepare("UPDATE sends SET status = ?, reason = ?, provider_ref = ?, provider = ?, lease = NULL, html = '', text = '', at = ? WHERE id = ? AND status = 'sending'").bind(status2, reason, ref, provider, (/* @__PURE__ */ new Date()).toISOString(), s3.id).run();
   const holds = await approvalHolds(env, s3.approval_id);
   if ("stop" in holds) {
     await settle("cancelled", holds.stop);
@@ -17564,9 +17998,9 @@ async function deleteContact(env, contactId, by) {
   const done = await getDeletion(env, id);
   return warning ? { ...done, warning } : done;
 }
-async function logSafe(env, plugin, kind, message3, data) {
+async function logSafe(env, plugin, kind, message4, data) {
   try {
-    await pluginLog(env, plugin, kind, message3, data);
+    await pluginLog(env, plugin, kind, message4, data);
   } catch (err2) {
     console.error(`could not log a contact deletion for ${plugin}: ${errorMessage(err2)}`);
   }
@@ -17576,7 +18010,7 @@ async function recordConfirmations(env, deletionId, confirmed, failed3, notDeliv
   const db = await database(env);
   if (!await db.prepare("SELECT 1 FROM contact_deletions WHERE id = ?").bind(deletionId).first()) return;
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const set = (plugin, status) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (deletion_id, plugin) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at").bind(deletionId, plugin, status, now);
+  const set = (plugin, status2) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (deletion_id, plugin) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at").bind(deletionId, plugin, status2, now);
   if (confirmed.length + failed3.length + notDelivered.length > 0) await db.batch([...confirmed.map((p) => set(p, "confirmed")), ...failed3.map((p) => set(p, "failed")), ...notDelivered.map((p) => set(p, "not_subscribed"))]);
   for (const p of notDelivered) {
     await logSafe(env, p, "contact.deletion.unconfirmed", `A contact was deleted on request (deletion ${deletionId}), and plugin ${p} was not told: the ${CONTACT_DELETED_EVENT} event was not delivered to it (it no longer subscribes, or it lacks the read scope). Data it keeps about that contact may remain.`, { deletionId, reason: "not delivered" });
@@ -17741,8 +18175,8 @@ function refuse3(code, headers = {}) {
   return new Response(JSON.stringify({ error: code }), { status: REFUSALS2[code], headers: { ...JSON_HEADERS, ...headers } });
 }
 var NO_BODY = /* @__PURE__ */ new Set([204, 205, 304]);
-function answer(status, body, headers) {
-  return new Response(NO_BODY.has(status) ? null : body, { status, headers: { ...JSON_HEADERS, ...headers } });
+function answer(status2, body, headers) {
+  return new Response(NO_BODY.has(status2) ? null : body, { status: status2, headers: { ...JSON_HEADERS, ...headers } });
 }
 var INBOUND_LIMITS = {
   keyMinute: { lim: 60, windowSec: 60 },
@@ -18031,10 +18465,10 @@ async function handleInbound(request, env, authorization, opts = {}) {
     const refusal = out.ok ? null : out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway";
     if (claim) {
       if (out.ok || refusal === "gateway_timeout" || refusal === "bad_gateway") {
-        const status = out.ok ? out.status : REFUSALS2[refusal];
+        const status2 = out.ok ? out.status : REFUSALS2[refusal];
         const body = out.ok ? out.body : JSON.stringify({ error: refusal });
         try {
-          await db.prepare("UPDATE inbound_answers SET state = 'done', status = ?, body = ? WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(status, body, plugin, claim.keyId, claim.idem).run();
+          await db.prepare("UPDATE inbound_answers SET state = 'done', status = ?, body = ? WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(status2, body, plugin, claim.keyId, claim.idem).run();
         } catch (err2) {
           await release().catch(() => {
           });
@@ -18066,8 +18500,8 @@ async function logCall(env, plugin, req, who, out) {
   try {
     if (out.ok) await pluginLog(env, plugin, "inbound.call", `${req.method} ${req.path} answered ${out.status} in ${ms} ms, through ${by}.`, { ...data, status: out.status });
     else {
-      const status = REFUSALS2[out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway"];
-      await pluginLog(env, plugin, out.reason === "input" ? "inbound.refused" : "inbound.failed", `${req.method} ${req.path} through ${by} was answered ${status}: ${out.detail.slice(0, 1e3)}`, { ...data, status, reason: out.reason });
+      const status2 = REFUSALS2[out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway"];
+      await pluginLog(env, plugin, out.reason === "input" ? "inbound.refused" : "inbound.failed", `${req.method} ${req.path} through ${by} was answered ${status2}: ${out.detail.slice(0, 1e3)}`, { ...data, status: status2, reason: out.reason });
     }
   } catch (err2) {
     console.error(`inbound: could not write the log line for ${plugin}: ${errorMessage(err2)}`);
@@ -18220,8 +18654,8 @@ async function startFlowsFor(env, ev) {
   return started;
 }
 async function logRefusedStart(env, why, plugin, item, contactId, eventId, type) {
-  const message3 = why === "cycle" ? `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.` : `A flow did not start for a contact: the ${type} event that would start it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway.`;
-  await logOnce(env, plugin, "flow.cycle", message3, { item, contactId, eventId });
+  const message4 = why === "cycle" ? `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.` : `A flow did not start for a contact: the ${type} event that would start it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway.`;
+  await logOnce(env, plugin, "flow.cycle", message4, { item, contactId, eventId });
 }
 async function startFlowRun(env, ref, trigger, maxDays, reentry = "active") {
   const id = `f-${await sha256(`${ref.itemId}
@@ -18247,9 +18681,9 @@ ${ref.contactId}`)}`;
   await log(env, ref.plugin, "flow.started", `A flow started for a contact, when someone sent ${triggerText(trigger)}.`, { run: id, item: ref.itemId, approvalId: ref.approvalId, contactId: ref.contactId });
   return id;
 }
-async function log(env, plugin, kind, message3, data) {
+async function log(env, plugin, kind, message4, data) {
   try {
-    await pluginLog(env, plugin, kind, message3, data);
+    await pluginLog(env, plugin, kind, message4, data);
   } catch (err2) {
     console.error(`could not write the flow log of ${plugin}: ${errorMessage(err2)}`);
   }
@@ -18447,9 +18881,9 @@ async function stillAllowed(env, plugin, workflow, instanceId) {
   if (!(m.workflows ?? []).some((w) => w.name === workflow)) return `plugin ${plugin} no longer declares workflow ${workflow}`;
   return null;
 }
-async function runLog(env, plugin, kind, message3, data) {
+async function runLog(env, plugin, kind, message4, data) {
   try {
-    await pluginLog(env, plugin, kind, message3, data);
+    await pluginLog(env, plugin, kind, message4, data);
   } catch (err2) {
     console.error(`could not write the run log of ${plugin}: ${errorMessage(err2)}`);
   }
@@ -18464,7 +18898,7 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
     const id = event.instanceId;
     const n3 = steps.length;
     const where = (i4) => `Workflow ${workflow}, step ${i4 + 1} of ${n3}`;
-    const log2 = (name, kind, message3, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message3, { instanceId: id, workflow, ...data }));
+    const log2 = (name, kind, message4, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message4, { instanceId: id, workflow, ...data }));
     await log2("log start", "workflow.started", `Workflow ${workflow} started with ${n3} steps.`);
     let prev = void 0;
     let prevTooLarge = 0;
@@ -18724,21 +19158,21 @@ async function progressActivity(env, plugin, handle, progress) {
   const p = only(progress, ["done", "total", "message"], "progress");
   const done = count(p.done, "done");
   const total = count(p.total, "total");
-  const message3 = text(p.message, "message", MESSAGE_MAX, false);
+  const message4 = text(p.message, "message", MESSAGE_MAX, false);
   const row = await ownRow(env, plugin, handle);
   if (row.state !== "running") bad11("this work has finished");
-  await (await database(env)).prepare("UPDATE activity SET done = COALESCE(?, done), total = COALESCE(?, total), message = COALESCE(?, message), updated_at = ? WHERE id = ? AND state = 'running'").bind(done, total, message3, (/* @__PURE__ */ new Date()).toISOString(), row.id).run();
+  await (await database(env)).prepare("UPDATE activity SET done = COALESCE(?, done), total = COALESCE(?, total), message = COALESCE(?, message), updated_at = ? WHERE id = ? AND state = 'running'").bind(done, total, message4, (/* @__PURE__ */ new Date()).toISOString(), row.id).run();
 }
 async function finishActivity(env, plugin, handle, result) {
   const r3 = only(result, ["ok", "message"], "the result");
   if (typeof r3.ok !== "boolean") bad11("ok must be true or false");
-  const message3 = text(r3.message, "message", MESSAGE_MAX, false);
+  const message4 = text(r3.message, "message", MESSAGE_MAX, false);
   const row = await ownRow(env, plugin, handle);
   if (row.state !== "running") bad11("this work has already finished");
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const state2 = r3.ok ? "done" : "failed";
-  const ended = await (await database(env)).prepare("UPDATE activity SET state = ?, message = COALESCE(?, message), done = CASE WHEN ? = 'done' AND total IS NOT NULL AND done IS NULL THEN total ELSE done END, updated_at = ?, finished_at = ? WHERE id = ? AND state = 'running'").bind(state2, message3, state2, now, now, row.id).run();
-  if (ended.meta.changes > 0) await tell(env, { ...row, state: state2, message: message3 ?? row.message });
+  const ended = await (await database(env)).prepare("UPDATE activity SET state = ?, message = COALESCE(?, message), done = CASE WHEN ? = 'done' AND total IS NOT NULL AND done IS NULL THEN total ELSE done END, updated_at = ?, finished_at = ? WHERE id = ? AND state = 'running'").bind(state2, message4, state2, now, now, row.id).run();
+  if (ended.meta.changes > 0) await tell(env, { ...row, state: state2, message: message4 ?? row.message });
 }
 async function tell(env, row) {
   const to = row.started_by ? [row.started_by] : row.state === "failed" ? (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id) : [];
@@ -18749,8 +19183,8 @@ async function tidyActivity(env, now = Date.now()) {
   const db = await database(env);
   const stale = new Date(now - STALE_MS2).toISOString();
   const at = new Date(now).toISOString();
-  const message3 = "It reported nothing for a day, so it was marked failed.";
-  const rows = (await db.prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE state = 'running' AND updated_at < ? RETURNING *").bind(message3, at, at, stale).all()).results;
+  const message4 = "It reported nothing for a day, so it was marked failed.";
+  const rows = (await db.prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE state = 'running' AND updated_at < ? RETURNING *").bind(message4, at, at, stale).all()).results;
   for (const r3 of rows) await tell(env, r3);
   await db.prepare("DELETE FROM activity WHERE state != 'running' AND finished_at < ?").bind(new Date(now - KEEP_MS).toISOString()).run();
   return rows.length;
@@ -18780,12 +19214,12 @@ var pluginEntry = (r3) => ({
 function sendEntry(r3) {
   const of = `${r3.sent} of ${r3.recipients} sent`;
   let state2;
-  let message3;
-  if (r3.held > 0) [state2, message3] = ["waiting", `${of}, the rest tomorrow`];
-  else if (r3.moving > 0) [state2, message3] = ["running", of];
-  else if (r3.state !== "active") [state2, message3] = ["done", `${of}; the approval ended (${r3.state})`];
-  else if (r3.unsent === 0) [state2, message3] = ["done", r3.settled > r3.sent ? `${of}; ${r3.settled - r3.sent} not sent (see the item's approval)` : of];
-  else [state2, message3] = ["waiting", `${of}; the plugin has not sent the rest yet`];
+  let message4;
+  if (r3.held > 0) [state2, message4] = ["waiting", `${of}, the rest tomorrow`];
+  else if (r3.moving > 0) [state2, message4] = ["running", of];
+  else if (r3.state !== "active") [state2, message4] = ["done", `${of}; the approval ended (${r3.state})`];
+  else if (r3.unsent === 0) [state2, message4] = ["done", r3.settled > r3.sent ? `${of}; ${r3.settled - r3.sent} not sent (see the item's approval)` : of];
+  else [state2, message4] = ["waiting", `${of}; the plugin has not sent the rest yet`];
   const finished = state2 === "done" ? r3.ended_at ?? r3.last_at ?? r3.approved_at : null;
   return {
     id: `send:${r3.id}`,
@@ -18795,7 +19229,7 @@ function sendEntry(r3) {
     state: state2,
     done: r3.sent,
     total: r3.recipients,
-    message: message3,
+    message: message4,
     item: r3.item_id,
     startedBy: null,
     startedAt: r3.approved_at,
@@ -18837,13 +19271,13 @@ async function sendRows(env, o3) {
 function runEntry(r3, owner) {
   const out = r3.outcome ? JSON.parse(r3.outcome) : null;
   let state2 = r3.phase === "sleeping" ? "waiting" : "running";
-  let message3 = r3.phase === "sleeping" ? "Waiting for its next step" : "Running";
+  let message4 = r3.phase === "sleeping" ? "Waiting for its next step" : "Running";
   if (r3.phase === "done") {
     const step = `Step ${(out?.step ?? 0) + 1} failed`;
-    if (out?.outcome === "failed") [state2, message3] = ["failed", owner ? `${step}: ${out.error ?? "no reason given"}` : step];
-    else if (out?.outcome === "stopped") [state2, message3] = ["failed", owner ? `Stopped: ${out.reason ?? "no reason given"}` : "Stopped"];
-    else if (out?.outcome === "cancelled") [state2, message3] = ["done", "Cancelled"];
-    else [state2, message3] = ["done", "Finished"];
+    if (out?.outcome === "failed") [state2, message4] = ["failed", owner ? `${step}: ${out.error ?? "no reason given"}` : step];
+    else if (out?.outcome === "stopped") [state2, message4] = ["failed", owner ? `Stopped: ${out.reason ?? "no reason given"}` : "Stopped"];
+    else if (out?.outcome === "cancelled") [state2, message4] = ["done", "Cancelled"];
+    else [state2, message4] = ["done", "Finished"];
   }
   return {
     id: `workflow:${r3.instance_id}`,
@@ -18853,7 +19287,7 @@ function runEntry(r3, owner) {
     state: state2,
     done: null,
     total: null,
-    message: message3.slice(0, 300),
+    message: message4.slice(0, 300),
     item: null,
     startedBy: null,
     startedAt: r3.started_at,
@@ -18863,7 +19297,7 @@ function runEntry(r3, owner) {
   };
 }
 function approvalEntry(a2) {
-  const item = a2.line.kind === "email_item" && typeof a2.line.item?.id === "string" ? a2.line.item.id : null;
+  const item = (a2.line.kind === "email_item" || a2.line.kind === "share_item") && typeof a2.line.item?.id === "string" ? a2.line.item.id : null;
   return {
     id: `approval:${a2.approvalId}`,
     kind: "approval",
@@ -18941,2126 +19375,2757 @@ async function activitySummary(env, userId, now = Date.now()) {
   return { running, moving, notices: notices.results.map((n3) => ({ id: n3.id, title: n3.title, body: n3.body, createdAt: n3.created_at })) };
 }
 
-// worker/kernel/uninstall.ts
-var UNINSTALL_SCOPE = "kernel.uninstall";
-var isKeptChoice = (v) => v === "restore" || v === "clean";
-async function requestUninstall(env, name, opts = {}) {
-  if (opts.deleteData !== void 0 && typeof opts.deleteData !== "boolean") return { ok: false, status: 400, error: "deleteData must be true or false" };
-  const deleteData = opts.deleteData === true;
-  const current = await plugins(env, name).installed();
-  if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
-  const queue = approvalQueue(env);
-  if ((await queue.list({ plugin: name, state: "pending", limit: 500 })).some((a2) => a2.scope === UNINSTALL_SCOPE)) {
-    return { ok: false, status: 409, error: `an uninstall of ${name} is already waiting for sign-off` };
-  }
-  const manifest = JSON.parse(current.bundle["manifest.json"]);
-  const displayName = manifest.displayName ?? name;
-  const request = { fromHash: current.hash, fromVersion: current.version, displayName, deleteData };
-  const ticket = await queue.create({
-    plugin: name,
-    scope: UNINSTALL_SCOPE,
-    title: `Uninstall ${displayName} ${current.version}${deleteData ? " and delete its data now" : ""}`,
-    request
-  });
-  return { ok: true, ticket };
-}
-async function uninstallFacts(env, plugin, self2) {
-  const db = await database(env);
-  const runs = await db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).first();
-  const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a2) => a2.approvalId !== self2);
-  return {
-    // Its public pages, which the uninstall takes down (issue #255).
-    livePages: (await livePages(env)).filter((p) => p.plugin === plugin).map((p) => p.path),
-    pendingTickets: pending.length,
-    runningWorkflows: runs?.n ?? 0,
-    // Its approved items that may still send; the uninstall ends them.
-    activeSendApprovals: await activeApprovalsOf(env, plugin),
-    credentials: (await listSecrets(env, plugin)).map((s3) => s3.name)
-  };
-}
-async function uninstallPayload(env, a2) {
-  const req = a2.request;
-  const base2 = { kind: "plugin_uninstall", fromVersion: req.fromVersion, deleteData: req.deleteData, keepDays: KEEP_DATA_DAYS };
-  if (a2.state !== "pending") return base2;
-  const installed = await plugins(env, a2.plugin).installed();
-  return {
-    ...base2,
-    // The version installed now; if it is not the one the ticket was made
-    // against, approving it is refused (the supervisor checks fromHash).
-    installedVersion: installed?.version ?? null,
-    sameVersion: installed?.hash === req.fromHash,
-    ...await uninstallFacts(env, a2.plugin, a2.approvalId)
-  };
-}
-async function keptDataView(env, plugin, choice, next2) {
-  const sup = plugins(env, plugin);
-  const kept = await sup.keptData();
-  if (!kept && !choice) return {};
-  let about = {};
-  if (kept) {
-    const old = await sup.versionBundle(kept.hash);
-    let m = {};
-    try {
-      m = JSON.parse(old?.["manifest.json"] ?? "{}");
-    } catch {
-    }
-    about = {
-      version: kept.version,
-      uninstalledAt: kept.uninstalledAt,
-      deleteAfter: kept.deleteAfter,
-      displayName: typeof m.displayName === "string" ? m.displayName : plugin,
-      author: typeof m.author?.name === "string" ? m.author.name : null,
-      sameCode: old !== null && old["worker.ts"] === next2["worker.ts"],
-      // Contacts deleted on request while it was uninstalled: it was never
-      // told, so restored data may still hold them (issue #163).
-      missedDeletions: await missedDeletions(env, plugin, kept.uninstalledAt)
-    };
-  }
-  return { keptData: { choice: choice ?? null, exists: kept !== null, ...about } };
-}
-async function withdrawLeftovers(env, name) {
-  if (await plugins(env, name).installed()) return [];
-  const reason = `The plugin ${name} was uninstalled before this request was decided, so it was withdrawn and nothing was performed.`;
-  const ids = await approvalQueue(env).withdrawPending(name, reason, "kernel.install");
-  for (const id of ids) await signalTicket(env, id);
-  return ids;
-}
-async function performUninstall(env, a2) {
-  const req = a2.request;
-  const by = a2.decidedBy?.userId ?? "unknown";
-  const keepUntil = new Date(Date.now() + KEEP_DATA_DAYS * DAY_MS4).toISOString();
-  const r3 = await plugins(env, a2.plugin).uninstall({ fromHash: req.fromHash, deleteData: req.deleteData, keepUntil });
-  if (!r3.ok) {
-    const reason2 = `The plugin was not uninstalled: ${r3.error}.`;
-    return { ok: false, error: reason2, reason: reason2 };
-  }
-  const warnings = [];
-  const step = async (what, fn, fallback) => {
-    try {
-      return await fn();
-    } catch (err2) {
-      warnings.push(`${what}: ${errorMessage(err2)}`);
-      return fallback;
-    }
-  };
-  const name = a2.plugin;
-  await step("remove from the plugin list", () => unregister(env, name), void 0);
-  await step("give back the theme and layout", () => forgetAppearance(env, name), void 0);
-  await step("take its pages down", () => unpublishAllOf(env, name), 0);
-  await step("end its send approvals", () => endApprovalsOf(env, name), void 0);
-  const reason = `The plugin ${name} was uninstalled (sign-off ${a2.approvalId}), so this request was withdrawn and nothing was performed.`;
-  const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), []);
-  for (const id of withdrawn) await signalTicket(env, id);
-  const runs = await step("stop its workflow runs", () => stopRunsOf(env, name, `plugin ${name} was uninstalled`), 0);
-  await step("end its reported activity", () => endActivityOf(env, name), 0);
-  const keys = await step(
-    "remove its keys",
-    async () => {
-      let n3 = 0;
-      for (const s3 of await listSecrets(env, name)) if (await deleteSecret(env, name, s3.name)) n3++;
-      return n3 + await forgetInbound(env, name);
-    },
-    0
-  );
-  await step(
-    "record the kept data",
-    () => r3.dataKeptUntil ? recordKeptData(env, { name, displayName: req.displayName, version: r3.version, uninstalledAt: (/* @__PURE__ */ new Date()).toISOString(), deleteAfter: r3.dataKeptUntil, uninstalledBy: by }) : forgetKeptData(env, name),
-    void 0
-  );
-  const data = r3.dataKeptUntil ? `Its database is kept until ${r3.dataKeptUntil}.` : "Its database was deleted.";
-  await step(
-    "write the log",
-    () => pluginLog(
-      env,
-      name,
-      "plugin.uninstalled",
-      `Plugin ${name} ${r3.version} was uninstalled by workspace user ${by} (sign-off ${a2.approvalId}). ${withdrawn.length} waiting sign-off${withdrawn.length === 1 ? " was" : "s were"} withdrawn, ${runs} workflow run${runs === 1 ? " was" : "s were"} stopped and ${keys} key${keys === 1 ? " was" : "s were"} removed. ${data}`,
-      // A step that failed is in the log too, so the Owner can find it.
-      { approvalId: a2.approvalId, version: r3.version, withdrawn, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r3.dataKeptUntil, ...warnings.length ? { warnings: [...warnings] } : {} }
-    ),
-    void 0
-  );
-  return { ok: true, version: r3.version, withdrawn: withdrawn.length, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r3.dataKeptUntil, ...warnings.length ? { warnings } : {} };
-}
-async function deleteKeptData(env, name, by) {
-  const kept = await plugins(env, name).deleteKeptData();
-  await forgetKeptData(env, name);
-  if (!kept) return false;
-  try {
-    await pluginLog(env, name, "plugin.data-deleted", `The kept database of plugin ${name} ${kept.version} was deleted by workspace user ${by.userId}.`, { version: kept.version, by: by.userId });
-  } catch (err2) {
-    console.error(`could not log the deletion of the kept data of ${name}: ${errorMessage(err2)}`);
-  }
-  return true;
-}
-
-// worker/kernel/approvals.ts
-var DEFAULT_EXPIRY_MS = 30 * DAY_MS4;
-function requesterOf(r3) {
-  if (r3.requested_by) return r3.requested_by;
-  if (r3.plugin !== CORE_REQUESTER) return null;
-  const id = JSON.parse(r3.request)?.requestedBy?.userId;
-  return typeof id === "string" ? id : null;
-}
-var fromRow3 = (r3) => ({
-  approvalId: r3.id,
-  plugin: r3.plugin,
-  scope: r3.scope,
-  title: r3.title,
-  request: JSON.parse(r3.request),
-  state: r3.state,
-  createdAt: r3.created_at,
-  expiresAt: r3.expires_at ?? new Date(Date.parse(r3.created_at) + DEFAULT_EXPIRY_MS).toISOString(),
-  ...r3.approver ? { approver: { userId: r3.approver } } : {},
-  ...requesterOf(r3) ? { requestedBy: { userId: requesterOf(r3) } } : {},
-  ...r3.run_by ? { runBy: { userId: r3.run_by } } : {},
-  ...r3.decided_at ? { decidedAt: r3.decided_at } : {},
-  ...r3.decided_by ? { decidedBy: { userId: r3.decided_by } } : {},
-  ...r3.comment !== null ? { comment: { kind: "untrusted_text", text: r3.comment, source: "approver_comment" } } : {},
-  ...r3.result !== null ? { result: JSON.parse(r3.result) } : {},
-  ...r3.withdrawn_reason ? { withdrawnReason: r3.withdrawn_reason } : {}
-});
-function toStatus(a2) {
-  return {
-    approvalId: a2.approvalId,
-    // "withdrawn" is not a contract state: as with an expired ticket, nobody
-    // decided it and nothing was performed.
-    state: a2.state === "withdrawn" ? "expired" : a2.state,
-    scope: a2.scope,
-    createdAt: a2.createdAt,
-    ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
-    ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
-    ...a2.comment ? { comment: a2.comment } : {},
-    ...a2.result ? { result: a2.result } : {}
-  };
-}
-function whoSql(who) {
-  const decide2 = who.role === "owner" ? ["1 = 1", []] : who.role === "marketer" ? [`(scope IN (${MARKETER_SCOPES.map(() => "?").join(", ")}) OR (scope = 'approvals.request' AND approver = ?))`, [...MARKETER_SCOPES, who.userId]] : ["(scope = 'approvals.request' AND approver = ?)", [who.userId]];
-  const requested = ["(requested_by = ? OR run_by = ?)", [who.userId, who.userId]];
-  if (who.view === "decide") return decide2;
-  if (who.view === "requested") return requested;
-  return [`(${decide2[0]} OR ${requested[0]})`, [...decide2[1], ...requested[1]]];
-}
-function whereOf(filter) {
-  const where = [];
-  const args = [];
-  if (filter.plugin !== void 0) where.push("plugin = ?"), args.push(filter.plugin);
-  if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
-  if (filter.scope !== void 0) where.push("scope = ?"), args.push(filter.scope);
-  if (filter.state !== void 0) where.push("state = ?"), args.push(filter.state);
-  if (filter.who !== void 0) {
-    const [w, a2] = whoSql(filter.who);
-    where.push(w);
-    args.push(...a2);
-  }
-  if (filter.before !== void 0) {
-    where.push(filter.newestFirst ? "(created_at < ? OR (created_at = ? AND id < ?))" : "(created_at > ? OR (created_at = ? AND id > ?))");
-    args.push(filter.before.createdAt, filter.before.createdAt, filter.before.id);
-  }
-  return [where.length ? `WHERE ${where.join(" AND ")}` : "", args];
-}
-function listSql(select, filter) {
-  const [where, args] = whereOf(filter);
-  const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
-  const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
-  return [`${select} FROM approvals ${where} ORDER BY ${order} LIMIT ${limit}`, args];
-}
-var ApprovalQueue = class extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS approvals (
-        id TEXT PRIMARY KEY, plugin TEXT NOT NULL, scope TEXT NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
-        state TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, comment TEXT, result TEXT
-      );
-      CREATE INDEX IF NOT EXISTS approvals_plugin ON approvals (plugin, created_at);
-    `);
-    const cols = new Set(ctx.storage.sql.exec("PRAGMA table_info(approvals)").toArray().map((c2) => c2.name));
-    if (!cols.has("expires_at")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN expires_at TEXT");
-    if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
-    if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
-    if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
-    if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
-    this.backfillRequesters();
-  }
-  // Tickets created before issue #27 kept the requester inside the request.
-  // Copied into the column, so the requester can read them. Runs on
-  // every start; it touches only rows still missing the column.
-  backfillRequesters() {
-    this.ctx.storage.sql.exec(
-      "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'"
-    );
-  }
-  // Test routes only (issue #31): resets this object, so the next call runs
-  // the constructor again, as after an eviction or a deploy.
-  restartForTest() {
-    this.ctx.abort("restart for test");
-  }
-  // Stores the ticket and starts its Workflow (expiry, notifications, telling
-  // the plugin). If the Workflow cannot start, the ticket is removed again:
-  // a ticket that can never expire or be announced is not created.
-  // `maxPending`: refuse (PENDING_LIMIT_ERROR) when this plugin already has
-  // that many pending tickets of this scope, or of `pendingScopes` together
-  // when given (the send cap, issue #164). Checked and inserted with no
-  // await in between, so two calls cannot both take the last place.
-  async create(input2) {
-    if (input2.maxPending !== void 0) {
-      const scopes = input2.pendingScopes?.length ? [...input2.pendingScopes] : [input2.scope];
-      const { n: n3 } = this.ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope IN (${scopes.map(() => "?").join(", ")}) AND state = 'pending'`, input2.plugin, ...scopes).one();
-      if (n3 >= input2.maxPending) throw new Error(`${PENDING_LIMIT_ERROR}: ${n3}`);
-    }
-    const id = crypto.randomUUID();
-    const now = Date.now();
-    const expiresAt = new Date(now + (input2.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
-    this.ctx.storage.sql.exec(
-      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver, requested_by, run_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
-      id,
-      input2.plugin,
-      input2.scope,
-      input2.title,
-      JSON.stringify(input2.request),
-      new Date(now).toISOString(),
-      expiresAt,
-      input2.approver ?? null,
-      input2.requestedBy ?? null,
-      input2.runBy ?? null
-    );
-    try {
-      await this.env.TICKETS.create({ id, params: { approvalId: id, expiresAt } });
-    } catch (err2) {
-      this.ctx.storage.sql.exec("DELETE FROM approvals WHERE id = ?", id);
-      throw new Error(`the approval could not be queued: ${errorMessage(err2)}`);
-    }
-    return { status: "pending_approval", approvalId: id };
-  }
-  get(id) {
-    const row = this.ctx.storage.sql.exec("SELECT * FROM approvals WHERE id = ?", id).toArray()[0];
-    return row ? fromRow3(row) : null;
-  }
-  // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
-  // `who` keeps the tickets one user may decide ("decide": mayDecide), asked
-  // for or ran ("requested": requestedBy or ranBy) or either ("read":
-  // mayRead), in SQL, so a count and a page agree with the list (issue #331).
-  // `before` pages newest first: the tickets after that one.
-  list(filter = {}) {
-    const [sql, args] = listSql("SELECT *", filter);
-    return this.ctx.storage.sql.exec(sql, ...args).toArray().map(fromRow3);
-  }
-  // Issue #331: the same tickets as list(), each as its summary: the facts
-  // its heading is written from (approval-view.ts lineOf), who asked and
-  // when, never the request itself. Built here, so no bundle, document or
-  // frozen flow crosses to the Worker.
-  summaries(filter = {}) {
-    const [sql, args] = listSql("SELECT *", filter);
-    return this.ctx.storage.sql.exec(sql, ...args).toArray().map((r3) => {
-      const a2 = fromRow3(r3);
-      const failure = failureOf(a2);
-      return {
-        approvalId: a2.approvalId,
-        plugin: a2.plugin,
-        scope: a2.scope,
-        state: a2.state,
-        title: a2.title,
-        createdAt: a2.createdAt,
-        expiresAt: a2.expiresAt,
-        ...a2.approver ? { approver: a2.approver } : {},
-        ...a2.requestedBy ? { requestedBy: a2.requestedBy } : {},
-        ...a2.runBy ? { runBy: a2.runBy } : {},
-        ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
-        ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
-        ...a2.comment ? { comment: a2.comment } : {},
-        ...failure ? { failure } : {},
-        ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
-        named: a2.scope === "kernel.install" || a2.scope === "kernel.upgrade" ? bundleNamed(a2.request) : null,
-        line: lineOf(a2.scope, a2.request)
-      };
-    });
-  }
-  // Issue #331: how many tickets, by state and scope, of those list() would
-  // return for this filter (no limit). Builds nothing.
-  counts(filter = {}) {
-    const [where, args] = whereOf(filter);
-    return this.ctx.storage.sql.exec(`SELECT state, scope, COUNT(*) AS n FROM approvals ${where} GROUP BY state, scope`, ...args).toArray();
-  }
-  // The plugins with a pending ticket of this scope, such as an upgrade
-  // waiting for sign-off (the Plugins grid's badge, issue #270).
-  pendingPlugins(scope) {
-    return this.ctx.storage.sql.exec("SELECT DISTINCT plugin FROM approvals WHERE state = 'pending' AND scope = ?", scope).toArray().map((r3) => r3.plugin);
-  }
-  // Moves a pending ticket to a decision. `changed` is false when the ticket
-  // was no longer pending (decided or expired): the caller must then perform
-  // nothing. A ticket past its expiry cannot be decided even if its Workflow
-  // has not expired it yet. Who may decide is the API route's check (role
-  // only, issue #213); this is only the state guard.
-  decide(id, decision, by, comment) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?)",
-      decision,
-      now,
-      by.userId,
-      comment ?? null,
-      id,
-      now
-    );
-    return { changed: rowsWritten > 0, approval: this.get(id) };
-  }
-  // No reply: called by the ticket's Workflow when its wait times out. Only
-  // a pending ticket whose time is up (a few seconds of clock slack) expires.
-  expire(id) {
-    const now = Date.now();
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "UPDATE approvals SET state = 'expired', decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at <= ?",
-      new Date(now).toISOString(),
-      id,
-      new Date(now + 5e3).toISOString()
-    );
-    return { changed: rowsWritten > 0, approval: this.get(id) };
-  }
-  // Issue #166: closes every pending ticket of an uninstalled plugin, its own
-  // sends and sign-offs and the kernel's tickets for it alike. One guarded
-  // UPDATE: a ticket decided first keeps its decision, and a withdrawn ticket
-  // can never be decided (decide() needs 'pending'). Returns the ids.
-  // `exceptScope` leaves that scope's tickets pending (a reinstall keeps
-  // other install requests of the name).
-  withdrawPending(plugin, reason, exceptScope = null) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    return this.ctx.storage.sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE plugin = ? AND state = 'pending' AND scope IS NOT ? RETURNING id", now, reason, plugin, exceptScope).toArray().map((r3) => r3.id);
-  }
-  // One pending ticket the kernel closes: the item it asks to approve was
-  // changed or deleted (sends.ts). True when it was still pending.
-  withdrawOne(id, reason) {
-    return this.ctx.storage.sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", (/* @__PURE__ */ new Date()).toISOString(), reason, id).rowsWritten > 0;
-  }
-  // Issue #163: a contact was deleted on request. Every ticket that holds its
-  // data loses it, and every such ticket still pending is withdrawn first, so
-  // nothing is ever performed from altered content.
-  // - A send card's sample of recipients has the contact's entry replaced:
-  //   its id and email become the marker, its name null.
-  // - Then every ticket's title, request, comment and result has each of
-  //   `needles` (the contact id, its email and phone, exactly as stored)
-  //   replaced by the marker. None of them, nor the marker, holds a quote or
-  //   a backslash, so the stored JSON stays valid.
-  // Returns the ids withdrawn and how many tickets were changed.
-  forgetContact(contactId, needles, marker2, reason) {
-    const sql = this.ctx.storage.sql;
-    const terms = needles.filter((n3) => n3 !== "");
-    const match2 = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
-    const args = terms.flatMap((t4) => [t4, t4, t4, t4]);
-    if (!match2) return { withdrawn: [], scrubbed: 0 };
-    const ids = sql.exec(`SELECT id FROM approvals WHERE ${match2}`, ...args).toArray().map((r3) => r3.id);
-    if (ids.length === 0) return { withdrawn: [], scrubbed: 0 };
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const withdrawn = [];
-    for (const id of ids) {
-      if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn.push(id);
-      sql.exec(
-        `UPDATE approvals SET request = json_set(request, '$.sample', (SELECT json_group_array(CASE WHEN json_extract(s.value, '$.contactId') = ? THEN json_object('contactId', ?, 'name', NULL, 'email', ?) ELSE json(s.value) END) FROM json_each(request, '$.sample') s))
-          WHERE id = ? AND json_type(request, '$.sample') = 'array'`,
-        contactId,
-        marker2,
-        marker2,
-        id
-      );
-      for (const t4 of terms) {
-        sql.exec(
-          "UPDATE approvals SET title = replace(title, ?, ?), request = replace(request, ?, ?), comment = CASE WHEN comment IS NULL THEN NULL ELSE replace(comment, ?, ?) END, result = CASE WHEN result IS NULL THEN NULL ELSE replace(result, ?, ?) END WHERE id = ?",
-          t4,
-          marker2,
-          t4,
-          marker2,
-          t4,
-          marker2,
-          t4,
-          marker2,
-          id
-        );
-      }
-    }
-    return { withdrawn, scrubbed: ids.length };
-  }
-  setResult(id, result) {
-    this.ctx.storage.sql.exec("UPDATE approvals SET result = ? WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
-    return this.get(id);
-  }
-  // Test routes only: moves a ticket's expiry into the past, as if time had
-  // gone by.
-  backdateForTest(id, what) {
-    if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1e3).toISOString(), id);
-    return this.get(id);
-  }
-  // Test routes only (issue #336): drops trackTransactional from a ticket's
-  // request, as a ticket an older kernel asked lacks it.
-  dropTrackTransactionalForTest(id) {
-    this.ctx.storage.sql.exec("UPDATE approvals SET request = json_remove(request, '$.trackTransactional') WHERE id = ?", id);
-    return this.get(id);
-  }
-};
-var isKernelScope = (scope) => scope.startsWith("kernel.");
-var PENDING_LIMIT_ERROR = "pending-limit";
-var approvalQueue = (env) => env.APPROVAL_QUEUE.getByName("workspace");
-function mayDecide(user, a2) {
-  if (user.role === "owner") return true;
-  if (user.role === "marketer" && MARKETER_SCOPES.includes(a2.scope)) return true;
-  return a2.scope === "approvals.request" && a2.approver?.userId === user.id;
-}
-var MARKETER_SCOPES = [SEND_SCOPE];
-var CORE_REQUESTER = "core";
-var requestedBy = (user, a2) => a2.requestedBy?.userId === user.id;
-var ranBy = (user, a2) => a2.runBy?.userId === user.id;
-var mayRead = (user, a2) => mayDecide(user, a2) || requestedBy(user, a2) || ranBy(user, a2);
-var LIST_LIMIT2 = 200;
-function listLimit(env) {
-  if (testMode(env) && env.TEST_APPROVALS_LIST_LIMIT) {
-    const n3 = Number(env.TEST_APPROVALS_LIST_LIMIT);
-    if (Number.isInteger(n3) && n3 > 0) return Math.min(n3, LIST_LIMIT2);
-  }
-  return LIST_LIMIT2;
-}
-var whoOf = (user, view) => ({ userId: user.id, role: user.role, view });
-var keeps = (user, view) => (a2) => view === "decide" ? mayDecide(user, a2) : view === "requested" ? requestedBy(user, a2) || ranBy(user, a2) : mayRead(user, a2);
-async function readableApprovals(env, user, filter = {}) {
-  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT2, who: whoOf(user, "read") });
-  return rows.filter(keeps(user, "read"));
-}
-async function approvalSummaries(env, user, view, filter = {}) {
-  const rows = await approvalQueue(env).summaries({ ...filter, limit: Math.min(filter.limit ?? LIST_LIMIT2, LIST_LIMIT2 + 1), newestFirst: true, who: whoOf(user, view) });
-  return rows.filter(keeps(user, view));
-}
-var APPROVAL_STATES = ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn"];
-async function approvalCounts(env, user, view, filter = {}) {
-  const rows = await approvalQueue(env).counts({ ...filter, who: whoOf(user, view) });
-  const counts3 = Object.fromEntries(APPROVAL_STATES.map((s3) => [s3, 0]));
-  const pendingByKind = {};
-  for (const r3 of rows) {
-    counts3[r3.state] = (counts3[r3.state] ?? 0) + r3.n;
-    if (r3.state === "pending") pendingByKind[kindOfScope(r3.scope)] = (pendingByKind[kindOfScope(r3.scope)] ?? 0) + r3.n;
-  }
-  return { counts: counts3, pendingByKind };
-}
-async function shellSummary(env, s3, viewer, lookups) {
-  const [{ plugin, requester, runner }, summary2] = await Promise.all([shellPeople(env, s3, viewer, lookups, s3.named), withInstalled(env, s3.plugin, s3.line, lookups)]);
-  return {
-    approvalId: s3.approvalId,
-    state: s3.state,
-    scope: isKernelScope(s3.scope) ? null : s3.scope,
-    plugin,
-    title: { kind: "untrusted_text", text: s3.title, source: s3.plugin === CORE_REQUESTER ? "form" : "plugin" },
-    createdAt: s3.createdAt,
-    expiresAt: s3.expiresAt,
-    ...s3.decidedAt ? { decidedAt: s3.decidedAt } : {},
-    ...s3.decidedBy ? { decidedBy: s3.decidedBy } : {},
-    ...s3.comment ? { comment: s3.comment.text } : {},
-    ...requester ? { requestedBy: requester } : {},
-    ...runner ? { runBy: runner } : {},
-    ...s3.failure ? { failure: s3.failure } : {},
-    ...s3.withdrawnReason ? { withdrawnReason: s3.withdrawnReason } : {},
-    summary: summary2
-  };
-}
-async function shellSummaries(env, rows, viewer) {
-  const lookups = shellLookups();
-  await preloadUsers(env, rows.flatMap((r3) => [r3.requestedBy?.userId, r3.runBy?.userId].filter((x2) => !!x2)), lookups);
-  return Promise.all(rows.map((r3) => shellSummary(env, r3, viewer, lookups)));
-}
-var FAILED_REASON = "The approved action did not complete.";
-function failureOf(a2) {
-  const v = a2.result?.value;
-  if (!v || typeof v !== "object" || v.ok !== false) return void 0;
-  const reason = typeof v.reason === "string" ? v.reason : FAILED_REASON;
-  const error = typeof v.error === "string" && v.error !== reason ? v.error : void 0;
-  return { reason, ...error !== void 0 ? { detail: pluginText(error) } : {} };
-}
-function nextManifest(bundle) {
-  try {
-    return JSON.parse(String(bundle["manifest.json"]));
-  } catch {
-    return null;
-  }
-}
-async function shellPayload(env, a2) {
-  const req = a2.request;
-  switch (a2.scope) {
-    // The item as it was asked for: the fields its kind lists on the card,
-    // its purpose, who it goes to (or the trigger it sends on), and
-    // whether the plugin's samples View shows it (a frame, outside the
-    // payload). The digest covers all of it.
-    case SEND_SCOPE: {
-      const r3 = req;
-      return { kind: "email_item", item: r3.item, purpose: r3.purpose, on: r3.on, fields: r3.fields, samples: r3.samples !== null, recipients: r3.recipients, leftOut: r3.leftOut, missing: r3.missing, search: r3.search, sample: r3.sample, business: r3.business, sender: r3.sender ?? null, files: r3.files ?? [], flow: r3.flow ?? null, trackClicks: r3.trackClicks, trackOpens: r3.trackOpens, trackTransactional: r3.trackTransactional === true };
-    }
-    // Issue #258: a sender identity to add, and how its domain was checked.
-    case SENDER_SCOPE:
-      return senderPayload(env, req);
-    case "http.write":
-      return { kind: "http_send", request: req };
-    case "approvals.request":
-      return { kind: "request", title: req.title, items: req.items };
-    case "kernel.install":
-      return {
-        kind: "plugin_install",
-        next: req.bundle,
-        // Issue #343: from the catalog (kernel-written, install.ts).
-        ...req.catalog ? { catalog: req.catalog } : {},
-        ...a2.state === "pending" ? await keptDataView(env, a2.plugin, req.keptData, req.bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}
-      };
-    case UNINSTALL_SCOPE:
-      return uninstallPayload(env, a2);
-    case "kernel.upgrade": {
-      const installed = await plugins(env, a2.plugin).installed();
-      const rb = req.rollback;
-      return {
-        kind: "plugin_upgrade",
-        installed: installed?.bundle ?? {},
-        next: req.bundle,
-        ...rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {},
-        // Issue #343: from the catalog, and whether it replaces the
-        // workspace's own version (kernel-written, install.ts).
-        ...req.catalog ? { catalog: req.catalog } : {},
-        // Issue #244: the plugin's active send approvals, read now (so the
-        // digest changes if they do): how many stay active under the new
-        // code, and how many it ends.
-        ...a2.state === "pending" ? { sendApprovals: await sendApprovalsAfter(env, a2.plugin, nextManifest(req.bundle)) } : {}
-      };
-    }
-    // The page exactly as it will be served, and whether it replaces the page
-    // live at that path now (read now, so the digest changes if that does).
-    case PUBLISH_SCOPE: {
-      const p = req;
-      const live = a2.state === "pending" ? await livePage(env, p.path) : null;
-      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null, files: p.files ?? [] };
-    }
-    default:
-      return { kind: `unknown:${a2.scope}` };
-  }
-}
-async function toShell(env, a2, viewer) {
-  const lookups = shellLookups();
-  const [payload, { plugin, requester, runner }, standing, summary2] = await Promise.all([
-    shellPayload(env, a2),
-    shellPeople(env, a2, viewer, lookups),
-    a2.scope === SEND_SCOPE ? standingOf(env, a2.approvalId) : null,
-    withInstalled(env, a2.plugin, lineOf(a2.scope, a2.request), lookups)
-  ]);
-  const digest = await payloadDigest(payload);
-  const failure = failureOf(a2);
-  const approval = {
-    approvalId: a2.approvalId,
-    state: a2.state,
-    scope: isKernelScope(a2.scope) ? null : a2.scope,
-    plugin,
-    createdAt: a2.createdAt,
-    expiresAt: a2.expiresAt,
-    ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
-    ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
-    ...a2.comment ? { comment: a2.comment.text } : {},
-    ...requester ? { requestedBy: requester } : {},
-    ...runner ? { runBy: runner } : {},
-    payload,
-    ...failure ? { failure } : {},
-    ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
-    ...standing ? { standing } : {},
-    summary: summary2
-  };
-  return { approval, digest };
-}
-async function stillGranted2(env, a2) {
-  const manifest = await plugins(env, a2.plugin).manifest();
-  if (!manifest) throw new Error(`plugin ${a2.plugin} is not installed`);
-  if (!effectiveScopes(manifest.scopes).includes(a2.scope)) throw new Error(`plugin ${a2.plugin} no longer holds ${a2.scope}; nothing was performed`);
-  return manifest;
-}
-var PerformFailure = class extends Error {
-};
-var PERFORMERS = {
-  "kernel.install": async (env, a2) => {
-    const { bundle, keptData } = a2.request;
-    await withdrawLeftovers(env, a2.plugin);
-    return plugins(env, a2.plugin).install(bundle, { mode: "install", consent: true, ...keptData ? { keptData } : {} });
+// worker/kernel/catalog-data.ts
+var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js": '(function () {\n  "use strict";\n\n  var style = document.createElement("style");\n  style.textContent = [\n    "* { box-sizing: border-box; }",\n    "html, body { margin: 0; padding: 0; width: 100%; height: 100%; font-family: var(--os-font-body); color: var(--os-text); background: var(--os-canvas); overflow: hidden; user-select: none; }",\n    ".shell { display: flex; flex-direction: column; width: 100%; height: 680px; border: 1px solid var(--os-border); border-radius: var(--os-radius); background: var(--os-canvas); overflow: hidden; }",\n    ".toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--os-border); background: var(--os-surface); z-index: 5; flex-wrap: wrap; }",\n    ".tb-left { display: flex; align-items: center; gap: 10px; min-width: 0; }",\n    ".tb-title { font-family: var(--os-font-heading); font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",\n    ".pill { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--os-border); background: var(--os-canvas); color: var(--os-muted); }",\n    ".pill.on { border-color: var(--os-success); color: var(--os-success); }",\n    ".pill.wait { border-color: var(--os-warning); color: var(--os-warning); }",\n    ".tb-stats { display: flex; gap: 12px; font-size: 11px; color: var(--os-muted); font-variant-numeric: tabular-nums; }",\n    ".tb-stats b { color: var(--os-text); margin-right: 3px; }",\n    ".tb-right { display: flex; align-items: center; gap: 6px; }",\n    ".btn { padding: 5px 9px; border-radius: var(--os-radius-small); border: 1px solid var(--os-border); background: var(--os-canvas); color: var(--os-text); font-size: 11px; font-weight: 500; font-family: inherit; cursor: pointer; }",\n    ".btn:hover { border-color: var(--os-accent); color: var(--os-accent); }",\n    ".viewport { position: relative; flex: 1; overflow: hidden; cursor: grab; background-image: radial-gradient(var(--os-border-strong) 1px, transparent 1px); background-size: 22px 22px; }",\n    ".viewport.panning { cursor: grabbing; }",\n    ".stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; width: 2400px; height: 1800px; }",\n    ".edges { position: absolute; left: 0; top: 0; width: 2400px; height: 1800px; pointer-events: none; overflow: visible; }",\n    ".edge-path { fill: none; stroke: var(--os-border-strong); stroke-width: 2; stroke-linecap: round; }",\n    ".edge-path.yes { stroke: var(--os-success); }",\n    ".edge-path.no { stroke: var(--os-muted); stroke-dasharray: 5 4; }",\n    ".edge-label { position: absolute; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--os-border); background: var(--os-canvas); color: var(--os-muted); pointer-events: none; }",\n    ".edge-label.yes { border-color: var(--os-success); color: var(--os-success); }",\n    ".edge-label.no { border-color: var(--os-border-strong); color: var(--os-muted); }",\n    ".node { position: absolute; width: 268px; border-radius: var(--os-radius-small); border: 1px solid var(--os-border-strong); background: var(--os-surface); box-shadow: 0 6px 20px rgba(0,0,0,0.22); cursor: grab; transition: box-shadow 120ms ease, border-color 120ms ease; }",\n    ".node:hover { border-color: var(--os-accent); }",\n    ".node.dragging { cursor: grabbing; box-shadow: 0 14px 36px rgba(0,0,0,0.38); border-color: var(--os-accent); z-index: 20; }",\n    ".node.end { width: 120px; text-align: center; border-radius: 999px; }",\n    ".node-bar { height: 3px; border-radius: var(--os-radius-small) var(--os-radius-small) 0 0; background: var(--os-border-strong); }",\n    ".node.trig .node-bar { background: var(--os-accent); }",\n    ".node.send .node-bar { background: var(--os-text); }",\n    ".node.wait .node-bar { background: var(--os-warning); }",\n    ".node.cond .node-bar { background: var(--os-success); }",\n    ".node-body { padding: 11px 13px 12px; display: flex; flex-direction: column; gap: 5px; }",\n    ".node.end .node-body { padding: 8px 14px; align-items: center; }",\n    ".node-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }",\n    ".node-kind { display: inline-flex; align-items: center; gap: 5px; font-family: var(--os-font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--os-muted); }",\n    ".node.trig .node-kind { color: var(--os-accent); }",\n    ".node.cond .node-kind { color: var(--os-success); }",\n    ".node.wait .node-kind { color: var(--os-warning); }",\n    ".node-kind svg { width: 13px; height: 13px; flex-shrink: 0; }",\n    ".node-link { padding: 2px 7px; border-radius: 6px; border: 1px solid var(--os-border); background: var(--os-canvas); color: var(--os-accent); font-size: 10px; font-weight: 600; font-family: inherit; cursor: pointer; }",\n    ".node-link:hover { border-color: var(--os-accent); }",\n    ".node-title { font-family: var(--os-font-heading); font-size: 14px; font-weight: 600; line-height: 1.25; color: var(--os-text); word-break: break-word; }",\n    ".node-sub { font-size: 11px; line-height: 1.4; color: var(--os-muted); }",\n    ".port { position: absolute; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 999px; border: 2px solid var(--os-border-strong); background: var(--os-canvas); }",\n    ".port.in { top: -5px; }",\n    ".port.out { bottom: -5px; }",\n    ".node.trig .port.out { border-color: var(--os-accent); }",\n    ".hint { position: absolute; left: 12px; bottom: 10px; font-size: 11px; color: var(--os-muted); background: var(--os-surface); border: 1px solid var(--os-border); border-radius: 6px; padding: 4px 8px; pointer-events: none; }"\n  ].join("\\n");\n  document.head.appendChild(style);\n\n  var NS = "http://www.w3.org/2000/svg";\n  function mkSvgIcon(paths) {\n    var s = document.createElementNS(NS, "svg");\n    s.setAttribute("viewBox", "0 0 24 24");\n    s.setAttribute("fill", "none");\n    s.setAttribute("stroke", "currentColor");\n    s.setAttribute("stroke-width", "2");\n    s.setAttribute("stroke-linecap", "round");\n    s.setAttribute("stroke-linejoin", "round");\n    paths.forEach(function (d) {\n      var p = document.createElementNS(NS, "path");\n      p.setAttribute("d", d);\n      s.appendChild(p);\n    });\n    return s;\n  }\n\n  var ICONS = {\n    trig: ["M13 2 3 14h9l-1 8 10-12h-9l1-8z"],\n    send: ["M4 4h16v16H4z", "m4 6 8 7 8-7"],\n    wait: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6v6l4 2"],\n    cond: ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],\n    end: ["M20 6 9 17l-5-5"]\n  };\n\n  var shell = document.createElement("div");\n  shell.className = "shell";\n  var toolbar = document.createElement("div");\n  toolbar.className = "toolbar";\n  var tbLeft = document.createElement("div");\n  tbLeft.className = "tb-left";\n  var tbTitle = document.createElement("span");\n  tbTitle.className = "tb-title";\n  var tbPill = document.createElement("span");\n  tbPill.className = "pill";\n  var tbStats = document.createElement("div");\n  tbStats.className = "tb-stats";\n  tbLeft.appendChild(tbTitle);\n  tbLeft.appendChild(tbPill);\n  tbLeft.appendChild(tbStats);\n\n  var tbRight = document.createElement("div");\n  tbRight.className = "tb-right";\n\n  function mkBtn(text, onClick) {\n    var b = document.createElement("button");\n    b.type = "button";\n    b.className = "btn";\n    b.textContent = text;\n    b.addEventListener("click", onClick);\n    return b;\n  }\n\n  var viewport = document.createElement("div");\n  viewport.className = "viewport";\n  var stage = document.createElement("div");\n  stage.className = "stage";\n  var svg = document.createElementNS(NS, "svg");\n  svg.setAttribute("class", "edges");\n  var defs = document.createElementNS(NS, "defs");\n\n  function mkMarker(id, colorVar) {\n    var m = document.createElementNS(NS, "marker");\n    m.setAttribute("id", id);\n    m.setAttribute("viewBox", "0 0 10 10");\n    m.setAttribute("refX", "8");\n    m.setAttribute("refY", "5");\n    m.setAttribute("markerWidth", "6");\n    m.setAttribute("markerHeight", "6");\n    m.setAttribute("orient", "auto-start-reverse");\n    var path = document.createElementNS(NS, "path");\n    path.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");\n    path.setAttribute("fill", colorVar);\n    m.appendChild(path);\n    return m;\n  }\n  defs.appendChild(mkMarker("arr-def", "var(--os-border-strong)"));\n  defs.appendChild(mkMarker("arr-yes", "var(--os-success)"));\n  defs.appendChild(mkMarker("arr-no", "var(--os-muted)"));\n  svg.appendChild(defs);\n\n  var edgeGroup = document.createElementNS(NS, "g");\n  svg.appendChild(edgeGroup);\n\n  var labelsLayer = document.createElement("div");\n  var nodesLayer = document.createElement("div");\n  stage.appendChild(svg);\n  stage.appendChild(labelsLayer);\n  stage.appendChild(nodesLayer);\n  viewport.appendChild(stage);\n\n  var hint = document.createElement("div");\n  hint.className = "hint";\n  hint.textContent = "Drag any node to arrange \xB7 Drag background to pan \xB7 Scroll to zoom";\n  viewport.appendChild(hint);\n\n  shell.appendChild(toolbar);\n  shell.appendChild(viewport);\n  document.body.appendChild(shell);\n\n  var view = { x: 0, y: 0, scale: 1 };\n  var nodes = [];\n  var nodeMap = {};\n  var edges = [];\n\n  function applyTransform() {\n    stage.style.transform = "translate(" + view.x + "px, " + view.y + "px) scale(" + view.scale + ")";\n  }\n\n  function zoomBy(factor) {\n    var next = Math.max(0.45, Math.min(1.6, view.scale * factor));\n    var rect = viewport.getBoundingClientRect();\n    var cx = rect.width / 2;\n    var cy = rect.height / 2;\n    view.x = cx - ((cx - view.x) / view.scale) * next;\n    view.y = cy - ((cy - view.y) / view.scale) * next;\n    view.scale = next;\n    applyTransform();\n  }\n\n  function fitView() {\n    if (!nodes.length) return;\n    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;\n    nodes.forEach(function (n) {\n      var w = n.el ? n.el.offsetWidth : (n.type === "end" ? 120 : 268);\n      var h = n.el ? n.el.offsetHeight : 88;\n      if (n.x < minX) minX = n.x;\n      if (n.y < minY) minY = n.y;\n      if (n.x + w > maxX) maxX = n.x + w;\n      if (n.y + h > maxY) maxY = n.y + h;\n    });\n    var rect = viewport.getBoundingClientRect();\n    var pad = 48;\n    var gw = Math.max(1, maxX - minX);\n    var gh = Math.max(1, maxY - minY);\n    var sc = Math.min(1, (rect.width - pad * 2) / gw, (rect.height - pad * 2) / gh);\n    view.scale = Math.max(0.5, sc);\n    view.x = (rect.width - gw * view.scale) / 2 - minX * view.scale;\n    view.y = Math.max(24, (rect.height - gh * view.scale) / 2 - minY * view.scale);\n    applyTransform();\n  }\n\n  function layoutGraph() {\n    var childrenOf = {};\n    edges.forEach(function (e) {\n      if (!childrenOf[e.from]) childrenOf[e.from] = [];\n      childrenOf[e.from].push(e.to);\n    });\n\n    var depthOf = {};\n    var orderAtDepth = {};\n    var visited = {};\n    var queue = [{ id: "__trigger__", d: 0 }];\n    while (queue.length) {\n      var cur = queue.shift();\n      if (visited[cur.id]) continue;\n      visited[cur.id] = true;\n      depthOf[cur.id] = cur.d;\n      if (!orderAtDepth[cur.d]) orderAtDepth[cur.d] = [];\n      orderAtDepth[cur.d].push(cur.id);\n      (childrenOf[cur.id] || []).forEach(function (cid) {\n        if (!visited[cid]) queue.push({ id: cid, d: cur.d + 1 });\n      });\n    }\n    nodes.forEach(function (n) {\n      if (!visited[n.id]) {\n        var d = Object.keys(orderAtDepth).length;\n        depthOf[n.id] = d;\n        if (!orderAtDepth[d]) orderAtDepth[d] = [];\n        orderAtDepth[d].push(n.id);\n      }\n    });\n\n    var centerX = 620;\n    var gapX = 330;\n    var gapY = 148;\n    Object.keys(orderAtDepth).forEach(function (dk) {\n      var row = orderAtDepth[dk];\n      var d = Number(dk);\n      var totalW = (row.length - 1) * gapX;\n      row.forEach(function (id, idx) {\n        var n = nodeMap[id];\n        if (!n) return;\n        var w = n.type === "end" ? 120 : 268;\n        n.x = Math.round(centerX - totalW / 2 + idx * gapX - w / 2);\n        n.y = Math.round(44 + d * gapY);\n        if (n.el) {\n          n.el.style.left = n.x + "px";\n          n.el.style.top = n.y + "px";\n        }\n      });\n    });\n    renderEdges();\n    window.requestAnimationFrame(fitView);\n  }\n\n  function renderEdges() {\n    while (edgeGroup.firstChild) edgeGroup.removeChild(edgeGroup.firstChild);\n    while (labelsLayer.firstChild) labelsLayer.removeChild(labelsLayer.firstChild);\n\n    edges.forEach(function (e) {\n      var a = nodeMap[e.from];\n      var b = nodeMap[e.to];\n      if (!a || !b || !a.el || !b.el) return;\n\n      var x1 = a.x + a.el.offsetWidth / 2;\n      var y1 = a.y + a.el.offsetHeight;\n      var x2 = b.x + b.el.offsetWidth / 2;\n      var y2 = b.y;\n\n      var dy = Math.max(44, Math.abs(y2 - y1) * 0.55);\n      var d = "M " + x1 + " " + y1 + " C " + x1 + " " + (y1 + dy) + ", " + x2 + " " + (y2 - dy) + ", " + x2 + " " + y2;\n\n      var path = document.createElementNS(NS, "path");\n      path.setAttribute("d", d);\n      path.setAttribute("class", "edge-path" + (e.kind ? " " + e.kind : ""));\n      path.setAttribute("marker-end", e.kind === "yes" ? "url(#arr-yes)" : e.kind === "no" ? "url(#arr-no)" : "url(#arr-def)");\n      edgeGroup.appendChild(path);\n\n      if (e.label) {\n        var mx = (x1 + x2) / 2;\n        var my = (y1 + y2) / 2;\n        var lbl = document.createElement("div");\n        lbl.className = "edge-label" + (e.kind ? " " + e.kind : "");\n        lbl.textContent = e.label;\n        lbl.style.left = mx + "px";\n        lbl.style.top = my + "px";\n        labelsLayer.appendChild(lbl);\n      }\n    });\n  }\n\n  function buildNodeEl(n) {\n    var el = document.createElement("div");\n    el.className = "node " + n.type;\n    el.style.left = n.x + "px";\n    el.style.top = n.y + "px";\n\n    if (n.type !== "trig") {\n      var pIn = document.createElement("div");\n      pIn.className = "port in";\n      el.appendChild(pIn);\n    }\n    if (n.type !== "end") {\n      var pOut = document.createElement("div");\n      pOut.className = "port out";\n      el.appendChild(pOut);\n    }\n\n    if (n.type !== "end") {\n      var bar = document.createElement("div");\n      bar.className = "node-bar";\n      el.appendChild(bar);\n    }\n\n    var body = document.createElement("div");\n    body.className = "node-body";\n\n    if (n.type === "end") {\n      var ek = document.createElement("span");\n      ek.className = "node-kind";\n      ek.appendChild(mkSvgIcon(ICONS.end));\n      ek.appendChild(document.createTextNode("End"));\n      body.appendChild(ek);\n    } else {\n      var top = document.createElement("div");\n      top.className = "node-top";\n      var kd = document.createElement("span");\n      kd.className = "node-kind";\n      kd.appendChild(mkSvgIcon(ICONS[n.type] || ICONS.send));\n      kd.appendChild(document.createTextNode(n.kindLabel));\n      top.appendChild(kd);\n\n      if (n.target) {\n        var link = document.createElement("button");\n        link.type = "button";\n        link.className = "node-link";\n        link.textContent = (n.target.hint || "Open") + " \u2197";\n        link.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });\n        link.addEventListener("click", function (ev) {\n          ev.stopPropagation();\n          window.opensignoff.open({ kind: n.target.kind, id: n.target.id });\n        });\n        top.appendChild(link);\n      }\n\n      var title = document.createElement("div");\n      title.className = "node-title";\n      title.textContent = n.title;\n\n      body.appendChild(top);\n      body.appendChild(title);\n      if (n.sub) {\n        var sub = document.createElement("div");\n        sub.className = "node-sub";\n        sub.textContent = n.sub;\n        body.appendChild(sub);\n      }\n    }\n\n    el.appendChild(body);\n\n    el.addEventListener("pointerdown", function (ev) {\n      if (ev.button !== 0) return;\n      ev.stopPropagation();\n      el.setPointerCapture(ev.pointerId);\n      el.classList.add("dragging");\n      var startX = ev.clientX;\n      var startY = ev.clientY;\n      var origX = n.x;\n      var origY = n.y;\n\n      function onMove(mv) {\n        n.x = Math.round(origX + (mv.clientX - startX) / view.scale);\n        n.y = Math.round(origY + (mv.clientY - startY) / view.scale);\n        el.style.left = n.x + "px";\n        el.style.top = n.y + "px";\n        renderEdges();\n      }\n      function onUp() {\n        el.classList.remove("dragging");\n        el.removeEventListener("pointermove", onMove);\n        el.removeEventListener("pointerup", onUp);\n        el.removeEventListener("pointercancel", onUp);\n      }\n      el.addEventListener("pointermove", onMove);\n      el.addEventListener("pointerup", onUp);\n      el.addEventListener("pointercancel", onUp);\n    });\n\n    n.el = el;\n    return el;\n  }\n\n  // Pan on viewport background\n  viewport.addEventListener("pointerdown", function (ev) {\n    if (ev.button !== 0) return;\n    viewport.setPointerCapture(ev.pointerId);\n    viewport.classList.add("panning");\n    var startX = ev.clientX;\n    var startY = ev.clientY;\n    var origX = view.x;\n    var origY = view.y;\n    function onMove(mv) {\n      view.x = origX + (mv.clientX - startX);\n      view.y = origY + (mv.clientY - startY);\n      applyTransform();\n    }\n    function onUp() {\n      viewport.classList.remove("panning");\n      viewport.removeEventListener("pointermove", onMove);\n      viewport.removeEventListener("pointerup", onUp);\n      viewport.removeEventListener("pointercancel", onUp);\n    }\n    viewport.addEventListener("pointermove", onMove);\n    viewport.addEventListener("pointerup", onUp);\n    viewport.addEventListener("pointercancel", onUp);\n  });\n\n  // Wheel zoom\n  viewport.addEventListener("wheel", function (ev) {\n    ev.preventDefault();\n    var factor = ev.deltaY < 0 ? 1.08 : 0.92;\n    zoomBy(factor);\n  }, { passive: false });\n\n  tbRight.appendChild(mkBtn("-", function () { zoomBy(0.85); }));\n  tbRight.appendChild(mkBtn("+", function () { zoomBy(1.18); }));\n  tbRight.appendChild(mkBtn("Fit", fitView));\n  tbRight.appendChild(mkBtn("Reset layout", layoutGraph));\n  toolbar.appendChild(tbLeft);\n  toolbar.appendChild(tbRight);\n\n  async function init() {\n    var ctx = await window.opensignoff.ready();\n    if (!ctx || !ctx.id) {\n      window.opensignoff.fail("No automation selected.");\n      return;\n    }\n    var g = await window.opensignoff.action("flowGraph", { id: ctx.id });\n\n    tbTitle.textContent = g.name || "Automation";\n    tbPill.className = "pill" + (g.state === "active" ? " on" : g.state === "pending" ? " wait" : "");\n    tbPill.textContent = g.stateLabel || "Off";\n    while (tbStats.firstChild) tbStats.removeChild(tbStats.firstChild);\n    [\n      [g.stats && g.stats.sent, "sent"],\n      [g.stats && g.stats.delivered, "delivered"],\n      [g.stats && g.stats.clicked, "clicked"]\n    ].forEach(function (pair) {\n      var sp = document.createElement("span");\n      var b = document.createElement("b");\n      b.textContent = String(pair[0] || 0);\n      sp.appendChild(b);\n      sp.appendChild(document.createTextNode(pair[1]));\n      tbStats.appendChild(sp);\n    });\n\n    nodes = [];\n    nodeMap = {};\n    edges = [];\n    while (nodesLayer.firstChild) nodesLayer.removeChild(nodesLayer.firstChild);\n\n    var trigNode = {\n      id: "__trigger__",\n      type: "trig",\n      kindLabel: "Trigger",\n      title: (g.trigger && g.trigger.title) || "Trigger",\n      sub: (g.trigger && g.trigger.sub) || "",\n      target: (g.trigger && g.trigger.target) || null,\n      x: 0,\n      y: 0\n    };\n    nodes.push(trigNode);\n    nodeMap[trigNode.id] = trigNode;\n\n    var steps = Array.isArray(g.steps) ? g.steps : [];\n    if (steps.length) edges.push({ from: "__trigger__", to: steps[0].id });\n\n    steps.forEach(function (st) {\n      var type = st.type === "if" ? "cond" : (st.type === "send" || st.type === "wait" || st.type === "end" || st.type === "loop" ? st.type : "send");\n      var kindLabel = type === "send" ? "Send email" : type === "wait" ? "Wait" : type === "cond" ? "If / Branch" : type === "loop" ? "Repeat" : "End";\n      var n = {\n        id: st.id,\n        type: type,\n        kindLabel: kindLabel,\n        title: st.title || kindLabel,\n        sub: st.sub || "",\n        target: st.target || null,\n        x: 0,\n        y: 0\n      };\n      nodes.push(n);\n      nodeMap[n.id] = n;\n\n      if (st.type === "if") {\n        if (st.then) edges.push({ from: st.id, to: st.then, label: "Yes", kind: "yes" });\n        if (st.else) edges.push({ from: st.id, to: st.else, label: "No", kind: "no" });\n      } else if (st.next) {\n        edges.push({ from: st.id, to: st.next });\n      }\n    });\n\n    nodes.forEach(function (n) { nodesLayer.appendChild(buildNodeEl(n)); });\n    window.opensignoff.resize(700);\n    window.requestAnimationFrame(layoutGraph);\n  }\n\n  init().catch(function (err) {\n    window.opensignoff.fail(err && err.message ? err.message : String(err));\n  });\n})();\n', "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#b45309"/><circle cx="15" cy="15" r="5" fill="#ffffff"/><circle cx="33" cy="33" r="5" fill="#fde68a"/><path d="M20 15h6a7 7 0 0 1 7 7v5" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round"/><path d="M29 24l4 4 4-4" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "automations",
+  "displayName": "Automations",
+  "version": "2.7.0",
+  "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
   },
-  "kernel.upgrade": async (env, a2) => {
-    const { bundle, fromHash, rollback } = a2.request;
-    const result = await plugins(env, a2.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {} });
-    await endUndeclaredApprovals(env, a2.plugin);
-    return result;
+  "scopes": [
+    "store.write",
+    "gate.send",
+    "crm.contacts.read",
+    "events.subscribe",
+    "forms.read"
+  ],
+  "events": {
+    "subscribes": [
+      "crm.contact.deleted",
+      "email.delivered",
+      "email.clicked",
+      "email.bounced",
+      "email.opened"
+    ]
   },
-  // Makes the item's approval active (sends.ts).
-  [SEND_SCOPE]: async (env, a2) => performItemApproval(env, a2),
-  // Sends exactly the stored (already normalized) request, after checking it
-  // against the plugin's current manifest: scope, host and credential.
-  "http.write": async (env, a2) => {
-    const manifest = await stillGranted2(env, a2);
-    const { purpose: _purpose, ...stored } = a2.request;
-    const limit = gatewayTimeoutMs(env);
-    try {
-      const res = await gatewayFetch(env, a2.plugin, manifest.http ?? null, stored, stored, limit);
-      if (res.status >= 400) {
-        const host = (() => {
-          try {
-            return new URL(stored.url).host;
-          } catch {
-            return "the other service";
+  "experiences": [
+    {
+      "id": "flowcanvas",
+      "title": "Flowchart",
+      "description": "See the automation as a flowchart you can drag, pan and zoom, with links to the pages, templates and segments it uses.",
+      "mount": "thing.panel",
+      "kind": "flow",
+      "actions": [
+        "flowGraph"
+      ]
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "flow",
+        "title": "Automation",
+        "plural": "Automations",
+        "description": "Any automation: pick any trigger (form sign-up, contact created, tag added/removed, field changed, email clicked/delivered/bounced, or any other plugin's event about a contact), any Email Template, and any wait/branch/loop flow.",
+        "menu": {
+          "section": "Marketing",
+          "order": 20
+        },
+        "approval": {
+          "purpose": "marketing",
+          "card": {
+            "fields": [
+              "trigger",
+              "sender",
+              "notes"
+            ]
+          },
+          "on": {
+            "events": "*",
+            "field": "trigger"
+          },
+          "flow": "flow",
+          "sender": "sender"
+        },
+        "stats": [
+          "stat-on",
+          "stat-sent",
+          "stat-clicked"
+        ],
+        "list": {
+          "view": "cards",
+          "card": "flowCards",
+          "empty": "flow-empty",
+          "status": "status",
+          "actions": [
+            "askFlow"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "status",
+            "sender"
+          ],
+          "groups": [
+            {
+              "title": "Notes",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "actions": [
+            "askFlow"
+          ],
+          "related": [
+            {
+              "title": "Engagement",
+              "source": "automationEngagement",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "event",
+                  "label": "Event",
+                  "format": "badge"
+                },
+                {
+                  "field": "detail",
+                  "label": "Detail"
+                },
+                {
+                  "field": "at",
+                  "label": "When",
+                  "format": "datetime"
+                }
+              ],
+              "empty": "No deliveries, clicks or bounces recorded yet."
+            }
+          ],
+          "code": [
+            "trigger",
+            "flow"
+          ],
+          "panel": "flowcanvas"
+        },
+        "fields": [
+          {
+            "name": "trigger",
+            "title": "Starts when",
+            "type": "json",
+            "description": "What starts this automation: a form sign-up, a tag, a new contact, a link click, or another plugin's event about a contact. Shown at the top of the flowchart."
+          },
+          {
+            "name": "sender",
+            "title": "Send from",
+            "type": "text",
+            "max": 200,
+            "description": "An approved sender address. Empty: the default sender."
+          },
+          {
+            "name": "flow",
+            "title": "Flow steps",
+            "type": "json",
+            "description": "The emails, waits and checks people go through. Shown as the flowchart."
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "draft",
+              "asked",
+              "stopped"
+            ]
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext"
           }
-        })();
-        const reason = `${host} answered ${res.status}. The request reached it but was not accepted; check there before asking again.`;
-        return { ok: false, error: reason, reason, ...res };
+        ]
       }
-      return { ok: true, ...res };
-    } catch (err2) {
-      if (err2 instanceof Error && (err2.name === "TimeoutError" || err2.name === "AbortError")) {
-        const host = (() => {
-          try {
-            return new URL(stored.url).host;
-          } catch {
-            return "the other service";
-          }
-        })();
-        throw new PerformFailure(`${host} did not answer within ${limit / 1e3} seconds. The request may still have reached it, so check there before asking again.`);
-      }
-      throw err2;
-    }
+    ]
   },
-  // Issue #166: stops the plugin, withdraws its tickets, takes its pages
-  // down, ends its runs; keeps or deletes its database (uninstall.ts).
-  [UNINSTALL_SCOPE]: async (env, a2) => performUninstall(env, a2),
-  // Issue #258: the sender identity is added (senders.ts).
-  [SENDER_SCOPE]: async (env, a2) => performSenderAdd(env, a2),
-  // The decision is the outcome; there is nothing to perform.
-  "approvals.request": async () => ({ ok: true }),
-  // The ticket's own document becomes the live page at its path.
-  [PUBLISH_SCOPE]: async (env, a2) => performPublish(env, a2)
-};
-var FAILURE_NOTICE_QUIET_MS = 10 * 6e4;
-var failureTitle = (plugin) => plugin === CORE_REQUESTER ? "An approved sign-off did not go through" : `An approved action of plugin ${plugin} did not go through`;
-async function failureNoticeSentRecently(env, plugin) {
-  try {
-    const db = await database(env);
-    const since = new Date(Date.now() - FAILURE_NOTICE_QUIET_MS).toISOString();
-    return await db.prepare("SELECT 1 FROM notifications WHERE source = 'core' AND title = ? AND created_at > ? LIMIT 1").bind(failureTitle(plugin), since).first() !== null;
-  } catch (err2) {
-    console.error(`could not read the failure throttle of plugin ${plugin}: ${errorMessage(err2)}`);
-    return false;
-  }
-}
-async function notifyFailure(env, a2, by, reason) {
-  try {
-    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id);
-    const approver = await getUser(env, by.userId);
-    const involved = [];
-    for (const id of [a2.runBy?.userId, a2.requestedBy?.userId]) {
-      if (!id) continue;
-      const u2 = await getUser(env, id);
-      if (u2 && u2.active) involved.push(u2.id);
-    }
-    const to = [.../* @__PURE__ */ new Set([...approver && approver.active ? [approver.id] : [], ...owners, ...involved])];
-    const who = a2.plugin === CORE_REQUESTER ? "a sign-off a workspace user asked for" : `plugin ${a2.plugin}`;
-    await notifyUsers(env, "core", to, {
-      title: failureTitle(a2.plugin),
-      body: `Sign-off ${a2.approvalId} (${a2.scope}) from ${who} was approved, but it did not go through: ${reason} Nothing will retry it; it needs a new sign-off. Further failures of the same plugin in the next 10 minutes are only in the inbox and the plugin's log.`,
-      link: "#/approvals/all"
-    });
-  } catch (err2) {
-    console.error(`could not notify about the failure of approval ${a2.approvalId}: ${errorMessage(err2)}`);
-  }
-}
-async function signalTicket(env, id) {
-  try {
-    await (await env.TICKETS.get(id)).sendEvent({ type: "decided", payload: {} });
-  } catch (err2) {
-    console.error(`could not signal the workflow of approval ${id}: ${errorMessage(err2)}`);
-  }
-}
-async function decideApproval(env, id, decision, by, comment) {
-  const queue = approvalQueue(env);
-  const { changed, approval } = await queue.decide(id, decision, { userId: by.userId }, comment);
-  if (!approval) return { status: 404, approval: null };
-  if (!changed) return { status: 409, approval };
-  if (decision !== "approved") {
-    await signalTicket(env, id);
-    return { status: 200, approval };
-  }
-  return { status: 200, approval: await performApproved(env, approval, by) };
-}
-async function performApproved(env, approval, by) {
-  const queue = approvalQueue(env);
-  const id = approval.approvalId;
-  let value;
-  try {
-    const perform = PERFORMERS[approval.scope];
-    value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
-  } catch (err2) {
-    const msg = errorMessage(err2);
-    value = err2 instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
-  }
-  if (value && typeof value === "object" && value.ok === false && typeof value.error === "string") {
-    const e3 = value.error;
-    if (e3.length > 300) value = { ...value, error: `${e3.slice(0, 300)} [cut]` };
-  }
-  const failed3 = failureOf({ ...approval, result: { kind: "untrusted_data", value, source: "plugin" } });
-  if (failed3) {
-    const quiet = await failureNoticeSentRecently(env, approval.plugin);
-    try {
-      await pluginLog(env, approval.plugin, "approval.failed", `Sign-off ${id} was approved, but it did not go through: ${failed3.reason}`, { approvalId: id, scope: approval.scope, ...failed3.detail ? { error: failed3.detail } : {} });
-    } catch (err2) {
-      console.error(`could not log the failure of approval ${id}: ${errorMessage(err2)}`);
-    }
-    if (!quiet) await notifyFailure(env, approval, by, failed3.reason);
-  }
-  const result = { kind: "untrusted_data", value, source: approval.scope === "http.write" ? "http" : "plugin" };
-  const done = await queue.setResult(id, result);
-  await signalTicket(env, id);
-  return done;
-}
-
-// worker/kernel/stubs.ts
-import { WorkerEntrypoint } from "cloudflare:workers";
-
-// worker/kernel/call-limit.ts
-var CALL_LIMIT_MS = 5 * 6e4;
-function callLimitMs(env) {
-  if (testMode(env) && env.TEST_CALL_LIMIT_MS) {
-    const ms = Number(env.TEST_CALL_LIMIT_MS);
-    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, CALL_LIMIT_MS);
-  }
-  return CALL_LIMIT_MS;
-}
-
-// worker/kernel/assets.ts
-var ApprovalInputError = class extends Error {
-};
-var bad12 = (m) => {
-  throw new ApprovalInputError(m);
-};
-var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function str2(v, field, min, max2) {
-  if (typeof v !== "string" || v.length < min || v.length > max2) bad12(`${field} must be ${min} to ${max2} characters`);
-  return v;
-}
-function only2(o3, keys, where) {
-  for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad12(`${where}: unknown field ${k2}`);
-}
-function shapeItem(item, i4) {
-  const at = `items[${i4}]`;
-  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad12(`${at} must be an object`);
-  const it = item;
-  const label = str2(it.label, `${at}.label`, 1, 120);
-  switch (it.kind) {
-    case "text":
-      only2(it, ["kind", "label", "text"], at);
-      return { kind: "text", label, text: str2(it.text, `${at}.text`, 1, 2e4) };
-    case "link": {
-      only2(it, ["kind", "label", "url"], at);
-      const url = str2(it.url, `${at}.url`, 1, 2e3);
-      let u2;
-      try {
-        u2 = new URL(url);
-      } catch {
-        return bad12(`${at}.url is not a valid URL`);
+  "actions": [
+    {
+      "name": "automationStats",
+      "kind": "query",
+      "title": "Automation totals",
+      "description": "How many automations are on, emails sent, and links clicked.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
       }
-      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad12(`${at}.url must be an http or https URL`);
-      return { kind: "link", label, url };
-    }
-    case "diff":
-      only2(it, ["kind", "label", "before", "after"], at);
-      return { kind: "diff", label, before: str2(it.before, `${at}.before`, 0, 1e5), after: str2(it.after, `${at}.after`, 0, 1e5) };
-    case "asset":
-      only2(it, ["kind", "label", "assetId"], at);
-      if (typeof it.assetId !== "string" || !UUID3.test(it.assetId)) return bad12(`${at}.assetId is not an asset id`);
-      return { kind: "asset", label, assetId: it.assetId };
-    default:
-      return bad12(`${at}.kind must be text, link, diff or asset`);
-  }
-}
-function checkApprovalShape(request) {
-  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad12("the request must be an object");
-  const r3 = request;
-  only2(r3, ["title", "items", "approver", "expiresIn"], "request");
-  const title = str2(r3.title, "title", 1, 200);
-  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad12("items must be a list of 1 to 50 items");
-  const items = r3.items.map((item, i4) => shapeItem(item, i4));
-  let approver = null;
-  if (r3.approver !== void 0) {
-    const a2 = r3.approver;
-    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad12("approver must be { userId }");
-    only2(a2, ["userId"], "approver");
-    approver = a2.userId;
-  }
-  let expiresInMs;
-  if (r3.expiresIn !== void 0) {
-    const ms = parseDuration(r3.expiresIn);
-    if (ms === null || ms > MAX_WAIT_MS) bad12('expiresIn must look like "7 days" and be at most 365 days');
-    expiresInMs = ms;
-  }
-  return { title, items, approver, expiresInMs };
-}
-async function checkApprovalRequest(env, request) {
-  const shaped = checkApprovalShape(request);
-  const items = [];
-  for (let i4 = 0; i4 < shaped.items.length; i4++) {
-    const it = shaped.items[i4];
-    if (it.kind !== "asset") {
-      items.push(it);
-      continue;
-    }
-    const file = await getFile(env, it.assetId);
-    if (!file) return bad12(`items[${i4}].assetId: no such asset (a file id from the workspace's store)`);
-    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: file.previewUrl, contentType: file.contentType });
-  }
-  if (shaped.approver !== null) {
-    const user = await getUser(env, shaped.approver);
-    if (!user || !user.active) bad12("approver must be an active workspace user");
-  }
-  return { ...shaped, items };
-}
-
-// worker/kernel/file-fields.ts
-var bad13 = (message3, status = 400, code = "input.invalid") => {
-  throw new MediaInputError(message3, status, code);
-};
-var declaredFileFields = (m) => m && effectiveScopes(m.scopes).includes("media.fields") ? m.media?.fields ?? [] : [];
-function columns2(decl, value) {
-  if (decl.type === "number") return { text: null, num: value, tags: [] };
-  if (decl.type === "boolean") return { text: null, num: value ? 1 : 0, tags: [] };
-  if (decl.type === "tags") return { text: JSON.stringify(value), num: null, tags: value };
-  return { text: value, num: null, tags: [] };
-}
-function valueOf2(decl, r3) {
-  if (!decl || decl.type !== r3.type) return void 0;
-  let v;
-  if (decl.type === "number") v = r3.num_value;
-  else if (decl.type === "boolean") v = r3.num_value === null ? null : r3.num_value !== 0;
-  else if (decl.type === "tags") {
-    try {
-      v = JSON.parse(r3.text_value ?? "null");
-    } catch {
-      return void 0;
-    }
-  } else v = r3.text_value;
-  return v !== null && fileFieldProblem(decl, v) === null ? v : void 0;
-}
-async function fileExists(env, fileId) {
-  if (!FILE_ID.test(fileId)) return false;
-  const db = await database(env);
-  return await db.prepare("SELECT 1 FROM files WHERE id = ?").bind(fileId).first() !== null;
-}
-async function ownValues2(env, plugin, decls, fileId) {
-  const db = await database(env);
-  const byName = new Map(decls.map((d) => [d.name, d]));
-  const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ? AND plugin = ? ORDER BY field").bind(fileId, plugin).all()).results;
-  const out = {};
-  for (const r3 of rows) {
-    const v = valueOf2(byName.get(r3.field), r3);
-    if (v !== void 0) out[r3.field] = v;
-  }
-  return out;
-}
-async function getOwnFileFields(env, manifest, fileId) {
-  if (typeof fileId !== "string") return bad13("fileId must be a string");
-  if (!await fileExists(env, fileId)) return null;
-  return ownValues2(env, manifest.name, declaredFileFields(manifest), fileId);
-}
-async function setFileFields(env, manifest, fileId, values, by) {
-  if (typeof fileId !== "string") return bad13("fileId must be a string");
-  if (!values || typeof values !== "object" || Array.isArray(values)) return bad13("values must be an object of field names to values");
-  const decls = new Map(declaredFileFields(manifest).map((d) => [d.name, d]));
-  const entries = Object.entries(values);
-  if (entries.length === 0) return bad13("values names no field");
-  for (const [name, v] of entries) {
-    const decl = decls.get(name);
-    if (!decl) bad13(`${name} is not one of the file fields ${manifest.name} declares (${[...decls.keys()].join(", ") || "none"})`);
-    if (v !== null) {
-      const problem = fileFieldProblem(decl, v);
-      if (problem) bad13(problem);
-    }
-  }
-  if (!await fileExists(env, fileId)) return bad13("No such file.", 404, "file.unknown");
-  const db = await database(env);
-  const before2 = await ownValues2(env, manifest.name, [...decls.values()], fileId);
-  const same2 = (a2, b3) => JSON.stringify(a2) === JSON.stringify(b3);
-  const changed = entries.filter(([name, v]) => v === null ? name in before2 : !same2(before2[name], v)).map(([name]) => name);
-  if (changed.length === 0) return before2;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const stmts = [];
-  for (const name of changed) {
-    stmts.push(db.prepare("DELETE FROM file_field_tags WHERE file_id = ? AND plugin = ? AND field = ?").bind(fileId, manifest.name, name));
-    const v = values[name];
-    if (v === null) {
-      stmts.push(db.prepare("DELETE FROM file_field_values WHERE file_id = ? AND plugin = ? AND field = ?").bind(fileId, manifest.name, name));
-      continue;
-    }
-    const decl = decls.get(name);
-    const c2 = columns2(decl, v);
-    stmts.push(
-      db.prepare(
-        "INSERT INTO file_field_values (file_id, plugin, field, type, text_value, num_value, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (file_id, plugin, field) DO UPDATE SET type = excluded.type, text_value = excluded.text_value, num_value = excluded.num_value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
-      ).bind(fileId, manifest.name, name, decl.type, c2.text, c2.num, by, now)
-    );
-    for (const tag of c2.tags) stmts.push(db.prepare("INSERT INTO file_field_tags (file_id, plugin, field, tag) VALUES (?, ?, ?, ?)").bind(fileId, manifest.name, name, tag));
-  }
-  try {
-    await db.batch(stmts);
-  } catch (err2) {
-    if (!await fileExists(env, fileId)) return bad13("No such file.", 404, "file.unknown");
-    throw err2;
-  }
-  return ownValues2(env, manifest.name, [...decls.values()], fileId);
-}
-async function fileFieldsView(env, fileId, installed) {
-  const keepers = (installed ?? await installedPlugins(env)).filter((p) => declaredFileFields(p.manifest).length > 0);
-  if (keepers.length === 0) return [];
-  const db = await database(env);
-  const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ?").bind(fileId).all()).results;
-  return keepers.map((p) => ({
-    plugin: p.name,
-    displayName: p.displayName,
-    fields: declaredFileFields(p.manifest).map((d) => {
-      const r3 = rows.find((x2) => x2.plugin === p.name && x2.field === d.name);
-      const v = r3 ? valueOf2(d, r3) : void 0;
-      return { ...d, value: v ?? null, updatedAt: v !== void 0 ? r3.updated_at : null };
-    })
-  }));
-}
-async function fileFilters(env, installed) {
-  const out = [];
-  const db = await database(env);
-  for (const p of installed ?? await installedPlugins(env)) {
-    for (const d of declaredFileFields(p.manifest)) {
-      if (d.type === "choice") out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "choice", values: d.options ?? [] });
-      if (d.type === "tags") {
-        const tags = (await db.prepare("SELECT tag FROM file_tag_counts WHERE plugin = ? AND field = ? ORDER BY n DESC, tag LIMIT 50").bind(p.name, d.name).all()).results.map((r3) => r3.tag);
-        out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "tags", values: tags.sort() });
-      }
-    }
-  }
-  return out;
-}
-async function fileFieldConditions(env, q) {
-  const installed = await installedPlugins(env);
-  const declared = /* @__PURE__ */ new Map();
-  for (const p of installed) for (const d of declaredFileFields(p.manifest)) declared.set(`${p.name}.${d.name}`, d);
-  let text2 = null;
-  if (q.text !== void 0) {
-    const keys = [...declared].filter(([, d]) => ["text", "longtext", "choice"].includes(d.type)).map(([k2, d]) => `${k2}:${d.type}`);
-    const tagKeys = [...declared].filter(([, d]) => d.type === "tags").map(([k2]) => k2);
-    const parts = [];
-    const binds = [];
-    if (keys.length) {
-      parts.push("EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND (v.plugin || '.' || v.field || ':' || v.type) IN (SELECT value FROM json_each(?)) AND instr(lower(v.text_value), lower(?)) > 0)");
-      binds.push(JSON.stringify(keys), q.text);
-    }
-    if (tagKeys.length) {
-      parts.push("EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND v.type = 'tags' AND (t.plugin || '.' || t.field) IN (SELECT value FROM json_each(?)) AND instr(lower(t.tag), lower(?)) > 0)");
-      binds.push(JSON.stringify(tagKeys), q.text);
-    }
-    if (parts.length) text2 = { sql: `(${parts.join(" OR ")})`, binds };
-  }
-  const filters = [];
-  const entries = Object.entries(q.filters ?? {});
-  if (entries.length > 10) bad13("at most 10 field filters");
-  for (const [key, value] of entries) {
-    const d = declared.get(key) ?? bad13(`no installed plugin keeps the file field ${key}; name it as <plugin>.<field>`);
-    const dot = key.indexOf(".");
-    const [plugin, field] = [key.slice(0, dot), key.slice(dot + 1)];
-    if (typeof value !== "string" || value.length < 1 || value.length > 80) bad13(`${key}: the value must be text of 1 to 80 characters`);
-    if (d.type === "choice") {
-      if (!(d.options ?? []).includes(value)) bad13(`${key}: ${value} is not one of its options`);
-      filters.push({ sql: "EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND v.plugin = ? AND v.field = ? AND v.type = 'choice' AND v.text_value = ?)", binds: [plugin, field, value] });
-    } else if (d.type === "tags") {
-      filters.push({ sql: "EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND t.plugin = ? AND t.field = ? AND t.tag = ? AND v.type = 'tags')", binds: [plugin, field, value] });
-    } else bad13(`${key} is a ${d.type} field; Media filters by choice and tags fields`);
-  }
-  return { text: text2, filters };
-}
-var clearLeftoverFileFields = (env, plugin) => deleteFileFieldValuesOf(env, plugin);
-async function deleteFileFieldValuesOf(env, plugin) {
-  const db = await database(env);
-  const [, r3] = await db.batch([db.prepare("DELETE FROM file_field_tags WHERE plugin = ?").bind(plugin), db.prepare("DELETE FROM file_field_values WHERE plugin = ?").bind(plugin)]);
-  return r3.meta.changes ?? 0;
-}
-
-// worker/kernel/stubs.ts
-var STUB_CLASSES = {
-  CRM: "CrmStub",
-  EVENTS: "EventsStub",
-  WORKFLOWS: "WorkflowsStub",
-  APPROVALS: "ApprovalsStub",
-  GATE: "GateStub",
-  HTTP: "HttpStub",
-  STORE: "StoreStub",
-  ACTIVITY: "ActivityStub",
-  MEDIA: "MediaStub"
-};
-function consentCallerOf(meta) {
-  if (meta.origin === "inbound") return "inbound";
-  if ((meta.origin === "ui" || meta.origin === "mcp") && (meta.actor?.role === "owner" || meta.actor?.role === "marketer")) return "user";
-  return void 0;
-}
-function consentCallAllowed(props, method) {
-  if (props.consentCaller === void 0) {
-    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, or while answering a call to its inbound endpoint, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
-  }
-}
-function allow(props, binding, method) {
-  if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
-}
-var CALL_LIMIT_MINUTES = CALL_LIMIT_MS / 6e4;
-function refusedCallError(state2, props, binding, method) {
-  return state2 === "overtime" ? new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has run longer than the call time limit of ${CALL_LIMIT_MINUTES} minutes. Split long work into shorter calls.`) : new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has ended. Use ctx.env of the call that is running.`);
-}
-async function admit(env, props, binding, method) {
-  allow(props, binding, method);
-  const state2 = typeof props.call === "string" ? await plugins(env, props.plugin).callState(props.call) : "ended";
-  if (state2 !== "running") {
-    await logRefusal(env, props.plugin, binding, method, state2);
-    throw refusedCallError(state2, props, binding, method);
-  }
-}
-var STUB_REFUSED_KIND = "stub.refused";
-var REFUSAL_REASON = {
-  ended: "it used a stub from a call that had already ended, so nothing was done. The plugin's code kept ctx.env for later or did not await a stub call.",
-  overtime: `its call had run longer than the call time limit of ${CALL_LIMIT_MINUTES} minutes, so nothing was done. The plugin's code did too much in one call or waited too long; long work belongs in shorter calls or a workflow.`
-};
-async function logRefusal(env, plugin, binding, method, state2) {
-  try {
-    const db = await database(env);
-    const since = new Date(Date.now() - 6e4).toISOString();
-    if (await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = ? AND at > ? LIMIT 1").bind(plugin, STUB_REFUSED_KIND, since).first()) return;
-    await pluginLog(env, plugin, STUB_REFUSED_KIND, `A call to ${binding}.${method} was refused because ${REFUSAL_REASON[state2]}`, { binding, method, reason: state2 });
-  } catch (err2) {
-    console.error(`could not log a refused stub for ${plugin}: ${errorMessage(err2)}`);
-  }
-}
-async function spy(env, props, binding, method, args) {
-  if (fakeCoreOn(env)) await fakeCore(env).record(props.plugin, binding, method, args);
-}
-var CrmStub = class extends WorkerEntrypoint {
-  // The real business graph in D1 (crm.ts). The source of every write is the
-  // plugin name from props, never from the input.
-  async getContact(id) {
-    await admit(this.env, this.ctx.props, "CRM", "getContact");
-    await spy(this.env, this.ctx.props, "CRM", "getContact", [id]);
-    return getContact(this.env, id);
-  }
-  async findContacts(query) {
-    await admit(this.env, this.ctx.props, "CRM", "findContacts");
-    await spy(this.env, this.ctx.props, "CRM", "findContacts", [query ?? null]);
-    return findContacts(this.env, query);
-  }
-  // One search over tags, contact fields and timeline entries: ids and a
-  // count, never the people (contact-search.ts).
-  async searchContacts(search) {
-    await admit(this.env, this.ctx.props, "CRM", "searchContacts");
-    await spy(this.env, this.ctx.props, "CRM", "searchContacts", [search ?? null]);
-    return searchContacts(this.env, search, { plugin: this.ctx.props.plugin, timeline: this.ctx.props.methods.includes("getHistory") });
-  }
-  async upsertContact(input2) {
-    await admit(this.env, this.ctx.props, "CRM", "upsertContact");
-    await spy(this.env, this.ctx.props, "CRM", "upsertContact", [input2]);
-    return upsertContact(this.env, this.ctx.props.plugin, input2, this.ctx.props.cause);
-  }
-  async getHistory(contactId, options) {
-    await admit(this.env, this.ctx.props, "CRM", "getHistory");
-    await spy(this.env, this.ctx.props, "CRM", "getHistory", [contactId, options ?? null]);
-    return getHistory(this.env, contactId, options);
-  }
-  async appendHistory(contactId, entry) {
-    await admit(this.env, this.ctx.props, "CRM", "appendHistory");
-    await spy(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
-    return appendHistory(this.env, this.ctx.props.plugin, contactId, entry, this.ctx.props.cause);
-  }
-  // crm.fields.write: only the fields the installed manifest declares, under
-  // this plugin's name (contact-fields.ts).
-  async getContactFields(contactId) {
-    await admit(this.env, this.ctx.props, "CRM", "getContactFields");
-    await spy(this.env, this.ctx.props, "CRM", "getContactFields", [contactId]);
-    return getOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId);
-  }
-  async setContactFields(contactId, values) {
-    await admit(this.env, this.ctx.props, "CRM", "setContactFields");
-    await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
-    return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
-  }
-  // crm.consent.write (issue #342): under the core's consent rules
-  // (consent.ts), and only for the callers consentCallAllowed lets in.
-  async recordConsent(input2) {
-    await admit(this.env, this.ctx.props, "CRM", "recordConsent");
-    consentCallAllowed(this.ctx.props, "recordConsent");
-    await spy(this.env, this.ctx.props, "CRM", "recordConsent", [input2]);
-    return recordByPlugin(this.env, this.ctx.props.plugin, input2);
-  }
-  async withdrawConsent(input2) {
-    await admit(this.env, this.ctx.props, "CRM", "withdrawConsent");
-    consentCallAllowed(this.ctx.props, "withdrawConsent");
-    await spy(this.env, this.ctx.props, "CRM", "withdrawConsent", [input2]);
-    return withdrawByPlugin(this.env, this.ctx.props.plugin, input2);
-  }
-};
-async function installedManifest(env, plugin) {
-  const m = await plugins(env, plugin).manifest();
-  if (!m) throw new Error(`plugin ${plugin} is not installed`);
-  return m;
-}
-var EventsStub = class extends WorkerEntrypoint {
-  async emit(type, payload) {
-    await admit(this.env, this.ctx.props, "EVENTS", "emit");
-    if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
-    const schema = this.ctx.props.emitSchemas[type];
-    if (schema !== void 0) {
-      const errors = validateSchema(schema, payload);
-      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e3) => `${e3.path || "/"} ${e3.message}`).join("; ")}`);
-    }
-    await spy(this.env, this.ctx.props, "EVENTS", "emit", [type, payload]);
-    const r3 = await emitEvent(this.env, this.ctx.props.plugin, type, payload, this.ctx.props.plugin, this.ctx.props.cause);
-    if (r3.cut) throw new Error(r3.cut);
-    return { eventId: r3.eventId };
-  }
-};
-var WorkflowsStub = class extends WorkerEntrypoint {
-  // Only workflows the manifest declares; the steps come from the manifest
-  // the stub was minted for, never from the plugin's call.
-  async start(name, input2, options) {
-    await admit(this.env, this.ctx.props, "WORKFLOWS", "start");
-    await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input2, options ?? null]);
-    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input2, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null);
-  }
-  // Only this plugin's own runs.
-  async get(instanceId) {
-    await admit(this.env, this.ctx.props, "WORKFLOWS", "get");
-    const r3 = await runStatus(this.env, this.ctx.props.plugin, instanceId);
-    if (!r3) return null;
-    return { instanceId: r3.instanceId, workflow: r3.workflow, state: r3.state, startedAt: r3.startedAt };
-  }
-  async cancel(instanceId) {
-    await admit(this.env, this.ctx.props, "WORKFLOWS", "cancel");
-    await cancelRun(this.env, this.ctx.props.plugin, instanceId);
-  }
-};
-var ApprovalsStub = class extends WorkerEntrypoint {
-  // Checked at creation: item kinds and fields, same-origin assets, and an
-  // approver who is an active workspace user (assets.ts).
-  async request(request) {
-    await admit(this.env, this.ctx.props, "APPROVALS", "request");
-    const r3 = await checkApprovalRequest(this.env, request);
-    return approvalQueue(this.env).create({
-      plugin: this.ctx.props.plugin,
-      scope: "approvals.request",
-      title: r3.title,
-      request: { title: r3.title, items: r3.items },
-      approver: r3.approver,
-      // Issue #27: the person who ran the action is the requester; it
-      // does not decide who may approve (issue #213).
-      requestedBy: this.ctx.props.actor ?? null,
-      expiresInMs: r3.expiresInMs
-    });
-  }
-  // Only approvals this plugin's own calls created; not the kernel's install
-  // and upgrade tickets, and nothing of other plugins.
-  async get(approvalId) {
-    await admit(this.env, this.ctx.props, "APPROVALS", "get");
-    const a2 = await approvalQueue(this.env).get(approvalId);
-    return a2 && a2.plugin === this.ctx.props.plugin && !isKernelScope(a2.scope) ? toStatus(a2) : null;
-  }
-  async list(filter) {
-    await admit(this.env, this.ctx.props, "APPROVALS", "list");
-    const rows = await approvalQueue(this.env).list({ plugin: this.ctx.props.plugin, state: filter?.state, limit: filter?.limit, pluginCreated: true });
-    return rows.map(toStatus);
-  }
-};
-var GateStub = class extends WorkerEntrypoint {
-  runBy() {
-    return this.ctx.props.actor ?? this.ctx.props.startedBy ?? null;
-  }
-  // Asks for one approval of an item of this plugin's approvable kinds.
-  async ask(request) {
-    await admit(this.env, this.ctx.props, "GATE", "ask");
-    await spy(this.env, this.ctx.props, "GATE", "ask", [request]);
-    return askItem(this.env, this.ctx.props.plugin, request, this.runBy());
-  }
-  // One email to one contact under an approved item. The form post that
-  // fired an item's trigger comes from this call's cause, never from the
-  // input.
-  async send(request) {
-    await admit(this.env, this.ctx.props, "GATE", "send");
-    await spy(this.env, this.ctx.props, "GATE", "send", [request]);
-    return sendUnder(this.env, this.ctx.props.plugin, request, this.ctx.props.cause);
-  }
-  async status(item) {
-    await admit(this.env, this.ctx.props, "GATE", "status");
-    return itemStatus(this.env, this.ctx.props.plugin, item);
-  }
-  async publish(request) {
-    await admit(this.env, this.ctx.props, "GATE", "publish");
-    await spy(this.env, this.ctx.props, "GATE", "publish", [request]);
-    return askPublish(this.env, this.ctx.props.plugin, request, this.runBy());
-  }
-  async unpublish(path) {
-    await admit(this.env, this.ctx.props, "GATE", "unpublish");
-    await spy(this.env, this.ctx.props, "GATE", "unpublish", [path]);
-    return unpublishPage(this.env, String(path), this.ctx.props.plugin, `plugin ${this.ctx.props.plugin}`);
-  }
-};
-var HttpStub = class extends WorkerEntrypoint {
-  async get(request) {
-    await admit(this.env, this.ctx.props, "HTTP", "get");
-    const req = { url: request?.url, method: "GET", headers: request?.headers, credential: request?.credential };
-    return gatewayFetch(this.env, this.ctx.props.plugin, this.ctx.props.http, req);
-  }
-  // Gated (http.write requires approval): check and normalize it, queue
-  // exactly the request that will be sent, send nothing.
-  async send(request) {
-    await admit(this.env, this.ctx.props, "HTTP", "send");
-    if (!["POST", "PUT", "PATCH", "DELETE"].includes(request?.method)) throw new Error("method must be POST, PUT, PATCH or DELETE");
-    if (typeof request.purpose !== "string" || request.purpose === "") throw new Error("purpose is required");
-    const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
-    return queueSend(this.env, {
-      plugin: this.ctx.props.plugin,
-      scope: "http.write",
-      title: `${prepared.method} ${prepared.url}`,
-      request: { ...prepared, purpose: request.purpose },
-      runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null
-    });
-  }
-};
-async function storeCall(fn) {
-  try {
-    return await fn();
-  } catch (err2) {
-    if (err2 instanceof ThingError) throw new Error(`${err2.code}: ${err2.message}`);
-    throw err2;
-  }
-}
-var StoreStub = class extends WorkerEntrypoint {
-  async plain(t4) {
-    const kind = await kindNamed(this.env, t4.kind);
-    let canReadMedia = kind.owner === this.ctx.props.plugin;
-    if (!canReadMedia) {
-      const m = await plugins(this.env, this.ctx.props.plugin).manifest();
-      canReadMedia = !!m && effectiveScopes(m.scopes).includes("media.read");
-    }
-    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind, this.ctx.props.plugin, canReadMedia), revision: t4.revision, updatedAt: t4.updatedAt };
-  }
-  async list(kind, options) {
-    await admit(this.env, this.ctx.props, "STORE", "list");
-    await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
-    const problem = listOptionsProblem(options);
-    if (problem) throw new Error(`store.list-options: ${problem}`);
-    return storeCall(async () => {
-      await kindNamed(this.env, kind);
-      const r3 = await listThings(this.env, kind, { order: "updated", ...options ?? {}, limit: Math.min(options?.limit ?? 50, 100) });
-      const shown = [];
-      for (const t4 of r3.things) shown.push(await this.plain(t4));
-      return { things: shown, next: r3.next };
-    });
-  }
-  async get(kind, id) {
-    await admit(this.env, this.ctx.props, "STORE", "get");
-    await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
-    const t4 = await getThing(this.env, id, kind);
-    return t4 ? this.plain(t4) : null;
-  }
-  async save(kind, input2) {
-    await admit(this.env, this.ctx.props, "STORE", "save");
-    await spy(this.env, this.ctx.props, "STORE", "save", [kind, input2]);
-    const m = await installedManifest(this.env, this.ctx.props.plugin);
-    return storeCall(async () => this.plain(await saveThing(this.env, kind, input2 ?? {}, { kind: "plugin", manifest: m })));
-  }
-  async delete(kind, id) {
-    await admit(this.env, this.ctx.props, "STORE", "delete");
-    await spy(this.env, this.ctx.props, "STORE", "delete", [kind, id]);
-    const m = await installedManifest(this.env, this.ctx.props.plugin);
-    await storeCall(() => removeThing(this.env, kind, id, { kind: "plugin", manifest: m }));
-  }
-};
-async function activityCall(fn) {
-  try {
-    return await fn();
-  } catch (err2) {
-    if (err2 instanceof ActivityInputError) throw new Error(`ACTIVITY: ${err2.message}`);
-    throw err2;
-  }
-}
-var ActivityStub = class extends WorkerEntrypoint {
-  async start(work) {
-    await admit(this.env, this.ctx.props, "ACTIVITY", "start");
-    await spy(this.env, this.ctx.props, "ACTIVITY", "start", [work ?? null]);
-    return activityCall(() => startActivity(this.env, this.ctx.props.plugin, work, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null));
-  }
-  async progress(handle, progress) {
-    await admit(this.env, this.ctx.props, "ACTIVITY", "progress");
-    await spy(this.env, this.ctx.props, "ACTIVITY", "progress", [handle, progress ?? null]);
-    await activityCall(() => progressActivity(this.env, this.ctx.props.plugin, handle, progress));
-  }
-  async finish(handle, result) {
-    await admit(this.env, this.ctx.props, "ACTIVITY", "finish");
-    await spy(this.env, this.ctx.props, "ACTIVITY", "finish", [handle, result ?? null]);
-    await activityCall(() => finishActivity(this.env, this.ctx.props.plugin, handle, result));
-  }
-};
-async function mediaCall(fn) {
-  try {
-    return await fn();
-  } catch (err2) {
-    if (err2 instanceof MediaInputError) throw new Error(`MEDIA: ${err2.message}`);
-    throw err2;
-  }
-}
-var MediaStub = class extends WorkerEntrypoint {
-  async list(options) {
-    await admit(this.env, this.ctx.props, "MEDIA", "list");
-    await spy(this.env, this.ctx.props, "MEDIA", "list", [options ?? null]);
-    return mediaCall(() => listFiles(this.env, options ?? {}));
-  }
-  async get(id) {
-    await admit(this.env, this.ctx.props, "MEDIA", "get");
-    await spy(this.env, this.ctx.props, "MEDIA", "get", [id]);
-    return getFile(this.env, String(id));
-  }
-  async import(request) {
-    await admit(this.env, this.ctx.props, "MEDIA", "import");
-    await spy(this.env, this.ctx.props, "MEDIA", "import", [request ?? null]);
-    return mediaCall(() => importFile(this.env, this.ctx.props.plugin, this.ctx.props.http, request));
-  }
-  // media.fields (issue #295): only the file fields the installed manifest
-  // declares, under this plugin's name (file-fields.ts).
-  async getFileFields(fileId) {
-    await admit(this.env, this.ctx.props, "MEDIA", "getFileFields");
-    await spy(this.env, this.ctx.props, "MEDIA", "getFileFields", [fileId]);
-    return mediaCall(async () => getOwnFileFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), fileId));
-  }
-  async setFileFields(fileId, values) {
-    await admit(this.env, this.ctx.props, "MEDIA", "setFileFields");
-    await spy(this.env, this.ctx.props, "MEDIA", "setFileFields", [fileId, values]);
-    return mediaCall(async () => setFileFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), fileId, values, null));
-  }
-};
-
-// worker/kernel/preview.ts
-import { WorkerEntrypoint as WorkerEntrypoint2 } from "cloudflare:workers";
-var PREVIEW_TTL_MS = 60 * 60 * 1e3;
-var PREVIEW_PREFIX = "preview:";
-var previewName = (id) => `${PREVIEW_PREFIX}${id}`;
-var PREVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var isPreviewId = (id) => typeof id === "string" && PREVIEW_ID.test(id);
-var previewSupervisor = (env, id) => env.PLUGINS.getByName(previewName(id));
-var PREVIEW_STUB_CLASSES = {
-  CRM: "PreviewCrmStub",
-  EVENTS: "PreviewEventsStub",
-  WORKFLOWS: "PreviewWorkflowsStub",
-  APPROVALS: "PreviewApprovalsStub",
-  GATE: "PreviewGateStub",
-  HTTP: "PreviewHttpStub",
-  STORE: "PreviewStoreStub",
-  ACTIVITY: "PreviewActivityStub",
-  MEDIA: "PreviewMediaStub"
-};
-var PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver are checked for shape only; they are looked up when the installed plugin makes the request.";
-var PREVIEW_MADE_ID = /^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function previewContactExists(sql, id) {
-  previewTables(sql);
-  return sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length > 0;
-}
-function previewFileExists(sql, id) {
-  previewTables(sql);
-  return sql.exec("SELECT 1 FROM _os_pv_files WHERE id = ?", id).toArray().length > 0;
-}
-function previewTables(sql) {
-  sql.exec(`
-    CREATE TABLE IF NOT EXISTS _os_pv_contacts (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, notes TEXT, tags TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
-    CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS _os_pv_consents (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, basis TEXT NOT NULL, address TEXT, text TEXT, source TEXT NOT NULL, at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
-  `);
-}
-var wrap2 = (text2) => text2 === null ? null : { kind: "untrusted_text", text: text2, source: "plugin" };
-var contact = (r3) => ({ id: r3.id, name: wrap2(r3.name), email: r3.email, phone: r3.phone, notes: wrap2(r3.notes), tags: JSON.parse(r3.tags), createdAt: r3.created_at, updatedAt: r3.updated_at });
-var history = (r3) => ({
-  id: r3.id,
-  contactId: r3.contact_id,
-  source: r3.source,
-  kind: r3.kind,
-  summary: { kind: "untrusted_text", text: r3.summary, source: "plugin" },
-  data: r3.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r3.data), source: "plugin" },
-  at: r3.at
-});
-var obj2 = (v, what) => {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what} must be an object`);
-  return v;
-};
-var bad14 = (m) => {
-  throw new Error(m);
-};
-var limitOf = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50;
-var previewTicket = () => ({ status: "pending_approval", approvalId: `preview-${crypto.randomUUID()}` });
-function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = [], fileFields = []) {
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const result = run();
-  sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
-  return result;
-  function run() {
-    const key = `${binding}.${method}`;
-    switch (key) {
-      case "CRM.getContact": {
-        const r3 = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", String(args[0])).toArray()[0];
-        return r3 ? contact(r3) : null;
-      }
-      case "CRM.findContacts": {
-        const q = obj2(args[0] ?? {}, "query");
-        const rows = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY updated_at DESC").toArray();
-        const email = q.email !== void 0 ? normalizeEmail(q.email) : void 0;
-        const phone = q.phone !== void 0 ? normalizePhone(q.phone) : void 0;
-        const text2 = typeof q.text === "string" ? q.text.toLowerCase() : void 0;
-        return rows.filter((r3) => (email === void 0 || r3.email === email) && (phone === void 0 || r3.phone === phone) && (text2 === void 0 || `${r3.name ?? ""} ${r3.email ?? ""}`.toLowerCase().includes(text2))).slice(0, limitOf(q.limit)).map(contact);
-      }
-      // As the real CRM: matched by `id` when given (one of this preview's
-      // own contacts), else by email, then phone; null clears name, notes
-      // or phone.
-      case "CRM.upsertContact": {
-        const input2 = obj2(args[0], "input");
-        for (const k2 of Object.keys(input2)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k2)) throw new Error(`unknown field ${k2}`);
-        const id = input2.id === void 0 ? void 0 : typeof input2.id === "string" && input2.id.trim() !== "" && input2.id.length <= 100 ? input2.id.trim() : bad14("id must be a contact id");
-        const email = input2.email !== void 0 && input2.email !== "" ? normalizeEmail(input2.email) : null;
-        if (input2.email !== void 0 && input2.email !== "" && !email) throw new Error("email is not a valid address");
-        const phone = input2.phone !== void 0 && input2.phone !== null ? normalizePhone(input2.phone) : null;
-        if (input2.phone !== void 0 && input2.phone !== null && !phone) throw new Error("phone must be 7 to 15 digits");
-        if (id === void 0 && !email && !phone) throw new Error("a contact needs an email or a phone");
-        const byEmail = email ? sql.exec("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : void 0;
-        const byPhone = phone ? sql.exec("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : void 0;
-        let found = byEmail ?? byPhone;
-        if (id !== void 0) {
-          found = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", id).toArray()[0] ?? bad14("no such contact");
-          if (byEmail && byEmail.id !== id) bad14("another contact has this email");
-          if (byPhone && byPhone.id !== id) bad14("another contact has this phone");
-        } else if (byEmail && byPhone && byEmail.id !== byPhone.id) bad14("the email and the phone belong to two different contacts");
-        const tags = [.../* @__PURE__ */ new Set([...found ? JSON.parse(found.tags) : [], ...input2.tags ?? []])].filter((t4) => !(input2.removeTags ?? []).includes(t4));
-        if (found) {
-          const next2 = {
-            name: input2.name === null ? null : input2.name ?? found.name,
-            email: email ?? found.email,
-            phone: input2.phone === null ? null : phone ?? found.phone,
-            notes: input2.notes === null ? null : input2.notes ?? found.notes
-          };
-          if (next2.email === null && next2.phone === null) bad14("a contact needs an email or a phone");
-          sql.exec("UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?", next2.name, next2.email, next2.phone, next2.notes, JSON.stringify(tags), now, found.id);
-          return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", found.id).one()), created: false };
-        }
-        const made = crypto.randomUUID();
-        sql.exec("INSERT INTO _os_pv_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", made, input2.name ?? null, email, phone, input2.notes ?? null, JSON.stringify(tags), now, now);
-        return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", made).one()), created: true };
-      }
-      case "CRM.appendHistory": {
-        const contactId = String(args[0]);
-        const entry = obj2(args[1], "entry");
-        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", contactId).toArray().length === 0) throw new Error(`contact ${contactId} does not exist`);
-        if (typeof entry.kind !== "string" || typeof entry.summary !== "string" || entry.summary === "") throw new Error("an entry needs kind and summary");
-        const id = crypto.randomUUID();
-        sql.exec("INSERT INTO _os_pv_timeline (id, contact_id, source, kind, summary, data, at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, contactId, plugin, entry.kind, entry.summary, entry.data === void 0 ? null : JSON.stringify(entry.data), entry.at ?? now);
-        return history(sql.exec("SELECT * FROM _os_pv_timeline WHERE id = ?", id).one());
-      }
-      case "CRM.getHistory": {
-        const o3 = args[1] ?? {};
-        return sql.exec("SELECT * FROM _os_pv_timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ?", String(args[0]), limitOf(o3.limit)).toArray().map(history);
-      }
-      // The real search's checks (contact-search.ts parseSearch), applied
-      // to the preview's stand-in contacts, their fields and their timeline.
-      // Another plugin's contact field is not looked up (a preview reads no
-      // real registry or values), so a condition on one matches no one.
-      case "CRM.searchContacts": {
-        const own = new Map(fields2.map((f3) => [`${plugin}.${f3.name}`, f3]));
-        const spec = parseSearch(args[0] ?? {}, (key2) => own.get(key2) ?? (key2.startsWith(`${plugin}.`) ? void 0 : null), { timeline: effectiveScopes(scopes).includes("crm.timeline.read") });
-        const matched = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY id").toArray().filter(
-          (r3) => matchesSearch(
-            spec,
-            { email: r3.email, phone: r3.phone, tags: JSON.parse(r3.tags), createdAt: r3.created_at },
-            (p) => p === plugin ? previewFields(r3.id) : {},
-            sql.exec("SELECT * FROM _os_pv_timeline WHERE contact_id = ?", r3.id).toArray()
-          )
-        ).map((r3) => r3.id);
-        return { ids: matched.slice(0, spec.limit), count: matched.length, more: matched.length > spec.limit };
-      }
-      // The same field checks as the real CRM
-      // (contactFieldProblem), against the previewed manifest.
-      case "CRM.getContactFields": {
-        const id = String(args[0]);
-        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) return null;
-        return previewFields(id);
-      }
-      case "CRM.setContactFields": {
-        const id = String(args[0]);
-        const values = obj2(args[1], "values");
-        if (Object.keys(values).length === 0) throw new Error("values names no field");
-        for (const [name, v] of Object.entries(values)) {
-          const decl = fields2.find((f3) => f3.name === name);
-          if (!decl) throw new Error(`${name} is not one of the contact fields this plugin declares (${fields2.map((f3) => f3.name).join(", ") || "none"})`);
-          const problem = v === null ? null : contactFieldProblem(decl, v);
-          if (problem) throw new Error(problem);
-        }
-        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) throw new Error(`contact ${id} does not exist`);
-        for (const [name, v] of Object.entries(values)) {
-          if (v === null) sql.exec("DELETE FROM _os_pv_fields WHERE contact_id = ? AND field = ?", id, name);
-          else sql.exec("INSERT OR REPLACE INTO _os_pv_fields (contact_id, field, value) VALUES (?, ?, ?)", id, name, JSON.stringify(v));
-        }
-        return previewFields(id);
-      }
-      // Issue #342: the real input checks (consent-input.ts), on this
-      // preview's own contacts only; a real contact id is unknown here. A
-      // stop recorded in the preview is never lifted by it, and consent
-      // needs the contact's email address, as for the real CRM; the lists
-      // a preview cannot read (suppression, do-not-contact) are not checked.
-      case "CRM.recordConsent":
-      case "CRM.withdrawConsent": {
-        const agreed = method === "recordConsent" ? pluginConsentInput(args[0], true) : null;
-        const i4 = agreed ?? pluginConsentInput(args[0], false);
-        const c2 = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", i4.contactId).toArray()[0];
-        if (!c2) throw new Error(`contact ${i4.contactId} does not exist in this preview: a preview records consent only for contacts it made`);
-        const id = `preview-${crypto.randomUUID()}`;
-        if (!agreed) {
-          sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'withdrawn', ?, NULL, ?, ?)", id, c2.id, c2.email, i4.source, now);
-          return { state: "withdrawn", consentId: id };
-        }
-        const last = sql.exec("SELECT basis FROM _os_pv_consents WHERE contact_id = ? ORDER BY seq DESC LIMIT 1", c2.id).toArray()[0];
-        if (last?.basis === "withdrawn") return { state: "not-recorded", reason: PLUGIN_NO_LIFT };
-        if (!c2.email) return { state: "not-recorded", reason: NO_ADDRESS };
-        sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'express', ?, ?, ?, ?)", id, c2.id, c2.email, agreed.text, agreed.source, now);
-        return { state: "recorded", consentId: id };
-      }
-      case "EVENTS.emit":
-        return { eventId: `preview-${crypto.randomUUID()}` };
-      case "WORKFLOWS.start":
-        return { instanceId: `preview-${crypto.randomUUID()}` };
-      case "WORKFLOWS.get":
-        return null;
-      case "WORKFLOWS.cancel":
-        return null;
-      case "GATE.ask":
-      case "GATE.publish":
-      case "APPROVALS.request":
-      case "HTTP.send":
-        return previewTicket();
-      // A preview approves nothing: a send is recorded, and nothing goes.
-      case "GATE.send":
-        return { sendId: `preview-${crypto.randomUUID()}`, status: "skipped", reason: "A preview sends nothing." };
-      case "GATE.status":
-        return null;
-      case "GATE.unpublish":
-        return false;
-      case "APPROVALS.get":
-        return null;
-      case "APPROVALS.list":
-        return [];
-      // STORE: a preview reads nothing real and keeps nothing. Its list
-      // options (where, linkedTo) are checked like a real list's.
-      case "STORE.list": {
-        const problem = listOptionsProblem(args[1]);
-        if (problem) throw new Error(`store.list-options: ${problem}`);
-        return { things: [], next: null };
-      }
-      case "STORE.get":
-        return null;
-      case "STORE.save": {
-        const input2 = args[1] ?? {};
-        return { id: typeof input2.id === "string" ? input2.id : `preview-${crypto.randomUUID()}`, kind: String(args[0]), owner: plugin, name: typeof input2.name === "string" ? input2.name : "", data: input2.data ?? {}, revision: 1, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-      }
-      case "STORE.delete":
-        return null;
-      // ACTIVITY: the report is recorded; nothing is shown anywhere.
-      case "ACTIVITY.start":
-        return `preview-${crypto.randomUUID()}`;
-      case "ACTIVITY.progress":
-      case "ACTIVITY.finish":
-        return null;
-      // MEDIA: no real file is read, fetched or stored.
-      case "MEDIA.list":
-        return { files: [], next: null };
-      case "MEDIA.get":
-        return null;
-      // Issue #295: no real file is read, so a file has no values ({}); a write
-      // is checked against the previewed declarations (fileFieldProblem)
-      // and stores nothing.
-      case "MEDIA.getFileFields":
-        return {};
-      case "MEDIA.setFileFields": {
-        const values = obj2(args[1], "values");
-        if (Object.keys(values).length === 0) throw new Error("values names no field");
-        const out = {};
-        for (const [name, v] of Object.entries(values)) {
-          const decl = fileFields.find((f3) => f3.name === name);
-          if (!decl) throw new Error(`${name} is not one of the file fields ${plugin} declares (${fileFields.map((f3) => f3.name).join(", ") || "none"})`);
-          const problem = v === null ? null : fileFieldProblem(decl, v);
-          if (problem) throw new Error(problem);
-          if (v !== null) out[name] = v;
-        }
-        return out;
-      }
-      case "MEDIA.import": {
-        const r3 = args[0] ?? {};
-        const name = (r3.name ?? new URL(r3.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
-        const id = crypto.randomUUID();
-        sql.exec("INSERT INTO _os_pv_files (id, name) VALUES (?, ?)", id, name);
-        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r3.url, addedBy: null, addedAt: now, previewUrl: "", version: 1, publicPath: `/_os/m/${id}/v1/${name}`, public: false, preview: "A preview fetches and stores nothing." };
-      }
-      default:
-        throw new Error(`${key} is not available in a preview`);
-    }
-  }
-  function previewFields(id) {
-    return Object.fromEntries(sql.exec("SELECT field, value FROM _os_pv_fields WHERE contact_id = ? ORDER BY field", id).toArray().map((r3) => [r3.field, JSON.parse(r3.value)]));
-  }
-}
-function previewEffects(sql, afterSeq = 0) {
-  return sql.exec("SELECT * FROM _os_pv_effects WHERE seq > ? ORDER BY seq LIMIT 200", afterSeq).toArray().map((r3) => ({ seq: r3.seq, binding: r3.binding, method: r3.method, args: JSON.parse(r3.args), result: JSON.parse(r3.result), at: r3.at }));
-}
-var PreviewStub = class extends WorkerEntrypoint2 {
-  op(binding, method, args) {
-    allow(this.ctx.props, binding, method);
-    return this.env.PLUGINS.getByName(this.ctx.props.preview).previewCall(binding, method, args, this.ctx.props.call);
-  }
-};
-var PreviewCrmStub = class extends PreviewStub {
-  getContact(id) {
-    return this.op("CRM", "getContact", [id]);
-  }
-  findContacts(query) {
-    return this.op("CRM", "findContacts", [query ?? {}]);
-  }
-  upsertContact(input2) {
-    return this.op("CRM", "upsertContact", [input2]);
-  }
-  getHistory(contactId, options) {
-    return this.op("CRM", "getHistory", [contactId, options ?? {}]);
-  }
-  appendHistory(contactId, entry) {
-    return this.op("CRM", "appendHistory", [contactId, entry]);
-  }
-  searchContacts(search) {
-    return this.op("CRM", "searchContacts", [search]);
-  }
-  getContactFields(contactId) {
-    return this.op("CRM", "getContactFields", [contactId]);
-  }
-  setContactFields(contactId, values) {
-    return this.op("CRM", "setContactFields", [contactId, values]);
-  }
-  // Issue #342: the same callers as the real stub (stubs.ts), on the
-  // preview's own contacts only.
-  recordConsent(input2) {
-    allow(this.ctx.props, "CRM", "recordConsent");
-    consentCallAllowed(this.ctx.props, "recordConsent");
-    return this.op("CRM", "recordConsent", [input2]);
-  }
-  withdrawConsent(input2) {
-    allow(this.ctx.props, "CRM", "withdrawConsent");
-    consentCallAllowed(this.ctx.props, "withdrawConsent");
-    return this.op("CRM", "withdrawConsent", [input2]);
-  }
-};
-var PreviewEventsStub = class extends PreviewStub {
-  // The same checks as EventsStub.emit; the event is recorded, not stored or
-  // delivered.
-  emit(type, payload) {
-    allow(this.ctx.props, "EVENTS", "emit");
-    if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
-    const schema = this.ctx.props.emitSchemas[type];
-    if (schema !== void 0) {
-      const errors = validateSchema(schema, payload);
-      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e3) => `${e3.path || "/"} ${e3.message}`).join("; ")}`);
-    }
-    return this.op("EVENTS", "emit", [type, payload]);
-  }
-};
-var PreviewWorkflowsStub = class extends PreviewStub {
-  // Checked like a real start (time.ts sleepFromProblem), recorded, never
-  // started.
-  start(name, input2, options) {
-    allow(this.ctx.props, "WORKFLOWS", "start");
-    const wf = this.ctx.props.workflows.find((w) => w.name === name);
-    if (!wf) throw new Error(`workflow ${name} is not declared in the manifest of plugin ${this.ctx.props.plugin}`);
-    if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new Error("input must be an object");
-    const waits = sleepFromProblem(wf.steps, input2);
-    if (waits) throw new Error(waits);
-    return this.op("WORKFLOWS", "start", [name, input2, options ?? null]);
-  }
-  get(instanceId) {
-    return this.op("WORKFLOWS", "get", [instanceId]);
-  }
-  cancel(instanceId) {
-    return this.op("WORKFLOWS", "cancel", [instanceId]);
-  }
-};
-var PreviewApprovalsStub = class extends PreviewStub {
-  // The request's shape is checked as a real one would be, then recorded. No
-  // ticket is created. Asset ids and the approver are not looked up: a
-  // preview reads nothing from the real assets or users tables (issue #27),
-  // so the recorded effect says the lookups were skipped.
-  request(request) {
-    allow(this.ctx.props, "APPROVALS", "request");
-    const r3 = checkApprovalShape(request);
-    return this.op("APPROVALS", "request", [{ title: r3.title, items: r3.items, approver: r3.approver, notChecked: PREVIEW_SKIPPED_LOOKUPS }]);
-  }
-  get(approvalId) {
-    return this.op("APPROVALS", "get", [approvalId]);
-  }
-  list(filter) {
-    return this.op("APPROVALS", "list", [filter ?? null]);
-  }
-};
-var PreviewGateStub = class extends PreviewStub {
-  ask(request) {
-    return this.op("GATE", "ask", [request]);
-  }
-  send(request) {
-    return this.op("GATE", "send", [request]);
-  }
-  status(item) {
-    return this.op("GATE", "status", [item]);
-  }
-  publish(request) {
-    return this.op("GATE", "publish", [request]);
-  }
-  unpublish(path) {
-    return this.op("GATE", "unpublish", [path]);
-  }
-};
-var PreviewHttpStub = class extends PreviewStub {
-  // No network in a preview, not even reads.
-  get(_request) {
-    allow(this.ctx.props, "HTTP", "get");
-    return Promise.reject(new Error("HTTP.get is not available in a preview: nothing leaves the preview"));
-  }
-  // Checked like a real send (host allowlist, credential names), recorded,
-  // never sent.
-  send(request) {
-    allow(this.ctx.props, "HTTP", "send");
-    const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
-    return this.op("HTTP", "send", [{ ...prepared, purpose: request?.purpose }]);
-  }
-};
-var PreviewStoreStub = class extends PreviewStub {
-  list(kind, options) {
-    return this.op("STORE", "list", [kind, options ?? {}]);
-  }
-  get(kind, id) {
-    return this.op("STORE", "get", [kind, id]);
-  }
-  save(kind, input2) {
-    return this.op("STORE", "save", [kind, input2]);
-  }
-  delete(kind, id) {
-    return this.op("STORE", "delete", [kind, id]);
-  }
-};
-var PreviewActivityStub = class extends PreviewStub {
-  start(work) {
-    return this.op("ACTIVITY", "start", [work ?? null]);
-  }
-  progress(handle, progress) {
-    return this.op("ACTIVITY", "progress", [handle, progress ?? null]);
-  }
-  finish(handle, result) {
-    return this.op("ACTIVITY", "finish", [handle, result ?? null]);
-  }
-};
-var PreviewMediaStub = class extends PreviewStub {
-  list(options) {
-    return this.op("MEDIA", "list", [options ?? null]);
-  }
-  get(id) {
-    return this.op("MEDIA", "get", [id]);
-  }
-  getFileFields(fileId) {
-    return this.op("MEDIA", "getFileFields", [fileId]);
-  }
-  setFileFields(fileId, values) {
-    return this.op("MEDIA", "setFileFields", [fileId, values]);
-  }
-  import(request) {
-    allow(this.ctx.props, "MEDIA", "import");
-    const { url } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, { url: request?.url, method: "GET" });
-    return this.op("MEDIA", "import", [{ url, ...request?.name !== void 0 ? { name: request.name } : {} }]);
-  }
-};
-
-// worker/kernel/experience.ts
-var ANY = ["owner", "marketer", "staff"];
-var EXPERIENCE_OPS = {
-  "MEDIA.list": { binding: "MEDIA", method: "list", roles: ANY },
-  "MEDIA.get": { binding: "MEDIA", method: "get", roles: ANY },
-  "MEDIA.getFileFields": { binding: "MEDIA", method: "getFileFields", roles: ANY },
-  "CRM.getContact": { binding: "CRM", method: "getContact", roles: ANY },
-  "CRM.findContacts": { binding: "CRM", method: "findContacts", roles: ANY },
-  "CRM.searchContacts": { binding: "CRM", method: "searchContacts", roles: ANY },
-  "CRM.getContactFields": { binding: "CRM", method: "getContactFields", roles: ANY },
-  "CRM.getHistory": { binding: "CRM", method: "getHistory", roles: ANY },
-  "STORE.list": { binding: "STORE", method: "list", roles: ANY },
-  "STORE.get": { binding: "STORE", method: "get", roles: ANY },
-  "GATE.status": { binding: "GATE", method: "status", roles: ANY }
-};
-var isExperienceOp = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
-var EXPERIENCE_WRITES = { "CRM.updateContact": { mount: "contact.editor", scope: "crm.contacts.write" } };
-var isExperienceWrite = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_WRITES, op);
-var MAX_CHANNEL_ARGS = 4;
-var MAX_CHANNEL_BODY = 16 * 1024;
-function parseChannelCall(body) {
-  if (JSON.stringify(body).length > MAX_CHANNEL_BODY) return `A call is at most ${MAX_CHANNEL_BODY} bytes.`;
-  if (body.action !== void 0) {
-    if (typeof body.action !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(body.action)) return "action must be the name of one of the plugin's actions.";
-    const input2 = body.input ?? {};
-    if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return "input must be an object.";
-    return { kind: "action", name: body.action, input: input2 };
-  }
-  if (body.write !== void 0) {
-    if (!isExperienceWrite(body.write)) return `write must be one of ${Object.keys(EXPERIENCE_WRITES).join(", ")}.`;
-    if (typeof body.target !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(body.target)) return "target must be the id of the item the editor was opened on.";
-    const input2 = body.input ?? {};
-    if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return "input must be an object.";
-    return { kind: "write", op: body.write, target: body.target, input: input2 };
-  }
-  if (!isExperienceOp(body.op)) return `op must be one of ${Object.keys(EXPERIENCE_OPS).join(", ")}.`;
-  const args = body.args ?? [];
-  if (!Array.isArray(args) || args.length > MAX_CHANNEL_ARGS) return `args must be a list of at most ${MAX_CHANNEL_ARGS} values.`;
-  return { kind: "read", op: body.op, args };
-}
-function channelRefusal(m, experience, call, role) {
-  const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
-  if (!e3) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
-  if (call.kind === "action") {
-    if (!(e3.actions ?? []).includes(call.name)) return { status: 403, code: "experience.action", message: `The experience ${experience} may not run the action ${call.name}: the manifest does not list it for this experience.` };
-    const def = m.actions.find((a2) => a2.name === call.name);
-    if (def?.roles !== void 0 && !def.roles.includes(role)) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
-    return null;
-  }
-  if (call.kind === "write") {
-    const w = EXPERIENCE_WRITES[call.op];
-    if (e3.mount !== w.mount) return { status: 403, code: "experience.write", message: `The experience ${experience} is not an editor that may use ${call.op} (it is ${e3.mount}).` };
-    if (!effectiveScopes(m.scopes).includes(w.scope)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold ${w.scope}, which ${call.op} needs.` };
-    return null;
-  }
-  const op = EXPERIENCE_OPS[call.op];
-  if (!readOnlyBindings(m.scopes)[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
-  if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
-  return null;
-}
-var READ_SCOPES = new Set(SCOPES.filter((s3) => s3.effect === "read" && s3.binding !== "HTTP").map((s3) => s3.name));
-var READ_HALVES = {
-  "gate.send": ["GATE", "status"],
-  "crm.fields.write": ["CRM", "getContactFields"],
-  "media.fields": ["MEDIA", "getFileFields"]
-};
-function readOnlyBindings(scopes) {
-  const held = effectiveScopes(scopes);
-  const out = bindingsFor(held.filter((s3) => READ_SCOPES.has(s3)));
-  for (const s3 of held) {
-    const half = READ_HALVES[s3];
-    if (half) out[half[0]] = [.../* @__PURE__ */ new Set([...out[half[0]] ?? [], half[1]])].sort();
-  }
-  return out;
-}
-var FILE_WRITE_ROLES = ["owner", "marketer"];
-function fileSaveRefusal(m, experience, role) {
-  const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
-  if (!e3) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
-  if (e3.mount !== "file.editor") return { status: 403, code: "experience.write", message: `The experience ${experience} is not a file editor (it is ${e3.mount}), so it cannot save files.` };
-  if (!effectiveScopes(m.scopes).includes("media.write")) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold media.write, so it cannot save files.` };
-  if (!FILE_WRITE_ROLES.includes(role)) return { status: 403, code: "experience.role", message: "Only an Owner or a Marketer saves a new version of a file." };
-  return null;
-}
-var CHANNEL_LIMIT = { calls: 120, windowMs: 6e4 };
-var CallWindow = class {
-  #hits = /* @__PURE__ */ new Map();
-  limit;
-  windowMs;
-  constructor(limit = CHANNEL_LIMIT.calls, windowMs = CHANNEL_LIMIT.windowMs) {
-    this.limit = limit;
-    this.windowMs = windowMs;
-  }
-  // True and counted when `key` has room; false when it is over the limit.
-  admit(key, now = Date.now()) {
-    const since = now - this.windowMs;
-    const kept = (this.#hits.get(key) ?? []).filter((t4) => t4 > since);
-    if (kept.length >= this.limit) {
-      this.#hits.set(key, kept);
-      return false;
-    }
-    kept.push(now);
-    this.#hits.set(key, kept);
-    if (this.#hits.size > 1e3) {
-      for (const [k2, v] of this.#hits) if (!v.some((t4) => t4 > since)) this.#hits.delete(k2);
-    }
-    return true;
-  }
-};
-var EXPERIENCE_BOOTSTRAP = `(function () {
-  "use strict";
-  var w = window;
-  ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "RTCIceTransport", "RTCDtlsTransport", "RTCSctpTransport", "RTCSessionDescription", "RTCIceCandidate"].forEach(function (k) {
-    try { delete w[k]; } catch (e) {}
-    try { Object.defineProperty(w, k, { value: undefined, writable: false, configurable: false }); } catch (e) {}
-  });
-  // A CSP blocks a request, not the name lookup a hint or a refresh starts:
-  // links that ask the browser to reach an address early, and every
-  // <meta http-equiv>, are taken out as they appear, and the setters that
-  // would make one are refused. location itself cannot be frozen (browsers
-  // make it unforgeable); the app's frame-src and its second-load check
-  // stop the navigation.
-  var BAD_REL = /(^|\\s)(preconnect|prefetch|preload|modulepreload|dns-prefetch|prerender)(\\s|$)/i;
-  function bad(n) {
-    if (!n || n.nodeType !== 1) return false;
-    if (n.tagName === "LINK") return BAD_REL.test(n.getAttribute("rel") || "");
-    return n.tagName === "META" && n.hasAttribute("http-equiv");
-  }
-  function scrub(n) {
-    if (!n || n.nodeType !== 1) return;
-    if (bad(n)) { n.remove(); return; }
-    if (n.querySelectorAll) { var list = n.querySelectorAll("link, meta[http-equiv]"); for (var i = 0; i < list.length; i++) if (bad(list[i])) list[i].remove(); }
-  }
-  new MutationObserver(function (records) {
-    records.forEach(function (r) { if (r.type === "attributes") scrub(r.target); else r.addedNodes.forEach(scrub); });
-  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["rel", "http-equiv"] });
-  var setAttr = Element.prototype.setAttribute;
-  Element.prototype.setAttribute = function (name, value) {
-    var n = String(name).toLowerCase();
-    if ((this.tagName === "LINK" && n === "rel" && BAD_REL.test(String(value))) || (this.tagName === "META" && n === "http-equiv")) return;
-    return setAttr.call(this, name, value);
-  };
-  try { Object.defineProperty(HTMLLinkElement.prototype, "rel", { get: function () { return this.getAttribute("rel") || ""; }, set: function (v) { this.setAttribute("rel", v); }, configurable: false }); } catch (e) {}
-  try { Object.defineProperty(HTMLLinkElement.prototype, "relList", { get: function () { return { add: function () {}, remove: function () {}, toggle: function () { return false; }, contains: function () { return false; }, value: "" }; }, configurable: false }); } catch (e) {}
-  try { Object.defineProperty(HTMLMetaElement.prototype, "httpEquiv", { get: function () { return ""; }, set: function () {}, configurable: false }); } catch (e) {}
-  try { Object.defineProperty(w, "open", { value: function () { return null; }, writable: false, configurable: false }); } catch (e) {}
-  var parent = w.parent, token = null, context = null, seq = 0, waits = {}, readyQ = [], held = null;
-  function post(m) { parent.postMessage(m, "*"); }
-  function send(m) { m.token = token; post(m); }
-  function fail(message) {
-    var text = String(message == null ? "" : message).slice(0, 500);
-    if (token === null) { if (held === null) held = text; } else send({ type: "fail", message: text });
-  }
-  w.addEventListener("message", function (e) {
-    if (e.source !== parent) return;
-    var m = e.data;
-    if (!m || typeof m !== "object") return;
-    if (m.type === "init") {
-      if (token !== null || typeof m.token !== "string") return;
-      token = m.token;
-      context = Object.freeze(m.context && typeof m.context === "object" ? m.context : {});
-      if (held !== null) { send({ type: "fail", message: held }); return; }
-      readyQ.splice(0).forEach(function (r) { r(context); });
-      return;
-    }
-    if (token === null || m.token !== token) return;
-    if (m.type === "ping") { send({ type: "pong" }); return; }
-    if (m.type === "result" && typeof m.seq === "number" && waits[m.seq]) {
-      var cb = waits[m.seq];
-      delete waits[m.seq];
-      if (m.ok) cb[0](m.value); else cb[1](new Error(String(m.error || "The call was refused.")));
-    }
-  });
-  w.addEventListener("error", function (e) { fail(e && e.message ? e.message : "The script failed."); });
-  w.addEventListener("unhandledrejection", function (e) { var r = e && e.reason; fail(r && r.message ? r.message : String(r)); });
-  function request(m) {
-    return new Promise(function (resolve, reject) {
-      if (token === null) { reject(new Error("Wait for opensignoff.ready() first.")); return; }
-      m.seq = ++seq;
-      waits[m.seq] = [resolve, reject];
-      send(m);
-    });
-  }
-  var api = Object.freeze({
-    ready: function () { return new Promise(function (r) { if (context) r(context); else readyQ.push(r); }); },
-    call: function (op, args) { return request({ type: "call", op: String(op), args: Array.isArray(args) ? args : [] }); },
-    action: function (name, input) { return request({ type: "action", name: String(name), input: input && typeof input === "object" ? input : {} }); },
-    saveFile: function (data, contentType) {
-      return Promise.resolve(data && typeof data.arrayBuffer === "function" ? data.arrayBuffer() : data).then(function (bytes) {
-        return request({ type: "save", bytes: bytes, contentType: contentType == null ? String((data && data.type) || "") : String(contentType) });
-      });
     },
-    readFile: function () {
-      return request({ type: "file" }).then(function (r) { return new Blob([r.bytes], { type: String(r.contentType || "") }); });
+    {
+      "name": "automationEngagement",
+      "kind": "query",
+      "title": "Automation engagement",
+      "description": "Deliveries, link clicks, bounces and opens recorded for this automation.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
     },
-    updateContact: function (patch) { return request({ type: "update", input: patch && typeof patch === "object" ? patch : {} }); },
-    mergeContacts: function (other) { return request({ type: "merge", other: String(other) }); },
-    open: function (target) { if (token !== null) send({ type: "open", target: target }); },
-    resize: function (height) { if (token !== null) send({ type: "resize", height: Number(height) }); },
-    fail: function (message) { fail(message); }
-  });
-  Object.defineProperty(w, "opensignoff", { value: api, writable: false, configurable: false, enumerable: true });
-  post({ type: "hello" });
-})();`;
-async function scriptHash(text2) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
-  let bin = "";
-  for (const b3 of digest) bin += String.fromCharCode(b3);
-  return `'sha256-${btoa(bin)}'`;
-}
-function experienceCsp(origin, hashes) {
-  return [
-    "sandbox allow-scripts",
-    "default-src 'none'",
-    `script-src ${hashes.join(" ")}`,
-    "style-src 'unsafe-inline'",
-    `img-src data: blob: ${origin}/api/files/`,
-    "font-src data:",
-    "media-src data: blob:",
-    "connect-src 'none'",
-    "frame-src 'none'",
-    "child-src 'none'",
-    "worker-src 'none'",
-    "object-src 'none'",
-    "manifest-src 'none'",
-    "form-action 'none'",
-    "base-uri 'none'",
-    "frame-ancestors 'self'"
-  ].join("; ");
-}
-var EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), publickey-credentials-get=(), clipboard-read=(), clipboard-write=(), picture-in-picture=(), fullscreen=(), autoplay=(), web-share=(), screen-wake-lock=(), idle-detection=(), storage-access=(), local-fonts=(), window-management=(), publickey-credentials-create=(), otp-credentials=()";
-async function experienceResponse(o3) {
-  if (EXPERIENCE_SCRIPT_BREAK.test(o3.code)) return null;
-  const code = o3.code.replace(/\r\n?/g, "\n");
-  const hashes = [await scriptHash(EXPERIENCE_BOOTSTRAP), await scriptHash(code)];
-  const html = `<!DOCTYPE html>${o3.root}<head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${o3.style}<script>${EXPERIENCE_BOOTSTRAP}</script></head><body><script>${code}</script></body></html>`;
-  return new Response(html, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": experienceCsp(o3.origin, hashes),
-      "permissions-policy": EXPERIENCE_PERMISSIONS,
-      // The browser looks up no address ahead of time for this document.
-      "x-dns-prefetch-control": "off",
-      "cross-origin-resource-policy": "same-origin",
-      "cache-control": "no-store",
-      "referrer-policy": "no-referrer"
+    {
+      "name": "askFlow",
+      "kind": "command",
+      "title": "Ask to turn on",
+      "description": "Ask an Owner or a Marketer to approve this automation.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "flowCards",
+      "kind": "query",
+      "title": "Automation cards",
+      "description": "Each automation's card: its trigger, email path, state and engagement.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "flowEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no automations yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "flowGraph",
+      "kind": "query",
+      "title": "Flow graph data",
+      "description": "Structured flow nodes with deep-link targets (landing pages, email templates, campaigns, segments) for the Interactive Flow experience.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
     }
-  });
+  ],
+  "uses": [
+    {
+      "plugin": "templates",
+      "kinds": [
+        "templates.template"
+      ],
+      "required": true
+    },
+    {
+      "plugin": "landing-pages",
+      "kinds": [
+        "landing-pages.page"
+      ]
+    },
+    {
+      "plugin": "segments",
+      "kinds": [
+        "segments.segment"
+      ]
+    },
+    {
+      "plugin": "campaigns",
+      "kinds": [
+        "campaigns.campaign"
+      ]
+    }
+  ]
 }
-var FAILURE_REASONS = { timeout: "did not start in time", crash: "stopped with an error", unresponsive: "stopped answering", navigated: "tried to leave its frame" };
-var MOUNT_WORDS = {
-  "media.view": "a view of Media",
-  "contacts.view": "a view of Contacts",
-  "kind.view": "a view of a list",
-  "file.panel": "a panel on each file",
-  "contact.panel": "a panel on each contact",
-  "thing.panel": "a panel on each item",
-  "file.editor": "an editor for files (Open with)",
-  "contact.editor": "an editor for contacts (Open with)"
-};
+`, "migrations/0001_followups.sql": "-- Delayed emails waiting in a workflow, so a deleted contact's can be cancelled.\nCREATE TABLE followups (\n  instance TEXT PRIMARY KEY,\n  contact TEXT NOT NULL,\n  automation TEXT NOT NULL,\n  handle TEXT,\n  due TEXT NOT NULL\n);\nCREATE INDEX followups_contact ON followups (contact);\nCREATE INDEX followups_automation ON followups (automation);\n", "migrations/0002_engagement.sql": "-- Email engagement events reported by the kernel (delivered, clicked, bounced, opened).\nCREATE TABLE engagement (\n  item TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  detail TEXT NOT NULL DEFAULT '',\n  at TEXT NOT NULL,\n  PRIMARY KEY (item, contact, kind, detail)\n);\nCREATE INDEX engagement_item ON engagement (item);\nCREATE INDEX engagement_contact ON engagement (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-on",\n          "label": "Automations on",\n          "source": "automationStats",\n          "field": "on",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-sent",\n          "label": "Automation emails sent",\n          "source": "automationStats",\n          "field": "sent",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-clicked",\n          "label": "Automation links clicked",\n          "source": "automationStats",\n          "field": "clicks",\n          "format": "number"\n        },\n        {\n          "type": "View",\n          "id": "flow-empty",\n          "title": "Getting started",\n          "source": "flowEmpty",\n          "height": 220\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Automations 2.7: any event of the trigger catalogue can start an\n// automation (approval.on.events "*"); a trigger the plugin has no words of\n// its own for is shown with the kernel\'s (GATE.triggers).\n// Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):\n// was 2.3: single unified store kind (automations.flow) supporting\n// any trigger via approval.on { events, field }, any branch, direct\n// templates.template references (frozen at GATE.ask by the engine), and\n// a draggable SVG node-graph canvas via the flowcanvas experience.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEntry } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";\ntype Ctx = PluginContext<Scopes>;\nconst FLOW_KIND = "automations.flow";\n\ntype FlowStep = {\n  id: string;\n  send?: { template?: string };\n  wait?: string;\n  if?: { event?: string; since?: string; tag?: string; field?: string; is?: unknown; in?: unknown[]; thisFlow?: boolean };\n  then?: string;\n  else?: string;\n  loop?: string;\n  max?: number;\n  next?: string;\n  end?: boolean;\n};\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\nfunction onWords(state: string | null): string {\n  if (!state) return "Off: not asked yet";\n  if (state === "active") return "On";\n  if (state === "pending") return "Waiting for approval";\n  if (state === "changed") return "Off: changed since approval, ask again";\n  return "Off";\n}\nconst laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");\n\nconst EMPTY_CSS = `<style>\nbody{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}\n.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}\nh2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}\np{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}\n</style>`;\nconst emptyView = (title: string, body: string) => ({ html: `${EMPTY_CSS}<div class="box"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });\n\nfunction cardHtml(kicker: string, headline: string, pre: string, lines: { label: string; value: string }[]): string {\n  const css = `<style>\n.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:124px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;color:var(--os-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const kept = lines.filter((l) => l.value);\n  return css +\n    `<div class="m"><p class="k">${esc(kicker)}</p><p class="h">${esc(headline)}</p>${pre ? `<p class="p">${esc(pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "");\n}\n\nasync function emailInfo(ctx: Ctx, id: string): Promise<{ label: string; target?: { kind: string; id: string } }> {\n  if (!id) return { label: "Untitled email" };\n  const tpl = await ctx.env.STORE.get("templates.template", id).catch(() => null);\n  if (tpl) return { label: str(tpl.name) || str(tpl.data.subject) || id, target: { kind: "templates.template", id: tpl.id } };\n  return { label: "A template that no longer exists" };\n}\n\nasync function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: string; id: string; hint: string } | null> {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return null;\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";\n  if (!firstVal || firstVal === "*") return null;\n\n  if (ev === "form.sent") {\n    const pages = await ctx.env.STORE.list("landing-pages.page", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = pages.things.find((p) => str(p.data.path) === firstVal);\n    if (hit) return { kind: "landing-pages.page", id: hit.id, hint: `Open ${firstVal}` };\n  }\n  if (ev === "crm.contact.tagged" || ev === "crm.contact.untagged") {\n    const segs = await ctx.env.STORE.list("segments.segment", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = segs.things.find((s) => str(s.data.tags).split(",").map((x) => x.trim()).includes(firstVal));\n    if (hit) return { kind: "segments.segment", id: hit.id, hint: "Open segment" };\n  }\n  if (ev === "email.clicked" || ev === "email.delivered" || ev === "email.bounced") {\n    for (const k of ["campaigns.campaign", FLOW_KIND]) {\n      const hit = await ctx.env.STORE.get(k, firstVal).catch(() => null);\n      if (hit) return { kind: k, id: hit.id, hint: "Open item" };\n    }\n  }\n  return null;\n}\n\n// The trigger catalogue by event, read once per action. Empty when it cannot\n// be read: each trigger then falls back to plain words of its own.\ntype Catalogue = Map<string, TriggerCatalogueEntry>;\nasync function catalogue(ctx: Ctx): Promise<Catalogue> {\n  const list = await ctx.env.GATE.triggers().catch(() => [] as TriggerCatalogueEntry[]);\n  return new Map(list.map((e) => [e.event, e]));\n}\n// A filter in words: "*" any; a value or list of the first filter field;\n// an object of fields to a value or list.\nfunction filterWords(flt: unknown, entry: TriggerCatalogueEntry): string {\n  if (flt === "*" || flt === undefined || flt === null) return "Any";\n  const vals = (v: unknown) => (Array.isArray(v) ? v : [v]).map((x) => JSON.stringify(x)).join(" or ");\n  if (typeof flt !== "object" || Array.isArray(flt)) return `${entry.fields[0]?.name ?? "value"} is ${vals(flt)}`;\n  return Object.entries(flt as Record<string, unknown>).map(([k, v]) => `${k} is ${vals(v)}`).join(", and ");\n}\n\nfunction formatTrigger(raw: unknown, cat: Catalogue = new Map()): { headline: string; sub: string; short: string } {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return { headline: "Trigger not set", sub: "Choose what starts this automation under Code", short: "trigger not set" };\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const fltStr = flt === "*" ? "any" : Array.isArray(flt) ? flt.join(", ") : typeof flt === "string" && flt ? flt : "*";\n  if (ev === "form.sent") {\n    const target = fltStr === "any" || fltStr === "*" ? "any landing page" : fltStr;\n    return { headline: `On ${target} sign-up`, sub: "Runs whenever someone submits the form", short: `on ${target} sign-up` };\n  }\n  if (ev === "crm.contact.created") return { headline: "When a new contact is added", sub: "Runs whenever a contact is created anywhere in the CRM", short: "on new contact" };\n  if (ev === "crm.contact.tagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When tagged ${target}`, sub: "Runs whenever a contact receives this tag", short: `when tagged ${target}` };\n  }\n  if (ev === "crm.contact.untagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When untagged ${target}`, sub: "Runs whenever this tag is removed from a contact", short: `when untagged ${target}` };\n  }\n  if (ev === "crm.contact.field_changed") {\n    const target = fltStr === "any" || fltStr === "*" ? "any field" : fltStr;\n    return { headline: `When ${target} changes`, sub: "Runs whenever this contact field is updated", short: `when ${target} changes` };\n  }\n  if (ev === "email.clicked") return { headline: "When a link is clicked", sub: fltStr === "any" || fltStr === "*" ? "In any tracked email" : "In one specific email", short: "on link click" };\n  if (ev === "email.delivered") return { headline: "When an email is delivered", sub: fltStr === "any" || fltStr === "*" ? "Any delivered email" : "One specific email", short: "on email delivered" };\n  if (ev === "email.bounced") return { headline: "When an email bounces", sub: fltStr === "any" || fltStr === "*" ? "Any bounced email" : "One specific email", short: "on email bounce" };\n  // Any other event of the catalogue (another plugin\'s): the kernel\'s words.\n  const entry = cat.get(ev);\n  if (entry) {\n    const words = filterWords(flt, entry);\n    return { headline: `When ${entry.label}`, sub: words === "Any" ? "Runs each time it happens" : `Only when ${words}`, short: `on ${ev}` };\n  }\n  return { headline: "On another activity", sub: `${ev} is not an event that can start an automation now: its plugin may have been removed`, short: "on activity" };\n}\n\nfunction condWords(cond: FlowStep["if"], namesByStep: Map<string, string>): string {\n  if (!cond) return "Condition";\n  if (cond.event === "email.clicked") {\n    const target = cond.since ? namesByStep.get(cond.since) : "";\n    return target ? `Clicked link in "${target}"` : "Clicked a link in the email";\n  }\n  if (cond.event) return ({ "email.opened": "Opened the email", "email.delivered": "Got the email", "email.bounced": "Email bounced", "form.sent": "Sent a form", "crm.contact.tagged": "Got a tag", "crm.contact.untagged": "Lost a tag", "crm.contact.created": "Was added as a contact", "crm.contact.field_changed": "Had a field change" } as Record<string, string>)[cond.event] ?? "Did something else";\n  if (cond.tag) return `Has tag "${cond.tag}"`;\n  if (cond.field) {\n    const fname = cond.field.split(".").pop() || "field";\n    if (cond.is !== undefined) return `${fname} is "${String(cond.is)}"`;\n    if (Array.isArray(cond.in)) return `${fname} is one of ${cond.in.map(String).join(", ")}`;\n    return `${fname} is filled in`;\n  }\n  return "Condition";\n}\n\nfunction engSummary(ctx: Ctx, itemId: string): string {\n  const rows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", itemId).toArray();\n  const counts: Record<string, number> = {};\n  for (const r of rows) counts[r.kind as string] = (r.n as number) ?? 0;\n  return [\n    counts.delivered ? `${counts.delivered} delivered` : "",\n    counts.clicked ? `${counts.clicked} clicked` : "",\n    counts.bounced ? `${counts.bounced} bounced` : "",\n  ].filter(Boolean).join(" \xB7 ");\n}\n\nexport default {\n  actions: {\n    async automationStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      let on = 0, sent = 0;\n      const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n      for (const f of flows) {\n        const s = await ctx.env.GATE.status(f.id);\n        if (s?.state === "active") on++;\n        sent += s?.sent ?? 0;\n      }\n      const clicks = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM engagement WHERE kind = \'clicked\'").one().n as number) ?? 0;\n      return { on, sent, clicks };\n    },\n    async automationEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const raw = ctx.sql.exec<{ contact: string; kind: string; detail: string; at: string }>(\n        "SELECT contact, kind, detail, at FROM engagement WHERE item = ? ORDER BY at DESC LIMIT 200",\n        input.id,\n      ).toArray();\n      const labels: Record<string, string> = { delivered: "Delivered", clicked: "Clicked", bounced: "Bounced", opened: "Opened" };\n      const rows: JsonObject[] = [];\n      for (const r of raw) {\n        const contactId = r.contact as string;\n        const c = await ctx.env.CRM.getContact(contactId);\n        rows.push({\n          contactId,\n          name: c?.name ? c.name.text : "(deleted contact)",\n          email: c?.email ?? "",\n          event: labels[r.kind as string] ?? (r.kind as string),\n          detail: (r.detail as string) || "",\n          at: r.at as string,\n        });\n      }\n      return { rows };\n    },\n    async askFlow(input: { id: string }, ctx: Ctx) {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const rawFlow = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      if (!rawFlow || typeof rawFlow !== "object" || !Array.isArray(rawFlow.steps) || rawFlow.steps.length === 0) {\n        throw new Error("Add at least one step to the flow before asking for approval.");\n      }\n      if (str(f.data.status) !== "asked") {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: "asked" } });\n      }\n      const ticket = await ctx.env.GATE.ask({ item: f.id });\n      return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };\n    },\n    async flowCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const cat = await catalogue(ctx);\n      for (const id of input.ids) {\n        const f = await ctx.env.STORE.get(FLOW_KIND, id);\n        if (!f) continue;\n        const s = await ctx.env.GATE.status(f.id);\n        const trig = formatTrigger(f.data.trigger, cat);\n        const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n        const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n        const firstSend = steps.find((st) => st.send?.template);\n        const firstLabel = firstSend?.send?.template ? (await emailInfo(ctx, firstSend.send.template)).label : "";\n        const hasBranch = steps.some((st) => Boolean(st.if));\n        const sendCount = steps.filter((st) => Boolean(st.send)).length;\n        const summaryPath = [trig.short, firstLabel, hasBranch ? "branched" : ""].filter(Boolean).join(" \u2192 ");\n        cards[id] = {\n          html: cardHtml("AUTOMATION", str(f.name) || "Automation", summaryPath || `${steps.length} steps`, [\n            { label: "Trigger", value: trig.headline },\n            { label: "Emails", value: `${sendCount} email${sendCount === 1 ? "" : "s"}${hasBranch ? " \xB7 branched" : ""}` },\n            { label: "State", value: onWords(s ? s.state : null) + (s && s.sent ? ` \xB7 ${s.sent} sent` : "") },\n            { label: "Engagement", value: engSummary(ctx, f.id) },\n          ]),\n        };\n      }\n      return { cards };\n    },\n    async flowGraph(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const s = await ctx.env.GATE.status(f.id);\n      const trig = formatTrigger(f.data.trigger, await catalogue(ctx));\n      const trigTarget = await resolveTriggerTarget(ctx, f.data.trigger);\n      const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n\n      const namesByStep = new Map<string, string>();\n      const infoByStep = new Map<string, { label: string; target?: { kind: string; id: string } }>();\n      for (const st of steps) {\n        if (st.send?.template) {\n          const info = await emailInfo(ctx, st.send.template);\n          namesByStep.set(st.id, info.label);\n          infoByStep.set(st.id, info);\n        }\n      }\n\n      const outSteps: JsonObject[] = steps.map((st) => {\n        if (st.end) return { id: st.id, type: "end" };\n        if (st.send) {\n          const info = infoByStep.get(st.id) ?? { label: "Send email" };\n          const o: JsonObject = {\n            id: st.id,\n            type: "send",\n            title: info.label,\n            sub: `From ${str(f.data.sender) || "default sender"}`,\n            next: st.next ?? null,\n          };\n          if (info.target) o.target = { kind: info.target.kind, id: info.target.id, hint: "Template" };\n          return o;\n        }\n        if (st.wait) return { id: st.id, type: "wait", title: st.wait, sub: "Pauses before checking the next step", next: st.next ?? null };\n        if (st.if) {\n          return {\n            id: st.id,\n            type: "if",\n            title: condWords(st.if, namesByStep),\n            sub: "Splits contacts based on their action",\n            then: st.then ?? null,\n            else: st.else ?? null,\n          };\n        }\n        if (st.loop) return { id: st.id, type: "loop", title: `Go back to "${namesByStep.get(st.loop) ?? "an earlier step"}"`, sub: `Up to ${st.max ?? 1} more time${(st.max ?? 1) === 1 ? "" : "s"}`, next: st.next ?? null };\n        return { id: st.id, type: "other", next: st.next ?? null };\n      });\n\n      const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", f.id).toArray();\n      const eng: Record<string, number> = {};\n      for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n\n      return {\n        name: str(f.name) || "Automation",\n        state: s ? s.state : null,\n        stateLabel: onWords(s ? s.state : null),\n        stats: { sent: s ? s.sent : 0, delivered: eng.delivered ?? 0, clicked: eng.clicked ?? 0, bounced: eng.bounced ?? 0 },\n        trigger: {\n          title: trig.headline,\n          sub: trig.sub,\n          target: trigTarget ? { kind: trigTarget.kind, id: trigTarget.id, hint: trigTarget.hint } : null,\n        },\n        steps: outSteps,\n      };\n    },\n    async flowEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return emptyView(\n        "No automations yet",\n        "Create an automation with any trigger, any Email Template, and any wait or branch \u2014 approve once and it runs automatically.",\n      );\n    },\n  },\n  events: {\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") {\n        ctx.sql.exec("DELETE FROM followups WHERE contact = ?", p.contactId);\n        ctx.sql.exec("DELETE FROM engagement WHERE contact = ?", p.contactId);\n      }\n    },\n    async "email.delivered"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'delivered\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.clicked"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; link?: { url?: unknown } } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const url = typeof p.link?.url === "string" ? p.link.url.slice(0, 300) : "";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'clicked\', ?, ?)", p.item, p.contactId, url, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.bounced"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; bounce?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const bounce = typeof p.bounce === "string" ? p.bounce : "bounce";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'bounced\', ?, ?)", p.item, p.contactId, bounce, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.opened"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'opened\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending" || decision.state === "approved") return;\n    const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n    for (const f of flows) {\n      const st = await ctx.env.GATE.status(f.id);\n      if (st && st.approvalId === decision.approvalId) {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: laneFor(decision.state) } });\n        return;\n      }\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Automations\n\nEmail automations that open straight on their flowchart. Each automation has a trigger (a form sign-up, a new contact, a tag added or removed, a contact field change, an email delivered, clicked or bounced, or any event another installed plugin reports about a contact, such as a website form it received) and a flow of steps: send an email template, wait, branch on what the contact did, loop back, end. An Owner or Marketer approves the automation as a whole, and the kernel then runs it for every contact it covers. The plugin also records deliveries, clicks, bounces and opens for each automation and shows them on its card and detail page.\n\n## Permissions\n- `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.\n- `gate.send`: asks for approval of an automation, reads its send status and count, and reads the list of events that can start an automation (the trigger catalogue) to show each trigger in plain words.\n- `crm.contacts.read`: shows the name and email of each contact on the Engagement table.\n- `events.subscribe`: listens for email delivered, clicked, bounced and opened events to record engagement, and for deleted contacts to remove their rows.\n- `forms.read`: lets a form sign-up (`form.sent`) start an automation.\n\n## What it sends or publishes\nEmails, built from Email Templates, to the contacts an automation covers. Nothing is sent until an Owner or Marketer approves the automation (\"Ask to turn on\"); a change to an approved automation turns it off until it is approved again. Sends are marketing email and follow the kernel's consent, unsubscribe and sending limits.\n\n## Settings\nNone. The sender is a field on each automation; empty means the workspace's default sender.\n" }, { "name": "campaigns", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0369a1"/><path d="M9 23 39 10 31 39 23 29 Z" fill="#ffffff"/><path d="M23 29 39 10 19 27 Z" fill="#bae6fd"/></svg>', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "campaigns",
+  "displayName": "Campaigns",
+  "version": "5.6.1",
+  "description": "Email one segment with one template. Prepare fixes who gets it and what they get, one approval covers everyone, and Send shows each person's result.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "crm.contacts.read",
+    "crm.timeline.read",
+    "gate.send",
+    "activity.report",
+    "workflows.run",
+    "events.subscribe"
+  ],
+  "events": {
+    "subscribes": [
+      "crm.contact.deleted",
+      "email.delivered",
+      "email.clicked",
+      "email.bounced",
+      "email.opened"
+    ]
+  },
+  "workflows": [
+    {
+      "name": "sendRun",
+      "description": "Send an approved campaign in batches of 50, a few seconds apart, reporting progress on the campaign and in Activity.",
+      "steps": [
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "sleep": "5 seconds"
+        },
+        {
+          "call": "sendBatch"
+        },
+        {
+          "call": "finishSend"
+        }
+      ]
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "campaign",
+        "title": "Campaign",
+        "plural": "Campaigns",
+        "description": "One email to one segment. Pick a template and a segment, then Prepare, Ask for approval, and Send once approved.",
+        "menu": {
+          "section": "Marketing",
+          "order": 10
+        },
+        "approval": {
+          "purpose": "marketing",
+          "card": {
+            "fields": [
+              "subject",
+              "segmentName",
+              "recipients",
+              "sender",
+              "text"
+            ],
+            "samples": "campaign-samples"
+          },
+          "audience": "audience",
+          "sender": "sender"
+        },
+        "list": {
+          "view": "cards",
+          "status": "status",
+          "people": "audience",
+          "meta": [
+            "status",
+            "recipients"
+          ],
+          "columns": [
+            "subject"
+          ],
+          "card": "campaignCards",
+          "empty": "campaign-empty"
+        },
+        "detail": {
+          "summary": [
+            "subject",
+            "segmentName",
+            "recipients",
+            "status"
+          ],
+          "groups": [
+            {
+              "title": "Sender and template",
+              "fields": [
+                "sender",
+                "template",
+                "segment"
+              ],
+              "open": true
+            },
+            {
+              "title": "Notes",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "actions": [
+            "prepareCampaign",
+            "askCampaign",
+            "sendCampaign",
+            "duplicateCampaign"
+          ],
+          "related": [
+            {
+              "title": "Recipients",
+              "source": "campaignRecipients",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "result",
+                  "label": "Status",
+                  "format": "badge"
+                }
+              ],
+              "empty": "No recipients yet. Press Prepare to fix who gets it."
+            },
+            {
+              "title": "Engagement",
+              "source": "campaignEngagement",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "event",
+                  "label": "Event",
+                  "format": "badge"
+                },
+                {
+                  "field": "detail",
+                  "label": "Detail"
+                },
+                {
+                  "field": "at",
+                  "label": "When",
+                  "format": "datetime"
+                }
+              ],
+              "empty": "No deliveries, clicks or bounces recorded yet."
+            }
+          ],
+          "view": "campaign-samples",
+          "code": [
+            "html",
+            "text",
+            "audience",
+            "approvalId"
+          ]
+        },
+        "fields": [
+          {
+            "name": "template",
+            "title": "Template",
+            "type": "link",
+            "to": "templates.template"
+          },
+          {
+            "name": "segment",
+            "title": "Segment to send to",
+            "type": "link",
+            "to": "segments.segment"
+          },
+          {
+            "name": "sender",
+            "title": "Send from",
+            "type": "text",
+            "max": 200,
+            "description": "An approved sender address. Empty: the workspace's default sender."
+          },
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "max": 200,
+            "description": "Copied from the template by Prepare."
+          },
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "description": "Copied from the template by Prepare. Merge fields: {{first_name}}, {{name}}, {{email}}, with a fallback like {{first_name|there}}."
+          },
+          {
+            "name": "text",
+            "title": "Plain text",
+            "type": "longtext",
+            "description": "Copied from the template by Prepare."
+          },
+          {
+            "name": "audience",
+            "title": "Recipient ids",
+            "type": "json",
+            "description": "Contact ids, fixed by Prepare from the segment."
+          },
+          {
+            "name": "segmentName",
+            "title": "Segment",
+            "type": "text",
+            "max": 120,
+            "description": "The segment as it was when you pressed Prepare."
+          },
+          {
+            "name": "recipients",
+            "title": "Recipients",
+            "type": "number"
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "draft",
+              "ready",
+              "asked",
+              "sent",
+              "stopped"
+            ]
+          },
+          {
+            "name": "approvalId",
+            "title": "Approval id",
+            "type": "text"
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext"
+          }
+        ],
+        "stats": [
+          "stat-sent",
+          "stat-clicked",
+          "stat-waiting",
+          "stat-drafts"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "prepareCampaign",
+      "kind": "command",
+      "title": "Prepare to send",
+      "description": "Copy the template and the segment's members right now onto this campaign. Ends any approval: ask again after.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "askCampaign",
+      "kind": "command",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve this campaign. Nothing is sent until they do.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "sendCampaign",
+      "kind": "command",
+      "title": "Send now",
+      "description": "Start sending the approved campaign to everyone it was approved for who has not had it yet. Progress shows on the campaign and in Activity.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "duplicateCampaign",
+      "kind": "command",
+      "title": "Make a copy",
+      "description": "A new draft with the same template, segment and sender. Use it to send again: an approved campaign never goes to the same person twice.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "refreshCampaign",
+      "kind": "query",
+      "title": "Check progress",
+      "description": "The approval state, and how many were sent and are left.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "sendBatch",
+      "kind": "command",
+      "title": "Send the next batch",
+      "description": "Used by the send workflow: sends the next 50 emails of a send it started.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "handle"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "finishSend",
+      "kind": "command",
+      "title": "Finish a send",
+      "description": "Used by the send workflow: closes the send's progress record.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "handle"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignSamples",
+      "kind": "query",
+      "title": "Samples",
+      "description": "The email as the first recipients get it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignStats",
+      "kind": "query",
+      "title": "Campaign totals",
+      "description": "How many campaigns are in each state and how many emails they have sent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "campaignRecipients",
+      "kind": "query",
+      "title": "Recipients",
+      "description": "Each person this campaign is for and what happened: sent, waiting, skipped or failed.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignCards",
+      "kind": "query",
+      "title": "Campaign cards",
+      "description": "Each campaign's card: the top of its email, who it goes to and how far it got.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignEngagement",
+      "kind": "query",
+      "title": "Campaign engagement",
+      "description": "Deliveries, link clicks, bounces and opens recorded for this campaign.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no campaigns yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "templates",
+      "kinds": [
+        "templates.template"
+      ],
+      "required": true
+    },
+    {
+      "plugin": "segments",
+      "kinds": [
+        "segments.segment"
+      ],
+      "required": true
+    }
+  ]
+}
+`, "migrations/0001_runs.sql": "-- One row per press of Send: the ACTIVITY handle, its campaign and tallies.\nCREATE TABLE runs (\n  handle TEXT PRIMARY KEY,\n  item TEXT NOT NULL,\n  total INTEGER NOT NULL,\n  sent INTEGER NOT NULL DEFAULT 0,\n  queued INTEGER NOT NULL DEFAULT 0,\n  skipped INTEGER NOT NULL DEFAULT 0,\n  failed INTEGER NOT NULL DEFAULT 0,\n  reasons TEXT NOT NULL DEFAULT '{}',\n  finished INTEGER NOT NULL DEFAULT 0,\n  started_at TEXT NOT NULL\n);\nCREATE INDEX runs_item ON runs (item);\n\n-- Who a run already tried, so a skipped person is not retried within the same run.\nCREATE TABLE attempts (\n  handle TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  status TEXT NOT NULL,\n  PRIMARY KEY (handle, contact)\n);\nCREATE INDEX attempts_contact ON attempts (contact);\n", "migrations/0002_engagement.sql": "-- Email engagement events reported by the kernel (delivered, clicked, bounced, opened).\nCREATE TABLE engagement (\n  item TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  detail TEXT NOT NULL DEFAULT '',\n  at TEXT NOT NULL,\n  PRIMARY KEY (item, contact, kind, detail)\n);\nCREATE INDEX engagement_item ON engagement (item);\nCREATE INDEX engagement_contact ON engagement (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-sent",\n          "label": "Campaign emails sent",\n          "source": "campaignStats",\n          "field": "emailsSent",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-clicked",\n          "label": "Campaign links clicked",\n          "source": "campaignStats",\n          "field": "clicks",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-waiting",\n          "label": "Campaigns waiting for approval",\n          "source": "campaignStats",\n          "field": "waiting",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-drafts",\n          "label": "Drafts to finish",\n          "source": "campaignStats",\n          "field": "drafts",\n          "format": "number"\n        }\n      ]\n    },\n    {\n      "id": "samples",\n      "title": "Samples",\n      "components": [\n        {\n          "type": "View",\n          "id": "campaign-samples",\n          "title": "The email as people get it",\n          "source": "campaignSamples",\n          "height": 900\n        },\n        {\n          "type": "View",\n          "id": "campaign-empty",\n          "title": "Getting started",\n          "source": "campaignEmpty",\n          "height": 340\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Campaigns: a campaign is an approvable item (contract 0.7).\n//  1. Prepare: copy the linked template\'s subject, HTML and text, and the\n//     linked segment\'s members right now, onto the campaign. Everything that\n//     goes out lives on the item, so the approval covers exactly it.\n//  2. Ask: one card in the inbox, with samples for real recipients and the\n//     sender (approval.sender) it will go from.\n//  3. Send: starts an ACTIVITY record and the sendRun workflow, and returns\n//     at once. Each workflow step sends 50 and reports progress; the last\n//     one closes the record with what happened and why anyone was skipped.\n// Kernel rules worked around here:\n//  - Any save to an approved item ends its approval, so nothing is saved on\n//    the campaign between approval and the end of a send. The board\'s\n//    "sent" lane is set only when nobody approved is left unsent.\n//  - An item never goes to the same contact twice: to send again, Make a copy.\nimport type { Plugin, PluginContext, StoredThing, ContactSearch, JsonObject } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "crm.contacts.read" | "crm.timeline.read" | "gate.send" | "activity.report" | "workflows.run" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "campaigns.campaign";\nconst BATCH = 50;\nconst MAX_RECIPIENTS = 2000;\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nfunction strList(v: unknown): string[] {\n  const p = plain(v);\n  if (Array.isArray(p)) return p.filter((x): x is string => typeof x === "string");\n  if (typeof p === "string") return p.split(",").map((s) => s.trim()).filter(Boolean);\n  return [];\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\nconst plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;\n\ntype Email = { subject: string; html: string; text: string };\ntype Person = Record<string, string>;\n\nfunction merge(s: string, v: Person, html: boolean): string {\n  return s.replace(/\\{\\{\\s*([a-z_]+)\\s*(?:\\|([^}]*))?\\}\\}/g, (_m, k: string, fb?: string) => {\n    const val = v[k] || (fb ?? "").trim();\n    return html ? esc(val) : val;\n  });\n}\nconst render = (e: Email, p: Person): Email => ({ subject: merge(e.subject, p, false), html: merge(e.html, p, true), text: merge(e.text, p, false) });\n\nasync function person(ctx: Ctx, id: string): Promise<Person> {\n  const c = await ctx.env.CRM.getContact(id);\n  const name = c?.name ? c.name.text.trim() : "";\n  return { first_name: name.split(/\\s+/)[0] ?? "", name, email: c?.email ?? "" };\n}\n\n// The Segments plugin\'s rules: listed contacts, plus everyone matching all rules when any is set.\nasync function members(ctx: Ctx, seg: StoredThing): Promise<string[]> {\n  const ids = new Set(strList(seg.data.contactIds));\n  const tags = strList(seg.data.tags);\n  const kind = str(seg.data.eventKind);\n  if (tags.length > 0 || kind) {\n    const search: { tags?: string[]; event?: { kind: string; source?: string; withinDays?: number; absent?: true }; limit: number } = { limit: 10000 };\n    if (tags.length > 0) search.tags = tags;\n    if (kind) {\n      const ev: { kind: string; source?: string; withinDays?: number; absent?: true } = { kind };\n      const src = str(seg.data.eventSource);\n      if (src) ev.source = src;\n      const wd = plain(seg.data.withinDays);\n      if (typeof wd === "number") ev.withinDays = wd;\n      if (plain(seg.data.eventAbsent) === true) ev.absent = true;\n      search.event = ev;\n    }\n    const r = await ctx.env.CRM.searchContacts(search as ContactSearch);\n    for (const id of r.ids) ids.add(id);\n  }\n  return [...ids];\n}\n\nasync function getCampaign(ctx: Ctx, id: string): Promise<StoredThing> {\n  const c = await ctx.env.STORE.get(KIND, id);\n  if (!c) throw new Error("No campaign has that id.");\n  return c;\n}\nconst emailOf = (c: StoredThing): Email => ({ subject: str(c.data.subject), html: str(c.data.html), text: str(c.data.text) });\n\nasync function allCampaigns(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 500) break;\n    after = page.next;\n  }\n  return out;\n}\n\n// --- send runs (own database) ---------------------------------------------\ntype Run = { handle: string; item: string; total: number; sent: number; queued: number; skipped: number; failed: number; reasons: string; finished: number; started_at: string };\nfunction getRun(ctx: Ctx, handle: string): Run | null {\n  return (ctx.sql.exec<Run>("SELECT * FROM runs WHERE handle = ?", handle).toArray()[0] as Run | undefined) ?? null;\n}\nfunction openRun(ctx: Ctx, item: string): Run | null {\n  return (ctx.sql.exec<Run>("SELECT * FROM runs WHERE item = ? AND finished = 0 ORDER BY started_at DESC LIMIT 1", item).toArray()[0] as Run | undefined) ?? null;\n}\n// A send\'s reason, as a short phrase a marketer reads ("unsubscribed").\nfunction reasonWords(status: string, reason: string): string {\n  const r = reason.toLowerCase();\n  if (/withdrew consent/.test(r)) return "unsubscribed";\n  if (/has not consented/.test(r)) return "no marketing consent on record";\n  const first = reason.split(/[.;]/)[0].trim();\n  const cut = first.length > 70 ? first.slice(0, 70).replace(/\\s+\\S*$/, "") + ch(0x2026) : first;\n  return (status === "failed" || status === "refused" ? "could not send: " : "") + (cut || "no reason given");\n}\nfunction reasonsLine(run: Run): string {\n  const r = JSON.parse(run.reasons || "{}") as Record<string, number>;\n  const byWords: Record<string, number> = {};\n  for (const [why, n] of Object.entries(r)) {\n    const i = why.indexOf(": ");\n    const w = i > 0 && !/^(skipped|failed|unknown|cancelled|refused)$/.test(why.slice(0, i)) ? why : i > 0 ? reasonWords(why.slice(0, i), why.slice(i + 2)) : why;\n    byWords[w] = (byWords[w] ?? 0) + n;\n  }\n  const parts = Object.entries(byWords).map(([why, n]) => `${n} ${why}`);\n  return parts.length ? "Not sent: " + parts.join(", ") : "";\n}\nfunction tally(run: Run): string {\n  const parts = [`${run.sent} sent`];\n  if (run.queued) parts.push(`${run.queued} waiting for tomorrow\'s daily limit`);\n  if (run.skipped) parts.push(`${run.skipped} skipped`);\n  if (run.failed) parts.push(`${run.failed} failed`);\n  return parts.join(", ");\n}\n\nasync function finishRun(ctx: Ctx, run: Run, note?: string) {\n  if (run.finished) return;\n  ctx.sql.exec("UPDATE runs SET finished = 1 WHERE handle = ?", run.handle);\n  const why = reasonsLine(run);\n  const msg = (note ? note + " " : "") + tally(run) + "." + (why ? " " + why + "." : "");\n  await ctx.env.ACTIVITY.finish(run.handle, { ok: !note && run.failed === 0, message: msg.slice(0, 200) });\n  // Move the card to "sent" only when nobody approved is left: this save ends the approval.\n  const s = await ctx.env.GATE.status(run.item);\n  if (!note && s && s.state === "active" && s.unsent.length === 0 && run.queued === 0) {\n    await ctx.env.STORE.save(KIND, { id: run.item, data: { status: "sent" } });\n  }\n}\n\nfunction stateWords(state: string): string {\n  if (state === "active") return "approved";\n  if (state === "pending") return "waiting for approval";\n  if (state === "changed") return "changed since it was approved, so ask again";\n  if (state === "withdrawn") return "withdrawn";\n  if (state === "rejected") return "turned down";\n  if (state === "changes_requested") return "sent back for changes";\n  if (state === "expired") return "expired";\n  return state;\n}\n\n// Board lane for a decision that did not approve the campaign.\nconst laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");\n\n// --- the samples View (theme-aware chrome around the fixed-colour email) ---\nconst CHROME = `<style>\n.osx,.osx *{box-sizing:border-box}\n.osx{font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;color:var(--os-text);background:var(--os-surface);border-bottom:1px solid var(--os-border);padding:var(--os-space-sm) var(--os-space-md)}\n.osx h2{font-family:var(--os-font-heading);font-size:var(--os-size-base);margin:0 0 var(--os-space-xs)}\n.osx-m{color:var(--os-muted)}\n.osx ul{list-style:none;margin:var(--os-space-xs) 0;padding:0;display:grid;gap:var(--os-space-xs)}\n.osx li{background:var(--os-bg);border:1px solid var(--os-border);border-radius:var(--os-radius);padding:var(--os-space-xs) var(--os-space-sm);word-break:break-word}\n.osx-pill{display:inline-block;border-radius:999px;padding:0 var(--os-space-sm);background:var(--os-accent-soft);color:var(--os-text);font-weight:600}\n.osx-tabs{display:flex;flex-wrap:wrap;gap:var(--os-space-xs);margin-top:var(--os-space-sm)}\n.osx-tabs a{padding:var(--os-space-xs) var(--os-space-sm);border-radius:var(--os-radius);border:1px solid var(--os-border);background:var(--os-bg);color:var(--os-accent);text-decoration:none;font-weight:600}\n.osx-plain{display:none;margin:0;padding:var(--os-space-md);background:var(--os-bg);color:var(--os-text);font-family:var(--os-font-mono);font-size:var(--os-size-sm);white-space:pre-wrap;word-break:break-word}\n.osx-plain:target{display:block}\n.osx-plain:target~.osx-mail{display:none}\n.osx-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--os-space-xs) var(--os-space-md)}\n.osx-state{font-family:var(--os-font-heading);font-size:var(--os-size-lg);font-weight:600}\n.osx-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle;background:var(--os-muted)}\n.osx-ok .osx-dot{background:var(--os-success)}.osx-warn .osx-dot{background:var(--os-warning)}.osx-bad .osx-dot{background:var(--os-danger)}\n.osx-why{margin:var(--os-space-xs) 0 0;color:var(--os-text)}\n.osx-next{margin:2px 0 0;color:var(--os-muted)}\n.osx-meta{margin-top:var(--os-space-sm);padding-top:var(--os-space-sm);border-top:1px solid var(--os-border);display:flex;flex-wrap:wrap;align-items:center;gap:var(--os-space-xs) var(--os-space-md);color:var(--os-muted)}\n.osx-meta b{color:var(--os-text);font-weight:600}\n.osx-chip{display:inline-block;border:1px solid var(--os-border);border-radius:999px;padding:0 var(--os-space-sm);color:var(--os-text)}\n.osx-empty{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}\n.osx-empty h2{font-family:var(--os-font-heading);color:var(--os-text);font-size:var(--os-size-lg);margin:0 0 var(--os-space-xs)}\n</style>`;\nconst emptyView = (title: string, body: string) => ({ html: `${CHROME}<div class="osx-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });\n\n// --- email at a glance (list.card) ------------------------------------------\n// A card can\'t hold the email itself (no inline styles, only workspace\n// images), so it redraws the email\'s top: its colours, kicker, headline and\n// preheader, read from the HTML.\n// Characters that print as nothing (controls, joiners, bidi marks, fillers).\nconst invisible = (c: number) =>\n  c < 32 || (c >= 0x7f && c <= 0x9f) || c === 0xad || c === 0x34f || c === 0x61c || c === 0x115f || c === 0x1160 || c === 0x17b4 || c === 0x17b5 || c === 0x180e ||\n  (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c === 0x3164 || (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff || c === 0xffa0;\nconst ch = (n: number) => String.fromCharCode(n);\nconst NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: \'"\', apos: "\'", nbsp: " ", middot: ch(0xb7), rarr: ch(0x2192), larr: ch(0x2190), mdash: ch(0x2014), ndash: ch(0x2013), hellip: ch(0x2026), rsquo: ch(0x2019), lsquo: ch(0x2018), rdquo: ch(0x201d), ldquo: ch(0x201c), bull: ch(0x2022), copy: ch(0xa9) };\nfunction glanceText(s: string, max: number): string {\n  const t = s\n    .replace(/<[^>]*>/g, " ")\n    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => { const n = parseInt(h, 16); return n < 0x110000 ? String.fromCodePoint(n) : " "; })\n    .replace(/&#(\\d+);/g, (_m, d: string) => { const n = Number(d); return n < 0x110000 ? String.fromCodePoint(n) : " "; })\n    .replace(/&([a-z]+);/gi, (m, n: string) => NAMED[n.toLowerCase()] ?? m)\n    .replace(/\\p{Extended_Pictographic}|\\p{Emoji_Presentation}/gu, " ")\n    .replace(/\\s+/g, " ");\n  const t2 = Array.from(t, (x) => (invisible(x.codePointAt(0) ?? 0) ? " " : x)).join("").replace(/\\s+/g, " ").trim();\n  return t2.length > max ? t2.slice(0, max - 1).trimEnd() + ch(0x2026) : t2;\n}\nconst colourIn = (style: string, prop: string) => {\n  const m = style.match(new RegExp(`(?:^|;|\\\\s)${prop}\\\\s*:\\\\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\\\\b`, "i"));\n  return m ? m[1] : "";\n};\ntype Glance = { kicker: string; headline: string; pre: string; bg: string; fg: string; accent: string };\nfunction glance(html: string, subject: string): Glance {\n  const g: Glance = { kicker: "", headline: "", pre: "", bg: "", fg: "", accent: "" };\n  const body = html.match(/<body([^>]*)>/i);\n  if (body) g.bg = colourIn((body[1].match(/style="([^"]*)"/i) ?? ["", ""])[1], "background(?:-color)?");\n  const pre = html.match(/<div[^>]*display\\s*:\\s*none[^>]*>([\\s\\S]*?)<\\/div>/i);\n  if (pre) g.pre = glanceText(pre[1], 140);\n  const h = html.match(/<h1([^>]*)>([\\s\\S]*?)<\\/h1>/i) ?? html.match(/<h2([^>]*)>([\\s\\S]*?)<\\/h2>/i);\n  if (h && h.index !== undefined) {\n    g.headline = glanceText(h[2], 90);\n    g.fg = colourIn((h[1].match(/style="([^"]*)"/i) ?? ["", ""])[1], "color");\n    const before = html.slice(Math.max(0, h.index - 4000), h.index);\n    const short = [...before.matchAll(/<(td|p|span|div)([^>]*)>([^<]{3,80})<\\/\\1>/gi)].pop();\n    if (short) {\n      g.kicker = glanceText(short[3], 60);\n      g.accent = colourIn((short[2].match(/style="([^"]*)"/i) ?? ["", ""])[1], "color");\n    }\n  }\n  if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled email";\n  return g;\n}\nfunction glanceCard(g: Glance, lines: { label: string; value: string }[]): string {\n  const bg = g.bg || "var(--os-canvas)";\n  const fg = g.fg || "var(--os-text)";\n  const accent = g.accent || "var(--os-accent)";\n  const css = `<style>\n.m{background:${bg};color:${fg};border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:${accent}}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n  const kept = lines.filter((l) => l.value);\n  return css + `<div class="m">${g.kicker ? `<p class="k">${e(g.kicker)}</p>` : ""}<p class="h">${e(g.headline)}</p>${g.pre ? `<p class="p">${e(g.pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${e(l.label)}</dt><dd>${e(l.value)}</dd>`).join("")}</dl>` : "");\n}\n// --- end email at a glance --------------------------------------------------\n\nexport default {\n  actions: {\n    async campaignCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const c = await ctx.env.STORE.get(KIND, id);\n        if (!c) continue;\n        const n = strList(c.data.audience).length;\n        const subject = merge(str(c.data.subject), {}, false);\n        const s = await ctx.env.GATE.status(c.id);\n        const last = (ctx.sql.exec<Run>("SELECT * FROM runs WHERE item = ? ORDER BY started_at DESC LIMIT 1", c.id).toArray()[0] as Run | undefined) ?? null;\n        const progress = !s ? (n ? "Ready to ask for approval" : "Draft: press Prepare") : s.state === "pending" ? "Waiting for approval" : last ? `${last.sent} of ${plural(last.total, "person", "people")} sent` : s.sent ? `${s.sent} of ${plural(s.recipients, "person", "people")} sent` : stateWords(s.state)[0].toUpperCase() + stateWords(s.state).slice(1);\n        const why = last ? reasonsLine(last) : "";\n        const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", c.id).toArray();\n        const eng: Record<string, number> = {};\n        for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n        const engParts = [\n          eng.delivered ? `${eng.delivered} delivered` : "",\n          eng.clicked ? `${eng.clicked} clicked` : "",\n          eng.bounced ? `${eng.bounced} bounced` : "",\n        ].filter(Boolean).join(" \xB7 ");\n        cards[id] = { html: glanceCard(glance(merge(str(c.data.html), {}, true), subject || str(c.name)), [\n          { label: "Subject", value: subject || "Press Prepare to copy the template" },\n          { label: "To", value: n ? `${str(c.data.segmentName) || "segment"} \xB7 ${plural(n, "person", "people")}` : "" },\n          { label: "Progress", value: progress },\n          { label: "Not sent", value: why.replace(/^Not sent: /, "") },\n          { label: "Engagement", value: engParts },\n        ]) };\n      }\n      return { cards };\n    },\n    async prepareCampaign(input: { id: string }, ctx: Ctx) {\n      const c = await getCampaign(ctx, input.id);\n      const template = await ctx.env.STORE.get("templates.template", str(c.data.template));\n      if (!template) throw new Error("Pick a template first, then Prepare.");\n      const segment = await ctx.env.STORE.get("segments.segment", str(c.data.segment));\n      if (!segment) throw new Error("Pick a segment first, then Prepare.");\n      const e: Email = { subject: str(template.data.subject), html: str(template.data.html), text: str(template.data.text) };\n      if (!e.subject || !e.html || !e.text) throw new Error("The template needs a subject, HTML and plain text.");\n      const all = await members(ctx, segment);\n      if (all.length === 0) throw new Error(`"${str(segment.name)}" has no members right now.`);\n      const ids = all.slice(0, MAX_RECIPIENTS);\n      const before = await ctx.env.GATE.status(c.id);\n      await ctx.env.STORE.save(KIND, { id: c.id, data: { ...e, audience: ids, recipients: ids.length, segmentName: str(segment.name), status: "ready", approvalId: null } });\n      const capped = all.length > ids.length ? ` (the first ${MAX_RECIPIENTS} of ${all.length})` : "";\n      const reAsk = before && before.sent > 0 ? ` It was already sent to ${plural(before.sent, "person", "people")}; they will not get it again.` : "";\n      return { message: `Ready for ${plural(ids.length, "person", "people")}${capped} from "${str(segment.name)}", using "${str(template.name)}". Next: Ask for approval.${reAsk}` };\n    },\n    async askCampaign(input: { id: string }, ctx: Ctx) {\n      const c = await getCampaign(ctx, input.id);\n      const n = strList(c.data.audience).length;\n      if (!str(c.data.subject) || n === 0) throw new Error("Prepare the campaign first.");\n      // Save first: a save after asking would withdraw the ask.\n      if (str(c.data.status) !== "asked") await ctx.env.STORE.save(KIND, { id: c.id, data: { status: "asked" } });\n      const ticket = await ctx.env.GATE.ask({ item: c.id });\n      return { message: `Asked for approval to email ${plural(n, "person", "people")}. It waits in Approvals.`, approvalId: ticket.approvalId };\n    },\n    async sendCampaign(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const c = await getCampaign(ctx, input.id);\n      const s = await ctx.env.GATE.status(c.id);\n      if (!s || s.state !== "active") throw new Error(s ? `This campaign is ${stateWords(s.state)}, so it cannot send.` : "This campaign is not approved yet: Ask for approval first.");\n      if (s.unsent.length === 0) return { message: `Everyone approved already has it (${s.sent} sent). To send again, Make a copy.` };\n      const running = openRun(ctx, c.id);\n      if (running && Date.now() - Date.parse(running.started_at) < 60 * 60 * 1000) return { message: "It is already sending: see its progress in Activity.", started: running.handle };\n      if (running) ctx.sql.exec("UPDATE runs SET finished = 1 WHERE handle = ?", running.handle);\n      const n = s.unsent.length;\n      const handle = await ctx.env.ACTIVITY.start({ title: `Sending "${(str(c.name) || "campaign").slice(0, 80)}" to ${plural(n, "person", "people")}`, total: n, item: c.id });\n      ctx.sql.exec("INSERT INTO runs (handle, item, total, started_at) VALUES (?, ?, ?, ?)", handle, c.id, n, new Date().toISOString());\n      await ctx.env.WORKFLOWS.start("sendRun", { id: c.id, handle }, { key: handle });\n      return { started: handle, message: `Sending to ${plural(n, "person", "people")}. Progress shows on this campaign and in Activity.` };\n    },\n    // One workflow step: the next 50 approved people this run has not tried yet.\n    async sendBatch(input: { id: string; handle: string }, ctx: Ctx): Promise<JsonObject> {\n      const run = getRun(ctx, input.handle);\n      if (!run || run.finished || run.item !== input.id) return { done: true };\n      const s = await ctx.env.GATE.status(run.item);\n      if (!s || s.state !== "active") {\n        await finishRun(ctx, run, `Stopped: the approval is ${s ? stateWords(s.state) : "gone"}.`);\n        return { done: true };\n      }\n      const tried = new Set(ctx.sql.exec<{ contact: string }>("SELECT contact FROM attempts WHERE handle = ?", run.handle).toArray().map((r) => r.contact as string));\n      const left = s.unsent.filter((id) => !tried.has(id));\n      if (left.length === 0) {\n        await finishRun(ctx, run);\n        return { done: true };\n      }\n      const c = await getCampaign(ctx, run.item);\n      const e = emailOf(c);\n      const reasons = JSON.parse(run.reasons || "{}") as Record<string, number>;\n      for (const to of left.slice(0, BATCH)) {\n        let status = "failed";\n        try {\n          const r = await ctx.env.GATE.send({ under: run.item, to, ...render(e, await person(ctx, to)) });\n          status = r.status;\n          if (r.status === "skipped" || r.status === "failed" || r.status === "unknown" || r.status === "cancelled") {\n            const why = `${r.status}: ${(r.reason ?? "no reason given").slice(0, 160)}`;\n            reasons[why] = (reasons[why] ?? 0) + 1;\n          }\n        } catch (err) {\n          const why = `refused: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}`;\n          reasons[why] = (reasons[why] ?? 0) + 1;\n        }\n        if (status === "sent") run.sent++;\n        else if (status === "queued") run.queued++;\n        else if (status === "skipped" || status === "cancelled") run.skipped++;\n        else run.failed++;\n        ctx.sql.exec("INSERT OR REPLACE INTO attempts (handle, contact, status) VALUES (?, ?, ?)", run.handle, to, status);\n      }\n      run.reasons = JSON.stringify(reasons);\n      ctx.sql.exec("UPDATE runs SET sent = ?, queued = ?, skipped = ?, failed = ?, reasons = ? WHERE handle = ?", run.sent, run.queued, run.skipped, run.failed, run.reasons, run.handle);\n      const done = run.sent + run.queued + run.skipped + run.failed;\n      await ctx.env.ACTIVITY.progress(run.handle, { done, total: run.total, message: tally(run).slice(0, 200) });\n      if (left.length <= BATCH) await finishRun(ctx, run);\n      return { done: left.length <= BATCH, sentSoFar: run.sent };\n    },\n    // The workflow\'s last step: close the record if the batches ran out first.\n    async finishSend(input: { id: string; handle: string }, ctx: Ctx) {\n      const run = getRun(ctx, input.handle);\n      if (!run || run.finished) return { done: true };\n      const s = await ctx.env.GATE.status(run.item);\n      const tried = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM attempts WHERE handle = ?", run.handle).one().n as number) ?? 0;\n      const left = s ? Math.max(0, s.unsent.length - (run.skipped + run.failed)) : 0;\n      await finishRun(ctx, run, left > 0 ? `Paused after ${tried}: ${left} left, press Send again.` : undefined);\n      return { done: true };\n    },\n    async duplicateCampaign(input: { id: string }, ctx: Ctx) {\n      const c = await getCampaign(ctx, input.id);\n      const copy = await ctx.env.STORE.save(KIND, {\n        name: ((str(c.name) || "Campaign") + " (copy)").slice(0, 120),\n        data: { template: str(c.data.template) || null, segment: str(c.data.segment) || null, sender: str(c.data.sender) || null, notes: str(c.data.notes) || null, status: "draft" },\n      });\n      return { message: `Made "${str(copy.name)}" as a draft. Prepare it, then ask for approval.`, id: copy.id };\n    },\n    async refreshCampaign(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const c = await getCampaign(ctx, input.id);\n      const s = await ctx.env.GATE.status(c.id);\n      if (!s) return { message: "Not asked for approval yet." };\n      const run = openRun(ctx, c.id);\n      return { message: `${stateWords(s.state)[0].toUpperCase()}${stateWords(s.state).slice(1)} for ${plural(s.recipients, "person", "people")}: ${s.sent} sent, ${s.unsent.length} not sent yet.` + (run ? ` Sending now: ${tally(run)}.` : ""), state: s.state, sent: s.sent, unsent: s.unsent.length, from: s.from };\n    },\n    async campaignRecipients(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const c = await getCampaign(ctx, input.id);\n      const ids = strList(c.data.audience).slice(0, 500);\n      const s = await ctx.env.GATE.status(c.id);\n      const unsent = new Set(s?.unsent ?? []);\n      const tried = new Map<string, string>();\n      for (const r of ctx.sql.exec<{ contact: string; status: string }>("SELECT a.contact, a.status FROM attempts a JOIN runs r ON r.handle = a.handle WHERE r.item = ? ORDER BY r.started_at", c.id).toArray()) tried.set(r.contact, r.status);\n      const words: Record<string, string> = { sent: "Sent", queued: "Sending", skipped: "Skipped", cancelled: "Skipped", failed: "Failed", unknown: "Unknown" };\n      const rows: JsonObject[] = [];\n      for (const id of ids) {\n        const p = await ctx.env.CRM.getContact(id);\n        const result = !s ? "Not asked yet" : !unsent.has(id) ? (words[tried.get(id) ?? "sent"] ?? "Sent") : s.state === "pending" ? "Waiting for approval" : (words[tried.get(id) ?? ""] ?? "Not sent yet");\n        rows.push({ contactId: id, name: p?.name ? p.name.text : "(deleted contact)", email: p?.email ?? "", result });\n      }\n      return { rows };\n    },\n    async campaignStats(_input: Record<string, never>, ctx: Ctx) {\n      let drafts = 0, waiting = 0, emailsSent = 0;\n      const all = await allCampaigns(ctx);\n      for (const c of all) {\n        const st = str(c.data.status) || "draft";\n        if (st === "draft" || st === "ready") drafts++;\n        const s = await ctx.env.GATE.status(c.id);\n        if (s?.state === "pending") waiting++;\n        emailsSent += s?.sent ?? 0;\n      }\n      const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement GROUP BY kind").toArray();\n      const eng: Record<string, number> = {};\n      for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n      return { campaigns: all.length, drafts, waiting, emailsSent, clicks: eng.clicked ?? 0, delivered: eng.delivered ?? 0, bounced: eng.bounced ?? 0 };\n    },\n    async campaignEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const c = await getCampaign(ctx, input.id);\n      const raw = ctx.sql.exec<{ contact: string; kind: string; detail: string; at: string }>(\n        "SELECT contact, kind, detail, at FROM engagement WHERE item = ? ORDER BY at DESC LIMIT 200",\n        c.id,\n      ).toArray();\n      const labels: Record<string, string> = { delivered: "Delivered", clicked: "Clicked", bounced: "Bounced", opened: "Opened" };\n      const rows: JsonObject[] = [];\n      for (const r of raw) {\n        const contactId = r.contact as string;\n        const p = await ctx.env.CRM.getContact(contactId);\n        rows.push({\n          contactId,\n          name: p?.name ? p.name.text : "(deleted contact)",\n          email: p?.email ?? "",\n          event: labels[r.kind as string] ?? (r.kind as string),\n          detail: (r.detail as string) || "",\n          at: r.at as string,\n        });\n      }\n      return { rows };\n    },\n    async campaignEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return emptyView(\n        "No campaigns yet",\n        "Create a campaign, pick a template and a segment, press Prepare to snapshot both, Ask for approval, then Send \u2014 deliveries, clicks and bounces will appear automatically.",\n      );\n    },\n    // The approval card\'s samples and the campaign\'s own preview.\n    async campaignSamples(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Campaign preview", "Open any campaign under Marketing \u2192 Campaigns to preview its email.");\n      const c = await ctx.env.STORE.get(KIND, input.id);\n      if (!c) return emptyView("Campaign not found", "Open a campaign under Marketing \u2192 Campaigns to see its email.");\n      const e = emailOf(c);\n      if (!e.html) return emptyView(str(c.name) || "Campaign", "Pick a template and a segment, then press Prepare: the email shows here for the first people it goes to.");\n      const audience = strList(c.data.audience);\n      const ids = audience.slice(0, 3);\n      const people = ids.length ? await Promise.all(ids.map((id) => person(ctx, id))) : [{ first_name: "Ann", name: "Ann Lee", email: "ann@example.com" }];\n      const first = render(e, people[0]);\n      const sender = str(c.data.sender) || "the default sender";\n      const s = await ctx.env.GATE.status(c.id);\n      const last = (ctx.sql.exec<Run>("SELECT * FROM runs WHERE item = ? ORDER BY started_at DESC LIMIT 1", c.id).toArray()[0] as Run | undefined) ?? null;\n      const n = audience.length;\n      let tone = "", state = "", next = "";\n      if (!n) { state = "Draft"; next = "Pick a template and a segment, then press Prepare to send."; }\n      else if (!s) { state = "Ready"; next = "Press Ask for approval. Nothing is sent until it is approved."; }\n      else if (s.state === "pending") { tone = "osx-warn"; state = "Waiting for approval"; next = "An Owner or a Marketer approves it in Approvals."; }\n      else if (s.state === "active") {\n        const sending = openRun(ctx, c.id);\n        tone = s.unsent.length === 0 ? "osx-ok" : "osx-warn";\n        state = sending ? `Sending: ${sending.sent} of ${plural(sending.total, "person", "people")} so far` : `Approved: ${s.sent} of ${plural(s.recipients, "person", "people")} sent`;\n        next = sending ? "Progress also shows in Activity." : s.unsent.length ? "Press Send now to email the rest." : "Everyone approved has it. To send again, Make a copy.";\n      } else {\n        tone = last && last.sent === 0 ? "osx-bad" : "";\n        state = last ? `${last.sent} of ${plural(last.total, "person", "people")} sent` : stateWords(s.state)[0].toUpperCase() + stateWords(s.state).slice(1);\n        next = `The approval has ended (${stateWords(s.state)}). To try the people who did not get it, press Prepare to send, then Ask for approval. Nobody gets it twice.`;\n      }\n      const why = last ? reasonsLine(last) : "";\n      const names = people.map((p, i) => `<span class="osx-chip">${i === 0 ? "<b>" : ""}${esc(p.name || p.email || "(no name)")}${i === 0 ? "</b>" : ""}</span>`).join(" ");\n      const bar = `${CHROME}<div class="osx"><div class="osx-top ${tone}"><span class="osx-state"><span class="osx-dot"></span>${esc(state)}</span></div>${why ? `<p class="osx-why">${esc(why)}.</p>` : ""}<p class="osx-next">${esc(next)}</p><div class="osx-meta"><span>From <b>${esc(sender)}</b></span><span><b>${plural(n, "person", "people")}</b>${str(c.data.segmentName) ? ` in ${esc(str(c.data.segmentName))}` : ""}</span>${ids.length ? `<span>Preview as ${names}</span>` : ""}</div><nav class="osx-tabs"><a href="#osx-mail">Email</a><a href="#osx-plain">Plain text</a></nav></div><pre id="osx-plain" class="osx-plain">${esc(first.text)}</pre><div id="osx-mail" class="osx-mail">`;\n      const open = first.html.match(/<body[^>]*>/i);\n      let out = open && open.index !== undefined ? first.html.slice(0, open.index + open[0].length) + bar + first.html.slice(open.index + open[0].length) : bar + first.html;\n      out = /<\\/body>/i.test(out) ? out.replace(/<\\/body>/i, "</div></body>") : out + "</div>";\n      return { html: out.length > 200000 ? bar + "</div>" : out };\n    },\n  },\n  events: {\n    // Forget a deleted contact in the send and engagement records.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") {\n        ctx.sql.exec("DELETE FROM attempts WHERE contact = ?", p.contactId);\n        ctx.sql.exec("DELETE FROM engagement WHERE contact = ?", p.contactId);\n      }\n    },\n    async "email.delivered"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'delivered\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.clicked"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; link?: { url?: unknown } } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const url = typeof p.link?.url === "string" ? p.link.url.slice(0, 300) : "";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'clicked\', ?, ?)", p.item, p.contactId, url, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.bounced"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; bounce?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const bounce = typeof p.bounce === "string" ? p.bounce : "bounce";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'bounced\', ?, ?)", p.item, p.contactId, bounce, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.opened"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'opened\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending" || decision.state === "approved") return; // saving would end an approval\n    for (const c of await allCampaigns(ctx)) {\n      const st = await ctx.env.GATE.status(c.id);\n      if (!st || st.approvalId !== decision.approvalId) continue;\n      await ctx.env.STORE.save(KIND, { id: c.id, data: { status: laneFor(decision.state) } });\n      return;\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Campaigns\n\nEmail one segment with one template. Prepare copies the template's subject, HTML and plain text and the segment's current members onto the campaign, one approval covers everyone on it, and Send mails them in batches of 50 while progress shows on the campaign and in Activity. Each person's result (sent, skipped, failed) and the deliveries, clicks, bounces and opens the kernel reports are listed on the campaign.\n\nIt reads templates from the `templates` plugin (`templates.template`) and segments from the `segments` plugin (`segments.segment`). Its manifest lists both as required (`uses`); it can be installed before them, and works once they are installed too.\n\n## Permissions\n- `store.write`: keeps campaigns as items in the store and reads the linked templates and segments.\n- `crm.contacts.read`: finds a segment's members and fills merge fields (`{{first_name}}`, `{{name}}`, `{{email}}`) for each person.\n- `crm.timeline.read`: lets segments with event rules (\"did X within N days\") be resolved to contacts.\n- `gate.send`: asks for approval and sends the approved email to each person on the campaign.\n- `activity.report`: shows a send's progress and result in Activity.\n- `workflows.run`: runs the send in batches a few seconds apart.\n- `events.subscribe`: records email deliveries, clicks, bounces and opens, and forgets a contact who is deleted.\n\n## What it sends or publishes\nMarketing email to the contacts a campaign was prepared for. Nothing goes out until an Owner or a Marketer approves the campaign in Approvals; the approval covers exactly the subject, content, sender and recipients on the campaign. A person never gets the same campaign twice, and people without marketing consent or who unsubscribed are skipped by the kernel.\n\n## Settings\nNone. The optional \"Send from\" field on each campaign takes an approved sender address; left empty, the workspace's default sender is used.\n" }, { "name": "dark-look", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#0284c7"/><path d="M7 26h9l3.5-8.5 5.5 17 4-12.5 3 4.5H41" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "dark-look",
+  "displayName": "Dark look",
+  "version": "1.0.1",
+  "description": "A dark theme: near-black and zinc greys, a cyan accent, ink buttons, Geist type, compact rows and tabular figures; a Marketing menu area and a Home screen of marketing numbers.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [],
+  "actions": [],
+  "theme": {
+    "colors": {
+      "light": {
+        "background": "#f4f4f5",
+        "surface": "#ffffff",
+        "text": "#09090b",
+        "muted": "#5f5f69",
+        "accent": "#0369a1",
+        "danger": "#be123c",
+        "success": "#047857",
+        "border": "#e4e4e7",
+        "warning": "#a14f00",
+        "canvas": "#ffffff",
+        "borderStrong": "#d4d4d8"
+      },
+      "dark": {
+        "background": "#09090b",
+        "surface": "#141418",
+        "text": "#f4f4f5",
+        "muted": "#9a9aa4",
+        "accent": "#38d4f0",
+        "danger": "#ff6b81",
+        "success": "#4ade80",
+        "border": "#26262c",
+        "warning": "#fbbf24",
+        "canvas": "#0e0e11",
+        "borderStrong": "#2e2e36"
+      }
+    },
+    "fonts": {
+      "body": "Geist, Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+      "heading": "Geist, Inter, ui-sans-serif, system-ui, sans-serif",
+      "mono": "'Geist Mono', ui-monospace, Menlo, Consolas, monospace",
+      "google": [
+        "Geist",
+        "Geist Mono"
+      ]
+    },
+    "type": {
+      "xs": "12px",
+      "sm": "13px",
+      "base": "14px",
+      "lg": "16px",
+      "xl": "20px",
+      "xxl": "28px"
+    },
+    "space": {
+      "xs": "4px",
+      "sm": "8px",
+      "md": "16px",
+      "lg": "24px",
+      "xl": "32px"
+    },
+    "radius": "14px",
+    "shadows": {
+      "sm": "0 1px 2px #0000000f",
+      "md": "0 4px 14px #00000014",
+      "lg": "0 24px 60px #00000033"
+    },
+    "mode": "dark",
+    "radiusSmall": "8px",
+    "buttons": {
+      "primary": "ink"
+    },
+    "density": "compact",
+    "tracking": {
+      "heading": "-0.025em",
+      "body": "-0.006em"
+    },
+    "numbers": "tabular"
+  },
+  "layout": {
+    "sections": [
+      {
+        "name": "Marketing",
+        "icon": "mega"
+      }
+    ],
+    "home": [
+      "campaigns.stat-sent",
+      "landing-pages.stat-signups",
+      "automations.stat-sent",
+      "segments.stat-people",
+      "campaigns.stat-waiting",
+      "media-library.stat-files"
+    ],
+    "lists": [
+      {
+        "kind": "campaigns.campaign",
+        "view": "cards"
+      },
+      {
+        "kind": "templates.template",
+        "view": "cards"
+      },
+      {
+        "kind": "automations.flow",
+        "view": "cards"
+      },
+      {
+        "kind": "segments.segment",
+        "view": "table"
+      },
+      {
+        "kind": "landing-pages.page",
+        "view": "cards"
+      }
+    ]
+  },
+  "uses": [
+    {
+      "plugin": "campaigns",
+      "kinds": [
+        "campaigns.campaign"
+      ]
+    },
+    {
+      "plugin": "templates",
+      "kinds": [
+        "templates.template"
+      ]
+    },
+    {
+      "plugin": "automations",
+      "kinds": [
+        "automations.flow"
+      ]
+    },
+    {
+      "plugin": "segments",
+      "kinds": [
+        "segments.segment"
+      ]
+    },
+    {
+      "plugin": "landing-pages",
+      "kinds": [
+        "landing-pages.page"
+      ]
+    },
+    {
+      "plugin": "media-library"
+    }
+  ]
+}
+`, "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": []\n}\n', "worker.ts": '// Dark look: theme and layout only (design values, no code paths).\nimport type { Plugin } from "@opensignoff/contract/v0";\n\nexport default { actions: {} } satisfies Plugin;\n' }, "readme": "# Dark look\n\nA theme for the app, dark by default: near-black and zinc greys with a cyan accent, ink-coloured primary buttons, Geist type, compact rows and tabular figures. It also has a light palette. It adds a Marketing area to the menu, a Home screen of marketing numbers, and card or table views for campaigns, templates, automations, segments and landing pages. It has no actions and stores no data.\n\n## Permissions\nNone. The manifest declares no scopes.\n\n## What it sends or publishes\nNothing.\n\n## Settings\nNone. The Home screen and list views name cards and kinds from the campaigns, landing-pages, automations, segments, templates and media-library plugins; entries for plugins that are not installed are left out.\n" }, { "name": "forms", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0e7490"/><rect x="11" y="10" width="26" height="28" rx="4" fill="#ffffff"/><rect x="15" y="15" width="18" height="4" rx="2" fill="#a5f3fc"/><rect x="15" y="22" width="18" height="4" rx="2" fill="#a5f3fc"/><rect x="15" y="30" width="10" height="4" rx="2" fill="#0e7490"/></svg>\n', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "forms",
+  "displayName": "Forms",
+  "version": "1.4.0",
+  "description": "Forms for your website. Each form shows as visitors will see it, in light, dark and on a phone, with where it stands and the snippet to add it to any page of your site. It goes live once an Owner approves it.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.publish",
+    "events.subscribe"
+  ],
+  "events": {
+    "subscribes": [
+      "form.sent"
+    ]
+  },
+  "store": {
+    "kinds": [
+      {
+        "name": "form",
+        "title": "Form",
+        "plural": "Forms",
+        "description": "A form for the website: its address, how it looks and what it asks, consent wording and tags for new contacts. It goes live at /forms/<address> when an Owner approves it.",
+        "menu": {
+          "section": "Marketing",
+          "order": 55
+        },
+        "list": {
+          "view": "cards",
+          "card": "formCards",
+          "empty": "form-empty",
+          "status": "status",
+          "columns": [
+            "slug"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "slug",
+            "status",
+            "tags"
+          ],
+          "view": "form-preview",
+          "groups": [
+            {
+              "title": "Consent",
+              "fields": [
+                "consentText"
+              ]
+            }
+          ],
+          "actions": [
+            "publishForm",
+            "unpublishForm"
+          ],
+          "code": [
+            "html"
+          ]
+        },
+        "fields": [
+          {
+            "name": "slug",
+            "title": "Address",
+            "type": "text",
+            "required": true,
+            "max": 60,
+            "description": "The form lives at /forms/ on your site followed by this, for example newsletter. Lowercase letters, digits and dashes."
+          },
+          {
+            "name": "html",
+            "title": "Form HTML",
+            "type": "html",
+            "required": true,
+            "max": 100000,
+            "description": "The form with its own fields, styles and thank-you message: a whole page or just the <form>. It needs one required field named email."
+          },
+          {
+            "name": "consentText",
+            "title": "Consent text",
+            "type": "longtext",
+            "max": 500,
+            "description": "The exact words next to the checkbox named consent, as they appear on the form. Needed to record marketing consent. Leave empty if the form has no consent checkbox."
+          },
+          {
+            "name": "tags",
+            "title": "Tags for new contacts",
+            "type": "text",
+            "max": 300,
+            "description": "Separated by commas, up to 10, for example newsletter, footer."
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "Draft",
+              "Waiting for approval",
+              "Live",
+              "Not approved",
+              "Taken down"
+            ]
+          }
+        ],
+        "stats": [
+          "stat-signups",
+          "stat-live",
+          "stat-total"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "publishForm",
+      "kind": "command",
+      "title": "Ask to put it live",
+      "description": "Ask an Owner to put this form live exactly as it is now. After any change, ask again.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "unpublishForm",
+      "kind": "command",
+      "title": "Take it down",
+      "description": "Take this form off the site at once. Pages that show it will show an empty box.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "formPreview",
+      "kind": "query",
+      "title": "Preview",
+      "description": "The form as visitors see it, where it stands, and the snippet to add it to a page.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "formStats",
+      "kind": "query",
+      "title": "Sign-up totals",
+      "description": "Form sign-ups this week and in all, and live forms.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "formCards",
+      "kind": "query",
+      "title": "Form cards",
+      "description": "Each form's card.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "formEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no forms yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "migrations/0001_posts.sql": "-- Form posts, counted by form path and time only (no contact), for sign-up totals.\nCREATE TABLE posts (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  path TEXT NOT NULL,\n  at TEXT NOT NULL\n);\nCREATE INDEX posts_path_at ON posts (path, at);\n", "migrations/0002_state.sql": "-- Where each form stands with the site: its live address, the approved and\n-- waiting versions and the approval asked for. Kept here, out of the form's\n-- fields, because nobody edits these by hand.\nCREATE TABLE state (\n  form_id TEXT PRIMARY KEY,\n  path TEXT,\n  live_hash TEXT,\n  pending_hash TEXT,\n  approval_id TEXT\n);\nCREATE INDEX state_approval ON state (approval_id);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-signups",\n          "label": "Form sign-ups, last 7 days",\n          "source": "formStats",\n          "field": "signups7d",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-live",\n          "label": "Live forms",\n          "source": "formStats",\n          "field": "liveForms",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-total",\n          "label": "Form sign-ups, all time",\n          "source": "formStats",\n          "field": "signupsTotal",\n          "format": "number"\n        }\n      ]\n    },\n    {\n      "id": "preview",\n      "title": "Preview",\n      "components": [\n        {\n          "type": "View",\n          "id": "form-preview",\n          "title": "Form and how to add it",\n          "source": "formPreview",\n          "height": 980\n        },\n        {\n          "type": "View",\n          "id": "form-empty",\n          "title": "Getting started",\n          "source": "formEmpty",\n          "height": 340\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Forms 1.4: forms for the website, each one a small page at /forms/<address>.\n// - A form is a store kind holding the form\'s own HTML: its fields, wording\n//   and styles are whatever was written for it. The plugin adds no style and\n//   no field; it only checks the parts the kernel needs: one <form>, a\n//   required field named email, and, when there is consent text, a checkbox\n//   named consent with those exact words on the page.\n// - The form\'s screen shows where it stands in one line, the form as\n//   visitors see it (light, dark and phone) and, folded, the snippet.\n// - Where each form stands with the site (live address, approved and waiting\n//   versions, the approval) is kept in this plugin\'s own table, not in fields\n//   nobody should edit.\n// - "Ask to put it live" points the form at the kernel\'s form address, adds\n//   a small script (no styles) and asks to publish it (gate.publish, Owner\n//   sign-off). The kernel adds its hidden token and spam checks when it\n//   serves the page.\n// - Posts on its own pages (form.sent, which the publisher gets with\n//   gate.publish alone) are counted by path and time only, never by contact.\n// - Addresses are shown as paths on the business site (/forms/<address>):\n//   the plugin does not need to know the site\'s domain.\nimport type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.publish" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "forms.form";\nconst PREFIX = "/forms/";\nconst MAX_FIELDS = 26; // the kernel reads at most 30 names, 4 of them its own\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nconst str = (v: unknown): string => {\n  const p = plain(v);\n  return typeof p === "string" ? p.trim() : "";\n};\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst list = (s: string, max: number) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, max);\n\nconst SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;\nconst pathOf = (slug: string) => PREFIX + slug;\n\n// FNV-1a over the published request, to tell when a live form was changed.\nfunction hash(s: string): string {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < s.length; i++) {\n    h ^= s.charCodeAt(i);\n    h = Math.imul(h, 0x01000193) >>> 0;\n  }\n  return h.toString(16).padStart(8, "0") + ":" + s.length;\n}\n\n// --- where a form stands (own table) --------------------------------------\ntype State = { path: string; liveHash: string; pendingHash: string; approvalId: string };\nfunction getState(ctx: Ctx, id: string): State {\n  const r = ctx.sql.exec<{ path: string | null; live_hash: string | null; pending_hash: string | null; approval_id: string | null }>("SELECT path, live_hash, pending_hash, approval_id FROM state WHERE form_id = ?", id).toArray()[0];\n  return { path: (r?.path as string) ?? "", liveHash: (r?.live_hash as string) ?? "", pendingHash: (r?.pending_hash as string) ?? "", approvalId: (r?.approval_id as string) ?? "" };\n}\nfunction setState(ctx: Ctx, id: string, patch: Partial<State>) {\n  const s = { ...getState(ctx, id), ...patch };\n  ctx.sql.exec(\n    "INSERT INTO state (form_id, path, live_hash, pending_hash, approval_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(form_id) DO UPDATE SET path = excluded.path, live_hash = excluded.live_hash, pending_hash = excluded.pending_hash, approval_id = excluded.approval_id",\n    id, s.path || null, s.liveHash || null, s.pendingHash || null, s.approvalId || null,\n  );\n}\n\n// --- reading the form\'s HTML ---------------------------------------------\nconst attr = (tag: string, name: string): string | null => {\n  const m = tag.match(new RegExp(`\\\\s${name}\\\\s*=\\\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\\\s"\'>]+))`, "i"));\n  if (m) return m[1] ?? m[2] ?? m[3] ?? "";\n  return new RegExp(`\\\\s${name}(?=[\\\\s/>])`, "i").test(tag) ? "" : null;\n};\nconst NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: \'"\', apos: "\'", nbsp: " ", rsquo: "\u2019", lsquo: "\u2018", rdquo: "\u201D", ldquo: "\u201C", mdash: "\u2014", ndash: "\u2013", hellip: "\u2026" };\nconst codePoint = (n: number) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : " ");\nconst visibleText = (html: string) =>\n  html\n    .replace(/<(script|style|select)\\b[\\s\\S]*?<\\/\\1>/gi, " ")\n    .replace(/<[^>]*>/g, " ")\n    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => codePoint(parseInt(h, 16)))\n    .replace(/&#(\\d+);/g, (_m, d: string) => codePoint(Number(d)))\n    .replace(/&([a-z]+);/gi, (m, n: string) => NAMED[n.toLowerCase()] ?? m)\n    .replace(/\\s+/g, " ")\n    .trim();\nconst consentVisible = (html: string) => visibleText(html.replace(/<(script|style)\\b[\\s\\S]*?<\\/\\1>/gi, " "));\n\ntype Field = { tag: string; name: string; type: string; required: boolean; label: string; options: string[] };\nfunction fieldsIn(html: string): Field[] {\n  // Labels: <label for="id"> and labels wrapping the control.\n  const byFor = new Map<string, string>();\n  const wrapping: { body: string; text: string }[] = [];\n  for (const m of html.matchAll(/<label\\b([^>]*)>([\\s\\S]*?)<\\/label>/gi)) {\n    const text = visibleText(m[2].replace(/<select\\b[\\s\\S]*?<\\/select>/gi, " ")).replace(/\\s*\\*$/, "");\n    const f = attr(`<label${m[1]}>`, "for");\n    if (f) byFor.set(f, text);\n    wrapping.push({ body: m[2], text });\n  }\n  const out: Field[] = [];\n  for (const m of html.matchAll(/<(input|select|textarea)\\b[^>]*>/gi)) {\n    const tag = m[0];\n    const name = attr(tag, "name");\n    if (!name) continue;\n    const el = m[1].toLowerCase();\n    const type = (el === "input" ? attr(tag, "type") ?? "text" : el).toLowerCase();\n    if (["submit", "button", "reset", "image", "hidden"].includes(type)) continue;\n    const id = attr(tag, "id");\n    const label = (id && byFor.get(id)) || wrapping.find((w) => w.body.includes(tag))?.text || attr(tag, "aria-label") || attr(tag, "placeholder") || "";\n    let options: string[] = [];\n    if (el === "select") {\n      const body = html.slice((m.index ?? 0) + tag.length).split(/<\\/select>/i)[0];\n      options = [...body.matchAll(/<option\\b([^>]*)>([\\s\\S]*?)<\\/option>/gi)].filter((o) => attr(`<option${o[1]}>`, "value") !== "").map((o) => visibleText(o[2])).filter(Boolean);\n    }\n    out.push({ tag, name, type, required: attr(tag, "required") !== null, label, options });\n  }\n  return out;\n}\n\n// What the kernel needs from the form; nothing about how it looks.\nfunction problems(f: StoredThing): string[] {\n  const p: string[] = [];\n  const slug = str(f.data.slug);\n  const html = str(f.data.html);\n  if (!SLUG.test(slug)) p.push("The address may use only lowercase letters, digits and dashes, for example newsletter.");\n  if (!html) return [...p, "The form has no content yet."];\n  const forms = html.match(/<form\\b[^>]*>/gi) ?? [];\n  if (forms.length !== 1 || !/<\\/form>/i.test(html)) p.push(`The page must hold exactly one form; it has ${forms.length}.`);\n  const fields = fieldsIn(html);\n  const email = fields.find((x) => x.name === "email");\n  if (!email) p.push("The form must ask for an email address.");\n  else if (!email.required) p.push("The email address must be required.");\n  const consent = str(f.data.consentText);\n  if (consent) {\n    if (!fields.some((x) => x.name === "consent" && x.type === "checkbox")) p.push("There is consent text, so the form needs a consent tick box.");\n    if (!consentVisible(html).includes(consent.replace(/\\s+/g, " "))) p.push("The consent text must appear on the form word for word, next to the tick box, so people see exactly what they agree to.");\n  } else if (fields.some((x) => x.name === "consent")) {\n    p.push("The form has a consent tick box but no consent text, so consent would not be recorded.");\n  }\n  const reserved = fields.filter((x) => x.name.startsWith("_os"));\n  if (reserved.length) p.push(`Some field names are kept for spam checks: ${[...new Set(reserved.map((x) => x.name))].join(", ")}.`);\n  const names = new Set(fields.map((x) => x.name));\n  if (names.size > MAX_FIELDS) p.push(`The form has ${names.size} questions; at most ${MAX_FIELDS} are kept.`);\n  return p;\n}\n\n// The page that goes live: the form\'s HTML, pointed at the kernel, with the\n// behaviour script. Fallback thank-you and error elements carry no style.\nconst SCRIPT = `(function(){\nvar root=document.documentElement,q=new URLSearchParams(location.search);\nfunction theme(t){if(t==="dark"||t==="light")root.setAttribute("data-theme",t)}\ntheme(q.get("theme"));\nvar framed=window.parent!==window;\nfunction tell(s){if(!framed)return;var m={osForm:location.pathname,height:Math.ceil(root.scrollHeight)};if(s)m.sent=true;parent.postMessage(m,location.origin)}\naddEventListener("message",function(e){if(e.origin!==location.origin||!e.data)return;if(e.data.osFormTheme)theme(e.data.osFormTheme);tell()});\nif(window.ResizeObserver)new ResizeObserver(function(){tell()}).observe(document.body);\naddEventListener("load",function(){tell()});tell();\nvar form=document.querySelector(\'form[action^="/_os/f/"]\');if(!form)return;\nvar done=document.querySelector("[data-os-thanks]"),err=document.querySelector("[data-os-error]");\nform.addEventListener("submit",function(ev){\nif(!window.fetch||!window.FormData||!window.URLSearchParams)return;\nev.preventDefault();var b=form.querySelectorAll("button,[type=submit]"),i;for(i=0;i<b.length;i++)b[i].disabled=true;if(err)err.hidden=true;\nfetch(form.action,{method:"POST",headers:{"Accept":"application/json"},body:new URLSearchParams(new FormData(form)),credentials:"same-origin"}).then(function(r){\nif(r.ok){form.hidden=true;form.style.display="none";if(done){done.hidden=false;done.style.display=""}tell(true);return}\nreturn r.text().then(function(t){throw new Error(t)});\n}).catch(function(e){var t=e&&e.message&&e.message.length<300&&!/fetch|network/i.test(e.message)?e.message.trim():"That did not go through. Please try again.";if(err){err.textContent=t;err.hidden=false}for(i=0;i<b.length;i++)b[i].disabled=false;tell()});\n});\n})();`;\n\nfunction pageHtml(f: StoredThing, withScript = true, theme = ""): string {\n  const path = pathOf(str(f.data.slug));\n  let html = str(f.data.html);\n  html = html.replace(/<form\\b[^>]*>/i, (tag) => {\n    const kept = tag.replace(/\\s(?:action|method)\\s*=\\s*(?:"[^"]*"|\'[^\']*\'|[^\\s"\'>]+)/gi, "");\n    return kept.replace(/^<form/i, `<form method="post" action="/_os/f${path}"`);\n  });\n  const extras: string[] = [];\n  if (!/\\sdata-os-thanks\\b/i.test(html)) extras.push(`<p data-os-thanks hidden>${"Thanks, your form was sent."}</p>`);\n  if (!/\\sdata-os-error\\b/i.test(html)) extras.push(`<p data-os-error role="alert" hidden></p>`);\n  if (extras.length) html = html.replace(/<\\/form>/i, `</form>\\n${extras.join("\\n")}`);\n  if (!/<html[\\s>]/i.test(html)) {\n    html = `<!doctype html>\\n<html lang="en">\\n<head>\\n<meta charset="utf-8">\\n<meta name="viewport" content="width=device-width,initial-scale=1">\\n<meta name="robots" content="noindex">\\n<title>${esc(str(f.name) || "Form")}</title>\\n</head>\\n<body>\\n${html}\\n</body>\\n</html>\\n`;\n  }\n  if (theme) html = html.replace(/<html\\b/i, `<html data-theme="${theme}"`);\n  if (!withScript) return html;\n  const script = `<script>${SCRIPT}</script>`;\n  return /<\\/body>/i.test(html) ? html.replace(/<\\/body>(?![\\s\\S]*<\\/body>)/i, `${script}\\n</body>`) : html + "\\n" + script;\n}\n\nfunction request(f: StoredThing) {\n  const form: { consentText?: string; tags?: string[] } = {};\n  const consent = str(f.data.consentText);\n  if (consent) form.consentText = consent;\n  const tags = list(str(f.data.tags), 10).map((t) => t.toLowerCase().slice(0, 40));\n  if (tags.length) form.tags = tags;\n  const req = { path: pathOf(str(f.data.slug)), title: str(f.name) || "Form", html: pageHtml(f), form };\n  return { req, digest: hash(JSON.stringify(req)) };\n}\n\nasync function allForms(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 500) break;\n    after = page.next;\n  }\n  return out;\n}\nasync function getForm(ctx: Ctx, id: string): Promise<StoredThing> {\n  const f = await ctx.env.STORE.get(KIND, id);\n  if (!f) throw new Error("There is no form with that id.");\n  return f;\n}\n// "Live" but edited since: the site still shows the approved version.\nconst changedSinceLive = (f: StoredThing, s: State) => str(f.data.status) === "Live" && s.liveHash !== "" && problems(f).length === 0 && request(f).digest !== s.liveHash;\nconst count = (ctx: Ctx, sql: string, ...args: string[]) => (ctx.sql.exec<{ n: number }>(sql, ...args).toArray()[0]?.n as number) ?? 0;\n\nconst embedHtml = (slug: string) =>\n  `<iframe src="${pathOf(slug)}" title="Form" loading="lazy" data-os-form style="width:100%;border:0"></iframe>\\n<script>(function(){var d=document.documentElement;function t(){return d.classList.contains("dark")||d.getAttribute("data-theme")==="dark"?"dark":"light"}function all(){return document.querySelectorAll("iframe[data-os-form]")}addEventListener("message",function(e){if(e.origin!==location.origin||!e.data||!e.data.osForm)return;all().forEach(function(f){if(f.contentWindow===e.source&&e.data.height)f.style.height=e.data.height+"px"})});all().forEach(function(f){f.addEventListener("load",function(){f.contentWindow.postMessage({osFormTheme:t()},location.origin)})});new MutationObserver(function(){all().forEach(function(f){f.contentWindow&&f.contentWindow.postMessage({osFormTheme:t()},location.origin)})}).observe(d,{attributes:true,attributeFilter:["class","data-theme"]})})()</script>`;\n\nconst PANEL_CSS = `<style>\n*{box-sizing:border-box}\nhtml,body{height:100%}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:1100px;margin:0 auto;min-height:100%}\n.state{display:flex;flex-wrap:wrap;gap:4px var(--os-space-sm);align-items:baseline;border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}\n.state i{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--os-muted)}\n.state.ok i{background:var(--os-success)}.state.warn i{background:var(--os-warning)}.state.bad i{background:var(--os-danger)}\n.state.bad{border-color:var(--os-danger);background:var(--os-danger-soft)}.state.warn{border-color:var(--os-warning);background:var(--os-warning-soft)}\n.state b{font-weight:600}.state span{color:var(--os-muted)}\n.stage{flex:1;display:flex;flex-direction:column;border:1px solid var(--os-border);border-radius:var(--os-radius);background:var(--os-canvas);overflow:hidden;min-height:420px}\n.stage.empty{align-items:center;justify-content:center;color:var(--os-muted)}\n.bar{display:flex;align-items:center;gap:4px;padding:var(--os-space-xs) var(--os-space-sm);border-bottom:1px solid var(--os-border);background:var(--os-surface)}\n.bar .t{margin-right:auto;color:var(--os-muted);font-size:var(--os-size-xs)}\n.bar a{padding:3px 10px;border-radius:var(--os-radius-small);color:var(--os-muted);text-decoration:none;font-size:var(--os-size-xs);font-weight:600}\n.bar a:hover{color:var(--os-text);background:var(--os-fill)}\n.pv{display:none;flex:1}.pv:target{display:flex}\n.stage:not(:has(.pv:target)) #light{display:flex}\n.stage:not(:has(.pv:target)) a[href="#light"],.stage:has(#dark:target) a[href="#dark"],.stage:has(#light:target) a[href="#light"],.stage:has(#phone:target) a[href="#phone"]{color:var(--os-on-accent);background:var(--os-accent)}\n.pv iframe{display:block;flex:1;width:100%;border:0;background:transparent}\n#phone{justify-content:center;padding:var(--os-space-sm)}#phone iframe{flex:none;width:390px;max-width:100%;border:1px solid var(--os-border);border-radius:var(--os-radius-small)}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600;list-style:none;display:flex;gap:8px;align-items:center}\nsummary::-webkit-details-marker{display:none}\nsummary:before{content:"\\\\203A";display:inline-block;width:10px;color:var(--os-muted);transition:transform .15s}\ndetails[open]>summary:before{transform:rotate(90deg)}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}.in p{margin:0 0 var(--os-space-sm);color:var(--os-muted)}\npre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small);padding:var(--os-space-sm);font-family:var(--os-font-mono);font-size:var(--os-size-xs);line-height:1.45;user-select:all;max-height:160px;overflow:auto}\n</style>`;\nconst emptyView = (title: string, body: string) => ({\n  html: `<style>body{margin:0}.e{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}.e h2{font-family:var(--os-font-heading);color:var(--os-text);font-size:var(--os-size-lg);margin:0 0 var(--os-space-xs)}</style><div class="e"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>`,\n});\n\nexport default {\n  actions: {\n    async formPreview(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Form preview", "Open a form under Marketing, Forms to see it here.");\n      const f = await ctx.env.STORE.get(KIND, input.id);\n      if (!f) return emptyView("Nothing to preview", "This form was deleted.");\n      const s = getState(ctx, f.id);\n      const slug = str(f.data.slug);\n      const html = str(f.data.html);\n      // The form\'s address on the business site, as a path.\n      const url = pathOf(slug || "your-address");\n      const bad = problems(f);\n      const status = str(f.data.status) || "Draft";\n\n      // Where it stands, in one line.\n      const line = (cls: string, title: string, body: string) => `<div class="state ${cls}"><i></i><b>${esc(title)}</b><span>${body}</span></div>`;\n      let state: string;\n      if (bad.length) state = `<div class="state bad"><i></i><b>Not ready to go live</b><span>${bad.map(esc).join(" ")}</span></div>`;\n      else if (changedSinceLive(f, s)) state = line("warn", "Live, with changes not yet approved", "The site still shows the approved version. Ask to put it live again.");\n      else if (status === "Live") {\n        const week = count(ctx, "SELECT COUNT(*) AS n FROM posts WHERE path = ? AND at >= ?", pathOf(slug), new Date(Date.now() - 7 * 86400e3).toISOString());\n        state = line("ok", "Live", `${esc(url)} on your site \xB7 ${week} ${week === 1 ? "sign-up" : "sign-ups"} this week`);\n      } else if (status === "Waiting for approval") state = line("warn", "Waiting for approval", s.liveHash ? "The site keeps the version approved before until then." : `Then it goes live at ${esc(url)} on your site.`);\n      else if (status === "Not approved") state = line("bad", "Not approved", "Change it and ask to put it live again.");\n      else state = line("", status === "Taken down" ? "Taken down" : "Not live yet", `Ask to put it live; it goes live at ${esc(url)} on your site once approved.`);\n\n      // The form as visitors see it.\n      const frame = (theme: string) => `<iframe sandbox srcdoc="${esc(pageHtml(f, false, theme))}" title="Form preview, ${theme}"></iframe>`;\n      const stage = html\n        ? `<div class="stage"><div class="bar"><span class="t">Sending is off in this preview.</span><a href="#light">Light</a><a href="#dark">Dark</a><a href="#phone">Phone</a></div><div class="pv" id="light">${frame("light")}</div><div class="pv" id="dark">${frame("dark")}</div><div class="pv" id="phone">${frame("light")}</div></div>`\n        : `<div class="stage empty">This form has no content yet. Ask Claude to write it.</div>`;\n\n      const embed = SLUG.test(slug)\n        ? `<details><summary>Add it to your website</summary><div class="in"><p>Paste this where the form should appear, on any page of your site. Other sites, emails and posts can link to your site\'s address followed by ${esc(pathOf(slug))}.</p><pre>${esc(embedHtml(slug))}</pre></div></details>`\n        : "";\n\n      return { html: `${PANEL_CSS}<div class="wrap">${state}${stage}${embed}</div>` };\n    },\n\n    async formCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const week = new Date(Date.now() - 7 * 86400e3).toISOString();\n      for (const id of input.ids) {\n        const f = await ctx.env.STORE.get(KIND, id);\n        if (!f) continue;\n        const s = getState(ctx, f.id);\n        const slug = str(f.data.slug);\n        const n = count(ctx, "SELECT COUNT(*) AS n FROM posts WHERE path = ? AND at >= ?", pathOf(slug), week);\n        const status = str(f.data.status) || "Draft";\n        const qs = fieldsIn(str(f.data.html)).filter((x) => x.name !== "consent");\n        const ready = problems(f).length === 0;\n        const changed = changedSinceLive(f, s);\n        const label = changed ? "Live, changed since approval" : !ready && status === "Draft" ? "Not ready" : status;\n        const dot = status === "Live" ? (changed ? "var(--os-warning)" : "var(--os-success)") : status === "Not approved" || !ready ? "var(--os-danger)" : status === "Waiting for approval" ? "var(--os-warning)" : "var(--os-muted)";\n        const lines = [\n          ["Address", slug ? pathOf(slug) : "not set"],\n          ["Asks", qs.length ? qs.slice(0, 4).map((x) => x.label || x.name).join(", ") + (qs.length > 4 ? ` and ${qs.length - 4} more` : "") : "nothing yet"],\n          ["Sign-ups", status === "Live" || n ? `${n} this week` : ""],\n        ].filter((l) => l[1]);\n        cards[id] = {\n          html: `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>` +\n            `<p class="h">${esc(str(f.name) || "Untitled form")}</p><p class="s"><i></i>${esc(label)}</p>` +\n            `<dl class="d">${lines.map((l) => `<dt>${esc(l[0])}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl>`,\n        };\n      }\n      return { cards };\n    },\n\n    async formStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const signups7d = count(ctx, "SELECT COUNT(*) AS n FROM posts WHERE at >= ?", new Date(Date.now() - 7 * 86400e3).toISOString());\n      const signupsTotal = count(ctx, "SELECT COUNT(*) AS n FROM posts");\n      const liveForms = (await allForms(ctx)).filter((f) => str(f.data.status) === "Live").length;\n      return { signups7d, signupsTotal, liveForms };\n    },\n\n    async publishForm(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const f = await getForm(ctx, input.id);\n      const bad = problems(f);\n      if (bad.length) throw new Error(bad.join(" "));\n      const status = str(f.data.status);\n      if (status === "Waiting for approval") throw new Error("This form is already waiting for approval.");\n      const s = getState(ctx, f.id);\n      const slug = str(f.data.slug);\n      if (status === "Live" && s.path && s.path !== pathOf(slug)) throw new Error(`This form is live at ${s.path}. Take it down first, then ask again with the new address.`);\n      const clash = (await allForms(ctx)).find((o) => o.id !== f.id && str(o.data.slug) === slug && ["Live", "Waiting for approval"].includes(str(o.data.status)));\n      if (clash) throw new Error(`Another form already uses the address ${pathOf(slug)}.`);\n      const { req, digest } = request(f);\n      if (status === "Live" && digest === s.liveHash) return { message: "Nothing changed since it was approved; it is already live." };\n      const ticket = await ctx.env.GATE.publish(req);\n      setState(ctx, f.id, { path: req.path, pendingHash: digest, approvalId: ticket.approvalId });\n      await ctx.env.STORE.save(KIND, { id: f.id, data: { status: "Waiting for approval" } });\n      return { message: `Asked to put ${req.path} live. It waits in Approvals.`, approvalId: ticket.approvalId };\n    },\n\n    async unpublishForm(input: { id: string }, ctx: Ctx) {\n      const f = await getForm(ctx, input.id);\n      const path = getState(ctx, f.id).path || pathOf(str(f.data.slug));\n      const removed = await ctx.env.GATE.unpublish(path);\n      setState(ctx, f.id, { liveHash: "" });\n      await ctx.env.STORE.save(KIND, { id: f.id, data: { status: "Taken down" } });\n      return { message: removed ? `Took ${path} off the site.` : "It was not live." };\n    },\n\n    async formEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No forms yet</h2><p>Ask Claude for a form: say what it is for and what it should ask. You see it here as visitors will, ask to put it live, then paste its snippet on any page of your site.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A post on one of its own forms: count it by path and time only.\n    async "form.sent"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { path?: unknown } | null;\n      const path = p && typeof p.path === "string" ? p.path : "";\n      if (!path.startsWith(PREFIX)) return;\n      ctx.sql.exec("INSERT INTO posts (path, at) VALUES (?, ?)", path, new Date().toISOString());\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending") return;\n    const row = ctx.sql.exec<{ form_id: string }>("SELECT form_id FROM state WHERE approval_id = ?", decision.approvalId).toArray()[0];\n    if (!row) return;\n    const id = row.form_id as string;\n    const s = getState(ctx, id);\n    // An earlier approved version stays live when a re-ask is not approved.\n    const v = plain(decision.result) as { ok?: boolean } | undefined;\n    if (decision.state === "approved" && !(v && v.ok === false)) {\n      setState(ctx, id, { liveHash: s.pendingHash, pendingHash: "" });\n      await ctx.env.STORE.save(KIND, { id, data: { status: "Live" } });\n    } else {\n      setState(ctx, id, { pendingHash: "" });\n      await ctx.env.STORE.save(KIND, { id, data: { status: s.liveHash ? "Live" : decision.state === "rejected" ? "Not approved" : "Draft" } });\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Forms\n\nForms for your website, each one a small page at `/forms/<address>` on your site. A form holds its own HTML (fields, wording, styles); the plugin only checks what the kernel needs: exactly one `<form>`, a required field named `email`, and, when there is consent text, a `consent` checkbox with those exact words on the page. Each form's screen shows it as visitors will see it (light, dark and on a phone), where it stands, and a snippet to embed it on any page. Sign-ups are counted by form address and time only, never by contact.\n\n## Permissions\n- `store.write`: keeps the forms themselves (a `form` kind under Marketing) and updates their status.\n- `gate.publish`: asks an Owner to put a form live at `/forms/<address>`, and takes it down again.\n- `events.subscribe`: receives `form.sent` for its own forms to count sign-ups.\n\n## What it sends or publishes\nEach form is published as a page at `/forms/<address>` on your site (for example `https://example.com/forms/newsletter`). Nothing goes live until an Owner approves it in Approvals; after any change to a live form, the site keeps the approved version until the new one is approved. Taking a form down is immediate. The kernel records the contacts who send the form, with the consent text and tags set on it. The plugin sends no emails.\n" }, { "name": "landing-pages", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#be185d"/><rect x="8" y="11" width="32" height="26" rx="4" fill="#ffffff"/><rect x="8" y="11" width="32" height="6" rx="3" fill="#fbcfe8"/><path d="M12 28h6l3-6 4 10 3-6 2 2h6" fill="none" stroke="#be185d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "landing-pages",
+  "displayName": "Landing Pages",
+  "version": "4.5.0",
+  "description": "Pages for your public site, with forms that add people to your contacts. A page goes live when you approve it; automations on its form live in the Automations plugin.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.publish",
+    "crm.contacts.read",
+    "events.subscribe",
+    "crm.fields.write"
+  ],
+  "events": {
+    "subscribes": [
+      "form.sent",
+      "crm.contact.deleted"
+    ]
+  },
+  "contactFields": [
+    {
+      "name": "firstSource",
+      "title": "First source (utm_source)",
+      "type": "text",
+      "description": "utm_source of the first landing-page visit that sent a form."
+    },
+    {
+      "name": "latestCampaign",
+      "title": "Latest campaign (utm_campaign)",
+      "type": "text",
+      "description": "utm_campaign of the most recent landing-page form post."
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "page",
+        "title": "Page",
+        "plural": "Pages",
+        "description": "A page for the public site: its path, title and whole HTML document, and the form settings if it has a form.",
+        "menu": {
+          "section": "Marketing",
+          "order": 50
+        },
+        "list": {
+          "view": "cards",
+          "card": "pageCards",
+          "empty": "page-empty",
+          "status": "status",
+          "columns": [
+            "path",
+            "title"
+          ],
+          "actions": [
+            "publishPage",
+            "unpublishPage"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "path",
+            "status",
+            "hasForm"
+          ],
+          "groups": [
+            {
+              "title": "Page",
+              "fields": [
+                "title"
+              ],
+              "open": true
+            },
+            {
+              "title": "Form settings",
+              "fields": [
+                "consentText",
+                "thanksPath"
+              ]
+            }
+          ],
+          "actions": [
+            "publishPage",
+            "unpublishPage"
+          ],
+          "related": [
+            {
+              "title": "Sign-ups by day",
+              "source": "pageSignups",
+              "columns": [
+                {
+                  "field": "day",
+                  "label": "Day",
+                  "format": "date"
+                },
+                {
+                  "field": "signups",
+                  "label": "Sign-ups",
+                  "format": "number"
+                }
+              ],
+              "empty": "No sign-ups on this page in the last 30 days."
+            }
+          ],
+          "view": "page-preview",
+          "code": [
+            "html",
+            "tags",
+            "approvalId"
+          ]
+        },
+        "fields": [
+          {
+            "name": "path",
+            "title": "Path",
+            "type": "text",
+            "required": true,
+            "max": 200,
+            "description": "Where it is served, for example /offer. Lowercase letters, digits, - and /."
+          },
+          {
+            "name": "title",
+            "title": "Page title",
+            "type": "text",
+            "required": true,
+            "max": 200
+          },
+          {
+            "name": "html",
+            "title": "HTML document",
+            "type": "html",
+            "required": true,
+            "max": 200000
+          },
+          {
+            "name": "hasForm",
+            "title": "Has a form",
+            "type": "boolean",
+            "description": "On when the page has a form that posts to /_os/f + its path."
+          },
+          {
+            "name": "consentText",
+            "title": "Consent text",
+            "type": "longtext",
+            "max": 500,
+            "description": "The exact words next to the consent checkbox. Needed to record marketing consent."
+          },
+          {
+            "name": "tags",
+            "title": "Tags for new contacts",
+            "type": "json",
+            "description": "A JSON array of up to 10 tags."
+          },
+          {
+            "name": "thanksPath",
+            "title": "Thank-you page path",
+            "type": "text",
+            "max": 200
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "draft",
+              "pending_approval",
+              "live",
+              "rejected",
+              "taken_down"
+            ]
+          },
+          {
+            "name": "approvalId",
+            "title": "Approval id",
+            "type": "text"
+          }
+        ],
+        "stats": [
+          "stat-signups",
+          "stat-live",
+          "stat-total"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "publishPage",
+      "kind": "command",
+      "title": "Ask to publish",
+      "description": "Ask to publish this page exactly as stored. Nothing goes live until an Owner approves it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "unpublishPage",
+      "kind": "command",
+      "title": "Take down now",
+      "description": "Take this page down at once.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "destructive": true,
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "pagePreview",
+      "kind": "query",
+      "title": "Preview",
+      "description": "The page's HTML as it will be served.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "pageStats",
+      "kind": "query",
+      "title": "Sign-up totals",
+      "description": "Form sign-ups this week and in all, and live pages.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "pageSignups",
+      "kind": "query",
+      "title": "Sign-ups by day",
+      "description": "How many people sent this page's form each day, last 30 days.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "pageCards",
+      "kind": "query",
+      "title": "Page cards",
+      "description": "Each page's card: the top of the page, its address, whether it is live and its sign-ups this week.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "pageEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no landing pages yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "migrations/0001_signups.sql": "-- Form posts, counted by page path and time only (no contact), for the sign-up totals.\nCREATE TABLE posts (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  path TEXT NOT NULL,\n  at TEXT NOT NULL\n);\nCREATE INDEX posts_at ON posts (at);\n\n-- Delayed automation emails waiting in a workflow, so a deleted contact's can be cancelled.\nCREATE TABLE followups (\n  instance TEXT PRIMARY KEY,\n  contact TEXT NOT NULL,\n  automation TEXT NOT NULL,\n  handle TEXT,\n  due TEXT NOT NULL\n);\nCREATE INDEX followups_contact ON followups (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-signups",\n          "label": "Form sign-ups, last 7 days",\n          "source": "pageStats",\n          "field": "signups7d",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-live",\n          "label": "Live pages",\n          "source": "pageStats",\n          "field": "livePages",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-total",\n          "label": "Sign-ups, all time",\n          "source": "pageStats",\n          "field": "signupsTotal",\n          "format": "number"\n        }\n      ]\n    },\n    {\n      "id": "preview",\n      "title": "Preview",\n      "components": [\n        {\n          "type": "View",\n          "id": "page-preview",\n          "title": "Page preview",\n          "source": "pagePreview",\n          "height": 1200\n        },\n        {\n          "type": "View",\n          "id": "page-empty",\n          "title": "Getting started",\n          "source": "pageEmpty",\n          "height": 340\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Landing Pages: pages for the public site, and nothing else.\n// Automations on their forms live in the Automations plugin (contract\n// 0.11, issue 276: form.sent reaches any plugin with forms.read), so either\n// can be replaced without the other.\n// - Publish a stored page (gate.publish, Owner sign-off) with its form.\n// - On a post to its own pages (form.sent, which the publisher gets with\n//   gate.publish alone): count it. The form keeps the visit\'s utm_source\n//   (first) and utm_campaign (latest) on the contact through form.keep.\n// The followups table from 3.0 stays (applied migrations never change); it\n// is only emptied now.\nimport type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.publish" | "crm.contacts.read" | "events.subscribe" | "crm.fields.write";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "landing-pages.page";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nfunction strList(v: unknown): string[] {\n  const p = plain(v);\n  return Array.isArray(p) ? p.filter((x): x is string => typeof x === "string") : [];\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\nasync function allPages(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 500) break;\n    after = page.next;\n  }\n  return out;\n}\nasync function getPage(ctx: Ctx, id: string): Promise<StoredThing> {\n  const p = await ctx.env.STORE.get(KIND, id);\n  if (!p) throw new Error("No page has that id.");\n  return p;\n}\nconst emptyView = (title: string, body: string) => ({\n  html: `<style>body{margin:0}.e{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}.e h2{font-family:var(--os-font-heading);color:var(--os-text);font-size:var(--os-size-lg);margin:0 0 var(--os-space-xs)}</style><div class="e"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>`,\n});\n\n// --- page at a glance (list.card) -------------------------------------------\n// A card can\'t hold the page itself (no inline styles, only workspace\n// images), so it redraws the page\'s top: its colours, kicker, headline and\n// preheader, read from the HTML.\n// Characters that print as nothing (controls, joiners, bidi marks, fillers).\nconst invisible = (c: number) =>\n  c < 32 || (c >= 0x7f && c <= 0x9f) || c === 0xad || c === 0x34f || c === 0x61c || c === 0x115f || c === 0x1160 || c === 0x17b4 || c === 0x17b5 || c === 0x180e ||\n  (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c === 0x3164 || (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff || c === 0xffa0;\nconst ch = (n: number) => String.fromCharCode(n);\nconst NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: \'"\', apos: "\'", nbsp: " ", middot: ch(0xb7), rarr: ch(0x2192), larr: ch(0x2190), mdash: ch(0x2014), ndash: ch(0x2013), hellip: ch(0x2026), rsquo: ch(0x2019), lsquo: ch(0x2018), rdquo: ch(0x201d), ldquo: ch(0x201c), bull: ch(0x2022), copy: ch(0xa9) };\nfunction glanceText(s: string, max: number): string {\n  const t = s\n    .replace(/<[^>]*>/g, " ")\n    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => { const n = parseInt(h, 16); return n < 0x110000 ? String.fromCodePoint(n) : " "; })\n    .replace(/&#(\\d+);/g, (_m, d: string) => { const n = Number(d); return n < 0x110000 ? String.fromCodePoint(n) : " "; })\n    .replace(/&([a-z]+);/gi, (m, n: string) => NAMED[n.toLowerCase()] ?? m)\n    .replace(/\\p{Extended_Pictographic}|\\p{Emoji_Presentation}/gu, " ")\n    .replace(/\\s+/g, " ");\n  const t2 = Array.from(t, (x) => (invisible(x.codePointAt(0) ?? 0) ? " " : x)).join("").replace(/\\s+/g, " ").trim();\n  return t2.length > max ? t2.slice(0, max - 1).trimEnd() + ch(0x2026) : t2;\n}\nconst colourIn = (style: string, prop: string) => {\n  const m = style.match(new RegExp(`(?:^|;|\\\\s)${prop}\\\\s*:\\\\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\\\\b`, "i"));\n  return m ? m[1] : "";\n};\ntype Glance = { kicker: string; headline: string; pre: string; bg: string; fg: string; accent: string };\nfunction glance(html: string, subject: string): Glance {\n  const g: Glance = { kicker: "", headline: "", pre: "", bg: "", fg: "", accent: "" };\n  const body = html.match(/<body([^>]*)>/i);\n  if (body) g.bg = colourIn((body[1].match(/style="([^"]*)"/i) ?? ["", ""])[1], "background(?:-color)?");\n  const pre = html.match(/<div[^>]*display\\s*:\\s*none[^>]*>([\\s\\S]*?)<\\/div>/i);\n  if (pre) g.pre = glanceText(pre[1], 140);\n  const h = html.match(/<h1([^>]*)>([\\s\\S]*?)<\\/h1>/i) ?? html.match(/<h2([^>]*)>([\\s\\S]*?)<\\/h2>/i);\n  if (h && h.index !== undefined) {\n    g.headline = glanceText(h[2], 90);\n    g.fg = colourIn((h[1].match(/style="([^"]*)"/i) ?? ["", ""])[1], "color");\n    const before = html.slice(Math.max(0, h.index - 4000), h.index);\n    const short = [...before.matchAll(/<(td|p|span|div)([^>]*)>([^<]{3,80})<\\/\\1>/gi)].pop();\n    if (short) {\n      g.kicker = glanceText(short[3], 60);\n      g.accent = colourIn((short[2].match(/style="([^"]*)"/i) ?? ["", ""])[1], "color");\n    }\n  }\n  if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled page";\n  return g;\n}\nfunction glanceCard(g: Glance, lines: { label: string; value: string }[]): string {\n  const bg = g.bg || "var(--os-canvas)";\n  const fg = g.fg || "var(--os-text)";\n  const accent = g.accent || "var(--os-accent)";\n  const css = `<style>\n.m{background:${bg};color:${fg};border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:${accent}}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n  const kept = lines.filter((l) => l.value);\n  return css + `<div class="m">${g.kicker ? `<p class="k">${e(g.kicker)}</p>` : ""}<p class="h">${e(g.headline)}</p>${g.pre ? `<p class="p">${e(g.pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${e(l.label)}</dt><dd>${e(l.value)}</dd>`).join("")}</dl>` : "");\n}\n// --- end page at a glance ---------------------------------------------------\n\nexport default {\n  actions: {\n    async pageCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const week = new Date(Date.now() - 7 * 86400e3).toISOString();\n      const words: Record<string, string> = { draft: "Draft", pending_approval: "Waiting for approval", live: "Live", rejected: "Not approved", taken_down: "Taken down" };\n      for (const id of input.ids) {\n        const p = await ctx.env.STORE.get(KIND, id);\n        if (!p) continue;\n        const path = str(p.data.path);\n        const n = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM posts WHERE path = ? AND at >= ?", path, week).one().n as number) ?? 0;\n        cards[id] = { html: glanceCard(glance(str(p.data.html), str(p.data.title) || str(p.name)), [\n          { label: "Address", value: path },\n          { label: "Status", value: words[str(p.data.status)] ?? "Draft" },\n          { label: "Sign-ups", value: plain(p.data.hasForm) === true ? `${n} this week` : "" },\n        ]) };\n      }\n      return { cards };\n    },\n    async pagePreview(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Page preview", "Open any page under Marketing \u2192 Landing Pages to preview it.");\n      const p = await ctx.env.STORE.get(KIND, input.id);\n      const html = p ? str(p.data.html) : "";\n      if (!html) return emptyView("Nothing to preview yet", "Save the page with its HTML and it shows here.");\n      return html.length > 200000 ? emptyView("Too large to preview", "This page is over 200 KB.") : { html };\n    },\n\n    async pageSignups(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const p = await getPage(ctx, input.id);\n      const since = new Date(Date.now() - 30 * 86400e3).toISOString();\n      const rows = ctx.sql.exec<{ day: string; signups: number }>("SELECT substr(at, 1, 10) AS day, COUNT(*) AS signups FROM posts WHERE path = ? AND at >= ? GROUP BY day ORDER BY day DESC", str(p.data.path), since).toArray().map((r) => ({ day: r.day as string, signups: r.signups as number }));\n      return { rows };\n    },\n    async pageStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const week = new Date(Date.now() - 7 * 86400e3).toISOString();\n      const signups7d = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM posts WHERE at >= ?", week).one().n as number) ?? 0;\n      const signupsTotal = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM posts").one().n as number) ?? 0;\n      const livePages = (await allPages(ctx)).filter((p) => str(p.data.status) === "live").length;\n      return { signups7d, signupsTotal, livePages };\n    },\n    async publishPage(input: { id: string }, ctx: Ctx) {\n      const p = await getPage(ctx, input.id);\n      if (str(p.data.status) === "pending_approval") throw new Error("This page is already waiting for approval.");\n      const path = str(p.data.path);\n      const title = str(p.data.title);\n      const html = str(p.data.html);\n      if (!path || !title || !html) throw new Error("The page needs a path, a title and its HTML.");\n      const req: { path: string; title: string; html: string; form?: { consentText?: string; tags?: string[]; thanksPath?: string; keep?: { param: string; field: string; keep: "first" | "latest" }[] } } = { path, title, html };\n      if (plain(p.data.hasForm) === true) {\n        const form: NonNullable<typeof req.form> = {\n          keep: [\n            { param: "utm_source", field: "firstSource", keep: "first" },\n            { param: "utm_campaign", field: "latestCampaign", keep: "latest" },\n          ],\n        };\n        const consentText = str(p.data.consentText);\n        if (consentText) form.consentText = consentText;\n        const tags = strList(p.data.tags).slice(0, 10);\n        if (tags.length > 0) form.tags = tags;\n        const thanksPath = str(p.data.thanksPath);\n        if (thanksPath) form.thanksPath = thanksPath;\n        req.form = form;\n      }\n      const ticket = await ctx.env.GATE.publish(req);\n      await ctx.env.STORE.save(KIND, { id: p.id, data: { status: "pending_approval", approvalId: ticket.approvalId } });\n      return { message: `Asked to publish ${path}. It waits in Approvals.`, approvalId: ticket.approvalId };\n    },\n    async unpublishPage(input: { id: string }, ctx: Ctx) {\n      const p = await getPage(ctx, input.id);\n      const removed = await ctx.env.GATE.unpublish(str(p.data.path));\n      await ctx.env.STORE.save(KIND, { id: p.id, data: { status: "taken_down" } });\n      return { message: removed ? `Took ${str(p.data.path)} down.` : "It was not live." };\n    },\n    async pageEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No landing pages yet</h2><p>Create a page with its path and HTML document, enable a form if it collects sign-ups, and ask to publish when ready.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A post on one of its own pages: count it (path and time only, no contact).\n    async "form.sent"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown; path?: unknown } | null;\n      if (!p || typeof p.contactId !== "string") return;\n      const path = typeof p.path === "string" ? p.path : "";\n      ctx.sql.exec("INSERT INTO posts (path, at) VALUES (?, ?)", path, new Date().toISOString());\n    },\n    // Nothing about contacts is kept any more besides the old followups table: empty it for them.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") ctx.sql.exec("DELETE FROM followups WHERE contact = ?", p.contactId);\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending") return;\n    for (const p of await allPages(ctx)) {\n      if (str(p.data.approvalId) !== decision.approvalId) continue;\n      let status = "draft";\n      if (decision.state === "approved") {\n        const v = plain(decision.result) as { ok?: boolean } | undefined;\n        status = v && v.ok === false ? "draft" : "live";\n      } else if (decision.state === "rejected") status = "rejected";\n      await ctx.env.STORE.save(KIND, { id: p.id, data: { status } });\n      return;\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": '# Landing Pages\n\nPages for your public site, each a whole HTML document at a path you choose, such as `/offer`. A page can carry a form that adds the people who send it to your contacts, with your consent wording and tags. Each page shows as a card with its address, status and sign-ups this week, and the plugin counts sign-ups by day. Automations that run on a page\'s form live in the Automations plugin.\n\n## Permissions\n- `store.write`: keeps your pages (path, title, HTML, form settings, status) in the store.\n- `gate.publish`: asks to publish a page and takes a page down.\n- `crm.contacts.read`: needed to receive the contact-deleted event, so it can delete what it kept about that person.\n- `events.subscribe`: receives form posts on its pages (to count sign-ups) and contact deletions.\n- `crm.fields.write`: keeps two details on contacts from the page\'s address: the first `utm_source` and the latest `utm_campaign`.\n\n## What it sends or publishes\nPages on your public site. "Ask to publish" puts the page, exactly as stored, in Approvals; it goes live only after an Owner approves it. "Take down now" removes a live page at once. It sends no messages.\n' }, { "name": "media-library", "bundle": { "experiences/gallery.js": '(function () {\n  "use strict";\n\n  var style = document.createElement("style");\n  style.textContent = [\n    "* { box-sizing: border-box; }",\n    "body { margin: 0; padding: 12px; font-family: var(--os-font-body, system-ui, sans-serif); color: var(--os-text, #f4f4f5); background: transparent; }",\n    ".bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }",\n    ".search { flex: 1 1 200px; padding: 7px 10px; border-radius: var(--os-radius-small, 8px); border: 1px solid var(--os-border, #26262c); background: var(--os-surface, #141418); color: var(--os-text, #f4f4f5); font-size: 13px; }",\n    ".pills { display: flex; gap: 6px; }",\n    ".pill { padding: 6px 10px; border-radius: var(--os-radius-small, 8px); border: 1px solid var(--os-border, #26262c); background: var(--os-surface, #141418); color: var(--os-muted, #9a9aa4); font-size: 12px; cursor: pointer; }",\n    ".pill.on { border-color: var(--os-accent, #38d4f0); color: var(--os-text, #f4f4f5); }",\n    ".count { font-size: 12px; color: var(--os-muted, #9a9aa4); font-variant-numeric: tabular-nums; }",\n    ".grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }",\n    ".card { border: 1px solid var(--os-border, #26262c); border-radius: var(--os-radius-small, 8px); background: var(--os-surface, #141418); overflow: hidden; cursor: pointer; display: flex; flex-direction: column; transition: border-color 120ms ease; }",\n    ".card:hover { border-color: var(--os-accent, #38d4f0); }",\n    ".thumb { height: 130px; background: var(--os-canvas, #0e0e11); display: flex; align-items: center; justify-content: center; overflow: hidden; }",\n    ".thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }",\n    ".ext { font-family: var(--os-font-mono, monospace); font-size: 12px; color: var(--os-muted, #9a9aa4); text-transform: uppercase; }",\n    ".meta { padding: 8px 10px; }",\n    ".name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",\n    ".sub { font-size: 11px; color: var(--os-muted, #9a9aa4); margin-top: 2px; font-variant-numeric: tabular-nums; }",\n    ".empty { padding: 36px 16px; text-align: center; color: var(--os-muted, #9a9aa4); border: 1px dashed var(--os-border, #26262c); border-radius: var(--os-radius-small, 8px); font-size: 13px; }",\n    ".lb { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.84); display: none; flex-direction: column; padding: 16px; z-index: 20; }",\n    ".lb.open { display: flex; }",\n    ".lb-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }",\n    ".lb-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",\n    ".lb-acts { display: flex; gap: 6px; }",\n    ".btn { padding: 6px 10px; border-radius: var(--os-radius-small, 8px); border: 1px solid var(--os-border, #26262c); background: var(--os-surface, #141418); color: var(--os-text, #f4f4f5); font-size: 12px; cursor: pointer; }",\n    ".lb-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }",\n    ".lb-stage img { max-width: 100%; max-height: 100%; border-radius: 6px; transition: transform 150ms ease; }",\n    ".lb-stage img.zoom { max-width: none; max-height: none; cursor: zoom-out; }",\n    ".lb-foot { margin-top: 10px; font-size: 12px; color: var(--os-muted, #9a9aa4); display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }"\n  ].join("\\n");\n  document.head.appendChild(style);\n\n  function fmtSize(n) {\n    if (typeof n !== "number") return "";\n    return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";\n  }\n\n  function fileText(f) {\n    if (!f) return "";\n    if (typeof f.name === "string") return f.name;\n    if (f.name && typeof f.name.text === "string") return f.name.text;\n    return f.id || "file";\n  }\n\n  var state = { files: [], query: "", filter: "all", idx: -1, zoom: false };\n\n  var root = document.createElement("div");\n  var bar = document.createElement("div");\n  bar.className = "bar";\n\n  var search = document.createElement("input");\n  search.className = "search";\n  search.type = "search";\n  search.placeholder = "Filter files by name...";\n\n  var pills = document.createElement("div");\n  pills.className = "pills";\n  var filterDefs = [\n    ["all", "All"],\n    ["image", "Images"],\n    ["other", "Other"]\n  ];\n  var pillEls = {};\n  filterDefs.forEach(function (pair) {\n    var b = document.createElement("button");\n    b.type = "button";\n    b.className = "pill" + (pair[0] === "all" ? " on" : "");\n    b.textContent = pair[1];\n    b.addEventListener("click", function () {\n      state.filter = pair[0];\n      Object.keys(pillEls).forEach(function (k) {\n        pillEls[k].className = "pill" + (k === state.filter ? " on" : "");\n      });\n      render();\n    });\n    pillEls[pair[0]] = b;\n    pills.appendChild(b);\n  });\n\n  var countEl = document.createElement("span");\n  countEl.className = "count";\n\n  bar.appendChild(search);\n  bar.appendChild(pills);\n  bar.appendChild(countEl);\n\n  var grid = document.createElement("div");\n  grid.className = "grid";\n\n  var lb = document.createElement("div");\n  lb.className = "lb";\n  var lbTop = document.createElement("div");\n  lbTop.className = "lb-top";\n  var lbTitle = document.createElement("div");\n  lbTitle.className = "lb-title";\n  var lbActs = document.createElement("div");\n  lbActs.className = "lb-acts";\n\n  function mkBtn(label, fn) {\n    var b = document.createElement("button");\n    b.type = "button";\n    b.className = "btn";\n    b.textContent = label;\n    b.addEventListener("click", fn);\n    return b;\n  }\n\n  var lbStage = document.createElement("div");\n  lbStage.className = "lb-stage";\n  var lbFoot = document.createElement("div");\n  lbFoot.className = "lb-foot";\n\n  lbActs.appendChild(mkBtn("Prev", function () { step(-1); }));\n  lbActs.appendChild(mkBtn("Next", function () { step(1); }));\n  lbActs.appendChild(mkBtn("Zoom", function () { state.zoom = !state.zoom; renderLb(); }));\n  lbActs.appendChild(mkBtn("Open details", function () {\n    var list = filtered();\n    if (list[state.idx]) window.opensignoff.open({ file: list[state.idx].id });\n  }));\n  lbActs.appendChild(mkBtn("Close", closeLb));\n\n  lbTop.appendChild(lbTitle);\n  lbTop.appendChild(lbActs);\n  lb.appendChild(lbTop);\n  lb.appendChild(lbStage);\n  lb.appendChild(lbFoot);\n\n  root.appendChild(bar);\n  root.appendChild(grid);\n  document.body.appendChild(root);\n  document.body.appendChild(lb);\n\n  function filtered() {\n    var q = state.query.trim().toLowerCase();\n    return state.files.filter(function (f) {\n      var isImg = typeof f.contentType === "string" && f.contentType.indexOf("image/") === 0;\n      if (state.filter === "image" && !isImg) return false;\n      if (state.filter === "other" && isImg) return false;\n      if (q && fileText(f).toLowerCase().indexOf(q) === -1) return false;\n      return true;\n    });\n  }\n\n  function openLb(i) {\n    state.idx = i;\n    state.zoom = false;\n    lb.className = "lb open";\n    renderLb();\n  }\n\n  function closeLb() {\n    state.idx = -1;\n    lb.className = "lb";\n  }\n\n  function step(delta) {\n    var list = filtered();\n    if (!list.length) return;\n    state.idx = (state.idx + delta + list.length) % list.length;\n    state.zoom = false;\n    renderLb();\n  }\n\n  function renderLb() {\n    var list = filtered();\n    var f = list[state.idx];\n    if (!f) { closeLb(); return; }\n    lbTitle.textContent = fileText(f);\n    while (lbStage.firstChild) lbStage.removeChild(lbStage.firstChild);\n    var isImg = typeof f.contentType === "string" && f.contentType.indexOf("image/") === 0;\n    if (isImg && f.previewUrl) {\n      var img = document.createElement("img");\n      img.src = f.previewUrl;\n      img.alt = fileText(f);\n      if (state.zoom) img.className = "zoom";\n      img.addEventListener("click", function () { state.zoom = !state.zoom; renderLb(); });\n      lbStage.appendChild(img);\n    } else {\n      var box = document.createElement("div");\n      box.className = "ext";\n      box.textContent = f.contentType || "file";\n      lbStage.appendChild(box);\n    }\n    lbFoot.textContent = "";\n    var left = document.createElement("span");\n    left.textContent = (f.contentType || "") + " \xB7 " + fmtSize(f.size) + " \xB7 " + (state.idx + 1) + " / " + list.length;\n    var right = document.createElement("span");\n    right.textContent = f.publicPath || "";\n    lbFoot.appendChild(left);\n    lbFoot.appendChild(right);\n  }\n\n  function render() {\n    var list = filtered();\n    countEl.textContent = list.length + " file" + (list.length === 1 ? "" : "s");\n    while (grid.firstChild) grid.removeChild(grid.firstChild);\n    if (!list.length) {\n      var empty = document.createElement("div");\n      empty.className = "empty";\n      empty.textContent = state.files.length ? "No files match your filter." : "No files in Media yet.";\n      grid.appendChild(empty);\n      resizeSoon();\n      return;\n    }\n    list.forEach(function (f, i) {\n      var card = document.createElement("div");\n      card.className = "card";\n      card.addEventListener("click", function () { openLb(i); });\n\n      var thumb = document.createElement("div");\n      thumb.className = "thumb";\n      var isImg = typeof f.contentType === "string" && f.contentType.indexOf("image/") === 0;\n      if (isImg && f.previewUrl) {\n        var img = document.createElement("img");\n        img.src = f.previewUrl;\n        img.alt = fileText(f);\n        img.loading = "lazy";\n        thumb.appendChild(img);\n      } else {\n        var ext = document.createElement("span");\n        ext.className = "ext";\n        ext.textContent = (f.contentType || "file").split("/").pop();\n        thumb.appendChild(ext);\n      }\n\n      var meta = document.createElement("div");\n      meta.className = "meta";\n      var nm = document.createElement("div");\n      nm.className = "name";\n      nm.textContent = fileText(f);\n      var sub = document.createElement("div");\n      sub.className = "sub";\n      sub.textContent = fmtSize(f.size);\n      meta.appendChild(nm);\n      meta.appendChild(sub);\n\n      card.appendChild(thumb);\n      card.appendChild(meta);\n      grid.appendChild(card);\n    });\n    resizeSoon();\n  }\n\n  function resizeSoon() {\n    window.requestAnimationFrame(function () {\n      var h = Math.max(420, Math.min(1800, document.documentElement.scrollHeight + 24));\n      window.opensignoff.resize(h);\n    });\n  }\n\n  search.addEventListener("input", function () {\n    state.query = search.value;\n    render();\n  });\n\n  document.addEventListener("keydown", function (ev) {\n    if (state.idx < 0) return;\n    if (ev.key === "Escape") closeLb();\n    else if (ev.key === "ArrowLeft") step(-1);\n    else if (ev.key === "ArrowRight") step(1);\n  });\n\n  async function init() {\n    await window.opensignoff.ready();\n    var all = [];\n    var after = undefined;\n    for (var i = 0; i < 10; i++) {\n      var res = await window.opensignoff.call("MEDIA.list", [after ? { after: after, limit: 100 } : { limit: 100 }]);\n      if (res && Array.isArray(res.files)) all = all.concat(res.files);\n      if (!res || !res.next) break;\n      after = res.next;\n    }\n    state.files = all;\n    render();\n  }\n\n  init().catch(function (err) {\n    window.opensignoff.fail(err && err.message ? err.message : String(err));\n  });\n})();\n', "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#047857"/><rect x="8" y="10" width="32" height="28" rx="4" fill="#ffffff"/><circle cx="31" cy="18" r="4" fill="#fbbf24"/><path d="M8 34 19 22 28 31 32 27 40 34V34a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4Z" fill="#047857"/></svg>', "manifest.json": '{\n  "contractVersion": "0.7",\n  "name": "media-library",\n  "displayName": "Media Import",\n  "version": "2.2.0",\n  "description": "Copy images and files from a listed website (Unsplash, Pexels) into Media, plus an interactive Gallery & Lightbox view for browsing files.",\n  "author": {\n    "name": "opensignoff catalog",\n    "url": "https://github.com/morshedgit/opensignoff"\n  },\n  "scopes": [\n    "media.read",\n    "media.import"\n  ],\n  "http": {\n    "allowedHosts": [\n      "images.unsplash.com",\n      "images.pexels.com"\n    ]\n  },\n  "experiences": [\n    {\n      "id": "gallery",\n      "title": "Gallery & Lightbox",\n      "description": "Browse Media files in a visual grid with search, type filters, zoom and keyboard lightbox navigation.",\n      "mount": "media.view"\n    }\n  ],\n  "actions": [\n    {\n      "name": "mediaStats",\n      "kind": "query",\n      "title": "File totals",\n      "description": "How many files and images are in Media, and how many this plugin imported.",\n      "inputSchema": {\n        "type": "object",\n        "additionalProperties": false,\n        "properties": {}\n      }\n    },\n    {\n      "name": "importFile",\n      "kind": "command",\n      "title": "Import from a website",\n      "description": "Copy one file from a listed website into Media by its https address.",\n      "roles": [\n        "owner",\n        "marketer"\n      ],\n      "inputSchema": {\n        "type": "object",\n        "required": [\n          "url"\n        ],\n        "additionalProperties": false,\n        "properties": {\n          "url": {\n            "type": "string",\n            "minLength": 12,\n            "maxLength": 1000\n          },\n          "name": {\n            "type": "string",\n            "maxLength": 120\n          }\n        }\n      }\n    },\n    {\n      "name": "recentImports",\n      "kind": "query",\n      "title": "Recent imports",\n      "description": "The files this plugin copied in, newest first.",\n      "inputSchema": {\n        "type": "object",\n        "additionalProperties": false,\n        "properties": {}\n      }\n    }\n  ]\n}\n', "migrations/0001_init.sql": "-- Folders, tags and descriptions for the workspace's files, keyed by the kernel's file id.\nCREATE TABLE files (\n  file_id TEXT PRIMARY KEY,\n  folder TEXT NOT NULL DEFAULT '',\n  tags TEXT NOT NULL DEFAULT '',\n  alt TEXT NOT NULL DEFAULT '',\n  updated_at TEXT NOT NULL\n);\nCREATE INDEX files_folder ON files (folder);\n\n-- What each person last chose to see in the grid.\nCREATE TABLE filters (\n  user_id TEXT PRIMARY KEY,\n  folder TEXT NOT NULL DEFAULT '',\n  tag TEXT NOT NULL DEFAULT '',\n  text TEXT NOT NULL DEFAULT ''\n);\n\nCREATE TABLE settings (\n  key TEXT PRIMARY KEY,\n  value TEXT NOT NULL\n);\n", "migrations/0002_imports.sql": "-- Files this plugin copied in from a listed website, newest first on its page.\nCREATE TABLE imports (\n  file TEXT PRIMARY KEY,\n  name TEXT NOT NULL,\n  source TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  at TEXT NOT NULL\n);\nCREATE INDEX imports_at ON imports (at);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "import",\n      "title": "Import",\n      "settings": true,\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-files",\n          "label": "Files in Media",\n          "source": "mediaStats",\n          "field": "files",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "Form",\n          "id": "import-form",\n          "title": "Copy a file from a listed website",\n          "action": "importFile",\n          "submitLabel": "Import into Media",\n          "fields": [\n            {\n              "name": "url",\n              "label": "File address",\n              "input": "text",\n              "required": true,\n              "placeholder": "https://images.unsplash.com/..."\n            },\n            {\n              "name": "name",\n              "label": "Name in Media",\n              "input": "text",\n              "placeholder": "Optional"\n            }\n          ]\n        },\n        {\n          "type": "DataTable",\n          "id": "imports",\n          "source": "recentImports",\n          "pageSize": 10,\n          "columns": [\n            {\n              "field": "name",\n              "label": "File"\n            },\n            {\n              "field": "source",\n              "label": "From"\n            },\n            {\n              "field": "size",\n              "label": "Size"\n            },\n            {\n              "field": "at",\n              "label": "When",\n              "format": "datetime"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Media Import: copies images and files from a listed website into the\n// workspace\'s Media (media.import). Media itself, with upload, search and\n// delete, is the app\'s own screen; this plugin only brings files in.\nimport type { Plugin, PluginContext, MediaFile, JsonObject } from "@opensignoff/contract/v0";\n\ntype Scopes = "media.read" | "media.import";\ntype Ctx = PluginContext<Scopes>;\n\nconst clean = (s: unknown) => (typeof s === "string" ? s.trim() : "");\nconst size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);\n\nasync function allFiles(ctx: Ctx): Promise<MediaFile[]> {\n  const out: MediaFile[] = [];\n  let after: string | undefined;\n  for (let i = 0; i < 20; i++) {\n    const page = await ctx.env.MEDIA.list({ after, limit: 100 });\n    out.push(...page.files);\n    if (!page.next) break;\n    after = page.next;\n  }\n  return out;\n}\n\nexport default {\n  actions: {\n    async mediaStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const files = await allFiles(ctx);\n      const imported = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM imports").one().n as number) ?? 0;\n      return { files: files.length, images: files.filter((f) => f.contentType.startsWith("image/")).length, imported };\n    },\n    async recentImports(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const rows = ctx.sql.exec<{ name: string; source: string; size: number; at: string }>("SELECT name, source, size, at FROM imports ORDER BY at DESC LIMIT 100").toArray()\n        .map((r) => ({ name: r.name as string, source: r.source as string, size: size(r.size as number), at: r.at as string }));\n      return { rows };\n    },\n    async importFile(input: { url: string; name?: string }, ctx: Ctx) {\n      const url = input.url.trim();\n      if (!/^https:\\/\\//i.test(url)) throw new Error("Use a direct https address.");\n      // Bracket access: the validator once read "import (" after a dot as a dynamic import().\n      const f = await ctx.env.MEDIA["import"]({ url, name: clean(input.name) || undefined });\n      ctx.sql.exec("INSERT OR REPLACE INTO imports (file, name, source, size, at) VALUES (?, ?, ?, ?, ?)", f.id, f.name, (url.match(/^https:\\/\\/([^\\/?#]+)/i)?.[1] ?? ""), f.size, new Date().toISOString());\n      return { message: `Copied ${f.name} (${size(f.size)}) into Media. Find it in Media.`, id: f.id };\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Media Import\n\nCopies an image or file from a listed website (Unsplash and Pexels out of the box) into the workspace's Media by its https address, and keeps a list of what it brought in. It also adds a Gallery & Lightbox view to Media: a grid of files with search, an image/other filter, zoom, and keyboard navigation. A Files in Media card can sit on the Home page.\n\n## Permissions\n- `media.read`: counts the files in Media and lists them in the Gallery & Lightbox view.\n- `media.import`: copies a file from a listed website into Media.\n\nIt may fetch only from `images.unsplash.com` and `images.pexels.com`.\n\n## What it sends or publishes\nNothing. Imported files go into the workspace's own Media; nothing leaves the workspace. Only an Owner or Marketer can run an import.\n\n## Settings\nNone. To import from your own site or another image host, add that host to `http.allowedHosts` in `manifest.json` and upgrade the plugin (the new host is shown on the consent screen).\n" }, { "name": "segments", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#7c3aed"/><circle cx="17" cy="18" r="6" fill="#ffffff"/><circle cx="31" cy="18" r="6" fill="#ddd6fe"/><path d="M7 37c1-7 5-11 10-11s9 4 10 11Z" fill="#ffffff"/><path d="M23 37c1-7 4-11 8-11 5 0 9 4 10 11Z" fill="#ddd6fe"/></svg>\n', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "segments",
+  "displayName": "Segments",
+  "version": "4.3.0",
+  "description": "Groups of contacts: people you list by email, plus everyone matching tags and recent activity. Each segment shows its members right now.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "crm.contacts.read",
+    "crm.timeline.read",
+    "events.subscribe"
+  ],
+  "events": {
+    "subscribes": [
+      "crm.contact.deleted"
+    ]
+  },
+  "store": {
+    "kinds": [
+      {
+        "name": "segment",
+        "title": "Segment",
+        "plural": "Segments",
+        "description": "Members are the people you listed plus, when any rule is set, every contact matching all the rules.",
+        "menu": {
+          "section": "Marketing",
+          "order": 30
+        },
+        "list": {
+          "view": "table",
+          "card": "segmentCards",
+          "empty": "segment-empty",
+          "columns": [
+            "memberCount",
+            "description"
+          ],
+          "actions": [
+            "countMembers"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "memberCount",
+            "description"
+          ],
+          "actions": [
+            "changePeople",
+            "countMembers"
+          ],
+          "groups": [
+            {
+              "title": "Rules: also include everyone who\u2026",
+              "fields": [
+                "tags",
+                "eventKind",
+                "eventSource",
+                "withinDays",
+                "eventAbsent"
+              ],
+              "open": true
+            }
+          ],
+          "related": [
+            {
+              "title": "Members",
+              "source": "segmentPeople",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "how",
+                  "label": "Why",
+                  "format": "badge"
+                },
+                {
+                  "field": "tags",
+                  "label": "Tags"
+                }
+              ],
+              "empty": "No one is in this segment yet. Use Add or remove people, or set a rule."
+            }
+          ],
+          "code": [
+            "contactIds"
+          ]
+        },
+        "fields": [
+          {
+            "name": "description",
+            "title": "Description",
+            "type": "longtext"
+          },
+          {
+            "name": "memberCount",
+            "title": "Members",
+            "type": "number",
+            "description": "Members at the last count. Count members now updates it."
+          },
+          {
+            "name": "contactIds",
+            "title": "Listed contacts",
+            "type": "json",
+            "description": "People always in the segment. Use Add or remove people instead of editing this."
+          },
+          {
+            "name": "tags",
+            "title": "Has all these tags",
+            "type": "text",
+            "max": 500,
+            "description": "Comma-separated, for example: newsletter, vip."
+          },
+          {
+            "name": "eventKind",
+            "title": "Did this",
+            "type": "text",
+            "max": 100,
+            "description": "Leave empty for none. For example: Sent a form (form.sent), Clicked an email link (email.clicked), Opened an email (email.opened)."
+          },
+          {
+            "name": "eventSource",
+            "title": "Through this tool",
+            "type": "text",
+            "max": 40,
+            "description": "Optional, for example landing-pages or campaigns. Empty: any."
+          },
+          {
+            "name": "withinDays",
+            "title": "In the last N days",
+            "type": "number",
+            "min": 1,
+            "description": "Empty: ever."
+          },
+          {
+            "name": "eventAbsent",
+            "title": "Has NOT done it",
+            "type": "boolean"
+          }
+        ],
+        "stats": [
+          "stat-segments",
+          "stat-people"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "countMembers",
+      "kind": "command",
+      "title": "Count members now",
+      "description": "Work out the members right now and keep the count on the segment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "createSegment",
+      "kind": "command",
+      "title": "Create the segment",
+      "description": "Make a segment from a list of emails and optional rules, and count it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "emails": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "tags": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "eventKind": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "eventSource": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "withinDays": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "eventAbsent": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "changeListed",
+      "kind": "command",
+      "title": "Update the list",
+      "description": "Add people to a segment's list, or take them off, by email. People who match its rules stay in.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segment",
+          "emails",
+          "mode"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "The segment's name or id."
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentStats",
+      "kind": "query",
+      "title": "Segment totals",
+      "description": "How many segments there are and how many different people they reach right now.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "listSegments",
+      "kind": "query",
+      "title": "List segments",
+      "description": "Every segment with its members right now and its rules.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "segmentMembers",
+      "kind": "query",
+      "title": "Segment members",
+      "description": "The contact ids in a segment right now, and how many.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segmentId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "addContacts",
+      "kind": "command",
+      "title": "Add contacts by email",
+      "description": "Add contacts to a segment's list by email, separated by commas, spaces or new lines.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segmentId",
+          "emails"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "removeContacts",
+      "kind": "command",
+      "title": "Remove contacts by email",
+      "description": "Remove contacts from a segment's list by email. Contacts that match its rules stay in.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "segmentId",
+          "emails"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "segmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentPeople",
+      "kind": "query",
+      "title": "Members",
+      "description": "Everyone in this segment now: listed people first, then those matching the rules, up to 500.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "changePeople",
+      "kind": "command",
+      "title": "Add or remove people",
+      "description": "Add people to this segment's list by email, or take them off it. People who match a rule stay in while they match it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "input": [
+        {
+          "name": "change",
+          "title": "Change",
+          "type": "choice",
+          "options": [
+            "Add them",
+            "Remove them"
+          ],
+          "required": true
+        },
+        {
+          "name": "emails",
+          "title": "Email addresses",
+          "type": "longtext",
+          "max": 20000,
+          "required": true,
+          "description": "One per line, or separated by commas."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id",
+          "change",
+          "emails"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "Add them",
+              "Remove them"
+            ]
+          },
+          "emails": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20000
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentCards",
+      "kind": "query",
+      "title": "Segment cards",
+      "description": "Each segment's card: live member count, tag and activity rules, and listed contacts.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "segmentEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no segments yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-segments",\n          "label": "Segments",\n          "source": "segmentStats",\n          "field": "segments",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-people",\n          "label": "People in segments",\n          "source": "segmentStats",\n          "field": "people",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "View",\n          "id": "segment-empty",\n          "title": "Getting started",\n          "source": "segmentEmpty",\n          "height": 340\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Segments 4.3: groups of contacts. Members are the people listed on the\n// segment plus, when any rule is set, everyone matching all of its rules.\n// Tags are typed as plain comma-separated text (older segments kept a JSON\n// array; both are read). Activity rules are shown in plain words (EVENT_WORDS).\nimport type { Plugin, PluginContext, StoredThing, ContactSearch, JsonObject } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "crm.contacts.read" | "crm.timeline.read" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "segments.segment";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nfunction strList(v: unknown): string[] {\n  const p = plain(v);\n  if (Array.isArray(p)) return p.filter((x): x is string => typeof x === "string");\n  if (typeof p === "string") return p.split(",").map((s) => s.trim()).filter(Boolean);\n  return [];\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\nconst EVENT_WORDS: Record<string, string> = { "form.sent": "sent a form", "email.clicked": "clicked an email link", "email.opened": "opened an email", "email.delivered": "got an email", "email.bounced": "had an email bounce", "crm.contact.created": "was added as a contact", "crm.contact.tagged": "got a tag", "crm.contact.untagged": "lost a tag", "crm.contact.field_changed": "had a field change" };\nconst eventWords = (k: string) => EVENT_WORDS[k] ?? "did " + k.replace(/[._]/g, " ");\nconst splitEmails = (s: string) => s.split(/[\\s,;]+/).map((e) => e.trim()).filter((e) => e.length > 0);\n\nfunction describeRules(seg: StoredThing): string {\n  const parts: string[] = [];\n  const tags = strList(seg.data.tags);\n  if (tags.length > 0) parts.push("tags: " + tags.join(", "));\n  const kind = str(seg.data.eventKind);\n  if (kind) {\n    const wd = plain(seg.data.withinDays);\n    const src = str(seg.data.eventSource);\n    parts.push((plain(seg.data.eventAbsent) === true ? "has not " : "") + eventWords(kind) + (src ? " through " + src : "") + (typeof wd === "number" ? " in the last " + wd + " days" : ""));\n  }\n  return parts.length > 0 ? parts.join("; ") : "list only";\n}\n\nasync function members(ctx: Ctx, seg: StoredThing): Promise<string[]> {\n  const ids = new Set(strList(seg.data.contactIds));\n  const tags = strList(seg.data.tags);\n  const kind = str(seg.data.eventKind);\n  if (tags.length > 0 || kind) {\n    const search: { tags?: string[]; event?: { kind: string; source?: string; withinDays?: number; absent?: true }; limit: number } = { limit: 10000 };\n    if (tags.length > 0) search.tags = tags;\n    if (kind) {\n      const ev: { kind: string; source?: string; withinDays?: number; absent?: true } = { kind };\n      const src = str(seg.data.eventSource);\n      if (src) ev.source = src;\n      const wd = plain(seg.data.withinDays);\n      if (typeof wd === "number") ev.withinDays = wd;\n      if (plain(seg.data.eventAbsent) === true) ev.absent = true;\n      search.event = ev;\n    }\n    const r = await ctx.env.CRM.searchContacts(search as ContactSearch);\n    for (const id of r.ids) ids.add(id);\n  }\n  return [...ids];\n}\n\nasync function allSegments(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 500) break;\n    after = page.next;\n  }\n  return out;\n}\n\nasync function getSeg(ctx: Ctx, id: string): Promise<StoredThing> {\n  const s = await ctx.env.STORE.get(KIND, id);\n  if (!s) throw new Error("No segment has that id.");\n  return s;\n}\n\n// A segment by id, or by its name.\nasync function findSeg(ctx: Ctx, ref: string): Promise<StoredThing> {\n  const byId = await ctx.env.STORE.get(KIND, ref).catch(() => null);\n  if (byId) return byId;\n  const found = (await ctx.env.STORE.list(KIND, { text: ref, limit: 20 })).things;\n  const exact = found.filter((s) => str(s.name).toLowerCase() === ref.toLowerCase());\n  if (exact.length === 1) return exact[0];\n  if (found.length === 1) return found[0];\n  throw new Error(found.length ? `More than one segment matches "${ref}": ${found.map((s) => str(s.name)).join(", ")}.` : `No segment is called "${ref}".`);\n}\n\nasync function idsFor(ctx: Ctx, emails: string[]) {\n  const found: string[] = [];\n  const notFound: string[] = [];\n  for (const e of emails.slice(0, 1000)) {\n    const r = await ctx.env.CRM.findContacts({ email: e, limit: 1 });\n    if (r.length > 0) found.push(r[0].id);\n    else notFound.push(e);\n  }\n  return { found, notFound };\n}\n\n\nexport default {\n  actions: {\n    async countMembers(input: { id: string }, ctx: Ctx) {\n      const seg = await getSeg(ctx, input.id);\n      const ids = await members(ctx, seg);\n      await ctx.env.STORE.save(KIND, { id: seg.id, data: { memberCount: ids.length } });\n      return { message: `${ids.length} ${ids.length === 1 ? "person is" : "people are"} in "${str(seg.name)}" right now.`, members: ids.length };\n    },\n    async createSegment(input: { name: string; description?: string; emails?: string; tags?: string; eventKind?: string; eventSource?: string; withinDays?: number; eventAbsent?: boolean }, ctx: Ctx) {\n      const { found, notFound } = await idsFor(ctx, splitEmails(input.emails ?? ""));\n      const tags = strList(input.tags ?? "");\n      const data: Record<string, string | number | boolean | string[] | null> = { contactIds: [...new Set(found)] };\n      if (input.description?.trim()) data.description = input.description.trim();\n      if (tags.length) data.tags = tags.join(", ");\n      if (input.eventKind?.trim()) {\n        data.eventKind = input.eventKind.trim();\n        if (input.eventSource?.trim()) data.eventSource = input.eventSource.trim();\n        if (typeof input.withinDays === "number") data.withinDays = input.withinDays;\n        if (input.eventAbsent) data.eventAbsent = true;\n      }\n      if (found.length === 0 && !tags.length && !data.eventKind) throw new Error("Add at least one email that is in your contacts, or a rule.");\n      let seg = await ctx.env.STORE.save(KIND, { name: input.name.trim(), data });\n      const count = (await members(ctx, seg)).length;\n      seg = await ctx.env.STORE.save(KIND, { id: seg.id, data: { memberCount: count } });\n      return { message: `Created "${str(seg.name)}" with ${count} ${count === 1 ? "member" : "members"}.` + (notFound.length ? ` Not in your contacts: ${notFound.slice(0, 10).join(", ")}${notFound.length > 10 ? "\u2026" : ""}.` : ""), id: seg.id };\n    },\n    async changeListed(input: { segment: string; emails: string; mode: "add" | "remove" }, ctx: Ctx) {\n      const seg = await findSeg(ctx, input.segment.trim());\n      const { found, notFound } = await idsFor(ctx, splitEmails(input.emails));\n      const list = strList(seg.data.contactIds);\n      const next = input.mode === "add" ? [...list, ...found.filter((id) => !list.includes(id))] : list.filter((id) => !found.includes(id));\n      const changed = Math.abs(next.length - list.length);\n      const saved = await ctx.env.STORE.save(KIND, { id: seg.id, data: { contactIds: next } });\n      const count = (await members(ctx, saved)).length;\n      await ctx.env.STORE.save(KIND, { id: seg.id, data: { memberCount: count } });\n      return { message: `${input.mode === "add" ? "Added" : "Took off"} ${changed} ${changed === 1 ? "person" : "people"}. "${str(seg.name)}" has ${count} now.` + (notFound.length ? ` Not in your contacts: ${notFound.slice(0, 10).join(", ")}.` : "") };\n    },\n    async segmentStats(_input: Record<string, never>, ctx: Ctx) {\n      const segs = await allSegments(ctx);\n      const everyone = new Set<string>();\n      let largest = "";\n      let max = -1;\n      for (const s of segs) {\n        const ids = await members(ctx, s);\n        ids.forEach((id) => everyone.add(id));\n        if (ids.length > max) { max = ids.length; largest = `${str(s.name) || "Untitled"} (${ids.length})`; }\n      }\n      return { segments: segs.length, people: everyone.size, largest: largest || "None yet" };\n    },\n\n    async listSegments(_input: Record<string, never>, ctx: Ctx) {\n      const rows = [];\n      for (const s of await allSegments(ctx)) {\n        const ids = await members(ctx, s);\n        rows.push({ id: s.id, name: str(s.name) || "Untitled", members: ids.length, listed: strList(s.data.contactIds).length, rules: describeRules(s), updatedAt: s.updatedAt });\n      }\n      return { rows };\n    },\n    async segmentMembers(input: { segmentId: string }, ctx: Ctx) {\n      const ids = await members(ctx, await getSeg(ctx, input.segmentId));\n      return { count: ids.length, ids };\n    },\n    async segmentPeople(input: { id: string }, ctx: Ctx) {\n      const seg = await getSeg(ctx, input.id);\n      const listed = new Set(strList(seg.data.contactIds));\n      const ids = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x))).slice(0, 500);\n      const rows: JsonObject[] = [];\n      for (const id of ids) {\n        const c = await ctx.env.CRM.getContact(id);\n        if (!c) continue;\n        rows.push({ contactId: id, name: c.name ? c.name.text : "(no name)", email: c.email ?? c.phone ?? "", how: listed.has(id) ? "Listed" : "By rule", tags: c.tags.join(", ") });\n      }\n      return { rows };\n    },\n    async changePeople(input: { id: string; change: "Add them" | "Remove them"; emails: string }, ctx: Ctx) {\n      const seg = await getSeg(ctx, input.id);\n      const add = input.change === "Add them";\n      const { found, notFound } = await idsFor(ctx, splitEmails(input.emails));\n      const list = strList(seg.data.contactIds);\n      const next = add ? [...list, ...found.filter((id) => !list.includes(id))] : list.filter((id) => !found.includes(id));\n      const changed = Math.abs(next.length - list.length);\n      const saved = await ctx.env.STORE.save(KIND, { id: seg.id, data: { contactIds: next } });\n      const count = (await members(ctx, saved)).length;\n      await ctx.env.STORE.save(KIND, { id: seg.id, data: { memberCount: count } });\n      return { message: `${add ? "Added" : "Took off"} ${changed} ${changed === 1 ? "person" : "people"}. The segment has ${count} now.` + (notFound.length ? ` Not in your contacts: ${notFound.slice(0, 10).join(", ")}${notFound.length > 10 ? "\u2026" : ""}.` : "") };\n    },\n    async addContacts(input: { segmentId: string; emails: string }, ctx: Ctx) {\n      const seg = await getSeg(ctx, input.segmentId);\n      const { found, notFound } = await idsFor(ctx, splitEmails(input.emails));\n      const list = strList(seg.data.contactIds);\n      const added = found.filter((id) => !list.includes(id));\n      await ctx.env.STORE.save(KIND, { id: seg.id, data: { contactIds: [...list, ...added] } });\n      return { added: added.length, notFound };\n    },\n    async removeContacts(input: { segmentId: string; emails: string }, ctx: Ctx) {\n      const seg = await getSeg(ctx, input.segmentId);\n      const { found, notFound } = await idsFor(ctx, splitEmails(input.emails));\n      const list = strList(seg.data.contactIds);\n      const kept = list.filter((id) => !found.includes(id));\n      await ctx.env.STORE.save(KIND, { id: seg.id, data: { contactIds: kept } });\n      return { removed: list.length - kept.length, notFound };\n    },\n    async segmentCards(input: { ids: string[] }, ctx: Ctx) {\n      const css = `<style>\n.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px;min-height:112px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em}\n.p{margin:0;font-size:12px;color:var(--os-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const seg = await ctx.env.STORE.get(KIND, id);\n        if (!seg) continue;\n        const count = (await members(ctx, seg)).length;\n        const listed = strList(seg.data.contactIds).length;\n        const tags = str(seg.data.tags);\n        const ev = str(seg.data.eventKind);\n        const rules = [tags ? `Tagged ${tags}` : "", ev ? `${plain(seg.data.eventAbsent) === true ? "Has not " : ""}${eventWords(ev)}` : ""].filter(Boolean).join(" \xB7 ");\n        const lines = [\n          { label: "Members", value: `${count} ${count === 1 ? "person" : "people"}` },\n          { label: "Rules", value: rules || "Listed contacts only" },\n          { label: "Listed", value: listed ? `${listed} by email` : "" },\n        ].filter((l) => l.value);\n        cards[id] = {\n          html: css +\n            `<div class="m"><p class="k">Segment</p><p class="h">${esc(str(seg.name) || "Segment")}</p>${str(seg.data.description) ? `<p class="p">${esc(str(seg.data.description))}</p>` : ""}</div>` +\n            `<dl class="d">${lines.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>`,\n        };\n      }\n      return { cards };\n    },\n    async segmentEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No segments yet</h2><p>Group contacts by email list, tags or recent activity \u2014 then pick a segment in any campaign.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A deleted contact leaves every segment\'s list.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      const contactId = p && typeof p.contactId === "string" ? p.contactId : null;\n      if (!contactId) return;\n      let after: string | undefined = undefined;\n      for (;;) {\n        const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n        for (const s of page.things) {\n          const list = strList(s.data.contactIds);\n          if (list.includes(contactId)) await ctx.env.STORE.save(KIND, { id: s.id, data: { contactIds: list.filter((x) => x !== contactId) } });\n        }\n        if (!page.next) break;\n        after = page.next;\n      }\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Segments\n\nGroups of contacts. A segment holds the people you list by email, plus, when you set rules, everyone who matches all of them: tags (typed as comma-separated text, such as `newsletter, vip`) and recent activity on the contact's timeline (shown in plain words). Each segment shows its members as they are right now, with a count, and names any listed address that is not a contact yet. Campaigns send to a segment; the segment itself sends nothing.\n\n## Permissions\n- `store.write`: to save segments (name, description, listed people, rules) and change who is listed.\n- `crm.contacts.read`: to find contacts by email and by tag, and show each member's name and address.\n- `crm.timeline.read`: to check activity rules, such as \"opened an email in the last 30 days\", against each contact's timeline.\n- `events.subscribe`: to hear `crm.contact.deleted`, so a contact deleted on request is taken off every segment that listed them.\n\n## What it sends or publishes\nNothing. It only groups contacts. A campaign that uses a segment sends to its members, and that send waits for a sign-off.\n" }, { "name": "site-hooks", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#4338ca"/><rect x="9" y="12" width="20" height="24" rx="3" fill="#ffffff"/><rect x="13" y="17" width="12" height="3" rx="1.5" fill="#c7d2fe"/><rect x="13" y="23" width="12" height="3" rx="1.5" fill="#c7d2fe"/><path d="M29 24h8m-3-4 4 4-4 4" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>\n', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "site-hooks",
+  "displayName": "Site hooks",
+  "version": "1.1.0",
+  "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.share",
+    "inbound.receive",
+    "crm.consent.write",
+    "crm.timeline.write",
+    "events.emit",
+    "events.subscribe"
+  ],
+  "inbound": {
+    "action": "receive",
+    "public": true
+  },
+  "events": {
+    "emits": [
+      {
+        "type": "site-hooks.received",
+        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): the kernel emails no one because of it.",
+        "payloadSchema": {
+          "type": "object",
+          "required": [
+            "contactId",
+            "hook",
+            "trigger",
+            "emailTyped"
+          ],
+          "properties": {
+            "contactId": {
+              "type": "string"
+            },
+            "trigger": {
+              "type": "string"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "emailTyped": {
+              "type": "boolean"
+            },
+            "receipt": {
+              "type": "string"
+            }
+          }
+        },
+        "readScopes": [
+          "crm.contacts.read"
+        ],
+        "contact": "contactId"
+      }
+    ],
+    "subscribes": [
+      "crm.contact.deleted"
+    ]
+  },
+  "store": {
+    "kinds": [
+      {
+        "name": "hook",
+        "title": "Site hook",
+        "plural": "Site hooks",
+        "description": "One place your website sends to, such as a contact form or a download request: what it saves, the consent wording, tags and the event it emits.",
+        "menu": {
+          "section": "Marketing",
+          "order": 58
+        },
+        "list": {
+          "view": "cards",
+          "card": "hookCards",
+          "empty": "hook-empty",
+          "status": "status"
+        },
+        "stats": [
+          "stat-week"
+        ],
+        "detail": {
+          "summary": [
+            "purpose",
+            "status"
+          ],
+          "view": "hook-view",
+          "groups": [
+            {
+              "title": "Address",
+              "fields": [
+                "slug"
+              ],
+              "open": false
+            },
+            {
+              "title": "Field mapping",
+              "fields": [
+                "emailField",
+                "nameField",
+                "phoneField",
+                "consentField"
+              ],
+              "open": false
+            },
+            {
+              "title": "Keys and allowed websites",
+              "fields": [
+                "access",
+                "origins"
+              ],
+              "open": false
+            },
+            {
+              "title": "Consent",
+              "fields": [
+                "consentText"
+              ],
+              "open": false
+            },
+            {
+              "title": "Tags and automations",
+              "fields": [
+                "tags",
+                "trigger"
+              ],
+              "open": false
+            },
+            {
+              "title": "Answer",
+              "fields": [
+                "answerMessage",
+                "answerRedirect",
+                "download"
+              ],
+              "open": false
+            }
+          ],
+          "actions": [
+            "askDownload"
+          ]
+        },
+        "fields": [
+          {
+            "name": "purpose",
+            "title": "What it is for",
+            "type": "text",
+            "max": 200,
+            "description": "One line, for example: The download form on the guides page."
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "Live",
+              "Off"
+            ],
+            "description": "Only a live hook accepts calls."
+          },
+          {
+            "name": "slug",
+            "title": "Address",
+            "type": "text",
+            "max": 60,
+            "description": "The hook is called at /_os/h/site-hooks/ followed by this, for example download-request. Lowercase letters, digits and dashes."
+          },
+          {
+            "name": "access",
+            "title": "How it is called",
+            "type": "choice",
+            "options": [
+              "With a key, from your site's server",
+              "Without a key, from the browser"
+            ],
+            "description": "With a key: your site's server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Without a key: a visitor's browser calls it from a website an Owner listed there."
+          },
+          {
+            "name": "origins",
+            "title": "Websites for calls without a key",
+            "type": "text",
+            "max": 500,
+            "description": "Optional, separated by commas, such as https://www.example.com and https://shop.example.com; when set, a call without a key is taken only from these; the Owner's list under Calls from outside always applies."
+          },
+          {
+            "name": "emailField",
+            "title": "Email comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "The name your site sends the email address under. Empty means email."
+          },
+          {
+            "name": "nameField",
+            "title": "Name comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "Empty means name."
+          },
+          {
+            "name": "phoneField",
+            "title": "Phone comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "Empty means phone. A phone that already belongs to another contact is not added."
+          },
+          {
+            "name": "consentField",
+            "title": "Consent box comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "The tick box's name. Empty means consent. Ticked is true, on, yes or 1."
+          },
+          {
+            "name": "consentText",
+            "title": "Consent wording",
+            "type": "longtext",
+            "max": 1000,
+            "description": "The exact words next to the tick box on your site. Consent to marketing email is recorded only when the person typed their email, ticked the box, and this is set."
+          },
+          {
+            "name": "tags",
+            "title": "Tags to add",
+            "type": "text",
+            "max": 300,
+            "description": "Separated by commas, up to 10, for example download, guides. An automation that starts when one of these tags is added starts only the first time a person gets it."
+          },
+          {
+            "name": "trigger",
+            "title": "Trigger name (for plugins listening to the event)",
+            "type": "text",
+            "max": 60,
+            "description": "Sent with the event site-hooks.received as trigger, so a plugin that listens for it can tell hooks apart. Empty means the hook name."
+          },
+          {
+            "name": "answerMessage",
+            "title": "Answer with a message",
+            "type": "longtext",
+            "max": 500,
+            "description": "Optional. Words your site can show the visitor right after they send the form, for example: Thanks, your guide is on its way."
+          },
+          {
+            "name": "answerRedirect",
+            "title": "Send them to a page",
+            "type": "text",
+            "max": 300,
+            "description": "Optional. A page on your site to send the visitor to, as a path such as /thanks, or a full address on one of the hook's websites."
+          },
+          {
+            "name": "download",
+            "title": "Give them a file to download",
+            "type": "file",
+            "description": "Optional. A file from Media. Each visitor gets their own download link, which works for 15 minutes. An Owner or a Marketer approves the hook first (Ask for approval); any change to the hook needs a new approval."
+          }
+        ],
+        "approval": {
+          "card": {
+            "fields": [
+              "purpose",
+              "answerMessage",
+              "answerRedirect"
+            ]
+          },
+          "share": [
+            "download"
+          ]
+        }
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "receive",
+      "kind": "command",
+      "title": "Receive a call",
+      "description": "Answers calls from your website at /_os/h/site-hooks/<address> (with the hook's message, page or download link), and GET /_os/h/site-hooks/receipts/<id> with a key. Nothing else can run it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object"
+          },
+          "contentType": {},
+          "body": {},
+          "auth": {
+            "type": "object"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "client": {}
+        }
+      }
+    },
+    {
+      "name": "askDownload",
+      "kind": "command",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve the file this hook gives each visitor. No link is given until they do.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "hookView",
+      "kind": "query",
+      "title": "Hook",
+      "description": "What a hook does in plain words, the last 7 days, and its technical details folded.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "hookCards",
+      "kind": "query",
+      "title": "Hook cards",
+      "description": "Each hook's card: name, status, last call and calls this week.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "hookStats",
+      "kind": "query",
+      "title": "This week",
+      "description": "Calls and new contacts from every hook in the last 7 days.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "hookEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no hooks yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "migrations/0001_calls.sql": "-- One row per call a hook accepted: its receipt. Counts only (a new contact,\n-- consent), never what the person typed: the answers go on the contact's\n-- timeline. contact_id is cleared when the contact is deleted on request.\nCREATE TABLE calls (\n  id TEXT PRIMARY KEY,\n  hook_id TEXT NOT NULL,\n  at TEXT NOT NULL,\n  keyed INTEGER NOT NULL,\n  contact_id TEXT,\n  new_contact INTEGER NOT NULL,\n  consent TEXT NOT NULL,\n  event_id TEXT\n);\nCREATE INDEX calls_hook_at ON calls (hook_id, at);\nCREATE INDEX calls_at ON calls (at);\nCREATE INDEX calls_contact ON calls (contact_id);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-week",\n          "label": "Site hooks, last 7 days",\n          "source": "hookStats",\n          "field": "week",\n          "format": "text",\n          "home": true\n        },\n        {\n          "type": "View",\n          "id": "hook-view",\n          "title": "Hook",\n          "source": "hookView",\n          "height": 720\n        },\n        {\n          "type": "View",\n          "id": "hook-empty",\n          "title": "Getting started",\n          "source": "hookEmpty",\n          "height": 320\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Site hooks 1.0: a website\'s own forms keep doing what they do, and also\n// send opensignoff what it needs.\n// - A hook is a store kind: one place the site sends to (a contact form, a\n//   download request). It says which incoming names are the email, name,\n//   phone and consent box, the consent wording, tags to add and the name\n//   automations listen for. An AI client sets it up over MCP; the screens are\n//   for reading.\n// - Each call reaches the inbound action at /_os/h/site-hooks/<address>. The\n//   kernel has already checked the key, or the website for a call without a\n//   key, the limits and the size. The hook then: is it live, and does it take\n//   this kind of call; save or update the contact with its tags; record\n//   consent only when the box was ticked; keep the other answers on the\n//   contact\'s timeline; emit site-hooks.received for approved automations.\n// - A call with a key gets a receipt (receiptId, contactId, consent); a call\n//   without a key only { ok } or an error code, never whether the person was\n//   already known. GET /receipts/<id>, with a key, gives a receipt\'s status.\n// - The plugin sends nothing itself. Its own table keeps one row per call,\n//   counts only: what the person typed goes on the timeline.\n// - 1.1 (issue #350): a hook can answer the visitor at once: a message, a\n//   page to go to (a path, or an address on one of the hook\'s websites), and\n//   a file to download. The file goes out only as a core-signed link\n//   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer\n//   approved for this hook (Ask for approval); until then, or after any\n//   change to the hook, a call to it is refused with download_not_approved.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "site-hooks.hook";\nconst EVENT = "site-hooks.received";\nconst BASE = "/_os/h/site-hooks/";\nconst SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;\nconst RESERVED = new Set(["receipts"]);\nconst WEEK = 7 * 86400e3;\nconst ACCESS_PUBLIC = "Without a key, from the browser";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nconst str = (v: unknown): string => {\n  const p = plain(v);\n  return typeof p === "string" ? p.trim() : typeof p === "number" && Number.isFinite(p) ? String(p) : "";\n};\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst list = (s: string, max: number) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, max);\n// One line, no control or hidden characters, at most n characters.\nconst HIDDEN = /[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]/g;\nconst oneLine = (s: string, n: number) => s.replace(HIDDEN, " ").replace(/\\s+/g, " ").trim().slice(0, n);\n\n// --- a hook, read -----------------------------------------------------------\ntype Hook = {\n  id: string;\n  name: string;\n  purpose: string;\n  live: boolean;\n  slug: string;\n  publicCalls: boolean;\n  origins: string[];\n  map: { email: string; name: string; phone: string; consent: string };\n  consentText: string;\n  tags: string[];\n  trigger: string;\n  // What the visitor gets back (1.1): each optional.\n  message: string;\n  redirect: string;\n  download: string;\n};\n// A page on the business\'s own site: a path, or an https address on one of\n// the hook\'s websites.\nconst PATH = /^\\/(?!\\/)[A-Za-z0-9._~!$&\'()*+,;=:@%\\/?#-]*$/;\nfunction redirectOk(r: string, origins: string[]): boolean {\n  if (PATH.test(r)) return true;\n  try {\n    const u = new URL(r);\n    return u.protocol === "https:" && !u.username && !u.password && origins.includes(u.origin.toLowerCase());\n  } catch {\n    return false;\n  }\n}\nfunction hookOf(t: StoredThing): Hook {\n  const d = t.data;\n  const name = oneLine(str(t.name), 120) || "Untitled hook";\n  return {\n    id: t.id,\n    name,\n    purpose: str(d.purpose),\n    live: str(d.status) === "Live",\n    slug: str(d.slug),\n    publicCalls: str(d.access) === ACCESS_PUBLIC,\n    origins: list(str(d.origins), 20).map((o) => o.replace(/\\/+$/, "").toLowerCase()),\n    map: { email: str(d.emailField) || "email", name: str(d.nameField) || "name", phone: str(d.phoneField) || "phone", consent: str(d.consentField) || "consent" },\n    consentText: str(d.consentText),\n    tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),\n    trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),\n    message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),\n    redirect: str(d.answerRedirect),\n    download: str(d.download),\n  };\n}\n\n// What needs fixing before the hook can take calls; nothing about wording.\n// `others`: the other live hooks, so two hooks never share a trigger name or a\n// name (one automation would start for both).\nfunction problems(h: Hook, others: Hook[] = []): string[] {\n  const p: string[] = [];\n  const sameTrigger = others.find((o) => o.id !== h.id && o.trigger.toLowerCase() === h.trigger.toLowerCase());\n  if (sameTrigger) p.push(`The hook ${sameTrigger.name} has the same trigger name, ${h.trigger}, so an automation would start for both. Give one of them another trigger name.`);\n  const sameName = others.find((o) => o.id !== h.id && o.name.toLowerCase() === h.name.toLowerCase());\n  if (sameName && sameName !== sameTrigger) p.push(`Another hook is also named ${h.name}. Give one of them another name.`);\n  if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");\n  const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];\n  if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");\n  for (const o of h.origins) if (!/^https?:\\/\\/[a-z0-9.-]+(:\\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);\n  if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook\'s websites.");\n  return p;\n}\n\nconst liveHooks = async (ctx: Ctx): Promise<Hook[]> => (await allHooks(ctx)).map(hookOf).filter((h) => h.live);\nasync function allHooks(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 1000) break;\n    after = page.next;\n  }\n  return out;\n}\n\n// --- counts (own table) -------------------------------------------------------\nconst since = () => new Date(Date.now() - WEEK).toISOString();\ntype Week = { calls: number; newContacts: number; consents: number; last: string };\nfunction weekOf(ctx: Ctx, hookId?: string): Week {\n  const where = hookId ? "hook_id = ? AND at >= ?" : "at >= ?";\n  const args = hookId ? [hookId, since()] : [since()];\n  const r = ctx.sql.exec<{ calls: number; fresh: number | null; consents: number | null }>(`SELECT COUNT(*) AS calls, SUM(new_contact) AS fresh, SUM(consent = \'recorded\') AS consents FROM calls WHERE ${where}`, ...args).toArray()[0];\n  const last = hookId ? ((ctx.sql.exec<{ at: string | null }>("SELECT MAX(at) AS at FROM calls WHERE hook_id = ?", hookId).toArray()[0]?.at as string | null) ?? "") : "";\n  return { calls: (r?.calls as number) ?? 0, newContacts: (r?.fresh as number) ?? 0, consents: (r?.consents as number) ?? 0, last };\n}\nconst plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;\nconst when = (iso: string) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : "never");\n\n// --- the call ------------------------------------------------------------------\nconst answer = (status: number, body: JsonValue): InboundAnswer => ({ status, body });\nconst refuse = (status: number, error: string) => answer(status, { error });\nconst TICKED = new Set(["true", "on", "yes", "1"]);\nconst EMAIL = /^[a-z0-9.!#$%&\'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;\n// A phone as people type it: digits with spaces, dots, dashes, brackets and\n// an optional leading +, 7 to 15 digits.\nconst phoneShape = (p: string) => /^\\+?[0-9 ().-]{7,24}$/.test(p) && (p.match(/[0-9]/g) ?? []).length >= 7 && (p.match(/[0-9]/g) ?? []).length <= 15;\nconst ticked =(v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));\nconst newId = () => "rcpt_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");\n\nasync function receipt(req: InboundRequest, ctx: Ctx, id: string): Promise<InboundAnswer> {\n  if (req.auth.kind !== "key") return refuse(401, "key_required");\n  if (req.method !== "GET") return refuse(405, "method_not_allowed");\n  const r = ctx.sql.exec<{ id: string; hook_id: string; at: string; contact_id: string | null; consent: string; event_id: string | null }>("SELECT id, hook_id, at, contact_id, consent, event_id FROM calls WHERE id = ? AND keyed = 1", id).toArray()[0];\n  if (!r) return refuse(404, "not_found");\n  const t = await ctx.env.STORE.get(KIND, r.hook_id as string);\n  return answer(200, {\n    ok: true,\n    receiptId: r.id as string,\n    status: "done",\n    at: r.at as string,\n    hook: t ? hookOf(t).name : null,\n    contactId: (r.contact_id as string | null) ?? null,\n    consent: r.consent as string,\n    eventSent: !!r.event_id,\n  });\n}\n\nasync function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {\n  const path = req.path.replace(/\\/+$/, "");\n  const rm = path.match(/^\\/receipts\\/(rcpt_[0-9a-f]{24})$/);\n  if (rm) return receipt(req, ctx, rm[1]);\n  const slug = path.slice(1);\n  if (!SLUG.test(slug) || RESERVED.has(slug)) return refuse(404, "not_found");\n  const found = (await ctx.env.STORE.list(KIND, { where: { slug }, limit: 10 })).things.map(hookOf);\n  if (!found.length) return refuse(404, "not_found");\n  const live = found.filter((h) => h.live);\n  if (!live.length) return refuse(403, "hook_off");\n  if (live.length > 1) return refuse(409, "hook_ambiguous");\n  const h = live[0];\n  if (req.method !== "POST") return refuse(405, "method_not_allowed");\n  if (problems(h, await liveHooks(ctx)).length) return refuse(409, "hook_not_ready");\n\n  // Who may call: a key always; without a key only a hook that says so, and\n  // only from its own websites when it lists any.\n  const keyed = req.auth.kind === "key";\n  if (req.auth.kind === "public") {\n    if (!h.publicCalls) return refuse(401, "key_required");\n    if (h.origins.length && !h.origins.includes(req.auth.origin.toLowerCase())) return refuse(403, "origin_not_allowed");\n  }\n  // A file answer only once the hook is approved as it is now: refused\n  // before anything is saved, so the visitor can try again later.\n  if (h.download) {\n    const s = await ctx.env.GATE.status(h.id);\n    if (!s || s.state !== "active") return refuse(409, "download_not_approved");\n  }\n\n  const body = req.body;\n  if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "invalid_body");\n  const b = body as JsonObject;\n  const email = str(b[h.map.email]).toLowerCase();\n  const name = oneLine(str(b[h.map.name]), 200);\n  const phone = str(b[h.map.phone]);\n  // Shapes first, before any lookup, so the answer is the same whether or\n  // not the person is known.\n  if (!email && !phone) return refuse(400, "email_or_phone_required");\n  if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");\n  if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");\n  const emailTyped = email !== "";\n\n  // Save or update the contact. A call from a website never changes a stored\n  // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A\n  // phone that already belongs to another person is left out, so a typed\n  // email never takes over someone else\'s contact through their phone.\n  // Tags only for a typed email (the contact found or made by it): a tag\n  // can start an automation that emails, and a phone-only call must not.\n  const tags = emailTyped ? h.tags : [];\n  let contactId: string;\n  let created = false;\n  try {\n    const byEmail = email ? (await ctx.env.CRM.findContacts({ email, limit: 1 }))[0] : undefined;\n    const byPhone = phone ? (await ctx.env.CRM.findContacts({ phone, limit: 1 }))[0] : undefined;\n    const known = email ? byEmail : byPhone;\n    const phoneFree = !!phone && (!byPhone || (known !== undefined && byPhone.id === known.id));\n    const save = async (withPhone: boolean) => {\n      if (known) {\n        // Found by phone only: nothing about the stored contact changes (no\n        // tag, no name, no detail), as for tags.\n        if (!emailTyped) return { contact: known, created: false };\n        const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };\n        if (tags.length) up.tags = tags;\n        if (name && !known.name) up.name = name;\n        if (withPhone && !known.phone) up.phone = phone;\n        return ctx.env.CRM.upsertContact(up);\n      }\n      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });\n    };\n    let r;\n    try {\n      r = await save(phoneFree);\n    } catch (e) {\n      // A phone the core does not take: keep the person without it.\n      if (!email || !phoneFree) throw e;\n      r = await save(false);\n    }\n    contactId = r.contact.id;\n    created = r.created;\n  } catch {\n    return refuse(400, "invalid_contact");\n  }\n\n  // Consent, only for a ticked box, with the hook\'s wording, and only for an\n  // email address the person typed (the contact was found or made by it).\n  let consent: "recorded" | "not-given" | "not-recorded" = "not-given";\n  if (ticked(plain(b[h.map.consent]))) {\n    consent = "not-recorded";\n    if (h.consentText && emailTyped) {\n      try {\n        const r = await ctx.env.CRM.recordConsent({ contactId, channel: "email", purpose: "marketing", text: h.consentText, source: oneLine(h.name, 60) });\n        if (r.state === "recorded") consent = "recorded";\n      } catch {\n        consent = "not-recorded";\n      }\n    }\n  }\n\n  // The rest of what the site sent, on the timeline as the person\'s answers.\n  const mapped = new Set([h.map.email, h.map.name, h.map.phone, h.map.consent]);\n  const answers: JsonObject = {};\n  for (const [k, v] of Object.entries(b)) if (!mapped.has(k)) answers[k] = v;\n  const id = newId();\n  await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });\n\n  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });\n  ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);\n\n  // What the visitor gets back. A call without a key learns nothing about\n  // the person: only the hook\'s own answer.\n  const back: JsonObject = { ok: true };\n  if (h.message) back.message = h.message;\n  if (h.redirect) back.redirect = h.redirect;\n  if (h.download) {\n    try {\n      const link = await ctx.env.GATE.shareLink(h.id, h.download);\n      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };\n    } catch {\n      // The approval ended between the check above and now.\n      back.downloadError = "download_not_approved";\n    }\n  }\n  if (!keyed) return answer(200, back);\n  return answer(200, { ...back, receiptId: id, contactId, consent });\n}\n\n// The answer in plain words, for the hook\'s screen.\nfunction answerWords(h: Hook, file: string): string {\n  const parts: string[] = [];\n  if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);\n  if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);\n  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);\n  if (!parts.length) return "Then your site answers the visitor as it always has.";\n  const last = parts.pop()!;\n  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;\n}\n// Where the file answer stands, in plain words; "" when there is none.\nasync function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {\n  if (!h.download) return { file: "", words: "", ok: true, links: 0 };\n  const s = await ctx.env.GATE.status(h.id);\n  const f = s && "share" in s ? s.files.find((x) => x.id === h.download) : undefined;\n  const file = f?.name ?? "";\n  const links = s && "share" in s ? s.files.reduce((n, x) => n + x.links, 0) : 0;\n  if (s?.state === "active") return { file, ok: true, links, words: `The file is approved: each visitor gets their own link to exactly the version approved. ${plural(links, "link", "links")} given out so far.` };\n  if (s?.state === "pending") return { file, ok: false, links, words: "The file waits for approval in Approvals. Until an Owner or a Marketer approves it, calls to this hook are refused." };\n  return { file, ok: false, links, words: "The file needs approval before the hook hands it out: press Ask for approval. Until then calls to this hook are refused. Any change to the hook needs a new approval." };\n}\n\n// --- screens ---------------------------------------------------------------------\nfunction sentence(h: Hook): string {\n  const parts = ["saves the person as a contact"];\n  if (h.consentText) parts.push("records their consent to marketing email when they type their email and tick the box");\n  if (h.tags.length) parts.push(`tags them ${h.tags.map((t) => `<em>${esc(t)}</em>`).join(", ")}`);\n  const last = parts.pop()!;\n  const s = parts.length ? `${parts.join(", ")} and ${last}` : last;\n  return s.charAt(0).toUpperCase() + s.slice(1) + ".";\n}\n\n// How an automation starts from this hook, in plain words.\nfunction automations(h: Hook): string {\n  const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");\n  const each = `Automations in the Automations plugin can start each time someone sends <em>${esc(h.trigger)}</em>.`;\n  return h.tags.length ? `${each} Or start them when the tag ${tags} is added, only the first time.` : each;\n}\n\nfunction exampleCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  sample.message = "Hello";\n  const url = `https://example.com${BASE}${h.slug || "your-address"}`;\n  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");\n  if (h.publicCalls) {\n    return `fetch("${url}", {\\n  method: "POST",\\n  headers: { "Content-Type": "application/json" },\\n  body: JSON.stringify(${JSON.stringify(sample)})\\n})\\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;\n  }\n  return `curl -X POST ${url} \\\\\\n  -H "Authorization: Bearer YOUR_KEY" \\\\\\n  -H "Content-Type: application/json" \\\\\\n  -H "Idempotency-Key: post-1" \\\\\\n  -d \'${JSON.stringify(sample)}\'\\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\\n# Show message as text, never as HTML." : ""}\\n# consent is recorded, not-given or not-recorded.\\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;\n}\n\nconst VIEW_CSS = `<style>\n*{box-sizing:border-box}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}\nh2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}\n.does{margin:0;font-size:var(--os-size-base)}\n.does em{font-style:normal;font-weight:600}\n.state{display:inline-flex;align-items:center;gap:6px;font-weight:600}\n.state i{width:8px;height:8px;border-radius:50%;background:var(--os-muted)}\n.state.live i{background:var(--os-success)}\n.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}\n.week{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--os-space-sm)}\n.week div{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}\n.week b{display:block;font-size:var(--os-size-xl);font-family:var(--os-font-heading)}\n.week span{color:var(--os-muted);font-size:var(--os-size-xs)}\n.muted{color:var(--os-muted);margin:0}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}\n.in p{margin:0 0 var(--os-space-xs);color:var(--os-muted)}\ndl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}\ndt{color:var(--os-muted)}dd{margin:0}\ncode,pre{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}\npre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small, 4px);padding:var(--os-space-sm)}\n</style>`;\n\nconst fold = (title: string, inner: string) => `<details><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;\nconst pairs = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;\nconst emptyView = (title: string, body: string) => ({ html: `${VIEW_CSS}<div class="wrap"><h2>${esc(title)}</h2><p class="muted">${esc(body)}</p></div>` });\n\nexport default {\n  actions: {\n    // The kernel calls it with an InboundRequest (contract section 7b).\n    async receive(input: JsonObject, ctx: Ctx): Promise<JsonObject> {\n      return (await receive(input as unknown as InboundRequest, ctx)) as JsonObject;\n    },\n\n    // Issue #350: the sign-off for the file a hook hands out.\n    async askDownload(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) throw new Error("This hook was deleted.");\n      const h = hookOf(t);\n      if (!h.download) throw new Error("This hook gives no file: choose one under Answer first.");\n      const s = await ctx.env.GATE.status(h.id);\n      if (s?.state === "active") return { message: "The file is already approved for this hook." };\n      if (s?.state === "pending") return { message: "Already waiting for approval in Approvals.", approvalId: s.approvalId };\n      const ticket = await ctx.env.GATE.ask({ item: h.id });\n      return { message: "Asked for approval of the file. It waits in Approvals; no link is given until an Owner or a Marketer approves it.", approvalId: ticket.approvalId };\n    },\n\n    async hookView(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) return emptyView("Nothing to show", "This hook was deleted.");\n      const h = hookOf(t);\n      const w = weekOf(ctx, h.id);\n      const bad = problems(h, await liveHooks(ctx));\n      const address = `${BASE}${h.slug || "your-address"}`;\n      const dl = await downloadState(h, ctx);\n\n      const head =\n        `<h2>${esc(h.name)}</h2>` +\n        (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +\n        `<p class="does">${sentence(h)}</p>` +\n        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +\n        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +\n        `<p class="muted">${automations(h)}</p>` +\n        `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">\xB7 last call ${esc(when(w.last))}</span></p>` +\n        (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");\n      const week =\n        `<p class="muted">Last 7 days</p><div class="week">` +\n        `<div><b>${w.calls}</b><span>${w.calls === 1 ? "call" : "calls"}</span></div>` +\n        `<div><b>${w.newContacts}</b><span>new ${w.newContacts === 1 ? "contact" : "contacts"}</span></div>` +\n        `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;\n\n      const technical = [\n        fold("Endpoint address", `<p>Your business site\'s address followed by this path. Plugins, Site hooks, Calls from outside shows the full address.</p><pre>${esc(address)}</pre>`),\n        fold(\n          "Field mapping",\n          `<p>What your site sends under each name. Everything else is kept on the contact\'s timeline as their answers.</p>` +\n            pairs([\n              ["Email", `<code>${esc(h.map.email)}</code>`],\n              ["Name", `<code>${esc(h.map.name)}</code>`],\n              ["Phone", `<code>${esc(h.map.phone)}</code>`],\n              ["Consent box", `<code>${esc(h.map.consent)}</code>`],\n              ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],\n            ]),\n        ),\n        fold(\n          "Keys and allowed websites",\n          pairs([\n            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from your site\'s server")],\n            ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],\n            ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],\n          ]),\n        ),\n        fold(\n          "Event for automations",\n          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation\'s other steps still run. Such a call adds none of the hook\'s tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +\n            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),\n        ),\n        fold(\n          "Answer to the call",\n          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +\n            pairs([\n              ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],\n              ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],\n              ["download", h.download ? `<code>{ url, expiresAt, name }</code>${dl.file ? ` for ${esc(dl.file)}` : ""}` : "None"],\n              ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],\n            ]),\n        ),\n        fold("Example call", `<p>For a site developer. Replace https://example.com with your business site\'s address.</p><pre>${esc(exampleCall(h))}</pre>`),\n      ].join("");\n\n      return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };\n    },\n\n    async hookCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const t = await ctx.env.STORE.get(KIND, id);\n        if (!t) continue;\n        const h = hookOf(t);\n        const w = weekOf(ctx, h.id);\n        const dot = h.live ? "var(--os-success)" : "var(--os-muted)";\n        cards[id] = {\n          html:\n            `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text)}</style>` +\n            `<p class="h">${esc(h.name)}</p><p class="s"><i></i>${h.live ? "Live" : "Off"}</p>` +\n            `<dl class="d"><dt>Last call</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "call", "calls"))}</dd></dl>`,\n        };\n      }\n      return { cards };\n    },\n\n    async hookStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const w = weekOf(ctx);\n      return { week: `${plural(w.calls, "call", "calls")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };\n    },\n\n    async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. Then an Owner makes a key under Plugins, Site hooks, Calls from outside for your site.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A contact deleted on request: forget which calls were theirs.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      const id = p && typeof p.contactId === "string" ? p.contactId : "";\n      if (id) ctx.sql.exec("UPDATE calls SET contact_id = NULL WHERE contact_id = ?", id);\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Site hooks\n\nYour website's own forms keep doing what they do (a thank-you, a download, a longer process) and also send opensignoff what it needs. Each hook is one place your site sends to, such as a contact form or a download request, called at `/_os/h/site-hooks/<address>` on your site. On each call a live hook saves the person as a contact with the hook's tags, records their consent to marketing email only when they typed their email address and ticked the box, keeps the rest of what they sent on the contact's timeline, and emits `site-hooks.received`. A call never changes a contact's stored email or name, and a phone that already belongs to another contact is not added. A call from your site's server with a key gets a receipt (`receiptId`, `contactId`, and `consent`: `recorded`, `not-given` or `not-recorded`), and `GET /_os/h/site-hooks/receipts/<id>` with the key gives its status. A call from a visitor's browser without a key gets only `{ \"ok\": true }` or an error code, the same whether or not the person was already known. An AI client sets hooks up; each hook's screen says in plain words what it does, with its last 7 days, and folds the technical details.\n\n## Answering the visitor (1.1)\nA hook can answer the call at once, for your site to show or follow: a message (`message`), a page to send the visitor to (`redirect`: a path such as `/thanks`, or a full https address on one of the hook's websites), and a file to download (`download`: `{ url, expiresAt, name }`). The answer is `{ ok, message?, redirect?, download?, downloadError? }`, plus the receipt for a call with a key; `downloadError` (`download_not_approved`) comes instead of `download` only when the approval ended during the call itself. Show `message` as text (for example with `textContent`), never as HTML. A file is handed out only after an Owner or a Marketer approves the hook (the hook's Ask for approval button); the approval card shows the file. Each call then gets its own download link, made and signed by opensignoff on your business site, which works for 15 minutes and gives exactly the approved version of the file; the file itself never becomes public. Until the hook is approved, and again after any change to it, a call is refused with `download_not_approved` (409) and nothing is saved, and links already given out stop working.\n\n## Starting automations\n- **Each time a hook is sent, through the Automations plugin.** An automation whose trigger is a website hook (`site-hooks.received`, filtered by the hook's trigger name) starts on every submission, under the automation's own rules for running again. A call with a phone number only starts it too, and the kernel sends no email because of it (the event says `emailTyped: false`); the automation's other steps still run.\n- **Through the hook's tags, as an alternative.** An approved automation whose trigger is a tag being added (`crm.contact.tagged`) starts when a hook adds that tag. It fires only when the tag is new to the person: someone who already has the tag does not start it again. Tags are added only when the person typed an email address: a call with a phone number only (or matched by phone) adds no tags, so no tag starts an automation, and changes nothing on a contact it matches by phone, not even an empty name; it still saves a new contact by phone, puts the answers on the timeline and emits `site-hooks.received` with `emailTyped: false`.\n- **In any other plugin.** A plugin that listens for `site-hooks.received` gets the contact, the trigger name (`trigger`), the hook's name (`hook`) and `emailTyped`. `emailTyped` is false when the person gave only a phone number, and the kernel then sends no email because of the event.\n\n## Permissions\n- `store.write`: keeps the hooks themselves (a `hook` kind under Marketing): address, field mapping, consent wording, tags and the trigger name.\n- `gate.share`: asks for approval of a hook that gives a file, and once it is approved, gives each visitor a 15-minute download link to the approved version of that file.\n- `inbound.receive`: answers your website's calls at `/_os/h/site-hooks/...`. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Site hooks, Calls from outside.\n- `crm.consent.write`: records the consent a person gave by ticking the box, with the hook's exact wording and its name as the source. It works only while answering a call, and it includes finding, saving and updating contacts with their tags.\n- `crm.timeline.write`: keeps what the person sent, besides their email, name, phone and consent box, on their timeline.\n- `events.emit`: emits `site-hooks.received` with the contact, the hook's name, its trigger name and `emailTyped`, for plugins that listen for it.\n- `events.subscribe`: hears `crm.contact.deleted`, so a contact deleted on request is taken off the hook's call records.\n\n## What it sends or publishes\nNo email or page. It saves contacts, consent and timeline entries, adds tags and emits an event. A hook that gives a file hands out short-lived download links to it, only after its own sign-off. An automation that emails people when a hook adds a tag or emits its event sends only after its own sign-off.\n" }, { "name": "templates", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0e7490"/><rect x="9" y="14" width="30" height="21" rx="3" fill="#ffffff"/><path d="M10 16 24 27 38 16" fill="none" stroke="#0e7490" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>', "manifest.json": `{
+  "contractVersion": "0.7",
+  "name": "templates",
+  "displayName": "Email Templates",
+  "version": "4.5.0",
+  "description": "Reusable emails with merge fields ({{first_name|there}}). Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write"
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "template",
+        "title": "Template",
+        "plural": "Templates",
+        "description": "A reusable email. You see it as people get it; the HTML and plain text are under Code. Merge fields: {{first_name}}, {{name}}, {{email}}, with a fallback like {{first_name|there}}.",
+        "menu": {
+          "section": "Marketing",
+          "order": 40
+        },
+        "list": {
+          "view": "cards",
+          "card": "templateCards",
+          "empty": "template-empty",
+          "actions": [
+            "duplicateTemplate"
+          ]
+        },
+        "detail": {
+          "view": "template-preview",
+          "summary": [
+            "subject"
+          ],
+          "actions": [
+            "duplicateTemplate"
+          ],
+          "groups": [
+            {
+              "title": "What it is for",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "code": [
+            "html",
+            "text"
+          ]
+        },
+        "fields": [
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "required": true,
+            "max": 200
+          },
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "required": true
+          },
+          {
+            "name": "text",
+            "title": "Plain text",
+            "type": "longtext",
+            "required": true
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext",
+            "description": "What this template is for. Not sent."
+          }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "duplicateTemplate",
+      "kind": "command",
+      "title": "Make a copy to edit",
+      "description": "Make a copy of this template to edit.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "templatePreview",
+      "kind": "query",
+      "title": "Preview",
+      "description": "The template rendered for a sample reader, with its plain text one tap away.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "getTemplate",
+      "kind": "query",
+      "title": "Read a template",
+      "description": "The subject, HTML and plain text of one template.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "templateId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "templateCards",
+      "kind": "query",
+      "title": "Template cards",
+      "description": "Each template's card: the top of its email and its subject.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "templateEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no templates yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "templateStats",
+      "kind": "query",
+      "title": "Template totals",
+      "description": "How many reusable email templates are saved.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
+`, "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-templates",\n          "label": "Email templates",\n          "source": "templateStats",\n          "field": "total",\n          "format": "number"\n        }\n      ]\n    },\n    {\n      "id": "preview",\n      "title": "Preview",\n      "components": [\n        {\n          "type": "View",\n          "id": "template-preview",\n          "title": "Template preview",\n          "source": "templatePreview",\n          "height": 1200\n        },\n        {\n          "type": "View",\n          "id": "template-empty",\n          "title": "Getting started",\n          "source": "templateEmpty",\n          "height": 340\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Email Templates: reusable emails. Campaigns and automations copy a\n// template onto themselves before approval and fill in the merge fields\n// ({{first_name}}, {{name}}, {{email}}, any with a fallback such as\n// {{first_name|there}}) for each person when they send.\n// - The preview frame\'s own chrome uses the theme\'s --os-* variables; the\n//   email inside keeps its fixed colours, because mail apps need them.\n// - The designer places images in the HTML; the app shows the email first\n//   and keeps the HTML and plain text under Code.\nimport type { Plugin, PluginContext, StoredThing } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "templates.template";\n\n// Store values come back wrapped as untrusted text or data.\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\n// Fill {{key}} or {{key|fallback}} from the values given; unknown keys use the fallback.\nfunction merge(s: string, v: Record<string, string>, html: boolean): string {\n  return s.replace(/\\{\\{\\s*([a-z_]+)\\s*(?:\\|([^}]*))?\\}\\}/g, (_m, k: string, fb?: string) => {\n    const val = v[k] || (fb ?? "").trim();\n    return html ? esc(val) : val;\n  });\n}\n\n// The frame\'s chrome follows the app theme (light and dark) through --os-*.\nconst CHROME = `<style>\n.osx,.osx *{box-sizing:border-box}\n.osx{font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;color:var(--os-text);background:var(--os-surface);border-bottom:1px solid var(--os-border);padding:var(--os-space-sm) var(--os-space-md)}\n.osx-name{font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:600;margin:0}\n.osx-muted{color:var(--os-muted)}\n.osx-subj{margin:var(--os-space-xs) 0 var(--os-space-sm);word-break:break-word}\n.osx-tabs{display:flex;flex-wrap:wrap;gap:var(--os-space-xs)}\n.osx-tabs a{display:inline-block;padding:var(--os-space-xs) var(--os-space-sm);border-radius:var(--os-radius);border:1px solid var(--os-border);background:var(--os-bg);color:var(--os-accent);text-decoration:none;font-weight:600}\n.osx-plain{display:none;margin:0;padding:var(--os-space-md);background:var(--os-bg);color:var(--os-text);font-family:var(--os-font-mono);font-size:var(--os-size-sm);white-space:pre-wrap;word-break:break-word}\n.osx-plain:target{display:block}\n.osx-plain:target~.osx-mail{display:none}\n.osx-empty{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}\n.osx-empty h2{font-family:var(--os-font-heading);color:var(--os-text);margin:0 0 var(--os-space-xs);font-size:var(--os-size-lg)}\n</style>`;\n\nfunction message(title: string, body: string): { html: string } {\n  return { html: `${CHROME}<div class="osx-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` };\n}\n\n// A made-up reader for the preview. Other merge fields show their fallback.\nconst SAMPLE = { first_name: "Ann", name: "Ann Lee", email: "ann@example.com" };\n\n// The email for a sample reader, under a bar with its subject and a tab to\n// the plain text (no script in the frame: :target switches).\nfunction render(t: StoredThing): { html: string } {\n  const subject = merge(str(t.data.subject), SAMPLE, false);\n  const html = merge(str(t.data.html), SAMPLE, true);\n  const text = merge(str(t.data.text), SAMPLE, false);\n  const name = str(t.name) || "Untitled";\n  if (!html) return message(name, "This template has no HTML yet. Add it and save, and the email shows here.");\n  const bar = `${CHROME}<div class="osx"><p class="osx-name">${esc(name)}</p><p class="osx-subj"><span class="osx-muted">Subject:</span> ${esc(subject)}<br><span class="osx-muted">Shown for a sample reader, Ann Lee.</span></p><nav class="osx-tabs"><a href="#osx-mail">Email</a><a href="#osx-plain">Plain text</a></nav></div><pre id="osx-plain" class="osx-plain">${esc(text || "(no plain text yet)")}</pre><div id="osx-mail" class="osx-mail">`;\n  const open = html.match(/<body[^>]*>/i);\n  let out = open && open.index !== undefined ? html.slice(0, open.index + open[0].length) + bar + html.slice(open.index + open[0].length) : bar + html;\n  out = /<\\/body>/i.test(out) ? out.replace(/<\\/body>/i, "</div></body>") : out + "</div>";\n  return out.length > 200000 ? message("Too large to preview", "This template is over 200 KB.") : { html: out };\n}\n\n\n\n// --- email at a glance (list.card) ------------------------------------------\n// A card can\'t hold the email itself (no inline styles, only workspace\n// images), so it redraws the email\'s top: its colours, kicker, headline and\n// preheader, read from the HTML.\n// Characters that print as nothing (controls, joiners, bidi marks, fillers).\nconst invisible = (c: number) =>\n  c < 32 || (c >= 0x7f && c <= 0x9f) || c === 0xad || c === 0x34f || c === 0x61c || c === 0x115f || c === 0x1160 || c === 0x17b4 || c === 0x17b5 || c === 0x180e ||\n  (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c === 0x3164 || (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff || c === 0xffa0;\nconst ch = (n: number) => String.fromCharCode(n);\nconst NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: \'"\', apos: "\'", nbsp: " ", middot: ch(0xb7), rarr: ch(0x2192), larr: ch(0x2190), mdash: ch(0x2014), ndash: ch(0x2013), hellip: ch(0x2026), rsquo: ch(0x2019), lsquo: ch(0x2018), rdquo: ch(0x201d), ldquo: ch(0x201c), bull: ch(0x2022), copy: ch(0xa9) };\nfunction glanceText(s: string, max: number): string {\n  const t = s\n    .replace(/<[^>]*>/g, " ")\n    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => { const n = parseInt(h, 16); return n < 0x110000 ? String.fromCodePoint(n) : " "; })\n    .replace(/&#(\\d+);/g, (_m, d: string) => { const n = Number(d); return n < 0x110000 ? String.fromCodePoint(n) : " "; })\n    .replace(/&([a-z]+);/gi, (m, n: string) => NAMED[n.toLowerCase()] ?? m)\n    .replace(/\\p{Extended_Pictographic}|\\p{Emoji_Presentation}/gu, " ")\n    .replace(/\\s+/g, " ");\n  const t2 = Array.from(t, (x) => (invisible(x.codePointAt(0) ?? 0) ? " " : x)).join("").replace(/\\s+/g, " ").trim();\n  return t2.length > max ? t2.slice(0, max - 1).trimEnd() + ch(0x2026) : t2;\n}\nconst colourIn = (style: string, prop: string) => {\n  const m = style.match(new RegExp(`(?:^|;|\\\\s)${prop}\\\\s*:\\\\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\\\\b`, "i"));\n  return m ? m[1] : "";\n};\ntype Glance = { kicker: string; headline: string; pre: string; bg: string; fg: string; accent: string };\nfunction glance(html: string, subject: string): Glance {\n  const g: Glance = { kicker: "", headline: "", pre: "", bg: "", fg: "", accent: "" };\n  const body = html.match(/<body([^>]*)>/i);\n  if (body) g.bg = colourIn((body[1].match(/style="([^"]*)"/i) ?? ["", ""])[1], "background(?:-color)?");\n  const pre = html.match(/<div[^>]*display\\s*:\\s*none[^>]*>([\\s\\S]*?)<\\/div>/i);\n  if (pre) g.pre = glanceText(pre[1], 140);\n  const h = html.match(/<h1([^>]*)>([\\s\\S]*?)<\\/h1>/i) ?? html.match(/<h2([^>]*)>([\\s\\S]*?)<\\/h2>/i);\n  if (h && h.index !== undefined) {\n    g.headline = glanceText(h[2], 90);\n    g.fg = colourIn((h[1].match(/style="([^"]*)"/i) ?? ["", ""])[1], "color");\n    const before = html.slice(Math.max(0, h.index - 4000), h.index);\n    const short = [...before.matchAll(/<(td|p|span|div)([^>]*)>([^<]{3,80})<\\/\\1>/gi)].pop();\n    if (short) {\n      g.kicker = glanceText(short[3], 60);\n      g.accent = colourIn((short[2].match(/style="([^"]*)"/i) ?? ["", ""])[1], "color");\n    }\n  }\n  if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled email";\n  return g;\n}\nfunction glanceCard(g: Glance, lines: { label: string; value: string }[]): string {\n  const bg = g.bg || "var(--os-canvas)";\n  const fg = g.fg || "var(--os-text)";\n  const accent = g.accent || "var(--os-accent)";\n  const css = `<style>\n.m{background:${bg};color:${fg};border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:${accent}}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n  const kept = lines.filter((l) => l.value);\n  return css + `<div class="m">${g.kicker ? `<p class="k">${e(g.kicker)}</p>` : ""}<p class="h">${e(g.headline)}</p>${g.pre ? `<p class="p">${e(g.pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${e(l.label)}</dt><dd>${e(l.value)}</dd>`).join("")}</dl>` : "");\n}\n// --- end email at a glance --------------------------------------------------\n\nexport default {\n  actions: {\n    async templateCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const t = await ctx.env.STORE.get(KIND, id);\n        if (!t) continue;\n        const subject = str(t.data.subject);\n        cards[id] = { html: glanceCard(glance(str(t.data.html), subject), [{ label: "Subject", value: subject }]) };\n      }\n      return { cards };\n    },\n    async templateStats(_input: Record<string, never>, ctx: Ctx) {\n      const list = await ctx.env.STORE.list(KIND, { limit: 100 });\n      return { total: list.things.length };\n    },\n    async templatePreview(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return message("Template preview", "Open any template under Marketing \u2192 Email Templates to preview it.");\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) return message("Template not found", "Open a template under Marketing \u2192 Email Templates to preview it.");\n      return render(t);\n    },\n    async duplicateTemplate(input: { id: string }, ctx: Ctx) {\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) throw new Error("No template has that id.");\n      const copy = await ctx.env.STORE.save(KIND, {\n        name: ((str(t.name) || "Untitled") + " (copy)").slice(0, 120),\n        data: { subject: str(t.data.subject), html: str(t.data.html), text: str(t.data.text), notes: str(t.data.notes) || null },\n      });\n      return { message: `Made "${str(copy.name)}". Open it to edit.`, id: copy.id };\n    },\n    async getTemplate(input: { templateId: string }, ctx: Ctx) {\n      const t = await ctx.env.STORE.get(KIND, input.templateId);\n      if (!t) throw new Error("No template has that id.");\n      return { name: str(t.name), subject: str(t.data.subject), html: str(t.data.html), text: str(t.data.text) };\n    },\n    async templateEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No email templates yet</h2><p>Create a reusable HTML and plain-text email with merge fields like {{first_name|there}}, then copy it into any campaign or automation.</p></div>`,\n      };\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Email Templates\n\nReusable emails with merge fields such as `{{first_name}}`, `{{name}}` and `{{email}}`, each with an optional fallback (`{{first_name|there}}`). You design the email in HTML with its images, and the app shows it as people will get it, with the HTML and plain text under Code. Campaigns and automations copy a template onto themselves before approval and fill in the merge fields for each person when they send.\n\n## Permissions\n- `store.write`: to save templates (subject, HTML, plain text, notes) and make copies of them.\n\n## What it sends or publishes\nNothing. Templates are only drafts; a campaign or automation that uses one sends it, and that send waits for a sign-off.\n" }];
 
-// worker/kernel/mounts.ts
-function mountActions(installed, where) {
-  return installed.flatMap((p) => {
-    const names = p.manifest[where]?.actions ?? [];
-    const defs = new Map(p.manifest.actions.map((a2) => [a2.name, a2]));
-    return names.flatMap((n3) => {
-      const a2 = defs.get(n3);
-      if (!a2) return [];
-      const input2 = a2.input?.map((f3) => ({ ...f3, ...f3.to ? { to: f3.to.includes(".") ? f3.to : `${p.name}.${f3.to}` } : {} }));
-      return [{ plugin: p.name, displayName: p.displayName, name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {}, ...input2 ? { input: input2 } : {} }];
-    });
-  });
-}
-function mountsOf(manifest, action) {
-  const out = [];
-  if (manifest.media?.actions?.includes(action)) out.push("fileId");
-  if (manifest.contacts?.actions?.includes(action)) out.push("contactId");
-  return out;
+// worker/kernel/catalog-state.ts
+function installedState(hash, earlier, known, version) {
+  const follows = known.get(hash);
+  if (follows !== void 0) {
+    const newer = compareSemver(version, follows) > 0;
+    return { state: newer ? "update" : "catalog", basedOn: follows, offer: newer ? "upgrade" : null };
+  }
+  return { state: "own", basedOn: earlier.map((h) => known.get(h)).find((v) => v !== void 0) ?? null, offer: "upgrade" };
 }
 
 // ../agent-a41bb39334841af41/node_modules/smol-toml/dist/error.js
@@ -21091,10 +22156,10 @@ var TomlError = class _TomlError extends Error {
   line;
   column;
   codeblock;
-  constructor(message3, options) {
+  constructor(message4, options) {
     const [line, column] = getLineColFromPtr(options.toml, options.ptr);
     const codeblock = makeCodeBlock(options.toml, line, column);
-    super(`Invalid TOML document: ${message3}
+    super(`Invalid TOML document: ${message4}
 
 ${codeblock}`, options);
     this.line = line;
@@ -21102,8 +22167,8 @@ ${codeblock}`, options);
     this.codeblock = codeblock;
   }
   /** @internal */
-  static x(message3, ctx, ptr) {
-    throw new _TomlError(message3, { toml: ctx.s, ptr: ptr ?? ctx.p });
+  static x(message4, ctx, ptr) {
+    throw new _TomlError(message4, { toml: ctx.s, ptr: ptr ?? ctx.p });
   }
 };
 
@@ -22372,8 +23437,8 @@ async function installDependenciesPython(fileSystem, pyprojectTomlContent) {
   if (!pyodideLockfile) try {
     pyodideLockfile = await fetchPyodideLockfile(PYODIDE_VERSION);
   } catch (error) {
-    const message3 = error instanceof Error ? error.message : String(error);
-    result.warnings.push(`Could not retrieve Pyodide lockfile, attempts to retrieve packages from the Pyodide CDN may fail. Error: ${message3}`);
+    const message4 = error instanceof Error ? error.message : String(error);
+    result.warnings.push(`Could not retrieve Pyodide lockfile, attempts to retrieve packages from the Pyodide CDN may fail. Error: ${message4}`);
   }
   const installedPackages = /* @__PURE__ */ new Set();
   const inProgress = /* @__PURE__ */ new Map();
@@ -22412,8 +23477,8 @@ async function installPythonPackage(dependencySpecifier, result, fileSystem, ins
       for (const [filePath, content] of Object.entries(packageFilesWheel)) fileSystem.write(`python_modules/${filePath}`, content);
       await Promise.all(dependencies.map((dep) => installPythonPackage(dep, result, fileSystem, installedPackages, inProgress, PYPI_SIMPLE_API)));
     } catch (error) {
-      const message3 = error instanceof Error ? error.message : String(error);
-      result.warnings.push(`Failed to install ${name}: ${message3}`);
+      const message4 = error instanceof Error ? error.message : String(error);
+      result.warnings.push(`Failed to install ${name}: ${message4}`);
     }
   })();
   inProgress.set(name, installPromise);
@@ -22637,8 +23702,8 @@ async function installPackage(name, versionRange, result, fileSystem, installedP
       const deps = versionMetadata.dependencies ?? {};
       await Promise.all(Object.entries(deps).map(([depName, depVersion]) => installPackage(depName, depVersion, result, fileSystem, installedPackages, inProgress, registry)));
     } catch (error) {
-      const message3 = error instanceof Error ? error.message : String(error);
-      result.warnings.push(`Failed to install ${name}: ${message3}`);
+      const message4 = error instanceof Error ? error.message : String(error);
+      result.warnings.push(`Failed to install ${name}: ${message4}`);
     }
   })();
   inProgress.set(name, installPromise);
@@ -26392,11 +27457,11 @@ function expect(type) {
     unexpected(`Unexpected token, expected "${formatTokenType(type)}"`);
   }
 }
-function unexpected(message3 = "Unexpected token", pos = state.start) {
+function unexpected(message4 = "Unexpected token", pos = state.start) {
   if (state.error) {
     return;
   }
-  const err2 = new SyntaxError(message3);
+  const err2 = new SyntaxError(message4);
   err2.pos = pos;
   state.error = err2;
   state.pos = input.length;
@@ -37970,7 +39035,7 @@ var maybeAddSegment = (map, genLine, genColumn, source, sourceLine, sourceColumn
 function toDecodedMap(map) {
   const {
     _mappings: mappings,
-    _sources: sources,
+    _sources: sources2,
     _sourcesContent: sourcesContent,
     _names: names,
     _ignoreList: ignoreList
@@ -37983,7 +39048,7 @@ function toDecodedMap(map) {
     file: map.file || void 0,
     names: names.array,
     sourceRoot: map.sourceRoot || void 0,
-    sources: sources.array,
+    sources: sources2.array,
     sourcesContent,
     mappings,
     // originalScopes,
@@ -38002,7 +39067,7 @@ function toEncodedMap(map) {
 function addSegmentInternal(skipable, map, genLine, genColumn, source, sourceLine, sourceColumn, name, content) {
   const {
     _mappings: mappings,
-    _sources: sources,
+    _sources: sources2,
     _sourcesContent: sourcesContent,
     _names: names
     // _originalScopes: originalScopes,
@@ -38015,7 +39080,7 @@ function addSegmentInternal(skipable, map, genLine, genColumn, source, sourceLin
   }
   assert(sourceLine);
   assert(sourceColumn);
-  const sourcesIndex = put(sources, source);
+  const sourcesIndex = put(sources2, source);
   const namesIndex = name ? put(names, name) : NO_NAME;
   if (sourcesIndex === sourcesContent.length) sourcesContent[sourcesIndex] = content != null ? content : null;
   if (skipable && skipSource(line, index, sourcesIndex, sourceLine, sourceColumn, namesIndex)) {
@@ -46400,6 +47465,2460 @@ async function compilePlugin(source) {
   return { mainModule, modules };
 }
 
+// worker/kernel/install.ts
+var isBundle = (b3) => typeof b3 === "object" && b3 !== null && !Array.isArray(b3) && Object.values(b3).every((v) => typeof v === "string");
+async function consentItems(env, manifest, before2) {
+  const items = effectiveScopes(manifest.scopes).map((name) => {
+    const s3 = SCOPES.find((x2) => x2.name === name);
+    return { kind: "text", label: `Permission: ${s3.title}`, text: s3.consent };
+  });
+  if (manifest.http) {
+    items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
+    for (const c2 of manifest.http.credentials ?? []) {
+      items.push({ kind: "text", label: `Key: ${c2.name}`, text: `${c2.description} Sent only to: ${c2.hosts.join(", ")}, as ${credentialWire(c2).header}: ${credentialPlaceholder(c2)}.` });
+    }
+  }
+  const subscribed = new Set(manifest.events?.subscribes ?? []);
+  for (const type of subscribed) {
+    items.push({ kind: "text", label: `Receives event: ${type}`, text: await eventDescription(env, type) });
+  }
+  const triggersOf = (m) => new Set((m?.store?.kinds ?? []).flatMap((k2) => k2.approval?.on ? triggerAny(k2.approval.on) ? ["*"] : triggerEvents(k2.approval.on) : []));
+  const had = before2 ? triggersOf(before2) : null;
+  for (const type of triggersOf(manifest)) {
+    items.push({ kind: "text", label: `Trigger event: ${triggerEventText(type)}${had && !had.has(type) ? " (new in this update)" : ""}`, text: await eventDescription(env, type) });
+  }
+  const others = (await installedPlugins(env)).filter((p) => p.name !== manifest.name).map((p) => p.manifest);
+  for (const { type, missing } of missingEventScopes(manifest, [manifest, ...others])) {
+    items.push({ kind: "text", label: `Withheld event: ${type}`, text: `This plugin subscribes to this event but lacks ${missing.join(", ")}, so it will not receive it.` });
+  }
+  for (const sub of others) {
+    for (const { type, missing } of missingEventScopes(sub, [manifest])) {
+      items.push({ kind: "text", label: `Withheld event: ${type}`, text: `Plugin ${sub.name} subscribes to this event but lacks ${missing.join(", ")}, so it will not receive it.` });
+    }
+  }
+  return items;
+}
+async function compileErrors(bundle) {
+  try {
+    await compilePlugin(bundle["worker.ts"]);
+    return [];
+  } catch (err2) {
+    return [{ code: "worker.compile-failed", file: "worker.ts", path: "", message: errorMessage(err2) }];
+  }
+}
+async function eventScopeErrors(env, manifest) {
+  const emitters = [manifest, ...(await installedPlugins(env)).filter((p) => p.name !== manifest.name).map((p) => p.manifest)];
+  return missingEventScopes(manifest, emitters).map(({ type, missing }) => ({
+    code: "manifest.event-scope-missing",
+    file: "manifest.json",
+    path: `/events/subscribes/${(manifest.events?.subscribes ?? []).indexOf(type)}`,
+    message: `the event ${type} carries data that needs ${missing.join(", ")}; add ${missing.length > 1 ? "those scopes" : "that scope"} or stop subscribing`
+  }));
+}
+var loosenedItems = (types) => types.map((type) => ({ kind: "text", label: `Loosened event: ${type}`, text: "This update drops or loosens the read scopes of this event, so plugins without those scopes receive it again." }));
+async function eventDescription(env, type) {
+  if (type === "*") return "Each item it asks for may name any event of the trigger catalogue that this plugin's permissions let it read: the core's, and any plugin's event declared about a contact, including plugins installed later. The approval card of each item shows its event in plain words.";
+  const core = CORE_EVENTS.find((e3) => e3.type === type);
+  if (core) return `From opensignoff: ${core.description}`;
+  const emitter = type.slice(0, type.indexOf("."));
+  const m = emitter ? await plugins(env, emitter).manifest() : null;
+  const emitted = (m?.events?.emits ?? []).find((e3) => e3.type === type);
+  if (!m || !emitted) return `From plugin ${emitter}, which is not installed or does not announce this event yet.`;
+  return `From plugin ${emitter}: ${emitted.description ?? ""}`;
+}
+async function requestInstall(env, bundle, opts = {}) {
+  if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
+  if (opts.keptData !== void 0 && !isKeptChoice(opts.keptData)) return { ok: false, status: 400, error: 'keptData must be "restore" or "clean"' };
+  const report = validateBundle(bundle);
+  if (!report.ok || !report.manifest) return { ok: false, status: 422, error: "bundle is not valid", errors: report.errors };
+  const manifest = report.manifest;
+  const sup = plugins(env, manifest.name);
+  if (await sup.installed()) return { ok: false, status: 409, error: `plugin ${manifest.name} is already installed; send an upgrade` };
+  const kept = await sup.keptData();
+  let keptData;
+  if (kept) {
+    if (opts.keptData === void 0) {
+      return { ok: false, status: 409, error: `plugin ${manifest.name} ${kept.version} was uninstalled and its database is kept until ${kept.deleteAfter}; ask again with keptData "restore" to take that data over or "clean" to delete it and start with an empty database` };
+    }
+    keptData = opts.keptData;
+    if (keptData === "restore") {
+      const problems = await sup.restoreProblems(bundle);
+      if (problems.length) return { ok: false, status: 409, error: `the kept database cannot be restored with this bundle: ${problems.join("; ")}. Ask again with keptData "clean", or send a bundle that keeps those migrations` };
+    }
+  } else if (opts.keptData === "restore") {
+    return { ok: false, status: 409, error: `no database of an uninstalled ${manifest.name} is kept, so there is nothing to restore` };
+  }
+  const scopeErrors = [...await eventScopeErrors(env, manifest), ...await logoErrors(env, manifest)];
+  if (scopeErrors.length > 0) return { ok: false, status: 422, error: "bundle is not valid", errors: scopeErrors };
+  const compile = await compileErrors(bundle);
+  if (compile.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile };
+  await withdrawLeftovers(env, manifest.name);
+  const ticket = await approvalQueue(env).create({
+    plugin: manifest.name,
+    scope: "kernel.install",
+    title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}${opts.catalog ? " from the catalog" : ""}${keptData === "restore" ? " with its kept data" : keptData === "clean" ? ", deleting its kept data" : ""}`,
+    request: { bundle, items: await consentItems(env, manifest), ...keptData ? { keptData } : {}, ...opts.catalog ? { catalog: catalogLabel(opts.catalog) } : {} }
+  });
+  return { ok: true, ticket };
+}
+function catalogLabel(c2) {
+  return { version: c2.version, replacesOwn: c2.replacesOwn === true, basedOn: c2.basedOn ?? null };
+}
+async function requestUpgrade(env, name, bundle, rollback, catalog) {
+  if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
+  const current = await plugins(env, name).installed();
+  if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
+  const full2 = validateUpgrade(current.bundle, bundle);
+  if (!full2.ok || !full2.manifest) return { ok: false, status: 422, error: "upgrade is not valid", errors: full2.errors };
+  const { ok: _ok, errors: _errors, manifest, ...report } = full2;
+  if (!rollback) {
+    const scopeErrors = [...await eventScopeErrors(env, manifest), ...await logoErrors(env, manifest)];
+    if (scopeErrors.length > 0) return { ok: false, status: 422, error: "upgrade is not valid", errors: scopeErrors };
+  }
+  const compile = await compileErrors(bundle);
+  if (compile.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile };
+  const ticket = await approvalQueue(env).create({
+    plugin: current.name,
+    scope: "kernel.upgrade",
+    title: rollback ? `Roll back ${current.name} ${current.version} to the code of ${rollback.restoredVersion}, as ${manifest.version}${report.needsConsent ? " (new permissions)" : ""}` : catalog?.replacesOwn ? `Switch ${current.name} ${current.version} to the catalog version ${manifest.version}, replacing this workspace's own version${report.needsConsent ? " (new permissions)" : ""}` : `Upgrade ${current.name} ${current.version} to ${manifest.version}${catalog ? " from the catalog" : ""}${report.needsConsent ? " (new permissions)" : ""}`,
+    request: {
+      bundle,
+      fromHash: current.hash,
+      fromVersion: current.version,
+      report,
+      items: [...await consentItems(env, manifest, installedManifest(current.bundle)), ...loosenedItems(report.loosenedEvents)],
+      ...catalog ? { catalog: catalogLabel(catalog) } : {},
+      ...rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}
+    }
+  });
+  return { ok: true, ticket, report };
+}
+function installedManifest(bundle) {
+  try {
+    return JSON.parse(bundle["manifest.json"] ?? "");
+  } catch {
+    return void 0;
+  }
+}
+
+// worker/kernel/catalog.ts
+async function bundleHash(bundle) {
+  const entries = Object.keys(bundle).sort().map((k2) => [k2, bundle[k2]]);
+  return sha256(JSON.stringify(entries));
+}
+var sources = () => CATALOG;
+var catalogSource = (name) => sources().find((s3) => s3.name === name) ?? null;
+var manifestOf = (b3) => JSON.parse(b3["manifest.json"]);
+var migrationsOf = (b3) => Object.keys(b3).filter((p) => p.startsWith("migrations/"));
+async function recorded(env, name) {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT hash, version FROM catalog_bundles WHERE name = ?").bind(name).all()).results;
+  return new Map(rows.map((r3) => [r3.hash, r3.version]));
+}
+async function record(env, name, hash, version) {
+  const db = await database(env);
+  await db.prepare("INSERT OR IGNORE INTO catalog_bundles (name, hash, version, recorded_at) VALUES (?, ?, ?, ?)").bind(name, hash, version, (/* @__PURE__ */ new Date()).toISOString()).run();
+}
+function upgradeProblem(installed, next2, installedVersion, nextVersion) {
+  const theirs = migrationsOf(installed).filter((m) => !Object.hasOwn(next2, m));
+  if (theirs.length) {
+    return `This workspace's version added database migrations the catalog's version does not have (${theirs.join(", ")}), so switching would lose their changes to its database. Ask your AI client to apply the catalog's changes on top of this workspace's version and request that as a normal upgrade.`;
+  }
+  const r3 = validateUpgrade(installed, next2);
+  if (r3.ok) return null;
+  const changed = r3.errors.filter((e3) => e3.code === "upgrade.migration-changed").map((e3) => e3.file);
+  if (changed.length) {
+    return `This workspace's version changed database migrations the catalog's version also has (${changed.join(", ")}). Ask your AI client to apply the catalog's changes on top of this workspace's version and request that as a normal upgrade.`;
+  }
+  if (r3.errors.some((e3) => e3.code === "upgrade.version-not-greater")) {
+    return `The installed version ${installedVersion} is not lower than the catalog's ${nextVersion}, so the catalog's cannot be installed as an upgrade. Ask your AI client to apply the catalog's changes on top of this workspace's version.`;
+  }
+  return `The catalog's version cannot replace the installed one: ${r3.errors.map((e3) => e3.message).join("; ")}.`;
+}
+function catalogUsedBy(name, c2) {
+  const installed = usedByOf(name, c2.list).map((u2) => ({ plugin: u2.plugin, displayName: u2.displayName, required: u2.required, installed: true }));
+  const available = sources().filter((s3) => !c2.installed.has(s3.name)).flatMap((s3) => {
+    const m = manifestOf(s3.bundle);
+    return usedByOf(name, [{ name: s3.name, displayName: m.displayName ?? s3.name, manifest: m }]);
+  }).map((u2) => ({ plugin: u2.plugin, displayName: u2.displayName, required: u2.required, installed: false }));
+  return [...installed, ...available];
+}
+async function status(env, source, c2) {
+  const installedNames = c2.installed;
+  const waiting = c2.waiting;
+  const m = manifestOf(source.bundle);
+  const hash = await bundleHash(source.bundle);
+  const icon = source.bundle["icon.svg"] !== void 0 || source.bundle["icon.png"] !== void 0 ? `/api/catalog/${source.name}/icon?v=${encodeURIComponent(m.version)}` : null;
+  const entry = {
+    name: source.name,
+    displayName: m.displayName ?? m.name,
+    description: m.description ?? "",
+    version: m.version,
+    author: m.author?.name ?? "",
+    scopes: effectiveScopes(m.scopes).map((name) => {
+      const s3 = SCOPES.find((x2) => x2.name === name);
+      return { name, title: s3?.title ?? name, needsApproval: s3?.requiresApproval === true };
+    }),
+    icon,
+    readme: source.readme,
+    state: "available",
+    installedVersion: null,
+    basedOn: null,
+    offer: "install",
+    blocked: null,
+    waiting: waiting.has(source.name),
+    uses: worksWithOf(m, c2.list, c2.installs),
+    usedBy: catalogUsedBy(source.name, c2)
+  };
+  if (!installedNames.has(source.name)) return { entry, source, hash, basedOn: null };
+  const sup = plugins(env, source.name);
+  const inst = await sup.installed();
+  if (!inst) return { entry, source, hash, basedOn: null };
+  entry.installedVersion = inst.version;
+  const known = await recorded(env, source.name);
+  known.set(hash, m.version);
+  const earlier = known.has(inst.hash) ? [] : (await sup.versions()).filter((v) => !v.current).map((v) => v.hash);
+  Object.assign(entry, installedState(inst.hash, earlier, known, m.version));
+  if (entry.offer === "upgrade") {
+    const problem = upgradeProblem(inst.bundle, source.bundle, inst.version, m.version);
+    if (problem) {
+      entry.offer = null;
+      entry.blocked = problem;
+    }
+  }
+  return { entry, source, hash, basedOn: entry.basedOn };
+}
+async function context(env) {
+  const q = approvalQueue(env);
+  const [list, installs, upgrades] = await Promise.all([installedPlugins(env), q.pendingPlugins("kernel.install"), q.pendingPlugins("kernel.upgrade")]);
+  return { installed: new Set(list.map((p) => p.name)), list, waiting: /* @__PURE__ */ new Set([...installs, ...upgrades]), installs: new Set(installs) };
+}
+async function catalogEntries(env) {
+  if (sources().length === 0) return [];
+  const c2 = await context(env);
+  return Promise.all(sources().map(async (s3) => (await status(env, s3, c2)).entry));
+}
+async function requestFromCatalog(env, name, opts = {}) {
+  const source = catalogSource(name);
+  if (!source) return { ok: false, status: 404, error: `the catalog has no plugin named ${name}` };
+  const c2 = await context(env);
+  const s3 = await status(env, source, c2);
+  const e3 = s3.entry;
+  if (e3.waiting) return { ok: false, status: 409, error: `an install or upgrade of ${name} already waits for sign-off in the approval inbox` };
+  if (e3.blocked) return { ok: false, status: 409, error: e3.blocked };
+  if (e3.offer === null) return { ok: false, status: 409, error: `${name} ${e3.installedVersion} is already the catalog's version` };
+  const r3 = e3.offer === "install" ? await requestInstall(env, source.bundle, { keptData: opts.keptData, catalog: { version: e3.version } }) : await requestUpgrade(env, name, source.bundle, void 0, { version: e3.version, replacesOwn: e3.state === "own", basedOn: e3.state === "own" ? s3.basedOn : null });
+  if (r3.ok) await record(env, name, s3.hash, e3.version);
+  return { ...r3, mode: e3.offer };
+}
+
+// worker/kernel/uses.ts
+function worksWithOf(m, installed, waiting) {
+  return (m.uses ?? []).map((u2) => {
+    const p = installed.find((x2) => x2.name === u2.plugin);
+    return {
+      plugin: u2.plugin,
+      displayName: p?.displayName ?? null,
+      installed: p !== void 0,
+      version: p?.version ?? null,
+      required: u2.required === true,
+      kinds: u2.kinds ?? [],
+      events: u2.events ?? [],
+      catalog: catalogSource(u2.plugin) !== null,
+      waiting: waiting.has(u2.plugin)
+    };
+  });
+}
+function usedByOf(name, manifests) {
+  const out = [];
+  for (const p of manifests) {
+    if (p.name === name) continue;
+    const u2 = (p.manifest.uses ?? []).find((x2) => x2.plugin === name);
+    if (u2) out.push({ plugin: p.name, displayName: p.displayName, required: u2.required === true, kinds: u2.kinds ?? [], events: u2.events ?? [] });
+  }
+  return out;
+}
+async function worksWith(env, m) {
+  if (!m?.uses?.length) return [];
+  const [installed, waiting] = await Promise.all([installedPlugins(env), approvalQueue(env).pendingPlugins("kernel.install")]);
+  return worksWithOf(m, installed, new Set(waiting));
+}
+async function usedBy(env, name) {
+  return usedByOf(name, await installedPlugins(env));
+}
+async function updateLosses(env, before2, after) {
+  if (!before2 || !after) return [];
+  const others = (await installedPlugins(env)).filter((p) => p.name !== before2.name);
+  return usesLosses(before2, after, others.map((p) => p.manifest)).map((l2) => ({ ...l2, displayName: others.find((p) => p.name === l2.plugin)?.displayName ?? l2.plugin }));
+}
+
+// worker/kernel/uninstall.ts
+var UNINSTALL_SCOPE = "kernel.uninstall";
+var isKeptChoice = (v) => v === "restore" || v === "clean";
+async function requestUninstall(env, name, opts = {}) {
+  if (opts.deleteData !== void 0 && typeof opts.deleteData !== "boolean") return { ok: false, status: 400, error: "deleteData must be true or false" };
+  const deleteData = opts.deleteData === true;
+  const current = await plugins(env, name).installed();
+  if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
+  const queue = approvalQueue(env);
+  if ((await queue.list({ plugin: name, state: "pending", limit: 500 })).some((a2) => a2.scope === UNINSTALL_SCOPE)) {
+    return { ok: false, status: 409, error: `an uninstall of ${name} is already waiting for sign-off` };
+  }
+  const manifest = JSON.parse(current.bundle["manifest.json"]);
+  const displayName = manifest.displayName ?? name;
+  const request = { fromHash: current.hash, fromVersion: current.version, displayName, deleteData };
+  const ticket = await queue.create({
+    plugin: name,
+    scope: UNINSTALL_SCOPE,
+    title: `Uninstall ${displayName} ${current.version}${deleteData ? " and delete its data now" : ""}`,
+    request
+  });
+  return { ok: true, ticket };
+}
+async function uninstallFacts(env, plugin, self2) {
+  const db = await database(env);
+  const runs = await db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).first();
+  const pending = (await approvalQueue(env).list({ plugin, state: "pending", limit: 500 })).filter((a2) => a2.approvalId !== self2);
+  return {
+    // Its public pages, which the uninstall takes down (issue #255).
+    livePages: (await livePages(env)).filter((p) => p.plugin === plugin).map((p) => p.path),
+    pendingTickets: pending.length,
+    runningWorkflows: runs?.n ?? 0,
+    // Its approved items that may still send; the uninstall ends them.
+    activeSendApprovals: await activeApprovalsOf(env, plugin),
+    credentials: (await listSecrets(env, plugin)).map((s3) => s3.name),
+    // Issue #349: the installed plugins that use this one, and what of it.
+    usedBy: await usedBy(env, plugin)
+  };
+}
+async function uninstallPayload(env, a2) {
+  const req = a2.request;
+  const base2 = { kind: "plugin_uninstall", fromVersion: req.fromVersion, deleteData: req.deleteData, keepDays: KEEP_DATA_DAYS };
+  if (a2.state !== "pending") return base2;
+  const installed = await plugins(env, a2.plugin).installed();
+  return {
+    ...base2,
+    // The version installed now; if it is not the one the ticket was made
+    // against, approving it is refused (the supervisor checks fromHash).
+    installedVersion: installed?.version ?? null,
+    sameVersion: installed?.hash === req.fromHash,
+    ...await uninstallFacts(env, a2.plugin, a2.approvalId)
+  };
+}
+async function keptDataView(env, plugin, choice, next2) {
+  const sup = plugins(env, plugin);
+  const kept = await sup.keptData();
+  if (!kept && !choice) return {};
+  let about = {};
+  if (kept) {
+    const old = await sup.versionBundle(kept.hash);
+    let m = {};
+    try {
+      m = JSON.parse(old?.["manifest.json"] ?? "{}");
+    } catch {
+    }
+    about = {
+      version: kept.version,
+      uninstalledAt: kept.uninstalledAt,
+      deleteAfter: kept.deleteAfter,
+      displayName: typeof m.displayName === "string" ? m.displayName : plugin,
+      author: typeof m.author?.name === "string" ? m.author.name : null,
+      sameCode: old !== null && old["worker.ts"] === next2["worker.ts"],
+      // Contacts deleted on request while it was uninstalled: it was never
+      // told, so restored data may still hold them (issue #163).
+      missedDeletions: await missedDeletions(env, plugin, kept.uninstalledAt)
+    };
+  }
+  return { keptData: { choice: choice ?? null, exists: kept !== null, ...about } };
+}
+async function withdrawLeftovers(env, name) {
+  if (await plugins(env, name).installed()) return [];
+  const reason = `The plugin ${name} was uninstalled before this request was decided, so it was withdrawn and nothing was performed.`;
+  const ids = await approvalQueue(env).withdrawPending(name, reason, "kernel.install");
+  for (const id of ids) await signalTicket(env, id);
+  return ids;
+}
+async function performUninstall(env, a2) {
+  const req = a2.request;
+  const by = a2.decidedBy?.userId ?? "unknown";
+  const keepUntil = new Date(Date.now() + KEEP_DATA_DAYS * DAY_MS4).toISOString();
+  const r3 = await plugins(env, a2.plugin).uninstall({ fromHash: req.fromHash, deleteData: req.deleteData, keepUntil });
+  if (!r3.ok) {
+    const reason2 = `The plugin was not uninstalled: ${r3.error}.`;
+    return { ok: false, error: reason2, reason: reason2 };
+  }
+  const warnings = [];
+  const step = async (what, fn, fallback) => {
+    try {
+      return await fn();
+    } catch (err2) {
+      warnings.push(`${what}: ${errorMessage(err2)}`);
+      return fallback;
+    }
+  };
+  const name = a2.plugin;
+  await step("remove from the plugin list", () => unregister(env, name), void 0);
+  await step("give back the theme and layout", () => forgetAppearance(env, name), void 0);
+  await step("take its pages down", () => unpublishAllOf(env, name), 0);
+  await step("end its send approvals", () => endApprovalsOf(env, name), void 0);
+  const reason = `The plugin ${name} was uninstalled (sign-off ${a2.approvalId}), so this request was withdrawn and nothing was performed.`;
+  const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), []);
+  for (const id of withdrawn) await signalTicket(env, id);
+  const runs = await step("stop its workflow runs", () => stopRunsOf(env, name, `plugin ${name} was uninstalled`), 0);
+  await step("end its reported activity", () => endActivityOf(env, name), 0);
+  const keys = await step(
+    "remove its keys",
+    async () => {
+      let n3 = 0;
+      for (const s3 of await listSecrets(env, name)) if (await deleteSecret(env, name, s3.name)) n3++;
+      return n3 + await forgetInbound(env, name);
+    },
+    0
+  );
+  await step(
+    "record the kept data",
+    () => r3.dataKeptUntil ? recordKeptData(env, { name, displayName: req.displayName, version: r3.version, uninstalledAt: (/* @__PURE__ */ new Date()).toISOString(), deleteAfter: r3.dataKeptUntil, uninstalledBy: by }) : forgetKeptData(env, name),
+    void 0
+  );
+  const data = r3.dataKeptUntil ? `Its database is kept until ${r3.dataKeptUntil}.` : "Its database was deleted.";
+  await step(
+    "write the log",
+    () => pluginLog(
+      env,
+      name,
+      "plugin.uninstalled",
+      `Plugin ${name} ${r3.version} was uninstalled by workspace user ${by} (sign-off ${a2.approvalId}). ${withdrawn.length} waiting sign-off${withdrawn.length === 1 ? " was" : "s were"} withdrawn, ${runs} workflow run${runs === 1 ? " was" : "s were"} stopped and ${keys} key${keys === 1 ? " was" : "s were"} removed. ${data}`,
+      // A step that failed is in the log too, so the Owner can find it.
+      { approvalId: a2.approvalId, version: r3.version, withdrawn, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r3.dataKeptUntil, ...warnings.length ? { warnings: [...warnings] } : {} }
+    ),
+    void 0
+  );
+  return { ok: true, version: r3.version, withdrawn: withdrawn.length, workflowsStopped: runs, keysRemoved: keys, dataKeptUntil: r3.dataKeptUntil, ...warnings.length ? { warnings } : {} };
+}
+async function deleteKeptData(env, name, by) {
+  const kept = await plugins(env, name).deleteKeptData();
+  await forgetKeptData(env, name);
+  if (!kept) return false;
+  try {
+    await pluginLog(env, name, "plugin.data-deleted", `The kept database of plugin ${name} ${kept.version} was deleted by workspace user ${by.userId}.`, { version: kept.version, by: by.userId });
+  } catch (err2) {
+    console.error(`could not log the deletion of the kept data of ${name}: ${errorMessage(err2)}`);
+  }
+  return true;
+}
+
+// worker/kernel/approvals.ts
+var DEFAULT_EXPIRY_MS = 30 * DAY_MS4;
+function requesterOf(r3) {
+  if (r3.requested_by) return r3.requested_by;
+  if (r3.plugin !== CORE_REQUESTER) return null;
+  const id = JSON.parse(r3.request)?.requestedBy?.userId;
+  return typeof id === "string" ? id : null;
+}
+var fromRow3 = (r3) => ({
+  approvalId: r3.id,
+  plugin: r3.plugin,
+  scope: r3.scope,
+  title: r3.title,
+  request: JSON.parse(r3.request),
+  state: r3.state,
+  createdAt: r3.created_at,
+  expiresAt: r3.expires_at ?? new Date(Date.parse(r3.created_at) + DEFAULT_EXPIRY_MS).toISOString(),
+  ...r3.approver ? { approver: { userId: r3.approver } } : {},
+  ...requesterOf(r3) ? { requestedBy: { userId: requesterOf(r3) } } : {},
+  ...r3.run_by ? { runBy: { userId: r3.run_by } } : {},
+  ...r3.decided_at ? { decidedAt: r3.decided_at } : {},
+  ...r3.decided_by ? { decidedBy: { userId: r3.decided_by } } : {},
+  ...r3.comment !== null ? { comment: { kind: "untrusted_text", text: r3.comment, source: "approver_comment" } } : {},
+  ...r3.result !== null ? { result: JSON.parse(r3.result) } : {},
+  ...r3.withdrawn_reason ? { withdrawnReason: r3.withdrawn_reason } : {}
+});
+function toStatus(a2) {
+  return {
+    approvalId: a2.approvalId,
+    // "withdrawn" is not a contract state: as with an expired ticket, nobody
+    // decided it and nothing was performed.
+    state: a2.state === "withdrawn" ? "expired" : a2.state,
+    scope: a2.scope,
+    createdAt: a2.createdAt,
+    ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
+    ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
+    ...a2.comment ? { comment: a2.comment } : {},
+    ...a2.result ? { result: a2.result } : {}
+  };
+}
+function whoSql(who) {
+  const decide2 = who.role === "owner" ? ["1 = 1", []] : who.role === "marketer" ? [`(scope IN (${MARKETER_SCOPES.map(() => "?").join(", ")}) OR (scope = 'approvals.request' AND approver = ?))`, [...MARKETER_SCOPES, who.userId]] : ["(scope = 'approvals.request' AND approver = ?)", [who.userId]];
+  const requested = ["(requested_by = ? OR run_by = ?)", [who.userId, who.userId]];
+  if (who.view === "decide") return decide2;
+  if (who.view === "requested") return requested;
+  return [`(${decide2[0]} OR ${requested[0]})`, [...decide2[1], ...requested[1]]];
+}
+function whereOf(filter) {
+  const where = [];
+  const args = [];
+  if (filter.plugin !== void 0) where.push("plugin = ?"), args.push(filter.plugin);
+  if (filter.pluginCreated) where.push("scope NOT LIKE 'kernel.%'");
+  if (filter.scope !== void 0) where.push("scope = ?"), args.push(filter.scope);
+  if (filter.state !== void 0) where.push("state = ?"), args.push(filter.state);
+  if (filter.who !== void 0) {
+    const [w, a2] = whoSql(filter.who);
+    where.push(w);
+    args.push(...a2);
+  }
+  if (filter.before !== void 0) {
+    where.push(filter.newestFirst ? "(created_at < ? OR (created_at = ? AND id < ?))" : "(created_at > ? OR (created_at = ? AND id > ?))");
+    args.push(filter.before.createdAt, filter.before.createdAt, filter.before.id);
+  }
+  return [where.length ? `WHERE ${where.join(" AND ")}` : "", args];
+}
+function listSql(select, filter) {
+  const [where, args] = whereOf(filter);
+  const limit = Math.min(Math.max(Number(filter.limit ?? 100) || 100, 1), 500);
+  const order = filter.newestFirst ? "created_at DESC, id DESC" : "created_at, id";
+  return [`${select} FROM approvals ${where} ORDER BY ${order} LIMIT ${limit}`, args];
+}
+var ApprovalQueue = class extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS approvals (
+        id TEXT PRIMARY KEY, plugin TEXT NOT NULL, scope TEXT NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
+        state TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, comment TEXT, result TEXT
+      );
+      CREATE INDEX IF NOT EXISTS approvals_plugin ON approvals (plugin, created_at);
+    `);
+    const cols = new Set(ctx.storage.sql.exec("PRAGMA table_info(approvals)").toArray().map((c2) => c2.name));
+    if (!cols.has("expires_at")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN expires_at TEXT");
+    if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
+    if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
+    if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
+    if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
+    this.backfillRequesters();
+  }
+  // Tickets created before issue #27 kept the requester inside the request.
+  // Copied into the column, so the requester can read them. Runs on
+  // every start; it touches only rows still missing the column.
+  backfillRequesters() {
+    this.ctx.storage.sql.exec(
+      "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'"
+    );
+  }
+  // Test routes only (issue #31): resets this object, so the next call runs
+  // the constructor again, as after an eviction or a deploy.
+  restartForTest() {
+    this.ctx.abort("restart for test");
+  }
+  // Stores the ticket and starts its Workflow (expiry, notifications, telling
+  // the plugin). If the Workflow cannot start, the ticket is removed again:
+  // a ticket that can never expire or be announced is not created.
+  // `maxPending`: refuse (PENDING_LIMIT_ERROR) when this plugin already has
+  // that many pending tickets of this scope, or of `pendingScopes` together
+  // when given (the send cap, issue #164). Checked and inserted with no
+  // await in between, so two calls cannot both take the last place.
+  async create(input2) {
+    if (input2.maxPending !== void 0) {
+      const scopes = input2.pendingScopes?.length ? [...input2.pendingScopes] : [input2.scope];
+      const { n: n3 } = this.ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM approvals WHERE plugin = ? AND scope IN (${scopes.map(() => "?").join(", ")}) AND state = 'pending'`, input2.plugin, ...scopes).one();
+      if (n3 >= input2.maxPending) throw new Error(`${PENDING_LIMIT_ERROR}: ${n3}`);
+    }
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const expiresAt = new Date(now + (input2.expiresInMs ?? DEFAULT_EXPIRY_MS)).toISOString();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO approvals (id, plugin, scope, title, request, state, created_at, expires_at, approver, requested_by, run_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+      id,
+      input2.plugin,
+      input2.scope,
+      input2.title,
+      JSON.stringify(input2.request),
+      new Date(now).toISOString(),
+      expiresAt,
+      input2.approver ?? null,
+      input2.requestedBy ?? null,
+      input2.runBy ?? null
+    );
+    try {
+      await this.env.TICKETS.create({ id, params: { approvalId: id, expiresAt } });
+    } catch (err2) {
+      this.ctx.storage.sql.exec("DELETE FROM approvals WHERE id = ?", id);
+      throw new Error(`the approval could not be queued: ${errorMessage(err2)}`);
+    }
+    return { status: "pending_approval", approvalId: id };
+  }
+  get(id) {
+    const row = this.ctx.storage.sql.exec("SELECT * FROM approvals WHERE id = ?", id).toArray()[0];
+    return row ? fromRow3(row) : null;
+  }
+  // `pluginCreated` leaves out the kernel's own install and upgrade tickets.
+  // `who` keeps the tickets one user may decide ("decide": mayDecide), asked
+  // for or ran ("requested": requestedBy or ranBy) or either ("read":
+  // mayRead), in SQL, so a count and a page agree with the list (issue #331).
+  // `before` pages newest first: the tickets after that one.
+  list(filter = {}) {
+    const [sql, args] = listSql("SELECT *", filter);
+    return this.ctx.storage.sql.exec(sql, ...args).toArray().map(fromRow3);
+  }
+  // Issue #331: the same tickets as list(), each as its summary: the facts
+  // its heading is written from (approval-view.ts lineOf), who asked and
+  // when, never the request itself. Built here, so no bundle, document or
+  // frozen flow crosses to the Worker.
+  summaries(filter = {}) {
+    const [sql, args] = listSql("SELECT *", filter);
+    return this.ctx.storage.sql.exec(sql, ...args).toArray().map((r3) => {
+      const a2 = fromRow3(r3);
+      const failure = failureOf(a2);
+      return {
+        approvalId: a2.approvalId,
+        plugin: a2.plugin,
+        scope: a2.scope,
+        state: a2.state,
+        title: a2.title,
+        createdAt: a2.createdAt,
+        expiresAt: a2.expiresAt,
+        ...a2.approver ? { approver: a2.approver } : {},
+        ...a2.requestedBy ? { requestedBy: a2.requestedBy } : {},
+        ...a2.runBy ? { runBy: a2.runBy } : {},
+        ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
+        ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
+        ...a2.comment ? { comment: a2.comment } : {},
+        ...failure ? { failure } : {},
+        ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
+        named: a2.scope === "kernel.install" || a2.scope === "kernel.upgrade" ? bundleNamed(a2.request) : null,
+        line: lineOf(a2.scope, a2.request)
+      };
+    });
+  }
+  // Issue #331: how many tickets, by state and scope, of those list() would
+  // return for this filter (no limit). Builds nothing.
+  counts(filter = {}) {
+    const [where, args] = whereOf(filter);
+    return this.ctx.storage.sql.exec(`SELECT state, scope, COUNT(*) AS n FROM approvals ${where} GROUP BY state, scope`, ...args).toArray();
+  }
+  // The plugins with a pending ticket of this scope, such as an upgrade
+  // waiting for sign-off (the Plugins grid's badge, issue #270).
+  pendingPlugins(scope) {
+    return this.ctx.storage.sql.exec("SELECT DISTINCT plugin FROM approvals WHERE state = 'pending' AND scope = ?", scope).toArray().map((r3) => r3.plugin);
+  }
+  // Moves a pending ticket to a decision. `changed` is false when the ticket
+  // was no longer pending (decided or expired): the caller must then perform
+  // nothing. A ticket past its expiry cannot be decided even if its Workflow
+  // has not expired it yet. Who may decide is the API route's check (role
+  // only, issue #213); this is only the state guard.
+  decide(id, decision, by, comment) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "UPDATE approvals SET state = ?, decided_at = ?, decided_by = ?, comment = ? WHERE id = ? AND state = 'pending' AND (expires_at IS NULL OR expires_at > ?)",
+      decision,
+      now,
+      by.userId,
+      comment ?? null,
+      id,
+      now
+    );
+    return { changed: rowsWritten > 0, approval: this.get(id) };
+  }
+  // No reply: called by the ticket's Workflow when its wait times out. Only
+  // a pending ticket whose time is up (a few seconds of clock slack) expires.
+  expire(id) {
+    const now = Date.now();
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "UPDATE approvals SET state = 'expired', decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at <= ?",
+      new Date(now).toISOString(),
+      id,
+      new Date(now + 5e3).toISOString()
+    );
+    return { changed: rowsWritten > 0, approval: this.get(id) };
+  }
+  // Issue #166: closes every pending ticket of an uninstalled plugin, its own
+  // sends and sign-offs and the kernel's tickets for it alike. One guarded
+  // UPDATE: a ticket decided first keeps its decision, and a withdrawn ticket
+  // can never be decided (decide() needs 'pending'). Returns the ids.
+  // `exceptScope` leaves that scope's tickets pending (a reinstall keeps
+  // other install requests of the name).
+  withdrawPending(plugin, reason, exceptScope = null) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    return this.ctx.storage.sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE plugin = ? AND state = 'pending' AND scope IS NOT ? RETURNING id", now, reason, plugin, exceptScope).toArray().map((r3) => r3.id);
+  }
+  // One pending ticket the kernel closes: the item it asks to approve was
+  // changed or deleted (sends.ts). True when it was still pending.
+  withdrawOne(id, reason) {
+    return this.ctx.storage.sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", (/* @__PURE__ */ new Date()).toISOString(), reason, id).rowsWritten > 0;
+  }
+  // Issue #163: a contact was deleted on request. Every ticket that holds its
+  // data loses it, and every such ticket still pending is withdrawn first, so
+  // nothing is ever performed from altered content.
+  // - A send card's sample of recipients has the contact's entry replaced:
+  //   its id and email become the marker, its name null.
+  // - Then every ticket's title, request, comment and result has each of
+  //   `needles` (the contact id, its email and phone, exactly as stored)
+  //   replaced by the marker. None of them, nor the marker, holds a quote or
+  //   a backslash, so the stored JSON stays valid.
+  // Returns the ids withdrawn and how many tickets were changed.
+  forgetContact(contactId, needles, marker2, reason) {
+    const sql = this.ctx.storage.sql;
+    const terms = needles.filter((n3) => n3 !== "");
+    const match2 = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
+    const args = terms.flatMap((t4) => [t4, t4, t4, t4]);
+    if (!match2) return { withdrawn: [], scrubbed: 0 };
+    const ids = sql.exec(`SELECT id FROM approvals WHERE ${match2}`, ...args).toArray().map((r3) => r3.id);
+    if (ids.length === 0) return { withdrawn: [], scrubbed: 0 };
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const withdrawn = [];
+    for (const id of ids) {
+      if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn.push(id);
+      sql.exec(
+        `UPDATE approvals SET request = json_set(request, '$.sample', (SELECT json_group_array(CASE WHEN json_extract(s.value, '$.contactId') = ? THEN json_object('contactId', ?, 'name', NULL, 'email', ?) ELSE json(s.value) END) FROM json_each(request, '$.sample') s))
+          WHERE id = ? AND json_type(request, '$.sample') = 'array'`,
+        contactId,
+        marker2,
+        marker2,
+        id
+      );
+      for (const t4 of terms) {
+        sql.exec(
+          "UPDATE approvals SET title = replace(title, ?, ?), request = replace(request, ?, ?), comment = CASE WHEN comment IS NULL THEN NULL ELSE replace(comment, ?, ?) END, result = CASE WHEN result IS NULL THEN NULL ELSE replace(result, ?, ?) END WHERE id = ?",
+          t4,
+          marker2,
+          t4,
+          marker2,
+          t4,
+          marker2,
+          t4,
+          marker2,
+          id
+        );
+      }
+    }
+    return { withdrawn, scrubbed: ids.length };
+  }
+  setResult(id, result) {
+    this.ctx.storage.sql.exec("UPDATE approvals SET result = ? WHERE id = ? AND state = 'approved' AND result IS NULL", JSON.stringify(result), id);
+    return this.get(id);
+  }
+  // Test routes only: moves a ticket's expiry into the past, as if time had
+  // gone by.
+  backdateForTest(id, what) {
+    if (what.expired) this.ctx.storage.sql.exec("UPDATE approvals SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1e3).toISOString(), id);
+    return this.get(id);
+  }
+  // Test routes only (issue #336): drops trackTransactional from a ticket's
+  // request, as a ticket an older kernel asked lacks it.
+  dropTrackTransactionalForTest(id) {
+    this.ctx.storage.sql.exec("UPDATE approvals SET request = json_remove(request, '$.trackTransactional') WHERE id = ?", id);
+    return this.get(id);
+  }
+};
+var isKernelScope = (scope) => scope.startsWith("kernel.");
+var PENDING_LIMIT_ERROR = "pending-limit";
+var approvalQueue = (env) => env.APPROVAL_QUEUE.getByName("workspace");
+function mayDecide(user, a2) {
+  if (user.role === "owner") return true;
+  if (user.role === "marketer" && MARKETER_SCOPES.includes(a2.scope)) return true;
+  return a2.scope === "approvals.request" && a2.approver?.userId === user.id;
+}
+var MARKETER_SCOPES = [SEND_SCOPE, SHARE_SCOPE];
+var CORE_REQUESTER = "core";
+var requestedBy = (user, a2) => a2.requestedBy?.userId === user.id;
+var ranBy = (user, a2) => a2.runBy?.userId === user.id;
+var mayRead = (user, a2) => mayDecide(user, a2) || requestedBy(user, a2) || ranBy(user, a2);
+var LIST_LIMIT2 = 200;
+function listLimit(env) {
+  if (testMode(env) && env.TEST_APPROVALS_LIST_LIMIT) {
+    const n3 = Number(env.TEST_APPROVALS_LIST_LIMIT);
+    if (Number.isInteger(n3) && n3 > 0) return Math.min(n3, LIST_LIMIT2);
+  }
+  return LIST_LIMIT2;
+}
+var whoOf = (user, view) => ({ userId: user.id, role: user.role, view });
+var keeps = (user, view) => (a2) => view === "decide" ? mayDecide(user, a2) : view === "requested" ? requestedBy(user, a2) || ranBy(user, a2) : mayRead(user, a2);
+async function readableApprovals(env, user, filter = {}) {
+  const rows = await approvalQueue(env).list({ ...filter, newestFirst: true, limit: LIST_LIMIT2, who: whoOf(user, "read") });
+  return rows.filter(keeps(user, "read"));
+}
+async function approvalSummaries(env, user, view, filter = {}) {
+  const rows = await approvalQueue(env).summaries({ ...filter, limit: Math.min(filter.limit ?? LIST_LIMIT2, LIST_LIMIT2 + 1), newestFirst: true, who: whoOf(user, view) });
+  return rows.filter(keeps(user, view));
+}
+var APPROVAL_STATES = ["pending", "approved", "rejected", "changes_requested", "expired", "withdrawn"];
+async function approvalCounts(env, user, view, filter = {}) {
+  const rows = await approvalQueue(env).counts({ ...filter, who: whoOf(user, view) });
+  const counts3 = Object.fromEntries(APPROVAL_STATES.map((s3) => [s3, 0]));
+  const pendingByKind = {};
+  for (const r3 of rows) {
+    counts3[r3.state] = (counts3[r3.state] ?? 0) + r3.n;
+    if (r3.state === "pending") pendingByKind[kindOfScope(r3.scope)] = (pendingByKind[kindOfScope(r3.scope)] ?? 0) + r3.n;
+  }
+  return { counts: counts3, pendingByKind };
+}
+async function shellSummary(env, s3, viewer, lookups) {
+  const [{ plugin, requester, runner }, summary2] = await Promise.all([shellPeople(env, s3, viewer, lookups, s3.named), withInstalled(env, s3.plugin, s3.line, lookups)]);
+  return {
+    approvalId: s3.approvalId,
+    state: s3.state,
+    scope: isKernelScope(s3.scope) ? null : s3.scope,
+    plugin,
+    title: { kind: "untrusted_text", text: s3.title, source: s3.plugin === CORE_REQUESTER ? "form" : "plugin" },
+    createdAt: s3.createdAt,
+    expiresAt: s3.expiresAt,
+    ...s3.decidedAt ? { decidedAt: s3.decidedAt } : {},
+    ...s3.decidedBy ? { decidedBy: s3.decidedBy } : {},
+    ...s3.comment ? { comment: s3.comment.text } : {},
+    ...requester ? { requestedBy: requester } : {},
+    ...runner ? { runBy: runner } : {},
+    ...s3.failure ? { failure: s3.failure } : {},
+    ...s3.withdrawnReason ? { withdrawnReason: s3.withdrawnReason } : {},
+    summary: summary2
+  };
+}
+async function shellSummaries(env, rows, viewer) {
+  const lookups = shellLookups();
+  await preloadUsers(env, rows.flatMap((r3) => [r3.requestedBy?.userId, r3.runBy?.userId].filter((x2) => !!x2)), lookups);
+  return Promise.all(rows.map((r3) => shellSummary(env, r3, viewer, lookups)));
+}
+var FAILED_REASON = "The approved action did not complete.";
+function failureOf(a2) {
+  const v = a2.result?.value;
+  if (!v || typeof v !== "object" || v.ok !== false) return void 0;
+  const reason = typeof v.reason === "string" ? v.reason : FAILED_REASON;
+  const error = typeof v.error === "string" && v.error !== reason ? v.error : void 0;
+  return { reason, ...error !== void 0 ? { detail: pluginText(error) } : {} };
+}
+function nextManifest(bundle) {
+  try {
+    return JSON.parse(String(bundle["manifest.json"]));
+  } catch {
+    return null;
+  }
+}
+async function shellPayload(env, a2) {
+  const req = a2.request;
+  switch (a2.scope) {
+    // The item as it was asked for: the fields its kind lists on the card,
+    // its purpose, who it goes to (or the trigger it sends on), and
+    // whether the plugin's samples View shows it (a frame, outside the
+    // payload). The digest covers all of it.
+    case SEND_SCOPE: {
+      const r3 = req;
+      return { kind: "email_item", item: r3.item, purpose: r3.purpose, on: r3.on, fields: r3.fields, samples: r3.samples !== null, recipients: r3.recipients, leftOut: r3.leftOut, missing: r3.missing, search: r3.search, sample: r3.sample, business: r3.business, sender: r3.sender ?? null, files: r3.files ?? [], flow: r3.flow ?? null, trackClicks: r3.trackClicks, trackOpens: r3.trackOpens, trackTransactional: r3.trackTransactional === true };
+    }
+    // Issue #350: an item that hands out links to files: the item, the
+    // fields its kind lists, and each file at the version the ask froze.
+    case SHARE_SCOPE: {
+      const r3 = req;
+      return { kind: "share_item", item: r3.item, fields: r3.fields, share: r3.share };
+    }
+    // Issue #258: a sender identity to add, and how its domain was checked.
+    case SENDER_SCOPE:
+      return senderPayload(env, req);
+    case "http.write":
+      return { kind: "http_send", request: req };
+    case "approvals.request":
+      return { kind: "request", title: req.title, items: req.items };
+    case "kernel.install":
+      return {
+        kind: "plugin_install",
+        next: req.bundle,
+        // Issue #343: from the catalog (kernel-written, install.ts).
+        ...req.catalog ? { catalog: req.catalog } : {},
+        ...a2.state === "pending" ? await keptDataView(env, a2.plugin, req.keptData, req.bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {},
+        // Issue #349: the plugins it works with, and whether each is
+        // installed, read now (so the digest changes if that does).
+        ...a2.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)) } : {}
+      };
+    case UNINSTALL_SCOPE:
+      return uninstallPayload(env, a2);
+    case "kernel.upgrade": {
+      const installed = await plugins(env, a2.plugin).installed();
+      const rb = req.rollback;
+      return {
+        kind: "plugin_upgrade",
+        installed: installed?.bundle ?? {},
+        next: req.bundle,
+        ...rb ? { rollback: { restoredVersion: rb.restoredVersion, fromVersion: rb.fromVersion, newerMigrations: rb.newerMigrations } } : {},
+        // Issue #343: from the catalog, and whether it replaces the
+        // workspace's own version (kernel-written, install.ts).
+        ...req.catalog ? { catalog: req.catalog } : {},
+        // Issue #244: the plugin's active send approvals, read now (so the
+        // digest changes if they do): how many stay active under the new
+        // code, and how many it ends.
+        ...a2.state === "pending" ? { sendApprovals: await sendApprovalsAfter(env, a2.plugin, nextManifest(req.bundle)) } : {},
+        // Issue #349: the plugins the new version works with, and what the
+        // installed plugins that use this one lose with it, read now.
+        ...a2.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)), usesLosses: await updateLosses(env, installed ? nextManifest(installed.bundle) : null, nextManifest(req.bundle)) } : {}
+      };
+    }
+    // The page exactly as it will be served, and whether it replaces the page
+    // live at that path now (read now, so the digest changes if that does).
+    case PUBLISH_SCOPE: {
+      const p = req;
+      const live = a2.state === "pending" ? await livePage(env, p.path) : null;
+      return { kind: "page_publish", path: p.path, title: p.title, document: p.document, form: p.form, replaces: live ? { approvalId: live.approvalId, plugin: live.plugin } : null, files: p.files ?? [] };
+    }
+    default:
+      return { kind: `unknown:${a2.scope}` };
+  }
+}
+async function toShell(env, a2, viewer) {
+  const lookups = shellLookups();
+  const [payload, { plugin, requester, runner }, standing, summary2] = await Promise.all([
+    shellPayload(env, a2),
+    shellPeople(env, a2, viewer, lookups),
+    isItemScope(a2.scope) ? standingOf(env, a2.approvalId) : null,
+    withInstalled(env, a2.plugin, lineOf(a2.scope, a2.request), lookups)
+  ]);
+  const digest = await payloadDigest(payload);
+  const failure = failureOf(a2);
+  const approval = {
+    approvalId: a2.approvalId,
+    state: a2.state,
+    scope: isKernelScope(a2.scope) ? null : a2.scope,
+    plugin,
+    createdAt: a2.createdAt,
+    expiresAt: a2.expiresAt,
+    ...a2.decidedAt ? { decidedAt: a2.decidedAt } : {},
+    ...a2.decidedBy ? { decidedBy: a2.decidedBy } : {},
+    ...a2.comment ? { comment: a2.comment.text } : {},
+    ...requester ? { requestedBy: requester } : {},
+    ...runner ? { runBy: runner } : {},
+    payload,
+    ...failure ? { failure } : {},
+    ...a2.withdrawnReason ? { withdrawnReason: a2.withdrawnReason } : {},
+    ...standing ? { standing } : {},
+    summary: summary2
+  };
+  return { approval, digest };
+}
+async function stillGranted2(env, a2) {
+  const manifest = await plugins(env, a2.plugin).manifest();
+  if (!manifest) throw new Error(`plugin ${a2.plugin} is not installed`);
+  if (!effectiveScopes(manifest.scopes).includes(a2.scope)) throw new Error(`plugin ${a2.plugin} no longer holds ${a2.scope}; nothing was performed`);
+  return manifest;
+}
+var PerformFailure = class extends Error {
+};
+var PERFORMERS = {
+  "kernel.install": async (env, a2) => {
+    const { bundle, keptData } = a2.request;
+    await withdrawLeftovers(env, a2.plugin);
+    return plugins(env, a2.plugin).install(bundle, { mode: "install", consent: true, ...keptData ? { keptData } : {} });
+  },
+  "kernel.upgrade": async (env, a2) => {
+    const { bundle, fromHash, rollback } = a2.request;
+    const result = await plugins(env, a2.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {} });
+    await endUndeclaredApprovals(env, a2.plugin);
+    return result;
+  },
+  // Makes the item's approval active (sends.ts).
+  [SEND_SCOPE]: async (env, a2) => performItemApproval(env, a2),
+  // Issue #350: makes a share item's approval active (sends.ts).
+  [SHARE_SCOPE]: async (env, a2) => performItemApproval(env, a2),
+  // Sends exactly the stored (already normalized) request, after checking it
+  // against the plugin's current manifest: scope, host and credential.
+  "http.write": async (env, a2) => {
+    const manifest = await stillGranted2(env, a2);
+    const { purpose: _purpose, ...stored } = a2.request;
+    const limit = gatewayTimeoutMs(env);
+    try {
+      const res = await gatewayFetch(env, a2.plugin, manifest.http ?? null, stored, stored, limit);
+      if (res.status >= 400) {
+        const host = (() => {
+          try {
+            return new URL(stored.url).host;
+          } catch {
+            return "the other service";
+          }
+        })();
+        const reason = `${host} answered ${res.status}. The request reached it but was not accepted; check there before asking again.`;
+        return { ok: false, error: reason, reason, ...res };
+      }
+      return { ok: true, ...res };
+    } catch (err2) {
+      if (err2 instanceof Error && (err2.name === "TimeoutError" || err2.name === "AbortError")) {
+        const host = (() => {
+          try {
+            return new URL(stored.url).host;
+          } catch {
+            return "the other service";
+          }
+        })();
+        throw new PerformFailure(`${host} did not answer within ${limit / 1e3} seconds. The request may still have reached it, so check there before asking again.`);
+      }
+      throw err2;
+    }
+  },
+  // Issue #166: stops the plugin, withdraws its tickets, takes its pages
+  // down, ends its runs; keeps or deletes its database (uninstall.ts).
+  [UNINSTALL_SCOPE]: async (env, a2) => performUninstall(env, a2),
+  // Issue #258: the sender identity is added (senders.ts).
+  [SENDER_SCOPE]: async (env, a2) => performSenderAdd(env, a2),
+  // The decision is the outcome; there is nothing to perform.
+  "approvals.request": async () => ({ ok: true }),
+  // The ticket's own document becomes the live page at its path.
+  [PUBLISH_SCOPE]: async (env, a2) => performPublish(env, a2)
+};
+var FAILURE_NOTICE_QUIET_MS = 10 * 6e4;
+var failureTitle = (plugin) => plugin === CORE_REQUESTER ? "An approved sign-off did not go through" : `An approved action of plugin ${plugin} did not go through`;
+async function failureNoticeSentRecently(env, plugin) {
+  try {
+    const db = await database(env);
+    const since = new Date(Date.now() - FAILURE_NOTICE_QUIET_MS).toISOString();
+    return await db.prepare("SELECT 1 FROM notifications WHERE source = 'core' AND title = ? AND created_at > ? LIMIT 1").bind(failureTitle(plugin), since).first() !== null;
+  } catch (err2) {
+    console.error(`could not read the failure throttle of plugin ${plugin}: ${errorMessage(err2)}`);
+    return false;
+  }
+}
+async function notifyFailure(env, a2, by, reason) {
+  try {
+    const owners = (await listUsers(env, { roles: ["owner"] })).filter((u2) => u2.active).map((u2) => u2.id);
+    const approver = await getUser(env, by.userId);
+    const involved = [];
+    for (const id of [a2.runBy?.userId, a2.requestedBy?.userId]) {
+      if (!id) continue;
+      const u2 = await getUser(env, id);
+      if (u2 && u2.active) involved.push(u2.id);
+    }
+    const to = [.../* @__PURE__ */ new Set([...approver && approver.active ? [approver.id] : [], ...owners, ...involved])];
+    const who = a2.plugin === CORE_REQUESTER ? "a sign-off a workspace user asked for" : `plugin ${a2.plugin}`;
+    await notifyUsers(env, "core", to, {
+      title: failureTitle(a2.plugin),
+      body: `Sign-off ${a2.approvalId} (${a2.scope}) from ${who} was approved, but it did not go through: ${reason} Nothing will retry it; it needs a new sign-off. Further failures of the same plugin in the next 10 minutes are only in the inbox and the plugin's log.`,
+      link: "#/approvals/all"
+    });
+  } catch (err2) {
+    console.error(`could not notify about the failure of approval ${a2.approvalId}: ${errorMessage(err2)}`);
+  }
+}
+async function signalTicket(env, id) {
+  try {
+    await (await env.TICKETS.get(id)).sendEvent({ type: "decided", payload: {} });
+  } catch (err2) {
+    console.error(`could not signal the workflow of approval ${id}: ${errorMessage(err2)}`);
+  }
+}
+async function decideApproval(env, id, decision, by, comment) {
+  const queue = approvalQueue(env);
+  const { changed, approval } = await queue.decide(id, decision, { userId: by.userId }, comment);
+  if (!approval) return { status: 404, approval: null };
+  if (!changed) return { status: 409, approval };
+  if (decision !== "approved") {
+    await signalTicket(env, id);
+    return { status: 200, approval };
+  }
+  return { status: 200, approval: await performApproved(env, approval, by) };
+}
+async function performApproved(env, approval, by) {
+  const queue = approvalQueue(env);
+  const id = approval.approvalId;
+  let value;
+  try {
+    const perform = PERFORMERS[approval.scope];
+    value = perform ? await perform(env, approval) : { ok: false, error: `no performer for ${approval.scope}` };
+  } catch (err2) {
+    const msg = errorMessage(err2);
+    value = err2 instanceof PerformFailure ? { ok: false, error: msg, reason: msg } : { ok: false, error: msg.length > 300 ? `${msg.slice(0, 300)} [cut]` : msg };
+  }
+  if (value && typeof value === "object" && value.ok === false && typeof value.error === "string") {
+    const e3 = value.error;
+    if (e3.length > 300) value = { ...value, error: `${e3.slice(0, 300)} [cut]` };
+  }
+  const failed3 = failureOf({ ...approval, result: { kind: "untrusted_data", value, source: "plugin" } });
+  if (failed3) {
+    const quiet = await failureNoticeSentRecently(env, approval.plugin);
+    try {
+      await pluginLog(env, approval.plugin, "approval.failed", `Sign-off ${id} was approved, but it did not go through: ${failed3.reason}`, { approvalId: id, scope: approval.scope, ...failed3.detail ? { error: failed3.detail } : {} });
+    } catch (err2) {
+      console.error(`could not log the failure of approval ${id}: ${errorMessage(err2)}`);
+    }
+    if (!quiet) await notifyFailure(env, approval, by, failed3.reason);
+  }
+  const result = { kind: "untrusted_data", value, source: approval.scope === "http.write" ? "http" : "plugin" };
+  const done = await queue.setResult(id, result);
+  await signalTicket(env, id);
+  return done;
+}
+
+// worker/kernel/stubs.ts
+import { WorkerEntrypoint } from "cloudflare:workers";
+
+// worker/kernel/call-limit.ts
+var CALL_LIMIT_MS = 5 * 6e4;
+function callLimitMs(env) {
+  if (testMode(env) && env.TEST_CALL_LIMIT_MS) {
+    const ms = Number(env.TEST_CALL_LIMIT_MS);
+    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, CALL_LIMIT_MS);
+  }
+  return CALL_LIMIT_MS;
+}
+
+// worker/kernel/assets.ts
+var ApprovalInputError = class extends Error {
+};
+var bad12 = (m) => {
+  throw new ApprovalInputError(m);
+};
+var UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function str2(v, field, min, max2) {
+  if (typeof v !== "string" || v.length < min || v.length > max2) bad12(`${field} must be ${min} to ${max2} characters`);
+  return v;
+}
+function only2(o3, keys, where) {
+  for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad12(`${where}: unknown field ${k2}`);
+}
+function shapeItem(item, i4) {
+  const at = `items[${i4}]`;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad12(`${at} must be an object`);
+  const it = item;
+  const label = str2(it.label, `${at}.label`, 1, 120);
+  switch (it.kind) {
+    case "text":
+      only2(it, ["kind", "label", "text"], at);
+      return { kind: "text", label, text: str2(it.text, `${at}.text`, 1, 2e4) };
+    case "link": {
+      only2(it, ["kind", "label", "url"], at);
+      const url = str2(it.url, `${at}.url`, 1, 2e3);
+      let u2;
+      try {
+        u2 = new URL(url);
+      } catch {
+        return bad12(`${at}.url is not a valid URL`);
+      }
+      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad12(`${at}.url must be an http or https URL`);
+      return { kind: "link", label, url };
+    }
+    case "diff":
+      only2(it, ["kind", "label", "before", "after"], at);
+      return { kind: "diff", label, before: str2(it.before, `${at}.before`, 0, 1e5), after: str2(it.after, `${at}.after`, 0, 1e5) };
+    case "asset":
+      only2(it, ["kind", "label", "assetId"], at);
+      if (typeof it.assetId !== "string" || !UUID4.test(it.assetId)) return bad12(`${at}.assetId is not an asset id`);
+      return { kind: "asset", label, assetId: it.assetId };
+    default:
+      return bad12(`${at}.kind must be text, link, diff or asset`);
+  }
+}
+function checkApprovalShape(request) {
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return bad12("the request must be an object");
+  const r3 = request;
+  only2(r3, ["title", "items", "approver", "expiresIn"], "request");
+  const title = str2(r3.title, "title", 1, 200);
+  if (!Array.isArray(r3.items) || r3.items.length === 0 || r3.items.length > 50) bad12("items must be a list of 1 to 50 items");
+  const items = r3.items.map((item, i4) => shapeItem(item, i4));
+  let approver = null;
+  if (r3.approver !== void 0) {
+    const a2 = r3.approver;
+    if (typeof a2 !== "object" || a2 === null || typeof a2.userId !== "string") return bad12("approver must be { userId }");
+    only2(a2, ["userId"], "approver");
+    approver = a2.userId;
+  }
+  let expiresInMs;
+  if (r3.expiresIn !== void 0) {
+    const ms = parseDuration(r3.expiresIn);
+    if (ms === null || ms > MAX_WAIT_MS) bad12('expiresIn must look like "7 days" and be at most 365 days');
+    expiresInMs = ms;
+  }
+  return { title, items, approver, expiresInMs };
+}
+async function checkApprovalRequest(env, request) {
+  const shaped = checkApprovalShape(request);
+  const items = [];
+  for (let i4 = 0; i4 < shaped.items.length; i4++) {
+    const it = shaped.items[i4];
+    if (it.kind !== "asset") {
+      items.push(it);
+      continue;
+    }
+    const file = await getFile(env, it.assetId);
+    if (!file) return bad12(`items[${i4}].assetId: no such asset (a file id from the workspace's store)`);
+    items.push({ kind: "asset", label: it.label, assetId: it.assetId, url: file.previewUrl, contentType: file.contentType });
+  }
+  if (shaped.approver !== null) {
+    const user = await getUser(env, shaped.approver);
+    if (!user || !user.active) bad12("approver must be an active workspace user");
+  }
+  return { ...shaped, items };
+}
+
+// worker/kernel/file-fields.ts
+var bad13 = (message4, status2 = 400, code = "input.invalid") => {
+  throw new MediaInputError(message4, status2, code);
+};
+var declaredFileFields = (m) => m && effectiveScopes(m.scopes).includes("media.fields") ? m.media?.fields ?? [] : [];
+function columns2(decl, value) {
+  if (decl.type === "number") return { text: null, num: value, tags: [] };
+  if (decl.type === "boolean") return { text: null, num: value ? 1 : 0, tags: [] };
+  if (decl.type === "tags") return { text: JSON.stringify(value), num: null, tags: value };
+  return { text: value, num: null, tags: [] };
+}
+function valueOf2(decl, r3) {
+  if (!decl || decl.type !== r3.type) return void 0;
+  let v;
+  if (decl.type === "number") v = r3.num_value;
+  else if (decl.type === "boolean") v = r3.num_value === null ? null : r3.num_value !== 0;
+  else if (decl.type === "tags") {
+    try {
+      v = JSON.parse(r3.text_value ?? "null");
+    } catch {
+      return void 0;
+    }
+  } else v = r3.text_value;
+  return v !== null && fileFieldProblem(decl, v) === null ? v : void 0;
+}
+async function fileExists(env, fileId) {
+  if (!FILE_ID.test(fileId)) return false;
+  const db = await database(env);
+  return await db.prepare("SELECT 1 FROM files WHERE id = ?").bind(fileId).first() !== null;
+}
+async function ownValues2(env, plugin, decls, fileId) {
+  const db = await database(env);
+  const byName = new Map(decls.map((d) => [d.name, d]));
+  const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ? AND plugin = ? ORDER BY field").bind(fileId, plugin).all()).results;
+  const out = {};
+  for (const r3 of rows) {
+    const v = valueOf2(byName.get(r3.field), r3);
+    if (v !== void 0) out[r3.field] = v;
+  }
+  return out;
+}
+async function getOwnFileFields(env, manifest, fileId) {
+  if (typeof fileId !== "string") return bad13("fileId must be a string");
+  if (!await fileExists(env, fileId)) return null;
+  return ownValues2(env, manifest.name, declaredFileFields(manifest), fileId);
+}
+async function setFileFields(env, manifest, fileId, values, by) {
+  if (typeof fileId !== "string") return bad13("fileId must be a string");
+  if (!values || typeof values !== "object" || Array.isArray(values)) return bad13("values must be an object of field names to values");
+  const decls = new Map(declaredFileFields(manifest).map((d) => [d.name, d]));
+  const entries = Object.entries(values);
+  if (entries.length === 0) return bad13("values names no field");
+  for (const [name, v] of entries) {
+    const decl = decls.get(name);
+    if (!decl) bad13(`${name} is not one of the file fields ${manifest.name} declares (${[...decls.keys()].join(", ") || "none"})`);
+    if (v !== null) {
+      const problem = fileFieldProblem(decl, v);
+      if (problem) bad13(problem);
+    }
+  }
+  if (!await fileExists(env, fileId)) return bad13("No such file.", 404, "file.unknown");
+  const db = await database(env);
+  const before2 = await ownValues2(env, manifest.name, [...decls.values()], fileId);
+  const same2 = (a2, b3) => JSON.stringify(a2) === JSON.stringify(b3);
+  const changed = entries.filter(([name, v]) => v === null ? name in before2 : !same2(before2[name], v)).map(([name]) => name);
+  if (changed.length === 0) return before2;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const stmts = [];
+  for (const name of changed) {
+    stmts.push(db.prepare("DELETE FROM file_field_tags WHERE file_id = ? AND plugin = ? AND field = ?").bind(fileId, manifest.name, name));
+    const v = values[name];
+    if (v === null) {
+      stmts.push(db.prepare("DELETE FROM file_field_values WHERE file_id = ? AND plugin = ? AND field = ?").bind(fileId, manifest.name, name));
+      continue;
+    }
+    const decl = decls.get(name);
+    const c2 = columns2(decl, v);
+    stmts.push(
+      db.prepare(
+        "INSERT INTO file_field_values (file_id, plugin, field, type, text_value, num_value, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (file_id, plugin, field) DO UPDATE SET type = excluded.type, text_value = excluded.text_value, num_value = excluded.num_value, updated_by = excluded.updated_by, updated_at = excluded.updated_at"
+      ).bind(fileId, manifest.name, name, decl.type, c2.text, c2.num, by, now)
+    );
+    for (const tag of c2.tags) stmts.push(db.prepare("INSERT INTO file_field_tags (file_id, plugin, field, tag) VALUES (?, ?, ?, ?)").bind(fileId, manifest.name, name, tag));
+  }
+  try {
+    await db.batch(stmts);
+  } catch (err2) {
+    if (!await fileExists(env, fileId)) return bad13("No such file.", 404, "file.unknown");
+    throw err2;
+  }
+  return ownValues2(env, manifest.name, [...decls.values()], fileId);
+}
+async function fileFieldsView(env, fileId, installed) {
+  const keepers = (installed ?? await installedPlugins(env)).filter((p) => declaredFileFields(p.manifest).length > 0);
+  if (keepers.length === 0) return [];
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT * FROM file_field_values WHERE file_id = ?").bind(fileId).all()).results;
+  return keepers.map((p) => ({
+    plugin: p.name,
+    displayName: p.displayName,
+    fields: declaredFileFields(p.manifest).map((d) => {
+      const r3 = rows.find((x2) => x2.plugin === p.name && x2.field === d.name);
+      const v = r3 ? valueOf2(d, r3) : void 0;
+      return { ...d, value: v ?? null, updatedAt: v !== void 0 ? r3.updated_at : null };
+    })
+  }));
+}
+async function fileFilters(env, installed) {
+  const out = [];
+  const db = await database(env);
+  for (const p of installed ?? await installedPlugins(env)) {
+    for (const d of declaredFileFields(p.manifest)) {
+      if (d.type === "choice") out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "choice", values: d.options ?? [] });
+      if (d.type === "tags") {
+        const tags = (await db.prepare("SELECT tag FROM file_tag_counts WHERE plugin = ? AND field = ? ORDER BY n DESC, tag LIMIT 50").bind(p.name, d.name).all()).results.map((r3) => r3.tag);
+        out.push({ plugin: p.name, displayName: p.displayName, field: d.name, title: d.title, type: "tags", values: tags.sort() });
+      }
+    }
+  }
+  return out;
+}
+async function fileFieldConditions(env, q) {
+  const installed = await installedPlugins(env);
+  const declared = /* @__PURE__ */ new Map();
+  for (const p of installed) for (const d of declaredFileFields(p.manifest)) declared.set(`${p.name}.${d.name}`, d);
+  let text2 = null;
+  if (q.text !== void 0) {
+    const keys = [...declared].filter(([, d]) => ["text", "longtext", "choice"].includes(d.type)).map(([k2, d]) => `${k2}:${d.type}`);
+    const tagKeys = [...declared].filter(([, d]) => d.type === "tags").map(([k2]) => k2);
+    const parts = [];
+    const binds = [];
+    if (keys.length) {
+      parts.push("EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND (v.plugin || '.' || v.field || ':' || v.type) IN (SELECT value FROM json_each(?)) AND instr(lower(v.text_value), lower(?)) > 0)");
+      binds.push(JSON.stringify(keys), q.text);
+    }
+    if (tagKeys.length) {
+      parts.push("EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND v.type = 'tags' AND (t.plugin || '.' || t.field) IN (SELECT value FROM json_each(?)) AND instr(lower(t.tag), lower(?)) > 0)");
+      binds.push(JSON.stringify(tagKeys), q.text);
+    }
+    if (parts.length) text2 = { sql: `(${parts.join(" OR ")})`, binds };
+  }
+  const filters = [];
+  const entries = Object.entries(q.filters ?? {});
+  if (entries.length > 10) bad13("at most 10 field filters");
+  for (const [key, value] of entries) {
+    const d = declared.get(key) ?? bad13(`no installed plugin keeps the file field ${key}; name it as <plugin>.<field>`);
+    const dot = key.indexOf(".");
+    const [plugin, field] = [key.slice(0, dot), key.slice(dot + 1)];
+    if (typeof value !== "string" || value.length < 1 || value.length > 80) bad13(`${key}: the value must be text of 1 to 80 characters`);
+    if (d.type === "choice") {
+      if (!(d.options ?? []).includes(value)) bad13(`${key}: ${value} is not one of its options`);
+      filters.push({ sql: "EXISTS (SELECT 1 FROM file_field_values v WHERE v.file_id = f.id AND v.plugin = ? AND v.field = ? AND v.type = 'choice' AND v.text_value = ?)", binds: [plugin, field, value] });
+    } else if (d.type === "tags") {
+      filters.push({ sql: "EXISTS (SELECT 1 FROM file_field_tags t JOIN file_field_values v ON v.file_id = t.file_id AND v.plugin = t.plugin AND v.field = t.field WHERE t.file_id = f.id AND t.plugin = ? AND t.field = ? AND t.tag = ? AND v.type = 'tags')", binds: [plugin, field, value] });
+    } else bad13(`${key} is a ${d.type} field; Media filters by choice and tags fields`);
+  }
+  return { text: text2, filters };
+}
+var clearLeftoverFileFields = (env, plugin) => deleteFileFieldValuesOf(env, plugin);
+async function deleteFileFieldValuesOf(env, plugin) {
+  const db = await database(env);
+  const [, r3] = await db.batch([db.prepare("DELETE FROM file_field_tags WHERE plugin = ?").bind(plugin), db.prepare("DELETE FROM file_field_values WHERE plugin = ?").bind(plugin)]);
+  return r3.meta.changes ?? 0;
+}
+
+// worker/kernel/stubs.ts
+var STUB_CLASSES = {
+  CRM: "CrmStub",
+  EVENTS: "EventsStub",
+  WORKFLOWS: "WorkflowsStub",
+  APPROVALS: "ApprovalsStub",
+  GATE: "GateStub",
+  HTTP: "HttpStub",
+  STORE: "StoreStub",
+  ACTIVITY: "ActivityStub",
+  MEDIA: "MediaStub"
+};
+function consentCallerOf(meta) {
+  if (meta.origin === "inbound") return "inbound";
+  if ((meta.origin === "ui" || meta.origin === "mcp") && (meta.actor?.role === "owner" || meta.actor?.role === "marketer")) return "user";
+  return void 0;
+}
+function consentCallAllowed(props, method) {
+  if (props.consentCaller === void 0) {
+    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, or while answering a call to its inbound endpoint, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
+  }
+}
+function allow(props, binding, method) {
+  if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
+}
+var CALL_LIMIT_MINUTES = CALL_LIMIT_MS / 6e4;
+function refusedCallError(state2, props, binding, method) {
+  return state2 === "overtime" ? new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has run longer than the call time limit of ${CALL_LIMIT_MINUTES} minutes. Split long work into shorter calls.`) : new Error(`${binding}.${method} was refused: this stub belongs to a call of plugin ${props.plugin} that has ended. Use ctx.env of the call that is running.`);
+}
+async function admit(env, props, binding, method) {
+  allow(props, binding, method);
+  const state2 = typeof props.call === "string" ? await plugins(env, props.plugin).callState(props.call) : "ended";
+  if (state2 !== "running") {
+    await logRefusal(env, props.plugin, binding, method, state2);
+    throw refusedCallError(state2, props, binding, method);
+  }
+}
+var STUB_REFUSED_KIND = "stub.refused";
+var REFUSAL_REASON = {
+  ended: "it used a stub from a call that had already ended, so nothing was done. The plugin's code kept ctx.env for later or did not await a stub call.",
+  overtime: `its call had run longer than the call time limit of ${CALL_LIMIT_MINUTES} minutes, so nothing was done. The plugin's code did too much in one call or waited too long; long work belongs in shorter calls or a workflow.`
+};
+async function logRefusal(env, plugin, binding, method, state2) {
+  try {
+    const db = await database(env);
+    const since = new Date(Date.now() - 6e4).toISOString();
+    if (await db.prepare("SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = ? AND at > ? LIMIT 1").bind(plugin, STUB_REFUSED_KIND, since).first()) return;
+    await pluginLog(env, plugin, STUB_REFUSED_KIND, `A call to ${binding}.${method} was refused because ${REFUSAL_REASON[state2]}`, { binding, method, reason: state2 });
+  } catch (err2) {
+    console.error(`could not log a refused stub for ${plugin}: ${errorMessage(err2)}`);
+  }
+}
+async function spy(env, props, binding, method, args) {
+  if (fakeCoreOn(env)) await fakeCore(env).record(props.plugin, binding, method, args);
+}
+var CrmStub = class extends WorkerEntrypoint {
+  // The real business graph in D1 (crm.ts). The source of every write is the
+  // plugin name from props, never from the input.
+  async getContact(id) {
+    await admit(this.env, this.ctx.props, "CRM", "getContact");
+    await spy(this.env, this.ctx.props, "CRM", "getContact", [id]);
+    return getContact(this.env, id);
+  }
+  async findContacts(query) {
+    await admit(this.env, this.ctx.props, "CRM", "findContacts");
+    await spy(this.env, this.ctx.props, "CRM", "findContacts", [query ?? null]);
+    return findContacts(this.env, query);
+  }
+  // One search over tags, contact fields and timeline entries: ids and a
+  // count, never the people (contact-search.ts).
+  async searchContacts(search) {
+    await admit(this.env, this.ctx.props, "CRM", "searchContacts");
+    await spy(this.env, this.ctx.props, "CRM", "searchContacts", [search ?? null]);
+    return searchContacts(this.env, search, { plugin: this.ctx.props.plugin, timeline: this.ctx.props.methods.includes("getHistory") });
+  }
+  async upsertContact(input2) {
+    await admit(this.env, this.ctx.props, "CRM", "upsertContact");
+    await spy(this.env, this.ctx.props, "CRM", "upsertContact", [input2]);
+    return upsertContact(this.env, this.ctx.props.plugin, input2, this.ctx.props.cause);
+  }
+  async getHistory(contactId, options) {
+    await admit(this.env, this.ctx.props, "CRM", "getHistory");
+    await spy(this.env, this.ctx.props, "CRM", "getHistory", [contactId, options ?? null]);
+    return getHistory(this.env, contactId, options);
+  }
+  async appendHistory(contactId, entry) {
+    await admit(this.env, this.ctx.props, "CRM", "appendHistory");
+    await spy(this.env, this.ctx.props, "CRM", "appendHistory", [contactId, entry]);
+    return appendHistory(this.env, this.ctx.props.plugin, contactId, entry, this.ctx.props.cause);
+  }
+  // crm.fields.write: only the fields the installed manifest declares, under
+  // this plugin's name (contact-fields.ts).
+  async getContactFields(contactId) {
+    await admit(this.env, this.ctx.props, "CRM", "getContactFields");
+    await spy(this.env, this.ctx.props, "CRM", "getContactFields", [contactId]);
+    return getOwnFields(this.env, await installedManifest2(this.env, this.ctx.props.plugin), contactId);
+  }
+  async setContactFields(contactId, values) {
+    await admit(this.env, this.ctx.props, "CRM", "setContactFields");
+    await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
+    return setOwnFields(this.env, await installedManifest2(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
+  }
+  // crm.consent.write (issue #342): under the core's consent rules
+  // (consent.ts), and only for the callers consentCallAllowed lets in.
+  async recordConsent(input2) {
+    await admit(this.env, this.ctx.props, "CRM", "recordConsent");
+    consentCallAllowed(this.ctx.props, "recordConsent");
+    await spy(this.env, this.ctx.props, "CRM", "recordConsent", [input2]);
+    return recordByPlugin(this.env, this.ctx.props.plugin, input2);
+  }
+  async withdrawConsent(input2) {
+    await admit(this.env, this.ctx.props, "CRM", "withdrawConsent");
+    consentCallAllowed(this.ctx.props, "withdrawConsent");
+    await spy(this.env, this.ctx.props, "CRM", "withdrawConsent", [input2]);
+    return withdrawByPlugin(this.env, this.ctx.props.plugin, input2);
+  }
+};
+async function installedManifest2(env, plugin) {
+  const m = await plugins(env, plugin).manifest();
+  if (!m) throw new Error(`plugin ${plugin} is not installed`);
+  return m;
+}
+var EventsStub = class extends WorkerEntrypoint {
+  async emit(type, payload) {
+    await admit(this.env, this.ctx.props, "EVENTS", "emit");
+    if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
+    const schema = this.ctx.props.emitSchemas[type];
+    if (schema !== void 0) {
+      const errors = validateSchema(schema, payload);
+      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e3) => `${e3.path || "/"} ${e3.message}`).join("; ")}`);
+    }
+    await spy(this.env, this.ctx.props, "EVENTS", "emit", [type, payload]);
+    const r3 = await emitEvent(this.env, this.ctx.props.plugin, type, payload, this.ctx.props.plugin, this.ctx.props.cause);
+    if (r3.cut) throw new Error(r3.cut);
+    return { eventId: r3.eventId };
+  }
+};
+var WorkflowsStub = class extends WorkerEntrypoint {
+  // Only workflows the manifest declares; the steps come from the manifest
+  // the stub was minted for, never from the plugin's call.
+  async start(name, input2, options) {
+    await admit(this.env, this.ctx.props, "WORKFLOWS", "start");
+    await spy(this.env, this.ctx.props, "WORKFLOWS", "start", [name, input2, options ?? null]);
+    return startRun(this.env, this.ctx.props.plugin, this.ctx.props.workflows, name, input2, options, this.ctx.props.cause, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null);
+  }
+  // Only this plugin's own runs.
+  async get(instanceId) {
+    await admit(this.env, this.ctx.props, "WORKFLOWS", "get");
+    const r3 = await runStatus(this.env, this.ctx.props.plugin, instanceId);
+    if (!r3) return null;
+    return { instanceId: r3.instanceId, workflow: r3.workflow, state: r3.state, startedAt: r3.startedAt };
+  }
+  async cancel(instanceId) {
+    await admit(this.env, this.ctx.props, "WORKFLOWS", "cancel");
+    await cancelRun(this.env, this.ctx.props.plugin, instanceId);
+  }
+};
+var ApprovalsStub = class extends WorkerEntrypoint {
+  // Checked at creation: item kinds and fields, same-origin assets, and an
+  // approver who is an active workspace user (assets.ts).
+  async request(request) {
+    await admit(this.env, this.ctx.props, "APPROVALS", "request");
+    const r3 = await checkApprovalRequest(this.env, request);
+    return approvalQueue(this.env).create({
+      plugin: this.ctx.props.plugin,
+      scope: "approvals.request",
+      title: r3.title,
+      request: { title: r3.title, items: r3.items },
+      approver: r3.approver,
+      // Issue #27: the person who ran the action is the requester; it
+      // does not decide who may approve (issue #213).
+      requestedBy: this.ctx.props.actor ?? null,
+      expiresInMs: r3.expiresInMs
+    });
+  }
+  // Only approvals this plugin's own calls created; not the kernel's install
+  // and upgrade tickets, and nothing of other plugins.
+  async get(approvalId) {
+    await admit(this.env, this.ctx.props, "APPROVALS", "get");
+    const a2 = await approvalQueue(this.env).get(approvalId);
+    return a2 && a2.plugin === this.ctx.props.plugin && !isKernelScope(a2.scope) ? toStatus(a2) : null;
+  }
+  async list(filter) {
+    await admit(this.env, this.ctx.props, "APPROVALS", "list");
+    const rows = await approvalQueue(this.env).list({ plugin: this.ctx.props.plugin, state: filter?.state, limit: filter?.limit, pluginCreated: true });
+    return rows.map(toStatus);
+  }
+};
+var GateStub = class extends WorkerEntrypoint {
+  runBy() {
+    return this.ctx.props.actor ?? this.ctx.props.startedBy ?? null;
+  }
+  // Asks for one approval of an item of this plugin's approvable kinds.
+  async ask(request) {
+    await admit(this.env, this.ctx.props, "GATE", "ask");
+    await spy(this.env, this.ctx.props, "GATE", "ask", [request]);
+    return askItem(this.env, this.ctx.props.plugin, request, this.runBy());
+  }
+  // One email to one contact under an approved item. The form post that
+  // fired an item's trigger comes from this call's cause, never from the
+  // input.
+  async send(request) {
+    await admit(this.env, this.ctx.props, "GATE", "send");
+    await spy(this.env, this.ctx.props, "GATE", "send", [request]);
+    return sendUnder(this.env, this.ctx.props.plugin, request, this.ctx.props.cause);
+  }
+  async status(item) {
+    await admit(this.env, this.ctx.props, "GATE", "status");
+    return itemStatus(this.env, this.ctx.props.plugin, item);
+  }
+  // Issue #350 (gate.share): a signed link to one file of an approved item of
+  // this plugin's share kinds. The plugin is the stub's, never the input's.
+  async shareLink(item, fileId) {
+    await admit(this.env, this.ctx.props, "GATE", "shareLink");
+    await spy(this.env, this.ctx.props, "GATE", "shareLink", [item, fileId]);
+    return shareLinkFor(this.env, this.ctx.props.plugin, item, fileId);
+  }
+  // Issue #344: the trigger catalogue as this plugin may use it now.
+  async triggers() {
+    await admit(this.env, this.ctx.props, "GATE", "triggers");
+    const m = await plugins(this.env, this.ctx.props.plugin).manifest();
+    return m ? triggerCatalogue(this.env, m) : [];
+  }
+  async publish(request) {
+    await admit(this.env, this.ctx.props, "GATE", "publish");
+    await spy(this.env, this.ctx.props, "GATE", "publish", [request]);
+    return askPublish(this.env, this.ctx.props.plugin, request, this.runBy());
+  }
+  async unpublish(path) {
+    await admit(this.env, this.ctx.props, "GATE", "unpublish");
+    await spy(this.env, this.ctx.props, "GATE", "unpublish", [path]);
+    return unpublishPage(this.env, String(path), this.ctx.props.plugin, `plugin ${this.ctx.props.plugin}`);
+  }
+};
+var HttpStub = class extends WorkerEntrypoint {
+  async get(request) {
+    await admit(this.env, this.ctx.props, "HTTP", "get");
+    const req = { url: request?.url, method: "GET", headers: request?.headers, credential: request?.credential };
+    return gatewayFetch(this.env, this.ctx.props.plugin, this.ctx.props.http, req);
+  }
+  // Gated (http.write requires approval): check and normalize it, queue
+  // exactly the request that will be sent, send nothing.
+  async send(request) {
+    await admit(this.env, this.ctx.props, "HTTP", "send");
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(request?.method)) throw new Error("method must be POST, PUT, PATCH or DELETE");
+    if (typeof request.purpose !== "string" || request.purpose === "") throw new Error("purpose is required");
+    const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
+    return queueSend(this.env, {
+      plugin: this.ctx.props.plugin,
+      scope: "http.write",
+      title: `${prepared.method} ${prepared.url}`,
+      request: { ...prepared, purpose: request.purpose },
+      runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null
+    });
+  }
+};
+async function storeCall(fn) {
+  try {
+    return await fn();
+  } catch (err2) {
+    if (err2 instanceof ThingError) throw new Error(`${err2.code}: ${err2.message}`);
+    throw err2;
+  }
+}
+var StoreStub = class extends WorkerEntrypoint {
+  async plain(t4) {
+    const kind = await kindNamed(this.env, t4.kind);
+    let canReadMedia = kind.owner === this.ctx.props.plugin;
+    if (!canReadMedia) {
+      const m = await plugins(this.env, this.ctx.props.plugin).manifest();
+      canReadMedia = !!m && effectiveScopes(m.scopes).includes("media.read");
+    }
+    return { id: t4.id, kind: t4.kind, owner: t4.owner, name: t4.name, data: plainData(t4, kind, this.ctx.props.plugin, canReadMedia), revision: t4.revision, updatedAt: t4.updatedAt };
+  }
+  async list(kind, options) {
+    await admit(this.env, this.ctx.props, "STORE", "list");
+    await spy(this.env, this.ctx.props, "STORE", "list", [kind, options ?? {}]);
+    const problem = listOptionsProblem(options);
+    if (problem) throw new Error(`store.list-options: ${problem}`);
+    return storeCall(async () => {
+      await kindNamed(this.env, kind);
+      const r3 = await listThings(this.env, kind, { order: "updated", ...options ?? {}, limit: Math.min(options?.limit ?? 50, 100) });
+      const shown = [];
+      for (const t4 of r3.things) shown.push(await this.plain(t4));
+      return { things: shown, next: r3.next };
+    });
+  }
+  async get(kind, id) {
+    await admit(this.env, this.ctx.props, "STORE", "get");
+    await spy(this.env, this.ctx.props, "STORE", "get", [kind, id]);
+    const t4 = await getThing(this.env, id, kind);
+    return t4 ? this.plain(t4) : null;
+  }
+  async save(kind, input2) {
+    await admit(this.env, this.ctx.props, "STORE", "save");
+    await spy(this.env, this.ctx.props, "STORE", "save", [kind, input2]);
+    const m = await installedManifest2(this.env, this.ctx.props.plugin);
+    return storeCall(async () => this.plain(await saveThing(this.env, kind, input2 ?? {}, { kind: "plugin", manifest: m })));
+  }
+  async delete(kind, id) {
+    await admit(this.env, this.ctx.props, "STORE", "delete");
+    await spy(this.env, this.ctx.props, "STORE", "delete", [kind, id]);
+    const m = await installedManifest2(this.env, this.ctx.props.plugin);
+    await storeCall(() => removeThing(this.env, kind, id, { kind: "plugin", manifest: m }));
+  }
+};
+async function activityCall(fn) {
+  try {
+    return await fn();
+  } catch (err2) {
+    if (err2 instanceof ActivityInputError) throw new Error(`ACTIVITY: ${err2.message}`);
+    throw err2;
+  }
+}
+var ActivityStub = class extends WorkerEntrypoint {
+  async start(work) {
+    await admit(this.env, this.ctx.props, "ACTIVITY", "start");
+    await spy(this.env, this.ctx.props, "ACTIVITY", "start", [work ?? null]);
+    return activityCall(() => startActivity(this.env, this.ctx.props.plugin, work, this.ctx.props.actor ?? this.ctx.props.startedBy ?? null));
+  }
+  async progress(handle, progress) {
+    await admit(this.env, this.ctx.props, "ACTIVITY", "progress");
+    await spy(this.env, this.ctx.props, "ACTIVITY", "progress", [handle, progress ?? null]);
+    await activityCall(() => progressActivity(this.env, this.ctx.props.plugin, handle, progress));
+  }
+  async finish(handle, result) {
+    await admit(this.env, this.ctx.props, "ACTIVITY", "finish");
+    await spy(this.env, this.ctx.props, "ACTIVITY", "finish", [handle, result ?? null]);
+    await activityCall(() => finishActivity(this.env, this.ctx.props.plugin, handle, result));
+  }
+};
+async function mediaCall(fn) {
+  try {
+    return await fn();
+  } catch (err2) {
+    if (err2 instanceof MediaInputError) throw new Error(`MEDIA: ${err2.message}`);
+    throw err2;
+  }
+}
+var MediaStub = class extends WorkerEntrypoint {
+  async list(options) {
+    await admit(this.env, this.ctx.props, "MEDIA", "list");
+    await spy(this.env, this.ctx.props, "MEDIA", "list", [options ?? null]);
+    return mediaCall(() => listFiles(this.env, options ?? {}));
+  }
+  async get(id) {
+    await admit(this.env, this.ctx.props, "MEDIA", "get");
+    await spy(this.env, this.ctx.props, "MEDIA", "get", [id]);
+    return getFile(this.env, String(id));
+  }
+  async import(request) {
+    await admit(this.env, this.ctx.props, "MEDIA", "import");
+    await spy(this.env, this.ctx.props, "MEDIA", "import", [request ?? null]);
+    return mediaCall(() => importFile(this.env, this.ctx.props.plugin, this.ctx.props.http, request));
+  }
+  // media.fields (issue #295): only the file fields the installed manifest
+  // declares, under this plugin's name (file-fields.ts).
+  async getFileFields(fileId) {
+    await admit(this.env, this.ctx.props, "MEDIA", "getFileFields");
+    await spy(this.env, this.ctx.props, "MEDIA", "getFileFields", [fileId]);
+    return mediaCall(async () => getOwnFileFields(this.env, await installedManifest2(this.env, this.ctx.props.plugin), fileId));
+  }
+  async setFileFields(fileId, values) {
+    await admit(this.env, this.ctx.props, "MEDIA", "setFileFields");
+    await spy(this.env, this.ctx.props, "MEDIA", "setFileFields", [fileId, values]);
+    return mediaCall(async () => setFileFields(this.env, await installedManifest2(this.env, this.ctx.props.plugin), fileId, values, null));
+  }
+};
+
+// worker/kernel/preview.ts
+import { WorkerEntrypoint as WorkerEntrypoint2 } from "cloudflare:workers";
+var PREVIEW_TTL_MS = 60 * 60 * 1e3;
+var PREVIEW_PREFIX = "preview:";
+var previewName = (id) => `${PREVIEW_PREFIX}${id}`;
+var PREVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var isPreviewId = (id) => typeof id === "string" && PREVIEW_ID.test(id);
+var previewSupervisor = (env, id) => env.PLUGINS.getByName(previewName(id));
+var PREVIEW_STUB_CLASSES = {
+  CRM: "PreviewCrmStub",
+  EVENTS: "PreviewEventsStub",
+  WORKFLOWS: "PreviewWorkflowsStub",
+  APPROVALS: "PreviewApprovalsStub",
+  GATE: "PreviewGateStub",
+  HTTP: "PreviewHttpStub",
+  STORE: "PreviewStoreStub",
+  ACTIVITY: "PreviewActivityStub",
+  MEDIA: "PreviewMediaStub"
+};
+var PREVIEW_SKIPPED_LOOKUPS = "In a preview, asset ids and the approver are checked for shape only; they are looked up when the installed plugin makes the request.";
+var PREVIEW_MADE_ID = /^preview-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function previewContactExists(sql, id) {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length > 0;
+}
+function previewFileExists(sql, id) {
+  previewTables(sql);
+  return sql.exec("SELECT 1 FROM _os_pv_files WHERE id = ?", id).toArray().length > 0;
+}
+function previewTables(sql) {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS _os_pv_contacts (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, notes TEXT, tags TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
+    CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_consents (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, basis TEXT NOT NULL, address TEXT, text TEXT, source TEXT NOT NULL, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
+  `);
+}
+var wrap2 = (text2) => text2 === null ? null : { kind: "untrusted_text", text: text2, source: "plugin" };
+var contact = (r3) => ({ id: r3.id, name: wrap2(r3.name), email: r3.email, phone: r3.phone, notes: wrap2(r3.notes), tags: JSON.parse(r3.tags), createdAt: r3.created_at, updatedAt: r3.updated_at });
+var history = (r3) => ({
+  id: r3.id,
+  contactId: r3.contact_id,
+  source: r3.source,
+  kind: r3.kind,
+  summary: { kind: "untrusted_text", text: r3.summary, source: "plugin" },
+  data: r3.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r3.data), source: "plugin" },
+  at: r3.at
+});
+var obj2 = (v, what) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what} must be an object`);
+  return v;
+};
+var bad14 = (m) => {
+  throw new Error(m);
+};
+var limitOf = (v) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100 ? v : 50;
+var previewTicket = () => ({ status: "pending_approval", approvalId: `preview-${crypto.randomUUID()}` });
+function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = [], fileFields = []) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const result = run();
+  sql.exec("INSERT INTO _os_pv_effects (binding, method, args, result, at) VALUES (?, ?, ?, ?, ?)", binding, method, JSON.stringify(args ?? []), JSON.stringify(result ?? null), now);
+  return result;
+  function run() {
+    const key = `${binding}.${method}`;
+    switch (key) {
+      case "CRM.getContact": {
+        const r3 = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", String(args[0])).toArray()[0];
+        return r3 ? contact(r3) : null;
+      }
+      case "CRM.findContacts": {
+        const q = obj2(args[0] ?? {}, "query");
+        const rows = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY updated_at DESC").toArray();
+        const email = q.email !== void 0 ? normalizeEmail(q.email) : void 0;
+        const phone = q.phone !== void 0 ? normalizePhone(q.phone) : void 0;
+        const text2 = typeof q.text === "string" ? q.text.toLowerCase() : void 0;
+        return rows.filter((r3) => (email === void 0 || r3.email === email) && (phone === void 0 || r3.phone === phone) && (text2 === void 0 || `${r3.name ?? ""} ${r3.email ?? ""}`.toLowerCase().includes(text2))).slice(0, limitOf(q.limit)).map(contact);
+      }
+      // As the real CRM: matched by `id` when given (one of this preview's
+      // own contacts), else by email, then phone; null clears name, notes
+      // or phone.
+      case "CRM.upsertContact": {
+        const input2 = obj2(args[0], "input");
+        for (const k2 of Object.keys(input2)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k2)) throw new Error(`unknown field ${k2}`);
+        const id = input2.id === void 0 ? void 0 : typeof input2.id === "string" && input2.id.trim() !== "" && input2.id.length <= 100 ? input2.id.trim() : bad14("id must be a contact id");
+        const email = input2.email !== void 0 && input2.email !== "" ? normalizeEmail(input2.email) : null;
+        if (input2.email !== void 0 && input2.email !== "" && !email) throw new Error("email is not a valid address");
+        const phone = input2.phone !== void 0 && input2.phone !== null ? normalizePhone(input2.phone) : null;
+        if (input2.phone !== void 0 && input2.phone !== null && !phone) throw new Error("phone must be 7 to 15 digits");
+        if (id === void 0 && !email && !phone) throw new Error("a contact needs an email or a phone");
+        const byEmail = email ? sql.exec("SELECT * FROM _os_pv_contacts WHERE email = ?", email).toArray()[0] : void 0;
+        const byPhone = phone ? sql.exec("SELECT * FROM _os_pv_contacts WHERE phone = ?", phone).toArray()[0] : void 0;
+        let found = byEmail ?? byPhone;
+        if (id !== void 0) {
+          found = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", id).toArray()[0] ?? bad14("no such contact");
+          if (byEmail && byEmail.id !== id) bad14("another contact has this email");
+          if (byPhone && byPhone.id !== id) bad14("another contact has this phone");
+        } else if (byEmail && byPhone && byEmail.id !== byPhone.id) bad14("the email and the phone belong to two different contacts");
+        const tags = [.../* @__PURE__ */ new Set([...found ? JSON.parse(found.tags) : [], ...input2.tags ?? []])].filter((t4) => !(input2.removeTags ?? []).includes(t4));
+        if (found) {
+          const next2 = {
+            name: input2.name === null ? null : input2.name ?? found.name,
+            email: email ?? found.email,
+            phone: input2.phone === null ? null : phone ?? found.phone,
+            notes: input2.notes === null ? null : input2.notes ?? found.notes
+          };
+          if (next2.email === null && next2.phone === null) bad14("a contact needs an email or a phone");
+          sql.exec("UPDATE _os_pv_contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?", next2.name, next2.email, next2.phone, next2.notes, JSON.stringify(tags), now, found.id);
+          return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", found.id).one()), created: false };
+        }
+        const made = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?)", made, input2.name ?? null, email, phone, input2.notes ?? null, JSON.stringify(tags), now, now);
+        return { contact: contact(sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", made).one()), created: true };
+      }
+      case "CRM.appendHistory": {
+        const contactId = String(args[0]);
+        const entry = obj2(args[1], "entry");
+        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", contactId).toArray().length === 0) throw new Error(`contact ${contactId} does not exist`);
+        if (typeof entry.kind !== "string" || typeof entry.summary !== "string" || entry.summary === "") throw new Error("an entry needs kind and summary");
+        const id = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_timeline (id, contact_id, source, kind, summary, data, at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, contactId, plugin, entry.kind, entry.summary, entry.data === void 0 ? null : JSON.stringify(entry.data), entry.at ?? now);
+        return history(sql.exec("SELECT * FROM _os_pv_timeline WHERE id = ?", id).one());
+      }
+      case "CRM.getHistory": {
+        const o3 = args[1] ?? {};
+        return sql.exec("SELECT * FROM _os_pv_timeline WHERE contact_id = ? ORDER BY at DESC, seq DESC LIMIT ?", String(args[0]), limitOf(o3.limit)).toArray().map(history);
+      }
+      // The real search's checks (contact-search.ts parseSearch), applied
+      // to the preview's stand-in contacts, their fields and their timeline.
+      // Another plugin's contact field is not looked up (a preview reads no
+      // real registry or values), so a condition on one matches no one.
+      case "CRM.searchContacts": {
+        const own = new Map(fields2.map((f3) => [`${plugin}.${f3.name}`, f3]));
+        const spec = parseSearch(args[0] ?? {}, (key2) => own.get(key2) ?? (key2.startsWith(`${plugin}.`) ? void 0 : null), { timeline: effectiveScopes(scopes).includes("crm.timeline.read") });
+        const matched = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY id").toArray().filter(
+          (r3) => matchesSearch(
+            spec,
+            { email: r3.email, phone: r3.phone, tags: JSON.parse(r3.tags), createdAt: r3.created_at },
+            (p) => p === plugin ? previewFields(r3.id) : {},
+            sql.exec("SELECT * FROM _os_pv_timeline WHERE contact_id = ?", r3.id).toArray()
+          )
+        ).map((r3) => r3.id);
+        return { ids: matched.slice(0, spec.limit), count: matched.length, more: matched.length > spec.limit };
+      }
+      // The same field checks as the real CRM
+      // (contactFieldProblem), against the previewed manifest.
+      case "CRM.getContactFields": {
+        const id = String(args[0]);
+        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) return null;
+        return previewFields(id);
+      }
+      case "CRM.setContactFields": {
+        const id = String(args[0]);
+        const values = obj2(args[1], "values");
+        if (Object.keys(values).length === 0) throw new Error("values names no field");
+        for (const [name, v] of Object.entries(values)) {
+          const decl = fields2.find((f3) => f3.name === name);
+          if (!decl) throw new Error(`${name} is not one of the contact fields this plugin declares (${fields2.map((f3) => f3.name).join(", ") || "none"})`);
+          const problem = v === null ? null : contactFieldProblem(decl, v);
+          if (problem) throw new Error(problem);
+        }
+        if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", id).toArray().length === 0) throw new Error(`contact ${id} does not exist`);
+        for (const [name, v] of Object.entries(values)) {
+          if (v === null) sql.exec("DELETE FROM _os_pv_fields WHERE contact_id = ? AND field = ?", id, name);
+          else sql.exec("INSERT OR REPLACE INTO _os_pv_fields (contact_id, field, value) VALUES (?, ?, ?)", id, name, JSON.stringify(v));
+        }
+        return previewFields(id);
+      }
+      // Issue #342: the real input checks (consent-input.ts), on this
+      // preview's own contacts only; a real contact id is unknown here. A
+      // stop recorded in the preview is never lifted by it, and consent
+      // needs the contact's email address, as for the real CRM; the lists
+      // a preview cannot read (suppression, do-not-contact) are not checked.
+      case "CRM.recordConsent":
+      case "CRM.withdrawConsent": {
+        const agreed = method === "recordConsent" ? pluginConsentInput(args[0], true) : null;
+        const i4 = agreed ?? pluginConsentInput(args[0], false);
+        const c2 = sql.exec("SELECT * FROM _os_pv_contacts WHERE id = ?", i4.contactId).toArray()[0];
+        if (!c2) throw new Error(`contact ${i4.contactId} does not exist in this preview: a preview records consent only for contacts it made`);
+        const id = `preview-${crypto.randomUUID()}`;
+        if (!agreed) {
+          sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'withdrawn', ?, NULL, ?, ?)", id, c2.id, c2.email, i4.source, now);
+          return { state: "withdrawn", consentId: id };
+        }
+        const last = sql.exec("SELECT basis FROM _os_pv_consents WHERE contact_id = ? ORDER BY seq DESC LIMIT 1", c2.id).toArray()[0];
+        if (last?.basis === "withdrawn") return { state: "not-recorded", reason: PLUGIN_NO_LIFT };
+        if (!c2.email) return { state: "not-recorded", reason: NO_ADDRESS };
+        sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'express', ?, ?, ?, ?)", id, c2.id, c2.email, agreed.text, agreed.source, now);
+        return { state: "recorded", consentId: id };
+      }
+      case "EVENTS.emit":
+        return { eventId: `preview-${crypto.randomUUID()}` };
+      case "WORKFLOWS.start":
+        return { instanceId: `preview-${crypto.randomUUID()}` };
+      case "WORKFLOWS.get":
+        return null;
+      case "WORKFLOWS.cancel":
+        return null;
+      case "GATE.ask":
+      case "GATE.publish":
+      case "APPROVALS.request":
+      case "HTTP.send":
+        return previewTicket();
+      // A preview approves nothing: a send is recorded, and nothing goes.
+      case "GATE.send":
+        return { sendId: `preview-${crypto.randomUUID()}`, status: "skipped", reason: "A preview sends nothing." };
+      case "GATE.status":
+        return null;
+      // A preview has no catalogue: nothing is installed in it.
+      case "GATE.triggers":
+        return [];
+      case "GATE.unpublish":
+        return false;
+      // Issue #350: nothing in a preview is approved, so no link is made.
+      case "GATE.shareLink":
+        throw new Error("GATE.shareLink: a preview gives no links; nothing in a preview is approved. Installed, the plugin gets a link once an Owner or a Marketer approves the item.");
+      case "APPROVALS.get":
+        return null;
+      case "APPROVALS.list":
+        return [];
+      // STORE: a preview reads nothing real and keeps nothing. Its list
+      // options (where, linkedTo) are checked like a real list's.
+      case "STORE.list": {
+        const problem = listOptionsProblem(args[1]);
+        if (problem) throw new Error(`store.list-options: ${problem}`);
+        return { things: [], next: null };
+      }
+      case "STORE.get":
+        return null;
+      case "STORE.save": {
+        const input2 = args[1] ?? {};
+        return { id: typeof input2.id === "string" ? input2.id : `preview-${crypto.randomUUID()}`, kind: String(args[0]), owner: plugin, name: typeof input2.name === "string" ? input2.name : "", data: input2.data ?? {}, revision: 1, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      }
+      case "STORE.delete":
+        return null;
+      // ACTIVITY: the report is recorded; nothing is shown anywhere.
+      case "ACTIVITY.start":
+        return `preview-${crypto.randomUUID()}`;
+      case "ACTIVITY.progress":
+      case "ACTIVITY.finish":
+        return null;
+      // MEDIA: no real file is read, fetched or stored.
+      case "MEDIA.list":
+        return { files: [], next: null };
+      case "MEDIA.get":
+        return null;
+      // Issue #295: no real file is read, so a file has no values ({}); a write
+      // is checked against the previewed declarations (fileFieldProblem)
+      // and stores nothing.
+      case "MEDIA.getFileFields":
+        return {};
+      case "MEDIA.setFileFields": {
+        const values = obj2(args[1], "values");
+        if (Object.keys(values).length === 0) throw new Error("values names no field");
+        const out = {};
+        for (const [name, v] of Object.entries(values)) {
+          const decl = fileFields.find((f3) => f3.name === name);
+          if (!decl) throw new Error(`${name} is not one of the file fields ${plugin} declares (${fileFields.map((f3) => f3.name).join(", ") || "none"})`);
+          const problem = v === null ? null : fileFieldProblem(decl, v);
+          if (problem) throw new Error(problem);
+          if (v !== null) out[name] = v;
+        }
+        return out;
+      }
+      case "MEDIA.import": {
+        const r3 = args[0] ?? {};
+        const name = (r3.name ?? new URL(r3.url).pathname.split("/").pop() ?? "file").replace(/[^A-Za-z0-9._-]+/g, "-") || "file";
+        const id = crypto.randomUUID();
+        sql.exec("INSERT INTO _os_pv_files (id, name) VALUES (?, ?)", id, name);
+        return { id, name, contentType: "image/png", size: 0, source: "import", plugin, sourceUrl: r3.url, addedBy: null, addedAt: now, previewUrl: "", version: 1, publicPath: `/_os/m/${id}/v1/${name}`, public: false, preview: "A preview fetches and stores nothing." };
+      }
+      default:
+        throw new Error(`${key} is not available in a preview`);
+    }
+  }
+  function previewFields(id) {
+    return Object.fromEntries(sql.exec("SELECT field, value FROM _os_pv_fields WHERE contact_id = ? ORDER BY field", id).toArray().map((r3) => [r3.field, JSON.parse(r3.value)]));
+  }
+}
+function previewEffects(sql, afterSeq = 0) {
+  return sql.exec("SELECT * FROM _os_pv_effects WHERE seq > ? ORDER BY seq LIMIT 200", afterSeq).toArray().map((r3) => ({ seq: r3.seq, binding: r3.binding, method: r3.method, args: JSON.parse(r3.args), result: JSON.parse(r3.result), at: r3.at }));
+}
+var PreviewStub = class extends WorkerEntrypoint2 {
+  op(binding, method, args) {
+    allow(this.ctx.props, binding, method);
+    return this.env.PLUGINS.getByName(this.ctx.props.preview).previewCall(binding, method, args, this.ctx.props.call);
+  }
+};
+var PreviewCrmStub = class extends PreviewStub {
+  getContact(id) {
+    return this.op("CRM", "getContact", [id]);
+  }
+  findContacts(query) {
+    return this.op("CRM", "findContacts", [query ?? {}]);
+  }
+  upsertContact(input2) {
+    return this.op("CRM", "upsertContact", [input2]);
+  }
+  getHistory(contactId, options) {
+    return this.op("CRM", "getHistory", [contactId, options ?? {}]);
+  }
+  appendHistory(contactId, entry) {
+    return this.op("CRM", "appendHistory", [contactId, entry]);
+  }
+  searchContacts(search) {
+    return this.op("CRM", "searchContacts", [search]);
+  }
+  getContactFields(contactId) {
+    return this.op("CRM", "getContactFields", [contactId]);
+  }
+  setContactFields(contactId, values) {
+    return this.op("CRM", "setContactFields", [contactId, values]);
+  }
+  // Issue #342: the same callers as the real stub (stubs.ts), on the
+  // preview's own contacts only.
+  recordConsent(input2) {
+    allow(this.ctx.props, "CRM", "recordConsent");
+    consentCallAllowed(this.ctx.props, "recordConsent");
+    return this.op("CRM", "recordConsent", [input2]);
+  }
+  withdrawConsent(input2) {
+    allow(this.ctx.props, "CRM", "withdrawConsent");
+    consentCallAllowed(this.ctx.props, "withdrawConsent");
+    return this.op("CRM", "withdrawConsent", [input2]);
+  }
+};
+var PreviewEventsStub = class extends PreviewStub {
+  // The same checks as EventsStub.emit; the event is recorded, not stored or
+  // delivered.
+  emit(type, payload) {
+    allow(this.ctx.props, "EVENTS", "emit");
+    if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
+    const schema = this.ctx.props.emitSchemas[type];
+    if (schema !== void 0) {
+      const errors = validateSchema(schema, payload);
+      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e3) => `${e3.path || "/"} ${e3.message}`).join("; ")}`);
+    }
+    return this.op("EVENTS", "emit", [type, payload]);
+  }
+};
+var PreviewWorkflowsStub = class extends PreviewStub {
+  // Checked like a real start (time.ts sleepFromProblem), recorded, never
+  // started.
+  start(name, input2, options) {
+    allow(this.ctx.props, "WORKFLOWS", "start");
+    const wf = this.ctx.props.workflows.find((w) => w.name === name);
+    if (!wf) throw new Error(`workflow ${name} is not declared in the manifest of plugin ${this.ctx.props.plugin}`);
+    if (typeof input2 !== "object" || input2 === null || Array.isArray(input2)) throw new Error("input must be an object");
+    const waits = sleepFromProblem(wf.steps, input2);
+    if (waits) throw new Error(waits);
+    return this.op("WORKFLOWS", "start", [name, input2, options ?? null]);
+  }
+  get(instanceId) {
+    return this.op("WORKFLOWS", "get", [instanceId]);
+  }
+  cancel(instanceId) {
+    return this.op("WORKFLOWS", "cancel", [instanceId]);
+  }
+};
+var PreviewApprovalsStub = class extends PreviewStub {
+  // The request's shape is checked as a real one would be, then recorded. No
+  // ticket is created. Asset ids and the approver are not looked up: a
+  // preview reads nothing from the real assets or users tables (issue #27),
+  // so the recorded effect says the lookups were skipped.
+  request(request) {
+    allow(this.ctx.props, "APPROVALS", "request");
+    const r3 = checkApprovalShape(request);
+    return this.op("APPROVALS", "request", [{ title: r3.title, items: r3.items, approver: r3.approver, notChecked: PREVIEW_SKIPPED_LOOKUPS }]);
+  }
+  get(approvalId) {
+    return this.op("APPROVALS", "get", [approvalId]);
+  }
+  list(filter) {
+    return this.op("APPROVALS", "list", [filter ?? null]);
+  }
+};
+var PreviewGateStub = class extends PreviewStub {
+  ask(request) {
+    return this.op("GATE", "ask", [request]);
+  }
+  send(request) {
+    return this.op("GATE", "send", [request]);
+  }
+  status(item) {
+    return this.op("GATE", "status", [item]);
+  }
+  triggers() {
+    return this.op("GATE", "triggers", []);
+  }
+  publish(request) {
+    return this.op("GATE", "publish", [request]);
+  }
+  unpublish(path) {
+    return this.op("GATE", "unpublish", [path]);
+  }
+  shareLink(item, fileId) {
+    return this.op("GATE", "shareLink", [item, fileId]);
+  }
+};
+var PreviewHttpStub = class extends PreviewStub {
+  // No network in a preview, not even reads.
+  get(_request) {
+    allow(this.ctx.props, "HTTP", "get");
+    return Promise.reject(new Error("HTTP.get is not available in a preview: nothing leaves the preview"));
+  }
+  // Checked like a real send (host allowlist, credential names), recorded,
+  // never sent.
+  send(request) {
+    allow(this.ctx.props, "HTTP", "send");
+    const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
+    return this.op("HTTP", "send", [{ ...prepared, purpose: request?.purpose }]);
+  }
+};
+var PreviewStoreStub = class extends PreviewStub {
+  list(kind, options) {
+    return this.op("STORE", "list", [kind, options ?? {}]);
+  }
+  get(kind, id) {
+    return this.op("STORE", "get", [kind, id]);
+  }
+  save(kind, input2) {
+    return this.op("STORE", "save", [kind, input2]);
+  }
+  delete(kind, id) {
+    return this.op("STORE", "delete", [kind, id]);
+  }
+};
+var PreviewActivityStub = class extends PreviewStub {
+  start(work) {
+    return this.op("ACTIVITY", "start", [work ?? null]);
+  }
+  progress(handle, progress) {
+    return this.op("ACTIVITY", "progress", [handle, progress ?? null]);
+  }
+  finish(handle, result) {
+    return this.op("ACTIVITY", "finish", [handle, result ?? null]);
+  }
+};
+var PreviewMediaStub = class extends PreviewStub {
+  list(options) {
+    return this.op("MEDIA", "list", [options ?? null]);
+  }
+  get(id) {
+    return this.op("MEDIA", "get", [id]);
+  }
+  getFileFields(fileId) {
+    return this.op("MEDIA", "getFileFields", [fileId]);
+  }
+  setFileFields(fileId, values) {
+    return this.op("MEDIA", "setFileFields", [fileId, values]);
+  }
+  import(request) {
+    allow(this.ctx.props, "MEDIA", "import");
+    const { url } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, { url: request?.url, method: "GET" });
+    return this.op("MEDIA", "import", [{ url, ...request?.name !== void 0 ? { name: request.name } : {} }]);
+  }
+};
+
+// worker/kernel/experience.ts
+var ANY = ["owner", "marketer", "staff"];
+var EXPERIENCE_OPS = {
+  "MEDIA.list": { binding: "MEDIA", method: "list", roles: ANY },
+  "MEDIA.get": { binding: "MEDIA", method: "get", roles: ANY },
+  "MEDIA.getFileFields": { binding: "MEDIA", method: "getFileFields", roles: ANY },
+  "CRM.getContact": { binding: "CRM", method: "getContact", roles: ANY },
+  "CRM.findContacts": { binding: "CRM", method: "findContacts", roles: ANY },
+  "CRM.searchContacts": { binding: "CRM", method: "searchContacts", roles: ANY },
+  "CRM.getContactFields": { binding: "CRM", method: "getContactFields", roles: ANY },
+  "CRM.getHistory": { binding: "CRM", method: "getHistory", roles: ANY },
+  "STORE.list": { binding: "STORE", method: "list", roles: ANY },
+  "STORE.get": { binding: "STORE", method: "get", roles: ANY },
+  "GATE.status": { binding: "GATE", method: "status", roles: ANY }
+};
+var isExperienceOp = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_OPS, op);
+var EXPERIENCE_WRITES = { "CRM.updateContact": { mount: "contact.editor", scope: "crm.contacts.write" } };
+var isExperienceWrite = (op) => typeof op === "string" && Object.hasOwn(EXPERIENCE_WRITES, op);
+var MAX_CHANNEL_ARGS = 4;
+var MAX_CHANNEL_BODY = 16 * 1024;
+function parseChannelCall(body) {
+  if (JSON.stringify(body).length > MAX_CHANNEL_BODY) return `A call is at most ${MAX_CHANNEL_BODY} bytes.`;
+  if (body.action !== void 0) {
+    if (typeof body.action !== "string" || !/^[a-z][a-zA-Z0-9]{0,47}$/.test(body.action)) return "action must be the name of one of the plugin's actions.";
+    const input2 = body.input ?? {};
+    if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return "input must be an object.";
+    return { kind: "action", name: body.action, input: input2 };
+  }
+  if (body.write !== void 0) {
+    if (!isExperienceWrite(body.write)) return `write must be one of ${Object.keys(EXPERIENCE_WRITES).join(", ")}.`;
+    if (typeof body.target !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(body.target)) return "target must be the id of the item the editor was opened on.";
+    const input2 = body.input ?? {};
+    if (!input2 || typeof input2 !== "object" || Array.isArray(input2)) return "input must be an object.";
+    return { kind: "write", op: body.write, target: body.target, input: input2 };
+  }
+  if (!isExperienceOp(body.op)) return `op must be one of ${Object.keys(EXPERIENCE_OPS).join(", ")}.`;
+  const args = body.args ?? [];
+  if (!Array.isArray(args) || args.length > MAX_CHANNEL_ARGS) return `args must be a list of at most ${MAX_CHANNEL_ARGS} values.`;
+  return { kind: "read", op: body.op, args };
+}
+function channelRefusal(m, experience, call, role) {
+  const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
+  if (!e3) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
+  if (call.kind === "action") {
+    if (!(e3.actions ?? []).includes(call.name)) return { status: 403, code: "experience.action", message: `The experience ${experience} may not run the action ${call.name}: the manifest does not list it for this experience.` };
+    const def = m.actions.find((a2) => a2.name === call.name);
+    if (def?.roles !== void 0 && !def.roles.includes(role)) return { status: 403, code: "action.forbidden", message: "Your role may not run this action. Ask an Owner." };
+    return null;
+  }
+  if (call.kind === "write") {
+    const w = EXPERIENCE_WRITES[call.op];
+    if (e3.mount !== w.mount) return { status: 403, code: "experience.write", message: `The experience ${experience} is not an editor that may use ${call.op} (it is ${e3.mount}).` };
+    if (!effectiveScopes(m.scopes).includes(w.scope)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold ${w.scope}, which ${call.op} needs.` };
+    return null;
+  }
+  const op = EXPERIENCE_OPS[call.op];
+  if (!readOnlyBindings(m.scopes)[op.binding]?.includes(op.method)) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold a permission that allows ${call.op}.` };
+  if (!op.roles.includes(role)) return { status: 403, code: "experience.role", message: `Your role may not use ${call.op}.` };
+  return null;
+}
+var READ_SCOPES = new Set(SCOPES.filter((s3) => s3.effect === "read" && s3.binding !== "HTTP").map((s3) => s3.name));
+var READ_HALVES = {
+  // GATE.triggers (issue #344): the trigger catalogue, read-only.
+  "gate.send": [
+    ["GATE", "status"],
+    ["GATE", "triggers"]
+  ],
+  "crm.fields.write": [["CRM", "getContactFields"]],
+  "media.fields": [["MEDIA", "getFileFields"]],
+  "gate.share": [["GATE", "status"]]
+};
+function readOnlyBindings(scopes) {
+  const held = effectiveScopes(scopes);
+  const out = bindingsFor(held.filter((s3) => READ_SCOPES.has(s3)));
+  for (const s3 of held) {
+    for (const half of READ_HALVES[s3] ?? []) out[half[0]] = [.../* @__PURE__ */ new Set([...out[half[0]] ?? [], half[1]])].sort();
+  }
+  return out;
+}
+var FILE_WRITE_ROLES = ["owner", "marketer"];
+function fileSaveRefusal(m, experience, role) {
+  const e3 = (m.experiences ?? []).find((x2) => x2.id === experience);
+  if (!e3) return { status: 404, code: "experience.unknown", message: `Plugin ${m.name} has no experience ${experience}.` };
+  if (e3.mount !== "file.editor") return { status: 403, code: "experience.write", message: `The experience ${experience} is not a file editor (it is ${e3.mount}), so it cannot save files.` };
+  if (!effectiveScopes(m.scopes).includes("media.write")) return { status: 403, code: "experience.scope", message: `Plugin ${m.name} does not hold media.write, so it cannot save files.` };
+  if (!FILE_WRITE_ROLES.includes(role)) return { status: 403, code: "experience.role", message: "Only an Owner or a Marketer saves a new version of a file." };
+  return null;
+}
+var CHANNEL_LIMIT = { calls: 120, windowMs: 6e4 };
+var CallWindow = class {
+  #hits = /* @__PURE__ */ new Map();
+  limit;
+  windowMs;
+  constructor(limit = CHANNEL_LIMIT.calls, windowMs = CHANNEL_LIMIT.windowMs) {
+    this.limit = limit;
+    this.windowMs = windowMs;
+  }
+  // True and counted when `key` has room; false when it is over the limit.
+  admit(key, now = Date.now()) {
+    const since = now - this.windowMs;
+    const kept = (this.#hits.get(key) ?? []).filter((t4) => t4 > since);
+    if (kept.length >= this.limit) {
+      this.#hits.set(key, kept);
+      return false;
+    }
+    kept.push(now);
+    this.#hits.set(key, kept);
+    if (this.#hits.size > 1e3) {
+      for (const [k2, v] of this.#hits) if (!v.some((t4) => t4 > since)) this.#hits.delete(k2);
+    }
+    return true;
+  }
+};
+var EXPERIENCE_BOOTSTRAP = `(function () {
+  "use strict";
+  var w = window;
+  ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "RTCIceTransport", "RTCDtlsTransport", "RTCSctpTransport", "RTCSessionDescription", "RTCIceCandidate"].forEach(function (k) {
+    try { delete w[k]; } catch (e) {}
+    try { Object.defineProperty(w, k, { value: undefined, writable: false, configurable: false }); } catch (e) {}
+  });
+  // A CSP blocks a request, not the name lookup a hint or a refresh starts:
+  // links that ask the browser to reach an address early, and every
+  // <meta http-equiv>, are taken out as they appear, and the setters that
+  // would make one are refused. location itself cannot be frozen (browsers
+  // make it unforgeable); the app's frame-src and its second-load check
+  // stop the navigation.
+  var BAD_REL = /(^|\\s)(preconnect|prefetch|preload|modulepreload|dns-prefetch|prerender)(\\s|$)/i;
+  function bad(n) {
+    if (!n || n.nodeType !== 1) return false;
+    if (n.tagName === "LINK") return BAD_REL.test(n.getAttribute("rel") || "");
+    return n.tagName === "META" && n.hasAttribute("http-equiv");
+  }
+  function scrub(n) {
+    if (!n || n.nodeType !== 1) return;
+    if (bad(n)) { n.remove(); return; }
+    if (n.querySelectorAll) { var list = n.querySelectorAll("link, meta[http-equiv]"); for (var i = 0; i < list.length; i++) if (bad(list[i])) list[i].remove(); }
+  }
+  new MutationObserver(function (records) {
+    records.forEach(function (r) { if (r.type === "attributes") scrub(r.target); else r.addedNodes.forEach(scrub); });
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["rel", "http-equiv"] });
+  var setAttr = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    var n = String(name).toLowerCase();
+    if ((this.tagName === "LINK" && n === "rel" && BAD_REL.test(String(value))) || (this.tagName === "META" && n === "http-equiv")) return;
+    return setAttr.call(this, name, value);
+  };
+  try { Object.defineProperty(HTMLLinkElement.prototype, "rel", { get: function () { return this.getAttribute("rel") || ""; }, set: function (v) { this.setAttribute("rel", v); }, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(HTMLLinkElement.prototype, "relList", { get: function () { return { add: function () {}, remove: function () {}, toggle: function () { return false; }, contains: function () { return false; }, value: "" }; }, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(HTMLMetaElement.prototype, "httpEquiv", { get: function () { return ""; }, set: function () {}, configurable: false }); } catch (e) {}
+  try { Object.defineProperty(w, "open", { value: function () { return null; }, writable: false, configurable: false }); } catch (e) {}
+  var parent = w.parent, token = null, context = null, seq = 0, waits = {}, readyQ = [], held = null;
+  function post(m) { parent.postMessage(m, "*"); }
+  function send(m) { m.token = token; post(m); }
+  function fail(message) {
+    var text = String(message == null ? "" : message).slice(0, 500);
+    if (token === null) { if (held === null) held = text; } else send({ type: "fail", message: text });
+  }
+  w.addEventListener("message", function (e) {
+    if (e.source !== parent) return;
+    var m = e.data;
+    if (!m || typeof m !== "object") return;
+    if (m.type === "init") {
+      if (token !== null || typeof m.token !== "string") return;
+      token = m.token;
+      context = Object.freeze(m.context && typeof m.context === "object" ? m.context : {});
+      if (held !== null) { send({ type: "fail", message: held }); return; }
+      readyQ.splice(0).forEach(function (r) { r(context); });
+      return;
+    }
+    if (token === null || m.token !== token) return;
+    if (m.type === "ping") { send({ type: "pong" }); return; }
+    if (m.type === "result" && typeof m.seq === "number" && waits[m.seq]) {
+      var cb = waits[m.seq];
+      delete waits[m.seq];
+      if (m.ok) cb[0](m.value); else cb[1](new Error(String(m.error || "The call was refused.")));
+    }
+  });
+  w.addEventListener("error", function (e) { fail(e && e.message ? e.message : "The script failed."); });
+  w.addEventListener("unhandledrejection", function (e) { var r = e && e.reason; fail(r && r.message ? r.message : String(r)); });
+  function request(m) {
+    return new Promise(function (resolve, reject) {
+      if (token === null) { reject(new Error("Wait for opensignoff.ready() first.")); return; }
+      m.seq = ++seq;
+      waits[m.seq] = [resolve, reject];
+      send(m);
+    });
+  }
+  var api = Object.freeze({
+    ready: function () { return new Promise(function (r) { if (context) r(context); else readyQ.push(r); }); },
+    call: function (op, args) { return request({ type: "call", op: String(op), args: Array.isArray(args) ? args : [] }); },
+    action: function (name, input) { return request({ type: "action", name: String(name), input: input && typeof input === "object" ? input : {} }); },
+    saveFile: function (data, contentType) {
+      return Promise.resolve(data && typeof data.arrayBuffer === "function" ? data.arrayBuffer() : data).then(function (bytes) {
+        return request({ type: "save", bytes: bytes, contentType: contentType == null ? String((data && data.type) || "") : String(contentType) });
+      });
+    },
+    readFile: function () {
+      return request({ type: "file" }).then(function (r) { return new Blob([r.bytes], { type: String(r.contentType || "") }); });
+    },
+    updateContact: function (patch) { return request({ type: "update", input: patch && typeof patch === "object" ? patch : {} }); },
+    mergeContacts: function (other) { return request({ type: "merge", other: String(other) }); },
+    open: function (target) { if (token !== null) send({ type: "open", target: target }); },
+    resize: function (height) { if (token !== null) send({ type: "resize", height: Number(height) }); },
+    fail: function (message) { fail(message); }
+  });
+  Object.defineProperty(w, "opensignoff", { value: api, writable: false, configurable: false, enumerable: true });
+  post({ type: "hello" });
+})();`;
+async function scriptHash(text2) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text2)));
+  let bin = "";
+  for (const b3 of digest) bin += String.fromCharCode(b3);
+  return `'sha256-${btoa(bin)}'`;
+}
+function experienceCsp(origin, hashes) {
+  return [
+    "sandbox allow-scripts",
+    "default-src 'none'",
+    `script-src ${hashes.join(" ")}`,
+    "style-src 'unsafe-inline'",
+    `img-src data: blob: ${origin}/api/files/`,
+    "font-src data:",
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "object-src 'none'",
+    "manifest-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'"
+  ].join("; ");
+}
+var EXPERIENCE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), publickey-credentials-get=(), clipboard-read=(), clipboard-write=(), picture-in-picture=(), fullscreen=(), autoplay=(), web-share=(), screen-wake-lock=(), idle-detection=(), storage-access=(), local-fonts=(), window-management=(), publickey-credentials-create=(), otp-credentials=()";
+async function experienceResponse(o3) {
+  if (EXPERIENCE_SCRIPT_BREAK.test(o3.code)) return null;
+  const code = o3.code.replace(/\r\n?/g, "\n");
+  const hashes = [await scriptHash(EXPERIENCE_BOOTSTRAP), await scriptHash(code)];
+  const html = `<!DOCTYPE html>${o3.root}<head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${o3.style}<script>${EXPERIENCE_BOOTSTRAP}</script></head><body><script>${code}</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": experienceCsp(o3.origin, hashes),
+      "permissions-policy": EXPERIENCE_PERMISSIONS,
+      // The browser looks up no address ahead of time for this document.
+      "x-dns-prefetch-control": "off",
+      "cross-origin-resource-policy": "same-origin",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer"
+    }
+  });
+}
+var FAILURE_REASONS = { timeout: "did not start in time", crash: "stopped with an error", unresponsive: "stopped answering", navigated: "tried to leave its frame" };
+var MOUNT_WORDS = {
+  "media.view": "a view of Media",
+  "contacts.view": "a view of Contacts",
+  "kind.view": "a view of a list",
+  "file.panel": "a panel on each file",
+  "contact.panel": "a panel on each contact",
+  "thing.panel": "a panel on each item",
+  "file.editor": "an editor for files (Open with)",
+  "contact.editor": "an editor for contacts (Open with)"
+};
+
+// worker/kernel/mounts.ts
+function mountActions(installed, where) {
+  return installed.flatMap((p) => {
+    const names = p.manifest[where]?.actions ?? [];
+    const defs = new Map(p.manifest.actions.map((a2) => [a2.name, a2]));
+    return names.flatMap((n3) => {
+      const a2 = defs.get(n3);
+      if (!a2) return [];
+      const input2 = a2.input?.map((f3) => ({ ...f3, ...f3.to ? { to: f3.to.includes(".") ? f3.to : `${p.name}.${f3.to}` } : {} }));
+      return [{ plugin: p.name, displayName: p.displayName, name: a2.name, title: a2.title ?? a2.name, ...a2.roles ? { roles: a2.roles } : {}, ...input2 ? { input: input2 } : {} }];
+    });
+  });
+}
+function mountsOf(manifest, action) {
+  const out = [];
+  if (manifest.media?.actions?.includes(action)) out.push("fileId");
+  if (manifest.contacts?.actions?.includes(action)) out.push("contactId");
+  return out;
+}
+
 // worker/kernel/contact-save.ts
 var FIELD_WORDS = { email: "email address", name: "name", notes: "notes", phone: "phone number", tags: "tags" };
 var listed = (words2) => words2.length < 2 ? words2.join("") : `${words2.slice(0, -1).join(", ")} and ${words2[words2.length - 1]}`;
@@ -46505,7 +50024,6 @@ export {
   credentialPlaceholder,
   experienceFile,
   experienceKind,
-  triggerEvents,
   pageComponents,
   MAX_UNGROUPED_FIELDS,
   layoutWarnings,
@@ -46514,17 +50032,17 @@ export {
   validateBundle,
   SENSITIVE_INPUT_MESSAGE,
   PAGE_MENU_MESSAGE,
+  usesCovering,
+  shareCardText,
   linkTrackingText,
   openTrackingText,
   triggerText,
   knownTrigger,
   triggerEventText,
-  missingEventScopes,
   roleMayRun,
   pagePathProblem,
   migrationFiles,
   validateUpgrade,
-  compareSemver,
   EXPERIENCE_OPS,
   parseChannelCall,
   channelRefusal,
@@ -46661,7 +50179,6 @@ export {
   AppearanceError,
   chooseAppearance,
   activateOnInstall,
-  logoErrors,
   appStylesheet,
   frameStyle,
   themeSample,
@@ -46706,6 +50223,7 @@ export {
   getThings,
   thingsHolding,
   deletePluginThings,
+  serveShare,
   untrustedText,
   untrustedData,
   UNTRUSTED_NOTE,
@@ -46724,12 +50242,22 @@ export {
   sendersFor,
   requestSender,
   SEND_SCOPE,
+  isItemScope,
   SendInputError,
   askItem,
   withdrawItemApproval,
   standingOf,
   standingsOf,
   deliverSends,
+  compilePlugin,
+  requestInstall,
+  requestUpgrade,
+  catalogSource,
+  catalogEntries,
+  requestFromCatalog,
+  usedByOf,
+  worksWith,
+  usedBy,
   ApprovalQueue,
   approvalQueue,
   mayDecide,
@@ -46772,11 +50300,8 @@ export {
   listActivity,
   getActivity,
   activitySummary,
-  isKeptChoice,
   requestUninstall,
-  withdrawLeftovers,
   deleteKeptData,
-  compilePlugin,
   contactInputOf,
   saveContactByUser,
   addContactByUser,

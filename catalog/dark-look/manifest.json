@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "dark-look",
   "displayName": "Dark look",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A dark theme: near-black and zinc greys, a cyan accent, ink buttons, Geist type, compact rows and tabular figures; a Marketing menu area and a Home screen of marketing numbers.",
   "author": {
     "name": "opensignoff catalog",
@@ -118,5 +118,40 @@
         "view": "cards"
       }
     ]
-  }
+  },
+  "uses": [
+    {
+      "plugin": "campaigns",
+      "kinds": [
+        "campaigns.campaign"
+      ]
+    },
+    {
+      "plugin": "templates",
+      "kinds": [
+        "templates.template"
+      ]
+    },
+    {
+      "plugin": "automations",
+      "kinds": [
+        "automations.flow"
+      ]
+    },
+    {
+      "plugin": "segments",
+      "kinds": [
+        "segments.segment"
+      ]
+    },
+    {
+      "plugin": "landing-pages",
+      "kinds": [
+        "landing-pages.page"
+      ]
+    },
+    {
+      "plugin": "media-library"
+    }
+  ]
 }

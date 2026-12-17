@@ -1,7 +1,7 @@
 // Compile-time checks for types.ts, run by `tsc` in `npm test`. Each line
 // below an expect-error directive must fail to compile; if the types ever
 // allow it, tsc reports an unused directive and the test run fails.
-import type { ApprovalTicket, ContactSearchResult, MediaFile, Plugin, PluginContext, PluginEnv, SendResult, UntrustedText } from "./types.ts";
+import type { ApprovalTicket, ContactSearchResult, MediaFile, Plugin, PluginContext, PluginEnv, SendResult, ShareLink, UntrustedText } from "./types.ts";
 
 declare const readOnly: PluginEnv<"crm.contacts.read">;
 readOnly.CRM.getContact("c1");
@@ -29,6 +29,17 @@ declare const publisher: PluginEnv<"gate.publish">;
 export const page: Promise<ApprovalTicket> = publisher.GATE.publish({ path: "/spring", title: "Spring", html: "<h1>Spring</h1><script>1</script>", css: "h1{color:red}", form: { consentText: "Email me", tags: ["spring"] } });
 // @ts-expect-error gate.publish does not grant sending
 publisher.GATE.send({ under: "campaign-1", to: "c1", subject: "s", html: "", text: "" });
+
+// Added since 0.7 (issue #350): a share item hands out links to approved files.
+declare const sharer: PluginEnv<"gate.share">;
+export const shareTicket: Promise<ApprovalTicket> = sharer.GATE.ask({ item: "download-1" });
+export const link: Promise<ShareLink> = sharer.GATE.shareLink("download-1", "f1");
+// @ts-expect-error gate.share does not grant sending email
+sharer.GATE.send({ under: "download-1", to: "c1", subject: "s", html: "<p>Hi</p>", text: "Hi" });
+// @ts-expect-error a link names the item and the file
+sharer.GATE.shareLink("download-1");
+// @ts-expect-error gate.send does not grant links
+sender.GATE.shareLink("campaign-1", "f1");
 
 declare const asker: PluginEnv<"approvals.request">;
 asker.APPROVALS.request({ title: "Designs", items: [], approver: { userId: "u1" } });

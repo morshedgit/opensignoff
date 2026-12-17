@@ -1,9 +1,12 @@
+// Automations 2.7: any event of the trigger catalogue can start an
+// automation (approval.on.events "*"); a trigger the plugin has no words of
+// its own for is shown with the kernel's (GATE.triggers).
 // Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):
 // was 2.3: single unified store kind (automations.flow) supporting
 // any trigger via approval.on { events, field }, any branch, direct
 // templates.template references (frozen at GATE.ask by the engine), and
 // a draggable SVG node-graph canvas via the flowcanvas experience.
-import type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignoff/contract/v0";
+import type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEntry } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";
 type Ctx = PluginContext<Scopes>;
@@ -103,7 +106,23 @@ async function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: str
   return null;
 }
 
-function formatTrigger(raw: unknown): { headline: string; sub: string; short: string } {
+// The trigger catalogue by event, read once per action. Empty when it cannot
+// be read: each trigger then falls back to plain words of its own.
+type Catalogue = Map<string, TriggerCatalogueEntry>;
+async function catalogue(ctx: Ctx): Promise<Catalogue> {
+  const list = await ctx.env.GATE.triggers().catch(() => [] as TriggerCatalogueEntry[]);
+  return new Map(list.map((e) => [e.event, e]));
+}
+// A filter in words: "*" any; a value or list of the first filter field;
+// an object of fields to a value or list.
+function filterWords(flt: unknown, entry: TriggerCatalogueEntry): string {
+  if (flt === "*" || flt === undefined || flt === null) return "Any";
+  const vals = (v: unknown) => (Array.isArray(v) ? v : [v]).map((x) => JSON.stringify(x)).join(" or ");
+  if (typeof flt !== "object" || Array.isArray(flt)) return `${entry.fields[0]?.name ?? "value"} is ${vals(flt)}`;
+  return Object.entries(flt as Record<string, unknown>).map(([k, v]) => `${k} is ${vals(v)}`).join(", and ");
+}
+
+function formatTrigger(raw: unknown, cat: Catalogue = new Map()): { headline: string; sub: string; short: string } {
   const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;
   if (!obj) return { headline: "Trigger not set", sub: "Choose what starts this automation under Code", short: "trigger not set" };
   const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";
@@ -129,7 +148,13 @@ function formatTrigger(raw: unknown): { headline: string; sub: string; short: st
   if (ev === "email.clicked") return { headline: "When a link is clicked", sub: fltStr === "any" || fltStr === "*" ? "In any tracked email" : "In one specific email", short: "on link click" };
   if (ev === "email.delivered") return { headline: "When an email is delivered", sub: fltStr === "any" || fltStr === "*" ? "Any delivered email" : "One specific email", short: "on email delivered" };
   if (ev === "email.bounced") return { headline: "When an email bounces", sub: fltStr === "any" || fltStr === "*" ? "Any bounced email" : "One specific email", short: "on email bounce" };
-  return { headline: "On another activity", sub: fltStr === "any" || fltStr === "*" ? "Any matching activity" : `Only for ${fltStr}`, short: "on activity" };
+  // Any other event of the catalogue (another plugin's): the kernel's words.
+  const entry = cat.get(ev);
+  if (entry) {
+    const words = filterWords(flt, entry);
+    return { headline: `When ${entry.label}`, sub: words === "Any" ? "Runs each time it happens" : `Only when ${words}`, short: `on ${ev}` };
+  }
+  return { headline: "On another activity", sub: `${ev} is not an event that can start an automation now: its plugin may have been removed`, short: "on activity" };
 }
 
 function condWords(cond: FlowStep["if"], namesByStep: Map<string, string>): string {
@@ -209,11 +234,12 @@ export default {
     },
     async flowCards(input: { ids: string[] }, ctx: Ctx) {
       const cards: Record<string, { html: string }> = {};
+      const cat = await catalogue(ctx);
       for (const id of input.ids) {
         const f = await ctx.env.STORE.get(FLOW_KIND, id);
         if (!f) continue;
         const s = await ctx.env.GATE.status(f.id);
-        const trig = formatTrigger(f.data.trigger);
+        const trig = formatTrigger(f.data.trigger, cat);
         const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;
         const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];
         const firstSend = steps.find((st) => st.send?.template);
@@ -236,7 +262,7 @@ export default {
       const f = await ctx.env.STORE.get(FLOW_KIND, input.id);
       if (!f) throw new Error("Automation not found.");
       const s = await ctx.env.GATE.status(f.id);
-      const trig = formatTrigger(f.data.trigger);
+      const trig = formatTrigger(f.data.trigger, await catalogue(ctx));
       const trigTarget = await resolveTriggerTarget(ctx, f.data.trigger);
       const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;
       const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];

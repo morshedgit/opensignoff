@@ -145,7 +145,16 @@ export type Manifest = {
   layout?: LayoutDecl;
   // Issue #296: the plugin's own script on core screens.
   experiences?: ExperienceDecl[];
+  // Issue #349: the other plugins it works with, and their kinds and events
+  // it uses.
+  uses?: UsesDecl[];
 };
+
+// Issue #349 (added since 0.7): one plugin this one works with. `kinds` are
+// "<plugin>.<kind>" names of that plugin's store kinds, `events` its
+// declared event types; `required` (default false): it cannot do its job
+// without that plugin.
+export type UsesDecl = { plugin: string; kinds?: string[]; events?: string[]; required?: boolean };
 
 export type InboundDecl = { action: string; public?: boolean };
 
@@ -190,23 +199,38 @@ export const experienceKind = (plugin: string, kind: string): string => (kind.in
 
 // The kinds a plugin declares (docs/store.md).
 // `image` (added since 0.7, issue #288): the id of a raster image in the
-// workspace's files.
-export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
+// workspace's files. `file` (added since 0.7, issue #350): the id of any file
+// in the workspace's files (an image, a PDF or a text file).
+export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image" | "file";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
+// `share` (added since 0.7, issue #350): instead of sending, the item hands
+// out short-lived links to the files its `file` or `image` fields name
+// (GATE.shareLink, scope gate.share); such a kind takes no audience, on,
+// flow, sender, purpose or samples.
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[] };
+export const SHARE_FIELD_TYPES: readonly StoreFieldType[] = ["file", "image"];
+export const SHARE_FIELDS_MAX = 10;
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 // Issue #308: any event of the trigger catalogue (triggerEntry, below).
 // Either a fixed event + filter field ({ event, filter }) or a list of
 // allowed events + json field holding each item's { event, filter }
 // ({ events, field }).
-export type TriggerDecl = { event: string; filter: string } | { events: string[]; field: string };
-export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? on.events : [on.event]);
+// `events: "*"` (added since 0.7, issue #344): any event of the trigger
+// catalogue the plugin may read when an item is asked for; the ask checks
+// the event and its read scopes, as for a listed one.
+export type TriggerDecl = { event: string; filter: string } | { events: string[] | "*"; field: string };
+export const triggerAny = (on: TriggerDecl): boolean => "events" in on && on.events === "*";
+// The events a kind lists ([] for "*": see triggerAny).
+export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? (on.events === "*" ? [] : on.events) : [on.event]);
+// Whether `ev` may be an item's trigger event under `on` (the catalogue and
+// the read scopes are checked separately, at the ask).
+export const triggerAllows = (on: TriggerDecl, ev: string): boolean => triggerAny(on) || triggerEvents(on).includes(ev);
 export const triggerField = (on: TriggerDecl): string => ("field" in on ? on.field : on.filter);
 // An event a plugin declares. `contact` (issue #308): the payload property
 // holding the id of the contact the event is about; with it the event is in
@@ -462,7 +486,10 @@ export function validateBundle(files: Bundle): BundleReport {
     const schemaErrors = validateSchema(manifestSchema as JsonSchema, manifest);
     for (const e of schemaErrors) add(`schema.${e.keyword}`, "manifest.json", e.path, e.message);
     manifestOk = schemaErrors.length === 0;
-    if (manifestOk) checkManifest(manifest as Manifest, add);
+    if (manifestOk) {
+      checkManifest(manifest as Manifest, add);
+      checkUses(manifest as Manifest, files["worker.ts"], add);
+    }
   }
 
   // ui.json
@@ -613,6 +640,18 @@ const EXPR_MAX = 2000;
 const LITERAL_MAX = 200;
 
 type Summary = { writes: string[]; reads: string[]; calls: string[] };
+type Hits = { store: { at: number; write: boolean; short: string }[]; calls: { at: number; name: string }[] };
+// The first of `xs` (in order of `at`) at or after `from`.
+function firstAtOrAfter(xs: readonly { at: number }[], from: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid].at < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 // worker.ts indexed once, in linear passes: its text without comments, the
 // same with string contents blanked, each bracket's partner, and where each
@@ -631,8 +670,7 @@ class WorkerReader {
     this.#left = budget;
     this.#prefix = `${plugin}.`;
     this.#spend(source.length * 3);
-    this.#code = stripJsComments(source);
-    this.#plain = blankStrings(this.#code);
+    ({ code: this.#code, plain: this.#plain } = workerText(source));
     this.#pair = bracketPairs(this.#plain);
     this.#index();
   }
@@ -727,6 +765,28 @@ class WorkerReader {
     return i > start ? [start, i] : null;
   }
 
+  // Every STORE call and every call of a defined name in the file, in
+  // order, found in one pass each (bodies nest, so scanning each body on
+  // its own would read the same text again and again). A body's summary
+  // is then the hits inside it.
+  #found: Hits | null = null;
+  #hits(): Hits {
+    if (this.#found) return this.#found;
+    const found: Hits = { store: [], calls: [] };
+    for (const mt of this.#plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
+      let short = "";
+      if (mt[2]) {
+        const q = mt.index! + mt[0].length;
+        const literal = this.#code.slice(q, q + LITERAL_MAX);
+        const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
+        if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
+      }
+      found.store.push({ at: mt.index!, write: mt[1] === "save" || mt[1] === "delete", short });
+    }
+    for (const mt of this.#plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) found.calls.push({ at: mt.index!, name: mt[1] });
+    return (this.#found = found);
+  }
+
   #summary(name: string): Summary | null {
     if (this.#summaries.has(name)) return this.#summaries.get(name)!;
     const at = this.#defs.get(name);
@@ -734,22 +794,15 @@ class WorkerReader {
     if (at) {
       const [start, end] = at;
       this.#spend(end - start);
-      const plain = this.#plain.slice(start, end);
+      const hits = this.#hits();
       s = { writes: [], reads: [], calls: [] };
-      for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
-        const write = mt[1] === "save" || mt[1] === "delete";
-        let short = "";
-        if (mt[2]) {
-          const q = start + mt.index! + mt[0].length;
-          const literal = this.#code.slice(q, q + LITERAL_MAX);
-          const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
-          if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
-        }
-        if (write) s.writes.push(short);
-        else if (short) s.reads.push(short);
+      for (let i = firstAtOrAfter(hits.store, start); i < hits.store.length && hits.store[i].at < end; i++) {
+        const h = hits.store[i];
+        if (h.write) s.writes.push(h.short);
+        else if (h.short) s.reads.push(h.short);
       }
       const calls = new Set<string>();
-      for (const mt of plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) calls.add(mt[1]);
+      for (let i = firstAtOrAfter(hits.calls, start); i < hits.calls.length && hits.calls[i].at < end; i++) calls.add(hits.calls[i].name);
       s.calls = [...calls];
     }
     this.#summaries.set(name, s);
@@ -890,6 +943,11 @@ function checkManifest(m: Manifest, add: Add): void {
       }
       if (!(e.readScopes ?? []).includes("crm.contacts.read")) add("manifest.event-contact", F, `/events/emits/${i}/readScopes`, `an event about a contact needs "crm.contacts.read" in readScopes`);
     }
+    // Issue #344 (added since 0.7): `emailTyped` is the kernel's word: an
+    // event whose payload has emailTyped false causes no email. Declared,
+    // it must be a boolean.
+    const typed = (e.payloadSchema as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties?.emailTyped;
+    if (typed !== undefined && typed?.type !== "boolean") add("manifest.event-email-typed", F, `/events/emits/${i}/payloadSchema/properties/emailTyped`, `emailTyped must be a boolean: false means the person gave no email address in this event, so nothing it causes is emailed`);
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -1113,7 +1171,27 @@ function checkStore(m: Manifest, add: Add): void {
     // its audience (a json field) or its trigger (each time it fires, the item
     // sends).
     const ap = k.approval;
-    if (ap) {
+    // Issue #350: a share kind hands out links to the files its share
+    // fields name; it sends nothing, so it takes none of the email parts.
+    if (ap && ap.share !== undefined) {
+      const at = `/kinds/${i}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.share")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval.share requires the scope "gate.share"`);
+      ap.card.fields.forEach((f, j) => {
+        if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
+      });
+      for (const part of ["purpose", "audience", "on", "flow", "sender"] as const) {
+        if (ap[part] !== undefined) bad(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
+      }
+      if (ap.card.samples !== undefined) bad(`${at}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
+      if (ap.share.length < 1 || ap.share.length > SHARE_FIELDS_MAX) bad(`${at}/share`, `share lists 1 to ${SHARE_FIELDS_MAX} of the kind's file or image fields`);
+      const seen = new Set<string>();
+      ap.share.forEach((f, j) => {
+        const t = k.fields.find((x) => x.name === f)?.type;
+        if (!t || !SHARE_FIELD_TYPES.includes(t)) bad(`${at}/share/${j}`, `share must name ${k.name}'s file or image fields; "${f}" is not one`);
+        else if (seen.has(f)) bad(`${at}/share/${j}`, `field "${f}" is named twice in share`);
+        seen.add(f);
+      });
+    } else if (ap) {
       const at = `/kinds/${i}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f, j) => {
@@ -1217,6 +1295,153 @@ function checkStore(m: Manifest, add: Add): void {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Plugin dependencies (issue #349)
+// ---------------------------------------------------------------------------
+//
+// A bundle that refers to another plugin's kind or event says so in `uses`.
+// The references the validator sees, all in the bundle's own text:
+// - manifest.json: events.subscribes, a kind's approval.on, a kind's link
+//   field `to`, an action input's `to`, an experience's `kind`;
+// - worker.ts: STORE.get and STORE.list with a literal "<plugin>.<kind>"
+//   (a template read for a flow's send step, a campaign's segment). A kind
+//   held in a variable is not seen.
+// Core events (reserved areas) and the plugin's own names are not
+// references. Checked only when a bundle is validated (an install, an
+// upgrade, a preview): a plugin installed before `uses` keeps running, and
+// nothing at run time looks at `uses`.
+export type CrossRef = { plugin: string; kind?: string; event?: string; file: string; path: string };
+
+const nameArea = (name: string): string => (name.includes(".") ? name.slice(0, name.indexOf(".")) : "");
+const KIND_LITERAL = /^[a-z][a-z0-9-]{0,38}[a-z0-9]\.[a-z][a-zA-Z0-9]{0,47}$/;
+
+// The literal kinds worker.ts reads with STORE.get or STORE.list, in order,
+// each once. Read as text in one pass, comments out and strings blanked.
+export function storeKindLiterals(source: string): string[] {
+  const { code, plain } = workerText(source);
+  const out = new Set<string>();
+  for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(?:list|get)\s*\(\s*(["'`])/g)) {
+    const q = mt.index! + mt[0].length;
+    const rest = code.slice(q, q + LITERAL_MAX);
+    const end = rest.indexOf(mt[1]);
+    if (end < 0) continue;
+    const text = rest.slice(0, end);
+    if (KIND_LITERAL.test(text)) out.add(text);
+  }
+  return [...out];
+}
+
+export function crossPluginRefs(m: Manifest, worker?: string): CrossRef[] {
+  const out: CrossRef[] = [];
+  const F = "manifest.json";
+  const other = (area: string) => area !== "" && area !== m.name && !RESERVED_NAMES.includes(area);
+  const event = (type: string, path: string) => {
+    if (other(nameArea(type))) out.push({ plugin: nameArea(type), event: type, file: F, path });
+  };
+  const kind = (name: string, file: string, path: string) => {
+    if (KIND_LITERAL.test(name) && other(nameArea(name))) out.push({ plugin: nameArea(name), kind: name, file, path });
+  };
+  (m.events?.subscribes ?? []).forEach((t, i) => event(t, `/events/subscribes/${i}`));
+  (m.store?.kinds ?? []).forEach((k, i) => {
+    k.fields.forEach((f, j) => f.to !== undefined && kind(f.to, F, `/store/kinds/${i}/fields/${j}/to`));
+    // on.events "*" (issue #344) names no plugin, so it needs no uses entry.
+    const on = k.approval?.on;
+    if (on) triggerEvents(on).forEach((ev, j) => event(ev, "events" in on ? `/store/kinds/${i}/approval/on/events/${j}` : `/store/kinds/${i}/approval/on/event`));
+  });
+  m.actions.forEach((a, i) => (a.input ?? []).forEach((f, j) => f.to !== undefined && kind(f.to, F, `/actions/${i}/input/${j}/to`)));
+  (m.experiences ?? []).forEach((e, i) => e.kind !== undefined && kind(e.kind, F, `/experiences/${i}/kind`));
+  if (typeof worker === "string") for (const k of storeKindLiterals(worker)) kind(k, "worker.ts", "");
+  return out;
+}
+
+// What `m` declares it uses of `plugin`, or null when it lists none of it.
+export const usesOf = (m: Pick<Manifest, "uses">, plugin: string): UsesDecl | null => (m.uses ?? []).find((u) => u.plugin === plugin) ?? null;
+
+function checkUses(m: Manifest, worker: string | undefined, add: Add): void {
+  const F = "manifest.json";
+  const seen = new Set<string>();
+  (m.uses ?? []).forEach((u, i) => {
+    const at = `/uses/${i}`;
+    if (u.plugin === m.name) add("manifest.uses", F, `${at}/plugin`, "a plugin does not list itself in uses");
+    else if (RESERVED_NAMES.includes(u.plugin)) add("manifest.uses", F, `${at}/plugin`, `"${u.plugin}" is the kernel's; core events need no uses entry`);
+    if (seen.has(u.plugin)) add("manifest.uses", F, `${at}/plugin`, `${u.plugin} is listed twice`);
+    seen.add(u.plugin);
+    (u.kinds ?? []).forEach((k, j) => {
+      if (!k.startsWith(`${u.plugin}.`)) add("manifest.uses", F, `${at}/kinds/${j}`, `${k} is not one of ${u.plugin}'s kinds: write it "${u.plugin}.<kind>"`);
+    });
+    (u.events ?? []).forEach((e, j) => {
+      if (!e.startsWith(`${u.plugin}.`)) add("manifest.uses", F, `${at}/events/${j}`, `${e} is not one of ${u.plugin}'s events: its type starts with "${u.plugin}."`);
+    });
+  });
+  for (const r of crossPluginRefs(m, worker)) {
+    const u = usesOf(m, r.plugin);
+    const listed = r.kind !== undefined ? (u?.kinds ?? []).includes(r.kind) : (u?.events ?? []).includes(r.event!);
+    if (listed) continue;
+    const what = r.kind !== undefined ? `the kind ${r.kind}` : `the event ${r.event}`;
+    const key = r.kind !== undefined ? "kinds" : "events";
+    const where = r.file === "worker.ts" ? ` (worker.ts reads it with STORE)` : "";
+    add("manifest.uses", r.file, r.path, `${what}${where} belongs to plugin ${r.plugin}: list it in uses, as { "plugin": "${r.plugin}", "${key}": ["${r.kind ?? r.event}"] }, with "required": true if this plugin cannot do its job without ${r.plugin}`);
+  }
+}
+
+// A uses list that covers every reference `m` and `worker` make to other
+// plugins: the entries in `lists`, merged in order (the first says whether
+// a plugin is required), plus what is still missing, optional. A rollback
+// to a version from before uses restores with it (issue #349).
+export function usesCovering(m: Manifest, worker: string | undefined, lists: readonly (readonly UsesDecl[] | undefined)[]): UsesDecl[] {
+  const by = new Map<string, UsesDecl>();
+  const entry = (plugin: string, required?: boolean): UsesDecl => {
+    let u = by.get(plugin);
+    if (!u) by.set(plugin, (u = { plugin, ...(required !== undefined ? { required } : {}) }));
+    return u;
+  };
+  const addTo = (u: UsesDecl, key: "kinds" | "events", xs: readonly string[] | undefined) => {
+    for (const x of xs ?? []) if (x.startsWith(`${u.plugin}.`) && !(u[key] ?? []).includes(x)) u[key] = [...(u[key] ?? []), x];
+  };
+  for (const list of lists) {
+    for (const d of list ?? []) {
+      if (d.plugin === m.name || RESERVED_NAMES.includes(d.plugin)) continue;
+      const u = entry(d.plugin, d.required);
+      addTo(u, "kinds", d.kinds);
+      addTo(u, "events", d.events);
+    }
+  }
+  for (const r of crossPluginRefs(m, worker)) {
+    const u = entry(r.plugin, false);
+    if (r.kind !== undefined) addTo(u, "kinds", [r.kind]);
+    else addTo(u, "events", [r.event!]);
+  }
+  return [...by.values()];
+}
+
+// Issue #349: what an update takes away from the installed plugins that use
+// this one: the kinds and events their `uses` lists that the new version no
+// longer declares, and the fields of a listed kind it no longer has (a field
+// renamed is one removed). `others` are the other installed manifests.
+export type UsesLoss = { plugin: string; required: boolean; kinds: string[]; fields: { kind: string; field: string }[]; events: string[] };
+export function usesLosses(before: Manifest | undefined, after: Manifest | undefined, others: readonly Manifest[]): UsesLoss[] {
+  if (!before || !after) return [];
+  const name = before.name;
+  const kindsOf = (m: Manifest) => new Map((m.store?.kinds ?? []).map((k) => [`${name}.${k.name}`, new Set(k.fields.map((f) => f.name))]));
+  const eventsOf = (m: Manifest) => new Set((m.events?.emits ?? []).map((e) => e.type));
+  const [oldKinds, newKinds, oldEvents, newEvents] = [kindsOf(before), kindsOf(after), eventsOf(before), eventsOf(after)];
+  const out: UsesLoss[] = [];
+  for (const o of others) {
+    const u = usesOf(o, name);
+    if (!u || o.name === name) continue;
+    const loss: UsesLoss = { plugin: o.name, required: u.required === true, kinds: [], fields: [], events: [] };
+    for (const k of u.kinds ?? []) {
+      const had = oldKinds.get(k);
+      const has = newKinds.get(k);
+      if (had && !has) loss.kinds.push(k);
+      else if (had && has) for (const f of had) if (!has.has(f)) loss.fields.push({ kind: k, field: f });
+    }
+    for (const e of u.events ?? []) if (oldEvents.has(e) && !newEvents.has(e)) loss.events.push(e);
+    if (loss.kinds.length + loss.fields.length + loss.events.length) out.push(loss);
+  }
+  return out;
+}
+
 // The read scopes a subscriber needs to receive `type` (issue #12): a core
 // event's read scope, or what the emitting plugin declares in readScopes. An
 // event whose emitter declares nothing needs none. `emitters` are the installed manifests, plus the one
@@ -1281,6 +1506,13 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
 // clicks and opens on transactional email" was on at the ask too
 // (`trackTransactional`), and its card says so in its own words.
 const TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
+
+// Issue #350: what approving a share item lets its plugin do, in the same
+// words on the app's card and in the MCP approve summary.
+export const SHARE_LINK_MINUTES = 15;
+export function shareCardText(plugin: string): string {
+  return `If you approve, plugin ${plugin} may give anyone a download link to these files, for example in its answer to someone who sends a form on your website. Each link works for ${SHARE_LINK_MINUTES} minutes and gives exactly the version shown here; the files do not become public. Changing the item or withdrawing this approval stops every link at once.`;
+}
 export function linkTrackingText(trackClicks: boolean, purpose: unknown, trackTransactional?: unknown): string {
   const tx = purpose === "transactional";
   if (trackClicks) {
@@ -1348,7 +1580,10 @@ export const knownTrigger = (t: unknown): boolean => triggerText(t) !== UNKNOWN_
 // Issue #324: a trigger event a kind may use, as install and update cards
 // list it: in plain words with its key after it ("a tag is added to a
 // contact (crm.contact.tagged)"), or the key alone when it has no words.
-export const triggerEventText = (type: string): string => (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
+// A kind's `on.events: "*"` in plain words (issue #344), where the install
+// and update cards list its trigger events.
+export const ANY_TRIGGER_TEXT = "any event of the trigger catalogue its permissions let it read, from the core or from any plugin, including plugins installed later; each item names its event, and its approval card shows it";
+export const triggerEventText = (type: string): string => type === "*" ? ANY_TRIGGER_TEXT : (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
 
 // Whether `held` includes the core event's `own` scope (issue #276).
 export function holdsOwnScope(held: readonly string[], type: string): boolean {
@@ -1613,7 +1848,7 @@ function stripSql(sql: string): string {
 
 function checkWorker(source: string, add: Add): void {
   const F = "worker.ts";
-  const code = stripJsComments(source);
+  const { code } = workerText(source);
   const lineOf = (index: number) => `line ${code.slice(0, index).split("\n").length}`;
 
   // Whitespace after the keyword is optional: import{x}from"y" and
@@ -1665,6 +1900,16 @@ function importMessage(specifier: string): string {
 // ")", "]" or a string it is division. Linear: a regex scan that finds no end
 // on its line is not retried before that line ends.
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+
+// worker.ts without comments, and the same with string contents blanked,
+// made once for the text the checks of one validation share (the worker
+// lint, the uses check, the page check), not once per check.
+let lastWorker: { source: string; code: string; plain: string | null } | null = null;
+function workerText(source: string): { code: string; plain: string } {
+  if (lastWorker?.source !== source) lastWorker = { source, code: stripJsComments(source), plain: null };
+  lastWorker.plain ??= blankStrings(lastWorker.code);
+  return { code: lastWorker.code, plain: lastWorker.plain };
+}
 
 export function stripJsComments(src: string): string {
   const parts: string[] = [];
