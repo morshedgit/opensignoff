@@ -20,7 +20,7 @@ catalog/<name>/
 
 `README.md` and `tests/` stay out of the bundle. Every other file is the bundle, read with LF line endings (`.gitattributes` keeps them LF on every checkout), so the same files give the same bundle hash everywhere.
 
-The first eight are automations, campaigns, forms, landing-pages, media-library (shown as "Media Import"), segments, templates (shown as "Email Templates") and dark-look (a theme and layout: near-black and zinc greys, a cyan accent, Geist type). site-hooks ("Site hooks", issue #344) followed: a website's own forms save contacts and consent through the inbound endpoint, and automations (from 2.7) can start each time a hook is sent. From 1.1 (issue #350) a hook can answer the visitor at once with a message, a page on the site, or a file through a share link (docs/kernel.md section 33), once an Owner or a Marketer approved the hook.
+The first eight are automations, campaigns, forms, landing-pages, media-library (shown as "Media Import"), segments, templates (shown as "Email Templates") and dark-look (a theme and layout: near-black and zinc greys, a cyan accent, Geist type). site-hooks ("Site hooks", issue #344) followed: a website's own forms save contacts and consent through the inbound endpoint, and automations (from 2.7) can start each time a hook is sent. From 1.1 (issue #350) a hook can answer the visitor at once with a message, a page on the site, or a file through a share link (docs/kernel.md section 33), once an Owner or a Marketer approved the hook. backup-s3 ("Backup to S3-compatible storage", issue #353) is a backup destination (docs/contract.md section 7c): the workspace's encrypted backups go to a bucket on Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase, at a place (`<address>/<bucket>[/<folder>]`) an Owner approves, with a key of kind `s3-sigv4` the core signs with.
 
 ## 2. How the kernel gets it
 
@@ -75,7 +75,7 @@ The Catalog tab shows each plugin's "Works with" (installed or not, required or 
 
 Open a pull request that adds `catalog/<name>/` with the files above. The review rules:
 
-1. **Generic.** It solves a need many small businesses share. No business data: no real names, domains, email addresses, phone numbers, brands, customer data, or ids of a workspace's files, things or contacts. Examples use `example.com` (or `example.org`, `example.net`, `example.test`). Public image hosts such as unsplash.com and pexels.com are fine in `allowedHosts`.
+1. **Generic.** It solves a need many small businesses share. No business data: no real names, domains, email addresses, phone numbers, brands, customer data, or ids of a workspace's files, things or contacts. Examples use `example.com` (or `example.org`, `example.net`, `example.test`). Public image hosts such as unsplash.com and pexels.com are fine in `allowedHosts`, and so are the addresses of public storage services (Cloudflare R2's `*.r2.cloudflarestorage.com`, Backblaze B2, Amazon S3, Filebase).
 2. **Nothing special.** It passes `validate` for the current contract and uses nothing a generated plugin couldn't: no kernel change made for it, no trusted tier.
 3. **Narrow permissions.** Every scope is one the plugin needs. The README names each scope in backticks with why it is needed.
 4. **The README** starts with `# <Display name>` and a paragraph on what the plugin does. It has a `## Permissions` section and a `## What it sends or publishes` section, which says what goes out and that it waits for a sign-off (or "Nothing").

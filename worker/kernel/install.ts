@@ -36,8 +36,8 @@ async function consentItems(env: KernelEnv, manifest: Manifest, before?: Manifes
   });
   if (manifest.http) {
     items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
-    for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[]; header?: string; scheme?: string }[]) {
-      items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}.` });
+    for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[]; header?: string; scheme?: string; kind?: "s3-sigv4" }[]) {
+      items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}${c.kind === "s3-sigv4" ? " (an AWS Signature Version 4 signature the core makes; the key never leaves it)" : ""}.` });
     }
   }
   const subscribed = new Set(manifest.events?.subscribes ?? []);

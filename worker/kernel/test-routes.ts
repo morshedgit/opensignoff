@@ -14,7 +14,7 @@ import { database } from "./schema.ts";
 import { removeFile } from "./media.ts";
 import { sweepVersions, versionGuard } from "./media-use.ts";
 import { fromBase64, removeVersion, saveVersion, uploadBase64 } from "./media.ts";
-import { b64, hashPassword } from "./identity.ts";
+import { b64, hashPassword, unb64 } from "./identity.ts";
 import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
@@ -97,6 +97,21 @@ app.post("/plugins/:name/credentials", async (c) => {
   if (typeof name !== "string" || typeof secret !== "string") return c.json({ error: "name and secret are required" }, 400);
   await putSecret(c.env, c.req.param("name"), name, secret, { userId: "test" });
   return c.json({ ok: true });
+});
+
+// Issue #353: one backup handler of a destination plugin, called as the
+// kernel calls it (callBackup, origin "backup"). `data` is base64; bytes
+// come back as base64.
+app.post("/plugins/:name/backup/:op", async (c) => {
+  const op = c.req.param("op") as "put" | "get" | "list" | "delete";
+  const input = await c.req.json<Record<string, unknown>>();
+  if (typeof input.data === "string") input.data = unb64(input.data);
+  try {
+    const r = await plugins(c.env, c.req.param("name")).callBackup(op, input);
+    return c.json({ ok: true, value: r instanceof Uint8Array ? { base64: b64(r) } : (r ?? null) });
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 // The vault's raw rows, to check what is stored at rest.

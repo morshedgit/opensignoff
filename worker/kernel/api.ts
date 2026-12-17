@@ -70,6 +70,7 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
+import { parseSigV4Credential } from "./sigv4.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
@@ -717,7 +718,7 @@ route("GET", "/plugins/:name/log", OWNER, async (c) => {
 // secret goes in and never comes back out of the API.
 // ---------------------------------------------------------------------------
 
-type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string };
+type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string; kind?: "s3-sigv4" };
 async function declaredCredentials(c: C, name: string): Promise<DeclaredCredential[] | null> {
   const inst = await installedBundle(c, name);
   if (!inst) return null;
@@ -737,6 +738,10 @@ route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
       hosts: d.hosts,
       // How the gateway sends the key (issue #14), with a placeholder for it.
       sentAs: `${credentialWire(d).header}: ${credentialPlaceholder(d)}`,
+      // Issue #353: what the Owner connects. A plain key is `secret`; an
+      // s3-sigv4 key is these four fields (service defaults to s3).
+      kind: d.kind ?? "secret",
+      fields: d.kind === "s3-sigv4" ? ["accessKeyId", "secretAccessKey", "region", "service"] : ["secret"],
       connected: connected.has(d.name),
       ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
     })),
@@ -748,8 +753,18 @@ route("POST", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
   const credential = c.req.param("credential")!;
   const declared = await declaredCredentials(c, name);
   if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  if (!declared.some((d) => d.name === credential)) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
-  const secret = c.get("body").secret;
+  const decl = declared.find((d) => d.name === credential);
+  if (!decl) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
+  let secret = c.get("body").secret;
+  // Issue #353: an access key id, a secret, a region and a service, kept as
+  // one JSON value in the vault. Each field is checked with fixed text.
+  if (decl.kind === "s3-sigv4") {
+    try {
+      secret = JSON.stringify(parseSigV4Credential(c.get("body")));
+    } catch (err) {
+      return apiError(400, "secret.invalid", err instanceof Error ? err.message : "The key is not valid.");
+    }
+  }
   if (typeof secret !== "string" || secret === "" || secret.length > 8192) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
   // Issue #52: a key with a control or hidden character could never be sent.
   // The message is fixed text and never quotes the key.

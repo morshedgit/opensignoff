@@ -74,15 +74,20 @@ type Action = { name: string; kind: "query" | "command"; inputSchema: Record<str
 export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type ActionInputDecl = { name: string; title: string; type: ActionInputType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
-// `Authorization: Bearer <secret>`.
-type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
+// `Authorization: Bearer <secret>`. `kind` "s3-sigv4" (added since 0.7,
+// issue #353): the gateway signs the request with AWS Signature Version 4
+// instead, with no header or scheme of the manifest's.
+export type CredentialKind = "s3-sigv4";
+export const SIGV4_SCHEME = "AWS4-HMAC-SHA256";
+type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; kind?: CredentialKind };
 
 // How the gateway sends a credential: the header (lower-cased) and the
 // scheme before the secret ("" for none). With no `header`, it is
 // Authorization; with no `scheme`, it is Bearer for Authorization and none
 // for any other header. The validator, the gateway, the consent screens and
 // the upgrade diff all use this, so the defaults live in one place.
-export function credentialWire(cred: { header?: string; scheme?: string }): { header: string; scheme: string } {
+export function credentialWire(cred: { header?: string; scheme?: string; kind?: CredentialKind }): { header: string; scheme: string } {
+  if (cred.kind === "s3-sigv4") return { header: "authorization", scheme: SIGV4_SCHEME };
   const header = (cred.header ?? "Authorization").toLowerCase();
   return { header, scheme: cred.scheme ?? (header === "authorization" ? "Bearer" : "") };
 }
@@ -90,7 +95,7 @@ export function credentialWire(cred: { header?: string; scheme?: string }): { he
 // How a credential looks wherever it is shown or stored before sending:
 // `Bearer <credential NAME>`, or `<credential NAME>` with no scheme. The
 // gateway puts the secret in its place only when sending.
-export const credentialPlaceholder = (cred: { name: string; header?: string; scheme?: string }): string => {
+export const credentialPlaceholder = (cred: { name: string; header?: string; scheme?: string; kind?: CredentialKind }): string => {
   const { scheme } = credentialWire(cred);
   return `${scheme ? `${scheme} ` : ""}<credential ${cred.name}>`;
 };
@@ -926,6 +931,11 @@ function checkManifest(m: Manifest, add: Add): void {
     // token; headers that frame, route or log the request are refused here.
     if (cred.header !== undefined && credentialHeaderForbidden(cred.header)) {
       add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
+    }
+    // Issue #353: a signed credential goes in Authorization as the gateway
+    // signs it; the manifest cannot name another header or scheme for it.
+    if (cred.kind === "s3-sigv4" && (cred.header !== undefined || cred.scheme !== undefined)) {
+      add("manifest.credential-kind", F, `/http/credentials/${i}`, "an s3-sigv4 credential is signed by the gateway in the Authorization header: leave out header and scheme");
     }
   }
 
@@ -2070,7 +2080,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // Credentials are compared by name, host set and how they are sent: the
   // same name sent to a new host, in another header or with another scheme
   // is a change the owner must see. Writing out the defaults is no change.
-  const wire = (c: Credential) => JSON.stringify(credentialWire(c));
+  const wire = (c: Credential) => JSON.stringify({ ...credentialWire(c), kind: c.kind ?? null });
   const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, { hosts: new Set(c.hosts), wire: wire(c) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));

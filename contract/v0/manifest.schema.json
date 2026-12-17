@@ -155,6 +155,12 @@
                 "description": "the word sent before the secret, such as Bearer, Basic or Token, or \"\" for the secret alone. Omitted: Bearer in the Authorization header, nothing in any other header. The secret is sent as connected (for Basic, connect the base64 of user:password).",
                 "type": "string",
                 "pattern": "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
+              },
+              "kind": {
+                "description": "Added since 0.7 (issue #353). Omitted: the secret is sent in a header as connected. s3-sigv4: the Owner connects an access key id, a secret, a region and a service, and the gateway signs each request with AWS Signature Version 4 (S3 and S3-compatible storage). Not with header or scheme.",
+                "enum": [
+                  "s3-sigv4"
+                ]
               }
             }
           }

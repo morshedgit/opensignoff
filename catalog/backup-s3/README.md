@@ -1,0 +1,28 @@
+# Backup to S3-compatible storage
+
+Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another Cloudflare account, Backblaze B2, Amazon S3 or Filebase. The core makes each backup and encrypts it with your backup key before this plugin gets it, so neither the plugin nor the storage provider can read it. The plugin uploads each part (a part over 5 MiB as a multipart upload in 5 MiB pieces), lists and reads them back for the monthly self-check and for a restore, and deletes old copies when retention says so. The core signs every request with AWS Signature Version 4 using the key you connect; the plugin never sees the key, its secret or the signature. Its screen says in plain words where the backups go, with the last upload and its size, and folds the technical details.
+
+## How it works
+- **The place** is what an Owner types in Settings, Backups after choosing this plugin: `<storage address>/<bucket>`, or `<storage address>/<bucket>/<folder>` to keep the backups in a folder. For example `0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/my-backups/workspace` or `s3.us-west-004.backblazeb2.com/my-backups`. An Owner approves the place once. Another address, bucket or folder is a new place and needs a new approval; until then no backup is uploaded.
+- **The key** is one credential, `storage`, of kind `s3-sigv4`: an access key id, its secret, the region and the service (`s3`, the default). An Owner connects it with `POST /api/plugins/backup-s3/credentials/storage` and the body `{ "accessKeyId": "...", "secretAccessKey": "...", "region": "auto" }`. The secret goes into the core's vault and never comes back out: `GET` on the same path answers only whether a key is connected. The app has no screen for connecting keys yet, so this is a call an Owner makes while signed in (or asks their administrator to make).
+- **Only its own objects.** It reads and lists only backup objects under its folder (named as the core names them: `<backup id>/manifest.json` and `<backup id>/part-NNNNNN-<tag>.bin`), so a new workspace can find and restore backups another workspace made. It marks everything it uploads (`x-amz-meta-opensignoff: backup`) and deletes only marked objects. Other files in the bucket are never touched.
+- **Addresses.** Requests use path-style addresses (`https://<storage address>/<bucket>/<key>`), which all the providers below accept. The plugin may reach only the addresses in its manifest: `*.r2.cloudflarestorage.com` (R2, also its `eu.` and `fedramp.` jurisdictions), `*.backblazeb2.com`, `s3.filebase.io`, and Amazon S3's global address `s3.amazonaws.com` and the regional addresses of us-east-1, us-east-2, us-west-1, us-west-2, ca-central-1, eu-west-1, eu-west-2, eu-central-1, ap-south-1, ap-southeast-1, ap-southeast-2 and ap-northeast-1 (a manifest lists at most 16 addresses). Another Amazon region, or a self-hosted MinIO, needs a workspace's own version of this plugin with that address added; the core's gateway reaches only https on the default port, so a MinIO server must be served at an https address on port 443.
+
+## Setup: Cloudflare R2 in another Cloudflare account
+1. In that account's dashboard, open R2 object storage and create a bucket, for example `my-backups`.
+2. Under R2, Manage API tokens, create an API token with the permission **Object Read and Write**, scoped to that one bucket. Copy the **Access Key ID** and the **Secret Access Key** shown; the secret is shown only once.
+3. The storage address is `<account id>.r2.cloudflarestorage.com`, where the account id is the one shown on the R2 overview page (a bucket in a jurisdiction uses `<account id>.eu.r2.cloudflarestorage.com` and the like). The region is `auto`.
+4. Install this plugin from the Catalog tab, connect the key (access key id, secret, region `auto`), then in Settings, Backups choose this plugin and type `<account id>.r2.cloudflarestorage.com/my-backups` (add `/<folder>` if you like). Approve it.
+
+## Setup: Backblaze B2
+1. Create a private bucket, for example `my-backups`. Its page shows the S3 endpoint, such as `s3.us-west-004.backblazeb2.com`; the region is the part after `s3.` (here `us-west-004`).
+2. Under Application Keys, add a key restricted to that bucket, allowed to read and write (deletes need `deleteFiles`, which "Read and Write" includes). The master application key does not work with B2's S3 API. The **keyID** is the access key id and the **applicationKey** is the secret; the key is shown only once.
+3. Install this plugin, connect the key (keyID, applicationKey, region such as `us-west-004`), then in Settings, Backups choose this plugin and type `s3.us-west-004.backblazeb2.com/my-backups`. Approve it.
+
+For Amazon S3 the address is the regional one, such as `s3.us-east-2.amazonaws.com` with the region `us-east-2` for a bucket there; use an IAM key that may only put, get, list and delete in that bucket. For Filebase the address is `s3.filebase.io` and the region `auto`.
+
+## Permissions
+- `backup.destination`: lets the core hand this plugin the sealed backup parts and ask for them back, and lets the plugin upload, list, read and delete them at its allowed addresses during those calls only (`HTTP.transfer`, no other stub). It works only after an Owner approved the place in Settings, Backups. The key `storage` is sent only to the addresses listed above, as an AWS Signature Version 4 signature the core makes.
+
+## What it sends or publishes
+Nothing to people. It uploads the workspace's encrypted backups to the bucket an Owner approved, and deletes the old copies retention removes. Every place needs an Owner's sign-off first.

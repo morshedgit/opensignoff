@@ -1906,10 +1906,10 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   // Websites, keys and events.
   if (m?.http || c.addedSubscriptions.length || installed) {
     const hosts = m?.http?.allowedHosts ?? [];
-    type Cred = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
+    type Cred = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; kind?: "s3-sigv4" };
     const creds = (m?.http?.credentials ?? []) as Cred[];
     const oldCreds = (c.before?.http?.credentials ?? []) as Cred[];
-    const wireOf = (cr: Cred) => JSON.stringify(credentialWire(cr));
+    const wireOf = (cr: Cred) => JSON.stringify({ ...credentialWire(cr), kind: cr.kind ?? null });
     // How the key travels (issue #14): the header and a placeholder, never
     // the key itself.
     const sentAs = (cr: Cred) => `${credentialWire(cr).header}: ${credentialPlaceholder(cr)}`;
