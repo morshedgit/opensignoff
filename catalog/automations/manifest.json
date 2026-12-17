@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "automations",
   "displayName": "Automations",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
   "author": {
     "name": "opensignoff catalog",
@@ -42,7 +42,7 @@
         "name": "flow",
         "title": "Automation",
         "plural": "Automations",
-        "description": "Any automation: pick any trigger (form sign-up, contact created, tag added/removed, field changed, email clicked/delivered/bounced), any Email Template, and any wait/branch/loop flow.",
+        "description": "Any automation: pick any trigger (form sign-up, website hook, contact created, tag added/removed, field changed, email clicked/delivered/bounced), any Email Template, and any wait/branch/loop flow.",
         "menu": {
           "section": "Marketing",
           "order": 20
@@ -65,7 +65,8 @@
               "crm.contact.field_changed",
               "email.clicked",
               "email.delivered",
-              "email.bounced"
+              "email.bounced",
+              "site-hooks.received"
             ],
             "field": "trigger"
           },
@@ -144,7 +145,7 @@
             "name": "trigger",
             "title": "Starts when",
             "type": "json",
-            "description": "What starts this automation: a form sign-up, a tag, a new contact or a link click. Shown at the top of the flowchart."
+            "description": "What starts this automation: a form sign-up, a website hook (by its trigger name), a tag, a new contact or a link click. Shown at the top of the flowchart."
           },
           {
             "name": "sender",

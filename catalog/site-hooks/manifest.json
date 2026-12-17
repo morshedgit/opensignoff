@@ -37,10 +37,10 @@
             "contactId": {
               "type": "string"
             },
-            "hook": {
+            "trigger": {
               "type": "string"
             },
-            "trigger": {
+            "hook": {
               "type": "string"
             },
             "emailTyped": {

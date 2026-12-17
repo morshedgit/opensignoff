@@ -1,3 +1,7 @@
+// Automations 2.7: a website hook (site-hooks.received, from the catalog
+// plugin site-hooks) can start an automation, filtered by the hook's trigger
+// name, and only for people who typed their email unless the trigger says
+// otherwise (askFlow adds emailTyped: true to the filter).
 // Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):
 // was 2.3: single unified store kind (automations.flow) supporting
 // any trigger via approval.on { events, field }, any branch, direct
@@ -8,6 +12,19 @@ import type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignof
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";
 type Ctx = PluginContext<Scopes>;
 const FLOW_KIND = "automations.flow";
+const HOOK_EVENT = "site-hooks.received";
+
+// A website hook trigger's filter: the trigger names it matches ("*" or none
+// for any hook) and whether it asks for people who typed their email.
+function hookFilter(flt: unknown): { names: string[]; emailTyped?: boolean } {
+  const names = (v: unknown) => (typeof v === "string" ? (v === "*" ? [] : [v]) : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  if (flt && typeof flt === "object" && !Array.isArray(flt)) {
+    const o = flt as { trigger?: unknown; emailTyped?: unknown };
+    const typed = Array.isArray(o.emailTyped) ? o.emailTyped[0] : o.emailTyped;
+    return { names: names(o.trigger), ...(typeof typed === "boolean" ? { emailTyped: typed } : {}) };
+  }
+  return { names: names(flt) };
+}
 
 type FlowStep = {
   id: string;
@@ -81,6 +98,13 @@ async function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: str
   if (!obj) return null;
   const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";
   const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;
+  if (ev === HOOK_EVENT) {
+    const name = hookFilter(flt).names[0];
+    if (!name) return null;
+    const hooks = await ctx.env.STORE.list("site-hooks.hook", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));
+    const hit = hooks.things.find((h) => (str(h.data.trigger).trim() || str(h.name).trim()) === name);
+    return hit ? { kind: "site-hooks.hook", id: hit.id, hint: "Open hook" } : null;
+  }
   const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";
   if (!firstVal || firstVal === "*") return null;
 
@@ -112,6 +136,12 @@ function formatTrigger(raw: unknown): { headline: string; sub: string; short: st
   if (ev === "form.sent") {
     const target = fltStr === "any" || fltStr === "*" ? "any landing page" : fltStr;
     return { headline: `On ${target} sign-up`, sub: "Runs whenever someone submits the form", short: `on ${target} sign-up` };
+  }
+  if (ev === HOOK_EVENT) {
+    const hf = hookFilter(flt);
+    const target = hf.names.length ? `website hook ${hf.names.map((n) => `"${n}"`).join(" or ")}` : "any website hook";
+    const who = hf.emailTyped === false ? "for people who gave only a phone number" : "for people who typed their email address";
+    return { headline: `When a ${target} is received`, sub: `Runs each time someone sends it from your website, ${who}`, short: `on ${target}` };
   }
   if (ev === "crm.contact.created") return { headline: "When a new contact is added", sub: "Runs whenever a contact is created anywhere in the CRM", short: "on new contact" };
   if (ev === "crm.contact.tagged") {
@@ -201,9 +231,17 @@ export default {
       if (!rawFlow || typeof rawFlow !== "object" || !Array.isArray(rawFlow.steps) || rawFlow.steps.length === 0) {
         throw new Error("Add at least one step to the flow before asking for approval.");
       }
-      if (str(f.data.status) !== "asked") {
-        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: "asked" } });
+      const data: JsonObject = {};
+      if (str(f.data.status) !== "asked") data.status = "asked";
+      // A website hook may send a phone number only, matched to a contact
+      // whose email the person never typed: unless the trigger says
+      // otherwise, the automation runs only for people who typed their email.
+      const trig = plain(f.data.trigger) as { event?: unknown; filter?: unknown } | null;
+      if (trig && typeof trig === "object" && !Array.isArray(trig) && trig.event === HOOK_EVENT) {
+        const hf = hookFilter(trig.filter);
+        if (hf.emailTyped === undefined) data.trigger = { event: HOOK_EVENT, filter: { ...(hf.names.length ? { trigger: hf.names } : {}), emailTyped: true } };
       }
+      if (Object.keys(data).length) await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data });
       const ticket = await ctx.env.GATE.ask({ item: f.id });
       return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };
     },

@@ -280,7 +280,7 @@ describe("site-hooks: the screens", () => {
     const html: string = v.html;
     assert.match(html, /<h2>Download request<\/h2>/);
     assert.match(html, /Saves the person as a contact, records their consent to marketing email when they type their email and tick the box and tags them <em>download<\/em>, <em>guides<\/em>\./);
-    assert.match(html, /Automations start when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
+    assert.match(html, /Automations in the Automations plugin can start each time someone sends <em>Download request<\/em>\. Or start them when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
     assert.match(panelOf(html, "Event for automations"), /should email the person only when emailTyped is true/);
     assert.doesNotMatch(html, /listening for/);
     assert.doesNotMatch(html, /consentChannel|consentPurpose/);

@@ -18,7 +18,7 @@ async function save(kind: string, name: string, data: Record<string, unknown>): 
 }
 
 before(async () => {
-  t = await catalogTestKernel("automations");
+  t = await catalogTestKernel("automations", { vars: { PUBLIC_ORIGIN: "https://example.com" } });
   await t.installFromCatalog();
   // The catalog templates plugin, for the emails a flow sends.
   const r = await t.A.post("/catalog/templates/request", {}, t.owner);
@@ -101,5 +101,65 @@ describe("automations: its actions", () => {
     assert.deepEqual(await t.sent(), []);
     const stats = await t.act("automationStats", {});
     assert.deepEqual(stats, { on: 0, sent: 0, clicks: 0 });
+  });
+});
+
+// A website hook from the catalog plugin site-hooks starts a flow each time
+// it is sent (issue #344), only for people who typed their email.
+describe("automations: a website hook as the trigger", () => {
+  let key: string;
+  let flowId: string;
+  const call = async (body: Record<string, unknown>) => {
+    const r = (await t.k.post("/test/public-loopback", { path: "/_os/h/site-hooks/guide-download", method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body) })).body;
+    const text = Buffer.from(r.body, "base64").toString("utf8");
+    assert.equal(r.status, 200, text);
+    return JSON.parse(text);
+  };
+  const mails = async (to: string) =>
+    ((await t.k.get("/test/fake-core/log?plugin=automations")).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND" && e.args[0].to === to);
+  const runs = async () => (await t.k.get(`/test/flow-runs?item=${flowId}`)).body.runs as { contact_id: string; state: string }[];
+
+  before(async () => {
+    const r = await t.A.post("/catalog/site-hooks/request", {}, t.owner);
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal((await t.decide(r.body.ticket.approvalId, "approve")).status, 200);
+    const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
+    assert.equal(k.status, 201, JSON.stringify(k.body));
+    key = k.body.secret;
+    await save("site-hooks.hook", "Guide download", { status: "Live", slug: "guide-download", access: "With a key, from your site's server", consentText: "Send me the newsletter.", trigger: "Guide download" });
+    flowId = await save(FLOW, "Guide follow-up", {
+      trigger: { event: "site-hooks.received", filter: "Guide download" },
+      flow: { steps: [{ id: "hello", send: { template: ids.template }, next: "done" }, { id: "done", end: true }] },
+    });
+  });
+
+  test("the flowchart says it in plain words, and asking for approval keeps it to people who typed their email", async () => {
+    const g = await t.act("flowGraph", { id: flowId });
+    assert.equal(g.trigger.title, `When a website hook "Guide download" is received`);
+    const r = await t.act("askFlow", { id: flowId }, t.owner);
+    const thing = await t.A.get(`/store/${FLOW}/${flowId}`, t.owner);
+    const trig = thing.body.thing.data.trigger;
+    assert.deepEqual(trig.kind === "untrusted_data" ? trig.value : trig, { event: "site-hooks.received", filter: { trigger: ["Guide download"], emailTyped: true } });
+    const card = (await t.approvals()).find((a) => a.approvalId === r.approvalId);
+    assert.match(JSON.stringify(card), /emailTyped/);
+    const d = await t.decide(r.approvalId, "approve");
+    assert.equal(d.status, 200, JSON.stringify(d.body));
+  });
+
+  test("each submission sends the flow's email once to the hook's contact; a phone-only submission sends nothing", async () => {
+    const phoneOnly = await t.saveContact({ name: "Phone Person", email: "phone.person@example.com", phone: "+12025550191", consent: true });
+    const p = await call({ phone: "+12025550191", consent: "on" });
+    assert.equal(p.contactId, phoneOnly);
+    const first = await call({ email: "hook.reader@example.com", consent: "on" });
+    assert.equal(first.consent, "recorded");
+    await t.until("the first email", async () => (await mails("hook.reader@example.com")).length === 1);
+    await t.until("the run to end", async () => (await runs()).every((x) => x.state !== "running"));
+    // The same person again: the flow starts again (no reentry rule), one more email.
+    await call({ email: "hook.reader@example.com" });
+    await t.until("the second email", async () => (await mails("hook.reader@example.com")).length === 2);
+    assert.equal((await runs()).filter((x) => x.contact_id === first.contactId).length, 2);
+    // The phone-only submission matched a contact whose email nobody typed: no run, no email.
+    assert.equal((await runs()).filter((x) => x.contact_id === phoneOnly).length, 0);
+    assert.equal((await mails("phone.person@example.com")).length, 0);
   });
 });
