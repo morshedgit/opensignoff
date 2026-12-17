@@ -165,7 +165,36 @@ export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpCon
 
 // The checks and the send, with the answer as it came: gatewayFetch reads it
 // as text, MEDIA.import (media.ts) as a file. `url` is the prepared URL.
-export async function gatewayResponse(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env)): Promise<{ res: Response; url: string }> {
+// Issue #351: a backup destination's transfer. The same checks, a body of
+// bytes or text (the encrypted backup, or the destination's own JSON), and
+// the answer as text or bytes. Only HTTP.transfer calls it, inside a backup
+// call of an approved destination (stubs.ts).
+export const TRANSFER_MAX_BYTES = 32 * 1024 * 1024;
+export type TransferRequest = Omit<GatewayRequest, "body"> & { body?: string | Uint8Array | ArrayBuffer; response?: "text" | "bytes" };
+export async function gatewayTransfer(env: KernelEnv, plugin: string, http: HttpConfig | null, req: TransferRequest): Promise<{ status: number; headers: Record<string, string>; body?: GatewayResponse["body"]; bytes?: Uint8Array }> {
+  if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(req?.method)) throw new Error("method must be GET, POST, PUT, PATCH or DELETE");
+  const raw = req.body;
+  let body: string | Uint8Array | undefined;
+  if (raw === undefined || typeof raw === "string") body = raw;
+  else if (raw instanceof Uint8Array) body = raw;
+  else if (raw instanceof ArrayBuffer) body = new Uint8Array(raw);
+  else throw new Error("body must be text or bytes");
+  const size = typeof body === "string" ? body.length * 3 : (body?.length ?? 0);
+  if (size > TRANSFER_MAX_BYTES) throw new Error(`a transfer body is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
+  const { res } = await gatewayResponse(env, plugin, http, { url: req.url, method: req.method, headers: req.headers, credential: req.credential }, undefined, gatewayTimeoutMs(env), body);
+  const headers: Record<string, string> = {};
+  res.headers.forEach((v, k) => {
+    if (k !== "set-cookie") headers[k] = v;
+  });
+  if (req.response === "bytes") {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > TRANSFER_MAX_BYTES) throw new Error(`a transfer answer is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
+    return { status: res.status, headers, bytes };
+  }
+  return { status: res.status, headers, body: { kind: "untrusted_text", text: await res.text(), source: "http" } };
+}
+
+export async function gatewayResponse(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env), rawBody?: string | Uint8Array): Promise<{ res: Response; url: string }> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
@@ -185,6 +214,6 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
     target = `${local}${url.pathname}${url.search}`;
     headers.set("x-test-original-host", host);
   }
-  const res = await fetch(target, { method: prepared.method, headers, body: prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  const res = await fetch(target, { method: prepared.method, headers, body: rawBody ?? prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
   return { res, url: prepared.url };
 }

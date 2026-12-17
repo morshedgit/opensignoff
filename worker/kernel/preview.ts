@@ -493,6 +493,11 @@ export class PreviewHttpStub extends PreviewStub {
     const { host: _host, ...prepared } = prepareRequest(this.ctx.props.plugin, this.ctx.props.http, request);
     return this.op("HTTP", "send", [{ ...prepared, purpose: request?.purpose }]);
   }
+  // Issue #351: a preview never runs a backup handler, and nothing leaves it.
+  transfer(_request: unknown): Promise<never> {
+    allow(this.ctx.props, "HTTP", "transfer");
+    return Promise.reject(new Error("HTTP.transfer is not available in a preview: nothing leaves the preview"));
+  }
 }
 
 // STORE in a preview reads nothing real and writes nothing; the

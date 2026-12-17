@@ -23,10 +23,13 @@
 
 export const BACKUP_FORMAT = 1;
 export const KEY_PREFIX = "osbk1_";
-// What a part holds before gzip, at most. Records are added until a part
-// passes this; a file is cut into slices of FILE_SLICE bytes.
+// What a part holds before gzip: records are added until a part passes
+// PART_TARGET, so a part is at most that plus one record (a page of rows of
+// about 1 MiB, or one file slice). A file is cut into slices of FILE_SLICE
+// bytes: a restore puts a file of several slices back with an R2 multipart
+// upload, whose parts must all be one size of at least 5 MiB but the last.
 export const PART_TARGET = 4 * 1024 * 1024;
-export const FILE_SLICE = 2 * 1024 * 1024;
+export const FILE_SLICE = 5 * 1024 * 1024;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -110,7 +113,7 @@ export async function wrapKey(raw: Uint8Array, ownerPublicKey: string, backupId:
   const owner = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "X25519", x: ownerPublicKey }, X25519, true, []);
   const eph = (await crypto.subtle.generateKey(X25519, true, ["deriveBits"])) as CryptoKeyPair;
   const epk = ((await crypto.subtle.exportKey("jwk", eph.publicKey)) as JsonWebKey).x!;
-  const shared = await crypto.subtle.deriveBits({ name: "X25519", public: owner } as unknown as AlgorithmIdentifier, eph.privateKey, 256);
+  const shared = await crypto.subtle.deriveBits({ name: "X25519", public: owner } as never, eph.privateKey, 256);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(`opensignoff-backup|key|${backupId}`) }, await kek(shared, epk, ownerPublicKey), raw);
   return { epk, iv: b64url(iv), data: b64url(new Uint8Array(data)) };
@@ -120,7 +123,7 @@ export async function wrapKey(raw: Uint8Array, ownerPublicKey: string, backupId:
 export async function unwrapKey(wrapped: WrappedKey, privateKey: CryptoKey, ownerPublicKey: string, backupId: string): Promise<Uint8Array> {
   try {
     const eph = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "X25519", x: wrapped.epk }, X25519, true, []);
-    const shared = await crypto.subtle.deriveBits({ name: "X25519", public: eph } as unknown as AlgorithmIdentifier, privateKey, 256);
+    const shared = await crypto.subtle.deriveBits({ name: "X25519", public: eph } as never, privateKey, 256);
     const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(wrapped.iv), additionalData: enc.encode(`opensignoff-backup|key|${backupId}`) }, await kek(shared, wrapped.epk, ownerPublicKey), fromB64url(wrapped.data));
     return new Uint8Array(raw);
   } catch {
@@ -151,7 +154,7 @@ export async function open(raw: Uint8Array, backupId: string, index: number | "m
 }
 
 async function through(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-  const out = new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(stream));
+  const out = new Response(new Response(bytes).body!.pipeThrough(stream));
   return new Uint8Array(await out.arrayBuffer());
 }
 export const gzip = (b: Uint8Array) => through(b, new CompressionStream("gzip"));
@@ -188,7 +191,8 @@ export async function openManifest(raw: Uint8Array, h: ManifestHeader): Promise<
 // FNV-1a hash of each row's canonical JSON (or each file slice), as decimal:
 // order does not matter, so a section read in pages across many runs of the
 // cron adds up the same, and the restored copy is read back and compared.
-export type Tally = { rows: number; sum: string; bytes?: number };
+// `missing`: a file version whose bytes were not in storage when it was read.
+export type Tally = { rows: number; sum: string; bytes?: number; missing?: boolean };
 export type SectionKey = string;
 
 export type BackupManifest = {

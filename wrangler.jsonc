@@ -22,7 +22,14 @@
   // object per file under files/<id>. Like the database, it is found by
   // name, and Wrangler creates it on the first deploy when it is missing
   // (R2 must be enabled on the account once).
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "opensignoff-files" }],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "opensignoff-files" }
+    // Issue #351: the built-in backup destination (docs/kernel.md section
+    // 33, docs/deploy.md). Off by default; to use it, create a bucket and
+    // uncomment, with the bucket's name. It must be in the same Cloudflare
+    // account: a Worker binding cannot reach another account's bucket.
+    // , { "binding": "BACKUP_BUCKET", "bucket_name": "opensignoff-backups" }
+  ],
   // Values are never committed. VAULT_KEY: base64 of 32 random bytes (the
   // vault's AES-256-GCM key). SETUP_TOKEN: one-time token for the first
   // Owner. Tests pass both through scripts/harness.ts.

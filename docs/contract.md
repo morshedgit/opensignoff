@@ -216,6 +216,7 @@ The consent text below is what the install and update screens show, word for wor
 - `media.write` (no stub; implies `media.read`; added since 0.7, issue #297). **Edit your files.** Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files. Needed by a `file.editor` (section 6b).
 - `gate.publish` (`GATE`: `publish`, `unpublish`; needs approval). **Publish pages on your site (with your approval).** Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts.
 - `inbound.receive` (no stub; added since 0.7, issue #341). **Receive calls from outside.** Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here.
+- `backup.destination` (`HTTP`: `transfer`; needs `http.allowedHosts` and an Owner's approval of the destination; added since 0.7, issue #351). **Store your encrypted backups.** Store the workspace's backups at its listed web addresses, once an Owner approves it as the backup destination. It gets only encrypted files it cannot read, and can upload, list, download and delete its own backups there. After that one approval, scheduled backups go without asking; a change of its addresses or of where it stores them needs approval again. See section 7c.
 
 ### Core events
 
@@ -350,9 +351,27 @@ export default {
 ```
 
 - A plain object, default-exported. The kernel wraps it in its own Durable Object class and runs it as the plugin's facet. The keys of `actions`, `events` and `crons` match the manifest.
-- `ctx.env` holds the granted stubs; `ctx.sql` is the plugin's own SQLite database; `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`, `inbound`); `ctx.actor` is the signed-in user when there is one.
+- `ctx.env` holds the granted stubs; `ctx.sql` is the plugin's own SQLite database; `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`, `inbound`, `backup`); `ctx.actor` is the signed-in user when there is one.
 - `ctx.env` is minted for one call. Await every stub call before the handler returns, and never keep a stub for later; the kernel refuses a stub whose call has ended. A call may use its stubs for at most 5 minutes.
 - `approvalDecided` is called when a ticket this plugin caused is decided. An approved ticket can still fail when the kernel performs it: check `result.value.ok`, not only the state.
+
+## 7c. Backup destinations (added since 0.7, issue #351)
+
+The kernel makes every backup itself (docs/kernel.md section 33); a plugin can only carry the sealed archive somewhere. A plugin with `backup.destination` exports `backup` next to `actions`, with exactly `put`, `get`, `list` and `delete` (`BackupHandlers` in `types.ts`); the install refuses a bundle with the scope and without them, or with them and without the scope.
+
+```ts
+backup: {
+  async put({ target, name, data }, ctx) { /* data: Uint8Array, encrypted */ },
+  async get({ target, name }, ctx) { /* return the bytes, or null */ },
+  async list({ target, prefix }, ctx) { /* return names under prefix */ },
+  async delete({ target, name }, ctx) { /* remove one object */ },
+},
+```
+
+- **Only the kernel calls them**, with `ctx.origin` `backup`, after an Owner approved this plugin as the destination (a `kernel.backup` ticket: the plugin, its version, the `target` and its `http.allowedHosts` as frozen). After that, scheduled backups, retention's deletes, a restore's reads and the monthly self-check call them without asking again. An upgrade that changes the allowed hosts, or a new target or plugin, ends that approval until an Owner approves again.
+- **`name`** is `<backup id>/manifest.json` or `<backup id>/part-NNNNNN.bin`. `target` is the place the Owner typed (a folder name, say); the plugin decides what it means. `data` is encrypted with a key the workspace does not hold; the plugin cannot read it.
+- **`HTTP.transfer(request)`** works only inside these handlers: the gateway's checks (https, a host in `http.allowedHosts`, no redirect, 30 seconds, a connected credential in its header), a body of text or bytes up to 32 MiB, and the answer as text or, with `response: "bytes"`, as bytes. No ticket. Anywhere else it throws.
+- A part is at most about 4 MiB before compression, so one `put` stays well inside a call's limits.
 
 ## 7b. Calls from outside (added since 0.7, issue #341)
 
@@ -413,6 +432,7 @@ Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle tha
 - Issue #277, optional, so every valid bundle and theme stays valid: the theme's `mode`, `warning`, `canvas` and `borderStrong` colours, `buttons.primary`, `density`, `tracking`, `numbers` and `radiusSmall` (section 3), and the `--os-*` variables they set in every View frame. A kernel of v0.10.0 or earlier refuses a theme that uses them (an unknown theme field).
 - Issue #342, optional, so every valid bundle stays valid: the scope `crm.consent.write` (section 4, implies `crm.contacts.write`) and `CRM.recordConsent` and `CRM.withdrawConsent` (section 5), with the types `ConsentRecordInput`, `ConsentWithdrawInput`, `ConsentRecordResult` and `CrmConsentWrite`. The scope was removed in 0.6 (section 12, "What 0.6 changed") and comes back under the core's consent rules. A kernel without this addition refuses a bundle that uses it.
 - Issue #341, optional, so every valid bundle stays valid: the manifest field `inbound`, the scope `inbound.receive` (sections 3 and 4), calls from outside at `/_os/h/<name>/<rest>` (section 7b), the types `InboundRequest` and `InboundAnswer`, and `ctx.origin` `inbound`. A kernel without this addition refuses a bundle that uses them.
+- Issue #351, optional, so every valid bundle stays valid: the scope `backup.destination` with `HTTP.transfer` (section 4), the `backup` handlers `put`, `get`, `list` and `delete` (section 7c), the types `BackupHandlers`, `BackupTransfer`, `BackupTransferRequest` and `BackupTransferResponse`, and `ctx.origin` `backup`. A kernel without this addition refuses a bundle that uses them.
 
 ### What 0.7 adds
 

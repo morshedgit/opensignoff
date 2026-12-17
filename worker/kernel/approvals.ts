@@ -24,6 +24,7 @@ import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./p
 import { database } from "./schema.ts";
 import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, sendApprovalsAfter, standingOf, type ItemTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
+import { destinationPayload, performDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 
@@ -224,6 +225,30 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     this.ctx.storage.sql.exec(
       "UPDATE approvals SET requested_by = json_extract(request, '$.requestedBy.userId') WHERE requested_by IS NULL AND plugin = 'core' AND json_type(request, '$.requestedBy.userId') = 'text'",
     );
+  }
+
+  // Issue #351 (backups.ts): the tickets for a backup, a page at a time by
+  // rowid, every column; and a restore's rows, added to what is here.
+  backupPage(after: number, limit: number): { cols: string[]; rows: unknown[][]; next: number | null } {
+    const cursor = this.ctx.storage.sql.exec("SELECT rowid AS _os_rowid, * FROM approvals WHERE rowid > ? ORDER BY rowid LIMIT ?", after, limit);
+    const cols = cursor.columnNames.slice(1);
+    const raw = [...cursor.raw()];
+    return { cols, rows: raw.map((r) => r.slice(1)), next: raw.length < limit ? null : (raw[raw.length - 1][0] as number) };
+  }
+  restoreRows(cols: string[], rows: unknown[][]): number {
+    const known = new Set(this.ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(approvals)").toArray().map((c) => c.name));
+    const bad = cols.find((c) => !known.has(c));
+    if (bad) throw new Error(`the approvals in the backup have a column this version does not know: ${bad}`);
+    const stmt = `INSERT OR IGNORE INTO approvals (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
+    let n = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const r of rows) n += this.ctx.storage.sql.exec(stmt, ...(r as SqlStorageValue[])).rowsWritten > 0 ? 1 : 0;
+    });
+    return n;
+  }
+  // Tickets other than the given scopes (a restore's "empty workspace").
+  countExcept(scopes: string[]): number {
+    return this.ctx.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM approvals WHERE scope NOT IN (${scopes.map(() => "?").join(", ") || "''"})`, ...scopes).one().n;
   }
 
   // Test routes only (issue #31): resets this object, so the next call runs
@@ -666,6 +691,9 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
       return senderPayload(env, req as unknown as SenderRequest);
+    // Issue #351: a backup destination to approve once.
+    case "kernel.backup":
+      return destinationPayload(env, a);
     case "http.write":
       return { kind: "http_send", request: req };
     case "approvals.request":
@@ -823,6 +851,8 @@ const PERFORMERS: Record<string, Performer> = {
   [UNINSTALL_SCOPE]: async (env, a) => performUninstall(env, a),
   // Issue #258: the sender identity is added (senders.ts).
   [SENDER_SCOPE]: async (env, a) => performSenderAdd(env, a),
+  // Issue #351: the backup destination becomes active (backups.ts).
+  "kernel.backup": async (env, a) => performDestination(env, a),
   // The decision is the outcome; there is nothing to perform.
   "approvals.request": async () => ({ ok: true }),
   // The ticket's own document becomes the live page at its path.

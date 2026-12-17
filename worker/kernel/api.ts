@@ -78,6 +78,7 @@ import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, saveThing, ThingError, type StoreActor } from "./things.ts";
 
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
+import { BackupInputError, backupOverview, backupsAtDestination, createKey as createBackupKey, requestDestination, runView, setSettings, startBackup, startDryRun, startRestore, stepBackups } from "./backups.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -1531,6 +1532,54 @@ route("POST", "/settings/sending", OWNER, async (c) => {
     if (err instanceof SendingInputError) return apiError(400, "input.invalid", err.message);
     throw err;
   }
+});
+
+// Issue #351: backups (backups.ts, docs/kernel.md section 33). Owner only.
+async function backupCall(c: C, fn: () => Promise<Response>): Promise<Response> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof BackupInputError) return apiError(err.status as 400, err.code, err.message);
+    throw err;
+  }
+}
+// A run that was started takes its first step at once; the cron goes on.
+const stepSoon = (c: C) => (c.executionCtx as unknown as ExecutionContext).waitUntil(stepBackups(c.env).catch((err) => console.error(`backup step failed: ${errorMessage(err)}`)));
+
+route("GET", "/backups", OWNER, async (c) => c.json(await backupOverview(c.env)));
+route("POST", "/backups/key", OWNER, (c) => backupCall(c, async () => c.json(await createBackupKey(c.env, c.get("user").id, c.get("body").replace === true))));
+route("POST", "/backups/settings", OWNER, (c) =>
+  backupCall(c, async () => {
+    await setSettings(c.env, c.get("body"), c.get("user").id);
+    return c.json(await backupOverview(c.env));
+  }),
+);
+route("POST", "/backups/destination", OWNER, (c) => backupCall(c, async () => c.json(await requestDestination(c.env, c.get("body"), c.get("user").id))));
+route("POST", "/backups/run", OWNER, (c) =>
+  backupCall(c, async () => {
+    const id = await startBackup(c.env, { trigger: "manual", userId: c.get("user").id, selfCheck: c.get("body").selfCheck === true });
+    stepSoon(c);
+    return c.json({ runId: id });
+  }),
+);
+route("GET", "/backups/available", OWNER, (c) => backupCall(c, async () => c.json({ backups: await backupsAtDestination(c.env) })));
+route("POST", "/backups/dry-run", OWNER, (c) =>
+  backupCall(c, async () => {
+    const id = await startDryRun(c.env, c.get("body"), c.get("user").id);
+    stepSoon(c);
+    return c.json({ runId: id });
+  }),
+);
+route("POST", "/backups/restore", OWNER, (c) =>
+  backupCall(c, async () => {
+    const id = await startRestore(c.env, c.get("body"), c.get("user").id);
+    stepSoon(c);
+    return c.json({ runId: id });
+  }),
+);
+route("GET", "/backups/runs/:id", OWNER, async (c) => {
+  const r = await runView(c.env, c.req.param("id")!);
+  return r ? c.json({ run: r }) : apiError(404, "backup.run_unknown", "No such backup run.");
 });
 
 // `consent` is the decision a send relies on. `stops` (issue #218, for the

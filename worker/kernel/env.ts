@@ -19,6 +19,10 @@ export interface KernelEnv {
   // R2: the workspace's files, one object per file (media.ts, issue #262).
   // Absent: nothing can be uploaded, imported or served (fails closed).
   FILES?: R2Bucket;
+  // Issue #351: the built-in backup destination, an R2 bucket the Owner
+  // binds in the deploy config (docs/deploy.md). Absent: only a plugin with
+  // backup.destination can hold backups.
+  BACKUP_BUCKET?: R2Bucket;
   // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
   // VAULT_KEY: base64 of 32 random bytes, the AES-256-GCM key of the vault.
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.
@@ -99,6 +103,7 @@ export const KERNEL_ENV_NAMES = [
   "EVENT_DELIVERY",
   "DB",
   "FILES",
+  "BACKUP_BUCKET",
   "VAULT_KEY",
   "SETUP_TOKEN",
   "PUBLIC_ORIGIN",

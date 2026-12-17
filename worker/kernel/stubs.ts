@@ -38,7 +38,7 @@ import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
-import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
+import { gatewayFetch, gatewayTransfer, prepareRequest, type GatewayRequest, type HttpConfig, type TransferRequest } from "./gateway.ts";
 import { askItem, itemStatus, queueSend, sendUnder } from "./sends.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
@@ -80,6 +80,10 @@ export type StubProps = {
   // Issue #342: who the call is for, when it may record consent
   // (consentCallerOf below); absent otherwise.
   consentCaller?: ConsentCaller;
+  // Issue #351: set only on the stubs of a destination plugin's backup
+  // handler (PluginSupervisor.callBackup), which the kernel runs for an
+  // approved destination. HTTP.transfer works only then.
+  backupCall?: true;
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has
@@ -381,6 +385,15 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       request: { ...prepared, purpose: request.purpose },
       runBy: this.ctx.props.actor ?? this.ctx.props.startedBy ?? null,
     });
+  }
+  // Issue #351 (backup.destination): a request to the plugin's declared
+  // hosts with the gateway's checks and credentials, a body of bytes, and no
+  // ticket. Only inside a backup handler the kernel runs for the approved
+  // destination (backups.ts checked the approval before the call).
+  async transfer(request: TransferRequest) {
+    await admit(this.env, this.ctx.props, "HTTP", "transfer");
+    if (this.ctx.props.backupCall !== true) throw new Error("HTTP.transfer works only inside a backup handler the kernel runs (put, get, list, delete)");
+    return gatewayTransfer(this.env, this.ctx.props.plugin, this.ctx.props.http, request);
   }
 }
 

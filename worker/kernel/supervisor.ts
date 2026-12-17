@@ -31,9 +31,21 @@ import type { InboundRequest } from "../../contract/v0/types.ts";
 import { callLimitMs, consentCallerOf, refusedCallError, STUB_CLASSES, type CallState, type ConsentCaller, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_MADE_ID, PREVIEW_STUB_CLASSES, previewContactExists, previewFileExists, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
-import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
+import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type DumpPage, type FacetApi, type PluginShape, type SchemaRow } from "./wrapper.ts";
 
 const FACET = "app";
+// Issue #351: the handlers of a backup destination, sorted.
+export const BACKUP_HANDLERS = ["delete", "get", "list", "put"] as const;
+
+// What a backup keeps of a supervisor: its install, kept versions, applied
+// migrations and the record of an uninstall that keeps the data. Never the
+// compiled code (a restore compiles again) or a preview.
+export type SupervisorState = {
+  install: { name: string; version: string; bundle: string; hash: string; installed_at: string } | null;
+  versions: { hash: string; version: string; bundle: string; installed_at: string; code_migrations: string | null }[];
+  migrations: { name: string; sha256: string; applied_at: string }[];
+  uninstalled: { name: string; version: string; hash: string; uninstalled_at: string; delete_after: string } | null;
+};
 export const COMPAT_DATE = "2026-11-25";
 
 type InstalledRow = { name: string; version: string; bundle: string; hash: string; installed_at: string };
@@ -223,6 +235,15 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   #row(): InstalledRow | null {
     return this.ctx.storage.sql.exec<InstalledRow>("SELECT * FROM _os_install WHERE id = 1").toArray()[0] ?? null;
+  }
+
+  // The kept version of an uninstalled plugin, as an install row, for the
+  // facet's code only (issue #351).
+  #keptRow(): InstalledRow | null {
+    const k = this.#kept();
+    if (!k) return null;
+    const v = this.ctx.storage.sql.exec<{ bundle: string; installed_at: string }>("SELECT bundle, installed_at FROM _os_versions WHERE hash = ?", k.hash).toArray()[0];
+    return v ? { name: k.name, version: k.version, bundle: v.bundle, hash: k.hash, installed_at: v.installed_at } : null;
   }
 
   #kept(): KeptData | null {
@@ -793,6 +814,79 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Backups (issue #351, backups.ts). The kernel reads and restores this
+  // supervisor's records and the plugin's database page by page; a
+  // destination plugin's handlers run with stubs that may transfer.
+  // ---------------------------------------------------------------------
+
+  backupState(): SupervisorState {
+    const sql = this.ctx.storage.sql;
+    if (this.#preview()) return { install: null, versions: [], migrations: [], uninstalled: null };
+    return {
+      install: sql.exec<NonNullable<SupervisorState["install"]>>("SELECT name, version, bundle, hash, installed_at FROM _os_install WHERE id = 1").toArray()[0] ?? null,
+      versions: sql.exec<SupervisorState["versions"][number]>("SELECT hash, version, bundle, installed_at, code_migrations FROM _os_versions ORDER BY installed_at, hash").toArray(),
+      migrations: sql.exec<SupervisorState["migrations"][number]>("SELECT name, sha256, applied_at FROM _os_migrations ORDER BY name").toArray(),
+      uninstalled: sql.exec<NonNullable<SupervisorState["uninstalled"]>>("SELECT name, version, hash, uninstalled_at, delete_after FROM _os_uninstalled WHERE id = 1").toArray()[0] ?? null,
+    };
+  }
+
+  // The plugin's database: its schema, and one page of a table. Null when
+  // there is no database to read (no install and nothing kept).
+  async backupSchema(): Promise<SchemaRow[] | null> {
+    if (!this.#row() && !this.#keptRow()) return null;
+    return this.#facet().osDumpSchema();
+  }
+  async backupDump(table: string, after: number, limit: number, maxBytes: number): Promise<DumpPage> {
+    return this.#facet().osDump(table, after, limit, maxBytes);
+  }
+
+  // A restore into a workspace where this plugin has nothing: the records
+  // first, then the schema of its database. Refused when anything is here.
+  async restoreState(state: SupervisorState, schema: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+    let out: { ok: true } | { ok: false; error: string } = { ok: true };
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const sql = this.ctx.storage.sql;
+      const busy = sql.exec<{ n: number }>("SELECT (SELECT COUNT(*) FROM _os_install) + (SELECT COUNT(*) FROM _os_uninstalled) + (SELECT COUNT(*) FROM _os_preview) AS n").one().n;
+      if (busy > 0) {
+        out = { ok: false, error: "this plugin already has an install or kept data here" };
+        return;
+      }
+      this.ctx.facets.delete(FACET);
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("DELETE FROM _os_migrations");
+        sql.exec("DELETE FROM _os_versions");
+        sql.exec("DELETE FROM _os_code");
+        for (const v of state.versions) sql.exec("INSERT INTO _os_versions (hash, version, bundle, installed_at, code_migrations) VALUES (?, ?, ?, ?, ?)", v.hash, v.version, v.bundle, v.installed_at, v.code_migrations);
+        for (const m of state.migrations) sql.exec("INSERT INTO _os_migrations (name, sha256, applied_at) VALUES (?, ?, ?)", m.name, m.sha256, m.applied_at);
+        const i = state.install;
+        if (i) sql.exec("INSERT INTO _os_install (id, name, version, bundle, hash, installed_at) VALUES (1, ?, ?, ?, ?, ?)", i.name, i.version, i.bundle, i.hash, i.installed_at);
+        const u = state.uninstalled;
+        if (u) sql.exec("INSERT INTO _os_uninstalled (id, name, version, hash, uninstalled_at, delete_after) VALUES (1, ?, ?, ?, ?, ?)", u.name, u.version, u.hash, u.uninstalled_at, u.delete_after);
+      });
+      this.#loaded = null;
+      if (state.uninstalled) await this.ctx.storage.setAlarm(Math.max(Date.parse(state.uninstalled.delete_after), Date.now() + 1000));
+      try {
+        if (schema.length) await this.#facet().osLoad(schema, null, [], []);
+      } catch (err) {
+        out = { ok: false, error: `its database schema could not be created: ${errorMessage(err)}` };
+      }
+    });
+    return out;
+  }
+  async restoreRows(table: string, cols: string[], rows: unknown[][]): Promise<void> {
+    await this.#facet().osLoad(null, table, cols, rows);
+  }
+
+  // One backup handler of a destination plugin (put, get, list, delete),
+  // with stubs whose HTTP.transfer works for this call alone.
+  async callBackup(op: (typeof BACKUP_HANDLERS)[number], input: unknown): Promise<unknown> {
+    const m = this.#current()?.manifest;
+    if (!m || !effectiveScopes(m.scopes).includes("backup.destination")) throw new Error("the plugin is not installed or does not hold backup.destination");
+    if (!BACKUP_HANDLERS.includes(op)) throw new Error(`no backup handler ${op}`);
+    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, false, undefined, null, true)));
+  }
+
   // Issue #296: an experience frame's code, with the facts the frame needs.
   // Null when the plugin or the experience is not installed.
   experience(id: string): { name: string; displayName: string; decl: ExperienceDecl; code: string } | null {
@@ -905,7 +999,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return this.ctx.facets.get(FACET, async () => {
       let worker = this.#next;
       if (!worker) {
-        const row = this.#row();
+        // Issue #351: a backup reads the kept database of an uninstalled
+        // plugin with the code of the version it was uninstalled at. Nothing
+        // else reaches the facet without an install (every call checks it).
+        const row = this.#row() ?? this.#keptRow();
         if (!row) throw new Error("plugin is not installed");
         const bundle = JSON.parse(row.bundle) as Bundle;
         const stored = this.ctx.storage.sql.exec<{ code: string }>("SELECT code FROM _os_code WHERE hash = ?", row.hash).toArray()[0];
@@ -976,7 +1073,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // `inbound` (issue #341): the call is a call from outside to the inbound
   // action, let in by a key or as a public call; the stubs carry
   // invokedBy "inbound" and inboundAuth.
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: "key" | "public" | null = null): Record<string, unknown> {
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: "key" | "public" | null = null, backup = false): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -1004,6 +1101,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           ...(startedBy ? { startedBy } : {}),
           ...(inbound ? { invokedBy: "inbound" as const, inboundAuth: inbound } : {}),
           ...(consentCaller ? { consentCaller } : {}),
+          ...(backup ? { backupCall: true as const } : {}),
           call,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },
@@ -1045,5 +1143,10 @@ function shapeProblem(manifest: Manifest, shape: PluginShape): string | null {
   const crons = (manifest.crons ?? []).map((c) => c.name).sort();
   const cronHandlers = shape.crons ?? [];
   if (crons.join(",") !== [...cronHandlers].sort().join(",")) return `worker.ts crons handlers (${cronHandlers.join(", ")}) do not match manifest crons (${crons.join(", ")})`;
+  // Issue #351: a backup destination has exactly put, get, list and delete.
+  const backup = [...(shape.backup ?? [])].sort().join(",");
+  if (effectiveScopes(manifest.scopes).includes("backup.destination")) {
+    if (backup !== BACKUP_HANDLERS.join(",")) return `worker.ts must export backup handlers ${BACKUP_HANDLERS.join(", ")} for the scope backup.destination (it has: ${backup || "none"})`;
+  } else if (backup !== "") return "worker.ts exports backup handlers but the manifest does not hold backup.destination";
   return null;
 }

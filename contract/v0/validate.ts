@@ -859,9 +859,10 @@ function checkManifest(m: Manifest, add: Add): void {
 
   // HTTP: the allowlist and the scope come together.
   // media.import (issue #262) copies files only from the same allowed hosts.
-  const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import");
-  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write and media.import need http.allowedHosts");
-  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write and media.import");
+  // backup.destination (issue #351) uploads only to them too.
+  const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import") || scopes.has("backup.destination");
+  if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write, media.import and backup.destination need http.allowedHosts");
+  if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write, media.import and backup.destination");
   for (const [i, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
       if (!m.http!.allowedHosts.some((allowed) => hostCovers(allowed, host))) {

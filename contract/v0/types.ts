@@ -537,6 +537,46 @@ export interface HttpWrite {
   send(request: HttpSendRequest): Promise<ApprovalTicket>;
 }
 
+// backup.destination (added since 0.7, issue #351). A request to the
+// manifest's allowed hosts with the gateway's checks and a connected
+// credential, a body of text or bytes (at most 32 MiB), and the answer as
+// text or, with `response: "bytes"`, as bytes. No ticket: it works only
+// inside the plugin's `backup` handlers, which the kernel runs after an Owner
+// approved the plugin as the backup destination. Anywhere else it throws.
+export interface BackupTransferRequest {
+  readonly url: string;
+  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  readonly headers?: Record<string, string>;
+  readonly body?: string | Uint8Array;
+  readonly credential?: string;
+  readonly response?: "text" | "bytes";
+}
+export interface BackupTransferResponse {
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  // Set when `response` is "text" (the default).
+  readonly body?: UntrustedText;
+  // Set when `response` is "bytes".
+  readonly bytes?: Uint8Array;
+}
+export interface BackupTransfer {
+  transfer(request: BackupTransferRequest): Promise<BackupTransferResponse>;
+}
+
+// What a destination plugin exports as `backup` (added since 0.7, issue
+// #351). The kernel calls these with origin "backup" and nothing else
+// does. `target` is the place the Owner approved (a folder name, say);
+// `name` is "<backup id>/manifest.json" or "<backup id>/part-NNNNNN.bin".
+// The bytes are encrypted: the plugin cannot read them. `list` returns the
+// names under `prefix` ("" for every backup); `get` returns null when there
+// is no such object.
+export interface BackupHandlers<S extends ScopeName> {
+  put(input: { readonly target: string; readonly name: string; readonly data: Uint8Array }, ctx: PluginContext<S>): Promise<void>;
+  get(input: { readonly target: string; readonly name: string }, ctx: PluginContext<S>): Promise<Uint8Array | null>;
+  list(input: { readonly target: string; readonly prefix: string }, ctx: PluginContext<S>): Promise<string[]>;
+  delete(input: { readonly target: string; readonly name: string }, ctx: PluginContext<S>): Promise<void>;
+}
+
 // core.activity (activity.report, contract 0.7 addition): one status record
 // per piece of longer work, shown on the item it is for and on the Activity
 // screen, and readable over MCP. An action whose work takes longer than
@@ -701,6 +741,9 @@ export interface ScopeBindings {
   // Added since 0.7 (issue #341): no stub; the kernel calls the manifest's
   // inbound action with an InboundRequest.
   "inbound.receive": {};
+  // Added since 0.7 (issue #351): HTTP.transfer, only inside the plugin's
+  // `backup` handlers, which the kernel runs for an approved destination.
+  "backup.destination": { HTTP: BackupTransfer };
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -743,7 +786,9 @@ export interface PluginSql {
 // "inbound" (added since 0.7, issue #341): a call from outside to the
 // manifest's inbound action, run as the system principal `inbound` with
 // only the plugin's scopes.
-export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound";
+// "backup" (added since 0.7, issue #351): the kernel runs a destination's
+// `backup` handler.
+export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup";
 
 export interface PluginContext<S extends ScopeName> {
   // Minted for this one call: await every stub call, and do not keep a stub
@@ -780,6 +825,9 @@ export interface Plugin<S extends ScopeName = never> {
   crons?: Record<string, CronHandler<S>["handle"]>;
   // Called when an approval this plugin caused is decided. No scope needed.
   approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;
+  // Added since 0.7 (issue #351): required with backup.destination, and
+  // only then.
+  backup?: BackupHandlers<S>;
 }
 
 // ---------------------------------------------------------------------------
