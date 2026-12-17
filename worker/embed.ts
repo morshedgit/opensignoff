@@ -25,14 +25,17 @@
 //
 // The standalone Worker (worker/index.ts) does not use this file.
 import { Hono } from "hono";
+import type { JsonValue } from "../contract/v0/types.ts";
 import kernelApi from "./kernel/api.ts";
 import { runKernelCron } from "./kernel/cron.ts";
 import { embeddedKernelEnv, type KernelEnv } from "./kernel/env.ts";
 import { createDispatcher, withLocalOrigin, type EmbedVars, type Handler, type LocalHosts, type ScheduledHandler } from "./kernel/host-dispatch.ts";
+import { callInbound as kernelCallInbound, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
 import { serveMcp } from "./kernel/mcp.ts";
 import { servePublic } from "./kernel/public-site.ts";
 
 export { KERNEL_CRON, SHELL_HEADERS } from "./kernel/host-dispatch.ts";
+export type { CallInboundAnswer, CallInboundOptions } from "./kernel/inbound.ts";
 
 // The env kernel code sees, made from the site's env (issue #131): OS_DB as
 // DB and so on, and nothing else (env.ts embeddedKernelEnv). The embedded
@@ -76,4 +79,18 @@ export function opensignoff<E extends EmbedVars>(options: OpensignoffOptions<E>)
     },
   });
   return { fetch: d.fetch, scheduled: d.scheduled };
+}
+
+// Issue #361: the site's own server code calls a plugin's inbound action
+// in-process, without a key, and gets the answer a key call gets (for Site
+// hooks, the receipt):
+//
+//   import { env } from "cloudflare:workers";
+//   import { callInbound } from "opensignoff/worker";
+//   const r = await callInbound(env, "site-hooks", "/contact-form", { email: "person@example.com" });
+//
+// Trust comes only from holding this deploy's env: no header or request can
+// reach this path (kernel/inbound.ts). Every other check still runs.
+export function callInbound<E extends object>(env: E, plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer> {
+  return kernelCallInbound(kernelEnv(env), plugin, path, body, options);
 }

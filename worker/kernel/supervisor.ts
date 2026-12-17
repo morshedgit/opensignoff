@@ -743,7 +743,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
-      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? (meta.inbound ?? "public") : null);
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? { auth: meta.inbound ?? "public", ...(meta.via ? { via: meta.via } : {}) } : null);
       t2 = Date.now();
       return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
     });
@@ -791,8 +791,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // held, and for a public call `public: true`. The answer is checked here
   // (inbound.ts answerOf); `ms` is the plugin's time. Never throws: a
   // refusal, a throw or a timeout comes back as a reason, with the detail
-  // for the plugin log only.
-  async callInbound(request: InboundRequest, timeoutMs: number): Promise<InboundOutcome> {
+  // for the plugin log only. `via` "same-deploy" (issue #361): inbound.ts
+  // let in a call from code in the same deploy; the request says key.
+  async callInbound(request: InboundRequest, timeoutMs: number, via?: "same-deploy"): Promise<InboundOutcome> {
     const manifest = this.#current()?.manifest;
     const decl = manifest?.inbound;
     if (!manifest || !decl || !effectiveScopes(manifest.scopes).includes("inbound.receive")) return { ok: false, reason: "unreachable", detail: "the plugin declares no inbound action, or does not hold inbound.receive" };
@@ -801,7 +802,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
     try {
-      const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind }), timeout]);
+      const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind, ...(via ? { via } : {}) }), timeout]);
       const ms = Date.now() - t0;
       if (r === "timeout") return { ok: false, reason: "timeout", detail: `the action ${decl.action} did not answer within ${timeoutMs} ms`, ms };
       if (!r.ok) return { ok: false, reason: r.status === 400 ? "input" : "failed", detail: r.errors ? `${r.error}: ${JSON.stringify(r.errors).slice(0, 1000)}` : r.error, ms };
@@ -1090,8 +1091,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // is the running call the stubs belong to (see #calls).
   // `inbound` (issue #341): the call is a call from outside to the inbound
   // action, let in by a key or as a public call; the stubs carry
-  // invokedBy "inbound" and inboundAuth.
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: "key" | "public" | null = null, backup = false): Record<string, unknown> {
+  // invokedBy "inbound" and inboundAuth, and via "same-deploy" for a call
+  // from code in the same deploy (issue #361).
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: { auth: "key" | "public"; via?: "same-deploy" } | null = null, backup = false): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -1120,7 +1122,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           cause,
           actor,
           ...(startedBy ? { startedBy } : {}),
-          ...(inbound ? { invokedBy: "inbound" as const, inboundAuth: inbound } : {}),
+          ...(inbound ? { invokedBy: "inbound" as const, inboundAuth: inbound.auth, ...(inbound.via ? { via: inbound.via } : {}) } : {}),
           ...(consentCaller ? { consentCaller } : {}),
           ...(backup ? { backupCall: true as const } : {}),
           call,

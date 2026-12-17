@@ -299,6 +299,46 @@ describe("site-hooks: a call without a key", () => {
   });
 });
 
+// Issue #361: the site's own server code in the same deploy, in-process
+// through callInbound, without a key.
+async function sameSite(path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}): Promise<{ status: number; body: any }> {
+  const r = await t.k.post("/test/inbound/same-deploy", { plugin: "site-hooks", path, body, options, embedded: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
+}
+
+describe("site-hooks: a call from the site's own code in the same deploy", () => {
+  test("needs no key, gets the receipt as a key call does, and the receipt's status", async () => {
+    const r = await sameSite("/download-request", { your_email: "same-site@example.com", name: "Sam Example", newsletter: "on" }, { idempotencyKey: "same-site-1" });
+    assert.equal(r.status, 200, JSON.stringify(r));
+    assert.equal(r.body.ok, true);
+    assert.match(r.body.receiptId, /^rcpt_[0-9a-f]{24}$/);
+    assert.equal(r.body.consent, "recorded");
+    const [c] = await contactByEmail("same-site@example.com");
+    assert.equal(c.id, r.body.contactId);
+    assert.equal((await consentOf(c.id)).valid, true);
+    const again = await sameSite("/download-request", { your_email: "same-site@example.com", name: "Sam Example", newsletter: "on" }, { idempotencyKey: "same-site-1" });
+    assert.deepEqual(again.body, r.body, "a repeat gets the stored answer");
+    const s = await sameSite(`/receipts/${r.body.receiptId}`, undefined, { method: "GET" });
+    assert.equal(s.status, 200, JSON.stringify(s));
+    assert.equal(s.body.receiptId, r.body.receiptId);
+    assert.equal(s.body.eventSent, true);
+    const line = (await t.log()).find((l) => l.kind === "inbound.call" && (l as { data?: { via?: string } }).data?.via === "same-deploy");
+    assert.ok(line, "the log marks it via same-deploy");
+  });
+
+  test("negative: a phone only still records no consent and emits emailTyped false; an off hook still refuses", async () => {
+    const r = await sameSite("/download-request", { tel: "+12025550190", newsletter: "on" });
+    assert.equal(r.status, 200, JSON.stringify(r));
+    assert.equal(r.body.consent, "not-recorded");
+    const got = await t.until("the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.body.contactId));
+    assert.equal(got.payload.emailTyped, false);
+    const off = await sameSite("/old-contact", { your_email: "off@example.com" });
+    assert.equal(off.status, 403);
+    assert.deepEqual(off.body, { error: "hook_off" });
+  });
+});
+
 describe("site-hooks: an off hook", () => {
   test("negative: refuses every call and saves nobody", async () => {
     const r = await keyed("/old-contact", { email: "late@example.com" });
@@ -317,6 +357,12 @@ describe("site-hooks: the screens", () => {
     assert.match(html, /Saves the person as a contact, records their consent to marketing email when they type their email and tick the box and tags them <em>download<\/em>, <em>guides<\/em>\./);
     assert.match(html, /Automations in the Automations plugin can start each time someone sends <em>Download request<\/em>\. Or start them when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
     assert.match(panelOf(html, "Event for automations"), /emailTyped is false and the kernel sends no email because of it/);
+    // Issue #361: the three kinds of caller, in plain words.
+    assert.match(html, /Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes\. Visitors&#39; browsers cannot: this hook takes calls from servers only\./);
+    const signup = (await t.act("hookView", { id: ids.signup })).html as string;
+    assert.match(signup, /with a key an Owner makes; and visitors&#39; browsers, without a key, only on the websites listed for this hook\./);
+    assert.match(panelOf(html, "Keys and allowed websites"), /Same site/);
+    assert.match(panelOf(html, "Example call"), /callInbound\(env, &quot;site-hooks&quot;, &quot;\/download-request&quot;/);
     assert.doesNotMatch(html, /listening for/);
     assert.doesNotMatch(html, /consentChannel|consentPurpose/);
     assert.match(html, /class="state live"><i><\/i>Live/);

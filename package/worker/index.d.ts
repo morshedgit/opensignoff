@@ -29,6 +29,22 @@ export declare function opensignoff<E extends EmbedVars>(options: OpensignoffOpt
   scheduled(controller: ScheduledController, env: E, ctx: ExecutionContext): Promise<void>;
 };
 
+// Issue #361: a plugin's inbound action, called in-process by the site's own
+// server code in the same deploy, without a key (docs/embed.md section 5.4).
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+export type CallInboundOptions = {
+  // "POST" (the default) or "GET". A GET sends no body.
+  method?: "GET" | "POST";
+  // As Idempotency-Key on a key call: a repeat within 24 hours gets the
+  // stored answer without the action running again.
+  idempotencyKey?: string;
+};
+// The answer a key call gets: status, JSON body (null when none), headers.
+export type CallInboundAnswer = { status: number; body: JsonValue; headers: Record<string, string> };
+// `env` is the Worker's own env (import { env } from "cloudflare:workers");
+// `path` is the rest of the address after /_os/h/<plugin>, such as "/contact-form".
+export declare function callInbound<E extends object>(env: E, plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer>;
+
 // The kernel's own cron expression; a site cron never runs the kernel's work.
 export declare const KERNEL_CRON: string;
 // The headers the dispatcher sets on every shell answer.

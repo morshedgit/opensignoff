@@ -30,6 +30,20 @@
 // log has the detail of each call that got in (method, path, status, time and
 // key label, never the body). Calls refused at step 2 or 3 are not logged, so
 // nobody outside can fill the log.
+//
+// Issue #361: a call from code in the same deploy (callInbound below, which
+// embedded mode exports as `callInbound` from opensignoff/worker). The site's
+// own server code runs in the same Worker, so it calls the inbound action
+// in-process, without a key. Trust comes only from holding the deploy's own
+// `env` (its D1 and Durable Object bindings), which nothing outside the
+// Worker can reach. Nothing a request carries (headers, Origin, Host,
+// cookies) selects this path: handleInbound, the only way in from HTTP,
+// never makes that caller. Step 2 is the only step it skips. It counts in
+// its own buckets (60 a minute and 5,000 a day per plugin, and the deploy's
+// 20,000), may send an idempotency key, and reaches the action as a key call
+// (`auth: { kind: "key", label: "same-deploy" }`), so it gets the same
+// answer, receipt included. Its stubs carry via "same-deploy", and so does
+// its log line.
 import type { InboundRequest, JsonValue } from "../../contract/v0/types.ts";
 import { hasHidden } from "../../contract/v0/hidden.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
@@ -103,6 +117,9 @@ export const INBOUND_LIMITS = {
   // Public calls without a client address share one bucket per plugin.
   publicNoIpMinute: { lim: 10, windowSec: 60 },
   publicDay: { lim: 1000, windowSec: 86400 },
+  // Issue #361: calls from code in the same deploy, per plugin.
+  sameDeployMinute: { lim: 60, windowSec: 60 },
+  sameDeployDay: { lim: 5000, windowSec: 86400 },
   deployDay: { lim: 20000, windowSec: 86400 },
 } as const;
 export type InboundLimitName = keyof typeof INBOUND_LIMITS;
@@ -128,7 +145,12 @@ const windowOf = (now: number, windowSec: number) => {
   return { windowStart: start, endsAt: start + ms };
 };
 
-type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null };
+// "same-deploy" (issue #361) is made only by callInbound, never from a request.
+type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "same-deploy" };
+// What the action sees of a same-deploy call: a key call with this label.
+export const SAME_DEPLOY_LABEL = "same-deploy";
+// Its idempotency keys are stored under this id; a real key's id is 16 hex.
+const SAME_DEPLOY_KEY_ID = "same-deploy";
 
 // The counters one call counts against, every one or none.
 export function inboundCounterKeys(limits: Record<InboundLimitName, { lim: number; windowSec: number }>, plugin: string, who: Who, now: number): CounterKey[] {
@@ -136,7 +158,9 @@ export function inboundCounterKeys(limits: Record<InboundLimitName, { lim: numbe
   const own =
     who.kind === "key"
       ? [k("keyMinute", `hkm:${who.keyId}`), k("keyDay", `hkd:${who.keyId}`)]
-      : [who.client === null ? k("publicNoIpMinute", `hpn:${plugin}`) : k("publicClientMinute", `hpc:${plugin}:${who.client}`), k("publicDay", `hpd:${plugin}`)];
+      : who.kind === "same-deploy"
+        ? [k("sameDeployMinute", `hsm:${plugin}`), k("sameDeployDay", `hsd:${plugin}`)]
+        : [who.client === null ? k("publicNoIpMinute", `hpn:${plugin}`) : k("publicClientMinute", `hpc:${plugin}:${who.client}`), k("publicDay", `hpd:${plugin}`)];
   return [...own, k("deployDay", INBOUND_DEPLOY_KEY)];
 }
 
@@ -149,11 +173,11 @@ async function overLimit(env: KernelEnv, db: D1Database, keys: CounterKey[], plu
   const day = Math.floor(now / 86400_000) * 86400_000;
   const once = async (marker: string) => (await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)").bind(marker, day, day + 86400_000).run()).meta.changes > 0;
   try {
-    if (hit.some((r) => r.key.startsWith("hkd:") || r.key.startsWith("hpd:")) && (await once(`notice:h:${plugin}`))) {
-      const what = who.kind === "key" ? `the key "${who.label}"` : "calls without a key";
+    if (hit.some((r) => r.key.startsWith("hkd:") || r.key.startsWith("hpd:") || r.key.startsWith("hsd:")) && (await once(`notice:h:${plugin}`))) {
+      const what = who.kind === "key" ? `from outside through the key "${who.label}"` : who.kind === "same-deploy" ? "from your site's own code" : "from outside without a key";
       await notifyTeam(env, "core", {
         title: `Calls to the plugin ${plugin} reached their daily limit`,
-        body: `Calls from outside to the plugin ${plugin} through ${what} reached the daily limit, so further calls are refused until midnight UTC. This can be a flood of automated calls, or a caller that retries in a loop. You get this notice at most once a day per plugin.`,
+        body: `Calls to the plugin ${plugin} ${what} reached the daily limit, so further calls are refused until midnight UTC. This can be a flood of automated calls, or a caller that retries in a loop. You get this notice at most once a day per plugin.`,
       });
     }
     if (hit.some((r) => r.key === INBOUND_DEPLOY_KEY) && (await once("notice:h:all"))) {
@@ -412,7 +436,8 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     }
     if (method === "OPTIONS") return await preflight(env, plugin, request);
 
-    // 2. Who it is. No plugin code has run, nothing is counted.
+    // 2. Who it is. No plugin code has run, nothing is counted. A call over
+    // HTTP is a key call or a public call, never a same-deploy call.
     let who: Who;
     let cors: Record<string, string> = {};
     if (authorization !== null) {
@@ -426,7 +451,19 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
       who = { kind: "public", origin, client: await clientOf(env, request) };
       cors = corsFor(origin);
     }
+    return await admitted(request, env, plugin, path, who, cors, now);
+  } catch (err) {
+    console.error(`inbound: ${errorMessage(err)}`);
+    return refuse("unavailable");
+  }
+}
 
+// Steps 3 to 6, for a caller already let in. Throws are the caller's to
+// turn into 503.
+async function admitted(request: Request, env: KernelEnv, plugin: string, path: string, who: Who, cors: Record<string, string>, now: () => number): Promise<Response> {
+  const url = new URL(request.url);
+  const method = request.method;
+  {
     // 3. The limits.
     const db = await database(env);
     const t = now();
@@ -445,23 +482,25 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     const parsed = await parseBody(request);
     if (!parsed.ok) return refuse(parsed.code, cors);
     const idem = request.headers.get("idempotency-key");
-    if (idem !== null && (who.kind !== "key" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse("bad_request", cors);
+    if (idem !== null && (who.kind === "public" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse("bad_request", cors);
     const req: InboundRequest = {
       method: method as "GET" | "POST",
       path,
       query,
       contentType: parsed.contentType,
       body: parsed.body,
-      auth: who.kind === "key" ? { kind: "key", label: who.label } : { kind: "public", origin: who.origin },
+      auth: who.kind === "key" ? { kind: "key", label: who.label } : who.kind === "same-deploy" ? { kind: "key", label: SAME_DEPLOY_LABEL } : { kind: "public", origin: who.origin },
       ...(idem !== null ? { idempotencyKey: idem } : {}),
-      client: who.kind === "public" ? who.client : await clientOf(env, request),
+      client: who.kind === "public" ? who.client : who.kind === "same-deploy" ? null : await clientOf(env, request),
     };
 
-    // 5. A repeat of a key call with an Idempotency-Key: the stored answer.
-    if (idem !== null && who.kind === "key") {
-      const claimed = (await db.prepare("INSERT OR IGNORE INTO inbound_answers (plugin, key_id, idem_key, state, status, body, expires_at) VALUES (?, ?, ?, 'running', NULL, NULL, ?)").bind(plugin, who.keyId, idem, t + ANSWER_KEEP_MS).run()).meta.changes > 0;
+    // 5. A repeat of a key call (or a same-deploy call) with an
+    // Idempotency-Key: the stored answer.
+    const keyId = who.kind === "key" ? who.keyId : who.kind === "same-deploy" ? SAME_DEPLOY_KEY_ID : null;
+    if (idem !== null && keyId !== null) {
+      const claimed = (await db.prepare("INSERT OR IGNORE INTO inbound_answers (plugin, key_id, idem_key, state, status, body, expires_at) VALUES (?, ?, ?, 'running', NULL, NULL, ?)").bind(plugin, keyId, idem, t + ANSWER_KEEP_MS).run()).meta.changes > 0;
       if (!claimed) {
-        const row = await db.prepare("SELECT state, status, body, expires_at FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, who.keyId, idem).first<{ state: string; status: number | null; body: string | null; expires_at: number }>();
+        const row = await db.prepare("SELECT state, status, body, expires_at FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, keyId, idem).first<{ state: string; status: number | null; body: string | null; expires_at: number }>();
         if (row?.state === "done" && row.status !== null && row.expires_at > t) return answer(row.status, row.body ?? "null", { "idempotent-replayed": "true" });
         // Still running (or just expired, before the cron removed it).
         return refuse("in_progress", { "retry-after": "1" });
@@ -469,14 +508,14 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     }
 
     // 6. The action.
-    const claim = idem !== null && who.kind === "key" ? { keyId: who.keyId, idem } : null;
+    const claim = idem !== null && keyId !== null ? { keyId, idem } : null;
     const release = async () => {
       if (claim) await db.prepare("DELETE FROM inbound_answers WHERE plugin = ? AND key_id = ? AND idem_key = ?").bind(plugin, claim.keyId, claim.idem).run();
     };
     let out: InboundOutcome;
     try {
       if (unreachable === plugin) throw new Error("test: the supervisor cannot be reached");
-      out = await plugins(env, plugin).callInbound(req, timeoutMs);
+      out = await plugins(env, plugin).callInbound(req, timeoutMs, who.kind === "same-deploy" ? "same-deploy" : undefined);
     } catch (err) {
       // The supervisor could not be reached: nothing ran, so the claim goes
       // and the caller may try again.
@@ -504,6 +543,66 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     await logCall(env, plugin, req, who, out);
     if (out.ok) return answer(out.status, out.body, cors);
     return refuse(refusal!, cors);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Calls from code in the same deploy (issue #361)
+// ---------------------------------------------------------------------------
+
+export type CallInboundOptions = {
+  // "POST" (the default) or "GET". A GET sends no body.
+  method?: "GET" | "POST";
+  // As Idempotency-Key on a key call: the answer is kept 24 hours, and a
+  // repeat gets it without the action running again.
+  idempotencyKey?: string;
+};
+// The answer a key call gets: its status, its JSON body (null when it has
+// none) and its headers (retry-after on a 429, idempotent-replayed on a
+// stored answer).
+export type CallInboundAnswer = { status: number; body: JsonValue; headers: Record<string, string> };
+
+// The plugin's inbound action, called in-process by code that holds this
+// deploy's own env: no key, no HTTP. `path` is the rest of the address after
+// /_os/h/<plugin>, such as "/contact-form" (it may carry "?a=b"); `body` is
+// any JSON value, sent as application/json (undefined or null: no body).
+// Every check after the key runs as for a key call: the gate, the limits, the
+// size and shape of the request, the idempotency key, the action's own
+// validation, the time limit, the check of its answer and the plugin log.
+export async function callInbound(env: KernelEnv, plugin: string, path: string, body?: JsonValue, options: CallInboundOptions = {}): Promise<CallInboundAnswer> {
+  const res = await sameDeploy(env, plugin, path, body, options);
+  const text = await res.text();
+  let parsed: JsonValue = null;
+  try {
+    if (text !== "") parsed = JSON.parse(text) as JsonValue;
+  } catch {}
+  return { status: res.status, body: parsed, headers: Object.fromEntries(res.headers) };
+}
+
+async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: JsonValue | undefined, options: CallInboundOptions): Promise<Response> {
+  const method = options.method ?? "POST";
+  if (method !== "GET" && method !== "POST") return refuse("method_not_allowed", { allow: "GET, POST" });
+  if (typeof plugin !== "string" || typeof path !== "string" || (path !== "" && !path.startsWith("/"))) return refuse("not_found");
+  // The same address check as a call over HTTP, on a request made here from
+  // only what the caller gave.
+  let url: URL;
+  try {
+    url = new URL(`${INBOUND_PATH}${plugin}${path}`, "https://same-deploy.invalid");
+  } catch {
+    return refuse("not_found");
+  }
+  const target = inboundTarget(url.pathname);
+  if (!target || target.plugin !== plugin) return refuse("not_found");
+  const headers: Record<string, string> = {};
+  if (options.idempotencyKey !== undefined) headers["idempotency-key"] = options.idempotencyKey;
+  const hasBody = method === "POST" && body !== undefined && body !== null;
+  if (hasBody) headers["content-type"] = "application/json";
+  try {
+    const request = new Request(url, { method, headers, ...(hasBody ? { body: JSON.stringify(body) } : {}) });
+    // The front gate, in a bucket of its own: an outside client's is a hex
+    // HMAC or "n", never "same-deploy".
+    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|same-deploy` })).success) return refuse("rate_limited", { "retry-after": "60" });
+    return await admitted(request, env, plugin, target.path, { kind: "same-deploy" }, {}, Date.now);
   } catch (err) {
     console.error(`inbound: ${errorMessage(err)}`);
     return refuse("unavailable");
@@ -525,9 +624,9 @@ async function preflight(env: KernelEnv, plugin: string, request: Request): Prom
 // One line per call that got in: method, path, status, time and who (the
 // key's label or the origin), never the body. A failure carries the detail.
 async function logCall(env: KernelEnv, plugin: string, req: InboundRequest, who: Who, out: InboundOutcome): Promise<void> {
-  const by = who.kind === "key" ? `key "${who.label}"` : `a call without a key from ${who.origin}`;
+  const by = who.kind === "key" ? `key "${who.label}"` : who.kind === "same-deploy" ? "your site's own code in the same deploy, without a key" : `a call without a key from ${who.origin}`;
   const ms = out.ms ?? 0;
-  const data = { method: req.method, path: req.path, ms, ...(who.kind === "key" ? { key: who.label } : { origin: who.origin }) };
+  const data = { method: req.method, path: req.path, ms, ...(who.kind === "key" ? { key: who.label } : who.kind === "same-deploy" ? { via: "same-deploy" } : { origin: who.origin }) };
   try {
     if (out.ok) await pluginLog(env, plugin, "inbound.call", `${req.method} ${req.path} answered ${out.status} in ${ms} ms, through ${by}.`, { ...data, status: out.status });
     else {
