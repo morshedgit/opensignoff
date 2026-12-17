@@ -1,0 +1,72 @@
+{
+  "contractVersion": "0.7",
+  "name": "backup-s3",
+  "displayName": "Backup to S3-compatible storage",
+  "version": "1.0.0",
+  "description": "Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase. The core signs each request; the plugin never sees your keys.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "backup.destination"
+  ],
+  "http": {
+    "allowedHosts": [
+      "*.r2.cloudflarestorage.com",
+      "*.backblazeb2.com",
+      "s3.filebase.io",
+      "s3.amazonaws.com",
+      "s3.us-east-1.amazonaws.com",
+      "s3.us-east-2.amazonaws.com",
+      "s3.us-west-1.amazonaws.com",
+      "s3.us-west-2.amazonaws.com",
+      "s3.ca-central-1.amazonaws.com",
+      "s3.eu-west-1.amazonaws.com",
+      "s3.eu-west-2.amazonaws.com",
+      "s3.eu-central-1.amazonaws.com",
+      "s3.ap-south-1.amazonaws.com",
+      "s3.ap-southeast-1.amazonaws.com",
+      "s3.ap-southeast-2.amazonaws.com",
+      "s3.ap-northeast-1.amazonaws.com"
+    ],
+    "credentials": [
+      {
+        "name": "storage",
+        "description": "The bucket's access key: an access key id, its secret, the region (auto for Cloudflare R2) and the service (s3). The core signs each request with it.",
+        "kind": "s3-sigv4",
+        "hosts": [
+          "*.r2.cloudflarestorage.com",
+          "*.backblazeb2.com",
+          "s3.filebase.io",
+          "s3.amazonaws.com",
+          "s3.us-east-1.amazonaws.com",
+          "s3.us-east-2.amazonaws.com",
+          "s3.us-west-1.amazonaws.com",
+          "s3.us-west-2.amazonaws.com",
+          "s3.ca-central-1.amazonaws.com",
+          "s3.eu-west-1.amazonaws.com",
+          "s3.eu-west-2.amazonaws.com",
+          "s3.eu-central-1.amazonaws.com",
+          "s3.ap-south-1.amazonaws.com",
+          "s3.ap-southeast-1.amazonaws.com",
+          "s3.ap-southeast-2.amazonaws.com",
+          "s3.ap-northeast-1.amazonaws.com"
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "statusView",
+      "kind": "query",
+      "title": "Backups in your bucket",
+      "description": "Where the backups go in plain words, the last upload and its size, and the technical details folded.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

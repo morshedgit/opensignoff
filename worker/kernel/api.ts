@@ -70,6 +70,7 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { oauth2Value } from "./oauth.ts";
+import { parseSigV4Credential } from "./sigv4.ts";
 import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
@@ -718,7 +719,7 @@ route("GET", "/plugins/:name/log", OWNER, async (c) => {
 // secret goes in and never comes back out of the API.
 // ---------------------------------------------------------------------------
 
-type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl };
+type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl; kind?: "s3-sigv4" };
 async function declaredCredentials(c: C, name: string): Promise<DeclaredCredential[] | null> {
   const inst = await installedBundle(c, name);
   if (!inst) return null;
@@ -742,8 +743,20 @@ const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
     },
   },
   oauth2: { fields: ["clientId", "clientSecret", "refreshToken"], value: (body) => oauth2Value(body) },
+  // Issue #353: an access key the gateway signs with (AWS Signature Version
+  // 4). region defaults to auto (Cloudflare R2), service to s3.
+  "s3-sigv4": {
+    fields: ["accessKeyId", "secretAccessKey", "region", "service"],
+    value: (body) => {
+      try {
+        return JSON.stringify(parseSigV4Credential(body));
+      } catch (err) {
+        throw new VaultInputError(err instanceof Error ? err.message : "The key is not valid.");
+      }
+    },
+  },
 };
-const kindOf = (d: DeclaredCredential): string => (d.oauth2 ? "oauth2" : "secret");
+const kindOf = (d: DeclaredCredential): string => (d.kind === "s3-sigv4" ? "s3-sigv4" : d.oauth2 ? "oauth2" : "secret");
 
 route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
   const name = c.req.param("name")!;

@@ -2819,7 +2819,9 @@ describe("uninstall and kept data (issue #166)", () => {
       { name: "google", description: "A Google OAuth client.", hosts: ["www.googleapis.com"], sentAs: "authorization: Bearer <credential google>", kind: "oauth2", fields: ["clientId", "clientSecret", "refreshToken"], oauth2: { tokenUrl: "https://oauth2.googleapis.com/token" }, connected: false },
       { name: "partner", description: "Partner key.", hosts: ["api.example.com"], sentAs: "authorization: Bearer <credential partner>", kind: "secret", fields: ["secret"], connected: true, updatedAt: "2026-12-01T09:00:00.000Z" },
       // A kind the shell has no labels for yet: each field by its own name.
-      { name: "store", description: "Signing key.", hosts: ["s3.example.com"], sentAs: "authorization: <credential store>", kind: "other-kind", fields: ["accessKeyId", "region"], connected: false },
+      { name: "store", description: "Some key.", hosts: ["store.example.com"], sentAs: "authorization: <credential store>", kind: "other-kind", fields: ["tenantId", "zoneCode"], connected: false },
+      // Issue #353: an access key the core signs with.
+      { name: "bucket", description: "Bucket key.", hosts: ["*.r2.cloudflarestorage.com"], sentAs: "authorization: AWS4-HMAC-SHA256 <credential bucket>", kind: "s3-sigv4", fields: ["accessKeyId", "secretAccessKey", "region", "service"], connected: false },
     ];
     const calls: unknown[] = [];
     const client = {
@@ -2845,16 +2847,27 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.ok(byId(view, "f-key-google-refreshToken"));
     assert.equal(byId(view, "f-key-google-secret"), undefined);
     assert.equal(byId(view, "f-key-google-clientSecret").attrs.type, "password");
-    assert.match(textContent(byId(view, "form-key-drive-store")), /accessKeyId[\s\S]*region/);
-    assert.ok(byId(view, "f-key-store-region"));
+    assert.match(textContent(byId(view, "form-key-drive-store")), /tenantId[\s\S]*zoneCode/);
+    assert.ok(byId(view, "f-key-store-zoneCode"));
+    // An s3-sigv4 key: the key id and region as text, the region filled in
+    // with auto, the secret as a password, the service hidden as s3.
+    assert.match(textContent(byId(view, "form-key-drive-bucket")), /Access key id[\s\S]*Secret access key[\s\S]*Region/);
+    assert.equal(byId(view, "f-key-bucket-accessKeyId").attrs.type, "text");
+    assert.equal(byId(view, "f-key-bucket-secretAccessKey").attrs.type, "password");
+    assert.equal(byId(view, "f-key-bucket-secretAccessKey").attrs.value, undefined);
+    assert.deepEqual([byId(view, "f-key-bucket-region").attrs.type, byId(view, "f-key-bucket-region").attrs.value], ["text", "auto"]);
+    assert.deepEqual([byId(view, "f-key-bucket-service").attrs.type, byId(view, "f-key-bucket-service").attrs.value], ["hidden", "s3"]);
+    assert.doesNotMatch(textContent(byId(view, "form-key-drive-bucket")), /Service/);
     assert.match(textContent(byId(view, "key-state-partner")), /^connected/);
     await byId(view, "form-key-drive-google").on.submit!({ clientId: "id-1", clientSecret: "s-1", refreshToken: "r-1" });
     view = await shell.render(parseHash("#/plugins/drive"));
     assert.match(textContent(byId(view, "keys-status")), /google is connected/);
     await byId(view, "form-key-drive-partner").on.submit!({ secret: "k-1" });
+    await byId(view, "form-key-drive-bucket").on.submit!({ accessKeyId: "AKID1", secretAccessKey: "s3-secret", region: "auto", service: "s3" });
     assert.deepEqual(calls, [
       ["drive", "google", { clientId: "id-1", clientSecret: "s-1", refreshToken: "r-1" }],
       ["drive", "partner", { secret: "k-1" }],
+      ["drive", "bucket", { accessKeyId: "AKID1", secretAccessKey: "s3-secret", region: "auto", service: "s3" }],
     ]);
   });
 

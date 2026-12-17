@@ -597,6 +597,22 @@ describe("contract 0.3: credential header and scheme", () => {
       assert.equal(same.needsConsent, false);
     }
   });
+
+  // Added since 0.7 (issue #353): a key the gateway signs with AWS
+  // Signature Version 4.
+  test("an s3-sigv4 key: Authorization with the signature, no header or scheme of its own, and a change of kind needs consent", () => {
+    assert.deepEqual(validateBundle(withCred({ kind: "s3-sigv4" })).errors, []);
+    assert.deepEqual(credentialWire({ kind: "s3-sigv4" }), { header: "authorization", scheme: "AWS4-HMAC-SHA256" });
+    assert.equal(credentialPlaceholder({ name: "key", kind: "s3-sigv4" }), "AWS4-HMAC-SHA256 <credential key>");
+    expectOnly(withCred({ kind: "s3-sigv4", header: "X-Api-Key" }), "manifest.credential-kind", { path: "/http/credentials/0" });
+    expectOnly(withCred({ kind: "s3-sigv4", scheme: "Bearer" }), "manifest.credential-kind", { path: "/http/credentials/0" });
+    expectOnly(withCred({ kind: "not-a-kind" }), "schema.enum", { path: "/http/credentials/0/kind" });
+    for (const [from, to] of [[{}, { kind: "s3-sigv4" }], [{ kind: "s3-sigv4" }, {}], [{ scheme: "AWS4-HMAC-SHA256" }, { kind: "s3-sigv4" }]]) {
+      const r = validateUpgrade(withCred(from), withCred(to, "1.4.0"));
+      assert.deepEqual(r.changedCredentials, ["key"], JSON.stringify([from, to]));
+      assert.equal(r.needsConsent, true);
+    }
+  });
 });
 
 describe("contract files stay consistent", () => {

@@ -6,6 +6,7 @@
 import { credentialHeaderForbidden, credentialPlaceholder, credentialWire, type Manifest } from "../../contract/v0/validate.ts";
 import { testMode, type KernelEnv } from "./env.ts";
 import { oauth2AccessToken } from "./oauth.ts";
+import { amzDate, canonicalPath, canonicalQuery, parseSigV4Credential, sha256Hex, signV4, type SigV4Credential } from "./sigv4.ts";
 import { isRecordValue, readSecret } from "./vault.ts";
 
 export type HttpConfig = NonNullable<Manifest["http"]>;
@@ -195,10 +196,50 @@ export async function gatewayTransfer(env: KernelEnv, plugin: string, http: Http
   return { status: res.status, headers, body: { kind: "untrusted_text", text: await res.text(), source: "http" } };
 }
 
+// Issue #353: a credential of kind s3-sigv4. The vault holds the access key
+// id, the secret, the region and the service as one JSON value; the plugin
+// never sees any of it, nor the signing key or the signature. The gateway
+// hashes the exact body it sends (a real SHA-256, never UNSIGNED-PAYLOAD),
+// sets x-amz-date and, for S3, x-amz-content-sha256 (replacing any value the
+// plugin gave), and signs host and every x-amz-* header. The path and query
+// are sent in their canonical form, so what is signed is what is sent.
+async function signRequest(
+  name: string,
+  secret: string,
+  r: { method: string; host: string; path: string; query: string; headers: Headers; body: string | Uint8Array | undefined },
+): Promise<{ path: string; query: string }> {
+  let credential: SigV4Credential;
+  try {
+    credential = parseSigV4Credential(JSON.parse(secret));
+  } catch {
+    throw new Error(`credential ${name} is not a connected access key, secret, region and service; connect it again`);
+  }
+  const bytes = r.body === undefined ? new Uint8Array() : typeof r.body === "string" ? new TextEncoder().encode(r.body) : r.body;
+  const payloadHash = await sha256Hex(bytes);
+  r.headers.delete("authorization");
+  r.headers.delete("x-amz-date");
+  r.headers.delete("x-amz-content-sha256");
+  r.headers.set("x-amz-date", amzDate(Date.now()));
+  if (credential.service === "s3") r.headers.set("x-amz-content-sha256", payloadHash);
+  const signedHeaders: [string, string][] = [["host", r.host]];
+  r.headers.forEach((v, k) => {
+    if (k.startsWith("x-amz-")) signedHeaders.push([k, v]);
+  });
+  const path = canonicalPath(r.path, credential.service);
+  const query = canonicalQuery(r.query);
+  const s = await signV4({ method: r.method, path: credential.service === "s3" ? path : r.path, query, headers: signedHeaders, payloadHash, amzDate: r.headers.get("x-amz-date")!, credential });
+  r.headers.set("authorization", s.authorization);
+  return { path: credential.service === "s3" ? path : r.path, query };
+}
+
+
 export async function gatewayResponse(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env), rawBody?: string | Uint8Array): Promise<{ res: Response; url: string }> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
+  const url = new URL(prepared.url);
+  let path = url.pathname;
+  let search = url.search;
   const cred = prepared.credential !== undefined ? http!.credentials!.find((c) => c.name === prepared.credential)! : undefined;
   let token: string | undefined;
   if (cred) {
@@ -213,18 +254,25 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
     } else {
       const secret = await readSecret(env, plugin, cred.name);
       if (secret === null) throw new Error(`credential ${cred.name} is not connected yet`);
-      // A key of another kind (an OAuth 2.0 client, or any later kind), and
-      // the manifest (an upgrade, a rollback) no longer says so: its record
-      // holds secrets that are never sent as a key.
-      if (isRecordValue(secret)) throw new Error(`credential ${cred.name} is connected as a key of another kind than this version of the plugin declares: connect it again`);
-      setCredentialHeader(headers, cred.name, header, scheme, secret);
+      if (cred.kind === "s3-sigv4") {
+        // Issue #353: signed with AWS Signature Version 4.
+        const signed = await signRequest(cred.name, secret, { method: prepared.method, host, path, query: url.search.slice(1), headers, body: rawBody ?? prepared.body });
+        path = signed.path;
+        search = signed.query ? `?${signed.query}` : "";
+      } else {
+        // A key of another kind (an OAuth 2.0 client, an access key for
+        // signing, or any later kind), and the manifest (an upgrade, a
+        // rollback) no longer says so: its record holds secrets that are
+        // never sent as a key.
+        if (isRecordValue(secret)) throw new Error(`credential ${cred.name} is connected as a key of another kind than this version of the plugin declares: connect it again`);
+        setCredentialHeader(headers, cred.name, header, scheme, secret);
+      }
     }
   }
-  const url = new URL(prepared.url);
-  let target = prepared.url;
+  let target = path === url.pathname && search === url.search ? prepared.url : `${url.origin}${path}${search}`;
   const local = testOrigin(env, host);
   if (local !== null) {
-    target = `${local}${url.pathname}${url.search}`;
+    target = `${local}${path}${search}`;
     headers.set("x-test-original-host", host);
   }
   const body = rawBody ?? prepared.body;

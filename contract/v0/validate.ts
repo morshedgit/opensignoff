@@ -74,8 +74,12 @@ type Action = { name: string; kind: "query" | "command"; inputSchema: Record<str
 export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
 export type ActionInputDecl = { name: string; title: string; type: ActionInputType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
-// `Authorization: Bearer <secret>`.
-type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl };
+// `Authorization: Bearer <secret>`. `kind` "s3-sigv4" (added since 0.7,
+// issue #353): the gateway signs the request with AWS Signature Version 4
+// instead, with no header, scheme or oauth2 of the manifest's.
+export type CredentialKind = "s3-sigv4";
+export const SIGV4_SCHEME = "AWS4-HMAC-SHA256";
+type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl; kind?: CredentialKind };
 // Issue #352 (added since 0.7): an OAuth 2.0 credential. The Owner connects a
 // client id, client secret and refresh token; the gateway refreshes the
 // access token at tokenUrl and sends it. The plugin never sees any of them.
@@ -100,7 +104,8 @@ export function oauth2TokenUrlProblem(tokenUrl: string): string | null {
 // Authorization; with no `scheme`, it is Bearer for Authorization and none
 // for any other header. The validator, the gateway, the consent screens and
 // the upgrade diff all use this, so the defaults live in one place.
-export function credentialWire(cred: { header?: string; scheme?: string }): { header: string; scheme: string } {
+export function credentialWire(cred: { header?: string; scheme?: string; kind?: CredentialKind }): { header: string; scheme: string } {
+  if (cred.kind === "s3-sigv4") return { header: "authorization", scheme: SIGV4_SCHEME };
   const header = (cred.header ?? "Authorization").toLowerCase();
   return { header, scheme: cred.scheme ?? (header === "authorization" ? "Bearer" : "") };
 }
@@ -108,7 +113,7 @@ export function credentialWire(cred: { header?: string; scheme?: string }): { he
 // How a credential looks wherever it is shown or stored before sending:
 // `Bearer <credential NAME>`, or `<credential NAME>` with no scheme. The
 // gateway puts the secret in its place only when sending.
-export const credentialPlaceholder = (cred: { name: string; header?: string; scheme?: string }): string => {
+export const credentialPlaceholder = (cred: { name: string; header?: string; scheme?: string; kind?: CredentialKind }): string => {
   const { scheme } = credentialWire(cred);
   return `${scheme ? `${scheme} ` : ""}<credential ${cred.name}>`;
 };
@@ -944,6 +949,12 @@ function checkManifest(m: Manifest, add: Add): void {
     // token; headers that frame, route or log the request are refused here.
     if (cred.header !== undefined && credentialHeaderForbidden(cred.header)) {
       add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
+    }
+    // Issue #353: a signed credential goes in Authorization as the gateway
+    // signs it; the manifest cannot name another header, scheme or oauth2
+    // for it.
+    if (cred.kind === "s3-sigv4" && (cred.header !== undefined || cred.scheme !== undefined || cred.oauth2 !== undefined)) {
+      add("manifest.credential-kind", F, `/http/credentials/${i}`, "an s3-sigv4 credential is signed by the gateway in the Authorization header: leave out header, scheme and oauth2");
     }
     const tokenProblem = cred.oauth2 ? oauth2TokenUrlProblem(cred.oauth2.tokenUrl) : null;
     if (tokenProblem) add("manifest.credential-oauth2", F, `/http/credentials/${i}/oauth2/tokenUrl`, tokenProblem);
@@ -2091,8 +2102,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // same name sent to a new host, in another header or with another scheme
   // is a change the owner must see. Writing out the defaults is no change.
   // So is an OAuth 2.0 credential's token URL or client authentication
-  // (issue #352): the client secret and refresh token go there.
-  const wire = (c: Credential) => JSON.stringify({ ...credentialWire(c), oauth2: c.oauth2 ? { tokenUrl: c.oauth2.tokenUrl, clientAuth: c.oauth2.clientAuth ?? "body" } : null });
+  // (issue #352): the client secret and refresh token go there; and a
+  // credential's kind (issue #353).
+  const wire = (c: Credential) => JSON.stringify({ ...credentialWire(c), oauth2: c.oauth2 ? { tokenUrl: c.oauth2.tokenUrl, clientAuth: c.oauth2.clientAuth ?? "body" } : null, kind: c.kind ?? null });
   const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, { hosts: new Set(c.hosts), wire: wire(c) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));
