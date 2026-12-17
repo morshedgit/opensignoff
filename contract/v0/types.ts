@@ -229,7 +229,9 @@ export interface CrmFieldsWrite {
 // Added since 0.7 (issue #342), scope crm.consent.write: consent a person
 // gave or withdrew through the plugin, such as a ticked box on the
 // business's own website. Each may be called only while the plugin handles
-// an action an Owner or a Marketer runs; anywhere else (a workflow step, an
+// a command action an Owner or a Marketer runs themselves (Run in the app,
+// call_plugin_action, preview_call_action); anywhere else (a query or a
+// View run when a page is opened, an experience frame, a workflow step, an
 // event handler, a cron) it throws. `channel` is "email" and `purpose`
 // "marketing", the only ones the core keeps. `source` is a short label for
 // where it came from, such as the hook's name (1 to 60 characters, one

@@ -634,7 +634,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // readOnlyBindings: the read scopes, and of GATE only `GATE.status`; no
   // writes, no emits, no network, since a GET can carry data out), for a
   // View the kernel shows on a card or in a display slot.
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
+  // `personRun` (issue #342): the person asked for this run themselves (the
+  // app's Run, call_plugin_action, preview_call_action), as opposed to a
+  // call made because a page, a View, a sample or a frame was opened.
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false, personRun = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
@@ -699,8 +702,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester (issue #27).
     // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
-    // Issue #342: whether this call may record consent (stubs.ts).
-    const consentCaller = consentCallerOf(meta);
+    // Issue #342: whether this call may record consent (stubs.ts): only a
+    // command a person ran themselves, never a query or a read-only View.
+    const consentCaller = personRun && !readOnly && def.kind === "command" ? consentCallerOf(meta) : undefined;
     const starts = this.#starts;
     const compiles = this.#compiles;
     const compileMs = this.#compileMs;

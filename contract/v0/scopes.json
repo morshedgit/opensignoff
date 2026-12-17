@@ -332,7 +332,7 @@
       "effect": "write",
       "requiresApproval": false,
       "title": "Record consent",
-      "consent": "Record consent people give through the plugin, such as a ticked box on your website, with its exact wording, and record when they ask to stop. The record shows it came from this plugin. It can do this only while an Owner or a Marketer runs one of its actions, never on its own schedule, and it can never undo a person's request to stop. Includes adding and updating contacts."
+      "consent": "Record consent people give through the plugin, such as a ticked box on your website, with its exact wording, and record when they ask to stop. The record shows it came from this plugin. It can do this only when an Owner or a Marketer runs one of its commands themselves, never just because a page is opened, and never on its own schedule, and it can never undo a person's request to stop. Includes adding and updating contacts."
     },
     {
       "name": "events.emit",

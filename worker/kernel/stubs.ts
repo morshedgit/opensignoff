@@ -93,12 +93,14 @@ export const STUB_CLASSES: Record<string, string> = {
 };
 
 // Issue #342: CRM.recordConsent and withdrawConsent run only while the
-// plugin handles an action an Owner or a Marketer ran (in the app or through
-// an MCP client), so generated code cannot record consent nobody gave: never
-// from a workflow step (even one such an action started), an event handler,
-// a cron or an approval outcome. The supervisor works the caller out once
-// per call from what the kernel knows of it (callAction's meta), never from
-// the plugin, and puts it in the stubs' props.
+// plugin handles a command action an Owner or a Marketer ran themselves (the
+// app's Run, call_plugin_action, preview_call_action), so generated code
+// cannot record consent nobody gave: never from a query, a View, a sample or
+// a frame that runs when something is opened, a workflow step (even one such
+// an action started), an event handler, a cron or an approval outcome. The
+// supervisor works the caller out once per call from what the kernel knows
+// of it (callAction's meta and personRun flag, the action's kind), never
+// from the plugin, and puts it in the stubs' props.
 //
 // The inbound endpoint (issue #341) is the other caller allowed: when it
 // lands, its calls are marked here, as "inbound", and nowhere else.
@@ -109,7 +111,7 @@ export function consentCallerOf(meta: { origin: string; actor?: { role: string }
 }
 export function consentCallAllowed(props: Pick<StubProps, "consentCaller" | "plugin">, method: string): void {
   if (props.consentCaller === undefined) {
-    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles an action an Owner or a Marketer runs, never from a workflow step, an event handler or a cron.`);
+    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
   }
 }
 

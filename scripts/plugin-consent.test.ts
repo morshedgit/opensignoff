@@ -67,6 +67,13 @@ export default {
     step(input: any, ctx: any) { return tryBoth(ctx, input.s, "workflow"); },
     start(input: any, ctx: any) { return attempt(() => ctx.env.WORKFLOWS.start("w", { s: input.s })); },
     target(input: any, ctx: any) { ctx.sql.exec("INSERT INTO targets (id) VALUES (?)", input.s); return { ok: true }; },
+    // Run when a page is opened: a query, and a View's source.
+    async peek(input: any, ctx: any) { await tryBoth(ctx, input.id, "query"); return []; },
+    async look(_input: any, ctx: any) {
+      for (const r of ctx.sql.exec("SELECT id FROM targets").toArray() as { id: string }[]) await tryBoth(ctx, r.id, "view");
+      ctx.sql.exec("DELETE FROM targets");
+      return { html: "<p>Seen</p>" };
+    },
   },
   events: {
     async "crm.contact.created"(event: any, ctx: any) {
@@ -88,7 +95,7 @@ function consentBundle(name: string, scopes = ["crm.consent.write", "workflows.r
   const b = bundle({
     name,
     scopes,
-    actions: ["call", "sql", "step", "start", "target"],
+    actions: ["call", "sql", "step", "start", "target", "peek", "look"],
     worker: WORKER,
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL); CREATE TABLE targets (id TEXT NOT NULL);"],
     events: { subscribes: ["crm.contact.created"] },
@@ -96,7 +103,12 @@ function consentBundle(name: string, scopes = ["crm.consent.write", "workflows.r
   const m = JSON.parse(b["manifest.json"]);
   m.workflows = [{ name: "w", description: "Try consent from a step.", steps: [{ call: "step" }] }];
   m.crons = [{ name: "tick", schedule: "* * * * *", description: "Every minute." }];
+  // A page's queries and a View's source are queries (the validator says so).
+  m.actions = m.actions.map((a: { name: string }) =>
+    a.name === "peek" ? { ...a, kind: "query", inputSchema: { type: "object", additionalProperties: false, properties: { id: { type: "string", maxLength: 100 } } } } : a.name === "look" ? { ...a, kind: "query" } : a,
+  );
   b["manifest.json"] = JSON.stringify(m, null, 2);
+  b["ui.json"] = JSON.stringify({ contractVersion: "0.7", pages: [{ id: "main", title: "Main", components: [{ type: "View", id: "v", title: "Seen", source: "look" }] }] });
   return b;
 }
 
@@ -189,7 +201,7 @@ describe("CRM.recordConsent and withdrawConsent", () => {
       ] as const) {
         const r = await stub(p, as, method, input);
         assert.equal(r.ok, false, `${as?.user.role ?? "no person"} ${method}`);
-        assert.match(r.error!, new RegExp(`CRM\\.${method} was refused: plugin ${p} may record consent only while it handles an action an Owner or a Marketer runs`));
+        assert.match(r.error!, new RegExp(`CRM\\.${method} was refused: plugin ${p} may record consent only while it handles a command an Owner or a Marketer runs themselves`));
       }
     }
     assert.equal((await consentOf(id)).consent.marketing.email.status, "none", "nothing was recorded");
@@ -227,10 +239,28 @@ describe("CRM.recordConsent and withdrawConsent", () => {
         [t.w, "withdrawConsent"],
       ]) {
         assert.equal(r.ok, false, `${where} ${method}: ${JSON.stringify(r)}`);
-        assert.match(r.error, new RegExp(`CRM\\.${method} was refused: .* never from a workflow step, an event handler or a cron`));
+        assert.match(r.error, new RegExp(`CRM\\.${method} was refused: .* a workflow step, an event handler or a cron`));
       }
     }
     for (const id of [wf, ev, cr]) assert.equal((await consentOf(id)).consent.marketing.email.status, "none");
+  });
+
+  test("a query or a View that runs when an Owner opens a page may not", async () => {
+    const q = await newContact(`query.${p}@example.com`);
+    const opened = await A.post(`/plugins/${p}/queries`, { sources: ["peek"], input: { id: q } }, owner);
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+    const v = await newContact(`view.${p}@example.com`);
+    assert.equal((await A.post(`/plugins/${p}/actions/target`, { input: { s: v } }, owner)).status, 200);
+    assert.equal((await A.get(`/plugins/${p}/views/v`, owner)).status, 200);
+    const log = await logOf(p);
+    for (const where of ["query", "view"]) {
+      const t = log.find((l: any) => l.where === where);
+      assert.ok(t, `a try from the ${where}`);
+      assert.equal(t.r.ok, false, JSON.stringify(t));
+      assert.equal(t.w.ok, false, JSON.stringify(t));
+      assert.match(t.r.error, /CRM\.recordConsent was refused: .*never from a query, a View or a frame that runs when something is opened/);
+    }
+    for (const id of [q, v]) assert.equal((await consentOf(id)).consent.marketing.email.status, "none");
   });
 
   test("without crm.consent.write, neither method is granted; with it, adding contacts is", async () => {
