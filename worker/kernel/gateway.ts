@@ -5,7 +5,7 @@
 // (a redirect could point at a host outside the allowlist).
 import { credentialHeaderForbidden, credentialPlaceholder, credentialWire, type Manifest } from "../../contract/v0/validate.ts";
 import { testMode, type KernelEnv } from "./env.ts";
-import { oauth2AccessToken } from "./oauth.ts";
+import { isOAuth2Value, oauth2AccessToken } from "./oauth.ts";
 import { readSecret } from "./vault.ts";
 
 export type HttpConfig = NonNullable<Manifest["http"]>;
@@ -213,6 +213,10 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
     } else {
       const secret = await readSecret(env, plugin, cred.name);
       if (secret === null) throw new Error(`credential ${cred.name} is not connected yet`);
+      // Connected as an OAuth 2.0 client, and the manifest (an upgrade, a
+      // rollback) no longer says so: never send its client secret and refresh
+      // token as a key.
+      if (isOAuth2Value(secret)) throw new Error(`credential ${cred.name} is connected as an OAuth 2.0 client, which this version of the plugin does not declare: connect it again`);
       setCredentialHeader(headers, cred.name, header, scheme, secret);
     }
   }

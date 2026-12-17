@@ -6,7 +6,8 @@ CREATE TABLE folders (
   at TEXT NOT NULL
 );
 
--- What the kernel asked for, for the screen: the newest 200 calls.
+-- What the kernel asked for, for the screen: the newest 2000 uploads and
+-- failed calls.
 CREATE TABLE calls (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,

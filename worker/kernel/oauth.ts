@@ -40,6 +40,17 @@ export function oauth2Value(input: Partial<Record<keyof OAuth2Connect, unknown>>
   return JSON.stringify(s);
 }
 
+// Whether a vault value is an OAuth 2.0 client's record. The gateway never
+// sends one as a plain key.
+export function isOAuth2Value(value: string): boolean {
+  if (!value.startsWith("{")) return false;
+  try {
+    return JSON.parse(value)?.kind === "oauth2";
+  } catch {
+    return false;
+  }
+}
+
 function parseStored(credential: string, value: string): Stored {
   let s: Stored | null = null;
   try {

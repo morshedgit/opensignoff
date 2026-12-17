@@ -1946,7 +1946,9 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
                       ? h("span", { class: "badge state-rejected" }, " now sent in a new header or form (was ", h("code", {}, reveal(sentAs(oldCreds.find((o) => o.name === cr.name)!))), ")")
                       : null,
                     c.changedCredentials.includes(cr.name) && oldCreds.some((o) => o.name === cr.name && tokenOf(o) !== tokenOf(cr))
-                      ? h("span", { class: "badge state-rejected" }, " its client secret and refresh token now go to a new token address (was ", h("code", {}, reveal(oldTokenUrl(cr) ?? "none")), ")")
+                      ? cr.oauth2
+                        ? h("span", { class: "badge state-rejected" }, oldTokenUrl(cr) ? [" its client secret and refresh token now go to a new token address (was ", h("code", {}, reveal(oldTokenUrl(cr)!)), ")"] : " now an OAuth 2.0 client: connect it again")
+                        : h("span", { class: "badge state-rejected" }, " no longer an OAuth 2.0 client: connect it again as a key")
                       : null,
                   ),
                 ),

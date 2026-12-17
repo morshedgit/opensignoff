@@ -26,7 +26,7 @@ const CHUNK = 4 * 1024 * 1024;
 // Tries for one chunk after a 5xx or a lost connection, asking Drive each
 // time how much it already has.
 const RETRIES = 4;
-const KEEP_CALLS = 200;
+const KEEP_CALLS = 2000;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 // A string inside a Drive query: backslash and single quote escaped.
@@ -57,11 +57,20 @@ const json = (r: BackupTransferResponse): any => JSON.parse(r.body?.text ?? "nul
 
 async function folderId(ctx: Ctx, target: string, create: boolean): Promise<string | null> {
   const known = ctx.sql.exec("SELECT id FROM folders WHERE target = ?", target).toArray()[0] as { id: string } | undefined;
-  if (known) return known.id;
+  if (known) {
+    // Still there and not in the trash (an upload into a trashed folder
+    // would succeed and be lost with it)?
+    const r = await drive(ctx, { method: "GET", url: `${API}/${encodeURIComponent(known.id)}?fields=${encodeURIComponent("id,trashed")}` });
+    if (r.status === 200 && json(r)?.trashed !== true) return known.id;
+    if (r.status !== 200 && r.status !== 404) throw refused(`checking the folder ${target}`, r);
+    ctx.sql.exec("DELETE FROM folders WHERE target = ?", target);
+  }
   const query = `name = ${q(target)} and mimeType = ${q(FOLDER)} and trashed = false`;
-  const found = await drive(ctx, { method: "GET", url: `${API}?q=${encodeURIComponent(query)}&orderBy=createdTime&pageSize=1&spaces=drive&fields=${encodeURIComponent("files(id)")}` });
+  const found = await drive(ctx, { method: "GET", url: `${API}?q=${encodeURIComponent(query)}&pageSize=100&spaces=drive&fields=${encodeURIComponent("files(id,createdTime)")}` });
   if (found.status !== 200) throw refused(`looking for the folder ${target}`, found);
-  let id: string | undefined = json(found)?.files?.[0]?.id;
+  // The oldest, if there are several of the name.
+  const all = ((json(found)?.files ?? []) as { id?: unknown; createdTime?: unknown }[]).filter((f) => typeof f.id === "string").sort((a, b) => String(a.createdTime ?? "").localeCompare(String(b.createdTime ?? "")));
+  let id = all[0]?.id as string | undefined;
   if (!id && !create) return null;
   if (!id) {
     const made = await drive(ctx, { method: "POST", url: `${API}?fields=id`, headers: { "content-type": "application/json; charset=UTF-8" }, body: JSON.stringify({ name: target, mimeType: FOLDER }) });
@@ -93,9 +102,10 @@ async function inFolder<T>(ctx: Ctx, target: string, fn: (folder: string) => Pro
 }
 class FolderGone extends Error {}
 
-type DriveFile = { id: string; name: string; size?: string };
+type DriveFile = { id: string; name: string; size?: string; createdTime?: string };
 
-// Every file in the folder, or those of one name, newest first.
+// Every file in the folder, or those of one name, newest first (sorted here:
+// Drive advises against ordering by createdTime on large collections).
 async function files(ctx: Ctx, folder: string, name?: string): Promise<DriveFile[]> {
   const query = `${q(folder)} in parents and trashed = false${name !== undefined ? ` and name = ${q(name)}` : ""}`;
   const out: DriveFile[] = [];
@@ -103,7 +113,7 @@ async function files(ctx: Ctx, folder: string, name?: string): Promise<DriveFile
   do {
     const r = await drive(ctx, {
       method: "GET",
-      url: `${API}?q=${encodeURIComponent(query)}&orderBy=${encodeURIComponent("createdTime desc")}&pageSize=1000&spaces=drive&fields=${encodeURIComponent("nextPageToken,files(id,name,size)")}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`,
+      url: `${API}?q=${encodeURIComponent(query)}&pageSize=1000&spaces=drive&fields=${encodeURIComponent("nextPageToken,files(id,name,size,createdTime)")}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`,
     });
     if (r.status === 404) throw new FolderGone();
     if (r.status !== 200) throw refused("listing the folder", r);
@@ -111,7 +121,7 @@ async function files(ctx: Ctx, folder: string, name?: string): Promise<DriveFile
     for (const f of j?.files ?? []) if (typeof f?.id === "string" && typeof f?.name === "string") out.push(f);
     page = typeof j?.nextPageToken === "string" ? j.nextPageToken : undefined;
   } while (page);
-  return out;
+  return out.sort((a, b) => String(b.createdTime ?? "").localeCompare(String(a.createdTime ?? "")));
 }
 
 async function remove(ctx: Ctx, id: string, what: string): Promise<void> {
@@ -235,6 +245,9 @@ export default {
   actions: {
     async driveView(_input: Record<string, never>, ctx: Ctx) {
       const last = ctx.sql.exec("SELECT at, target, name, size FROM calls WHERE op = 'put' AND error IS NULL ORDER BY id DESC LIMIT 1").toArray()[0] as { at: string; target: string; name: string; size: number } | undefined;
+      // The size of that whole backup: its parts and manifest uploaded.
+      const backup = last ? last.name.split("/")[0] : "";
+      const total = last ? Number((ctx.sql.exec("SELECT COALESCE(SUM(size), 0) AS n FROM calls WHERE op = 'put' AND error IS NULL AND target = ? AND substr(name, 1, ?) = ?", last.target, backup.length + 1, `${backup}/`).toArray()[0] as { n: number }).n) : 0;
       const failed = ctx.sql.exec("SELECT at, op, name, error FROM calls WHERE error IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0] as { at: string; op: string; name: string; error: string } | undefined;
       const folder = ctx.sql.exec("SELECT target, id FROM folders ORDER BY at DESC LIMIT 1").toArray()[0] as { target: string; id: string } | undefined;
       const target = last?.target ?? folder?.target;
@@ -242,7 +255,7 @@ export default {
         ? `<p class="does" id="drive-does">Saves your encrypted backups to the folder <em>${esc(target)}</em> in Google Drive.</p>`
         : `<p class="does" id="drive-does">Saves your encrypted backups to a folder in your Google Drive, once it is set up and an Owner chose it under Settings, Backups.</p>`;
       const lastLine = last
-        ? `<p class="muted" id="drive-last">Last upload ${esc(when(last.at))}, ${esc(size(last.size))}.</p>`
+        ? `<p class="muted" id="drive-last">Last upload ${esc(when(last.at))}: a backup of ${esc(size(total))}.</p>`
         : `<p class="muted" id="drive-last">Nothing uploaded yet.</p>`;
       const problem = failed && (!last || failed.at > last.at) ? `<p class="warn" id="drive-problem">The last try did not work (${esc(when(failed.at))}): ${esc(failed.error)}</p>` : "";
       const technical = [

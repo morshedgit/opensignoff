@@ -5,8 +5,11 @@
 // through resumable uploads of several chunks; list, get and delete round
 // trip through retention and the self-check; and a fresh workspace restores
 // from the folder through the plugin. A local server stands in for Google:
-// the token endpoint and the Drive API, as the docs describe them (read
-// 2026-12-17). Sample data is made up.
+// the token endpoint and the Drive API as Google's guides describe them (the
+// refresh grant, resumable uploads, search, download and delete, read
+// 2026-12-17). What they leave open is a guess here: the answer to a
+// deleted folder (404), and that a download never redirects. Sample data is
+// made up.
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -28,7 +31,8 @@ const KIB256 = 256 * 1024;
 // The fake Google
 // ---------------------------------------------------------------------------
 
-type DFile = { id: string; name: string; parents: string[]; mimeType: string; data: Buffer; created: number };
+type DFile = { id: string; name: string; parents: string[]; mimeType: string; data: Buffer; created: number; trashed?: boolean };
+const createdTime = (f: DFile) => new Date(Date.UTC(2026, 11, 1) + f.created * 1000).toISOString();
 const g = {
   files: new Map<string, DFile>(),
   sessions: new Map<string, { name: string; parents: string[]; total: number; data: Buffer[]; have: number; puts: number }>(),
@@ -40,6 +44,8 @@ const g = {
   apiCalls: 0,
   // Chunk PUTs per finished upload, by file name.
   chunks: new Map<string, { puts: number; size: number }>(),
+  // The length of every chunk PUT's body.
+  putSizes: [] as number[],
   // The first chunk of an upload is taken only in part (Drive may), so the
   // plugin must go on from the Range Drive gives.
   partialFirst: true,
@@ -99,13 +105,15 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     const query = url.searchParams.get("q") ?? "";
     const parent = new RegExp(`${QS} in parents`).exec(query);
     if (parent && !g.files.has(unq(parent[1]))) return send(res, 404, { error: { code: 404, errors: [{ reason: "notFound" }] } });
-    const desc = (url.searchParams.get("orderBy") ?? "").includes("desc");
-    const all = [...g.files.values()].filter((f) => matches(f, query)).sort((a, b) => (desc ? b.created - a.created : a.created - b.created));
+    // No orderBy (Drive then has no set order): the newest-made last but
+    // one, so the plugin must sort by createdTime itself.
+    const all = [...g.files.values()].filter((f) => !f.trashed && matches(f, query));
+    if (all.length > 1) all.push(all.splice(all.length - 2, 1)[0]);
     // Pages of 3 at most, so the plugin must follow nextPageToken.
     const size = Math.min(Number(url.searchParams.get("pageSize") ?? 100), 3);
     const from = Number(url.searchParams.get("pageToken") ?? 0);
     const page = all.slice(from, from + size);
-    return send(res, 200, { files: page.map((f) => ({ id: f.id, name: f.name, size: String(f.data.length) })), ...(from + size < all.length ? { nextPageToken: String(from + size) } : {}) });
+    return send(res, 200, { files: page.map((f) => ({ id: f.id, name: f.name, size: String(f.data.length), createdTime: createdTime(f) })), ...(from + size < all.length ? { nextPageToken: String(from + size) } : {}) });
   }
   if (p === "/drive/v3/files" && req.method === "POST") {
     const meta = JSON.parse(body.toString("utf8"));
@@ -118,6 +126,7 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     const f = g.files.get(decodeURIComponent(one[1]));
     if (!f) return send(res, 404, { error: { code: 404, errors: [{ reason: "notFound" }] } });
     if (req.method === "GET" && url.searchParams.get("alt") === "media") return send(res, 200, f.data);
+    if (req.method === "GET") return send(res, 200, { id: f.id, trashed: f.trashed === true });
     if (req.method === "DELETE") {
       g.files.delete(f.id);
       return send(res, 204);
@@ -142,6 +151,7 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     if (!last && body.length % KIB256 !== 0) return send(res, 400, { error: { code: 400, errors: [{ reason: "chunkSize" }] } });
     if (Number(m[1]) !== s.have) return progress();
     s.puts++;
+    g.putSizes.push(body.length);
     if (g.failNextChunk) {
       g.failNextChunk = false;
       // Took some whole 256 KiB blocks (maybe none) before failing.
@@ -306,6 +316,8 @@ describe("backup-google-drive", () => {
     // The big part went in several chunks, after a partial first chunk and
     // a 503 that was resumed.
     assert.ok([...g.chunks.values()].some((c) => c.size > 4 * 1024 * 1024 && c.puts >= 2), JSON.stringify([...g.chunks]));
+    // In chunks of 4 MiB at most, whole 256 KiB blocks but the last.
+    assert.equal(Math.max(...g.putSizes), 4 * 1024 * 1024, JSON.stringify(g.putSizes));
     assert.equal(g.failNextChunk, false, "the 503 happened");
     // Nothing readable in what Drive got.
     for (const b of g.bodies) for (const needle of [CONTACT, "Drive Person", "%PDF-1.4", CLIENT_SECRET, REFRESH]) assert.ok(!b.toString("latin1").includes(needle), needle);
@@ -317,20 +329,21 @@ describe("backup-google-drive", () => {
 
     const screen = await view();
     assert.match(screen, new RegExp(`Saves your encrypted backups to the folder <em>${FOLDER_NAME}</em> in Google Drive`));
-    assert.match(screen, /Last upload .* (KB|MB|bytes)\./);
+    // The whole backup's size (its file alone is 6 MB), not its manifest's.
+    assert.match(screen, /Last upload [^<]*: a backup of [6-9]\.\d MB\./);
     assert.match(screen, /<details id="drive-technical"><summary>Technical details<\/summary>/);
   });
 
   test("an access token is refreshed before it expires, and once again when Google refuses it", async () => {
-    // Tokens that live 3 seconds: used for 1.5 seconds, then replaced
+    // Tokens that live 8 seconds: used for 4 seconds, then replaced
     // before Drive would refuse them.
-    g.expiresIn = 3;
+    g.expiresIn = 8;
     for (const k of g.tokens.keys()) g.tokens.set(k, Date.now() - 1);
     const a = await run(t.A, t.k, t.owner, "/backups/run", {});
     assert.equal(a.state, "done", JSON.stringify(a));
     assert.equal(g.refused401, 1, "the old token was refused once, then refreshed");
     const issued = g.issued;
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, 4500));
     const b = await run(t.A, t.k, t.owner, "/backups/run", { selfCheck: true });
     assert.equal(b.state, "done", JSON.stringify(b));
     assert.ok(g.issued > issued, "a new token before the old one expired");
@@ -358,6 +371,17 @@ describe("backup-google-drive", () => {
     assert.ok(inFolder().some((f) => f.name === `${last.backupId}/manifest.json`));
     assert.equal(folders().length, 1, "no other folder made");
     firstBackup = last.backupId;
+    // The folder put in the trash in Drive: the next upload goes to a new
+    // folder of the name, not into the trash. Then back as it was.
+    const folder = folders()[0];
+    folder.trashed = true;
+    const moved = await run(t.A, t.k, t.owner, "/backups/run", {});
+    assert.equal(moved.state, "done", JSON.stringify(moved));
+    const fresh = folders().filter((x) => !x.trashed);
+    assert.equal(fresh.length, 1);
+    assert.ok([...g.files.values()].some((x) => x.parents.includes(fresh[0].id) && x.name === `${moved.backupId}/manifest.json`), "uploaded into the new folder");
+    for (const x of [...g.files.values()]) if (x.parents.includes(fresh[0].id) || x.id === fresh[0].id) g.files.delete(x.id);
+    folder.trashed = false;
     // An older file of the same name (Drive names are not unique, and a
     // repeated upload leaves one): get takes the newest, and the restore
     // below reads the right manifest.
