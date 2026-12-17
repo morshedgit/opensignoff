@@ -176,7 +176,8 @@ describe("config/required.json", () => {
     // Every name the kernel reads in embedded mode (worker/kernel/env.ts),
     // and no other: bindings, secrets and the public origin var.
     const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.r2_buckets.map((b: any) => b.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.send_email.map((b: any) => b.name), ...req.secrets.required, "OS_PUBLIC_ORIGIN"];
-    assert.deepEqual(names.map(plain).sort(), [...KERNEL_ENV_NAMES].sort());
+    // BACKUP_BUCKET (issue #351) is optional: a site binds OS_BACKUP_BUCKET only to keep backups in R2.
+    assert.deepEqual(names.map(plain).sort(), [...KERNEL_ENV_NAMES].filter((n) => n !== "BACKUP_BUCKET").sort());
     assert.deepEqual(req.vars, { required: ["OS_APP_HOST", "OS_PUBLIC_ORIGIN"], optional: ["OS_PUBLIC_ALIASES"] });
   });
 
