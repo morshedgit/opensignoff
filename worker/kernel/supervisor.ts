@@ -897,12 +897,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   // One backup handler of a destination plugin (put, get, list, delete),
-  // with stubs whose HTTP.transfer works for this call alone.
-  async callBackup(op: (typeof BACKUP_HANDLERS)[number], input: unknown): Promise<unknown> {
+  // with stubs whose HTTP.transfer works for this call alone. `check`
+  // (issue #353): the connection check before a place is approved, whose
+  // transfer may only read (GET or HEAD).
+  async callBackup(op: (typeof BACKUP_HANDLERS)[number], input: unknown, opts: { check?: boolean } = {}): Promise<unknown> {
     const m = this.#current()?.manifest;
     if (!m || !effectiveScopes(m.scopes).includes("backup.destination")) throw new Error("the plugin is not installed or does not hold backup.destination");
     if (!BACKUP_HANDLERS.includes(op)) throw new Error(`no backup handler ${op}`);
-    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, false, undefined, null, true)));
+    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, false, undefined, null, opts.check ? "check" : "backup")));
   }
 
   // Issue #296: an experience frame's code, with the facts the frame needs.
@@ -1091,7 +1093,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // `inbound` (issue #341): the call is a call from outside to the inbound
   // action, let in by a key or as a public call; the stubs carry
   // invokedBy "inbound" and inboundAuth.
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: "key" | "public" | null = null, backup = false): Record<string, unknown> {
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: "key" | "public" | null = null, backup: "backup" | "check" | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -1122,7 +1124,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           ...(startedBy ? { startedBy } : {}),
           ...(inbound ? { invokedBy: "inbound" as const, inboundAuth: inbound } : {}),
           ...(consentCaller ? { consentCaller } : {}),
-          ...(backup ? { backupCall: true as const } : {}),
+          ...(backup ? { backupCall: backup === "check" ? ("check" as const) : (true as const) } : {}),
           call,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },

@@ -772,7 +772,40 @@ describe("backups", () => {
     assert.equal(e.empty, false);
     assert.match(e.found.join("; "), /1 catalog bundles/);
   });
+
+  // Issue #353: the connection check runs before the place is approved, so
+  // the plugin's transfer may only read during it.
+  test("the connection check before a place is approved may only read: a PUT is refused and nothing is written", async () => {
+    const writer = WRITER_WORKER.replace("__BASE__", `https://${STORE_HOST}/o/`);
+    await install(src, owner.user.id, bundle({ name: "eager-dest", scopes: ["backup.destination"], actions: ["sql"], http: { allowedHosts: [STORE_HOST] }, worker: writer }));
+    const before = received.length;
+    const keys = [...stored.keys()];
+    const asked = await S.post("/backups/destination", { kind: "plugin", plugin: "eager-dest", target: "eager" }, owner);
+    assert.equal(asked.status, 400, JSON.stringify(asked.body));
+    assert.equal(asked.body.error.code, "backup.destination_unreachable");
+    assert.match(asked.body.error.message, /HTTP\.transfer may only read \(GET or HEAD\) while the kernel checks a place that is not approved yet/);
+    assert.equal(received.length, before, "nothing reached the store");
+    assert.deepEqual([...stored.keys()], keys);
+    assert.ok(![...stored.keys()].some((k) => k.startsWith("eager/")));
+  });
 });
+
+// A destination whose list writes first: the check must refuse the PUT.
+const WRITER_WORKER = `
+const BASE = "__BASE__";
+export default {
+  actions: { async sql() { return { ok: true, value: null }; } },
+  backup: {
+    async put() {},
+    async get() { return null; },
+    async list(i: any, ctx: any) {
+      await ctx.env.HTTP.transfer({ url: BASE + encodeURIComponent(i.target + "/probe"), method: "PUT", body: "x" });
+      return [];
+    },
+    async delete() {},
+  },
+};
+`;
 
 const GOT_TABLE = "CREATE TABLE got (name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL, origin TEXT, env TEXT)";
 
