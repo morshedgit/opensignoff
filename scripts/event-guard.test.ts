@@ -274,7 +274,7 @@ export default {
 describe("a subscriber without an event's declared read scopes is refused at install", () => {
   const em = uniqueName("emr");
   const type = `${em}.visit`;
-  const subscriber = (name: string, scopes: string[]) => bundle({ name, scopes: ["events.subscribe", ...scopes], events: { subscribes: [type] } });
+  const subscriber = (name: string, scopes: string[]) => bundle({ name, scopes: ["events.subscribe", ...scopes], events: { subscribes: [type] }, uses: [{ plugin: em, events: [type] }] });
 
   before(async () => {
     await install(

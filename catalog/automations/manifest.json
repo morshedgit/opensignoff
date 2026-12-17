@@ -281,5 +281,32 @@
         }
       }
     }
+  ],
+  "uses": [
+    {
+      "plugin": "templates",
+      "kinds": [
+        "templates.template"
+      ],
+      "required": true
+    },
+    {
+      "plugin": "landing-pages",
+      "kinds": [
+        "landing-pages.page"
+      ]
+    },
+    {
+      "plugin": "segments",
+      "kinds": [
+        "segments.segment"
+      ]
+    },
+    {
+      "plugin": "campaigns",
+      "kinds": [
+        "campaigns.campaign"
+      ]
+    }
   ]
 }

@@ -78,7 +78,7 @@ export default {
 before(async () => {
   t = await catalogTestKernel("site-hooks", { vars: { PUBLIC_ORIGIN: "https://example.com" } });
   await t.installFromCatalog();
-  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received", "crm.contact.tagged"] }, actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
+  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received", "crm.contact.tagged"] }, uses: [{ plugin: "site-hooks", events: ["site-hooks.received"] }], actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
   const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
   assert.equal(k.status, 201, JSON.stringify(k.body));
   key = k.body.secret;

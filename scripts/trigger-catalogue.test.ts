@@ -20,7 +20,7 @@ import { payloadDigest } from "../src/shell/digest.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, PROBE_ACTIONS, probeWorker, setBusiness, type Session } from "./kit.ts";
+import { api, bundle, PROBE_ACTIONS, probeWorker, usesEvents, setBusiness, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
 let k: Started;
@@ -136,7 +136,7 @@ export default {
       return "ok";
     },`,
     );
-  const b = bundle({ name, scopes: ["gate.send", "events.subscribe", "workflows.run", ...scopes], automation: true, events: { subscribes: types }, actions: [...PROBE_ACTIONS, "retag"] });
+  const b = bundle({ name, scopes: ["gate.send", "events.subscribe", "workflows.run", ...scopes], automation: true, events: { subscribes: types }, uses: usesEvents(name, types), actions: [...PROBE_ACTIONS, "retag"] });
   const m = JSON.parse(b["manifest.json"]);
   const base = m.store.kinds[0];
   m.store.kinds = Object.entries(kinds).map(([kind, event]) => ({ ...base, name: kind, title: kind, plural: `${kind}s`, approval: { ...base.approval, on: { event, filter: "trigger" } } }));
@@ -446,6 +446,7 @@ export default {
       scopes,
       actions: PROBE_ACTIONS,
       ...(opts.flow ? {} : { events: { subscribes: evList } }),
+      uses: usesEvents(name, evList),
       worker,
     });
     const m = JSON.parse(b["manifest.json"]);
@@ -627,7 +628,7 @@ export default {
   events: { ${subscribes.map((ev) => `${JSON.stringify(ev)}: on`).join(", ")} },
   actions: {`,
     );
-    const b = bundle({ name, scopes, actions: PROBE_ACTIONS, ...(subscribes.length ? { events: { subscribes } } : {}), worker });
+    const b = bundle({ name, scopes, actions: PROBE_ACTIONS, ...(subscribes.length ? { events: { subscribes }, uses: usesEvents(name, subscribes) } : {}), worker });
     const m = JSON.parse(b["manifest.json"]);
     m.store = {
       kinds: [

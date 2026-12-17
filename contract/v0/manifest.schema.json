@@ -1226,6 +1226,22 @@
         }
       }
     },
+    "uses": {
+      "description": "Added since 0.7 (issue #349): the other plugins this one works with, and what of theirs it uses: their store kinds (\"<plugin>.<kind>\") and their declared events. required (default false) says it cannot do its job without that plugin. The validator refuses a reference to another plugin's kind or event (events.subscribes, approval.on, a link field or input's to, an experience's kind, a STORE.get or STORE.list of a literal kind in worker.ts) that uses does not list. The install card says which are installed, the uninstall card which installed plugins use this one, and the update card what they lose.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["plugin"],
+        "additionalProperties": false,
+        "properties": {
+          "plugin": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$" },
+          "kinds": { "type": "array", "maxItems": 10, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]\\.[a-z][a-zA-Z0-9]{0,47}$" } },
+          "events": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/eventType" } },
+          "required": { "type": "boolean" }
+        }
+      }
+    },
     "experiences": {
       "description": "Added since 0.7 (issue #296): experience frames, the plugin's own script on a core screen. Each is a view mode (an alternative to the core list of Media, Contacts or a kind, chosen with a switcher) or a detail panel (a tab on a file, a contact or a thing). Its code is the bundle file experiences/<id>.js, plain JavaScript run as a classic script in a sandboxed frame with an opaque origin that can't fetch or send data (the browser may still look up web addresses its code names): it reaches data only through window.opensignoff (docs/contract.md section 6b), each call checked against this plugin's scopes and the signed-in person's role. The core screen is always one click away and replaces the frame when it fails. A frame may not ask for passwords, keys or payment details. The install card lists each mount.",
       "type": "array",

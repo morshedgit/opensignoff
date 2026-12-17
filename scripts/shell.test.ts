@@ -59,6 +59,8 @@ function withIconBundle(name: string, displayName: string): Record<string, strin
   const m = JSON.parse(files["manifest.json"]);
   Object.assign(m, { name, displayName, version: "1.0.0" });
   files["manifest.json"] = JSON.stringify(m, null, 2);
+  // Its own kind under the new name (issue #349: "notes.note" is now another plugin's).
+  files["worker.ts"] = files["worker.ts"].replaceAll(`"${JSON.parse(readPluginBundle(EXAMPLE_DIR)["manifest.json"]).name}.`, `"${name}.`);
   return files;
 }
 const tableRows = (table: VElement) => byTag(byTag(table, "tbody")[0], "tr").map((tr) => byTag(tr, "td").map(textContent));
