@@ -7,9 +7,12 @@ import type { Format } from "./ui.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 
 // recordedBy: the workspace user who recorded it, with their name (PR #175).
+// label: a plugin's own label for where the consent came from, and text the
+// exact statement agreed to (a form's box, a plugin's record), when there
+// are (issue #342). Both are written by a plugin, so shown as plain text.
 export type ConsentRecorder = { readonly userId: string; readonly name: string | null } | null;
 export type MessageConsent =
-  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly recordedBy?: ConsentRecorder };
+  | { readonly valid: true; readonly basis: "express"; readonly consentId: string; readonly givenAt: string; readonly source: string; readonly how: string; readonly recordedBy?: ConsentRecorder; readonly label?: string | null; readonly text?: string | null };
 
 // Issue #270: `icon` is the kernel address of the plugin's icon, or null;
 // `updateWaiting` an upgrade waiting for sign-off; `failing` a failed
@@ -199,7 +202,9 @@ export type ContactFieldInfo = {
 // kernel's sentence for why the contact has no email address that a message
 // can go to and "agreed" can be recorded for; null when it has one.
 export type ContactConsentState = MessageConsent | { readonly valid: false; readonly status: "none" | "withdrawn" | "do_not_contact"; readonly at: string | null };
-export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder };
+// source: the plugin that recorded the stop, or "core"; label its own label
+// for where (issue #342).
+export type ContactStop = { readonly at: string; readonly how: string; readonly recordedBy: ConsentRecorder; readonly source?: string; readonly label?: string | null };
 export type SuppressionReason = "hard_bounce" | "complaint";
 export type ContactSuppression = { readonly id?: string; readonly reason: SuppressionReason; readonly text: string; readonly since: string };
 export type ChannelConsent = { readonly consent: ContactConsentState; readonly withdrawal: ContactStop | null; readonly suppressions: readonly ContactSuppression[]; readonly noAddress: string | null };

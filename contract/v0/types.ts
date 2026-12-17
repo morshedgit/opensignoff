@@ -226,6 +226,38 @@ export interface CrmFieldsWrite {
   setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;
 }
 
+// Added since 0.7 (issue #342), scope crm.consent.write: consent a person
+// gave or withdrew through the plugin, such as a ticked box on the
+// business's own website. Each may be called only while the plugin handles
+// a command action an Owner or a Marketer runs themselves (Run in the app,
+// call_plugin_action, preview_call_action); anywhere else (a query or a
+// View run when a page is opened, an experience frame, a workflow step, an
+// event handler, a cron) it throws. `channel` is "email" and `purpose`
+// "marketing", the only ones the core keeps. `source` is a short label for
+// where it came from, such as the hook's name (1 to 60 characters, one
+// line). The record shows the plugin and the label.
+export interface ConsentWithdrawInput {
+  readonly contactId: string;
+  readonly channel: "email";
+  readonly purpose: "marketing";
+  readonly source: string;
+}
+export interface ConsentRecordInput extends ConsentWithdrawInput {
+  // The exact statement the person agreed to, as they saw it: 1 to 1,000
+  // characters, no hidden characters (line breaks are kept).
+  readonly text: string;
+}
+// "not-recorded": the core's rules kept it out, and `reason` says why in
+// plain words: the person asked to stop (a plugin never lifts a stop), the
+// contact has no email address, or the address is on the suppression or
+// do-not-contact list. It is recorded for the contact's email address now.
+export type ConsentRecordResult = { readonly state: "recorded"; readonly consentId: string } | { readonly state: "not-recorded"; readonly reason: string };
+export interface CrmConsentWrite {
+  recordConsent(input: ConsentRecordInput): Promise<ConsentRecordResult>;
+  // Always takes effect, whatever the contact's address or records.
+  withdrawConsent(input: ConsentWithdrawInput): Promise<{ readonly state: "withdrawn"; readonly consentId: string }>;
+}
+
 // ---------------------------------------------------------------------------
 // core.events
 // ---------------------------------------------------------------------------
@@ -645,6 +677,8 @@ export interface ScopeBindings {
   "crm.timeline.read": { CRM: CrmTimelineRead };
   "crm.timeline.write": { CRM: CrmTimelineWrite };
   "crm.fields.write": { CRM: CrmFieldsWrite };
+  // Added since 0.7 (issue #342).
+  "crm.consent.write": { CRM: CrmContactsRead & CrmContactsWrite & CrmConsentWrite };
   "events.emit": { EVENTS: EventsEmit };
   "events.subscribe": {};
   "forms.read": {};

@@ -26,7 +26,7 @@ import { actionInputProblems, withoutEmptyInputs } from "./kinds.ts";
 import { getFile, notRasterImages, notRasterMessage } from "./media.ts";
 import { mountsOf } from "./mounts.ts";
 import { getContact } from "./crm.ts";
-import { callLimitMs, refusedCallError, STUB_CLASSES, type CallState, type StubProps } from "./stubs.ts";
+import { callLimitMs, consentCallerOf, refusedCallError, STUB_CLASSES, type CallState, type ConsentCaller, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
 import { PREVIEW_MADE_ID, PREVIEW_STUB_CLASSES, previewContactExists, previewFileExists, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type FacetApi, type PluginShape } from "./wrapper.ts";
@@ -634,7 +634,10 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // readOnlyBindings: the read scopes, and of GATE only `GATE.status`; no
   // writes, no emits, no network, since a GET can carry data out), for a
   // View the kernel shows on a card or in a display slot.
-  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
+  // `personRun` (issue #342): the person asked for this run themselves (the
+  // app's Run, call_plugin_action, preview_call_action), as opposed to a
+  // call made because a page, a View, a sample or a frame was opened.
+  async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false, personRun = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
     if (!manifest) return { ok: false, status: 409, error: "plugin is not installed" };
@@ -699,12 +702,15 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     // the action asks for records that person as requester (issue #27).
     // Kernel-known, never from the input. It does not decide who may approve.
     const actor = meta.actor?.userId ?? null;
+    // Issue #342: whether this call may record consent (stubs.ts): only a
+    // command a person ran themselves, never a query or a read-only View.
+    const consentCaller = personRun && !readOnly && def.kind === "command" ? consentCallerOf(meta) : undefined;
     const starts = this.#starts;
     const compiles = this.#compiles;
     const compileMs = this.#compileMs;
     let t2 = 0;
     const { result, ms } = await this.#call((call) => {
-      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly);
+      const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller);
       t2 = Date.now();
       return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
     });
@@ -926,7 +932,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // One stub per granted binding, carrying the methods of the granted scopes
   // in its props. Props are set here and never visible to the plugin. `call`
   // is the running call the stubs belong to (see #calls).
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false): Record<string, unknown> {
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.
@@ -952,6 +958,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
           cause,
           actor,
           ...(startedBy ? { startedBy } : {}),
+          ...(consentCaller ? { consentCaller } : {}),
           call,
           ...(p ? { preview: previewName(p.previewId) } : {}),
         },

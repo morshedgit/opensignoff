@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -44,6 +44,7 @@ import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
 import { getFile, importFile, listFiles, MediaInputError } from "./media.ts";
 import { getOwnFileFields, setFileFields } from "./file-fields.ts";
+import { recordByPlugin, withdrawByPlugin } from "./consent.ts";
 
 export type StubProps = {
   plugin: string;
@@ -68,6 +69,9 @@ export type StubProps = {
   // later. It is not the actor: the step is not a person's command, so it
   // neither names a requester (issue #27) nor allows a take-down (#109).
   startedBy?: string | null;
+  // Issue #342: who the call is for, when it may record consent
+  // (consentCallerOf below); absent otherwise.
+  consentCaller?: ConsentCaller;
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has
@@ -87,6 +91,29 @@ export const STUB_CLASSES: Record<string, string> = {
   ACTIVITY: "ActivityStub",
   MEDIA: "MediaStub",
 };
+
+// Issue #342: CRM.recordConsent and withdrawConsent run only while the
+// plugin handles a command action an Owner or a Marketer ran themselves (the
+// app's Run, call_plugin_action, preview_call_action), so generated code
+// cannot record consent nobody gave: never from a query, a View, a sample or
+// a frame that runs when something is opened, a workflow step (even one such
+// an action started), an event handler, a cron or an approval outcome. The
+// supervisor works the caller out once per call from what the kernel knows
+// of it (callAction's meta and personRun flag, the action's kind), never
+// from the plugin, and puts it in the stubs' props.
+//
+// The inbound endpoint (issue #341) is the other caller allowed: when it
+// lands, its calls are marked here, as "inbound", and nowhere else.
+export type ConsentCaller = "user";
+export function consentCallerOf(meta: { origin: string; actor?: { role: string } }): ConsentCaller | undefined {
+  if ((meta.origin === "ui" || meta.origin === "mcp") && (meta.actor?.role === "owner" || meta.actor?.role === "marketer")) return "user";
+  return undefined;
+}
+export function consentCallAllowed(props: Pick<StubProps, "consentCaller" | "plugin">, method: string): void {
+  if (props.consentCaller === undefined) {
+    throw new Error(`CRM.${method} was refused: plugin ${props.plugin} may record consent only while it handles a command an Owner or a Marketer runs themselves, never from a query, a View or a frame that runs when something is opened, a workflow step, an event handler or a cron.`);
+  }
+}
 
 export function allow(props: StubProps, binding: string, method: string): void {
   if (!props.methods.includes(method)) throw new Error(`${binding}.${method} is not granted to plugin ${props.plugin}`);
@@ -189,6 +216,20 @@ export class CrmStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "CRM", "setContactFields");
     await spy(this.env, this.ctx.props, "CRM", "setContactFields", [contactId, values]);
     return setOwnFields(this.env, await installedManifest(this.env, this.ctx.props.plugin), contactId, values, this.ctx.props.cause);
+  }
+  // crm.consent.write (issue #342): under the core's consent rules
+  // (consent.ts), and only for the callers consentCallAllowed lets in.
+  async recordConsent(input: ConsentRecordInput) {
+    await admit(this.env, this.ctx.props, "CRM", "recordConsent");
+    consentCallAllowed(this.ctx.props, "recordConsent");
+    await spy(this.env, this.ctx.props, "CRM", "recordConsent", [input]);
+    return recordByPlugin(this.env, this.ctx.props.plugin, input);
+  }
+  async withdrawConsent(input: ConsentWithdrawInput) {
+    await admit(this.env, this.ctx.props, "CRM", "withdrawConsent");
+    consentCallAllowed(this.ctx.props, "withdrawConsent");
+    await spy(this.env, this.ctx.props, "CRM", "withdrawConsent", [input]);
+    return withdrawByPlugin(this.env, this.ctx.props.plugin, input);
   }
 }
 

@@ -2051,6 +2051,20 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.equal(findAll(byId(none, "crumbs"), (e) => e.tag === "a")[0].attrs.href, "#/contacts");
   });
 
+  test("consent a plugin recorded shows the plugin, its label, the wording and the time; so does its stop (#342)", async () => {
+    const { kernel, page } = await as("staff");
+    kernel.contacts.push(pat(), person("c-2", "Alex Example", "alex@example.com", null));
+    const wording = "Yes, email me <b>offers</b>.\nI can stop at any time.";
+    kernel.consents.set("c-1:email", { consent: { valid: true, basis: "express", consentId: "k1", givenAt: "2026-12-01T10:00:00.000Z", source: "event-checkin", how: "recorded by a plugin", recordedBy: null, label: "site <i>signup</i>", text: wording }, withdrawal: null });
+    const email = byId(await page("#/contacts/c-1"), "consent-email");
+    assert.match(textContent(email), /^EmailAgreedMarketing email can go to this person\.Addresspat@example\.comRecorded byThe plugin .*\(event-checkin\)HowThey agreed through the plugin \(site <i>signup<\/i>\)When.+WordingYes, email me <b>offers<\/b>\.\nI can stop at any time\.They asked to stop$/);
+    assert.equal(byTag(email, "b").length + byTag(email, "i").length, 0, "the label and the wording are text, never markup");
+    assert.deepEqual(byTag(email, "time").map((t) => t.attrs.datetime), ["2026-12-01T10:00:00.000Z"]);
+
+    kernel.consents.set("c-2:email", { consent: { valid: false, status: "withdrawn", at: "2026-12-10T09:00:00.000Z" }, withdrawal: { at: "2026-12-10T09:00:00.000Z", how: "recorded by a plugin", recordedBy: null, source: "event-checkin", label: "site-unsubscribe" } });
+    assert.match(textContent(byId(await page("#/contacts/c-2"), "consent-email")), /Recorded byThe plugin .*\(event-checkin\)HowThey asked to stop through the plugin \(site-unsubscribe\)When/);
+  });
+
   test("a contact's page words every state, and says when nothing can be recorded", async () => {
     const { kernel, page } = await as("owner");
     kernel.contacts.push(person("c-1", null, "new@example.com", "2025550143"), person("c-2", "Gone Before", "gone@example.com", null), person("c-3", "Phone Only", null, "+12025550145"));
