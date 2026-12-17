@@ -111,7 +111,7 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
 
 // The stubs a frame's reads and a card's view get. The supervisor mints
 // exactly these, so the allow-list above and the stubs agree: the stubs of
-// the read scopes (never the network), plus the read half of three scopes
+// the read scopes (never the network), plus the read half of some scopes
 // that also write. Never a write, a send or an emit, whatever else the
 // plugin holds.
 const READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
@@ -123,6 +123,7 @@ const READ_HALVES: Record<string, readonly (readonly [binding: string, method: s
   ],
   "crm.fields.write": [["CRM", "getContactFields"]],
   "media.fields": [["MEDIA", "getFileFields"]],
+  "gate.share": [["GATE", "status"]],
 };
 export function readOnlyBindings(scopes: readonly string[]): Record<string, string[]> {
   const held = effectiveScopes(scopes);

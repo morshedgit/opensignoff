@@ -68,11 +68,15 @@ async function heldBy(env: Pick<KernelEnv, "DB">, id: string): Promise<string | 
   const page = await db.prepare("SELECT path FROM published_pages WHERE instr(document, ?) > 0 ORDER BY path LIMIT 1").bind(pagePath(id)).first<{ path: string }>();
   if (page) return `the published page ${page.path} uses it; take the page down first`;
   const item = await db
-    .prepare("SELECT a.kind AS kind, a.state AS state FROM item_approvals a JOIN things t ON t.id = a.item_id WHERE a.state IN ('pending', 'active') AND instr(t.data, ?) > 0 ORDER BY a.state = 'active' DESC LIMIT 1")
+    .prepare(
+      "SELECT a.kind AS kind, a.state AS state, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = a.id) AS share FROM item_approvals a JOIN things t ON t.id = a.item_id WHERE a.state IN ('pending', 'active') AND instr(t.data, ?) > 0 ORDER BY a.state = 'active' DESC LIMIT 1",
+    )
     .bind(id)
-    .first<{ kind: string; state: "pending" | "active" }>();
-  if (item?.state === "active") return `an approved email (${item.kind}) uses it; withdraw its approval or change the item first`;
-  if (item) return `an email waiting for sign-off (${item.kind}) uses it; decide it, or change the item first`;
+    .first<{ kind: string; state: "pending" | "active"; share: number }>();
+  // Issue #350: a share item hands the file out by link; it sends no email.
+  const what = item?.share ? "share item" : "email";
+  if (item?.state === "active") return `an approved ${what} (${item.kind}) uses it; withdraw its approval or change the item first`;
+  if (item) return `a${item.share ? "" : "n"} ${what} waiting for sign-off (${item.kind}) uses it; decide it, or change the item first`;
   const theme = await db.prepare("SELECT name FROM plugins WHERE json_extract(manifest, '$.theme.logo') = ? ORDER BY name LIMIT 1").bind(id).first<{ name: string }>();
   if (theme) return `the theme of plugin ${theme.name} uses it as its logo`;
   return null;

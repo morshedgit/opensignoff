@@ -7,6 +7,8 @@
 //
 // - GET/HEAD <page path>   the published page at exactly that path, or 404
 // - GET/HEAD /_os/m/<id>/v<n>/<name>  a file version an approved page or email uses
+// - GET/HEAD /_os/s/<token>  a signed link to a file of an approved share
+//                           item (share.ts), for 15 minutes
 // - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
 // - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
 // - GET/HEAD /_os/c/<token>  a tracked link in an email (engagement.ts)
@@ -31,6 +33,7 @@ import { schemaRefusal } from "./schema.ts";
 import { handleProviderEvents, isProvider } from "./suppression.ts";
 import { handleUnsubscribe } from "./unsubscribe.ts";
 import { handleInbound, INBOUND_PATH } from "./inbound.ts";
+import { serveShare } from "./share.ts";
 
 // Issue #341: the Authorization value of a call to /_os/h/, by the request
 // the router gets (servePublic), so it travels beside the request.
@@ -97,6 +100,15 @@ publicApp.get("/_os/m/:fileId/:version/:name", async (c) => {
   if (t?.kind !== "file") return notFound();
   const f = await openPublicFile(c.env, t.fileId, t.version, t.name);
   return f ? new Response(f.body, { headers: publicFileHeaders(f.file) }) : notFound();
+});
+
+// Issue #350: a share link the core signed (share.ts): exactly the approved
+// version, only while the item's approval is active. Checked on the raw
+// path; anything that is not one token is the plain 404.
+const SHARE_TARGET = /^\/_os\/s\/([A-Za-z0-9._-]{1,300})$/;
+publicApp.get("/_os/s/:token", async (c) => {
+  const m = SHARE_TARGET.exec(new URL(c.req.url).pathname);
+  return m ? serveShare(c.env, m[1]) : notFound();
 });
 
 publicApp.post("/_os/f/*", async (c) => {

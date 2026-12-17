@@ -37,6 +37,8 @@ export function lineOfPayload(payload: unknown): ApprovalLine {
         flow: isObj(p.flow) ? { maxEmails: p.flow.maxEmails } : null,
         fields: Array.isArray(p.fields) ? p.fields.map(field) : [],
       };
+    case "share_item":
+      return { kind: "share_item", item: p.item, files: Array.isArray(p.share) ? p.share.length : 0, fields: Array.isArray(p.fields) ? p.fields.map(field) : [] };
     case "page_publish":
       return { kind: "page_publish", path: p.path, title: p.title };
     case "http_send":

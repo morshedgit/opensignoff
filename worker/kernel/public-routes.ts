@@ -16,6 +16,7 @@ export type PublicRoute = { method: "GET" | "POST" | "OPTIONS"; path: string; se
 // no body).
 export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "GET", path: "/_os/m/:fileId/:version/:name", serves: "a file version an approved page or email uses", link: "content" },
+  { method: "GET", path: "/_os/s/:token", serves: "a signed link to a file of an approved share item, for 15 minutes (issue #350)", link: "control" },
   { method: "POST", path: "/_os/f/*", serves: "a visitor's post on the published page at the rest of the path", link: "control" },
   { method: "GET", path: "/_os/u/:token", serves: "the unsubscribe page (changes nothing)", link: "control" },
   { method: "POST", path: "/_os/u/:token", serves: "an unsubscribe, also the one-click List-Unsubscribe-Post target", link: "control" },

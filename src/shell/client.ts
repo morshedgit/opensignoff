@@ -62,6 +62,9 @@ export type ApprovalPayload =
   // gate.send: one item of a plugin's approvable kind. Approving it lets the
   // plugin email each person it covers, once, with no further sign-off.
   | EmailItemPayload
+  // Issue #350 (gate.share): an item whose approval lets its plugin give
+  // anyone a short-lived download link to the files shown, at their version.
+  | ShareItemPayload
   // Issue #258: a sender identity to add (kernel.sender, Owner only).
   | SenderAddPayload
   // gate.publish: the page exactly as it will be served. The list leaves
@@ -169,6 +172,13 @@ export type EmailItemPayload = {
 };
 // A file a page or an item uses, as the ticket froze it.
 export type CardFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };
+export type ShareItemPayload = {
+  readonly kind: "share_item";
+  readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
+  readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown }[];
+  // Each file at the version the ask froze, with the field that named it.
+  readonly share: readonly (CardFile & { readonly version: number; readonly field: string; readonly fieldTitle: string })[];
+};
 export type FrozenSender = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly default: boolean; readonly checked: string };
 export type SenderAddPayload = {
   readonly kind: "sender_add";
@@ -340,7 +350,7 @@ export type ShellApproval = {
   readonly withdrawnReason?: string;
   // gate.send: whether the item's approval still holds (active), or why it
   // ended (kernel text), and how many emails went out under it.
-  readonly standing?: { readonly state: string; readonly reason: string | null; readonly sent: number };
+  readonly standing?: { readonly state: string; readonly reason: string | null; readonly sent: number; readonly links?: number };
   // Issue #331: the facts the heading is written from, the same as the
   // ticket's line in the list.
   readonly summary: ApprovalLine;
@@ -359,6 +369,12 @@ export type ApprovalLine =
       readonly sender: { readonly address: string; readonly name: string | null } | null;
       readonly recipients: number;
       readonly flow: { readonly maxEmails: number } | null;
+      readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown; readonly cut?: true }[];
+    }
+  | {
+      readonly kind: "share_item";
+      readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
+      readonly files: number;
       readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown; readonly cut?: true }[];
     }
   | { readonly kind: "page_publish"; readonly path: string; readonly title: string }
@@ -448,7 +464,7 @@ export type SetupInput = { readonly token: string; readonly email: string; reado
 // wrapped ({ kind: "untrusted_text" } or "untrusted_data").
 // A kind is named "<plugin>.<name>"; its titles are the plugin's text.
 // `image` (issue #288): the id of a raster image in the workspace's files.
-export type KindFieldInfo = { name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json" | "image"; required?: boolean; options?: string[]; to?: string; description?: string };
+export type KindFieldInfo = { name: string; title: string; type: "text" | "longtext" | "html" | "number" | "boolean" | "choice" | "date" | "link" | "json" | "image" | "file"; required?: boolean; options?: string[]; to?: string; description?: string };
 // `menu` places the kind in a top-level menu section; `list` is what its list
 // shows besides the name: field columns, a status field for filter tabs, and
 // the plugin's actions as a button on each row (docs/store.md section 1).
