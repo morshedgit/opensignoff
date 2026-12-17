@@ -35,6 +35,7 @@ import { livePages, PUBLISH_SCOPE, unpublishPage } from "./pages.ts";
 import { askItem, SEND_SCOPE, SendInputError, standingOf, standingsOf, withdrawItemApproval } from "./sends.ts";
 import { installedPlugins, registryEntry } from "./registry.ts";
 import { requestUninstall } from "./uninstall.ts";
+import { usedBy, worksWith, type WorksWith } from "./uses.ts";
 import { DECLARED_TEXT, sendersFor } from "./senders.ts";
 import { searchContacts, SearchInputError } from "./contact-search.ts";
 import { getActivity, listActivity, type ActivityEntry } from "./activity.ts";
@@ -331,6 +332,7 @@ const AUTHORING_RULES = [
   "Contract 0.3: a plugin that keeps anything about a contact in its own database (rows keyed by contactId, names, addresses) must subscribe to the core event crm.contact.deleted (needs events.subscribe and crm.contacts.read) and, in its handler, delete those rows and cancel its workflow runs for that contact. The payload is { contactId, deletionId }. Handling it without an error is the plugin's confirmation; the kernel lists every plugin that did not confirm to the Owner.",
   "Contract 0.4: a detail the business may want to pick contacts by or put in a message (a favourite topic, a membership level, a last visit date) is a contact field: declare it in manifest contactFields ({ name, title, type, description?, options? }, type text, number, boolean, date or choice; at most 20) with the scope crm.fields.write, and write it with ctx.env.CRM.setContactFields(contactId, { name: value }) (null clears it; all or nothing) and read it with getContactFields(contactId). A plugin reads and changes only its own fields through those two; any plugin holding crm.contacts.read can also match them in a search or an audience, in flow conditions, and in flow email placeholders ({{field.<plugin>.<name>}}), and the install card tells the Owner so. The kernel keeps the values, shows them on the contact under the plugin's name, and deletes them when the contact is deleted. After an upgrade that changes a field's type, removes a choice option or removes a field, the values that no longer fit are kept but not read (a rollback brings them back); write the field again to replace them. Everything else the plugin keeps stays in its own database.",
   "Kinds of thing in the store come only from plugins: declare them in manifest store.kinds ({ name, title, fields }) with store.write, and the app gives each kind a list and an edit screen. A kind is named <plugin>.<name>; STORE.get, list, save and delete use it.",
+  "Added since 0.7 (issue #349), plugin dependencies: a plugin that uses another plugin's kinds or events lists them in manifest uses: [{ plugin, kinds?: [\"<plugin>.<kind>\"], events?: [\"<plugin>.<event>\"], required? }] (up to 20; required, default false, when it cannot do its job without that plugin). validate_plugin refuses (manifest.uses) a reference to another plugin's kind or event that uses does not list: in events.subscribes, a kind's approval.on, a link field's or an action input's to, an experience's kind, and a STORE.get or STORE.list in worker.ts with the kind written as a literal (\"templates.template\" for a flow's send-step templates, \"segments.segment\"). Core events need no entry. The install card says which plugins it works with are installed (a missing required one is shown plainly, and the install is still allowed, so the order does not matter; from the catalog, it offers to request the missing catalog plugins too), the uninstall card lists the installed plugins that use it, and the update card names each installed plugin that loses a kind, a kind's field or an event its uses lists. get_plugin and list_catalog give uses and usedBy.",
   "The app does not render html fields. If the owner should see a kind's HTML rendered, give the kind detail: { view: \"<View id>\" }, one of this plugin's ui.json View components: the app shows that View as the main content of a saved thing's screen, right under its title and actions, in one sealed frame the full width of the page and about as tall as the window, and moves the edit form behind an Edit button; it runs the View's source action with { id } (the thing's id; on the plugin's own page it gets {}, so allow an optional id). The View controls its own layout and modes (desktop and phone widths, light and dark, the email and its plain text). No script runs in the frame, so offer modes with plain CSS: links to anchors in the same document with :target, details, or media queries. Unsaved text is not shown: the person saves first. For an interactive experience as the default tab on open, set detail: { panel: \"<thing.panel experience id>\" } (the id of one of this plugin's thing.panel experiences on this kind; adding or changing it needs consent again): a saved thing opens straight on that panel, with Details one click away as the fallback tab (and shown automatically if the panel fails). The app's own header stays above the tabs: the thing's name, where its approval stands, Save and Delete; the fields fold behind Edit under the panel. No experience may be titled Details or Standard, in any case (the app's own tab and view mode; added since 0.7, issue #324). detail.code: [field names] (in no group and not in the summary, such as raw html or json) moves those fields out of the form, behind a </> Code button with a monospace editor.",
   "Added since 0.7 (issue #301), display slots: the app owns the frame, the plugin may draw the content. A kind's list may set card: \"<a query action whose inputSchema has an ids property>\" to draw its cards (cards and board views): the app calls it with { ids } (up to 50, one call per page of the list), read-only, and it returns { cards: { \"<id>\": { html } } }. The kernel checks each card and shows the app's own text card in place of one that fails or is over 20 KB: only text, lists, tables, details and <img src=\"/api/files/<file id>\"> (no script, event handlers, style attributes, forms or frames); links only https:// or #/store/...; CSS only in <style> elements, with :host for the card's own box, no @import, no position fixed or sticky, url() only to /api/files/<file id>, and the theme's colours read as var(--os-<name>) (never set). The card goes in a shadow root, so its styles stay in it; clicking it opens the thing, and the row actions stay the app's buttons under it. list.empty: \"<View id>\" is shown in a sealed frame in place of the list when the kind has no things. Fields stay the source of truth: saving, checks, approvals and AI tools use the fields, never what a card or a view draws.",
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
@@ -580,10 +582,26 @@ async function rollbackBundle(ctx: ToolContext, name: string, version: string) {
   const next: Bundle = {};
   for (const [path, text] of Object.entries(old)) if (!path.startsWith("migrations/")) next[path] = text;
   next["manifest.json"] = withVersion(old["manifest.json"], newVersion);
+  // Issue #349: a version from before `uses` takes the installed version's
+  // list, so what the restored code uses of other plugins stays declared.
+  const oldUses = (JSON.parse(old["manifest.json"]) as { uses?: unknown }).uses;
+  const curUses = (JSON.parse(current.bundle["manifest.json"]) as { uses?: unknown }).uses;
+  if (oldUses === undefined && curUses !== undefined) next["manifest.json"] = `${JSON.stringify({ ...JSON.parse(next["manifest.json"]), uses: curUses }, null, 2)}\n`;
   // The data stays: every applied migration is kept.
   for (const f of currentMigrations) next[f] = current.bundle[f];
   return { bundle: next, from: current.version, restored: target.version, newVersion, newerMigrations, codeMigrations };
 }
+
+// Issue #349: one plugin a manifest uses, with what this workspace has of it.
+const usesView = (u: WorksWith) => ({
+  plugin: u.plugin,
+  displayName: u.displayName === null ? null : untrustedText(u.displayName, "plugin"),
+  installed: u.installed,
+  required: u.required,
+  kinds: u.kinds,
+  events: u.events,
+  inCatalog: u.catalog,
+});
 
 const versionsView = (vs: { version: string; hash: string; installedAt: string; current: boolean }[]) => vs.map((v) => ({ ...v, version: ver(v.version) }));
 
@@ -777,7 +795,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "list_catalog",
     description:
-      'The plugin catalog shipped with this release of opensignoff: each plugin with its version, description, permissions and what this workspace has of it. state is "available" (not installed), "catalog" (installed, the catalog\'s version), "update" (installed from an older catalog version; a newer one is offered) or "own" (installed, but its bundle is this workspace\'s own version; basedOn names the catalog version it was based on, if any). For an Owner, offer says what request_install with catalog would ask for (install or upgrade) and blocked why it cannot. Nothing is installed by the catalog itself.',
+      'The plugin catalog shipped with this release of opensignoff: each plugin with its version, description, permissions and what this workspace has of it. state is "available" (not installed), "catalog" (installed, the catalog\'s version), "update" (installed from an older catalog version; a newer one is offered) or "own" (installed, but its bundle is this workspace\'s own version; basedOn names the catalog version it was based on, if any). For an Owner, offer says what request_install with catalog would ask for (install or upgrade) and blocked why it cannot. uses lists the plugins it works with (installed, required, inCatalog), and usedBy the plugins that use it (installed ones, and the catalog\'s others that are not installed). Installing a plugin whose required plugin is missing is allowed; request that one too. Nothing is installed by the catalog itself.',
     access: ANY,
     effect: "read",
     inputSchema: obj({}),
@@ -794,6 +812,8 @@ export const MCP_TOOLS: McpTool[] = [
           installedVersion: e.installedVersion === null ? null : ver(e.installedVersion),
           basedOn: e.basedOn === null ? null : ver(e.basedOn),
           waiting: e.waiting,
+          uses: e.uses.map(usesView),
+          usedBy: e.usedBy.map((u) => ({ plugin: u.plugin, displayName: untrustedText(u.displayName, "plugin"), required: u.required, installed: u.installed })),
           ...(owner ? { offer: e.offer, blocked: e.blocked } : {}),
           readme: untrustedText(e.readme, "plugin"),
         })),
@@ -845,7 +865,8 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "get_plugin",
-    description: "An installed plugin's version and the earlier versions kept for rollback. Owners also get every bundle file; other roles get ui.json only, as in the shell.",
+    description:
+      "An installed plugin's version and the earlier versions kept for rollback. Owners also get every bundle file; other roles get ui.json only, as in the shell. uses lists the plugins its manifest works with (each with installed, required, the kinds and events it uses, and inCatalog), and usedBy the installed plugins whose uses lists this one.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ plugin: pluginNameSchema }, ["plugin"]),
@@ -866,6 +887,10 @@ export const MCP_TOOLS: McpTool[] = [
         files: Object.fromEntries(files.map(([path, text]) => [path, untrustedText(text, "plugin")])),
         ...(owner ? {} : { note: "Only an Owner can read the plugin's other files." }),
         versions: versionsView(await sup.versions()),
+        // Issue #349: the plugins it works with, and the installed plugins
+        // that use it.
+        uses: (await worksWith(ctx.env, inst.bundle["manifest.json"] ? (JSON.parse(inst.bundle["manifest.json"]) as Manifest) : null)).map(usesView),
+        usedBy: (await usedBy(ctx.env, inst.name)).map((u) => ({ plugin: u.plugin, displayName: untrustedText(u.displayName, "plugin"), required: u.required, kinds: u.kinds, events: u.events })),
       };
     },
   },

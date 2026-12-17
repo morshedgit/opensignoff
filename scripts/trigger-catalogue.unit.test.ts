@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { CORE_EVENTS, knownTrigger, triggerEntry, triggerText, UNKNOWN_TRIGGER, validateBundle, validateUpgrade, type Bundle, type Manifest } from "../contract/v0/validate.ts";
-import { bundle } from "./kit.ts";
+import { bundle, usesEvents } from "./kit.ts";
 
 // A plugin with one automation kind "t" on `event`, subscribed to it.
 function auto(event: string, scopes: string[], extra: (m: Record<string, any>) => void = () => {}): Bundle {
-  const b = bundle({ name: "auto", scopes: ["gate.send", "events.subscribe", ...scopes], automation: true, events: { subscribes: [event] } });
+  const b = bundle({ name: "auto", scopes: ["gate.send", "events.subscribe", ...scopes], automation: true, events: { subscribes: [event] }, uses: usesEvents("auto", [event]) });
   const m = JSON.parse(b["manifest.json"]);
   m.store.kinds[0].approval.on.event = event;
   extra(m);
@@ -73,6 +73,7 @@ describe("the validator: an item's trigger is an event of the catalogue", () => 
         scopes: ["gate.send", ...(opts.subscribes ? ["events.subscribe"] : []), ...scopes],
         automation: true,
         ...(opts.subscribes ? { events: { subscribes: opts.subscribes } } : {}),
+        uses: usesEvents("auto", [...events, ...(opts.subscribes ?? [])]),
       });
       const m = JSON.parse(b["manifest.json"]);
       const k = m.store.kinds[0];

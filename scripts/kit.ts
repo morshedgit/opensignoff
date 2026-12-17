@@ -1,6 +1,6 @@
 // Shared test helpers: probe plugin bundles and a signed-in API client.
 import assert from "node:assert/strict";
-import type { Bundle } from "../contract/v0/validate.ts";
+import { RESERVED_NAMES, type Bundle } from "../contract/v0/validate.ts";
 import { readPluginBundle } from "./plugin-bundle.ts";
 import { TEST_SECRETS, type Reply, type Started } from "./harness.ts";
 
@@ -51,6 +51,8 @@ export type BundleOpts = {
   roles?: Record<string, string[]>;
   migrations?: string[];
   events?: unknown;
+  // Issue #349: the other plugins it uses.
+  uses?: { plugin: string; kinds?: string[]; events?: string[]; required?: boolean }[];
   // Contract 0.4 (issue #168).
   contactFields?: { name: string; title: string; type: string; description?: string; options?: string[] }[];
   // Issue #244: the approvable email kinds "<name>.mail" (marketing) and
@@ -110,6 +112,18 @@ function mailKinds(o: BundleOpts): unknown[] {
   return kinds;
 }
 
+// Issue #349: the uses entries for the events of other plugins that `name`
+// subscribes to (core events and its own need none).
+export function usesEvents(name: string, types: string[]): NonNullable<BundleOpts["uses"]> {
+  const by = new Map<string, string[]>();
+  for (const t of types) {
+    const area = t.slice(0, t.indexOf("."));
+    if (!t.includes(".") || area === name || RESERVED_NAMES.includes(area)) continue;
+    by.set(area, [...(by.get(area) ?? []), t]);
+  }
+  return [...by].map(([plugin, events]) => ({ plugin, events: [...new Set(events)] }));
+}
+
 export function bundle(o: BundleOpts): Bundle {
   const manifest: Record<string, unknown> = {
     contractVersion: "0.7",
@@ -123,6 +137,7 @@ export function bundle(o: BundleOpts): Bundle {
   };
   if (o.http) manifest.http = o.http;
   if (o.events) manifest.events = o.events;
+  if (o.uses) manifest.uses = o.uses;
   if (o.contactFields) manifest.contactFields = o.contactFields;
   if (o.mail || o.automation || o.flow) manifest.store = { kinds: mailKinds(o) };
   const files: Bundle = {

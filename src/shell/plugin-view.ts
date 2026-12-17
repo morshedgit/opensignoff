@@ -5,7 +5,7 @@
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
 import type { InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
-import { consentLines, failureView, headlineNode, scopeItem } from "./approvals.ts";
+import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
@@ -108,7 +108,12 @@ export class PluginView {
   async render(pageId?: string, me?: Pick<WorkspaceUser, "role">): Promise<VNode> {
     const { plugin } = this.#opts;
     const checked = checkUi(plugin.ui);
-    const header = h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), h("small", { class: "muted" }, `${plugin.name} ${plugin.version}`));
+    // Issue #349: the plugins it works with and the installed plugins that
+    // use it, under its name.
+    const header = [
+      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), h("small", { class: "muted" }, `${plugin.name} ${plugin.version}`)),
+      relationsLine("plugin-relations", plugin.worksWith, plugin.usedBy),
+    ];
     const about = await this.#about(me);
     if (!checked.ok) {
       return h("section", { class: "plugin" }, header, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));

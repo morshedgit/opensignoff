@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, askMail, setBusiness, bundle, OPEN_INPUT, sendMail, type Mail, type Session } from "./kit.ts";
+import { api, askMail, setBusiness, bundle, OPEN_INPUT, usesEvents, sendMail, type Mail, type Session } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -174,7 +174,7 @@ function flowBundle(name: string, opts: { subscribes?: string[]; extraScopes?: s
     actions: ["call", "sql", "mark", "ask", "start", "boom", "after", "small", "big", "takesPrev"],
     worker: flowWorker(subscribes),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
-    ...(subscribes.length ? { events: { subscribes } } : {}),
+    ...(subscribes.length ? { events: { subscribes }, uses: usesEvents(name, subscribes) } : {}),
   });
   const m = JSON.parse(b["manifest.json"]);
   const own = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, properties: { s: { type: "string", maxLength: 2000 }, ...properties } });
@@ -855,6 +855,7 @@ function loopBundle(name: string, subscribes: string[], extraScopes: string[] = 
     worker: loopWorker(name, subscribes),
     migrations: ["CREATE TABLE log (id INTEGER PRIMARY KEY, what TEXT NOT NULL);"],
     events: { emits: [{ type: `${name}.ping`, description: "Ping." }], subscribes },
+    uses: usesEvents(name, subscribes),
   });
 }
 

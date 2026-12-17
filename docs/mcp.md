@@ -46,11 +46,11 @@ The endpoint needs a token in the `Authorization` header. A token belongs to one
 | `preview_call_action` | owner, marketer | Runs one action of a preview and returns its result and its effects, none of which really happened |
 | `request_install` | owner | Validates the bundle and puts it in the inbox with its consent screen. For a name whose data is kept from an uninstall, `keptData` is `restore` or `clean`. |
 | `request_upgrade` | owner | The same for a new version of an installed plugin |
-| `list_catalog` | any | The plugin catalog shipped with this release (docs/catalog.md): each plugin's name, description, README, version, permissions, and what this workspace has of it (`state`: available, catalog, update or own, with `basedOn`). Owners also get `offer` and, when the catalog's version cannot be taken, `blocked` with the reason. |
+| `list_catalog` | any | The plugin catalog shipped with this release (docs/catalog.md): each plugin's name, description, README, version, permissions, and what this workspace has of it (`state`: available, catalog, update or own, with `basedOn`). Owners also get `offer` and, when the catalog's version cannot be taken, `blocked` with the reason. `uses` and `usedBy` (issue #349): the plugins it works with and the plugins that use it. |
 | `request_install` with `catalog` | owner | Instead of `bundle`, `catalog` names a catalog plugin; the kernel uses its own copy. For an installed plugin the ticket is the update, or the switch from the workspace's own version (the card says its changes are lost; data is kept). Refused with the `blocked` reason. |
 | `rollback_plugin` | owner | Asks to restore an earlier version's code as a new, higher version (section 5) |
 | `request_uninstall` | owner | Asks to uninstall a plugin; `deleteData` deletes its data when approved |
-| `list_plugins`, `get_plugin`, `list_plugin_actions` | any | Installed plugins, their versions (Owners also get every file), their actions with input schemas |
+| `list_plugins`, `get_plugin`, `list_plugin_actions` | any | Installed plugins, their versions (Owners also get every file), their actions with input schemas; `get_plugin` also gives `uses` and `usedBy` (issue #349) |
 | `get_plugin_log` | owner | What the kernel did about a plugin, newest first, with `before` and `attentionOnly` |
 | `call_plugin_action` | any | Runs an action as the user. A command that sends or publishes returns the plugin's ticket. The action's `roles` may refuse it. |
 | `find_contacts`, `get_contact` | any | Contacts by text, email or phone; one contact with its timeline and the fields plugins keep |
@@ -100,7 +100,7 @@ An answer counts only with the kernel's own state for that ticket and that user;
 
 ### Versions and rollback
 
-Every supervisor keeps every installed bundle; `get_plugin` lists them. `rollback_plugin` rolls forward: it builds a bundle from the earlier version's `manifest.json`, `ui.json` and `worker.ts`, with the version set to the next patch of the installed one and every applied migration kept, and asks for it as an ordinary upgrade ticket. **Data is not rolled back.** The ticket is labelled as a rollback by the kernel (never by the caller) and lists the migrations newer than the restored code, which stay applied; the restored code may fail against their tables. If an earlier version's migration differs from the applied one, the tool refuses.
+Every supervisor keeps every installed bundle; `get_plugin` lists them. `rollback_plugin` rolls forward: it builds a bundle from the earlier version's `manifest.json`, `ui.json` and `worker.ts`, with the version set to the next patch of the installed one and every applied migration kept, and asks for it as an ordinary upgrade ticket. **Data is not rolled back.** The ticket is labelled as a rollback by the kernel (never by the caller) and lists the migrations newer than the restored code, which stay applied; the restored code may fail against their tables. If an earlier version's migration differs from the applied one, the tool refuses. An earlier version whose manifest has no `uses` (issue #349) takes the installed version's `uses`, so what the restored code uses of other plugins stays declared.
 
 ## 6. Connect Claude
 

@@ -275,6 +275,7 @@ describe("install ticket: what the approver is shown", () => {
       scopes: ["http.read", "events.subscribe", "crm.contacts.read"],
       http: { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "API key for the partner booking system.", hosts: ["api.partner.test"] }] },
       events: { subscribes: ["crm.contact.created", "event-checkin.checked_in"] },
+      uses: [{ plugin: "event-checkin", events: ["event-checkin.checked_in"] }],
     });
     const a = await approval(await requestInstall(b));
     const items = Object.fromEntries(a.request.items.map((i: any) => [i.label, i.text]));

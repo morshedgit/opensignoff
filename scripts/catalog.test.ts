@@ -189,6 +189,37 @@ describe("the catalog on a kernel", () => {
     assert.equal((await t.tool(s, "request_install", { catalog: "forms" })).value.error.code, "auth.forbidden");
   });
 
+  // Issue #349: the catalog plugins declare what they use of each other.
+  test("works with and used by: on the tab, over MCP, and on an install card that offers the missing catalog plugins", async () => {
+    // templates is installed (the test above); nothing else is.
+    const campaigns = await entry("campaigns");
+    assert.deepEqual(
+      campaigns.uses.map((u: { plugin: string; installed: boolean; required: boolean; catalog: boolean }) => [u.plugin, u.installed, u.required, u.catalog]),
+      [["templates", true, true, true], ["segments", false, true, true]],
+    );
+    const templates = await entry("templates");
+    assert.deepEqual(
+      templates.usedBy.map((u: { plugin: string; required: boolean; installed: boolean }) => [u.plugin, u.required, u.installed]),
+      [["automations", true, false], ["campaigns", true, false], ["dark-look", false, false]],
+    );
+    const c = await t.mcp();
+    const listed = (await t.tool(c, "list_catalog")).value.plugins.find((p: { name: string }) => p.name === "automations");
+    assert.deepEqual(listed.uses.find((u: { plugin: string }) => u.plugin === "landing-pages"), { plugin: "landing-pages", displayName: null, installed: false, required: false, kinds: ["landing-pages.page"], events: [], inCatalog: true });
+    // A campaigns install with segments missing is allowed; its card says so
+    // and still offers Approve.
+    const r = await t.A.post("/catalog/campaigns/request", {}, t.owner);
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    const card = async () => (await t.approvals()).find((a) => a.approvalId === r.body.ticket.approvalId);
+    const before = (await card()).payload.worksWith;
+    assert.deepEqual(before.find((u: { plugin: string }) => u.plugin === "segments"), { plugin: "segments", displayName: null, installed: false, version: null, required: true, kinds: ["segments.segment"], events: [], catalog: true, waiting: false });
+    assert.equal(before.find((u: { plugin: string }) => u.plugin === "templates").installed, true);
+    // The card's offer is the catalog's own request: a ticket of its own.
+    const seg = await t.A.post("/catalog/segments/request", {}, t.owner);
+    assert.equal(seg.status, 202, JSON.stringify(seg.body));
+    assert.equal((await card()).payload.worksWith.find((u: { plugin: string }) => u.plugin === "segments").waiting, true);
+    for (const id of [r.body.ticket.approvalId, seg.body.ticket.approvalId]) assert.equal((await t.decide(id, "reject")).status, 200);
+  });
+
   test("a same-name plugin installed outside the catalog is your own version; switching keeps its store data", async () => {
     await t.install(changed("segments", "4.2.0"));
     let e = await entry("segments");

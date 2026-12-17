@@ -26,6 +26,7 @@ import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, sendApprovalsA
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
+import { updateLosses, worksWith } from "./uses.ts";
 
 // Who or what created a ticket: a gated scope ("gate.send", "gate.publish",
 // "http.write"), "approvals.request", or a kernel action ("kernel.install",
@@ -681,6 +682,9 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // Issue #343: from the catalog (kernel-written, install.ts).
         ...(req.catalog ? { catalog: req.catalog } : {}),
         ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined, req.bundle as Bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
+        // Issue #349: the plugins it works with, and whether each is
+        // installed, read now (so the digest changes if that does).
+        ...(a.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)) } : {}),
       };
     case UNINSTALL_SCOPE:
       return uninstallPayload(env, a);
@@ -701,6 +705,9 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // digest changes if they do): how many stay active under the new
         // code, and how many it ends.
         ...(a.state === "pending" ? { sendApprovals: await sendApprovalsAfter(env, a.plugin, nextManifest(req.bundle)) } : {}),
+        // Issue #349: the plugins the new version works with, and what the
+        // installed plugins that use this one lose with it, read now.
+        ...(a.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)), usesLosses: await updateLosses(env, installed ? nextManifest(installed.bundle) : null, nextManifest(req.bundle)) } : {}),
       };
     }
     // The page exactly as it will be served, and whether it replaces the page

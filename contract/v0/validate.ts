@@ -145,7 +145,16 @@ export type Manifest = {
   layout?: LayoutDecl;
   // Issue #296: the plugin's own script on core screens.
   experiences?: ExperienceDecl[];
+  // Issue #349: the other plugins it works with, and their kinds and events
+  // it uses.
+  uses?: UsesDecl[];
 };
+
+// Issue #349 (added since 0.7): one plugin this one works with. `kinds` are
+// "<plugin>.<kind>" names of that plugin's store kinds, `events` its
+// declared event types; `required` (default false): it cannot do its job
+// without that plugin.
+export type UsesDecl = { plugin: string; kinds?: string[]; events?: string[]; required?: boolean };
 
 export type InboundDecl = { action: string; public?: boolean };
 
@@ -462,7 +471,10 @@ export function validateBundle(files: Bundle): BundleReport {
     const schemaErrors = validateSchema(manifestSchema as JsonSchema, manifest);
     for (const e of schemaErrors) add(`schema.${e.keyword}`, "manifest.json", e.path, e.message);
     manifestOk = schemaErrors.length === 0;
-    if (manifestOk) checkManifest(manifest as Manifest, add);
+    if (manifestOk) {
+      checkManifest(manifest as Manifest, add);
+      checkUses(manifest as Manifest, files["worker.ts"], add);
+    }
   }
 
   // ui.json
@@ -1215,6 +1227,123 @@ function checkStore(m: Manifest, add: Add): void {
       }
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Plugin dependencies (issue #349)
+// ---------------------------------------------------------------------------
+//
+// A bundle that refers to another plugin's kind or event says so in `uses`.
+// The references the validator sees, all in the bundle's own text:
+// - manifest.json: events.subscribes, a kind's approval.on, a kind's link
+//   field `to`, an action input's `to`, an experience's `kind`;
+// - worker.ts: STORE.get and STORE.list with a literal "<plugin>.<kind>"
+//   (a template read for a flow's send step, a campaign's segment). A kind
+//   held in a variable is not seen.
+// Core events (reserved areas) and the plugin's own names are not
+// references. Checked only when a bundle is validated (an install, an
+// upgrade, a preview): a plugin installed before `uses` keeps running, and
+// nothing at run time looks at `uses`.
+export type CrossRef = { plugin: string; kind?: string; event?: string; file: string; path: string };
+
+const nameArea = (name: string): string => (name.includes(".") ? name.slice(0, name.indexOf(".")) : "");
+const KIND_LITERAL = /^[a-z][a-z0-9-]{0,38}[a-z0-9]\.[a-z][a-zA-Z0-9]{0,47}$/;
+
+// The literal kinds worker.ts reads with STORE.get or STORE.list, in order,
+// each once. Read as text in one pass, comments out and strings blanked.
+export function storeKindLiterals(source: string): string[] {
+  const code = stripJsComments(source);
+  const plain = blankStrings(code);
+  const out = new Set<string>();
+  for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(?:list|get)\s*\(\s*(["'`])/g)) {
+    const q = mt.index! + mt[0].length;
+    const rest = code.slice(q, q + LITERAL_MAX);
+    const end = rest.indexOf(mt[1]);
+    if (end < 0) continue;
+    const text = rest.slice(0, end);
+    if (KIND_LITERAL.test(text)) out.add(text);
+  }
+  return [...out];
+}
+
+export function crossPluginRefs(m: Manifest, worker?: string): CrossRef[] {
+  const out: CrossRef[] = [];
+  const F = "manifest.json";
+  const other = (area: string) => area !== "" && area !== m.name && !RESERVED_NAMES.includes(area);
+  const event = (type: string, path: string) => {
+    if (other(nameArea(type))) out.push({ plugin: nameArea(type), event: type, file: F, path });
+  };
+  const kind = (name: string, file: string, path: string) => {
+    if (KIND_LITERAL.test(name) && other(nameArea(name))) out.push({ plugin: nameArea(name), kind: name, file, path });
+  };
+  (m.events?.subscribes ?? []).forEach((t, i) => event(t, `/events/subscribes/${i}`));
+  (m.store?.kinds ?? []).forEach((k, i) => {
+    k.fields.forEach((f, j) => f.to !== undefined && kind(f.to, F, `/store/kinds/${i}/fields/${j}/to`));
+    const on = k.approval?.on;
+    if (on) triggerEvents(on).forEach((ev, j) => event(ev, "events" in on ? `/store/kinds/${i}/approval/on/events/${j}` : `/store/kinds/${i}/approval/on/event`));
+  });
+  m.actions.forEach((a, i) => (a.input ?? []).forEach((f, j) => f.to !== undefined && kind(f.to, F, `/actions/${i}/input/${j}/to`)));
+  (m.experiences ?? []).forEach((e, i) => e.kind !== undefined && kind(e.kind, F, `/experiences/${i}/kind`));
+  if (typeof worker === "string") for (const k of storeKindLiterals(worker)) kind(k, "worker.ts", "");
+  return out;
+}
+
+// What `m` declares it uses of `plugin`, or null when it lists none of it.
+export const usesOf = (m: Pick<Manifest, "uses">, plugin: string): UsesDecl | null => (m.uses ?? []).find((u) => u.plugin === plugin) ?? null;
+
+function checkUses(m: Manifest, worker: string | undefined, add: Add): void {
+  const F = "manifest.json";
+  const seen = new Set<string>();
+  (m.uses ?? []).forEach((u, i) => {
+    const at = `/uses/${i}`;
+    if (u.plugin === m.name) add("manifest.uses", F, `${at}/plugin`, "a plugin does not list itself in uses");
+    else if (RESERVED_NAMES.includes(u.plugin)) add("manifest.uses", F, `${at}/plugin`, `"${u.plugin}" is the kernel's; core events need no uses entry`);
+    if (seen.has(u.plugin)) add("manifest.uses", F, `${at}/plugin`, `${u.plugin} is listed twice`);
+    seen.add(u.plugin);
+    (u.kinds ?? []).forEach((k, j) => {
+      if (!k.startsWith(`${u.plugin}.`)) add("manifest.uses", F, `${at}/kinds/${j}`, `${k} is not one of ${u.plugin}'s kinds: write it "${u.plugin}.<kind>"`);
+    });
+    (u.events ?? []).forEach((e, j) => {
+      if (!e.startsWith(`${u.plugin}.`)) add("manifest.uses", F, `${at}/events/${j}`, `${e} is not one of ${u.plugin}'s events: its type starts with "${u.plugin}."`);
+    });
+  });
+  for (const r of crossPluginRefs(m, worker)) {
+    const u = usesOf(m, r.plugin);
+    const listed = r.kind !== undefined ? (u?.kinds ?? []).includes(r.kind) : (u?.events ?? []).includes(r.event!);
+    if (listed) continue;
+    const what = r.kind !== undefined ? `the kind ${r.kind}` : `the event ${r.event}`;
+    const key = r.kind !== undefined ? "kinds" : "events";
+    const where = r.file === "worker.ts" ? ` (worker.ts reads it with STORE)` : "";
+    add("manifest.uses", r.file, r.path, `${what}${where} belongs to plugin ${r.plugin}: list it in uses, as { "plugin": "${r.plugin}", "${key}": ["${r.kind ?? r.event}"] }, with "required": true if this plugin cannot do its job without ${r.plugin}`);
+  }
+}
+
+// Issue #349: what an update takes away from the installed plugins that use
+// this one: the kinds and events their `uses` lists that the new version no
+// longer declares, and the fields of a listed kind it no longer has (a field
+// renamed is one removed). `others` are the other installed manifests.
+export type UsesLoss = { plugin: string; required: boolean; kinds: string[]; fields: { kind: string; field: string }[]; events: string[] };
+export function usesLosses(before: Manifest | undefined, after: Manifest | undefined, others: readonly Manifest[]): UsesLoss[] {
+  if (!before || !after) return [];
+  const name = before.name;
+  const kindsOf = (m: Manifest) => new Map((m.store?.kinds ?? []).map((k) => [`${name}.${k.name}`, new Set(k.fields.map((f) => f.name))]));
+  const eventsOf = (m: Manifest) => new Set((m.events?.emits ?? []).map((e) => e.type));
+  const [oldKinds, newKinds, oldEvents, newEvents] = [kindsOf(before), kindsOf(after), eventsOf(before), eventsOf(after)];
+  const out: UsesLoss[] = [];
+  for (const o of others) {
+    const u = usesOf(o, name);
+    if (!u || o.name === name) continue;
+    const loss: UsesLoss = { plugin: o.name, required: u.required === true, kinds: [], fields: [], events: [] };
+    for (const k of u.kinds ?? []) {
+      const had = oldKinds.get(k);
+      const has = newKinds.get(k);
+      if (had && !has) loss.kinds.push(k);
+      else if (had && has) for (const f of had) if (!has.has(f)) loss.fields.push({ kind: k, field: f });
+    }
+    for (const e of u.events ?? []) if (oldEvents.has(e) && !newEvents.has(e)) loss.events.push(e);
+    if (loss.kinds.length + loss.fields.length + loss.events.length) out.push(loss);
+  }
+  return out;
 }
 
 // The read scopes a subscriber needs to receive `type` (issue #12): a core

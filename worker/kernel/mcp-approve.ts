@@ -129,7 +129,29 @@ function installLines(p: Record<string, unknown>): string[] | null {
     // Issue #324: each in plain words, with its key.
     ...(triggers.length ? [`Trigger events (it sends each time one happens): ${triggers.map(triggerEventText).join("; ")}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
+    ...worksWithLines(p.worksWith),
     "Its code is shown in the inbox.",
+  ];
+}
+
+// Issue #349: the install card's "Works with", in plain lines.
+function worksWithLines(v: unknown): string[] {
+  const entries = Array.isArray(v) ? (v as { plugin?: unknown; installed?: unknown; required?: unknown }[]) : [];
+  if (!entries.length) return [];
+  return [
+    "Works with:",
+    ...entries.map((u) => `- ${String(u.plugin)}: ${u.installed === true ? "installed" : "not installed"}${u.required === true ? ", required" : ", optional"}${u.required === true && u.installed !== true ? ". It cannot do its job until that plugin is installed too; installing it first is allowed." : ""}`),
+  ];
+}
+
+// Issue #349: the uninstall card's "Used by", in plain lines.
+function usedByLines(v: unknown): string[] {
+  const entries = Array.isArray(v) ? (v as { plugin?: unknown; required?: unknown }[]) : [];
+  if (!entries.length) return [];
+  const required = entries.filter((u) => u.required === true).map((u) => String(u.plugin));
+  return [
+    `Installed plugins that use it: ${entries.map((u) => `${String(u.plugin)}${u.required === true ? " (requires it)" : ""}`).join(", ")}. What they already had approved keeps its frozen copies; new items that need it can't be made.`,
+    ...(required.length ? [`Required by ${required.join(", ")}: ${required.length === 1 ? "that plugin" : "those plugins"} cannot do ${required.length === 1 ? "its" : "their"} job without it.`] : []),
   ];
 }
 
@@ -227,6 +249,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
         ...(typeof p.activeSendApprovals === "number" ? [`It ends ${String(p.activeSendApprovals)} active send approval(s); nothing more is sent under them.`] : []),
         `Keys removed: ${list(creds)}`,
         ...(pages.length ? [`Pages taken down: ${list(pages)}`] : []),
+        ...usedByLines(p.usedBy),
       );
       break;
     }
