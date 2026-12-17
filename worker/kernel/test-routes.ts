@@ -618,7 +618,13 @@ app.get("/backups/rows/:table", async (c) => {
   if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").bind(t).first())) return c.json({ error: "no such table" }, 404);
   return c.json({ rows: (await db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all()).results });
 });
-app.get("/backups/approvals", async (c) => c.json({ page: await approvalQueue(c.env).backupPage(0, 500) }));
+app.post("/backups/rows/:table/clear", async (c) => {
+  const t = c.req.param("table");
+  if (!BACKED_UP_TABLES.includes(t)) return c.json({ error: "not a backed-up table" }, 404);
+  await (await database(c.env)).prepare(`DELETE FROM "${t}"`).run();
+  return c.json({ ok: true });
+});
+app.get("/backups/approvals",async (c) => c.json({ page: await approvalQueue(c.env).backupPage(0, 500) }));
 // The live schema's tables, and how backups.ts places each.
 app.get("/backups/tables", async (c) => {
   const db = await database(c.env);

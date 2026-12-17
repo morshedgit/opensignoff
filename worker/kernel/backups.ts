@@ -146,7 +146,14 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
 // The tables that must be empty for a restore (with at most one user, the
 // Owner who restores). Plugins are checked apart: only backup destinations
 // may be installed.
-const MUST_BE_EMPTY = ["contacts", "timeline", "things", "files", "item_approvals", "sends", "suppressions", "do_not_contact", "consents", "contact_consents", "published_pages", "kept_plugin_data", "sender_identities"];
+// Every backed-up table but these: the users (checked apart), their
+// notifications (the restore deletes them), the plugins (checked apart), and
+// the plugin log and events a destination plugin's install leaves (their ids
+// are random, so the backup's rows cannot collide with them). A setting saved
+// on the new deploy (the business, file or sending limits) makes it not
+// empty: the restore would collide with the backup's row.
+const MAY_HOLD_ROWS = ["users", "notifications", "plugins", "plugin_log", "events"];
+const MUST_BE_EMPTY = BACKED_UP_TABLES.filter((t) => !MAY_HOLD_ROWS.includes(t));
 
 const RESTORED = "Restored from a backup. Ask again if it is still needed.";
 
@@ -626,10 +633,10 @@ async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: s
   }
 }
 
-// Whether this workspace is empty enough to restore into: no contacts,
-// things, files, sends, consent or lists, no plugin but backup destinations,
-// at most one user, and no tickets but backup destinations and the installs
-// of destination plugins.
+// Whether this workspace is empty enough to restore into: no row in any
+// backed-up table but those MAY_HOLD_ROWS names, no plugin but backup
+// destinations, at most one user, and no tickets but backup destinations and
+// the installs of destination plugins.
 export async function emptiness(env: KernelEnv): Promise<{ empty: boolean; found: string[]; keep: string[] }> {
   const db = await database(env);
   const found: string[] = [];

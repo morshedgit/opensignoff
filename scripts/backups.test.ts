@@ -323,6 +323,14 @@ describe("backups", () => {
     const wrong = await D.post("/backups/dry-run", { backupId: firstBackup, key: `osbk1_${Buffer.alloc(32, 7).toString("base64url")}` }, dstOwner);
     assert.equal(wrong.status, 400, JSON.stringify(wrong.body));
     assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner)).body.error.code, "backup.dry_run_first");
+    // A setting saved on the new deploy makes it not empty (the restore
+    // would collide with the backup's row): refused, before anything changes.
+    assert.equal((await D.post("/settings/business", { name: "Other Studio", address: "2 Main St, Example City" }, dstOwner)).status, 200);
+    const busy = await startAndDrive(dst, D, dstOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(busy.report.canRestore, false);
+    assert.match(busy.report.checks.find((c: { name: string }) => c.name === "empty").detail, /business identity/);
+    assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner)).body.error.code, "backup.not_empty");
+    assert.equal((await dst.post("/test/backups/rows/business_identity/clear", {})).status, 200);
     const dry = await startAndDrive(dst, D, dstOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
@@ -456,8 +464,12 @@ describe("backups", () => {
     received.length = 0;
     const first = await startAndDrive(src, S, owner, "/backups/run", {});
     assert.equal(first.state, "done", JSON.stringify(first));
-    const second = await startAndDrive(src, S, owner, "/backups/run", {});
+    // Self-checked: read back through the plugin's get, as bytes.
+    const second = await startAndDrive(src, S, owner, "/backups/run", { selfCheck: true });
     assert.equal(second.state, "done", "no second approval");
+    const checked = (await S.get("/backups", owner)).body.selfCheck;
+    assert.equal(checked.backupId, second.backupId);
+    assert.equal(checked.ok, true, checked.message);
     assert.ok([...stored.keys()].some((k) => k === `site-a/${second.backupId}/manifest.json`));
     // What the plugin was handed: bytes, from the kernel, and nothing readable.
     const got = await sql(src, STORE_PLUGIN, "SELECT DISTINCT type, origin FROM got");
