@@ -1,4 +1,4 @@
-// Settings, Backups (issue #351, docs/kernel.md section 33), Owner only.
+// Settings, Backups (issue #351, docs/kernel.md section 34), Owner only.
 // The backup key (shown once), where backups are kept (approved once), the
 // schedule and how many to keep, Back up now, the last good backup, a missed
 // run and the monthly self-check, the backups kept, and a restore: pick a

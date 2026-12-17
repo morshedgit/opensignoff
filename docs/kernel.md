@@ -13,7 +13,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 
 | File | What it is |
 |------|------------|
-| `worker/kernel/schema.ts` | The D1 schema as ordered, append-only migrations (`0043_schema`, then `0044_file_fields`, `0045_file_versions`, `0046_flows`, `0047_email_engagement`, `0048_consent_address`, `0049_cause_lineage`, `0050_open_tracking`, `0051_track_transactional`, `0052_consent_label`, `0053_inbound` and `0054_catalog`, `0055_backups`). The kernel applies them itself. |
+| `worker/kernel/schema.ts` | The D1 schema as ordered, append-only migrations (`0043_schema`, then `0044_file_fields`, `0045_file_versions`, `0046_flows`, `0047_email_engagement`, `0048_consent_address`, `0049_cause_lineage`, `0050_open_tracking`, `0051_track_transactional`, `0052_consent_label`, `0053_inbound` and `0054_catalog`, `0055_share_links`, `0056_backups`). The kernel applies them itself. |
 | `worker/kernel/identity.ts` | Users, roles, passwords, sessions, invites |
 | `worker/kernel/api.ts` | The `/api` routes, each with its access rule, and the CSRF check |
 | `worker/kernel/vault.ts` | Encrypted credentials |
@@ -48,7 +48,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 | `worker/kernel/activity.ts` | Activity: one status record per piece of background work (section 24) |
 | `worker/kernel/contact-events.ts` | The per-contact event record (section 30) |
 | `worker/kernel/flows.ts`, `flow-walk.ts` | Automation flows: starting, running and stopping them (section 30) |
-| `worker/kernel/backups.ts`, `backup-format.ts` | Backups: export, the self-check, dry runs, restore, destinations, schedule and retention; the archive format and its encryption (section 33) |
+| `worker/kernel/backups.ts`, `backup-format.ts` | Backups: export, the self-check, dry runs, restore, destinations, schedule and retention; the archive format and its encryption (section 34) |
 
 Tests: `scripts/slim-core.test.ts` runs the whole core over MCP (plugins for templates, segments, campaigns and a page with a form, written in the test as an AI client would write them). Others: `scripts/kernel.test.ts`, `scripts/flow.test.ts`, `scripts/approval-outcomes.test.ts`, `scripts/email-channel.test.ts`, `scripts/public-site.test.ts`, `scripts/unsubscribe.test.ts`, `scripts/engagement.test.ts`, `scripts/contact-deletion.test.ts`, `scripts/contact-fields.test.ts`, `scripts/senders.test.ts`, and the plain Node unit tests (`*.unit.test.ts`).
 
@@ -121,7 +121,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/senders` | owner, marketer | asks to add a sender identity: a `kernel.sender` ticket an Owner decides (section 23) |
 | `POST /api/settings/business`, `/email`, `/sending` | owner | |
 | `GET /api/notifications`; `POST /api/notifications/:id/read` | any role | the user's own |
-| `GET /api/backups`; `POST /api/backups/key`, `/settings`, `/destination`, `/run`; `GET /api/backups/available`; `POST /api/backups/dry-run`, `/restore`; `GET /api/backups/runs/:id` | owner | backups and restore (section 33) |
+| `GET /api/backups`; `POST /api/backups/key`, `/settings`, `/destination`, `/run`; `GET /api/backups/available`; `POST /api/backups/dry-run`, `/restore`; `GET /api/backups/runs/:id` | owner | backups and restore (section 34) |
 | `GET /api/activity?item=`; `GET /api/activity/:id`; `GET /api/activity/summary` | any role | section 24; a waiting approval only for who may read it |
 
 ## 4. Vault
@@ -477,7 +477,19 @@ Issue #341, `worker/kernel/inbound.ts`. A plugin that declares `inbound` and hol
 - **Preview.** `preview_plugin` and `preview_call_action` take `inbound` (method, path, query, body, `auth` key or public) and return the answer the caller would get, with the logged detail.
 - **Verified locally** (`scripts/inbound.test.ts`, `scripts/site-snippet.test.ts`, `scripts/embed.unit.test.ts`, `scripts/shell.test.ts`). **Not verified:** a deployed Worker, a browser's CORS behaviour, and forwarding through a real site.
 
-## 33. Backups
+## 33. Share links
+
+Issue #350, `worker/kernel/share.ts` and `sends.ts`. A plugin hands out a file (for example a download for someone who sent a form) only through an item a person approved; the core signs, times and serves every link.
+
+- **The kind.** A store kind with `approval.share` (1 to 10 `file` or `image` fields) and the scope `gate.share` (`GATE`: `ask`, `status`, `shareLink`; Marketers decide, as for `gate.send`). A `file` field holds the id of any workspace file; saving checks it exists. docs/contract.md section 3.
+- **The ask.** `GATE.ask({ item })` takes the item's digest as for an email item, and pins each named file at its current version in `approval_shares` (approval, file, version, field, `links`) and `approval_files`, so the sweep keeps that version while the approval is pending or active. No email channel, business or recipients are involved (`item_approvals` keeps placeholders). An item naming no file is refused. The card (`share_item`) shows the plain-words notice (`shareCardText`), every file with a preview at its pinned version, and the kind's card fields; the MCP `approve` summary says the same.
+- **The yes** activates the item approval and replaces an older one; nothing goes into `public_files`. A file deleted meanwhile fails the approval with the reason.
+- **A link.** `GATE.shareLink(item, fileId)` needs the plugin's own item, an active approval whose digest still matches (a mismatch ends it as changed), `gate.share` still held, the file among the pinned ones and `PUBLIC_ORIGIN`. One guarded `UPDATE ... RETURNING` counts the link and reads the pinned version. The token is `<approvalId>.<fileId>.<version>.<exp>.<HMAC>`, HMAC-SHA-256 under a key derived from `VAULT_KEY` (HKDF label `opensignoff-share-link-v1`), and expires after 15 minutes.
+- **Serving.** `GET /_os/s/<token>` on the public router (docs/public.md section 8; embedded mode forwards `/_os/s/` too) checks the format, the expiry (and that it is no further ahead than 15 minutes), the signature, then in one query that the approval is active and pins that file at that version, and streams that version from R2 with the file headers plus `cache-control: no-store` and `referrer-policy: no-referrer`. Anything else is a plain `404`. Withdrawing, a change to the item, an uninstall or an upgrade that drops the scope or `approval.share` ends the approval, so links already given out stop at once.
+- **Elsewhere.** `GATE.status` gives each file's `links`; the standing on the card counts them and offers Withdraw. `GATE.send` under a share item is refused. A preview's `shareLink` throws. The read-only half of `gate.share` in a View is `GATE.status`.
+- **Verified locally** (`scripts/share-links.test.ts`). **Not verified:** a deployed Worker, a download in a real browser, the MCP approve summary of a share card (not run in a test), and a hook that answers with a link (the Site hooks part of the issue).
+
+## 34. Backups
 
 Issue #351, `worker/kernel/backups.ts` (runs, export, restore, destinations) and `worker/kernel/backup-format.ts` (the archive format, its encryption, the schedule and retention rules, with no Worker imports). The core makes the backup; a plugin only ever gets encrypted bytes; no secret is in it. Settings, Backups (`#/settings/backups`) and every `/api/backups` route are Owner only.
 

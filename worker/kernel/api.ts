@@ -55,7 +55,7 @@ import { schemaRefusal } from "./schema.ts";
 import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
 import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, listLimit, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
-import { SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
+import { isItemScope, SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
 import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
 import { mergeContacts, MergeInputError } from "./contact-merge.ts";
 import { deleteUnusedFile, fileUses, logoHolder, sweepVersions, useLatest } from "./media-use.ts";
@@ -1110,7 +1110,7 @@ route("POST", "/approvals/:id/decision", ANY_ROLE, async (c) => {
 route("POST", "/approvals/:id/withdraw", ["owner", "marketer"], async (c) => {
   const user = c.get("user");
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
-  if (!a || a.scope !== SEND_SCOPE || !mayRead(user, a)) return apiError(404, "approval.unknown", "No such approval.");
+  if (!a || !isItemScope(a.scope) || !mayRead(user, a)) return apiError(404, "approval.unknown", "No such approval.");
   if (!(await withdrawItemApproval(c.env, a.approvalId, user.id))) return apiError(409, "approval.not_active", "This approval is not active, so there is nothing to withdraw.");
   return c.json({ approval: (await toShell(c.env, a, user)).approval });
 });
@@ -1541,7 +1541,7 @@ route("POST", "/settings/sending", OWNER, async (c) => {
   }
 });
 
-// Issue #351: backups (backups.ts, docs/kernel.md section 33). Owner only.
+// Issue #351: backups (backups.ts, docs/kernel.md section 34). Owner only.
 async function backupCall(c: C, fn: () => Promise<Response>): Promise<Response> {
   try {
     return await fn();

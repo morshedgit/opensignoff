@@ -1,4 +1,4 @@
-// Issue #351: backups (worker/kernel/backups.ts, docs/kernel.md section 33).
+// Issue #351: backups (worker/kernel/backups.ts, docs/kernel.md section 34).
 // Two kernels with the same VAULT_KEY: `src` holds a workspace and backs it
 // up; `dst` starts empty and restores it. A third kernel with another
 // VAULT_KEY is refused. The archive is opened here, in Node, with the key the
@@ -281,7 +281,7 @@ describe("backups", () => {
     assert.equal(header.backupId, firstBackup);
     assert.equal(manifest.parts.length, objects.length - 1);
     assert.equal(manifest.format, 1);
-    assert.ok(manifest.schema.includes("0055_backups"));
+    assert.ok(manifest.schema.includes("0056_backups"));
     assert.equal(manifest.sections["d1:contacts"].rows, (await src.get("/test/backups/rows/contacts")).body.rows.length);
     assert.ok(manifest.plugins.includes(NOTES));
     assert.equal(manifest.sections[`plugin:${NOTES}:notes`].rows, 2);

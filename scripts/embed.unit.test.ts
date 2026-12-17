@@ -154,7 +154,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/"].some((p) => raw.startsWith(p))) return "public";
+    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/", "/_os/s/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";

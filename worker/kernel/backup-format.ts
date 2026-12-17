@@ -1,4 +1,4 @@
-// Backups (issue #351, docs/kernel.md section 33): the archive format, its
+// Backups (issue #351, docs/kernel.md section 34): the archive format, its
 // encryption, the row checksums, the schedule and the retention rule. Pure
 // WebCrypto and plain functions, so the plain Node tests run them as the
 // Worker does (scripts/backup-format.unit.test.ts).

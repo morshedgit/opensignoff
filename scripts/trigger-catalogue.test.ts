@@ -18,6 +18,7 @@ import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { approvalProblems } from "../src/shell/approvals.ts";
+import { validateBundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, PROBE_ACTIONS, probeWorker, usesEvents, setBusiness, type Session } from "./kit.ts";
 
@@ -588,5 +589,128 @@ export default {
     const rVisit = await stub(OWN, "GATE", "ask", [{ item: visitItem.id }]);
     assert.equal(rVisit.ok, false);
     assert.match(rVisit.error!, /does not hold .*which writer-w\.visit needs/);
+  });
+});
+
+// Issue #344: a kind whose items may name any event of the catalogue
+// (approval.on: { events: "*", field }), GATE.triggers, and emailTyped on
+// any plugin's event.
+describe("any catalogue event (approval.on: { events: \"*\" }), GATE.triggers and emailTyped", () => {
+  const EM = "typed-e";
+  const SEEN = `${EM}.seen`;
+  const ANY = "any-auto";
+  const BLIND = "blind-auto";
+  const emitter = bundle({
+    name: EM,
+    scopes: ["events.emit"],
+    events: { emits: [{ type: SEEN, description: "A person was seen.", contact: "contactId", readScopes: ["crm.contacts.read"], payloadSchema: { type: "object", properties: { contactId: { type: "string" }, room: { type: "string" }, emailTyped: { type: "boolean" } }, required: ["contactId", "room"] } }] },
+  });
+  // Sends under each active item whose trigger is the event's type, and
+  // notes "<item>|<result>" (or the refusal).
+  function anyBundle(name: string, scopes: string[], subscribes: string[]) {
+    const worker = probeWorker().replace(
+      "export default {\n  actions: {",
+      `async function on(event: any, ctx: any) {
+  const p = event.payload.value;
+  const { things } = await ctx.env.STORE.list("${name}.auto");
+  for (const t of things) {
+    const st = await ctx.env.GATE.status(t.id);
+    if (st?.state !== "active" || st.on?.event !== event.type) continue;
+    try {
+      const r = await ctx.env.GATE.send({ under: t.id, to: p.contactId, subject: String(t.data.subject), html: String(t.data.html), text: String(t.data.text) });
+      ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", t.name + "|" + r.status);
+    } catch (e: any) {
+      ctx.sql.exec("INSERT INTO notes (body) VALUES (?)", t.name + "|refused: " + (e?.message ?? String(e)));
+    }
+  }
+}
+export default {
+  events: { ${subscribes.map((ev) => `${JSON.stringify(ev)}: on`).join(", ")} },
+  actions: {`,
+    );
+    const b = bundle({ name, scopes, actions: PROBE_ACTIONS, ...(subscribes.length ? { events: { subscribes }, uses: usesEvents(name, subscribes) } : {}), worker });
+    const m = JSON.parse(b["manifest.json"]);
+    m.store = {
+      kinds: [
+        {
+          name: "auto",
+          title: "Automation",
+          plural: "Automations",
+          fields: [
+            { name: "subject", title: "Subject", type: "text", required: true },
+            { name: "html", title: "HTML", type: "html", required: true },
+            { name: "text", title: "Plain text", type: "longtext", required: true },
+            { name: "trigger", title: "Trigger", type: "json", required: true },
+          ],
+          approval: { purpose: "transactional", card: { fields: ["trigger"] }, on: { events: "*", field: "trigger" } },
+        },
+      ],
+    };
+    return { ...b, "manifest.json": JSON.stringify(m) };
+  }
+  const save = (plugin: string, name: string, trigger: unknown) => stubOk(plugin, "STORE", "save", [`${plugin}.auto`, { name, data: { subject: name, html: `<p>${name}</p>`, text: name, trigger } }]);
+
+  test("the install card says any event of the catalogue in plain words", async () => {
+    await install(emitter);
+    const res = await k.post("/test/plugins/install", { bundle: anyBundle(ANY, ["store.write", "gate.send", "crm.contacts.read", "events.subscribe"], [SEEN]) });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.deepEqual(approvalProblems(await card(res.body.ticket.approvalId)), []);
+    const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+    const labels = ((await k.get(`/test/approvals/${res.body.ticket.approvalId}`)).body.request?.items ?? []).map((i: { label: string }) => i.label);
+    assert.ok(labels.some((l: string) => l.startsWith("Trigger event: any event of the trigger catalogue its permissions let it read")), JSON.stringify(labels));
+  });
+
+  test("GATE.triggers lists the catalogue in the kernel's words, only what the plugin may read", async () => {
+    const list = (await stubOk(ANY, "GATE", "triggers")) as { event: string; label: string; fields: { name: string; type: string }[]; emitter: string }[];
+    assert.deepEqual(
+      list.find((e) => e.event === SEEN),
+      { event: SEEN, label: `plugin ${EM} reports ${SEEN} about a contact`, fields: [{ name: "room", type: "string" }, { name: "emailTyped", type: "boolean" }], emitter: EM },
+    );
+    assert.deepEqual(list.find((e) => e.event === "crm.contact.created"), { event: "crm.contact.created", label: "a contact is added", fields: [], emitter: "core" });
+    // A plugin without crm.contacts.read is told about none of the events that need it.
+    await install(anyBundle(BLIND, ["store.write", "gate.send"], []));
+    const blind = (await stubOk(BLIND, "GATE", "triggers")) as { event: string }[];
+    assert.ok(!blind.some((e) => e.event === SEEN || e.event === "crm.contact.created"), JSON.stringify(blind));
+    // And the ask still refuses it.
+    const item = await save(BLIND, "blind", { event: SEEN, filter: "*" });
+    const r = await stub(BLIND, "GATE", "ask", [{ item: item.id }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /does not hold crm\.contacts\.read/);
+  });
+
+  test("an item names an event its plugin never listed; one outside the catalogue is refused at the ask", async () => {
+    const none = await save(ANY, "nowhere", { event: "nobody-here.thing", filter: "*" });
+    const r = await stub(ANY, "GATE", "ask", [{ item: none.id }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /is not an event of the trigger catalogue now/);
+    const item = await save(ANY, "studio", { event: SEEN, filter: { room: "Studio" } });
+    const ticket = await stubOk(ANY, "GATE", "ask", [{ item: item.id }]);
+    const c = await card(ticket.approvalId);
+    assert.deepEqual(approvalProblems(c), []);
+    assert.deepEqual(c.payload.on, { event: SEEN, filter: { room: ["Studio"] } });
+    await approve(ticket.approvalId);
+  });
+
+  test("an event with emailTyped: false emails no one (GATE.send is refused); without it the email goes", async () => {
+    const typed = await stubOk(W, "CRM", "upsertContact", [{ email: `typed${tag}@example.com` }]);
+    const untyped = await stubOk(W, "CRM", "upsertContact", [{ email: `untyped${tag}@example.com` }]);
+    await stubOk(EM, "EVENTS", "emit", [SEEN, { contactId: untyped.contact.id, room: "Studio", emailTyped: false }]);
+    await stubOk(EM, "EVENTS", "emit", [SEEN, { contactId: typed.contact.id, room: "Studio" }]);
+    const n = await until("both events handled", async () => {
+      const all = await notes(ANY);
+      return all.filter((x) => x.startsWith("studio|")).length >= 2 ? all : null;
+    });
+    assert.ok(n.includes("studio|sent"), JSON.stringify(n));
+    assert.ok(n.some((x) => /^studio\|refused: .*typed-e\.seen event says the person did not give an email address in it \(emailTyped is false\)/.test(x)), JSON.stringify(n));
+    const to = (await outbound(ANY)).map((m) => m.to);
+    assert.ok(to.includes(`typed${tag}@example.com`));
+    assert.ok(!to.includes(`untyped${tag}@example.com`));
+  });
+
+  test("an event declaring emailTyped as anything but a boolean is refused at validation", () => {
+    const b = bundle({ name: "bad-typed", scopes: ["events.emit"], events: { emits: [{ type: "bad-typed.x", description: "An event.", payloadSchema: { type: "object", properties: { emailTyped: { type: "string" } } } }] } });
+    const errors = validateBundle(b).errors;
+    assert.ok(errors.some((e) => e.code === "manifest.event-email-typed"), JSON.stringify(errors));
   });
 });

@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "automations",
   "displayName": "Automations",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
   "author": {
     "name": "opensignoff catalog",
@@ -42,7 +42,7 @@
         "name": "flow",
         "title": "Automation",
         "plural": "Automations",
-        "description": "Any automation: pick any trigger (form sign-up, contact created, tag added/removed, field changed, email clicked/delivered/bounced), any Email Template, and any wait/branch/loop flow.",
+        "description": "Any automation: pick any trigger (form sign-up, contact created, tag added/removed, field changed, email clicked/delivered/bounced, or any other plugin's event about a contact), any Email Template, and any wait/branch/loop flow.",
         "menu": {
           "section": "Marketing",
           "order": 20
@@ -57,16 +57,7 @@
             ]
           },
           "on": {
-            "events": [
-              "form.sent",
-              "crm.contact.created",
-              "crm.contact.tagged",
-              "crm.contact.untagged",
-              "crm.contact.field_changed",
-              "email.clicked",
-              "email.delivered",
-              "email.bounced"
-            ],
+            "events": "*",
             "field": "trigger"
           },
           "flow": "flow",
@@ -144,7 +135,7 @@
             "name": "trigger",
             "title": "Starts when",
             "type": "json",
-            "description": "What starts this automation: a form sign-up, a tag, a new contact or a link click. Shown at the top of the flowchart."
+            "description": "What starts this automation: a form sign-up, a tag, a new contact, a link click, or another plugin's event about a contact. Shown at the top of the flowchart."
           },
           {
             "name": "sender",

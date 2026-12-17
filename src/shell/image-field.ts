@@ -18,6 +18,8 @@ import { reveal } from "./visible.ts";
 const one = (s: string) => reveal(s, { newlines: false });
 export const uploadName = (field: string) => `up:${field}`;
 const RASTER = /^image\/(png|jpeg|gif|webp|avif)$/;
+// Issue #350: a file field takes any type the workspace keeps.
+const FILE_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,application/pdf,text/plain";
 
 type Known = { id: string; name: string; contentType: string; size: number };
 type Picker = { open: boolean; text: string; files: readonly MediaFile[] | null; next: string | null; error: string | null };
@@ -87,6 +89,9 @@ export class ImageFields {
     const known = id ? this.#known.get(id) : undefined;
     const title = one(f.title);
     const picker = this.#pickers.get(f.name);
+    // Issue #350: a file field takes any file; only a raster image has a thumbnail.
+    const any = f.type === "file";
+    const word = any ? "file" : "image";
     return h(
       "fieldset",
       { class: "image-field", id: `${this.#p}image-${f.name}` },
@@ -95,8 +100,8 @@ export class ImageFields {
       h(
         "div",
         { class: "image-now" },
-        id && known ? thumb(id, title, "image-thumb") : placeholder("image", id ? "The image is gone" : "No image", "image-thumb empty"),
-        h("span", { class: "muted small" }, id ? (known ? `${one(known.name)}, ${sizeText(known.size)}` : "This image is no longer in Media.") : "No image."),
+        id && known && RASTER.test(known.contentType) ? thumb(id, title, "image-thumb") : placeholder(any ? "layers" : "image", known ? one(known.name) : id ? `The ${word} is gone` : `No ${word}`, "image-thumb empty"),
+        h("span", { class: "muted small" }, id ? (known ? `${one(known.name)}, ${sizeText(known.size)}` : `This ${word} is no longer in Media.`) : `No ${word}.`),
       ),
       writable
         ? [
@@ -107,7 +112,7 @@ export class ImageFields {
               h("summary", { id: `${this.#p}pick-sum-${f.name}` }, "Choose from Media"),
               picker?.open ? this.#pickerBody(f.name, picker) : null,
             ),
-            this.#o.upload === false ? null : h("label", { class: "image-upload" }, "Or upload an image", h("input", { type: "file", name: uploadName(f.name), accept: IMAGE_ACCEPT })),
+            this.#o.upload === false ? null : h("label", { class: "image-upload" }, `Or upload ${any ? "a file" : "an image"}`, h("input", { type: "file", name: uploadName(f.name), accept: any ? FILE_ACCEPT : IMAGE_ACCEPT })),
             id ? hOn("button", { type: "button", class: "small", id: `${this.#p}image-clear-${f.name}` }, { click: () => this.pick(f.name, null) }, "Remove") : null,
           ]
         : null,
@@ -115,21 +120,23 @@ export class ImageFields {
   }
 
   #pickerBody(field: string, p: Picker): VNode {
+    const any = this.#fields.get(field)?.type === "file";
+    const word = any ? "file" : "image";
     return h(
       "div",
       { class: "picker-body" },
-      hOn("input", { type: "search", id: `${this.#p}pick-text-${field}`, value: p.text, placeholder: "Search images by name", "aria-label": "Search images by name", autocomplete: "off" }, { input: (v) => void this.search(field, v) }),
+      hOn("input", { type: "search", id: `${this.#p}pick-text-${field}`, value: p.text, placeholder: `Search ${word}s by name`, "aria-label": `Search ${word}s by name`, autocomplete: "off" }, { input: (v) => void this.search(field, v) }),
       p.error
         ? h("p", { class: "notice error", role: "alert" }, p.error)
         : p.files === null
           ? h("p", { class: "muted small" }, "Loading…")
           : p.files.length === 0
-            ? h("p", { class: "muted small" }, p.text ? "No image has that name." : "No images yet. Upload one below, or in Media.")
+            ? h("p", { class: "muted small" }, p.text ? `No ${word} has that name.` : `No ${word}s yet. Upload one below, or in Media.`)
             : h(
                 "ul",
                 { class: "image-grid", id: `${this.#p}pick-list-${field}` },
                 p.files.map((file) =>
-                  h("li", {}, hOn("button", { type: "button", class: "image-choice", id: `${this.#p}pick-${field}-${file.id}`, "aria-label": `Use ${one(file.name)}` }, { click: () => this.pick(field, file.id) }, thumb(file.id, "", "image-thumb"), h("span", { class: "small" }, one(file.name)))),
+                  h("li", {}, hOn("button", { type: "button", class: "image-choice", id: `${this.#p}pick-${field}-${file.id}`, "aria-label": `Use ${one(file.name)}` }, { click: () => this.pick(field, file.id) }, RASTER.test(file.contentType) ? thumb(file.id, "", "image-thumb") : placeholder("layers", one(file.name), "image-thumb empty"), h("span", { class: "small" }, one(file.name)))),
                 ),
               ),
       !p.error && p.next ? hOn("button", { type: "button", class: "small", id: `${this.#p}pick-more-${field}` }, { click: () => this.more(field), busy: "Loading…" }, "Show more") : null,
@@ -171,10 +178,11 @@ export class ImageFields {
   async #page(field: string, p: Picker, after?: string): Promise<void> {
     const text = p.text;
     try {
-      const r = await this.#o.client.listFiles({ type: "image", ...(text.trim() ? { text: text.trim() } : {}), ...(after ? { after } : {}) });
+      const any = this.#fields.get(field)?.type === "file";
+      const r = await this.#o.client.listFiles({ ...(any ? {} : { type: "image" }), ...(text.trim() ? { text: text.trim() } : {}), ...(after ? { after } : {}) });
       // A newer search may have answered first.
       if (p.text !== text) return;
-      const files = r.files.filter((x) => RASTER.test(x.contentType));
+      const files = any ? r.files : r.files.filter((x) => RASTER.test(x.contentType));
       p.files = after ? [...(p.files ?? []), ...files] : files;
       p.next = r.next;
       p.error = null;

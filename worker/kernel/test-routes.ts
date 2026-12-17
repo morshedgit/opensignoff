@@ -13,7 +13,7 @@ import { api, API_ROUTES } from "./api.ts";
 import { database } from "./schema.ts";
 import { removeFile } from "./media.ts";
 import { sweepVersions, versionGuard } from "./media-use.ts";
-import { removeVersion } from "./media.ts";
+import { fromBase64, removeVersion, saveVersion, uploadBase64 } from "./media.ts";
 import { b64, hashPassword } from "./identity.ts";
 import { putSecret } from "./vault.ts";
 import { runStatus } from "./workflows.ts";
@@ -33,7 +33,7 @@ import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
 import { BACKED_UP_TABLES, backupCron, LEFT_OUT_TABLES, stepBackups } from "./backups.ts";
-import { saveVersion, statedLength } from "./media.ts";
+import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
 
@@ -453,6 +453,17 @@ app.post("/files/:id/vanish", async (c) => c.json({ ok: await removeFile(c.env, 
 // of a version, as the sweep makes it, with no check of the approval queue
 // first (so a test sees the D1 guard alone).
 app.post("/files/sweep", async (c) => c.json({ removed: await sweepVersions(c.env) }));
+// Issue #350: a file uploaded by owner-1 ({ name, data: base64 }), for tests
+// with no signed-in session.
+app.post("/files", async (c) => c.json({ file: await uploadBase64(c.env, await c.req.json(), "owner-1") }));
+// Issue #350: a new version of a file, as an editor's save makes it, without
+// an editor (the bytes as base64).
+app.post("/files/:id/versions", async (c) => {
+  const { data } = await c.req.json<{ data: string }>();
+  const bytes = fromBase64(data);
+  const body = new ReadableStream<Uint8Array>({ start: (ctl) => (ctl.enqueue(bytes), ctl.close()) });
+  return c.json({ file: await saveVersion(c.env, c.req.param("id"), body, bytes.length, { plugin: "test", addedBy: "owner-1" }) });
+});
 app.post("/files/:id/versions/:v/remove", async (c) => c.json({ ok: await removeVersion(c.env, c.req.param("id"), Number(c.req.param("v")), versionGuard(c.req.param("id"), Number(c.req.param("v")))) }));
 
 // Issue #76: what the pages store holds live at a path, as the public router

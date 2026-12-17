@@ -853,7 +853,25 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
-    // Issue #351: backups (backups.ts, docs/kernel.md section 33).
+    // Issue #350 (share.ts, docs/kernel.md section 33): the files an item of
+    // a share kind may hand out links to, each at the version its ask froze
+    // (also pinned in approval_files, so the version is kept), with the
+    // field that named it and how many links were given out for it. Never
+    // public_files: a share file is served only through a signed link.
+    name: "0055_share_links",
+    statements: [
+      `CREATE TABLE approval_shares (
+        approval_id TEXT NOT NULL,
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        field TEXT NOT NULL,
+        links INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (approval_id, file_id)
+      )`,
+    ],
+  },
+  {
+    // Issue #351: backups (backups.ts, docs/kernel.md section 34).
     // - backup_settings: one row. The public half of the Owner's backup key
     //   (never a key that decrypts), the schedule in the workspace's time
     //   zone, retention, the last due time a run started for, and the last
@@ -865,7 +883,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   steps by the minute cron. `data_key` is the run's data key sealed
     //   under a key derived from VAULT_KEY, only while the run lasts.
     // - backups: every backup that finished, until retention deletes it.
-    name: "0055_backups",
+    name: "0056_backups",
     statements: [
       `CREATE TABLE backup_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),

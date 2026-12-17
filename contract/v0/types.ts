@@ -445,11 +445,59 @@ export interface ItemApprovalStatus {
   readonly from: string | null;
 }
 
+// One event of the trigger catalogue (added since 0.7, issue #344), as
+// GATE.triggers gives it: the events an item's trigger may name now, from
+// the core and from installed plugins, limited to those this plugin may
+// read. `label` is the kernel's plain words for the event with any filter
+// ("a contact is added"); `fields` are its filter fields (a trigger's filter
+// is "*", a value or list of values of the first, or an object of them);
+// `emitter` is "core" or the plugin that emits it.
+export interface TriggerCatalogueEntry {
+  readonly event: string;
+  readonly label: string;
+  readonly fields: readonly { readonly name: string; readonly type: "string" | "number" | "boolean" }[];
+  readonly emitter: string;
+}
+
 export interface GateSend {
   ask(request: { readonly item: string }): Promise<ApprovalTicket>;
   send(request: ItemSend): Promise<SendResult>;
   // The item's latest approval, or null when none was asked for.
   status(item: string): Promise<ItemApprovalStatus | null>;
+  // Added since 0.7 (issue #344): the trigger catalogue as this plugin may
+  // use it now. Read-only; the ask still checks the item's trigger.
+  triggers(): Promise<TriggerCatalogueEntry[]>;
+}
+
+// Added since 0.7 (issue #350): an item of a kind with approval.share. The
+// ask froze each file its share fields named at its version then; while the
+// approval is active, shareLink gives a signed link to exactly that version.
+export interface ShareApprovalStatus {
+  readonly approvalId: string;
+  readonly state: ItemApprovalStatus["state"];
+  readonly share: true;
+  // Each file the approval covers, at its frozen version, and how many links
+  // were given out for it under this approval.
+  readonly files: readonly { readonly field: string; readonly id: string; readonly name: string; readonly version: number; readonly links: number }[];
+}
+// A link the core signed: `url` on the business's public site, valid until
+// `expiresAt` (ISO time, 15 minutes after it was made). It serves exactly the
+// approved version, as a download (a raster image in place), and stops
+// working at once if the item changes or the approval ends.
+export interface ShareLink {
+  readonly url: string;
+  readonly expiresAt: string;
+  readonly name: string;
+  readonly version: number;
+}
+export interface GateShare {
+  ask(request: { readonly item: string }): Promise<ApprovalTicket>;
+  // The item's latest approval, or null when none was asked for.
+  status(item: string): Promise<ShareApprovalStatus | null>;
+  // A link to one file of an approved item of this plugin's share kinds.
+  // Throws for a file the approval does not cover, an item that is not
+  // approved now (pending, changed, withdrawn), or another plugin's item.
+  shareLink(item: string, fileId: string): Promise<ShareLink>;
 }
 
 // A public page: served exactly as approved at `path` on the business's
@@ -731,6 +779,8 @@ export interface ScopeBindings {
   "store.write": { STORE: StoreRead & StoreWrite };
   "gate.send": { GATE: GateSend };
   "gate.publish": { GATE: GatePublish };
+  // Added since 0.7 (issue #350).
+  "gate.share": { GATE: GateShare };
   "activity.report": { ACTIVITY: ActivityReport };
   "media.read": { MEDIA: MediaRead };
   "media.import": { MEDIA: MediaImport };

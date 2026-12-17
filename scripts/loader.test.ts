@@ -582,6 +582,32 @@ const GATED: Record<string, Gated> = {
     call: (name, marker) => callStub(name, "HTTP", "send", [{ url: `https://api.partner.test/${marker}`, method: "POST", body: marker, purpose: "Book a slot.", credential: "partner-key" }]),
     performed: async (_name, marker) => hitsFor(`/${marker}`).length,
   },
+  // Issue #350: the ticket approves an item that names a file; "performed"
+  // means the plugin got a link and the link serves the file.
+  "gate.share": {
+    bundle: (name) => {
+      const b = bundle({ name, scopes: ["gate.share", "store.write"] });
+      const m = JSON.parse(b["manifest.json"]);
+      m.store = { kinds: [{ name: "doc", title: "Download", plural: "Downloads", fields: [{ name: "file", title: "File", type: "file", required: true }], approval: { card: { fields: ["file"] }, share: ["file"] } }] };
+      return { ...b, "manifest.json": JSON.stringify(m) };
+    },
+    call: async (name, marker) => {
+      const up = await k.post("/test/files", { name: `${marker}.txt`, data: Buffer.from(marker).toString("base64"), contentType: "text/plain" });
+      assert.equal(up.status, 200, JSON.stringify(up.body));
+      const item = await callStub(name, "STORE", "save", [`${name}.doc`, { name: marker, data: { file: up.body.file.id } }]);
+      assert.equal(item.ok, true, JSON.stringify(item));
+      gateItems.set(marker, { item: item.value.id, to: up.body.file.id });
+      return callStub(name, "GATE", "ask", [{ item: item.value.id }]);
+    },
+    performed: async (name, marker) => {
+      const g = gateItems.get(marker);
+      if (!g) return 0;
+      const link = await callStub(name, "GATE", "shareLink", [g.item, g.to]);
+      if (!link.ok) return 0;
+      const r = (await k.post("/test/public-loopback", { path: new URL(link.value.url).pathname, method: "GET", headers: {} })).body;
+      return r.status === 200 && atob(r.body) === marker ? 1 : 0;
+    },
+  },
   // Issue #76: "performed" means the page is served at its path.
   "gate.publish": {
     bundle: (name) => bundle({ name, scopes: ["gate.publish"] }),

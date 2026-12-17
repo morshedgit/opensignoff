@@ -278,8 +278,14 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return { sendId: `preview-${crypto.randomUUID()}`, status: "skipped", reason: "A preview sends nothing." };
       case "GATE.status":
         return null;
+      // A preview has no catalogue: nothing is installed in it.
+      case "GATE.triggers":
+        return [];
       case "GATE.unpublish":
         return false;
+      // Issue #350: nothing in a preview is approved, so no link is made.
+      case "GATE.shareLink":
+        throw new Error("GATE.shareLink: a preview gives no links; nothing in a preview is approved. Installed, the plugin gets a link once an Owner or a Marketer approves the item.");
       case "APPROVALS.get":
         return null;
       case "APPROVALS.list":
@@ -472,11 +478,17 @@ export class PreviewGateStub extends PreviewStub {
   status(item: unknown) {
     return this.op("GATE", "status", [item]);
   }
+  triggers() {
+    return this.op("GATE", "triggers", []);
+  }
   publish(request: unknown) {
     return this.op("GATE", "publish", [request]);
   }
   unpublish(path: unknown) {
     return this.op("GATE", "unpublish", [path]);
+  }
+  shareLink(item: unknown, fileId: unknown) {
+    return this.op("GATE", "shareLink", [item, fileId]);
   }
 }
 

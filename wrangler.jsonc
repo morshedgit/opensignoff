@@ -25,7 +25,7 @@
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "opensignoff-files" }
     // Issue #351: the built-in backup destination (docs/kernel.md section
-    // 33, docs/deploy.md). Off by default; to use it, create a bucket and
+    // 34, docs/deploy.md). Off by default; to use it, create a bucket and
     // uncomment, with the bucket's name. It must be in the same Cloudflare
     // account: a Worker binding cannot reach another account's bucket.
     // , { "binding": "BACKUP_BUCKET", "bucket_name": "opensignoff-backups" }

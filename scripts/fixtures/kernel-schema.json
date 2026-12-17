@@ -116,6 +116,30 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE approval_files(approval_id TEXT NOT NULL,file_id TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(approval_id,file_id))"
  },
+ "approval_shares": {
+  "columns": [
+   ["approval_id", "TEXT", 1, null, 1, 0],
+   ["file_id", "TEXT", 1, null, 2, 0],
+   ["version", "INTEGER", 1, null, 0, 0],
+   ["field", "TEXT", 1, null, 0, 0],
+   ["links", "INTEGER", 1, "0", 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_approval_shares_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["approval_id", 0],
+     ["file_id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE approval_shares(approval_id TEXT NOT NULL,file_id TEXT NOT NULL,version INTEGER NOT NULL,field TEXT NOT NULL,links INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(approval_id,file_id))"
+ },
  "backup_changes": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],

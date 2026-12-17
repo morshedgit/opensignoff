@@ -1,4 +1,4 @@
-// Backups (issue #351, docs/kernel.md section 33): a scheduled, encrypted
+// Backups (issue #351, docs/kernel.md section 34): a scheduled, encrypted
 // export of the whole workspace, its destinations, retention, a dry run, a
 // restore into an empty workspace, and the monthly self-check.
 //
@@ -111,6 +111,7 @@ export const BACKED_UP_TABLES: readonly string[] = [
   "file_field_values",
   "file_field_tags",
   "approval_files",
+  "approval_shares",
   "contact_events",
   "flow_runs",
   "send_links",

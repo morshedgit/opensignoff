@@ -88,6 +88,7 @@
           "store.write",
           "gate.send",
           "gate.publish",
+          "gate.share",
           "activity.report",
           "media.read",
           "media.import",
@@ -624,13 +625,21 @@
                         ],
                         "properties": {
                           "events": {
-                            "type": "array",
-                            "minItems": 1,
-                            "maxItems": 32,
-                            "uniqueItems": true,
-                            "items": {
-                              "$ref": "#/$defs/eventType"
-                            }
+                            "description": "The trigger events an item may name, or \"*\" (added since 0.7, issue #344): any event of the trigger catalogue the plugin may read when the item is asked for.",
+                            "oneOf": [
+                              {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 32,
+                                "uniqueItems": true,
+                                "items": {
+                                  "$ref": "#/$defs/eventType"
+                                }
+                              },
+                              {
+                                "const": "*"
+                              }
+                            ]
                           },
                           "field": {
                             "$ref": "#/$defs/identifier"
@@ -645,6 +654,16 @@
                   },
                   "sender": {
                     "$ref": "#/$defs/identifier"
+                  },
+                  "share": {
+                    "description": "Added since 0.7 (issue #350): instead of sending, items of this kind hand out links to files (needs gate.share, not gate.send). 1 to 10 of this kind's file or image fields. Asking (GATE.ask) freezes each named file at its current version and puts one card in the inbox showing the files; once an Owner or a Marketer approves it, GATE.shareLink(item, fileId) returns a signed link, valid for 15 minutes, to exactly that version, served by the core. The files are not made public. Any change to the item, or withdrawing the approval, stops the links at once. A share kind takes no purpose, audience, on, flow, sender or card.samples.",
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/$defs/identifier"
+                    }
                   }
                 }
               },
@@ -1452,7 +1471,8 @@
             "choice",
             "date",
             "link",
-            "image"
+            "image",
+            "file"
           ]
         },
         "required": {

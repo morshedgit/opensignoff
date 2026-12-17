@@ -199,23 +199,38 @@ export const experienceKind = (plugin: string, kind: string): string => (kind.in
 
 // The kinds a plugin declares (docs/store.md).
 // `image` (added since 0.7, issue #288): the id of a raster image in the
-// workspace's files.
-export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
+// workspace's files. `file` (added since 0.7, issue #350): the id of any file
+// in the workspace's files (an image, a PDF or a text file).
+export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image" | "file";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
+// `share` (added since 0.7, issue #350): instead of sending, the item hands
+// out short-lived links to the files its `file` or `image` fields name
+// (GATE.shareLink, scope gate.share); such a kind takes no audience, on,
+// flow, sender, purpose or samples.
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[] };
+export const SHARE_FIELD_TYPES: readonly StoreFieldType[] = ["file", "image"];
+export const SHARE_FIELDS_MAX = 10;
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 // Issue #308: any event of the trigger catalogue (triggerEntry, below).
 // Either a fixed event + filter field ({ event, filter }) or a list of
 // allowed events + json field holding each item's { event, filter }
 // ({ events, field }).
-export type TriggerDecl = { event: string; filter: string } | { events: string[]; field: string };
-export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? on.events : [on.event]);
+// `events: "*"` (added since 0.7, issue #344): any event of the trigger
+// catalogue the plugin may read when an item is asked for; the ask checks
+// the event and its read scopes, as for a listed one.
+export type TriggerDecl = { event: string; filter: string } | { events: string[] | "*"; field: string };
+export const triggerAny = (on: TriggerDecl): boolean => "events" in on && on.events === "*";
+// The events a kind lists ([] for "*": see triggerAny).
+export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? (on.events === "*" ? [] : on.events) : [on.event]);
+// Whether `ev` may be an item's trigger event under `on` (the catalogue and
+// the read scopes are checked separately, at the ask).
+export const triggerAllows = (on: TriggerDecl, ev: string): boolean => triggerAny(on) || triggerEvents(on).includes(ev);
 export const triggerField = (on: TriggerDecl): string => ("field" in on ? on.field : on.filter);
 // An event a plugin declares. `contact` (issue #308): the payload property
 // holding the id of the contact the event is about; with it the event is in
@@ -929,6 +944,11 @@ function checkManifest(m: Manifest, add: Add): void {
       }
       if (!(e.readScopes ?? []).includes("crm.contacts.read")) add("manifest.event-contact", F, `/events/emits/${i}/readScopes`, `an event about a contact needs "crm.contacts.read" in readScopes`);
     }
+    // Issue #344 (added since 0.7): `emailTyped` is the kernel's word: an
+    // event whose payload has emailTyped false causes no email. Declared,
+    // it must be a boolean.
+    const typed = (e.payloadSchema as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties?.emailTyped;
+    if (typed !== undefined && typed?.type !== "boolean") add("manifest.event-email-typed", F, `/events/emits/${i}/payloadSchema/properties/emailTyped`, `emailTyped must be a boolean: false means the person gave no email address in this event, so nothing it causes is emailed`);
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -1152,7 +1172,27 @@ function checkStore(m: Manifest, add: Add): void {
     // its audience (a json field) or its trigger (each time it fires, the item
     // sends).
     const ap = k.approval;
-    if (ap) {
+    // Issue #350: a share kind hands out links to the files its share
+    // fields name; it sends nothing, so it takes none of the email parts.
+    if (ap && ap.share !== undefined) {
+      const at = `/kinds/${i}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.share")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval.share requires the scope "gate.share"`);
+      ap.card.fields.forEach((f, j) => {
+        if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
+      });
+      for (const part of ["purpose", "audience", "on", "flow", "sender"] as const) {
+        if (ap[part] !== undefined) bad(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
+      }
+      if (ap.card.samples !== undefined) bad(`${at}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
+      if (ap.share.length < 1 || ap.share.length > SHARE_FIELDS_MAX) bad(`${at}/share`, `share lists 1 to ${SHARE_FIELDS_MAX} of the kind's file or image fields`);
+      const seen = new Set<string>();
+      ap.share.forEach((f, j) => {
+        const t = k.fields.find((x) => x.name === f)?.type;
+        if (!t || !SHARE_FIELD_TYPES.includes(t)) bad(`${at}/share/${j}`, `share must name ${k.name}'s file or image fields; "${f}" is not one`);
+        else if (seen.has(f)) bad(`${at}/share/${j}`, `field "${f}" is named twice in share`);
+        seen.add(f);
+      });
+    } else if (ap) {
       const at = `/kinds/${i}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f, j) => {
@@ -1305,6 +1345,7 @@ export function crossPluginRefs(m: Manifest, worker?: string): CrossRef[] {
   (m.events?.subscribes ?? []).forEach((t, i) => event(t, `/events/subscribes/${i}`));
   (m.store?.kinds ?? []).forEach((k, i) => {
     k.fields.forEach((f, j) => f.to !== undefined && kind(f.to, F, `/store/kinds/${i}/fields/${j}/to`));
+    // on.events "*" (issue #344) names no plugin, so it needs no uses entry.
     const on = k.approval?.on;
     if (on) triggerEvents(on).forEach((ev, j) => event(ev, "events" in on ? `/store/kinds/${i}/approval/on/events/${j}` : `/store/kinds/${i}/approval/on/event`));
   });
@@ -1466,6 +1507,13 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
 // clicks and opens on transactional email" was on at the ask too
 // (`trackTransactional`), and its card says so in its own words.
 const TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
+
+// Issue #350: what approving a share item lets its plugin do, in the same
+// words on the app's card and in the MCP approve summary.
+export const SHARE_LINK_MINUTES = 15;
+export function shareCardText(plugin: string): string {
+  return `If you approve, plugin ${plugin} may give anyone a download link to these files, for example in its answer to someone who sends a form on your website. Each link works for ${SHARE_LINK_MINUTES} minutes and gives exactly the version shown here; the files do not become public. Changing the item or withdrawing this approval stops every link at once.`;
+}
 export function linkTrackingText(trackClicks: boolean, purpose: unknown, trackTransactional?: unknown): string {
   const tx = purpose === "transactional";
   if (trackClicks) {
@@ -1533,7 +1581,10 @@ export const knownTrigger = (t: unknown): boolean => triggerText(t) !== UNKNOWN_
 // Issue #324: a trigger event a kind may use, as install and update cards
 // list it: in plain words with its key after it ("a tag is added to a
 // contact (crm.contact.tagged)"), or the key alone when it has no words.
-export const triggerEventText = (type: string): string => (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
+// A kind's `on.events: "*"` in plain words (issue #344), where the install
+// and update cards list its trigger events.
+export const ANY_TRIGGER_TEXT = "any event of the trigger catalogue its permissions let it read, from the core or from any plugin, including plugins installed later; each item names its event, and its approval card shows it";
+export const triggerEventText = (type: string): string => type === "*" ? ANY_TRIGGER_TEXT : (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
 
 // Whether `held` includes the core event's `own` scope (issue #276).
 export function holdsOwnScope(held: readonly string[], type: string): boolean {

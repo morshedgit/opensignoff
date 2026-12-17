@@ -23,6 +23,7 @@ export const shellLookups = (): ShellLookups => ({ users: new Map() });
 // The kind of each ticket scope, as the card names it (payload.kind).
 export const KIND_OF_SCOPE: Readonly<Record<string, string>> = {
   "gate.send": "email_item",
+  "gate.share": "share_item",
   "kernel.sender": "sender_add",
   "http.write": "http_send",
   "approvals.request": "request",
@@ -59,6 +60,8 @@ export type ApprovalLine =
       flow: { maxEmails: number } | null;
       fields: LineField[];
     }
+  // Issue #350: an item that hands out links to files.
+  | { kind: "share_item"; item: { id: string; kind: string; kindTitle: string; name: string }; files: number; fields: LineField[] }
   | { kind: "page_publish"; path: string; title: string }
   | { kind: "http_send"; method: string; url: string }
   | { kind: "request" }
@@ -96,6 +99,8 @@ export function lineOf(scope: string, request: unknown): ApprovalLine {
         flow: r.flow ? { maxEmails: r.flow.maxEmails } : null,
         fields: Array.isArray(r.fields) ? r.fields.map(lineField) : [],
       };
+    case "gate.share":
+      return { kind: "share_item", item: r.item, files: Array.isArray(r.share) ? r.share.length : 0, fields: Array.isArray(r.fields) ? r.fields.map(lineField) : [] };
     case "gate.publish":
       return { kind: "page_publish", path: str(r.path), title: str(r.title) };
     case "http.write":
