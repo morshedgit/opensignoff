@@ -178,6 +178,13 @@ export class BackupsView {
         h("div", { class: "field check" }, h("input", { id: "f-backup-enabled", name: "enabled", type: "checkbox", checked: s.enabled }), h("label", { for: "f-backup-enabled" }, "Back up on a schedule")),
         h(
           "div",
+          { class: "field check" },
+          h("input", { id: "f-backup-files", name: "includeFiles", type: "checkbox", checked: v.includeFiles !== false }),
+          h("label", { for: "f-backup-files" }, "Include files"),
+          h("small", { class: "muted" }, "Files (images, PDFs) take the most space. Turn this off to back up only your data."),
+        ),
+        h(
+          "div",
           { class: "field" },
           h("label", { for: "f-backup-frequency" }, "How often"),
           h("select", { id: "f-backup-frequency", name: "frequency" }, (["daily", "weekly", "monthly"] as const).map((f) => h("option", { value: f, selected: s.frequency === f }, f[0].toUpperCase() + f.slice(1)))),
@@ -328,6 +335,7 @@ export class BackupsView {
     await this.#do(async () => {
       await this.#o.client.setBackupSettings({
         enabled: f.enabled === true,
+        includeFiles: f.includeFiles === true,
         frequency: String(f.frequency) as "daily" | "weekly" | "monthly",
         day: n("day"),
         time: String(f.time ?? ""),

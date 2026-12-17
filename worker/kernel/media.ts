@@ -493,7 +493,8 @@ export async function fileVersion(env: Pick<KernelEnv, "DB">, id: string, versio
 }
 
 // Every version kept, newest first, with whether each is public.
-export type VersionInfo = { version: number; name: string; contentType: string; size: number; addedBy: string | null; plugin: string | null; addedAt: string; current: boolean; public: boolean; previewUrl: string; publicPath: string };
+// `missing` (issue #351): restored from a backup that did not hold its bytes.
+export type VersionInfo = { version: number; name: string; contentType: string; size: number; addedBy: string | null; plugin: string | null; addedAt: string; current: boolean; public: boolean; previewUrl: string; publicPath: string; missing?: true };
 export async function fileVersions(env: Pick<KernelEnv, "DB">, id: string): Promise<VersionInfo[]> {
   const db = await database(env);
   const rows = (
@@ -502,7 +503,7 @@ export async function fileVersions(env: Pick<KernelEnv, "DB">, id: string): Prom
       .bind(id)
       .all<VersionRow & { current_version: number; published_at: string | null }>()
   ).results;
-  return rows.map((r) => ({ version: r.version, name: r.name, contentType: r.content_type, size: r.size, addedBy: r.added_by, plugin: r.plugin, addedAt: r.created_at, current: r.version === r.current_version, public: r.published_at != null, previewUrl: versionPreviewUrl(id, r.version), publicPath: publicPath(id, r.name, r.version) }));
+  return rows.map((r) => ({ version: r.version, name: r.name, contentType: r.content_type, size: r.size, addedBy: r.added_by, plugin: r.plugin, addedAt: r.created_at, current: r.version === r.current_version, public: r.published_at != null, previewUrl: versionPreviewUrl(id, r.version), publicPath: publicPath(id, r.name, r.version), ...((r as { missing_since?: string | null }).missing_since ? { missing: true as const } : {}) }));
 }
 
 // Removes one old version (never the current one) in one statement guarded

@@ -56,7 +56,7 @@ import { COUNT_HEADER, countingEnv, type Counts } from "./query-count.ts";
 import { approvalCounts, approvalQueue, approvalSummaries, type ApprovalState, decideApproval, listLimit, mayDecide, mayRead, shellSummaries, toShell, type Decision } from "./approvals.ts";
 import { getBusinessIdentity, livePages, PageInputError, PUBLISH_SCOPE, setBusinessIdentity, unpublishPage } from "./pages.ts";
 import { isItemScope, SEND_SCOPE, withdrawItemApproval, type ItemTicket } from "./sends.ts";
-import { fileHeaders, fileUrlSignatureValid, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
+import { fileHeaders, fileUrlSignatureValid, fileVersion, getFile, listFiles, MediaInputError, mediaSettings, mediaUsage, openFile, RASTER_TYPES, saveVersion, setMediaSettings, signViewImages, statedLength, uploadRequest } from "./media.ts";
 import { mergeContacts, MergeInputError } from "./contact-merge.ts";
 import { deleteUnusedFile, fileUses, logoHolder, sweepVersions, useLatest } from "./media-use.ts";
 import { sanitizeCard, type CardNode } from "./card-sanitizer.ts";
@@ -1179,7 +1179,13 @@ const signedFile = async (c: C): Promise<Response | null> => {
 async function serveFile(c: C, id: string, version?: number): Promise<Response> {
   try {
     const f = await openFile(c.env, id, version);
-    if (!f) return apiError(404, "file.unknown", "No such file.");
+    if (!f) {
+      // Issue #351: restored from a backup that left its contents out.
+      const file = await getFile(c.env, id);
+      const v = file ? await fileVersion(c.env, id, version ?? file.version) : null;
+      if (v && (v as { missing_since?: string | null }).missing_since) return apiError(404, "file.missing", "This file's contents were not in the backup it was restored from. Upload it again.");
+      return apiError(404, "file.unknown", "No such file.");
+    }
     return new Response(f.body, { headers: { ...fileHeaders(f.file), "cache-control": "private, no-store" } });
   } catch (err) {
     return mediaError(err);

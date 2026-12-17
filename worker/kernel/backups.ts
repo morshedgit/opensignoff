@@ -166,8 +166,11 @@ const RESTORED = "Restored from a backup. Ask again if it is still needed.";
 // on. Well inside a cron invocation's 30 seconds of CPU and 15 minutes.
 const RUN_STEP_MS = 20_000;
 // A step's lease: another invocation takes the run up only after it. Each
-// save renews it; the step gives it back when it returns.
-const LEASE_MS = 3 * 60_000;
+// save renews it; the step gives it back when it returns. Longer than the
+// longest a step can take (RUN_STEP_MS, then one more part whose plugin
+// call may take up to the 5-minute call limit), with a margin, so a live
+// step is never taken over; only a step whose isolate died is.
+const LEASE_MS = 8 * 60_000;
 // A run older than this is stuck and is ended (a large restore takes hours,
 // not days).
 const RUN_MAX_AGE_MS = 24 * 3_600_000;
@@ -215,6 +218,7 @@ type SettingsRow = {
   selfcheck_backup: string | null;
   selfcheck_ok: number | null;
   selfcheck_message: string | null;
+  include_files: number;
   updated_at: string | null;
   updated_by: string | null;
 };
@@ -267,18 +271,20 @@ export async function setSettings(env: KernelEnv, input: unknown, userId: string
   const rp = retentionProblem(r);
   if (rp) throw new BackupInputError(rp);
   const enabled = i.enabled === undefined ? s.enabled === 1 : i.enabled === true;
+  if (i.includeFiles !== undefined && typeof i.includeFiles !== "boolean") throw new BackupInputError("includeFiles is true or false.");
+  const includeFiles = i.includeFiles === undefined ? s.include_files === 1 : i.includeFiles === true;
   if (enabled && !s.public_key) throw new BackupInputError("Create a backup key first.");
   const db = await database(env);
   const now = new Date();
   // Turning the schedule on, or changing it, starts from now: a time already
   // past today is not run at once.
   await db
-    .prepare("UPDATE backup_settings SET enabled = ?, frequency = ?, day = ?, time = ?, time_zone = ?, keep_daily = ?, keep_weekly = ?, keep_monthly = ?, keep_yearly = ?, last_due = ?, updated_at = ?, updated_by = ? WHERE id = 1")
-    .bind(enabled ? 1 : 0, schedule.frequency, schedule.day, schedule.time, schedule.timeZone, r.daily, r.weekly, r.monthly, r.yearly, lastDue(schedule, now.getTime()), now.toISOString(), userId)
+    .prepare("UPDATE backup_settings SET enabled = ?, frequency = ?, day = ?, time = ?, time_zone = ?, keep_daily = ?, keep_weekly = ?, keep_monthly = ?, keep_yearly = ?, include_files = ?, last_due = ?, updated_at = ?, updated_by = ? WHERE id = 1")
+    .bind(enabled ? 1 : 0, schedule.frequency, schedule.day, schedule.time, schedule.timeZone, r.daily, r.weekly, r.monthly, r.yearly, includeFiles ? 1 : 0, lastDue(schedule, now.getTime()), now.toISOString(), userId)
     .run();
   const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const when = schedule.frequency === "daily" ? "daily" : schedule.frequency === "weekly" ? `weekly on ${days[schedule.day]}` : `monthly on day ${schedule.day}`;
-  await logChange(env, userId, `${enabled ? "Scheduled backups" : "Turned scheduled backups off"}: ${when} at ${schedule.time} ${schedule.timeZone}; keep ${r.daily} daily, ${r.weekly} weekly, ${r.monthly} monthly, ${r.yearly} yearly`);
+  await logChange(env, userId, `${enabled ? "Scheduled backups" : "Turned scheduled backups off"}: ${when} at ${schedule.time} ${schedule.timeZone}; keep ${r.daily} daily, ${r.weekly} weekly, ${r.monthly} monthly, ${r.yearly} yearly; ${includeFiles ? "files included" : "files left out"}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -522,6 +528,8 @@ type Cursor = {
   offset?: number;
   // A restore's file upload across parts.
   upload?: { key: string; uploadId: string; parts: { partNumber: number; etag: string }[] } | null;
+  // A backup: false when files are left out (the setting at its start).
+  files?: boolean;
   // A restore: plugins already here that it leaves as they are.
   skip?: string[];
   // A restore: the account of the Owner doing it, kept through the restore.
@@ -628,7 +636,7 @@ export async function startBackup(env: KernelEnv, opts: { trigger: "scheduled" |
   // Checked when asked, monthly, and after a self-check that failed, until
   // one passes.
   const selfcheck = opts.selfCheck === true || !s.selfcheck_at || s.selfcheck_at < monthAgo || s.selfcheck_ok !== 1;
-  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0 }, dataKey: raw, selfcheck, startedBy: opts.userId });
+  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1 }, dataKey: raw, selfcheck, startedBy: opts.userId });
 }
 
 // A dry run: every part of a backup is read back, checked and counted.
@@ -768,7 +776,11 @@ export async function stepBackups(env: KernelEnv, stale?: string): Promise<void>
     if (w.cursor.stage !== "done") await save(w);
   } catch (err) {
     if (err instanceof LeaseLost) return;
-    if (err instanceof TestInterrupt) return;
+    // Test-only: the lease is given back so the next test step can claim it.
+    if (err instanceof TestInterrupt) {
+      await releaseRun(env, r.id, lease);
+      return;
+    }
     // A step that lost the run (taken over after its lease ran out, or
     // stopped) never ends it: the step that holds it goes on.
     if (!(await holdsRun(w))) return;
@@ -934,12 +946,26 @@ async function flushPart(w: Work, dest: Destination, writer: PartWriter, cursor:
   w.parts = [...w.parts, { index, bytes: sealed.length, sha256: await sha256Hex(sealed) }];
   w.cursor = cursor;
   w.tallies = tallies;
+  // A step that lost the run (stopped meanwhile) leaves the part it wrote:
+  // the step holding the run writes the same name, so deleting it could
+  // remove that step's part. A stopped backup's parts are deleted when it
+  // ends, or by cleanFailed after the next good backup.
+  await save(w);
+}
+
+// Test-only (test routes): one part written and saved under a lease token,
+// as flushPart does in a step.
+export async function flushForTest(env: KernelEnv, runId: string, lease: string, text: string): Promise<"saved" | "lost"> {
+  const db = await database(env);
+  const r = (await db.prepare("SELECT * FROM backup_runs WHERE id = ?").bind(runId).first<RunRow>())!;
+  const w: Work = { env, row: r, cursor: JSON.parse(r.cursor), tallies: JSON.parse(r.tallies), parts: JSON.parse(r.parts), raw: await openRunKey(env, r.id, r.data_key!), deadline: 0, lease };
+  const writer = new PartWriter();
+  writer.addJson({ t: "rows", s: "test", cols: ["x"] }, [[text]]);
   try {
-    await save(w);
+    await flushPart(w, await activeDestination(env), writer, w.cursor, w.tallies);
+    return "saved";
   } catch (err) {
-    // The run was stopped (or taken over) while this part was written: the
-    // part belongs to no run, so it goes.
-    if (err instanceof LeaseLost) await dest.delete(partName(w.row.backup_id, index)).catch(() => {});
+    if (err instanceof LeaseLost) return "lost";
     throw err;
   }
 }
@@ -998,7 +1024,8 @@ async function nextRecords(env: KernelEnv, c: Cursor, tallies: Tallies, writer: 
   }
   if (c.stage === "plugins") {
     const name = c.plugins![c.i];
-    if (name === undefined) return void Object.assign(c, { stage: "files", i: 0, after: 0, file: null, offset: 0, plugins: undefined, tables: undefined });
+    // Files left out: their rows are in the D1 tables already; no bytes.
+    if (name === undefined) return void Object.assign(c, { stage: c.files === false ? "manifest" : "files", i: 0, after: 0, file: null, offset: 0, plugins: undefined, tables: undefined });
     const sup = plugins(env, name);
     if (c.tables === undefined) {
       const state = (await sup.backupState()) as SupervisorState;
@@ -1073,6 +1100,7 @@ async function writeManifest(w: Work): Promise<void> {
     plugins: Object.keys(w.tallies).filter((k) => /^plugin:[^:]+$/.test(k)).map((k) => k.slice(7)),
     parts: w.parts,
     missing,
+    files: w.cursor.files !== false,
   };
   // The key it was made for: the run's data key wrapped again for the
   // public key in the settings at the start of the run.
@@ -1150,7 +1178,9 @@ function summary(m: BackupManifest): Record<string, number> {
     sends: n("d1:sends"),
     users: n("d1:users"),
     plugins: m.plugins.length,
-    fileVersions: files.length,
+    fileVersions: n("d1:file_versions"),
+    // File versions whose bytes are not in it (left out, or missing).
+    filesMissing: m.files === false ? n("d1:file_versions") : (((m as { missing?: string[] }).missing ?? []).length),
     fileBytes: files.reduce((s, k) => s + (m.sections[k].bytes ?? 0), 0),
     parts: m.parts.length,
   };
@@ -1195,7 +1225,16 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
     { name: "schema", ok: schema, detail: schema ? "made by this version of opensignoff" : "made by another version: deploy that version to restore it" },
     { name: "vaultKey", ok: vault, detail: vault ? "this deploy's VAULT_KEY is the one it was made with" : "this deploy's VAULT_KEY differs: the do-not-contact list and suppression lookups would not work; set the same VAULT_KEY" },
-    { name: "files", ok: missing.length === 0, detail: missing.length ? `${missing.length} file versions were missing from storage when it was made` : "every file version is in it" },
+    {
+      name: "files",
+      ok: m.files !== false && missing.length === 0,
+      detail:
+        m.files === false
+          ? `files were not included in this backup: after a restore its ${summary(m).fileVersions} file versions show as missing (their details come back, their contents do not)`
+          : missing.length
+            ? `${missing.length} file versions were missing from storage when it was made`
+            : "every file version is in it",
+    },
     { name: "empty", ok: e.empty, detail: e.empty ? "this workspace is empty, so it can be restored here" : `this workspace is not empty (${e.found.join("; ")}), so it cannot be restored here` },
   ];
   await finish(w, { ok: ok && checks.slice(0, 2).every((c) => c.ok), canRestore: checks.every((c) => c.ok || c.name === "files"), backupId: m.backupId, createdAt: m.createdAt, counts: summary(m), checks, plugins: m.plugins });
@@ -1286,7 +1325,7 @@ async function restoreStep(w: Work): Promise<void> {
   }
   while (w.cursor.stage === "load" && Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
-    const statements = await loadPart(w, plain, skip, w.cursor.i + 1);
+    const statements = await loadPart(w, plain, skip, w.cursor.i + 1, noBytes(m));
     if (interruptBefore(w.cursor.i + 1)) throw new TestInterrupt();
     w.cursor.i++;
     // The part's D1 rows and the cursor past it are one transaction: a part
@@ -1315,7 +1354,11 @@ async function restoreStep(w: Work): Promise<void> {
     if (now.rows !== before.rows + restored.rows || now.sum !== sum) diff.push(`approvals: expected ${before.rows + restored.rows}, found ${now.rows}${now.rows === before.rows + restored.rows ? " with different content" : ""}`);
     const ok = diff.length === 0;
     for (const name of m.plugins.filter((p) => !skip.has(p))) await plugins(env, name).restoreDone();
-    await finish(w, { ok, backupId: m.backupId, counts: summary(m), differences: diff.slice(0, 50), skipped: [...skip], recreate: await recreateList(env), reinvite: await reinviteList(env) });
+    const counts = summary(m);
+    const files = { included: m.files !== false, missing: counts.filesMissing };
+    const recreate = await recreateList(env);
+    if (files.missing) recreate.unshift(files.included ? `${files.missing} file versions were missing when the backup was made; they show as missing. Upload them again if you have them.` : `Files were not included in this backup: ${files.missing} file versions show as missing. Upload the ones you need again.`);
+    await finish(w, { ok, backupId: m.backupId, counts, files, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
     await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched. Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ. See Settings, Backups.`);
   }
 }
@@ -1443,7 +1486,15 @@ async function readBack(env: KernelEnv, m: BackupManifest | null, skip: Set<stri
 // plugin's records count as done when the same ones are there, its rows
 // carry a marker per record, and file slices are written again. The D1
 // statements are returned, for the batch that also saves the cursor.
-async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: number): Promise<D1PreparedStatement[]> {
+// The file versions of a backup whose bytes are not in it: all of them
+// when files were left out, else those missing when it was made.
+function noBytes(m: BackupManifest): (fileId: unknown, version: unknown) => boolean {
+  if (m.files === false) return () => true;
+  const missing = new Set((m as { missing?: string[] }).missing ?? []);
+  return (fileId, version) => missing.has(`file:${fileId}:${version}`);
+}
+
+async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: number, absent: (fileId: unknown, version: unknown) => boolean = () => false): Promise<D1PreparedStatement[]> {
   const env = w.env;
   const db = await database(env);
   const statements: D1PreparedStatement[] = [];
@@ -1456,6 +1507,13 @@ async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: num
       if (!BACKED_UP_TABLES.includes(table)) throw new Error(`the backup holds a table this version does not restore: ${table}`);
       let rows = jsonBody<Cell[][]>(body).map((r) => settle(table, header.cols, r) as Cell[]);
       if (table === "users") statements.push(...(await keepLogin(w, db, header.cols, rows)));
+      // A version without its bytes is marked missing, never left pointing at
+      // an object that is not there.
+      if (table === "file_versions") {
+        const [fi, vi, mi] = ["file_id", "version", "missing_since"].map((c) => header.cols.indexOf(c));
+        const at = new Date().toISOString();
+        if (mi >= 0) rows = rows.map((r) => (absent(r[fi], r[vi]) && r[mi] === null ? r.map((c, i) => (i === mi ? at : c)) : r) as Cell[]);
+      }
       // A plugin left as it is here keeps its own records (and catalog record).
       if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r) => !skip.has(r[header.cols.indexOf("name")] as string));
       expect(header.s, table === "users" ? rows.map((r) => stripUser(header.cols, r)) : rows);
@@ -1578,6 +1636,7 @@ export async function backupOverview(env: KernelEnv): Promise<Record<string, unk
   return {
     key: { set: s.public_key !== null, createdAt: s.key_created_at },
     schedule: { enabled: s.enabled === 1, ...scheduleOf(s) },
+    includeFiles: s.include_files === 1,
     retention: retentionOf(s),
     destination: row ? { kind: row.kind, plugin: row.plugin, target: row.target, hosts: JSON.parse(row.hosts), state: row.state, approvalId: row.approval_id, approvedAt: row.approved_at } : null,
     available: { r2: env.BACKUP_BUCKET !== undefined, plugins: await destinationPlugins(env) },

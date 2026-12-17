@@ -32,7 +32,7 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
-import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { activeDestination, BACKED_UP_TABLES, backupCron, claimRun, emptiness, flushForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -602,8 +602,18 @@ app.post("/backups/drive", async (c) => {
   for (; steps < (b.steps ?? 500); steps++) {
     const r = await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>();
     if (!r) break;
-    await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(r.id).run();
-    await stepBackups(c.env);
+    // Claims the run as the cron does: a step still holding it (the one a
+    // start runs at once) is waited for, never taken over.
+    let lease: string | null = null;
+    for (let i = 0; i < 1200 && !lease; i++) {
+      lease = await claimRun(c.env, r.id);
+      if (!lease) {
+        if (!(await db.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running'").bind(r.id).first())) break;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+    }
+    if (!lease) continue;
+    await stepBackups(c.env, lease);
   }
   return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
 });
@@ -646,6 +656,27 @@ app.post("/backups/stale-step", async (c) => {
   failNextStepForTest(null);
   const r = await db.prepare("SELECT state, error, lease FROM backup_runs WHERE id = ?").bind(id).first<{ state: string; error: string | null; lease: string | null }>();
   return c.json({ runId: id, state: r?.state, error: r?.error, heldBySecond: r?.lease === second });
+});
+// The lost-lease path of a part: the step holding the run writes part N and
+// saves; a step that lost the run writes the same part and fails to save.
+// The part stays at the destination, and the run lists it once.
+app.post("/backups/lost-lease", async (c) => {
+  const db = await database(c.env);
+  const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const loser = (await claimRun(c.env, id))!;
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const winner = (await claimRun(c.env, id))!;
+  const run = await db.prepare("SELECT backup_id, parts FROM backup_runs WHERE id = ?").bind(id).first<{ backup_id: string; parts: string }>();
+  const index = (JSON.parse(run!.parts) as unknown[]).length + 1;
+  const won = await flushForTest(c.env, id, winner, "winner");
+  const lost = await flushForTest(c.env, id, loser, "winner");
+  const name = `${run!.backup_id}/part-${String(index).padStart(6, "0")}.bin`;
+  const dest = await activeDestination(c.env);
+  const there = (await dest.get(name)) !== null;
+  const parts = JSON.parse((await db.prepare("SELECT parts FROM backup_runs WHERE id = ?").bind(id).first<{ parts: string }>())!.parts) as { index: number }[];
+  await releaseRun(c.env, id, winner);
+  return c.json({ runId: id, won, lost, there, listed: parts.filter((p) => p.index === index).length });
 });
 // Moves a run's start back, to reach its age limit.
 app.post("/backups/runs/:id/started", async (c) => {

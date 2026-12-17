@@ -905,9 +905,13 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         selfcheck_backup TEXT,
         selfcheck_ok INTEGER,
         selfcheck_message TEXT,
+        include_files INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT,
         updated_by TEXT
       )`,
+      // A version restored from a backup that did not hold its bytes (files
+      // left out, or missing when it was made): when, so it shows as missing.
+      `ALTER TABLE file_versions ADD COLUMN missing_since TEXT`,
       `CREATE TABLE backup_destination (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         kind TEXT NOT NULL CHECK (kind IN ('r2', 'plugin')),

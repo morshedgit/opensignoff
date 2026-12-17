@@ -211,6 +211,9 @@ export type BackupManifest = {
   sections: Record<SectionKey, Tally>;
   plugins: string[];
   parts: { index: number; bytes: number; sha256: string }[];
+  // Issue #351: false when the Owner left files out (Settings, Backups): the
+  // file versions' rows are in it, their bytes are not. Absent means true.
+  files?: boolean;
 };
 
 // ---------------------------------------------------------------------------

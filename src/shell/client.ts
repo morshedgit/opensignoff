@@ -233,11 +233,15 @@ export type BackupReport = {
   readonly reinvite?: readonly { readonly id: string; readonly name: string; readonly email: string; readonly role: string }[];
   readonly selfCheck?: string;
   readonly retention?: string;
+  // A restore: whether the backup held the files, and how many have no contents.
+  readonly files?: { readonly included: boolean; readonly missing: number };
 };
 export type BackupFrequency = "daily" | "weekly" | "monthly";
 export type BackupOverview = {
   readonly key: { readonly set: boolean; readonly createdAt: string | null };
   readonly schedule: { readonly enabled: boolean; readonly frequency: BackupFrequency; readonly day: number; readonly time: string; readonly timeZone: string };
+  // Issue #351: whether a backup holds the files' contents (default on).
+  readonly includeFiles?: boolean;
   readonly retention: { readonly daily: number; readonly weekly: number; readonly monthly: number; readonly yearly: number };
   readonly destination: { readonly kind: "r2" | "plugin"; readonly plugin: string | null; readonly target: string; readonly hosts: readonly string[]; readonly state: "pending" | "active"; readonly approvalId: string | null; readonly approvedAt: string | null } | null;
   readonly available: { readonly r2: boolean; readonly plugins: readonly { readonly name: string; readonly displayName: string; readonly version: string; readonly hosts: readonly string[] }[] };
@@ -248,7 +252,7 @@ export type BackupOverview = {
   readonly backups: readonly { readonly id: string; readonly created_at: string; readonly trigger: string; readonly parts: number; readonly bytes: number; readonly verified?: number }[];
   readonly changes: readonly { readonly at: string; readonly by: string | null; readonly what: string }[];
 };
-export type BackupSettingsInput = { enabled?: boolean; frequency?: BackupFrequency; day?: number; time?: string; timeZone?: string; keepDaily?: number; keepWeekly?: number; keepMonthly?: number; keepYearly?: number };
+export type BackupSettingsInput = { enabled?: boolean; includeFiles?: boolean; frequency?: BackupFrequency; day?: number; time?: string; timeZone?: string; keepDaily?: number; keepWeekly?: number; keepMonthly?: number; keepYearly?: number };
 // GET /api/senders (issue #258): the sender identities this user may use
 // (an Owner: all of them, with whom each is limited to).
 export type SenderIdentity = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly users: readonly string[] | null; readonly default: boolean; readonly checked: string };
@@ -596,7 +600,7 @@ export type FileUses = {
     readonly waitingPages: readonly { readonly approvalId: string; readonly path: string; readonly version: number }[];
   };
 };
-export type FileVersion = { readonly version: number; readonly name: string; readonly contentType: string; readonly size: number; readonly addedBy: string | null; readonly plugin: string | null; readonly addedAt: string; readonly current: boolean; readonly public: boolean; readonly previewUrl: string; readonly publicPath: string };
+export type FileVersion = { readonly version: number; readonly name: string; readonly contentType: string; readonly size: number; readonly addedBy: string | null; readonly plugin: string | null; readonly addedAt: string; readonly current: boolean; readonly public: boolean; readonly previewUrl: string; readonly publicPath: string; readonly missing?: true };
 export type UseLatestResult = { readonly asked: readonly { readonly what: string; readonly approvalId: string }[]; readonly refused: readonly { readonly what: string; readonly reason: string }[] };
 // Issue #295: the details installed plugins keep on a file (GET
 // /api/files/:id/info `fields`), each plugin with every field it declares

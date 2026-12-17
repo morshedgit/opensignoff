@@ -259,12 +259,13 @@
    ["selfcheck_backup", "TEXT", 0, null, 0, 0],
    ["selfcheck_ok", "INTEGER", 0, null, 0, 0],
    ["selfcheck_message", "TEXT", 0, null, 0, 0],
+   ["include_files", "INTEGER", 1, "1", 0, 0],
    ["updated_at", "TEXT", 0, null, 0, 0],
    ["updated_by", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [],
   "foreignKeys": [],
-  "sql": "CREATE TABLE backup_settings(id INTEGER PRIMARY KEY CHECK(id = 1),public_key TEXT,key_created_at TEXT,key_created_by TEXT,enabled INTEGER NOT NULL DEFAULT 0,frequency TEXT NOT NULL DEFAULT 'daily' CHECK(frequency IN('daily','weekly','monthly')),day INTEGER NOT NULL DEFAULT 0,time TEXT NOT NULL DEFAULT '03:00',time_zone TEXT NOT NULL DEFAULT 'UTC',keep_daily INTEGER NOT NULL DEFAULT 7,keep_weekly INTEGER NOT NULL DEFAULT 4,keep_monthly INTEGER NOT NULL DEFAULT 12,keep_yearly INTEGER NOT NULL DEFAULT 2,last_due INTEGER,missed_at TEXT,selfcheck_at TEXT,selfcheck_backup TEXT,selfcheck_ok INTEGER,selfcheck_message TEXT,updated_at TEXT,updated_by TEXT)"
+  "sql": "CREATE TABLE backup_settings(id INTEGER PRIMARY KEY CHECK(id = 1),public_key TEXT,key_created_at TEXT,key_created_by TEXT,enabled INTEGER NOT NULL DEFAULT 0,frequency TEXT NOT NULL DEFAULT 'daily' CHECK(frequency IN('daily','weekly','monthly')),day INTEGER NOT NULL DEFAULT 0,time TEXT NOT NULL DEFAULT '03:00',time_zone TEXT NOT NULL DEFAULT 'UTC',keep_daily INTEGER NOT NULL DEFAULT 7,keep_weekly INTEGER NOT NULL DEFAULT 4,keep_monthly INTEGER NOT NULL DEFAULT 12,keep_yearly INTEGER NOT NULL DEFAULT 2,last_due INTEGER,missed_at TEXT,selfcheck_at TEXT,selfcheck_backup TEXT,selfcheck_ok INTEGER,selfcheck_message TEXT,include_files INTEGER NOT NULL DEFAULT 1,updated_at TEXT,updated_by TEXT)"
  },
  "backups": {
   "columns": [
@@ -914,7 +915,8 @@
    ["object_key", "TEXT", 1, null, 0, 0],
    ["plugin", "TEXT", 0, null, 0, 0],
    ["added_by", "TEXT", 0, null, 0, 0],
-   ["created_at", "TEXT", 1, null, 0, 0]
+   ["created_at", "TEXT", 1, null, 0, 0],
+   ["missing_since", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -932,7 +934,7 @@
   "foreignKeys": [
    ["files", "file_id", "id"]
   ],
-  "sql": "CREATE TABLE file_versions(file_id TEXT NOT NULL REFERENCES files(id)ON DELETE CASCADE,version INTEGER NOT NULL,name TEXT NOT NULL,content_type TEXT NOT NULL,size INTEGER NOT NULL,object_key TEXT NOT NULL,plugin TEXT,added_by TEXT,created_at TEXT NOT NULL,PRIMARY KEY(file_id,version))"
+  "sql": "CREATE TABLE file_versions(file_id TEXT NOT NULL REFERENCES files(id)ON DELETE CASCADE,version INTEGER NOT NULL,name TEXT NOT NULL,content_type TEXT NOT NULL,size INTEGER NOT NULL,object_key TEXT NOT NULL,plugin TEXT,added_by TEXT,created_at TEXT NOT NULL,missing_since TEXT,PRIMARY KEY(file_id,version))"
  },
  "files": {
   "columns": [

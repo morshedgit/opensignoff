@@ -478,16 +478,19 @@ function versionsPart(me: WorkspaceUser, f: MediaFile, uses: FileUses, useLatest
   const versions = uses.versions ?? [];
   const older = uses.older;
   const n = (older?.pages.length ?? 0) + (older?.items.filter((i) => i.state === "active").length ?? 0);
-  if (versions.length < 2 && n === 0 && !older?.items.length && !older?.waitingPages.length) return null;
+  // Issue #351: restored from a backup that did not hold its contents.
+  const missing = versions.some((v) => v.current && v.missing);
+  if (!missing && versions.length < 2 && n === 0 && !older?.items.length && !older?.waitingPages.length) return null;
   return h(
     "section",
     { class: "media-versions", id: "media-versions" },
+    missing ? h("p", { class: "warn", id: "media-missing" }, "This file's contents are missing: they were not in the backup it was restored from. Upload it again.") : null,
     h("h3", {}, "Versions"),
     h(
       "ul",
       { id: "media-version-list" },
       versions.map((v) =>
-        h("li", { id: `media-version-${v.version}` }, h("a", { href: v.previewUrl, target: "_blank", rel: "noopener noreferrer" }, `Version ${v.version}`), v.current ? " (shown in Media)" : "", v.public ? [", public at ", h("code", {}, one(v.publicPath))] : "", `, ${sizeText(v.size)}`, v.plugin ? `, saved in the editor of ${pluginLabel(v.plugin) ?? v.plugin}` : ""),
+        h("li", { id: `media-version-${v.version}` }, h("a", { href: v.previewUrl, target: "_blank", rel: "noopener noreferrer" }, `Version ${v.version}`), v.current ? " (shown in Media)" : "", v.public ? [", public at ", h("code", {}, one(v.publicPath))] : "", `, ${sizeText(v.size)}`, v.plugin ? `, saved in the editor of ${pluginLabel(v.plugin) ?? v.plugin}` : "", v.missing ? ", missing (not in the backup)" : ""),
       ),
     ),
     older && (older.pages.length || older.items.length || older.waitingPages.length)

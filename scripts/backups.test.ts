@@ -30,6 +30,8 @@ let dst: Started;
 let other: Started;
 // A fourth deploy, restored into by an Owner whose email the backup lacks.
 let spare: Started;
+// A fifth deploy, restored from a backup made with files left out.
+let bare: Started;
 let S: ReturnType<typeof api>;
 let D: ReturnType<typeof api>;
 let O: ReturnType<typeof api>;
@@ -90,10 +92,11 @@ before(async () => {
   const addr = server.address();
   origin = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
   const vars = { TEST_BACKUP_PART_BYTES: PART_BYTES, TEST_HTTP_ORIGINS: JSON.stringify({ [STORE_HOST]: origin }), PUBLIC_ORIGIN: "https://example.com" };
-  [src, dst, other, spare] = await Promise.all([
+  [src, dst, other, spare, bare] = await Promise.all([
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars, secrets: { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString("base64") } }),
+    startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
   ]);
   S = api(src);
@@ -104,7 +107,7 @@ before(async () => {
 });
 
 after(async () => {
-  await Promise.all([src?.stop(), dst?.stop(), other?.stop(), spare?.stop()]);
+  await Promise.all([src?.stop(), dst?.stop(), other?.stop(), spare?.stop(), bare?.stop()]);
   server?.close();
 });
 
@@ -522,6 +525,59 @@ describe("backups", () => {
     assert.ok(view.changes.some((c: { what: string }) => /keep 2 daily/.test(c.what)), "the change log has it");
   });
 
+  test("with files left out, a backup holds the files' details and no contents; a restore marks them missing", async () => {
+    const off = await S.post("/backups/settings", { includeFiles: false }, owner);
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.equal(off.body.includeFiles, false);
+    assert.equal((await S.post("/backups/settings", { includeFiles: "no" }, owner)).status, 400);
+    // Self-checked, as any backup can be.
+    const run = await startAndDrive(src, S, owner, "/backups/run", { selfCheck: true });
+    assert.equal(run.state, "done", JSON.stringify(run));
+    const checked = (await S.get("/backups", owner)).body;
+    assert.equal(checked.selfCheck.ok, true, checked.selfCheck.message);
+    assert.equal(checked.lastGood.id, run.backupId);
+    const { manifest, plain } = await openArchive(src, "main", run.backupId, backupKey);
+    assert.equal(manifest.files, false);
+    assert.deepEqual(Object.keys(manifest.sections).filter((k) => k.startsWith("file:")), []);
+    assert.equal(manifest.sections["d1:file_versions"].rows, 2);
+    assert.ok(!plain.some((p) => [...readRecords(p)].some((r) => r.header.t === "file")), "no file slice in it");
+    const total = (await bucket(src, `main/${run.backupId}/`)).reduce((n, o) => n + o.size, 0);
+    assert.ok(total < 1024 * 1024, `small without the 6 MiB file (${total} bytes)`);
+    assert.ok(checked.changes.some((c: { what: string }) => /files left out/.test(c.what)));
+
+    // Into a fresh deploy: the dry run says the files were not included and
+    // how many will be missing; the restore succeeds and marks them missing.
+    const B = api(bare);
+    const bareOwner = await B.setup("bare@example.com", "bare-password-1");
+    await r2Destination(bare, B, bareOwner);
+    await copyBucket(src, bare, `main/${run.backupId}/`);
+    const dry = await startAndDrive(bare, B, bareOwner, "/backups/dry-run", { backupId: run.backupId, key: backupKey });
+    assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+    const files = dry.report.checks.find((c: { name: string }) => c.name === "files");
+    assert.equal(files.ok, false);
+    assert.match(files.detail, /files were not included in this backup: after a restore its 2 file versions show as missing/);
+    assert.equal(dry.report.counts.filesMissing, 2);
+    const restore = await startAndDrive(bare, B, bareOwner, "/backups/restore", { backupId: run.backupId, key: backupKey });
+    assert.equal(restore.state, "done", JSON.stringify(restore));
+    assert.equal(restore.report.ok, true, JSON.stringify(restore.report.differences));
+    assert.deepEqual(restore.report.files, { included: false, missing: 2 });
+    assert.match(restore.report.recreate[0], /Files were not included in this backup: 2 file versions show as missing/);
+    const versions = (await bare.get("/test/backups/rows/file_versions")).body.rows as { file_id: string; version: number; missing_since: string | null }[];
+    assert.equal(versions.length, 2);
+    for (const v of versions) assert.ok(v.missing_since, `version ${v.version} is marked missing`);
+    // The file's record is there; its contents answer plainly, no crash.
+    const list = await B.get("/files", bareOwner);
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.ok(JSON.stringify(list.body).includes(fileId));
+    const bytes = await B.get(`/files/${fileId}?v=1`, bareOwner);
+    assert.equal(bytes.status, 404);
+    assert.equal(bytes.body.error.code, "file.missing", JSON.stringify(bytes.body));
+    const uses = await B.get(`/files/${fileId}/uses`, bareOwner);
+    if (uses.status === 200) assert.ok((uses.body.versions as { missing?: boolean }[]).every((v) => v.missing === true), JSON.stringify(uses.body));
+
+    assert.equal((await S.post("/backups/settings", { includeFiles: true }, owner)).body.includeFiles, true);
+  });
+
   test("the schedule runs from the cron, once for each due time", async () => {
     const set = await S.post("/backups/settings", { enabled: true, frequency: "daily", time: "03:00", timeZone: "UTC" }, owner);
     assert.equal(set.status, 200, JSON.stringify(set.body));
@@ -547,6 +603,12 @@ describe("backups", () => {
     const stale = (await src.post("/test/backups/stale-step", {})).body;
     assert.deepEqual({ state: stale.state, error: stale.error, heldBySecond: stale.heldBySecond }, { state: "running", error: null, heldBySecond: true }, JSON.stringify(stale));
     assert.equal(stale.runId, l.runId);
+
+    // A step that lost the run writes the same part as the step holding it
+    // and fails to save: the part stays (the winner's), listed once.
+    const lostLease = (await src.post("/test/backups/lost-lease", {})).body;
+    assert.deepEqual({ won: lostLease.won, lost: lostLease.lost, there: lostLease.there, listed: lostLease.listed }, { won: "saved", lost: "lost", there: true, listed: 1 }, JSON.stringify(lostLease));
+    assert.equal(lostLease.runId, l.runId);
 
     // Stop: Owner only; the run ends as failed through the same path as a
     // failure, its key wiped.
