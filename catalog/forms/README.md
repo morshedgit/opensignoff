@@ -9,8 +9,3 @@ Forms for your website, each one a small page at `/forms/<address>` on your site
 
 ## What it sends or publishes
 Each form is published as a page at `/forms/<address>` on your site (for example `https://example.com/forms/newsletter`). Nothing goes live until an Owner approves it in Approvals; after any change to a live form, the site keeps the approved version until the new one is approved. Taking a form down is immediate. The kernel records the contacts who send the form, with the consent text and tags set on it. The plugin sends no emails.
-
-## Changes from the original
-- Removed the original site's domain from the code, the manifest and the screens. The plugin no longer needs to know the site's domain: addresses are shown as paths on the business site (`/forms/<address>`), and the embed snippet already uses a relative path.
-- Neutral wording in the manifest and screens ("your site" instead of a named site); author set to the catalog.
-- Version 1.4.0 (from 1.3.0). Migrations unchanged.

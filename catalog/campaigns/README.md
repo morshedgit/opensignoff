@@ -18,8 +18,3 @@ Marketing email to the contacts a campaign was prepared for. Nothing goes out un
 
 ## Settings
 None. The optional "Send from" field on each campaign takes an approved sender address; left empty, the workspace's default sender is used.
-
-## Changes from the original
-- The "Send from" field no longer names a fixed default address; it now says the workspace's default sender is used.
-- Author set to the opensignoff catalog; version raised to 5.6.0.
-- The version number was removed from the worker's opening comment.

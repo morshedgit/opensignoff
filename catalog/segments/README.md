@@ -10,8 +10,3 @@ Groups of contacts. A segment holds the people you list by email, plus, when you
 
 ## What it sends or publishes
 Nothing. It only groups contacts. A campaign that uses a segment sends to its members, and that send waits for a sign-off.
-
-## Changes from the original
-- The author is the catalog.
-- The tag example in the form now reads "newsletter, vip".
-- A duplicated helper function inside one action was removed (no change in behaviour).

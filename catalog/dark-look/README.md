@@ -10,7 +10,3 @@ Nothing.
 
 ## Settings
 None. The Home screen and list views name cards and kinds from the campaigns, landing-pages, automations, segments, templates and media-library plugins; entries for plugins that are not installed are left out.
-
-## Changes from the original
-- Renamed to `dark-look`, with a new display name, a generic description and the catalog as author. It starts at version 1.0.0 as a new plugin.
-- Removed the theme's `logo`, which pointed at a file in the original workspace. To show a logo, upload one and set `theme.logo` to its file id.

@@ -13,9 +13,3 @@ Nothing. Imported files go into the workspace's own Media; nothing leaves the wo
 
 ## Settings
 None. To import from your own site or another image host, add that host to `http.allowedHosts` in `manifest.json` and upgrade the plugin (the new host is shown on the consent screen).
-
-## Changes from the original
-- Removed the original business's own website from the allowed hosts and the description; Unsplash and Pexels stay.
-- The import confirmation no longer points to another workspace plugin's templates; it says to find the file in Media.
-- Author set to the opensignoff catalog; version 2.2.0.
-- Migrations are unchanged, so an installed copy upgrades in place.

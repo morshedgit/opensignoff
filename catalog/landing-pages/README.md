@@ -11,7 +11,3 @@ Pages for your public site, each a whole HTML document at a path you choose, suc
 
 ## What it sends or publishes
 Pages on your public site. "Ask to publish" puts the page, exactly as stored, in Approvals; it goes live only after an Owner approves it. "Take down now" removes a live page at once. It sends no messages.
-
-## Changes from the original
-- Removed the contact fields and form handling of one specific campaign page (a regional list of areas and a set of topic choices saved on the contact); the form answers of any page now reach automations through the Automations plugin instead.
-- The example path and the author are neutral; comments and the card's fallback title speak of pages, not emails.

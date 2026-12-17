@@ -7,7 +7,3 @@ Reusable emails with merge fields such as `{{first_name}}`, `{{name}}` and `{{em
 
 ## What it sends or publishes
 Nothing. Templates are only drafts; a campaign or automation that uses one sends it, and that send waits for a sign-off.
-
-## Changes from the original
-- The author is the catalog.
-- The preview's sample reader keeps only the generic merge fields (first name, name, email); two business-specific sample values were removed, so any other merge field shows its fallback in the preview.

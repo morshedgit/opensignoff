@@ -14,8 +14,3 @@ Emails, built from Email Templates, to the contacts an automation covers. Nothin
 
 ## Settings
 None. The sender is a field on each automation; empty means the workspace's default sender.
-
-## Changes from the original
-- Author set to the opensignoff catalog; version raised to the next minor.
-- No code changes were needed: the bundle held no site address, fixed ids or sender.
-- The flowchart links to items of other plugins (`templates.template`, `landing-pages.page`, `segments.segment`, `campaigns.campaign`) when those are installed. Without them, emails show as "A template that no longer exists" and the trigger has no link; the automation itself still works.

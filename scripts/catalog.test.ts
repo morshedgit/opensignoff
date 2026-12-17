@@ -53,12 +53,19 @@ describe("the catalog folder", () => {
   test("the catalog's author, and text that names no real business, person, address or workspace thing", () => {
     // Addresses only on example domains; no ids of a workspace's files,
     // things or contacts; web addresses only on hosts anyone may use.
-    const HOSTS = /^(example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|www\.w3\.org|github\.com)$/;
+    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|www\.w3\.org|github\.com)$/;
     for (const c of catalog) {
-      assert.deepEqual(JSON.parse(c.bundle["manifest.json"]).author, { name: "opensignoff catalog", url: "https://github.com/morshedgit/opensignoff" }, c.name);
-      for (const [path, text] of Object.entries({ ...c.bundle, "README.md": c.readme })) {
+      const manifest = JSON.parse(c.bundle["manifest.json"]);
+      assert.deepEqual(manifest.author, { name: "opensignoff catalog", url: "https://github.com/morshedgit/opensignoff" }, c.name);
+      for (const host of (manifest.http?.allowedHosts ?? []) as string[]) assert.match(host.toLowerCase(), HOSTS, `catalog/${c.name}/manifest.json: the allowed host ${host}`);
+      // The bundle, its README and its own tests.
+      const testsDir = join(root, CATALOG_DIR, c.name, "tests");
+      const tests = existsSync(testsDir) ? Object.fromEntries(readdirSync(testsDir).map((f) => [`tests/${f}`, readFileSync(join(testsDir, f), "utf8")])) : {};
+      for (const [path, text] of Object.entries({ ...c.bundle, "README.md": c.readme, ...tests })) {
         if (path === "icon.png") continue;
         const where = `catalog/${c.name}/${path}`;
+        // Any domain-like word, with or without a scheme.
+        for (const m of text.matchAll(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|ca|org|net|io|co|app|dev)\b/gi)) assert.match(m[0].toLowerCase(), HOSTS, `${where}: the domain ${m[0]}`);
         assert.doesNotMatch(text, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i, `${where}: an id of a workspace's thing`);
         assert.doesNotMatch(text, /\/_os\/m\/[A-Za-z0-9]/, `${where}: an address of a workspace's file`);
         for (const m of text.matchAll(/[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)/g)) assert.match(m[1], /^example\.(com|org|net|test)$/, `${where}: the address ${m[0]}`);
