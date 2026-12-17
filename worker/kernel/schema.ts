@@ -809,6 +809,15 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`],
   },
   {
+    // Issue #342: consent a plugin records (CRM.recordConsent,
+    // withdrawConsent). `label` is the plugin's short name for where it came
+    // from (such as the hook's name), shown with the plugin's name; the
+    // kernel's own `reason` says it came through a plugin. The exact text the
+    // person agreed to is in `consents`, under the same id, as for a form.
+    name: "0052_consent_label",
+    statements: [`ALTER TABLE contact_consents ADD COLUMN label TEXT`],
+  },
+  {
     // Issue #341: calls from outside to a plugin's inbound action
     // (inbound.ts). inbound_keys: the keys an Owner created per plugin, the
     // secret itself in the vault (owner _kernel, name inbound:<plugin>:<id>);
@@ -817,7 +826,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // the answer to a key call with an Idempotency-Key, kept 24 hours
     // ('running' while the action runs, so a repeat cannot run it twice).
     // The limits count in form_counters, under keys starting with "h".
-    name: "0052_inbound",
+    name: "0053_inbound",
     statements: [
       `CREATE TABLE inbound_keys (id TEXT PRIMARY KEY, plugin TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, last_used_at TEXT)`,
       `CREATE INDEX inbound_keys_plugin ON inbound_keys (plugin)`,

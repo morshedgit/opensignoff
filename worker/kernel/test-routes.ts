@@ -84,7 +84,7 @@ app.post("/plugins/:name/actions/:action", async (c) => {
   // `actor` stands in for a session, so a test can name a user the session
   // routes would no longer let in (disabled, never activated).
   const { input = {}, actor } = await c.req.json<{ input?: unknown; actor?: { userId: string; role: "owner" | "marketer" | "staff" } }>();
-  const r = await plugins(c.env, c.req.param("name")).callAction(c.req.param("action"), input, { origin: "ui", ...(actor ? { actor } : {}) });
+  const r = await plugins(c.env, c.req.param("name")).callAction(c.req.param("action"), input, { origin: "ui", ...(actor ? { actor } : {}) }, null, null, false, true);
   return r.ok ? c.json({ result: r.result ?? null }) : refuse(r);
 });
 
@@ -431,7 +431,7 @@ app.post("/previews/:id/actions/:action", async (c) => {
   if (!isPreviewId(id)) return c.json({ error: "not a preview id" }, 400);
   const { input = {}, actor } = await c.req.json<{ input?: unknown; actor?: { userId: string; role: "owner" | "marketer" | "staff" } }>();
   const sup = previewSupervisor(c.env, id);
-  const r = await sup.callAction(c.req.param("action"), input, { origin: "mcp", ...(actor ? { actor } : {}) });
+  const r = await sup.callAction(c.req.param("action"), input, { origin: "mcp", ...(actor ? { actor } : {}) }, null, null, false, true);
   const effects = await sup.previewEffects(0);
   return r.ok ? c.json({ result: r.result ?? null, effects }) : refuse(r);
 });

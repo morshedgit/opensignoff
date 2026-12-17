@@ -360,7 +360,7 @@ route("POST", "/plugins/:name/actions/:action", ANY_ROLE, async (c) => {
   let r;
   try {
     // The actor comes from the session, never from the request body.
-    r = await plugins(c.env, name).callAction(c.req.param("action")!, input, { origin: "ui", actor: { userId: user.id, role: user.role } });
+    r = await plugins(c.env, name).callAction(c.req.param("action")!, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, false, true);
   } catch (err) {
     return apiError(500, "action.failed", `The action failed: ${err instanceof Error ? err.message : String(err)}`);
   }
