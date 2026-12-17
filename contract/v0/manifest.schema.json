@@ -623,13 +623,21 @@
                         ],
                         "properties": {
                           "events": {
-                            "type": "array",
-                            "minItems": 1,
-                            "maxItems": 32,
-                            "uniqueItems": true,
-                            "items": {
-                              "$ref": "#/$defs/eventType"
-                            }
+                            "description": "The trigger events an item may name, or \"*\" (added since 0.7, issue #344): any event of the trigger catalogue the plugin may read when the item is asked for.",
+                            "oneOf": [
+                              {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 32,
+                                "uniqueItems": true,
+                                "items": {
+                                  "$ref": "#/$defs/eventType"
+                                }
+                              },
+                              {
+                                "const": "*"
+                              }
+                            ]
                           },
                           "field": {
                             "$ref": "#/$defs/identifier"

@@ -13,8 +13,8 @@
 // - The person: the catalogue row's contact property of the event's payload.
 // - Who may use it: a plugin that receives it, so holds its read scopes
 //   (checked at the ask, and at the send, which is when the event arrived).
-import type { FrozenEventTrigger, FrozenFormTrigger, FrozenTrigger } from "../../contract/v0/types.ts";
-import { effectiveScopes, holdsOwnScope, knownTrigger, pagePathProblem, TRIGGER_PATHS_MAX, TRIGGER_VALUES_MAX, triggerEntry, triggerField, type Manifest, type TriggerDecl, type TriggerEntry, type TriggerValue } from "../../contract/v0/validate.ts";
+import type { FrozenEventTrigger, FrozenFormTrigger, FrozenTrigger, TriggerCatalogueEntry } from "../../contract/v0/types.ts";
+import { CORE_EVENTS, effectiveScopes, holdsOwnScope, knownTrigger, pagePathProblem, TRIGGER_PATHS_MAX, TRIGGER_VALUES_MAX, triggerAllows, triggerAny, triggerEntry, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl, type TriggerEntry, type TriggerValue } from "../../contract/v0/validate.ts";
 import { hasHidden } from "../../contract/v0/hidden.ts";
 import type { KernelEnv } from "./env.ts";
 import { livePage } from "./forms.ts";
@@ -44,14 +44,15 @@ export async function freezeTrigger(env: KernelEnv, owner: string, m: Manifest, 
   let event: string;
   let filterValue: unknown;
   if ("events" in on) {
-    const shape = `must be { "event": "<one of ${on.events.join(", ")}>", "filter": ... }`;
+    const any = triggerAny(on);
+    const shape = `must be { "event": "<${any ? "an event of the trigger catalogue" : `one of ${triggerEvents(on).join(", ")}`}>", "filter": ... }`;
     if (!value || typeof value !== "object" || Array.isArray(value)) return bad(shape);
     const obj = value as Record<string, unknown>;
     const unknown = Object.keys(obj).filter((k) => k !== "event" && k !== "filter");
     if (unknown.length) return bad(`${shape}; unexpected ${unknown.map((k) => JSON.stringify(k.slice(0, 64))).join(", ")}`);
     const ev = Object.hasOwn(obj, "event") ? obj.event : undefined;
     if (typeof ev !== "string" || !ev) return bad(shape);
-    if (!on.events.includes(ev)) return bad(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${on.events.join(", ")}). Nothing was queued.`);
+    if (!triggerAllows(on, ev)) return bad(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${triggerEvents(on).join(", ")}). Nothing was queued.`);
     if (!Object.hasOwn(obj, "filter") || obj.filter === undefined) return bad(`${shape}: filter is missing`);
     event = ev;
     filterValue = obj.filter;
@@ -162,4 +163,25 @@ async function formMatches(env: KernelEnv, t: FrozenFormTrigger, path: unknown, 
   if (t.plugin !== undefined && t.plugin !== publisher) return false;
   if (t.filter !== "*" && !t.filter.some((p) => p.path === path && p.plugin === publisher)) return false;
   return (await livePage(env, path))?.plugin === publisher;
+}
+
+// GATE.triggers (issue #344): the trigger catalogue as plugin `m` may use it
+// now: every core row and every event an installed plugin declares with a
+// contact, each only when `m` holds its read scopes (or the core event's own
+// scope). Labels are the kernel's words; nothing a plugin wrote is passed on
+// but its event and field names. Read-only: the ask (freezeTrigger) stays
+// the authority.
+export async function triggerCatalogue(env: KernelEnv, m: Manifest): Promise<TriggerCatalogueEntry[]> {
+  const installed = (await installedPlugins(env)).map((p) => p.manifest);
+  const emitters = [m, ...installed.filter((x) => x.name !== m.name)];
+  const types = [...CORE_EVENTS.filter((e) => e.trigger).map((e) => e.type), ...emitters.flatMap((x) => (x.events?.emits ?? []).filter((e) => e.contact !== undefined).map((e) => e.type))];
+  const held = effectiveScopes(m.scopes);
+  const out: TriggerCatalogueEntry[] = [];
+  for (const type of new Set(types)) {
+    const entry = triggerEntry(type, emitters);
+    if (!entry) continue;
+    if (entry.requires.some((s) => !held.includes(s)) && !holdsOwnScope(held, type)) continue;
+    out.push({ event: type, label: triggerText({ event: type, filter: "*" }), fields: entry.fields.map((f) => ({ name: f.name, type: f.type })), emitter: entry.emitter });
+  }
+  return out;
 }

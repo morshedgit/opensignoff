@@ -115,6 +115,7 @@ function installLines(p: Record<string, unknown>): string[] | null {
       (Array.isArray(m.store?.kinds) ? (m.store.kinds as Record<string, any>[]) : []).flatMap((k): string[] => {
         const on = k?.approval?.on;
         if (!on || typeof on !== "object") return [];
+        if (on.events === "*") return ["*"];
         if (Array.isArray(on.events)) return on.events.filter((e: unknown): e is string => typeof e === "string");
         return typeof on.event === "string" ? [on.event] : [];
       }),

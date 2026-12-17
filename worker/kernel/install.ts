@@ -4,7 +4,7 @@
 // Every caller (the test routes now, the MCP server and git sync later) goes
 // through these two functions.
 import type { ApprovalItem, ApprovalTicket } from "../../contract/v0/types.ts";
-import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, triggerEventText, triggerEvents, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { CORE_EVENTS, credentialPlaceholder, credentialWire, effectiveScopes, missingEventScopes, SCOPES, triggerAny, triggerEventText, triggerEvents, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { approvalQueue } from "./approvals.ts";
 import { compilePlugin } from "./compile.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
@@ -46,7 +46,8 @@ async function consentItems(env: KernelEnv, manifest: Manifest, before?: Manifes
   }
   // Issue #324: every event a kind may trigger on, in plain words; on an
   // update, the ones no kind of the installed version used are marked new.
-  const triggersOf = (m: Manifest | undefined) => new Set((m?.store?.kinds ?? []).flatMap((k) => (k.approval?.on ? triggerEvents(k.approval.on) : [])));
+  // A kind with `on.events: "*"` (issue #344) is listed as "*", any event.
+  const triggersOf = (m: Manifest | undefined) => new Set((m?.store?.kinds ?? []).flatMap((k) => (k.approval?.on ? (triggerAny(k.approval.on) ? ["*"] : triggerEvents(k.approval.on)) : [])));
   const had = before ? triggersOf(before) : null;
   for (const type of triggersOf(manifest)) {
     items.push({ kind: "text", label: `Trigger event: ${triggerEventText(type)}${had && !had.has(type) ? " (new in this update)" : ""}`, text: await eventDescription(env, type) });
@@ -102,6 +103,7 @@ const loosenedItems = (types: readonly string[]): ApprovalItem[] =>
   types.map((type) => ({ kind: "text", label: `Loosened event: ${type}`, text: "This update drops or loosens the read scopes of this event, so plugins without those scopes receive it again." }));
 
 async function eventDescription(env: KernelEnv, type: string): Promise<string> {
+  if (type === "*") return "Each item it asks for may name any event of the trigger catalogue that this plugin's permissions let it read: the core's, and any plugin's event declared about a contact, including plugins installed later. The approval card of each item shows its event in plain words.";
   const core = CORE_EVENTS.find((e) => e.type === type);
   if (core) return `From opensignoff: ${core.description}`;
   const emitter = type.slice(0, type.indexOf("."));

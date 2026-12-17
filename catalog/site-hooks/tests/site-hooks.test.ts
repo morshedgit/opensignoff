@@ -1,0 +1,373 @@
+// The catalog plugin site-hooks (docs/catalog.md, issue #344): the bundle
+// validates, previews in the sandbox and installs from the catalog; a keyed
+// call saves the contact, records consent only when ticked, keeps the rest on
+// the timeline, emits its event and answers a receipt; a call without a key
+// answers only ok or an error; an off hook refuses; the receipt status works;
+// the screens open on plain words with every technical detail folded. Every
+// call goes through the kernel's public router (/test/public-loopback), as
+// a website's would. Sample data is made up.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { validateBundle } from "../../../contract/v0/validate.ts";
+import { catalogTestKernel, type CatalogTestKernel } from "../../../scripts/catalog-kit.ts";
+import { bundle } from "../../../scripts/kit.ts";
+
+const SITE = "https://www.example.com";
+const KIND = "site-hooks.hook";
+const LISTENER = "hook-listener";
+let t: CatalogTestKernel;
+let key: string;
+const ids: Record<string, string> = {};
+let ip = 0;
+
+type Pub = { status: number; text: string; json: any };
+async function call(path: string, o: { method?: string; headers?: Record<string, string>; body?: unknown } = {}): Promise<Pub> {
+  const headers = { "cf-connecting-ip": `198.51.100.${++ip % 250}`, ...(o.body !== undefined ? { "content-type": "application/json" } : {}), ...o.headers };
+  const r = (await t.k.post("/test/public-loopback", { path: `/_os/h/site-hooks${path}`, method: o.method ?? (o.body !== undefined ? "POST" : "GET"), headers, body: o.body !== undefined ? JSON.stringify(o.body) : undefined })).body;
+  const text = Buffer.from(r.body, "base64").toString("utf8");
+  let json: unknown = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: r.status, text, json };
+}
+const keyed = (path: string, body?: unknown, method?: string) => call(path, { body, method, headers: { authorization: `Bearer ${key}` } });
+const browser = (path: string, body: unknown, origin = SITE) => call(path, { body, headers: { origin } });
+
+async function saveHook(name: string, data: Record<string, unknown>): Promise<string> {
+  const r = await t.A.post(`/store/${KIND}`, { name, data }, t.owner);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.thing.id;
+}
+const contactByEmail = async (email: string) => {
+  const r = await t.A.get(`/contacts?text=${encodeURIComponent(email)}`, t.owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return (r.body.contacts as { id: string; email: string }[]).filter((c) => c.email === email);
+};
+const consentOf = async (id: string) => (await t.A.get(`/contacts/${id}/consent`, t.owner)).body.consent.marketing.email;
+// What the listener heard, each as { type, payload } with the payload unwrapped.
+const heard = async (): Promise<{ type: string; payload: any }[]> =>
+  ((await t.A.post(`/plugins/${LISTENER}/actions/seen`, { input: {} }, t.owner)).body.result.rows as string[]).map((r) => {
+    const e = JSON.parse(r);
+    const p = e.payload && e.payload.kind === "untrusted_data" ? e.payload.value : e.payload;
+    return { type: e.type, payload: p };
+  });
+const panelOf = (html: string, title: string) => html.slice(html.indexOf(`<summary>${title}</summary>`)).split("</details>")[0];
+const runs = async () => (await t.log()).filter((l) => l.kind === "inbound.call").length;
+
+// Another plugin that listens for site-hooks.received and crm.contact.tagged,
+// as an automation would.
+const LISTENER_WORKER = `
+export default {
+  actions: {
+    async seen(_input: any, ctx: any) {
+      return { rows: ctx.sql.exec("SELECT payload FROM seen ORDER BY id").toArray().map((r: any) => r.payload) };
+    },
+  },
+  events: {
+    async "site-hooks.received"(event: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
+    },
+    async "crm.contact.tagged"(event: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
+    },
+    async "crm.contact.field_changed"(event: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
+    },
+  },
+};
+`;
+
+before(async () => {
+  t = await catalogTestKernel("site-hooks", { vars: { PUBLIC_ORIGIN: "https://example.com" } });
+  await t.installFromCatalog();
+  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received", "crm.contact.tagged", "crm.contact.field_changed"] }, uses: [{ plugin: "site-hooks", events: ["site-hooks.received"] }], actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
+  const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
+  assert.equal(k.status, 201, JSON.stringify(k.body));
+  key = k.body.secret;
+  const on = await t.A.post("/plugins/site-hooks/inbound/public", { enabled: true, origins: [SITE] }, t.owner);
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  ids.download = await saveHook("Download request", {
+    purpose: "The guide download form.",
+    status: "Live",
+    slug: "download-request",
+    access: "With a key, from your site's server",
+    emailField: "your_email",
+    consentField: "newsletter",
+    phoneField: "tel",
+    consentText: "Send me the monthly newsletter. I can unsubscribe at any time.",
+    tags: "Download, guides",
+    trigger: "Download request",
+  });
+  ids.signup = await saveHook("Tool sign-up", { status: "Live", slug: "tool-signup", access: "Without a key, from the browser", origins: SITE, consentText: "Email me product news." });
+  ids.off = await saveHook("Old contact form", { status: "Off", slug: "old-contact" });
+});
+
+after(async () => {
+  await t?.stop();
+});
+
+describe("site-hooks: the bundle", () => {
+  test("validates against the contract", () => {
+    const r = validateBundle(t.bundle);
+    assert.deepEqual(r.errors, []);
+  });
+
+  test("previews in the sandbox, with nothing real touched", async () => {
+    const p = await t.preview();
+    assert.equal(p.plugin, "site-hooks");
+    assert.deepEqual(p.ui.map((x) => x.id), ["overview"]);
+  });
+
+  test("installed from the catalog, it follows the catalog", async () => {
+    const e = (await t.A.get("/catalog", t.owner)).body.plugins.find((x: { name: string }) => x.name === "site-hooks");
+    assert.equal(e.state, "catalog");
+  });
+
+  test("every technical group is folded, holds no required field, and there is one Home card", () => {
+    const m = JSON.parse(t.bundle["manifest.json"]);
+    const kind = m.store.kinds[0];
+    const required = new Set(kind.fields.filter((f: { required?: boolean }) => f.required).map((f: { name: string }) => f.name));
+    assert.equal(required.size, 0);
+    assert.deepEqual(kind.detail.summary, ["purpose", "status"]);
+    for (const g of kind.detail.groups) assert.equal(g.open, false, g.title);
+    const ui = JSON.parse(t.bundle["ui.json"]);
+    const home = ui.pages.flatMap((p: { components: { home?: boolean }[] }) => p.components).filter((c: { home?: boolean }) => c.home);
+    assert.equal(home.length, 1);
+  });
+});
+
+describe("site-hooks: a call with a key", () => {
+  let receiptId: string;
+  let contactId: string;
+
+  test("saves the contact with its tags, records consent when ticked, keeps the answers and answers a receipt", async () => {
+    const r = await keyed("/download-request", { your_email: "reader@example.com", name: "Sam Example", newsletter: "on", guide: "Starter guide", source: "footer" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.match(r.json.receiptId, /^rcpt_[0-9a-f]{24}$/);
+    assert.equal(r.json.consent, "recorded");
+    receiptId = r.json.receiptId;
+    contactId = r.json.contactId;
+    const [c] = await contactByEmail("reader@example.com");
+    assert.equal(c.id, contactId);
+    const shown = await t.contact(contactId);
+    assert.deepEqual([...shown.contact.tags].sort(), ["download", "guides"]);
+    const consent = await consentOf(contactId);
+    assert.equal(consent.valid, true, JSON.stringify(consent));
+    assert.equal(consent.label, "Download request");
+    const entry = shown.history.find((h: { kind: string }) => h.kind === "site-hooks.received");
+    assert.ok(entry, JSON.stringify(shown.history));
+    const data = JSON.stringify(entry.data);
+    assert.match(data, /Starter guide/);
+    assert.doesNotMatch(data, /reader@example\.com/, "the mapped fields are not kept as answers");
+  });
+
+  test("emits site-hooks.received with the contact, the hook, its trigger name and emailTyped", async () => {
+    const got = await t.until("the listener to hear the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === contactId));
+    assert.equal(got.payload.hook, "Download request");
+    assert.equal(got.payload.trigger, "Download request");
+    assert.equal(got.payload.emailTyped, true);
+  });
+
+  test("a new tag from the hook raises crm.contact.tagged for that contact, so a tag automation can start", async () => {
+    const got = await t.until("the listener to hear the tag", async () => (await heard()).find((e) => e.type === "crm.contact.tagged" && e.payload.contactId === contactId));
+    assert.deepEqual([...got.payload.tags].sort(), ["download", "guides"]);
+  });
+
+  test("negative: a phone that belongs to someone else never hands their contact to a new email", async () => {
+    const first = await keyed("/download-request", { your_email: "first.person@example.com", name: "First Person", tel: "+12025550181" });
+    assert.equal(first.status, 200, first.text);
+    const other = await keyed("/download-request", { your_email: "second.person@example.com", name: "Second Person", tel: "+12025550181", newsletter: "on" });
+    assert.equal(other.status, 200, other.text);
+    assert.notEqual(other.json.contactId, first.json.contactId);
+    const a = (await t.contact(first.json.contactId)).contact;
+    assert.equal(a.email, "first.person@example.com");
+    assert.equal(a.name.text ?? a.name, "First Person");
+    assert.equal(a.phone, "+12025550181");
+    assert.equal((await consentOf(first.json.contactId)).valid, false, "no consent for an address nobody typed");
+    const b = (await t.contact(other.json.contactId)).contact;
+    assert.equal(b.email, "second.person@example.com");
+    assert.equal(b.phone, null, "the phone stays with its contact");
+    assert.equal(other.json.consent, "recorded");
+  });
+
+  test("negative: a phone only, with the box ticked, records no consent and emits emailTyped false", async () => {
+    const r = await keyed("/download-request", { tel: "+12025550182", newsletter: "on" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.consent, "not-recorded");
+    const got = await t.until("the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.json.contactId));
+    assert.equal(got.payload.emailTyped, false);
+  });
+
+  test("negative: a phone only, new or matched by phone, adds none of the hook's tags and emits no crm.contact.tagged", async () => {
+    const known = await t.saveContact({ name: "Known By Phone", email: "known.by.phone@example.com", phone: "+12025550184" });
+    const fresh = await keyed("/download-request", { tel: "+12025550183" });
+    const matched = await keyed("/download-request", { tel: "+12025550184" });
+    assert.equal(fresh.status, 200, fresh.text);
+    assert.equal(matched.json.contactId, known);
+    // A later typed email is tagged: once its tag event arrived, the earlier ones would have too.
+    const typed = await keyed("/download-request", { your_email: "tag.check@example.com" });
+    await t.until("the typed call's tag event", async () => (await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === typed.json.contactId));
+    for (const id of [fresh.json.contactId, known]) {
+      assert.deepEqual((await t.contact(id)).contact.tags, [], id);
+      assert.ok(!(await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === id), id);
+      assert.ok((await heard()).some((e) => e.type === "site-hooks.received" && e.payload.contactId === id && e.payload.emailTyped === false), id);
+    }
+  });
+
+  test("negative: a phone-only call to a known contact with no name changes nothing and raises no crm.contact.field_changed", async () => {
+    const known = await t.saveContact({ email: "no.name@example.com", phone: "+12025550186" });
+    const before = (await t.contact(known)).contact;
+    const r = await keyed("/download-request", { tel: "+12025550186", name: "Given Name", company: "Example Co" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.contactId, known);
+    // A later typed email is tagged: once its event arrived, an earlier field change would have too.
+    const typed = await keyed("/download-request", { your_email: "fills.name@example.com", tel: "+12025550187" });
+    await t.until("the typed call's tag event", async () => (await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === typed.json.contactId));
+    const after = (await t.contact(known)).contact;
+    assert.equal(after.name, before.name);
+    assert.deepEqual(after.tags, before.tags);
+    assert.equal(after.updatedAt, before.updatedAt);
+    assert.ok(!(await heard()).some((e) => e.type === "crm.contact.field_changed" && e.payload.contactId === known));
+  });
+
+  test("negative: an email or phone of the wrong shape is refused before any lookup", async () => {
+    assert.deepEqual((await keyed("/download-request", { your_email: "not-an-address" })).json, { error: "invalid_email" });
+    assert.deepEqual((await keyed("/download-request", { tel: "call me" })).json, { error: "invalid_phone" });
+    // The same answer for a known and an unknown address with a bad phone.
+    const known = await keyed("/download-request", { your_email: "reader@example.com", tel: "12" });
+    const unknown = await keyed("/download-request", { your_email: "nobody.yet@example.com", tel: "12" });
+    assert.equal(known.text, unknown.text);
+    assert.deepEqual(known.json, { error: "invalid_phone" });
+  });
+
+  test("the receipt's status, with the key only", async () => {
+    const r = await keyed(`/receipts/${receiptId}`);
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual({ ...r.json, at: undefined }, { ok: true, receiptId, status: "done", at: undefined, hook: "Download request", contactId, consent: "recorded", eventSent: true });
+    assert.equal((await keyed("/receipts/rcpt_000000000000000000000000")).status, 404);
+    const pub = await call(`/receipts/${receiptId}`, { headers: { origin: SITE } });
+    assert.equal(pub.status, 401, "a browser cannot read a receipt");
+  });
+
+  test("negative: a box not ticked records no consent, and an existing person keeps their name", async () => {
+    for (const [i, v] of [false, "false", "", "no"].entries()) {
+      const email = `unticked${i}@example.com`;
+      const r = await keyed("/download-request", { your_email: email, newsletter: v });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.consent, "not-given", String(v));
+      assert.equal((await consentOf(r.json.contactId)).valid, false);
+    }
+    const again = await keyed("/download-request", { your_email: "reader@example.com", name: "Someone Else" });
+    assert.equal(again.json.contactId, contactId);
+    assert.equal(again.json.consent, "not-given");
+    assert.equal((await t.contact(contactId)).contact.name.text ?? (await t.contact(contactId)).contact.name, "Sam Example");
+  });
+
+  test("negative: no email or phone, a body that is not an object, an unknown address, a GET on a hook", async () => {
+    assert.deepEqual((await keyed("/download-request", { name: "Nobody" })).json, { error: "email_or_phone_required" });
+    assert.deepEqual((await keyed("/download-request", ["a"])).json, { error: "invalid_body" });
+    const unknown = await keyed("/no-such-hook", { your_email: "x@example.com" });
+    assert.equal(unknown.status, 404);
+    assert.equal((await keyed("/download-request")).status, 405);
+  });
+});
+
+describe("site-hooks: a call without a key", () => {
+  test("answers only ok, the same for a new and a known person", async () => {
+    const first = await browser("/tool-signup", { email: "visitor@example.com", consent: true });
+    assert.equal(first.status, 200, first.text);
+    assert.deepEqual(first.json, { ok: true });
+    const again = await browser("/tool-signup", { email: "visitor@example.com" });
+    assert.equal(again.status, 200);
+    assert.equal(again.text, first.text);
+    const [c] = await contactByEmail("visitor@example.com");
+    assert.equal((await consentOf(c.id)).valid, true);
+  });
+
+  test("negative: a hook that takes keys only refuses it, and so does a website the hook does not list", async () => {
+    const before = (await contactByEmail("blocked@example.com")).length;
+    const r = await browser("/download-request", { your_email: "blocked@example.com" });
+    assert.equal(r.status, 401);
+    assert.deepEqual(r.json, { error: "key_required" });
+    await t.A.post("/plugins/site-hooks/inbound/public", { enabled: true, origins: [SITE, "https://shop.example.com"] }, t.owner);
+    const other = await browser("/tool-signup", { email: "blocked@example.com" }, "https://shop.example.com");
+    assert.equal(other.status, 403);
+    assert.deepEqual(other.json, { error: "origin_not_allowed" });
+    assert.equal((await contactByEmail("blocked@example.com")).length, before, "nobody was saved");
+  });
+});
+
+describe("site-hooks: an off hook", () => {
+  test("negative: refuses every call and saves nobody", async () => {
+    const r = await keyed("/old-contact", { email: "late@example.com" });
+    assert.equal(r.status, 403);
+    assert.deepEqual(r.json, { error: "hook_off" });
+    assert.equal((await contactByEmail("late@example.com")).length, 0);
+    assert.ok((await runs()) > 0, "calls are in the plugin log");
+  });
+});
+
+describe("site-hooks: the screens", () => {
+  test("a hook's screen opens on plain words and the last 7 days, with every technical detail folded", async () => {
+    const v = await t.act("hookView", { id: ids.download });
+    const html: string = v.html;
+    assert.match(html, /<h2>Download request<\/h2>/);
+    assert.match(html, /Saves the person as a contact, records their consent to marketing email when they type their email and tick the box and tags them <em>download<\/em>, <em>guides<\/em>\./);
+    assert.match(html, /Automations in the Automations plugin can start each time someone sends <em>Download request<\/em>\. Or start them when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
+    assert.match(panelOf(html, "Event for automations"), /emailTyped is false and the kernel sends no email because of it/);
+    assert.doesNotMatch(html, /listening for/);
+    assert.doesNotMatch(html, /consentChannel|consentPurpose/);
+    assert.match(html, /class="state live"><i><\/i>Live/);
+    assert.match(html, /Last 7 days/);
+    const folds = [...html.matchAll(/<details([^>]*)><summary>([^<]+)<\/summary>/g)];
+    assert.deepEqual(folds.map((f) => f[2]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Example call"]);
+    for (const f of folds) assert.doesNotMatch(f[1], /open/, f[2]);
+    const panel = (title: string) => panelOf(html, title);
+    assert.match(panel("Field mapping"), /Consent wording/);
+    assert.doesNotMatch(panel("Keys and allowed websites"), /Consent wording/);
+    // Technical words stay inside the folds.
+    const top = html.slice(0, html.indexOf("<details"));
+    for (const word of ["/_os/h/", "your_email", "Bearer", "Send me the monthly newsletter", "site-hooks.received", "emailTyped"]) assert.ok(!top.includes(word), word);
+    assert.ok(html.includes("/_os/h/site-hooks/download-request"));
+    const empty = await t.act("hookView", {});
+    assert.match(empty.html, /Open a hook/);
+  });
+
+  test("the cards show name, status, last call and calls this week, and the kernel shows every one", async () => {
+    const r = await t.A.post(`/kinds/${KIND}/cards`, { ids: [ids.download, ids.signup, ids.off] }, t.owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.refused ?? {}, {});
+    assert.deepEqual(Object.keys(r.body.cards).sort(), [ids.download, ids.signup, ids.off].sort());
+    const raw = await t.act("hookCards", { ids: [ids.download, ids.off] });
+    assert.match(raw.cards[ids.download].html, /Live<\/p>.*Last call<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>This week<\/dt><dd>\d+ calls<\/dd>/);
+    assert.match(raw.cards[ids.off].html, /Off<\/p>.*<dd>never<\/dd>.*<dd>0 calls<\/dd>/);
+  });
+
+  test("the Home card counts calls and new contacts this week", async () => {
+    const s = await t.act("hookStats", {});
+    assert.ok(s.calls >= 8, JSON.stringify(s));
+    assert.ok(s.newContacts >= 6, JSON.stringify(s));
+    assert.equal(s.week, `${s.calls} calls, ${s.newContacts} new contacts`);
+  });
+
+  test("negative: the inbound action cannot be run from the app", async () => {
+    const r = await t.tryAct("receive", { method: "POST", path: "/download-request", query: {}, contentType: "application/json", body: { your_email: "forged@example.com" }, auth: { kind: "key", label: "forged" }, client: null }, t.owner);
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal((await contactByEmail("forged@example.com")).length, 0);
+  });
+
+  test("negative: two live hooks with the same trigger name are not ready, so one automation never starts for both", async () => {
+    const dup = await saveHook("Second download", { status: "Live", slug: "second-download", trigger: "download request" });
+    const v = await t.act("hookView", { id: ids.download });
+    assert.match(v.html, /Not ready to take calls: The hook Second download has the same trigger name/);
+    const r = await keyed("/download-request", { your_email: "twice@example.com" });
+    assert.equal(r.status, 409);
+    assert.deepEqual(r.json, { error: "hook_not_ready" });
+    assert.equal((await contactByEmail("twice@example.com")).length, 0);
+    const del = await t.A.post(`/store/${KIND}/${dup}/delete`, {}, t.owner);
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal((await keyed("/download-request", { your_email: "twice@example.com" })).status, 200);
+  });
+});

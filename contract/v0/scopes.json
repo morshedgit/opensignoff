@@ -452,7 +452,8 @@
       "methods": [
         "ask",
         "send",
-        "status"
+        "status",
+        "triggers"
       ],
       "implies": [],
       "effect": "send",
