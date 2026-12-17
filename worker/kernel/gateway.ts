@@ -5,8 +5,9 @@
 // (a redirect could point at a host outside the allowlist).
 import { credentialHeaderForbidden, credentialPlaceholder, credentialWire, type Manifest } from "../../contract/v0/validate.ts";
 import { testMode, type KernelEnv } from "./env.ts";
-import { readSecret } from "./vault.ts";
+import { oauth2AccessToken } from "./oauth.ts";
 import { amzDate, canonicalPath, canonicalQuery, parseSigV4Credential, sha256Hex, signV4, type SigV4Credential } from "./sigv4.ts";
+import { isRecordValue, readSecret } from "./vault.ts";
 
 export type HttpConfig = NonNullable<Manifest["http"]>;
 
@@ -231,15 +232,6 @@ async function signRequest(
   return { path: credential.service === "s3" ? path : r.path, query };
 }
 
-function connectedForSigning(secret: string): boolean {
-  if (!secret.startsWith("{")) return false;
-  try {
-    const o = JSON.parse(secret) as Record<string, unknown>;
-    return typeof o === "object" && o !== null && "secretAccessKey" in o;
-  } catch {
-    return false;
-  }
-}
 
 export async function gatewayResponse(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env), rawBody?: string | Uint8Array): Promise<{ res: Response; url: string }> {
   const { host, ...prepared } = prepareRequest(plugin, http, req);
@@ -248,22 +240,33 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
   const url = new URL(prepared.url);
   let path = url.pathname;
   let search = url.search;
-  if (prepared.credential !== undefined) {
-    const cred = http!.credentials!.find((c) => c.name === prepared.credential)!;
-    const secret = await readSecret(env, plugin, prepared.credential);
-    if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
-    if (cred.kind === "s3-sigv4") {
-      const signed = await signRequest(prepared.credential, secret, { method: prepared.method, host, path, query: url.search.slice(1), headers, body: rawBody ?? prepared.body });
-      path = signed.path;
-      search = signed.query ? `?${signed.query}` : "";
+  const cred = prepared.credential !== undefined ? http!.credentials!.find((c) => c.name === prepared.credential)! : undefined;
+  let token: string | undefined;
+  if (cred) {
+    // The credential's header and scheme (contract 0.3, issue #14); by
+    // default `Authorization: Bearer <secret>` (owner decision 2026-12-02).
+    const { header, scheme } = credentialWire(cred);
+    if (cred.oauth2) {
+      // Issue #352: an OAuth 2.0 credential sends a short-lived access token
+      // the kernel gets with the stored refresh token (oauth.ts).
+      token = await oauth2AccessToken(env, plugin, cred.name, cred.oauth2);
+      setCredentialHeader(headers, cred.name, header, scheme, token);
     } else {
-      // A key connected for signing, after an upgrade dropped its kind, is
-      // never sent as it is: it holds the secret access key.
-      if (connectedForSigning(secret)) throw new Error(`credential ${prepared.credential} was connected as an access key for signing; connect it again`);
-      // The credential's header and scheme (contract 0.3, issue #14); by
-      // default `Authorization: Bearer <secret>` (owner decision 2026-12-02).
-      const { header, scheme } = credentialWire(cred);
-      setCredentialHeader(headers, prepared.credential, header, scheme, secret);
+      const secret = await readSecret(env, plugin, cred.name);
+      if (secret === null) throw new Error(`credential ${cred.name} is not connected yet`);
+      if (cred.kind === "s3-sigv4") {
+        // Issue #353: signed with AWS Signature Version 4.
+        const signed = await signRequest(cred.name, secret, { method: prepared.method, host, path, query: url.search.slice(1), headers, body: rawBody ?? prepared.body });
+        path = signed.path;
+        search = signed.query ? `?${signed.query}` : "";
+      } else {
+        // A key of another kind (an OAuth 2.0 client, an access key for
+        // signing, or any later kind), and the manifest (an upgrade, a
+        // rollback) no longer says so: its record holds secrets that are
+        // never sent as a key.
+        if (isRecordValue(secret)) throw new Error(`credential ${cred.name} is connected as a key of another kind than this version of the plugin declares: connect it again`);
+        setCredentialHeader(headers, cred.name, header, scheme, secret);
+      }
     }
   }
   let target = path === url.pathname && search === url.search ? prepared.url : `${url.origin}${path}${search}`;
@@ -272,6 +275,15 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
     target = `${local}${path}${search}`;
     headers.set("x-test-original-host", host);
   }
-  const res = await fetch(target, { method: prepared.method, headers, body: rawBody ?? prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  const body = rawBody ?? prepared.body;
+  let res = await fetch(target, { method: prepared.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  if (res.status === 401 && cred?.oauth2 && token !== undefined) {
+    // Refused: the token was revoked or expired early. One new token, one
+    // more try; its answer is returned whatever it is.
+    await res.body?.cancel();
+    const { header, scheme } = credentialWire(cred);
+    setCredentialHeader(headers, cred.name, header, scheme, await oauth2AccessToken(env, plugin, cred.name, cred.oauth2, { stale: token }));
+    res = await fetch(target, { method: prepared.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  }
   return { res, url: prepared.url };
 }

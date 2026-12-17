@@ -76,10 +76,28 @@ export type ActionInputDecl = { name: string; title: string; type: ActionInputTy
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
 // `Authorization: Bearer <secret>`. `kind` "s3-sigv4" (added since 0.7,
 // issue #353): the gateway signs the request with AWS Signature Version 4
-// instead, with no header or scheme of the manifest's.
+// instead, with no header, scheme or oauth2 of the manifest's.
 export type CredentialKind = "s3-sigv4";
 export const SIGV4_SCHEME = "AWS4-HMAC-SHA256";
-type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; kind?: CredentialKind };
+type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl; kind?: CredentialKind };
+// Issue #352 (added since 0.7): an OAuth 2.0 credential. The Owner connects a
+// client id, client secret and refresh token; the gateway refreshes the
+// access token at tokenUrl and sends it. The plugin never sees any of them.
+export type OAuth2Decl = { tokenUrl: string; clientAuth?: "body" | "basic" };
+
+// The token URL's problem, or null when it is usable: https on the default
+// port, no user info, no fragment.
+export function oauth2TokenUrlProblem(tokenUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(tokenUrl);
+  } catch {
+    return "tokenUrl is not a URL";
+  }
+  if (url.protocol !== "https:") return "tokenUrl must be an https address";
+  if (url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "") return "tokenUrl must have no port, user info or fragment";
+  return null;
+}
 
 // How the gateway sends a credential: the header (lower-cased) and the
 // scheme before the secret ("" for none). With no `header`, it is
@@ -933,10 +951,13 @@ function checkManifest(m: Manifest, add: Add): void {
       add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
     }
     // Issue #353: a signed credential goes in Authorization as the gateway
-    // signs it; the manifest cannot name another header or scheme for it.
-    if (cred.kind === "s3-sigv4" && (cred.header !== undefined || cred.scheme !== undefined)) {
-      add("manifest.credential-kind", F, `/http/credentials/${i}`, "an s3-sigv4 credential is signed by the gateway in the Authorization header: leave out header and scheme");
+    // signs it; the manifest cannot name another header, scheme or oauth2
+    // for it.
+    if (cred.kind === "s3-sigv4" && (cred.header !== undefined || cred.scheme !== undefined || cred.oauth2 !== undefined)) {
+      add("manifest.credential-kind", F, `/http/credentials/${i}`, "an s3-sigv4 credential is signed by the gateway in the Authorization header: leave out header, scheme and oauth2");
     }
+    const tokenProblem = cred.oauth2 ? oauth2TokenUrlProblem(cred.oauth2.tokenUrl) : null;
+    if (tokenProblem) add("manifest.credential-oauth2", F, `/http/credentials/${i}/oauth2/tokenUrl`, tokenProblem);
   }
 
   // Events.
@@ -2080,7 +2101,10 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // Credentials are compared by name, host set and how they are sent: the
   // same name sent to a new host, in another header or with another scheme
   // is a change the owner must see. Writing out the defaults is no change.
-  const wire = (c: Credential) => JSON.stringify({ ...credentialWire(c), kind: c.kind ?? null });
+  // So is an OAuth 2.0 credential's token URL or client authentication
+  // (issue #352): the client secret and refresh token go there; and a
+  // credential's kind (issue #353).
+  const wire = (c: Credential) => JSON.stringify({ ...credentialWire(c), oauth2: c.oauth2 ? { tokenUrl: c.oauth2.tokenUrl, clientAuth: c.oauth2.clientAuth ?? "body" } : null, kind: c.kind ?? null });
   const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, { hosts: new Set(c.hosts), wire: wire(c) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));

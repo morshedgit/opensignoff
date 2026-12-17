@@ -303,7 +303,8 @@ describe("backup-s3", () => {
     assert.ok(!JSON.stringify(wrongKey.body).includes(SECRET));
     assert.equal(badSignatures.length, 1);
     badSignatures.length = 0;
-    assert.equal((await connect(t.A, t.owner, { accessKeyId: KEY_ID, secretAccessKey: SECRET, region: REGION })).status, 200);
+    // Connected again with the region left out: it is auto, as R2 wants.
+    assert.equal((await connect(t.A, t.owner, { accessKeyId: KEY_ID, secretAccessKey: SECRET })).status, 200);
     assert.equal((await t.A.get("/backups", t.owner)).body.destination, null, "nothing was asked");
 
     // The place is the approval: an address this plugin may reach, the
@@ -472,6 +473,15 @@ describe("backup-s3", () => {
     assert.match(refused.error ?? "", /connect it again/);
     assert.ok(!(refused.error ?? "").includes(SECRET));
     assert.equal(seen.length, before2, "nothing was sent");
+    // And a plain key cannot be connected as an access key record: neither
+    // as a JSON object nor as JSON text holding one.
+    const asObject = await connect(t.A, t.owner, { secret: { accessKeyId: KEY_ID, secretAccessKey: SECRET, region: REGION } }, "s3-probe");
+    assert.equal(asObject.status, 400, JSON.stringify(asObject.body));
+    const asText = await connect(t.A, t.owner, { secret: JSON.stringify({ accessKeyId: KEY_ID, secretAccessKey: SECRET, region: REGION }) }, "s3-probe");
+    assert.equal(asText.status, 400, JSON.stringify(asText.body));
+    assert.ok(!JSON.stringify([asObject.body, asText.body]).includes(SECRET));
+    const fourFields = await connect(t.A, t.owner, { accessKeyId: KEY_ID, secretAccessKey: SECRET, region: REGION }, "s3-probe");
+    assert.equal(fourFields.status, 400, "a plain key takes only secret");
   });
 });
 

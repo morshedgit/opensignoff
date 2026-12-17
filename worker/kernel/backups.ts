@@ -866,7 +866,9 @@ async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boole
       }
     }
   }
-  await tellOwners(env, `${RUN_WORDS[row.kind]} did not finish`, `${RUN_WORDS[row.kind]} (${row.backup_id}) stopped: ${error.slice(0, 500)} See Settings, Backups.`);
+  // The reason as one or more sentences, ending with a full stop.
+  const why = error.slice(0, 500).trim();
+  await tellOwners(env, `${RUN_WORDS[row.kind]} did not finish`, `${RUN_WORDS[row.kind]} (${row.backup_id}) stopped: ${why}${/[.!?]$/.test(why) ? "" : "."} See Settings, Backups.`);
   return true;
 }
 

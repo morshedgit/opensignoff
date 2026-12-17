@@ -1,0 +1,44 @@
+{
+  "contractVersion": "0.7",
+  "name": "backup-google-drive",
+  "displayName": "Backup to Google Drive",
+  "version": "1.0.0",
+  "description": "Saves your workspace's encrypted backups to a folder in your Google Drive, and fetches them back for a restore. It only ever sees encrypted files and touches only the files it made.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "backup.destination"
+  ],
+  "http": {
+    "allowedHosts": [
+      "www.googleapis.com"
+    ],
+    "credentials": [
+      {
+        "name": "google",
+        "description": "A Google OAuth client with access to the files this app makes in your Drive (drive.file). Used to upload, list, download and delete your backups.",
+        "hosts": [
+          "www.googleapis.com"
+        ],
+        "oauth2": {
+          "tokenUrl": "https://oauth2.googleapis.com/token"
+        }
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "driveView",
+      "kind": "query",
+      "title": "Google Drive",
+      "description": "Where the backups go in plain words, the last upload and its size, and the setup steps folded.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}

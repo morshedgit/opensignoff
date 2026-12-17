@@ -4,7 +4,7 @@
 //
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
-import type { InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
+import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
@@ -16,6 +16,30 @@ import type { FormatOptions } from "./format.ts";
 
 // How many of the newest log lines the plugin's About panel shows.
 export const ABOUT_LOG_LINES = 20;
+
+// The label of each field a key's kind takes (GET /api/plugins/:name/
+// credentials gives the fields, issue #352). A new kind of key adds its
+// fields here; an unknown field shows its own name.
+export const FIELD_LABELS: Readonly<Record<string, string>> = {
+  secret: "Key",
+  clientId: "Client id",
+  clientSecret: "Client secret",
+  refreshToken: "Refresh token",
+  // Issue #353: an access key the core signs with (kind s3-sigv4).
+  accessKeyId: "Access key id",
+  secretAccessKey: "Secret access key",
+  region: "Region",
+  service: "Service",
+};
+
+// Fields that are not secret, or have a usual value: shown as text with that
+// value already filled in, or hidden with it. Every other field is a
+// password input with no value.
+export const FIELD_INPUTS: Readonly<Record<string, { type: "text" | "hidden"; value?: string; hint?: string }>> = {
+  accessKeyId: { type: "text" },
+  region: { type: "text", value: "auto", hint: "auto for Cloudflare R2; the bucket's region elsewhere, such as us-west-004 or us-east-2." },
+  service: { type: "hidden", value: "s3" },
+};
 
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
 
@@ -92,6 +116,7 @@ export class PluginView {
   #shownKey: { label: string; secret: string } | null = null;
   #revoking: string | null = null;
   #inboundStatus: FormState | undefined;
+  #keysStatus: FormState | undefined;
 
   constructor(opts: PluginViewOptions) {
     this.#opts = opts;
@@ -166,6 +191,14 @@ export class PluginView {
         inbound = errorBox("Could not load the calls from outside.", errorMessages(err));
       }
     }
+    let keys: VNode | null = null;
+    if (owner && this.#aboutOpen && client.getCredentials) {
+      try {
+        keys = this.#keysSection(await client.getCredentials(plugin.name));
+      } catch (err) {
+        keys = errorBox("Could not load its keys.", errorMessages(err));
+      }
+    }
     if (owner && this.#aboutOpen) {
       try {
         const lines = (await client.getPluginLog(plugin.name)).slice(0, ABOUT_LOG_LINES);
@@ -189,6 +222,7 @@ export class PluginView {
       h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}, its log and uninstall`),
       h("h3", {}, "What it may do"),
       scopes.length ? h("ul", { id: "plugin-permissions" }, scopes.map((s) => scopeItem(s, undefined))) : h("p", { class: "muted", id: "plugin-permissions" }, "It holds no permissions."),
+      keys,
       inbound,
       h("h3", {}, "Log"),
       h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`),
@@ -197,6 +231,57 @@ export class PluginView {
       this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null,
       this.#uninstallControl(),
     );
+  }
+
+  // The keys its manifest declares, connected or not, with a form to connect
+  // each: one password input per field the kernel names for the key's kind
+  // (issue #352), labelled from FIELD_LABELS. Stored in the vault; never
+  // shown again, never to the plugin.
+  #keysSection(creds: readonly CredentialInfo[]): VNode | null {
+    if (!creds.length) return null;
+    const name = this.#opts.plugin.name;
+    const st = this.#keysStatus;
+    const field = (cred: string, f: string) => {
+      const id = `f-key-${cred}-${f}`;
+      const shape = FIELD_INPUTS[f];
+      if (shape?.type === "hidden") return h("input", { id, name: f, type: "hidden", value: shape.value ?? "" });
+      return h(
+        "div",
+        { class: "field" },
+        h("label", { for: id }, FIELD_LABELS[f] ?? f),
+        h("input", { id, name: f, type: shape?.type ?? "password", required: true, autocomplete: "off", ...(shape?.value !== undefined ? { value: shape.value } : {}) }),
+        shape?.hint ? h("small", { class: "muted" }, shape.hint) : null,
+      );
+    };
+    return h(
+      "section",
+      { id: "plugin-keys" },
+      h("h3", {}, "Keys it uses"),
+      h("p", {}, "Kept encrypted. The plugin never sees them; opensignoff adds them to its requests to the websites listed."),
+      st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "keys-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
+      creds.map((c) =>
+        hOn(
+          "form",
+          { class: "form", id: `form-key-${name}-${c.name}` },
+          { submit: (v) => this.connectKey(c, v) },
+          h("h4", {}, h("code", {}, c.name), " ", h("small", { class: "muted", id: `key-state-${c.name}` }, c.connected ? `connected ${c.updatedAt ? formatValue(c.updatedAt, "datetime", this.#opts.format) : ""}` : "not connected")),
+          h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), ` Sent to ${c.hosts.join(", ")}.`),
+          c.oauth2 ? h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), ".") : null,
+          c.fields.map((f) => field(c.name, f)),
+          h("button", { type: "submit", id: `key-connect-${c.name}` }, c.connected ? "Replace" : "Connect"),
+        ),
+      ),
+    );
+  }
+
+  async connectKey(c: CredentialInfo, values: FormValues): Promise<void> {
+    try {
+      await this.#opts.client.connectCredential!(this.#opts.plugin.name, c.name, Object.fromEntries(c.fields.map((f) => [f, String(values[f] ?? "")])));
+      this.#keysStatus = { kind: "ok", messages: [`The key ${c.name} is connected.`] };
+    } catch (err) {
+      this.#keysStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#opts.onChange();
   }
 
   // Issue #341: where outside systems call the plugin, its keys (create,

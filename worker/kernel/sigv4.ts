@@ -151,7 +151,8 @@ export function parseSigV4Credential(input: unknown): SigV4Credential {
   const o = (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
   const accessKeyId = typeof o.accessKeyId === "string" ? o.accessKeyId.trim() : "";
   const secretAccessKey = typeof o.secretAccessKey === "string" ? o.secretAccessKey.trim() : "";
-  const region = typeof o.region === "string" ? o.region.trim() : "";
+  // region: auto (Cloudflare R2) when left out; service: s3.
+  const region = o.region === undefined || o.region === "" ? "auto" : typeof o.region === "string" ? o.region.trim() : "";
   const service = o.service === undefined || o.service === "" ? "s3" : typeof o.service === "string" ? o.service.trim() : "";
   if (!KEY_ID.test(accessKeyId)) throw new Error("The access key id must be 1 to 128 letters and digits.");
   if (!SECRET.test(secretAccessKey)) throw new Error("The secret access key must be 1 to 256 visible characters, with no spaces or line breaks.");

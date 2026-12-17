@@ -1906,10 +1906,12 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
   // Websites, keys and events.
   if (m?.http || c.addedSubscriptions.length || installed) {
     const hosts = m?.http?.allowedHosts ?? [];
-    type Cred = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; kind?: "s3-sigv4" };
+    type Cred = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; oauth2?: { tokenUrl: string; clientAuth?: string }; kind?: "s3-sigv4" };
     const creds = (m?.http?.credentials ?? []) as Cred[];
     const oldCreds = (c.before?.http?.credentials ?? []) as Cred[];
     const wireOf = (cr: Cred) => JSON.stringify({ ...credentialWire(cr), kind: cr.kind ?? null });
+    const tokenOf = (cr: Cred) => (cr.oauth2 ? `${cr.oauth2.tokenUrl} ${cr.oauth2.clientAuth ?? "body"}` : "");
+    const oldTokenUrl = (cr: Cred) => oldCreds.find((o) => o.name === cr.name)?.oauth2?.tokenUrl;
     // How the key travels (issue #14): the header and a placeholder, never
     // the key itself.
     const sentAs = (cr: Cred) => `${credentialWire(cr).header}: ${credentialPlaceholder(cr)}`;
@@ -1933,12 +1935,20 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
                     h("code", {}, reveal(sentAs(cr))),
                     ". ",
                     byPlugin("what this key is for", reveal(String(cr.description ?? ""))),
+                    // Issue #352: an OAuth 2.0 client. Where its client secret
+                    // and refresh token go to get access tokens.
+                    cr.oauth2 ? [" You connect a client id, client secret and refresh token; opensignoff gets short-lived access tokens with them from ", h("code", {}, reveal(cr.oauth2.tokenUrl)), ". The plugin sees none of them."] : null,
                     installed && c.addedCredentials.includes(cr.name) ? h("span", { class: "badge state-pending" }, " new") : null,
                     c.changedCredentials.includes(cr.name) && cr.hosts.some((host) => !oldCreds.find((o) => o.name === cr.name)?.hosts.includes(host))
                       ? h("span", { class: "badge state-rejected" }, " now sent to a new website")
                       : null,
                     c.changedCredentials.includes(cr.name) && oldCreds.some((o) => o.name === cr.name && wireOf(o) !== wireOf(cr))
                       ? h("span", { class: "badge state-rejected" }, " now sent in a new header or form (was ", h("code", {}, reveal(sentAs(oldCreds.find((o) => o.name === cr.name)!))), ")")
+                      : null,
+                    c.changedCredentials.includes(cr.name) && oldCreds.some((o) => o.name === cr.name && tokenOf(o) !== tokenOf(cr))
+                      ? cr.oauth2
+                        ? h("span", { class: "badge state-rejected" }, oldTokenUrl(cr) ? [" its client secret and refresh token now go to a new token address (was ", h("code", {}, reveal(oldTokenUrl(cr)!)), ")"] : " now an OAuth 2.0 client: connect it again")
+                        : h("span", { class: "badge state-rejected" }, " no longer an OAuth 2.0 client: connect it again as a key")
                       : null,
                   ),
                 ),

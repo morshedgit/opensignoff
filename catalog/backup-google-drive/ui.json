@@ -1,0 +1,18 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "components": [
+        {
+          "type": "View",
+          "id": "drive-view",
+          "title": "Google Drive",
+          "source": "driveView",
+          "height": 640
+        }
+      ]
+    }
+  ]
+}
