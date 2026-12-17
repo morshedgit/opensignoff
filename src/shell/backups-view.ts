@@ -5,7 +5,7 @@
 // backup, enter the key, a dry run first, then the restore into an empty
 // workspace and what to set up again. The kernel enforces every rule; this
 // screen says them plainly.
-import { KernelApiError, type BackupOverview, type BackupRun, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { KernelApiError, type BackupNextPlace, type BackupOverview, type BackupRun, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -43,6 +43,8 @@ export class BackupsView {
   #poll: ReturnType<typeof setTimeout> | undefined;
   // The place last asked for, kept on the form when it was refused.
   #asked: { where: string; target: string } | undefined;
+  // The destination picked in the form, so its label and example follow it.
+  #choice: string | undefined;
 
   constructor(o: BackupsOptions) {
     this.#o = o;
@@ -59,6 +61,7 @@ export class BackupsView {
     this.#newKey = undefined;
     this.#available = undefined;
     this.#asked = undefined;
+    this.#choice = undefined;
     if (this.#poll) clearTimeout(this.#poll);
     this.#poll = undefined;
   }
@@ -155,45 +158,83 @@ export class BackupsView {
 
   #destination(v: BackupOverview): VNode {
     const d = v.destination;
+    const n = v.next ?? null;
     const asked = this.#asked;
     const values = [...(v.available.r2 ? ["r2"] : []), ...v.available.plugins.map((p) => `plugin:${p.name}`)];
-    const chosen = asked && values.includes(asked.where) ? asked.where : d ? (d.kind === "r2" ? "r2" : `plugin:${d.plugin}`) : values[0];
+    const placeOf = (p: { kind: "r2" | "plugin"; plugin: string | null }) => (p.kind === "r2" ? "r2" : `plugin:${p.plugin}`);
+    const pick = [asked?.where, this.#choice, n ? placeOf(n) : undefined, d ? placeOf(d) : undefined].find((x) => x !== undefined && values.includes(x));
+    const chosen = pick ?? values[0];
+    const plugin = v.available.plugins.find((p) => `plugin:${p.name}` === chosen);
     const options = [
       ...(v.available.r2 ? [h("option", { value: "r2", selected: chosen === "r2" }, "This deploy's own backup storage")] : []),
       ...v.available.plugins.map((p) => h("option", { value: `plugin:${p.name}`, selected: chosen === `plugin:${p.name}` }, `Plugin ${p.displayName} (${p.hosts.join(", ")})`)),
     ];
-    // A folder is the default only for this deploy's own storage: a plugin
-    // names its own place (its page says how).
-    const target = asked?.target ?? d?.target ?? (chosen === "r2" ? "backups" : "");
+    // Issue #366: a folder is the default only for this deploy's own
+    // storage; a plugin names its own place (manifest backup.placeLabel and
+    // placeExample).
+    const same = (p: { kind: "r2" | "plugin"; plugin: string | null } | null) => p !== null && placeOf(p) === chosen;
+    const target = asked?.target ?? (same(n) ? n!.target : same(d) ? d!.target : chosen === "r2" ? "backups" : "");
+    const label = chosen === "r2" ? "Folder" : (plugin?.placeLabel ?? "Where in it");
+    const example = chosen === "r2" ? "backups" : plugin?.placeExample ?? null;
+    const hint =
+      chosen === "r2"
+        ? "A folder name in this deploy's own backup storage."
+        : example
+          ? `The place this plugin keeps backups, such as ${example}.`
+          : "The place this plugin keeps backups, as its own page says.";
+    const where = (p: { kind: "r2" | "plugin"; plugin: string | null; target: string }) => (p.kind === "r2" ? `this deploy's own backup storage, in the folder ${p.target}` : `plugin ${p.plugin ?? "?"}, at ${p.target}`);
+    const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+    const ended = n ? nextEnded(n) : null;
+    const waiting = n && !ended;
+    const open = h("a", { href: "#/approvals", id: "backup-destination-open" }, "open it in Approvals");
     return h(
       "section",
       { id: "backup-destination" },
       h("h2", {}, "Where backups are kept"),
-      d
+      d?.state === "active"
         ? h(
             "p",
             { id: "backup-destination-now" },
-            d.kind === "r2" ? `This deploy's own backup storage, in the folder ${d.target}` : `Plugin ${d.plugin ?? "?"}, at ${d.target}`,
-            d.state === "active"
-              ? [", approved ", this.#when(d.approvedAt), "."]
-              : d.approvalId
-                ? h("span", {}, ". Waiting for an Owner's sign-off: ", h("a", { href: "#/approvals", id: "backup-destination-open" }, "open it in Approvals"), ".")
-                : ". Its approval ended (the plugin changed or was removed); ask again.",
+            `Backing up to ${where(d)}, approved `,
+            this.#when(d.approvedAt),
+            ".",
+            waiting ? [` Waiting for an Owner's sign-off to switch to ${where(n)}: `, open, "."] : null,
           )
-        : h("p", { class: "muted" }, "None yet. Backups need a place approved by an Owner."),
+        : waiting
+          ? h("p", { id: "backup-destination-now" }, `${cap(where(n))}. Waiting for an Owner's sign-off: `, open, ".")
+          : d
+            ? h("p", { id: "backup-destination-now" }, `${cap(where(d))}. Its approval ended (the plugin changed or was removed); ask again.`)
+            : h("p", { class: "muted", id: "backup-destination-now" }, "None yet. Backups need a place approved by an Owner."),
+      n && ended ? h("p", { class: "notice warn", role: "status", id: "backup-destination-ended" }, `The place asked for, ${where(n)}, ${ended}.`) : null,
       this.#statusAt("destination"),
       options.length
         ? hOn(
             "form",
             { class: "form", id: "form-backup-destination" },
             { submit: (f) => this.requestDestination(f) },
-            h("div", { class: "field" }, h("label", { for: "f-backup-where" }, "Keep them in"), h("select", { id: "f-backup-where", name: "where" }, options)),
             h(
               "div",
               { class: "field" },
-              h("label", { for: "f-backup-target" }, "Where in it"),
-              h("input", { id: "f-backup-target", name: "target", required: true, value: target }),
-              h("small", { class: "muted" }, "For this deploy's own storage, a folder name. For a plugin, the place its own page asks for, such as a folder name, or a storage address and bucket. Letters, digits, dots, dashes, underscores or slashes."),
+              h("label", { for: "f-backup-where" }, "Keep them in"),
+              hOn(
+                "select",
+                { id: "f-backup-where", name: "where" },
+                {
+                  input: (value) => {
+                    this.#choice = value;
+                    this.#asked = undefined;
+                    this.#o.onChange();
+                  },
+                },
+                options,
+              ),
+            ),
+            h(
+              "div",
+              { class: "field" },
+              h("label", { for: "f-backup-target" }, label),
+              h("input", { id: "f-backup-target", name: "target", required: true, value: target, ...(example ? { placeholder: example } : {}) }),
+              h("small", { class: "muted", id: "f-backup-target-hint" }, hint),
             ),
             h("small", { class: "muted" }, "A plugin's place is checked first, by listing it; nothing is asked if it cannot be reached. An Owner approves it once. A plugin gets only encrypted files it cannot read; a change of its web addresses ends the approval."),
             h("button", { type: "submit" }, "Ask for approval"),
@@ -436,6 +477,25 @@ export class BackupsView {
       await this.#o.client.startBackupDryRun(backupId, key);
       return "The dry run started. Its result shows under Recent runs.";
     });
+  }
+}
+
+// Issue #366: what happened to a place asked for that was not switched to,
+// or null while it waits or is being switched to.
+function nextEnded(n: BackupNextPlace): string | null {
+  switch (n.state) {
+    case "rejected":
+      return "was rejected; ask again";
+    case "changes_requested":
+      return "was sent back with changes asked for; ask again";
+    case "withdrawn":
+      return "was withdrawn; ask again";
+    case "expired":
+      return "expired before anyone signed it off; ask again";
+    case "failed":
+      return `was approved but could not be applied${n.reason ? ` (${n.reason.replace(/\.$/, "")})` : ""}; ask again`;
+    default:
+      return null;
   }
 }
 

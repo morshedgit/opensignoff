@@ -6,8 +6,10 @@
 // screens). Covers: the request the screen sends, a refused place said in
 // plain words next to the form with what was typed kept, the pending state
 // and its link, the ticket in the inbox, on Home, in the count and in
-// GET /api/approvals, and Back up now before any place is approved saying
-// what to do first.
+// GET /api/approvals, a rejected place said plainly, Back up now before any
+// place is approved saying what to do first, backups kept going to the
+// approved place while another waits (then switched over), and a plugin's
+// place named in its own words (manifest backup.placeLabel, placeExample).
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { after, before, describe, test } from "node:test";
@@ -15,11 +17,13 @@ import { ApprovalInbox } from "../src/shell/approvals.ts";
 import { httpClient } from "../src/shell/client.ts";
 import { parseHash, Shell } from "../src/shell/routes.ts";
 import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
-import { catalogTestKernel, type CatalogTestKernel } from "./catalog-kit.ts";
+import { validateBundle } from "../contract/v0/validate.ts";
+import { catalogBundle, catalogTestKernel, type CatalogTestKernel } from "./catalog-kit.ts";
 
 const HOST = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com";
 const BUCKET = "site-backups";
 const PLACE = `${HOST}/${BUCKET}/workspace`;
+const EXAMPLE = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/my-backups/backups";
 
 // The fake bucket: keeps what is put, lists it, reads it back (with a byte
 // range) and deletes it. Any other bucket does not exist.
@@ -85,18 +89,22 @@ const byId = (n: VNode, id: string): VElement => {
 // not named there; its summary says what it is).
 const isBackupTicket = (a: { summary?: { kind?: string } }) => a.summary?.kind === "backup_destination";
 const has = (n: VNode, id: string) => findAll(n, (e) => e.attrs.id === id).length > 0;
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The shell's own client, signed in as the Owner. Every request the Backups
+// screen sends for a destination is recorded as sent.
+const ownerClient = () =>
+  httpClient(`${t.k.url.origin}/api`, async (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("cookie", t.owner.cookie);
+    headers.set("origin", t.k.url.origin);
+    if (String(input).endsWith("/api/backups/destination")) sentToDestination.push(JSON.parse(String(init?.body)));
+    return fetch(input, { ...init, headers });
+  });
 
 describe("a plugin as the backup destination, through the shell (issue #366)", () => {
-  test("install, connect the key, ask for the place, find it in the inbox, approve it, back up", async () => {
-    // The shell's own client, signed in as the Owner. Every request the
-    // Backups screen sends for a destination is recorded as sent.
-    const client = httpClient(`${t.k.url.origin}/api`, async (input, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set("cookie", t.owner.cookie);
-      headers.set("origin", t.k.url.origin);
-      if (String(input).endsWith("/api/backups/destination")) sentToDestination.push(JSON.parse(String(init?.body)));
-      return fetch(input, { ...init, headers });
-    });
+  test("install, connect the key, ask for the place, find it in the inbox, reject it, ask again, approve it, back up", async () => {
+    const client = ownerClient();
     const shell = new Shell(client, () => {});
     const page = (hash: string) => shell.render(parseHash(hash));
 
@@ -123,10 +131,16 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     assert.match(first, /^Choose where to keep backups and approve it first/);
     assert.doesNotMatch(textContent(b), /That did not work/);
 
-    // The form offers the plugin and, for a plugin, no made-up folder.
+
+    // The form offers the plugin and asks for its place in its own words
+    // (manifest backup.placeLabel and placeExample), with no made-up folder.
     const where = byId(b, "f-backup-where");
     assert.deepEqual(findAll(where, (e) => e.tag === "option").map((o) => o.attrs.value), ["plugin:backup-s3"]);
-    assert.equal(byId(b, "f-backup-target").attrs.value, "");
+    const field = byId(b, "f-backup-target");
+    assert.equal(field.attrs.value, "");
+    assert.equal(field.attrs.placeholder, EXAMPLE);
+    assert.match(textContent(byId(b, "backup-destination")), /Address, bucket and folder/);
+    assert.equal(textContent(byId(b, "f-backup-target-hint")), `The place this plugin keeps backups, such as ${EXAMPLE}.`);
     assert.doesNotMatch(textContent(byId(b, "backup-destination")), /\bFolder\b/);
 
     // 3a. A place the plugin cannot reach: refused by the connection check,
@@ -141,46 +155,130 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     assert.ok(!(await t.A.get("/approvals?state=all", t.owner)).body.approvals.some(isBackupTicket), "no ticket");
 
     // 3b. The right place: the request is exactly what the API expects.
-    await byId(b, "form-backup-destination").on.submit!({ where: "plugin:backup-s3", target: PLACE }, {});
-    assert.deepEqual(sentToDestination.at(-1), { kind: "plugin", plugin: "backup-s3", target: PLACE });
+    const ask = async (target: string) => {
+      const form = byId(await page("#/settings/backups"), "form-backup-destination");
+      await form.on.submit!({ where: "plugin:backup-s3", target }, {});
+      assert.deepEqual(sentToDestination.at(-1), { kind: "plugin", plugin: "backup-s3", target });
+      const listed = await t.A.get("/approvals", t.owner);
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      const ticket = listed.body.approvals.find((a: { state: string; summary?: { kind?: string; target?: string } }) => isBackupTicket(a) && a.state === "pending" && a.summary?.target === target);
+      assert.ok(ticket, JSON.stringify(listed.body));
+      return ticket.approvalId as string;
+    };
+    let id = await ask(PLACE);
     b = await page("#/settings/backups");
     assert.match(textContent(byId(b, "backup-status-destination")), /^Asked\. It waits in Approvals/);
-    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`Plugin backup-s3, at ${PLACE.replace(/\./g, "\\.")}\\. Waiting for an Owner's sign-off: open it in Approvals\\.`));
+    assert.equal(textContent(byId(b, "backup-destination-now")), `Plugin backup-s3, at ${PLACE}. Waiting for an Owner's sign-off: open it in Approvals.`);
     const link = String(byId(b, "backup-destination-open").attrs.href);
     assert.deepEqual(parseHash(link), { kind: "approvals", filter: "pending" }, "the link opens the inbox, not a missing page");
 
-    // 4. The ticket, as an Owner: GET /api/approvals, the inbox, its count, Home.
-    const listed = await t.A.get("/approvals", t.owner);
-    assert.equal(listed.status, 200, JSON.stringify(listed.body));
-    const ticket = listed.body.approvals.find(isBackupTicket);
-    assert.ok(ticket, JSON.stringify(listed.body));
-    assert.equal(ticket.state, "pending");
+    // 4. The ticket, as an Owner: the inbox, its count, Home.
     const inboxPage = await page(link);
-    assert.match(textContent(inboxPage), new RegExp(`Keep encrypted backups with plugin backup-s3, at ${PLACE.replace(/\./g, "\\.")}`));
+    assert.match(textContent(inboxPage), new RegExp(`Keep encrypted backups with plugin backup-s3, at ${esc(PLACE)}`));
     assert.match(textContent(byId(inboxPage, "sidebar")), /Approvals1/);
     const home = await page("#/");
     assert.match(textContent(home), /Waiting for a decision1/);
     assert.match(textContent(home), /Keep encrypted backups with plugin backup-s3/);
 
-    // 5. Approved in the inbox, on its card.
+    // Rejected in the inbox: the screen and Back up now say so, in plain
+    // words, and ask again.
     const inbox = new ApprovalInbox({ client, onChange() {} });
-    await inbox.render();
-    inbox.openLine(ticket.approvalId);
-    await inbox.render();
-    await inbox.decide(ticket.approvalId, { decision: "approve", comment: "" });
+    const decide = async (approvalId: string, decision: "approve" | "reject") => {
+      await inbox.render();
+      inbox.openLine(approvalId);
+      await inbox.render();
+      await inbox.decide(approvalId, { decision, comment: decision === "reject" ? "Not this bucket." : "" });
+      const one = await t.A.get(`/approvals/${approvalId}`, t.owner);
+      assert.equal(one.body.approval.state, decision === "approve" ? "approved" : "rejected", JSON.stringify(one.body));
+    };
+    await decide(id, "reject");
     b = await page("#/settings/backups");
-    assert.match(textContent(byId(b, "backup-destination-now")), /, approved /);
-    assert.ok(!has(b, "backup-now-needs"));
-
-    // 6. Back up now: it starts, runs, and lands in the bucket.
+    assert.equal(textContent(byId(b, "backup-destination-ended")), `The place asked for, plugin backup-s3, at ${PLACE}, was rejected; ask again.`);
+    assert.equal(textContent(byId(b, "backup-destination-now")), "None yet. Backups need a place approved by an Owner.");
     await byId(b, "form-backup-now").on.submit!({}, {});
     b = await page("#/settings/backups");
-    assert.match(textContent(byId(b, "backup-status-now")), /The backup started/);
-    const driven = await t.k.post("/test/backups/drive", {});
-    assert.equal(driven.status, 200, JSON.stringify(driven.body));
-    const view = await t.A.get("/backups", t.owner);
-    const run = view.body.runs[0];
-    assert.equal(run.state, "done", JSON.stringify(run));
-    assert.ok([...objects.keys()].some((k) => k === `workspace/${run.backupId}/manifest.json`), JSON.stringify([...objects.keys()]));
+    assert.equal(textContent(byId(b, "backup-status-now")), `The place asked for (plugin backup-s3, at ${PLACE}) was rejected; ask again. Choose where to keep backups and approve it first.`);
+
+    // 5. Asked again and approved in the inbox.
+    id = await ask(PLACE);
+    await decide(id, "approve");
+    b = await page("#/settings/backups");
+    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(PLACE)}, approved .*\\.$`));
+    assert.ok(!has(b, "backup-now-needs"));
+    assert.ok(!has(b, "backup-destination-ended"));
+
+    // 6. Back up now: it starts, runs, and lands in the bucket.
+    const backUp = async () => {
+      await byId(await page("#/settings/backups"), "form-backup-now").on.submit!({}, {});
+      assert.match(textContent(byId(await page("#/settings/backups"), "backup-status-now")), /The backup started/);
+      const driven = await t.k.post("/test/backups/drive", {});
+      assert.equal(driven.status, 200, JSON.stringify(driven.body));
+      const run = (await t.A.get("/backups", t.owner)).body.runs[0];
+      assert.equal(run.state, "done", JSON.stringify(run));
+      return run.backupId as string;
+    };
+    const made = await backUp();
+    assert.ok(objects.has(`workspace/${made}/manifest.json`), JSON.stringify([...objects.keys()]));
+  });
+
+  test("asking for another place keeps backing up to the approved one until the new one is approved", async () => {
+    const OTHER = `${HOST}/${BUCKET}/second`;
+    const id = await (async () => {
+      const r = await t.A.post("/backups/destination", { kind: "plugin", plugin: "backup-s3", target: OTHER }, t.owner);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body.approvalId as string;
+    })();
+    const shell = new Shell(ownerClient(), () => {});
+    let b = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(PLACE)}, approved .*\\. Waiting for an Owner's sign-off to switch to plugin backup-s3, at ${esc(OTHER)}: open it in Approvals\\.$`));
+    assert.equal(byId(b, "f-backup-target").attrs.value, OTHER, "the form shows the place asked for");
+
+    // A backup now still goes to the approved place.
+    const run = async () => {
+      const r = await t.A.post("/backups/run", {}, t.owner);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal((await t.k.post("/test/backups/drive", {})).status, 200);
+      const done = (await t.A.get(`/backups/runs/${r.body.runId}`, t.owner)).body.run;
+      assert.equal(done.state, "done", JSON.stringify(done));
+      return done.backupId as string;
+    };
+    const still = await run();
+    assert.ok(objects.has(`workspace/${still}/manifest.json`));
+    assert.ok(![...objects.keys()].some((k) => k.startsWith("second/")));
+
+    // Approving the new place switches to it.
+    assert.equal((await t.decide(id, "approve")).status, 200);
+    const view = (await t.A.get("/backups", t.owner)).body;
+    assert.equal(view.destination.state, "active");
+    assert.equal(view.destination.target, OTHER);
+    assert.equal(view.next, null);
+    const moved = await run();
+    assert.ok(objects.has(`second/${moved}/manifest.json`), JSON.stringify([...objects.keys()]));
+    b = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(OTHER)}, approved [^.]*\\.$`));
+  });
+
+  test("a plugin names its place with backup.placeLabel and placeExample: plain text, only with backup.destination", () => {
+    const s3 = catalogBundle("backup-s3");
+    const m = JSON.parse(s3["manifest.json"]);
+    assert.deepEqual(m.backup, { placeLabel: "Address, bucket and folder", placeExample: EXAMPLE });
+    assert.deepEqual(JSON.parse(catalogBundle("backup-google-drive")["manifest.json"]).backup, { placeLabel: "Folder name in your Drive", placeExample: "opensignoff-backups" });
+    assert.equal(validateBundle(s3).ok, true);
+    const withBackup = (backup: unknown, scopes = m.scopes) => validateBundle({ ...s3, "manifest.json": JSON.stringify({ ...m, scopes, backup }) });
+    const codes = (r: ReturnType<typeof validateBundle>) => r.errors.map((e) => `${e.code} ${e.path}`);
+    assert.ok(codes(withBackup({ placeLabel: "Line one\nline two" })).includes("manifest.backup /backup/placeLabel"));
+    assert.ok(codes(withBackup({ placeExample: "<b>bucket</b>" })).includes("manifest.backup /backup/placeExample"));
+    assert.ok(codes(withBackup({ placeLabel: "Bucket​" })).includes("manifest.backup /backup/placeLabel"));
+    assert.equal(withBackup({ placeLabel: "x".repeat(61) }).ok, false, "at most 60 characters");
+    assert.equal(withBackup({ placeExample: "x".repeat(201) }).ok, false, "at most 200 characters");
+    assert.equal(withBackup({ other: "x" }).ok, false, "no other fields");
+    assert.ok(codes(withBackup({ placeLabel: "Bucket" }, ["crm.contacts.read"])).some((c) => c.startsWith("manifest.scope-missing /backup")));
+  });
+
+  test("available plugins carry their place label and example", async () => {
+    const view = (await t.A.get("/backups", t.owner)).body;
+    const p = view.available.plugins.find((x: { name: string }) => x.name === "backup-s3");
+    assert.equal(p.placeLabel, "Address, bucket and folder");
+    assert.equal(p.placeExample, EXAMPLE);
   });
 });

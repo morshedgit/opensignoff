@@ -139,6 +139,7 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
   file_tag_counts: "kept by triggers from file_field_tags",
   backup_settings: "this deploy's own backup settings",
   backup_destination: "this deploy's own backup settings",
+  backup_destination_next: "this deploy's own backup settings",
   backup_runs: "this deploy's own backup runs",
   backups: "this deploy's own backup list",
   backup_changes: "this deploy's own backup settings",
@@ -311,13 +312,66 @@ async function destRow(env: KernelEnv): Promise<DestRow | null> {
   return db.prepare("SELECT * FROM backup_destination WHERE id = 1").first<DestRow>();
 }
 
+// Issue #366: the place asked for, kept apart from the approved one until
+// its ticket is approved, and where that ticket stands now (read from the
+// approval queue): waiting, approved and being switched to, or ended
+// without a switch (rejected, changes asked for, withdrawn, expired, or
+// approved but the switch could not be applied).
+type NextRow = { kind: "r2" | "plugin"; plugin: string | null; target: string; hosts: string; approval_id: string; requested_by: string; requested_at: string };
+export type NextState = "pending" | "approved" | "rejected" | "changes_requested" | "withdrawn" | "expired" | "failed";
+export type NextPlace = { kind: "r2" | "plugin"; plugin: string | null; target: string; hosts: string[]; approvalId: string; requestedAt: string; state: NextState; reason: string | null };
+
+async function nextPlace(env: KernelEnv): Promise<NextPlace | null> {
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM backup_destination_next WHERE id = 1").first<NextRow>();
+  if (!row) return null;
+  const a = await approvalQueue(env).get(row.approval_id);
+  const v = a?.result?.value as { ok?: unknown; reason?: unknown } | undefined;
+  const failed = a?.state === "approved" && v !== undefined && v !== null && typeof v === "object" && v.ok === false;
+  const state: NextState = !a ? "withdrawn" : failed ? "failed" : a.state;
+  return {
+    kind: row.kind,
+    plugin: row.plugin,
+    target: row.target,
+    hosts: JSON.parse(row.hosts),
+    approvalId: row.approval_id,
+    requestedAt: row.requested_at,
+    state,
+    reason: failed && typeof v?.reason === "string" ? v.reason : null,
+  };
+}
+
+const placeWords = (p: { kind: "r2" | "plugin"; plugin: string | null; target: string }) => (p.kind === "r2" ? `this deploy's own backup storage, in the folder ${p.target}` : `plugin ${p.plugin}, at ${p.target}`);
+
+// What happened to a place asked for that was not switched to, in plain
+// words, or null while it waits or is being switched to.
+export function endedWords(n: Pick<NextPlace, "state" | "reason">): string | null {
+  switch (n.state) {
+    case "rejected":
+      return "was rejected; ask again";
+    case "changes_requested":
+      return "was sent back with changes asked for; ask again";
+    case "withdrawn":
+      return "was withdrawn; ask again";
+    case "expired":
+      return "expired before anyone signed it off; ask again";
+    case "failed":
+      return `was approved but could not be applied${n.reason ? ` (${n.reason.replace(/\.$/, "")})` : ""}; ask again`;
+    default:
+      return null;
+  }
+}
+
 function hostsOf(m: Manifest | undefined): string[] {
   return [...(m?.http?.allowedHosts ?? [])].sort();
 }
 
 // The plugins that can be a destination: installed, holding the scope.
-async function destinationPlugins(env: KernelEnv): Promise<{ name: string; displayName: string; version: string; hosts: string[] }[]> {
-  return (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, hosts: hostsOf(p.manifest) }));
+// Issue #366: with how each names its place (manifest `backup`), or null.
+async function destinationPlugins(env: KernelEnv): Promise<{ name: string; displayName: string; version: string; hosts: string[]; placeLabel: string | null; placeExample: string | null }[]> {
+  return (await installedPlugins(env))
+    .filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination"))
+    .map((p) => ({ name: p.name, displayName: p.displayName, version: p.version, hosts: hostsOf(p.manifest), placeLabel: p.manifest.backup?.placeLabel ?? null, placeExample: p.manifest.backup?.placeExample ?? null }));
 }
 
 export type DestinationRequest = { kind: "r2" | "plugin"; plugin: string | null; version: string | null; target: string; hosts: string[] };
@@ -350,11 +404,13 @@ export async function requestDestination(env: KernelEnv, input: unknown, userId:
   if ((await queue.list({ plugin: CORE_REQUESTER, state: "pending", limit: 500 })).some((a) => a.scope === BACKUP_SCOPE)) {
     throw new BackupInputError("A backup destination is already waiting for an Owner's sign-off.", 409, "backup.destination_pending");
   }
-  const where = req.kind === "r2" ? `this deploy's own backup storage, in the folder ${target}` : `plugin ${req.plugin}, at ${target}`;
+  const where = placeWords(req);
   const t = await queue.create({ plugin: CORE_REQUESTER, scope: BACKUP_SCOPE, title: `Upload scheduled encrypted backups to ${where}`, request: req, requestedBy: userId });
+  // Issue #366: the approved place, if any, stays as it is: backups keep
+  // going there until this one is approved.
   const db = await database(env);
   await db
-    .prepare("INSERT OR REPLACE INTO backup_destination (id, kind, plugin, target, hosts, state, approval_id, requested_by, requested_at, approved_at) VALUES (1, ?, ?, ?, ?, 'pending', ?, ?, ?, NULL)")
+    .prepare("INSERT OR REPLACE INTO backup_destination_next (id, kind, plugin, target, hosts, approval_id, requested_by, requested_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)")
     .bind(req.kind, req.plugin, req.target, JSON.stringify(req.hosts), t.approvalId, userId, new Date().toISOString())
     .run();
   await logChange(env, userId, `Asked for the backup destination ${where}`);
@@ -385,15 +441,22 @@ export async function destinationPayload(env: KernelEnv, a: { request: unknown; 
 // asked for and the plugin still has the hosts the card showed.
 export async function performDestination(env: KernelEnv, a: { approvalId: string; request: unknown; decidedBy?: { userId: string } | null }): Promise<unknown> {
   const r = a.request as DestinationRequest;
-  const row = await destRow(env);
+  const db = await database(env);
+  const next = await db.prepare("SELECT * FROM backup_destination_next WHERE id = 1").first<NextRow>();
   const fail = (reason: string) => ({ ok: false, error: reason, reason });
-  if (!row || row.approval_id !== a.approvalId) return fail("Another backup destination was asked for after this one, so nothing changed.");
+  if (!next || next.approval_id !== a.approvalId) return fail("Another backup destination was asked for after this one, so nothing changed.");
   if (r.kind === "plugin") {
     const p = (await destinationPlugins(env)).find((x) => x.name === r.plugin);
     if (!p || p.version !== r.version || JSON.stringify(p.hosts) !== JSON.stringify(r.hosts)) return fail("The plugin changed after this was asked for (its version or its web addresses), so nothing changed. Ask again.");
   }
-  const db = await database(env);
-  await db.prepare("UPDATE backup_destination SET state = 'active', approved_at = ? WHERE id = 1 AND approval_id = ?").bind(new Date().toISOString(), a.approvalId).run();
+  // Issue #366: the switch. The approved place is replaced by this one in
+  // one batch, and the place asked for is gone.
+  await db.batch([
+    db
+      .prepare("INSERT OR REPLACE INTO backup_destination (id, kind, plugin, target, hosts, state, approval_id, requested_by, requested_at, approved_at) VALUES (1, ?, ?, ?, ?, 'active', ?, ?, ?, ?)")
+      .bind(next.kind, next.plugin, next.target, next.hosts, next.approval_id, next.requested_by, next.requested_at, new Date().toISOString()),
+    db.prepare("DELETE FROM backup_destination_next WHERE id = 1 AND approval_id = ?").bind(a.approvalId),
+  ]);
   await logChange(env, a.decidedBy?.userId ?? null, `Approved the backup destination ${r.kind === "r2" ? "this deploy's own backup storage" : `plugin ${r.plugin}`} at ${r.target}`);
   return { ok: true };
 }
@@ -419,13 +482,13 @@ export async function reviewDestination(env: KernelEnv, plugin: string): Promise
 export async function activeDestination(env: KernelEnv): Promise<Destination> {
   const row = await destRow(env);
   // Issue #366: what to do next, in plain words, for each way there is none.
-  if (!row) throw new DestinationError("Choose where to keep backups and approve it first: in Settings, Backups, under Where backups are kept, pick a place and ask for approval, then approve it in Approvals.");
-  if (row.state !== "active") {
-    throw new DestinationError(
-      row.approval_id
-        ? "Where backups are kept is still waiting for an Owner's sign-off. Approve it in Approvals first, then back up."
-        : "The approval of where backups are kept ended (its plugin changed or was removed). Choose where to keep backups and approve it again first.",
-    );
+  if (!row || row.state !== "active") {
+    const next = await nextPlace(env);
+    const ended = next ? endedWords(next) : null;
+    if (next && !ended) throw new DestinationError(`Where backups are kept (${placeWords(next)}) is still waiting for an Owner's sign-off. Approve it in Approvals first, then back up.`);
+    if (next && ended) throw new DestinationError(`The place asked for (${placeWords(next)}) ${ended}. Choose where to keep backups and approve it first.`);
+    if (row) throw new DestinationError("The approval of where backups are kept ended (its plugin changed or was removed). Choose where to keep backups and approve it again first.");
+    throw new DestinationError("Choose where to keep backups and approve it first: in Settings, Backups, under Where backups are kept, pick a place and ask for approval, then approve it in Approvals.");
   }
   if (row.kind === "r2") {
     const bucket = env.BACKUP_BUCKET;
@@ -1683,7 +1746,10 @@ export async function backupOverview(env: KernelEnv): Promise<Record<string, unk
     schedule: { enabled: s.enabled === 1, ...scheduleOf(s) },
     includeFiles: s.include_files === 1,
     retention: retentionOf(s),
-    destination: row ? { kind: row.kind, plugin: row.plugin, target: row.target, hosts: JSON.parse(row.hosts), state: row.state, approvalId: row.approval_id, approvedAt: row.approved_at } : null,
+    // The approved place ('active'), or one whose approval ended ('ended');
+    // `next` is the place asked for since, and where its ticket stands.
+    destination: row ? { kind: row.kind, plugin: row.plugin, target: row.target, hosts: JSON.parse(row.hosts), state: row.state === "active" ? "active" : "ended", approvalId: row.approval_id, approvedAt: row.approved_at } : null,
+    next: await nextPlace(env),
     available: { r2: env.BACKUP_BUCKET !== undefined, plugins: await destinationPlugins(env) },
     lastGood: lastGood ? { id: lastGood.id, finishedAt: lastGood.finished_at, parts: lastGood.parts, bytes: lastGood.bytes } : null,
     missedAt: s.missed_at,

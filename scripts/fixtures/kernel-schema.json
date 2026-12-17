@@ -189,6 +189,21 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE backup_destination(id INTEGER PRIMARY KEY CHECK(id = 1),kind TEXT NOT NULL CHECK(kind IN('r2','plugin')),plugin TEXT,target TEXT NOT NULL,hosts TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','active')),approval_id TEXT,requested_by TEXT NOT NULL,requested_at TEXT NOT NULL,approved_at TEXT)"
  },
+ "backup_destination_next": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 0, null, 0, 0],
+   ["target", "TEXT", 1, null, 0, 0],
+   ["hosts", "TEXT", 1, null, 0, 0],
+   ["approval_id", "TEXT", 1, null, 0, 0],
+   ["requested_by", "TEXT", 1, null, 0, 0],
+   ["requested_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backup_destination_next(id INTEGER PRIMARY KEY CHECK(id = 1),kind TEXT NOT NULL CHECK(kind IN('r2','plugin')),plugin TEXT,target TEXT NOT NULL,hosts TEXT NOT NULL,approval_id TEXT NOT NULL,requested_by TEXT NOT NULL,requested_at TEXT NOT NULL)"
+ },
  "backup_runs": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],

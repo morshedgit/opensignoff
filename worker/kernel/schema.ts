@@ -969,6 +969,30 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX backup_changes_at ON backup_changes (at)`,
     ],
   },
+  {
+    // Issue #366: the place an Owner asked for, apart from the approved one,
+    // so backups keep going to the approved place until the new one is
+    // approved (then it replaces backup_destination). One row; its ticket's
+    // state (pending, rejected, withdrawn, expired, or approved but failed)
+    // is read from the approval queue. A place still waiting in
+    // backup_destination moves here.
+    name: "0057_backup_next",
+    statements: [
+      `CREATE TABLE backup_destination_next (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        kind TEXT NOT NULL CHECK (kind IN ('r2', 'plugin')),
+        plugin TEXT,
+        target TEXT NOT NULL,
+        hosts TEXT NOT NULL,
+        approval_id TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        requested_at TEXT NOT NULL
+      )`,
+      `INSERT INTO backup_destination_next (id, kind, plugin, target, hosts, approval_id, requested_by, requested_at)
+        SELECT 1, kind, plugin, target, hosts, approval_id, requested_by, requested_at FROM backup_destination WHERE state = 'pending' AND approval_id IS NOT NULL`,
+      `DELETE FROM backup_destination WHERE state = 'pending' AND approval_id IS NOT NULL`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

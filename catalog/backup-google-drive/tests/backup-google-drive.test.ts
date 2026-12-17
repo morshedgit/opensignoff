@@ -268,7 +268,7 @@ describe("backup-google-drive", () => {
     assert.deepEqual(p.appliedMigrations, ["migrations/0001_init.sql"]);
     const m = JSON.parse(t.bundle["manifest.json"]);
     const moved = structuredClone(m);
-    moved.version = "1.0.1";
+    moved.version = "1.1.1";
     moved.http.credentials[0].oauth2.tokenUrl = "https://tokens.example.com/token";
     const up = validateUpgrade(t.bundle, { ...t.bundle, "manifest.json": JSON.stringify(moved) });
     assert.deepEqual(up.errors, []);
