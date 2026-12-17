@@ -32,7 +32,7 @@
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
-import { effectiveScopes, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { effectiveScopes, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
@@ -513,7 +513,7 @@ function approvalEndReason(plugin: string, m: Manifest | null, row: { kind: stri
   if (!k) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
   if (row.on_trigger) {
     const ev = (JSON.parse(row.on_trigger) as FrozenTrigger).event;
-    if (!k.approval!.on || !triggerEvents(k.approval!.on).includes(ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
+    if (!k.approval!.on || !triggerAllows(k.approval!.on, ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
   }
   return null;
 }
@@ -653,7 +653,9 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
     if (!contact?.email) bad("this contact has no email address");
     // Issue #323: a post emails only the address typed in it, also through
     // anything it caused (its tags, its keep rules, a handler's writes).
-    if (await postRefuses(db, ev!, contact!.email!)) bad(NOT_TYPED);
+    // Issue #344: likewise an event that says emailTyped: false.
+    const refused = await postRefuses(db, ev!, contact!.email!);
+    if (refused) bad(refused);
     address = contact!.email!;
     eventId = ev!.id;
     onceKey = `${item.id}|e|${ev!.id}`;
@@ -712,11 +714,27 @@ const NOT_TYPED = "the form was sent without this contact's email address (with 
 // does not allow email to `address` (forms.ts typedAddress). A post's own
 // writes, and everything handlers do about them, are rooted at its form.sent
 // event. A root not written yet (the post is still being handled) refuses.
+// Issue #344: the same rule for any event that says so: an event whose
+// payload has `emailTyped: false` (a plugin's event about someone who gave
+// no email address in it, such as a website form sent with a phone number
+// only) emails no one, nor does anything on a chain it began.
+const NOT_TYPED_EVENT = (type: string) => `the ${type} event says the person did not give an email address in it (emailTyped is false), so nothing it causes is emailed to the stored address`;
 type ChainEvent = { id: string; type: string; payload: string; root_id: string };
-async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Promise<boolean> {
+const saysNotTyped = (e: ChainEvent): boolean => {
+  try {
+    const p = JSON.parse(e.payload) as unknown;
+    return !!p && typeof p === "object" && !Array.isArray(p) && (p as Record<string, unknown>).emailTyped === false;
+  } catch {
+    return false;
+  }
+};
+// The reason no email may go to `address` because of `ev`, or null.
+async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Promise<string | null> {
+  if (saysNotTyped(ev)) return NOT_TYPED_EVENT(ev.type);
   const root = ev.root_id === ev.id ? ev : await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(ev.root_id).first<ChainEvent>();
-  if (!root) return true;
-  return root.type === FORM_SENT_EVENT && typedAddress(JSON.parse(root.payload)) !== address;
+  if (!root) return NOT_TYPED;
+  if (root.type === FORM_SENT_EVENT) return typedAddress(JSON.parse(root.payload)) !== address ? NOT_TYPED : null;
+  return saysNotTyped(root) ? NOT_TYPED_EVENT(root.type) : null;
 }
 export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowEmail, pass: string): Promise<{ status: SendResult["status"] | "duplicate"; reason?: string }> {
   const db = await database(env);
@@ -728,7 +746,8 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
   // tags, its keep rules) emails only the address typed in it; its other
   // steps (tags) still run.
   const ev = await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(run.eventId).first<ChainEvent>();
-  if (ev && (await postRefuses(db, ev, contact.email))) return { status: "skipped", reason: `Not sent: ${NOT_TYPED}.` };
+  const refused = ev ? await postRefuses(db, ev, contact.email) : null;
+  if (refused) return { status: "skipped", reason: `Not sent: ${refused}.` };
   const fieldRefs = new Set<string>();
   for (const t of [email.subject, email.html, email.text]) {
     for (const m of t.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));

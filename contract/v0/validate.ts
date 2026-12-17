@@ -205,8 +205,16 @@ export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fi
 // Either a fixed event + filter field ({ event, filter }) or a list of
 // allowed events + json field holding each item's { event, filter }
 // ({ events, field }).
-export type TriggerDecl = { event: string; filter: string } | { events: string[]; field: string };
-export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? on.events : [on.event]);
+// `events: "*"` (added since 0.7, issue #344): any event of the trigger
+// catalogue the plugin may read when an item is asked for; the ask checks
+// the event and its read scopes, as for a listed one.
+export type TriggerDecl = { event: string; filter: string } | { events: string[] | "*"; field: string };
+export const triggerAny = (on: TriggerDecl): boolean => "events" in on && on.events === "*";
+// The events a kind lists ([] for "*": see triggerAny).
+export const triggerEvents = (on: TriggerDecl): readonly string[] => ("events" in on ? (on.events === "*" ? [] : on.events) : [on.event]);
+// Whether `ev` may be an item's trigger event under `on` (the catalogue and
+// the read scopes are checked separately, at the ask).
+export const triggerAllows = (on: TriggerDecl, ev: string): boolean => triggerAny(on) || triggerEvents(on).includes(ev);
 export const triggerField = (on: TriggerDecl): string => ("field" in on ? on.field : on.filter);
 // An event a plugin declares. `contact` (issue #308): the payload property
 // holding the id of the contact the event is about; with it the event is in
@@ -890,6 +898,11 @@ function checkManifest(m: Manifest, add: Add): void {
       }
       if (!(e.readScopes ?? []).includes("crm.contacts.read")) add("manifest.event-contact", F, `/events/emits/${i}/readScopes`, `an event about a contact needs "crm.contacts.read" in readScopes`);
     }
+    // Issue #344 (added since 0.7): `emailTyped` is the kernel's word: an
+    // event whose payload has emailTyped false causes no email. Declared,
+    // it must be a boolean.
+    const typed = (e.payloadSchema as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties?.emailTyped;
+    if (typed !== undefined && typed?.type !== "boolean") add("manifest.event-email-typed", F, `/events/emits/${i}/payloadSchema/properties/emailTyped`, `emailTyped must be a boolean: false means the person gave no email address in this event, so nothing it causes is emailed`);
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -1348,7 +1361,10 @@ export const knownTrigger = (t: unknown): boolean => triggerText(t) !== UNKNOWN_
 // Issue #324: a trigger event a kind may use, as install and update cards
 // list it: in plain words with its key after it ("a tag is added to a
 // contact (crm.contact.tagged)"), or the key alone when it has no words.
-export const triggerEventText = (type: string): string => (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
+// A kind's `on.events: "*"` in plain words (issue #344), where the install
+// and update cards list its trigger events.
+export const ANY_TRIGGER_TEXT = "any event of the trigger catalogue its permissions let it read, from the core or from any plugin, including plugins installed later; each item names its event, and its approval card shows it";
+export const triggerEventText = (type: string): string => type === "*" ? ANY_TRIGGER_TEXT : (knownTrigger({ event: type, filter: "*" }) ? `${triggerText({ event: type, filter: "*" })} (${type})` : type);
 
 // Whether `held` includes the core event's `own` scope (issue #276).
 export function holdsOwnScope(held: readonly string[], type: string): boolean {

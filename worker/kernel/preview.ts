@@ -278,6 +278,9 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         return { sendId: `preview-${crypto.randomUUID()}`, status: "skipped", reason: "A preview sends nothing." };
       case "GATE.status":
         return null;
+      // A preview has no catalogue: nothing is installed in it.
+      case "GATE.triggers":
+        return [];
       case "GATE.unpublish":
         return false;
       case "APPROVALS.get":
@@ -471,6 +474,9 @@ export class PreviewGateStub extends PreviewStub {
   }
   status(item: unknown) {
     return this.op("GATE", "status", [item]);
+  }
+  triggers() {
+    return this.op("GATE", "triggers", []);
   }
   publish(request: unknown) {
     return this.op("GATE", "publish", [request]);

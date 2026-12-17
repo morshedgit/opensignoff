@@ -42,7 +42,7 @@
         "name": "flow",
         "title": "Automation",
         "plural": "Automations",
-        "description": "Any automation: pick any trigger (form sign-up, website hook, contact created, tag added/removed, field changed, email clicked/delivered/bounced), any Email Template, and any wait/branch/loop flow.",
+        "description": "Any automation: pick any trigger (form sign-up, contact created, tag added/removed, field changed, email clicked/delivered/bounced, or any other plugin's event about a contact), any Email Template, and any wait/branch/loop flow.",
         "menu": {
           "section": "Marketing",
           "order": 20
@@ -57,17 +57,7 @@
             ]
           },
           "on": {
-            "events": [
-              "form.sent",
-              "crm.contact.created",
-              "crm.contact.tagged",
-              "crm.contact.untagged",
-              "crm.contact.field_changed",
-              "email.clicked",
-              "email.delivered",
-              "email.bounced",
-              "site-hooks.received"
-            ],
+            "events": "*",
             "field": "trigger"
           },
           "flow": "flow",
@@ -145,7 +135,7 @@
             "name": "trigger",
             "title": "Starts when",
             "type": "json",
-            "description": "What starts this automation: a form sign-up, a website hook (by its trigger name), a tag, a new contact or a link click. Shown at the top of the flowchart."
+            "description": "What starts this automation: a form sign-up, a tag, a new contact, a link click, or another plugin's event about a contact. Shown at the top of the flowchart."
           },
           {
             "name": "sender",
