@@ -32,7 +32,7 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
-import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -631,6 +631,21 @@ app.post("/backups/catalog-record", async (c) => {
   const db = await database(c.env);
   await db.prepare("INSERT OR REPLACE INTO catalog_bundles (name, hash, version, recorded_at) VALUES (?, ?, '1.0.0', ?)").bind(name, `h-${name}`, new Date().toISOString()).run();
   return c.json({ ok: true });
+});
+// A step that lost the run and then fails: the run goes on. The first
+// step's lease is taken over by a second claim; the first step throws.
+app.post("/backups/stale-step", async (c) => {
+  const db = await database(c.env);
+  const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const first = (await claimRun(c.env, id))!;
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
+  const second = (await claimRun(c.env, id))!;
+  failNextStepForTest("a stale step failed");
+  await stepBackups(c.env, first);
+  failNextStepForTest(null);
+  const r = await db.prepare("SELECT state, error, lease FROM backup_runs WHERE id = ?").bind(id).first<{ state: string; error: string | null; lease: string | null }>();
+  return c.json({ runId: id, state: r?.state, error: r?.error, heldBySecond: r?.lease === second });
 });
 // Moves a run's start back, to reach its age limit.
 app.post("/backups/runs/:id/started", async (c) => {

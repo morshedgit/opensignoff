@@ -733,8 +733,15 @@ export async function releaseRun(env: KernelEnv, runId: string, token: string): 
   await db.prepare("UPDATE backup_runs SET lease = NULL, lease_until = 0 WHERE id = ? AND lease = ?").bind(runId, token).run();
 }
 
-// Called every minute by the cron, and at once after a start.
-export async function stepBackups(env: KernelEnv): Promise<void> {
+// Test-only (test routes): the next step throws this.
+let failNextStep: string | null = null;
+export function failNextStepForTest(message: string | null): void {
+  failNextStep = message;
+}
+
+// Called every minute by the cron, and at once after a start. `stale`
+// (test routes only): step with this lease token instead of claiming one.
+export async function stepBackups(env: KernelEnv, stale?: string): Promise<void> {
   const r = await running(env);
   if (!r) return;
   // A run older than RUN_MAX_AGE_MS is stuck: it ends, so it never blocks
@@ -744,10 +751,15 @@ export async function stepBackups(env: KernelEnv): Promise<void> {
     return;
   }
   const now = Date.now();
-  const lease = await claimRun(env, r.id, now);
+  const lease = stale ?? (await claimRun(env, r.id, now));
   if (!lease) return;
   const w: Work = { env, row: r, cursor: JSON.parse(r.cursor), tallies: JSON.parse(r.tallies), parts: JSON.parse(r.parts), raw: new Uint8Array(0), deadline: now + RUN_STEP_MS, lease };
   try {
+    if (failNextStep) {
+      const message = failNextStep;
+      failNextStep = null;
+      throw new Error(message);
+    }
     if (!r.data_key) throw new Error("the run's key is gone");
     w.raw = await openRunKey(env, r.id, r.data_key);
     if (r.kind === "backup") await backupStep(w);
@@ -757,6 +769,9 @@ export async function stepBackups(env: KernelEnv): Promise<void> {
   } catch (err) {
     if (err instanceof LeaseLost) return;
     if (err instanceof TestInterrupt) return;
+    // A step that lost the run (taken over after its lease ran out, or
+    // stopped) never ends it: the step that holds it goes on.
+    if (!(await holdsRun(w))) return;
     await fail(w, errorMessage(err));
     return;
   }

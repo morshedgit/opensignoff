@@ -222,6 +222,8 @@ describe("backups", () => {
     const c = await S.post("/contacts", { name: "Kept Person", email: CONTACT_EMAIL }, owner);
     assert.equal(c.status, 201, JSON.stringify(c.body));
     contactId = c.body.contact.id;
+    // Someone invited who has not accepted yet: an invite in the workspace.
+    assert.equal((await S.post("/users", { email: "invited@example.com", name: "Invited", role: "staff" }, owner)).status, 201);
     assert.equal((await S.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "express" }, owner)).status, 200);
     const gone = await S.post("/contacts", { name: "Gone Person", email: GONE_EMAIL }, owner);
     assert.equal((await S.post(`/contacts/${gone.body.contact.id}/delete`, {}, owner)).status, 200);
@@ -318,7 +320,7 @@ describe("backups", () => {
     // No password and no invite: the Owner's hash and salt, the Marketer's
     // invite, are not in it.
     const people = (await src.get("/test/backups/rows/users")).body.rows as Record<string, string | null>[];
-    assert.ok(people.some((u) => u.pw_hash), "the workspace has a password");
+    assert.ok(people.some((u) => u.pw_hash) && people.some((u) => u.invite_hash), "the workspace has a password and an invite");
     for (const u of people) for (const k of ["pw_hash", "pw_salt", "invite_hash"]) if (u[k]) assert.ok(!text.includes(u[k]!), `${k} of ${u.email} is in the archive`);
     const sections = new Set(plain.flatMap((p) => [...readRecords(p)].map((r) => r.header.s)));
     for (const s of ["d1:vault", "d1:sessions", "d1:mcp_tokens", "d1:inbound_keys", "d1:login_attempts", "d1:workflow_runs"]) assert.ok(!sections.has(s), s);
@@ -388,7 +390,7 @@ describe("backups", () => {
     assert.deepEqual(await sql(dst, NOTES, "SELECT name FROM sqlite_master WHERE name = '_os_restore'"), []);
     // The people to invite again: everyone of the backup but the restorer.
     const reinvite = (restore.report.reinvite as { id: string; email: string }[]).map((p) => p.email).sort();
-    assert.deepEqual(reinvite, ["marketer@example.com"]);
+    assert.deepEqual(reinvite, ["invited@example.com", "marketer@example.com"]);
     const srcPeople = (await src.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
     const dstPeople = (await dst.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
     const SECRET_COLS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at"];
@@ -402,7 +404,7 @@ describe("backups", () => {
     }
     assert.ok(dstPeople.find((x) => x.email === "owner@example.com")!.pw_hash);
     // A new invite works for a restored person.
-    const marketerId = (restore.report.reinvite as { id: string; email: string }[])[0].id;
+    const marketerId = (restore.report.reinvite as { id: string; email: string }[]).find((p) => p.email === "marketer@example.com")!.id;
     assert.equal((await D.post(`/users/${marketerId}/invite`, {}, signedIn)).status, 200);
     assert.ok(restore.report.recreate.some((l: string) => l.includes("partner-key")), JSON.stringify(restore.report.recreate));
     const told = (await D.get("/notifications", signedIn)).body.notifications as { title: string }[];
@@ -462,7 +464,7 @@ describe("backups", () => {
     const done = await runOf(P, restorer, started.body.runId);
     assert.equal(done.state, "done", JSON.stringify(done));
     assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
-    assert.deepEqual((done.report.reinvite as { email: string }[]).map((p) => p.email).sort(), ["marketer@example.com", "owner@example.com"]);
+    assert.deepEqual((done.report.reinvite as { email: string }[]).map((p) => p.email).sort(), ["invited@example.com", "marketer@example.com", "owner@example.com"]);
     const people = (await spare.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
     const me = people.find((u) => u.id === restorer.user.id)!;
     assert.equal(me.role, "owner");
@@ -539,6 +541,12 @@ describe("backups", () => {
     // of its work) is refused; after the step gives it back, a claim works.
     const l = (await src.post("/test/backups/lease", {})).body;
     assert.deepEqual({ first: l.first, secondDuringStep: l.secondDuringStep, afterRelease: l.afterRelease }, { first: true, secondDuringStep: false, afterRelease: true }, JSON.stringify(l));
+
+    // A step that lost the run and then fails does not end it: the step
+    // that took it over goes on.
+    const stale = (await src.post("/test/backups/stale-step", {})).body;
+    assert.deepEqual({ state: stale.state, error: stale.error, heldBySecond: stale.heldBySecond }, { state: "running", error: null, heldBySecond: true }, JSON.stringify(stale));
+    assert.equal(stale.runId, l.runId);
 
     // Stop: Owner only; the run ends as failed through the same path as a
     // failure, its key wiped.
