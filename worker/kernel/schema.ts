@@ -808,6 +808,15 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0051_track_transactional",
     statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`],
   },
+  {
+    // Issue #342: consent a plugin records (CRM.recordConsent,
+    // withdrawConsent). `label` is the plugin's short name for where it came
+    // from (such as the hook's name), shown with the plugin's name; the
+    // kernel's own `reason` says it came through a plugin. The exact text the
+    // person agreed to is in `consents`, under the same id, as for a form.
+    name: "0052_consent_label",
+    statements: [`ALTER TABLE contact_consents ADD COLUMN label TEXT`],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

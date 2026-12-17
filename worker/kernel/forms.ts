@@ -24,7 +24,7 @@
 // No plugin code runs on a public request.
 import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
 import { contactFieldProblem } from "../../contract/v0/validate.ts";
-import { stoppedOn } from "./consent.ts";
+import { insertTickedBox } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { recordContactEvent } from "./contact-events.ts";
@@ -439,18 +439,10 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
       // Express consent to marketing email, with the exact statement shown,
       // when the contact's email is the one typed. A ticked box never lifts a
       // stop: anyone can post a form with someone else's address, so a contact
-      // who asked to stop stays stopped (the post is still on the timeline).
-      if (emailTyped && !(await stoppedOn(env, who.contactId, "email"))) {
-        const id = crypto.randomUUID();
-        const iso = new Date(t).toISOString();
-        await db.batch([
-          db
-            .prepare("INSERT INTO consents (id, contact_id, purpose, text, text_sha256, method, plugin, form_id, page_path, page_version_id, given_at) VALUES (?, ?, 'marketing', ?, ?, 'given through a public form', ?, '', ?, ?, ?)")
-            .bind(id, who.contactId, page.form.consentText, await sha256Hex(page.form.consentText!), page.plugin, path, page.approvalId, iso),
-          db
-            .prepare("INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, given_at, created_at, address) VALUES (?, ?, 'marketing', 'email', 'express', 'public form', ?, ?, ?, ?)")
-            .bind(id, who.contactId, page.plugin, iso, iso, stored),
-        ]);
+      // who asked to stop stays stopped (the post is still on the timeline;
+      // consent.ts insertTickedBox writes nothing then).
+      if (emailTyped) {
+        await insertTickedBox(db, who.contactId, "email", stored!, { via: "form", plugin: page.plugin, pagePath: path, pageVersionId: page.approvalId, text: page.form.consentText!, at: new Date(t).toISOString() });
       }
     }
     await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
@@ -480,8 +472,6 @@ export function typedAddress(payload: Record<string, unknown>): string | null {
   const answers = payload.answers as Record<string, unknown> | undefined;
   return normalizeEmail(answers?.email) ?? null;
 }
-
-export const sha256Hex = async (text: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
 // A post refused by the counters: say when to retry, tell the Owners once
 // per form per day when the form itself hit its hourly or daily cap, and
