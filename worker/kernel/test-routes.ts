@@ -580,8 +580,11 @@ app.post("/embed", async (c) => {
 // makes it. `embedded`: through opensignoff/worker's callInbound with the
 // site's OS_ env (the test switches are never mapped there); otherwise the
 // kernel's callInbound with this Worker's env, test limits included.
+// `visitor` makes the visitor's request the site passes as options.request.
 app.post("/inbound/same-deploy", async (c) => {
-  const { plugin, path, body, options, embedded } = await c.req.json<{ plugin: string; path: string; body?: JsonValue; options?: CallInboundOptions; embedded?: boolean }>();
+  const { plugin, path, body, options: sent, embedded, visitor } = await c.req.json<{ plugin: string; path: string; body?: JsonValue; options?: Omit<CallInboundOptions, "request">; embedded?: boolean; visitor?: string }>();
+  // `visitor`: the address of the visitor whose request the site answers.
+  const options: CallInboundOptions = { ...sent, ...(visitor !== undefined ? { request: new Request("https://example.com/contact", { method: "POST", headers: { "cf-connecting-ip": visitor } }) } : {}) };
   if (!embedded) return c.json(await kernelCallInbound(c.env, plugin, path, body, options));
   const env: Record<string, unknown> = { OS_APP_HOST: "app.example.com", OS_PUBLIC_ORIGIN: "https://example.com" };
   for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) env[EMBED_PREFIX + name] = c.env[name];

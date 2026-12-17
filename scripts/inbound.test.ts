@@ -23,7 +23,7 @@ const uniqueName = () => `hook-${process.pid % 1000}-${++counter}`;
 
 before(async () => {
   // A short call timeout, and low per-minute limits a test can reach.
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, sameDeployVisitorMinute: 2, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
   A = api(k);
   owner = await A.setup();
 });
@@ -613,8 +613,8 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
 // Issue #361: the site's own server code, in the same deploy, calls the
 // inbound action in-process through callInbound, without a key.
 type SameDeploy = { status: number; body: any; headers: Record<string, string> };
-async function sameDeploy(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, embedded = false): Promise<SameDeploy> {
-  const r = await k.post("/test/inbound/same-deploy", { plugin, path, body, options, embedded });
+async function sameDeploy(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, embedded = false, visitor?: string): Promise<SameDeploy> {
+  const r = await k.post("/test/inbound/same-deploy", { plugin, path, body, options, embedded, visitor });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 }
@@ -641,7 +641,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
       assert.deepEqual(rest, keyedRest);
       assert.deepEqual(keyedAuth, { kind: "key", label: "Website" });
       assert.deepEqual(auth, { kind: "key", label: "same-deploy" }, "a key call to the plugin, so it gets the receipt");
-      assert.equal(client, null, "no outside address");
+      assert.equal(client, null, "no visitor request given");
       assert.equal(r.body.origin, "inbound");
       assert.equal(r.body.actor, null);
       assert.deepEqual(r.body.env, keyed.json.env, "only the plugin's own scopes");
@@ -736,11 +736,11 @@ describe("a call from code in the same deploy (issue #361)", () => {
     for (let i = 0; i < 3 && !refused; i++) {
       assert.equal((await sameDeploy(own, "/m")).status, 201);
       const minute = Math.floor(Date.now() / 60_000) * 60_000;
-      assert.equal((await k.post("/test/forms/counters/set", { key: `hsm:${own}`, windowStart: minute, n: 60 })).status, 200);
+      assert.equal((await k.post("/test/forms/counters/set", { key: `hsm:${own}`, windowStart: minute, n: 300 })).status, 200);
       const r = await sameDeploy(own, "/m");
       if (r.status === 429) refused = r;
     }
-    assert.ok(refused, "60 a minute");
+    assert.ok(refused, "300 a minute");
     assert.deepEqual(refused.body, { error: "rate_limited" });
     assert.ok(Number(refused.headers["retry-after"]) >= 1);
     const before = (await runs(own)).n;
@@ -751,7 +751,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
     await install(hookBundle(daily));
     assert.equal((await sameDeploy(daily, "/d")).status, 201);
     const day = Math.floor(Date.now() / 86400_000) * 86400_000;
-    assert.equal((await k.post("/test/forms/counters/set", { key: `hsd:${daily}`, windowStart: day, n: 5000 })).status, 200);
+    assert.equal((await k.post("/test/forms/counters/set", { key: `hsd:${daily}`, windowStart: day, n: 20000 })).status, 200);
     const n = (await runs(daily)).n;
     assert.equal((await sameDeploy(daily, "/d")).status, 429);
     assert.equal((await sameDeploy(daily, "/d")).status, 429);
@@ -759,6 +759,37 @@ describe("a call from code in the same deploy (issue #361)", () => {
     const notices = ((await A.get("/notifications", owner)).body.notifications as { title: string; body: string }[]).filter((x) => x.title === `Calls to the plugin ${daily} reached their daily limit`);
     assert.equal(notices.length, 1);
     assert.match(notices[0].body, /your site's own code/);
+  });
+
+  test("with the visitor's request: the plugin gets client, and one visitor flooding is refused while another still gets through", async () => {
+    const site = uniqueName();
+    await install(hookBundle(site));
+    const a = "198.51.100.80";
+    const b = "198.51.100.81";
+    const first = await sameDeploy(site, "/v", {}, {}, false, a);
+    assert.equal(first.status, 201, JSON.stringify(first));
+    assert.match(first.body.got.client, /^[0-9a-f]{32}$/, "an HMAC of the visitor's address");
+    assert.ok(!JSON.stringify(first.body).includes(a), "never the address");
+    const viaPackage = await sameDeploy(site, "/v", {}, {}, true, b);
+    assert.match(viaPackage.body.got.client, /^[0-9a-f]{32}$/);
+    assert.notEqual(viaPackage.body.got.client, first.body.got.client, "each visitor their own");
+    // At most 2 a minute per visitor (lowered for the test): the flood is
+    // refused before the plugin runs, another visitor still gets in.
+    let refused: SameDeploy | null = null;
+    for (let i = 0; i < 6 && !refused; i++) {
+      const r = await sameDeploy(site, "/v", {}, {}, false, a);
+      if (r.status === 429) refused = r;
+      else assert.equal(r.status, 201);
+    }
+    assert.ok(refused, "the visitor is held to their own limit");
+    assert.deepEqual(refused.body, { error: "rate_limited" });
+    assert.ok(Number(refused.headers["retry-after"]) >= 1);
+    const before = (await runs(site)).n;
+    assert.equal((await sameDeploy(site, "/v", {}, {}, false, a)).status, 429);
+    assert.equal((await runs(site)).n, before);
+    const other = await sameDeploy(site, "/v", {}, {}, false, "198.51.100.82");
+    assert.equal(other.status, 201, "another visitor still gets through");
+    assert.equal((await runs(site)).n, before + 1);
   });
 
   test("negative: no header on /_os/h/ turns on the no-key path: forged headers still need a key, and the plugin does not run", async () => {

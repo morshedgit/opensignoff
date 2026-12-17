@@ -38,6 +38,10 @@ export type CallInboundOptions = {
   // As Idempotency-Key on a key call: a repeat within 24 hours gets the
   // stored answer without the action running again.
   idempotencyKey?: string;
+  // The visitor's request the site is answering. Pass it: only its
+  // cf-connecting-ip is read, to limit each visitor (10 a minute) and give
+  // the plugin `client`. Without it all calls share the plugin's limit.
+  request?: Request;
 };
 // The answer a key call gets: status, JSON body (null when none), headers.
 export type CallInboundAnswer = { status: number; body: JsonValue; headers: Record<string, string> };

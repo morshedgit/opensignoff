@@ -19,12 +19,12 @@ Every other check applies to all three: the hook's own checks, consent only when
 import { env } from "cloudflare:workers";
 import { callInbound } from "opensignoff/worker";
 
-const r = await callInbound(env, "site-hooks", "/contact-form", { email: "person@example.com", name: "Sam Example", consent: true }, { idempotencyKey: "post-1" });
+const r = await callInbound(env, "site-hooks", "/contact-form", { email: "person@example.com", name: "Sam Example", consent: true }, { idempotencyKey: "post-1", request }); // request: the visitor's request your code is answering
 // r.status 200, r.body { ok: true, receiptId, contactId, consent }
 const s = await callInbound(env, "site-hooks", `/receipts/${r.body.receiptId}`, undefined, { method: "GET" });
 ```
 
-The hook sees it as a key call (`auth: { kind: "key", label: "same-deploy" }`); the plugin log marks it `via: "same-deploy"`. It counts against its own limits (60 a minute and 5,000 a day), not a key's. Nothing a request sends (a header, Origin, Host, a cookie) can make an outside call take this path: an outside call without a key or an allowed website is refused.
+The hook sees it as a key call (`auth: { kind: "key", label: "same-deploy" }`); the plugin log marks it `via: "same-deploy"`. It counts against its own limits (300 a minute and 20,000 a day), not a key's. Pass the visitor's request as `request` (`{ idempotencyKey, request }`): each visitor is then held to 10 a minute, so one visitor sending in a loop cannot use up the limit for everyone, and the hook gets `client`. Nothing a request sends (a header, Origin, Host, a cookie) can make an outside call take this path: an outside call without a key or an allowed website is refused.
 </details>
 
 ## Answering the visitor (1.1)

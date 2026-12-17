@@ -39,8 +39,10 @@
 // Worker can reach. Nothing a request carries (headers, Origin, Host,
 // cookies) selects this path: handleInbound, the only way in from HTTP,
 // never makes that caller. Step 2 is the only step it skips. It counts in
-// its own buckets (60 a minute and 5,000 a day per plugin, and the deploy's
-// 20,000), may send an idempotency key, and reaches the action as a key call
+// its own buckets (300 a minute and 20,000 a day per plugin; 10 a minute
+// per visitor when the site passes the visitor's request, whose
+// cf-connecting-ip also gives the plugin `client`; and the deploy's 20,000),
+// may send an idempotency key, and reaches the action as a key call
 // (`auth: { kind: "key", label: "same-deploy" }`), so it gets the same
 // answer, receipt included. Its stubs carry via "same-deploy", and so does
 // its log line.
@@ -118,8 +120,11 @@ export const INBOUND_LIMITS = {
   publicNoIpMinute: { lim: 10, windowSec: 60 },
   publicDay: { lim: 1000, windowSec: 86400 },
   // Issue #361: calls from code in the same deploy, per plugin.
-  sameDeployMinute: { lim: 60, windowSec: 60 },
-  sameDeployDay: { lim: 5000, windowSec: 86400 },
+  // Per plugin, every visitor together; per visitor when the site passes
+  // the visitor's request (the same limit as a call without a key).
+  sameDeployMinute: { lim: 300, windowSec: 60 },
+  sameDeployDay: { lim: 20000, windowSec: 86400 },
+  sameDeployVisitorMinute: { lim: 10, windowSec: 60 },
   deployDay: { lim: 20000, windowSec: 86400 },
 } as const;
 export type InboundLimitName = keyof typeof INBOUND_LIMITS;
@@ -146,7 +151,7 @@ const windowOf = (now: number, windowSec: number) => {
 };
 
 // "same-deploy" (issue #361) is made only by callInbound, never from a request.
-type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "same-deploy" };
+type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "same-deploy"; client: string | null };
 // What the action sees of a same-deploy call: a key call with this label.
 export const SAME_DEPLOY_LABEL = "same-deploy";
 // Its idempotency keys are stored under this id; a real key's id is 16 hex.
@@ -159,7 +164,7 @@ export function inboundCounterKeys(limits: Record<InboundLimitName, { lim: numbe
     who.kind === "key"
       ? [k("keyMinute", `hkm:${who.keyId}`), k("keyDay", `hkd:${who.keyId}`)]
       : who.kind === "same-deploy"
-        ? [k("sameDeployMinute", `hsm:${plugin}`), k("sameDeployDay", `hsd:${plugin}`)]
+        ? [...(who.client === null ? [] : [k("sameDeployVisitorMinute", `hsv:${plugin}:${who.client}`)]), k("sameDeployMinute", `hsm:${plugin}`), k("sameDeployDay", `hsd:${plugin}`)]
         : [who.client === null ? k("publicNoIpMinute", `hpn:${plugin}`) : k("publicClientMinute", `hpc:${plugin}:${who.client}`), k("publicDay", `hpd:${plugin}`)];
   return [...own, k("deployDay", INBOUND_DEPLOY_KEY)];
 }
@@ -493,7 +498,7 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
       body: parsed.body,
       auth: who.kind === "key" ? { kind: "key", label: who.label } : who.kind === "same-deploy" ? { kind: "key", label: SAME_DEPLOY_LABEL } : { kind: "public", origin: who.origin },
       ...(idem !== null ? { idempotencyKey: idem } : {}),
-      client: who.kind === "public" ? who.client : who.kind === "same-deploy" ? null : await clientOf(env, request),
+      client: who.kind === "key" ? await clientOf(env, request) : who.client,
     };
 
     // 5. A repeat of a key call (or a same-deploy call) with an
@@ -558,6 +563,11 @@ export type CallInboundOptions = {
   // As Idempotency-Key on a key call: the answer is kept 24 hours, and a
   // repeat gets it without the action running again.
   idempotencyKey?: string;
+  // The visitor's request the site is answering. Pass it: the kernel reads
+  // only its cf-connecting-ip, counts that visitor in a bucket of their own
+  // (10 a minute, as a call without a key) and hands the plugin `client`, an
+  // HMAC of the address. Without it every call shares the plugin's bucket.
+  request?: Request;
 };
 // The answer a key call gets: its status, its JSON body (null when it has
 // none) and its headers (retry-after on a 429, idempotent-replayed on a
@@ -604,10 +614,13 @@ async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: Js
   if (hasBody) headers["content-type"] = "application/json";
   try {
     const request = new Request(url, { method, headers, ...(hasBody ? { body: JSON.stringify(body) } : {}) });
-    // The front gate, in a bucket of its own: an outside client's is a hex
-    // HMAC or "n", never "same-deploy".
-    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|same-deploy` })).success) return refuse("rate_limited", { "retry-after": "60" });
-    return await admitted(request, env, plugin, target.path, { kind: "same-deploy" }, {}, Date.now);
+    // The visitor the site is answering, from its own request's
+    // cf-connecting-ip, as for a public call; null without one.
+    const client = options.request instanceof Request ? await clientOf(env, options.request) : null;
+    // The front gate, in buckets of their own: an outside client's is a hex
+    // HMAC or "n", never one starting "same-deploy".
+    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|same-deploy|${client ?? "n"}` })).success) return refuse("rate_limited", { "retry-after": "60" });
+    return await admitted(request, env, plugin, target.path, { kind: "same-deploy", client }, {}, Date.now);
   } catch (err) {
     console.error(`inbound: ${errorMessage(err)}`);
     return refuse("unavailable");

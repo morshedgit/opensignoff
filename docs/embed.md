@@ -325,14 +325,18 @@ export const POST: APIRoute = async ({ request }) => {
     email: String(form.get("email") ?? ""),
     name: String(form.get("name") ?? ""),
     consent: form.get("consent") === "on",
-  });
+  }, { request }); // the visitor's request: each visitor gets their own limit
   // r.status, r.body (for Site hooks: { ok, receiptId, contactId, consent, message? }), r.headers
-  return new Response(r.status === 200 ? "Thanks" : "Please try again", { status: r.status === 200 ? 200 : 400 });
+  // Pass the status on, and Retry-After with a 429, so a visitor who sends
+  // too often is told to wait.
+  const retry = r.headers["retry-after"];
+  return new Response(r.status === 200 ? "Thanks" : "Please try again", { status: r.status, headers: retry ? { "retry-after": retry } : {} });
 };
 ```
 
-- **Signature.** `callInbound(env, plugin, path, body?, { method?, idempotencyKey? })`: `env` is the Worker's own env (with adapter 14, `import { env } from "cloudflare:workers"`; `Astro.locals.runtime` was removed in v13), `path` the rest of the address after `/_os/h/<plugin>` (it may carry `?query`), `body` any JSON value (sent as JSON; none for `GET`). It returns `{ status, body, headers }`, the same answer a key call to `https://example.com/_os/h/<plugin><path>` gets, receipt included. Types are in `opensignoff/worker` (`CallInboundOptions`, `CallInboundAnswer`).
-- **Checks.** Everything after the key still runs: limits of its own (60 a minute and 5,000 a day per plugin, plus the deploy's 20,000 a day), the size and shape of the body, the idempotency key, the plugin's own validation, the 10-second limit, the answer's check and the plugin log (marked `via: same-deploy`). The plugin sees a key call labelled `same-deploy`.
+- **Signature.** `callInbound(env, plugin, path, body?, { method?, idempotencyKey?, request? })`: `env` is the Worker's own env (with adapter 14, `import { env } from "cloudflare:workers"`; `Astro.locals.runtime` was removed in v13), `path` the rest of the address after `/_os/h/<plugin>` (it may carry `?query`), `body` any JSON value (sent as JSON; none for `GET`). It returns `{ status, body, headers }`, the same answer a key call to `https://example.com/_os/h/<plugin><path>` gets, receipt included. Types are in `opensignoff/worker` (`CallInboundOptions`, `CallInboundAnswer`).
+- **Pass the visitor's request.** `request` is the request the site is answering. The kernel reads only its `cf-connecting-ip`: it limits each visitor to 10 calls a minute (as a call without a key) and hands the plugin `client`, an HMAC of the address, never the address. Without `request`, every visitor shares the plugin's limit, so one visitor sending in a loop can use it up for all, and the plugin gets `client: null`.
+- **Checks.** Everything after the key still runs: limits of its own (10 a minute per visitor with `request`; 300 a minute and 20,000 a day per plugin; and the deploy's 20,000 a day for every call from outside together), the size and shape of the body, the idempotency key, the plugin's own validation, the 10-second limit, the answer's check and the plugin log (marked `via: same-deploy`). The plugin sees a key call labelled `same-deploy`.
 - **Not reachable from outside.** The trust comes from the call being made in-process with the deploy's own bindings, never from a header. No header, `Origin`, `Host` or cookie on `/_os/h/` turns this path on: a request without a key or an allowed origin is still `401`.
 - **Where it is not.** Standalone mode has no such call: the site is another Worker and calls over HTTP with a key. Code in a site that does not run in this Worker cannot import it.
 

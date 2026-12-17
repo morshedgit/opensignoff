@@ -374,7 +374,7 @@ function exampleCall(h: Hook): string {
 function sameSiteCall(h: Hook): string {
   const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };
   if (h.consentText) sample[h.map.consent] = true;
-  return `// env: the Worker's own env, which an Astro page or endpoint imports\n// from the cloudflare:workers module.\nimport { callInbound } from "opensignoff/worker";\n\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1" });\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;
+  return `// env: the Worker's own env, which an Astro page or endpoint imports\n// from the cloudflare:workers module.\nimport { callInbound } from "opensignoff/worker";\n\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\n// request: the visitor's request your code is answering, so each visitor has their own limit.\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;
 }
 
 const VIEW_CSS = `<style>
