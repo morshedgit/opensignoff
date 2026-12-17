@@ -84,7 +84,7 @@ function problems(h: Hook): string[] {
   if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");
   const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];
   if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");
-  for (const o of h.origins) if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(o)) p.push(`${o} is not a website address such as https://www.example.com.`);
+  for (const o of h.origins) if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);
   return p;
 }
 

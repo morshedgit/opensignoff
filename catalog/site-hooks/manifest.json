@@ -168,7 +168,7 @@
             "title": "Websites for calls without a key",
             "type": "text",
             "max": 500,
-            "description": "Optional, separated by commas, for example https://www.example.com. When set, a call without a key is taken only from these; the Owner's list under Calls from outside always applies."
+            "description": "Optional, separated by commas, such as https://www.example.com and https://shop.example.com; when set, a call without a key is taken only from these; the Owner's list under Calls from outside always applies."
           },
           {
             "name": "emailField",
