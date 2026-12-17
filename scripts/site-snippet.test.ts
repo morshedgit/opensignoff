@@ -91,6 +91,15 @@ describe("the snippet", () => {
     assert.equal(seen[0].headers.get("content-type"), "application/x-www-form-urlencoded");
   });
 
+  test("issue #341: a call to a plugin under /_os/h/ keeps its Authorization (the key) and still loses its cookies", async () => {
+    const { env, seen } = fake(() => new Response("{}", { headers: { "content-type": "application/json", "set-cookie": "x=1" } }));
+    const res = await withSignoff(siteOf(200)).fetch!(get("/_os/h/example-plugin/orders", { method: "POST", body: "{}", headers: { cookie: "sid=1", authorization: "Bearer osk_x", "content-type": "application/json" } }), env, ctx);
+    assert.equal(res.headers.get("set-cookie"), null);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].headers.get("cookie"), null);
+    assert.equal(seen[0].headers.get("authorization"), "Bearer osk_x");
+  });
+
   test("a path with // is never forwarded", async () => {
     const { env, seen } = fake(() => new Response("page"));
     for (const p of ["//holidays", "/a//b", "/_os//a/0f8fad5b-d9cb-469f-a165-70867728950e", "//_os/a/x"]) {

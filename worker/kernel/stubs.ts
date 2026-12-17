@@ -68,6 +68,14 @@ export type StubProps = {
   // later. It is not the actor: the step is not a person's command, so it
   // neither names a requester (issue #27) nor allows a take-down (#109).
   startedBy?: string | null;
+  // Issue #341: set on stubs handed to the manifest's inbound action when
+  // a call from outside runs it (/_os/h/, inbound.ts): the system principal
+  // `inbound`, no person. `inboundAuth` says how the kernel let the call in:
+  // a key an Owner created, or a call without a key from an allowed origin
+  // (untrusted). Only on that call's own stubs: a workflow or an event the
+  // call starts runs with its own origin and without these.
+  invokedBy?: "inbound";
+  inboundAuth?: "key" | "public";
   // The one call (action, handler, cron, approvalDecided) these stubs were
   // minted for. The supervisor marks it ended when the call returns, and
   // `admit` refuses the stub from then on (issue #23), or once the call has

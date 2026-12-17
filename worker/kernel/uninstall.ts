@@ -17,6 +17,7 @@ import { forgetKeptData, KEEP_DATA_DAYS, recordKeptData, unregister } from "./re
 import { forgetAppearance } from "./appearance.ts";
 import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
+import { forgetInbound } from "./inbound.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
 import { endActivityOf } from "./activity.ts";
@@ -170,7 +171,9 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
     async () => {
       let n = 0;
       for (const s of await listSecrets(env, name)) if (await deleteSecret(env, name, s.name)) n++;
-      return n;
+      // Issue #341: the keys outside systems call it with, and its public
+      // call setting, so a later install of the name starts with neither.
+      return n + (await forgetInbound(env, name));
     },
     0,
   );

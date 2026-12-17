@@ -59,6 +59,8 @@ const PATHS = [
   "/_os/o/",
   "/_os/p/generic",
   "/_os/p/",
+  "/_os/h/example-plugin/orders",
+  "/_os/h/",
   "/_os/x",
   "/_OS/app/index.html",
   "/%5Fos/app/index.html",
@@ -152,7 +154,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
     return "404";
   }
   if (reserved) {
-    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/"].some((p) => raw.startsWith(p))) return "public";
+    if (kind === "public" && ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/"].some((p) => raw.startsWith(p))) return "public";
     return "404";
   }
   return "site";
@@ -184,7 +186,8 @@ describe("the route table: every method on every path on each host kind", () => 
               assert.deepEqual(who, ["public"], where);
               assert.equal(res.status, 200, where);
               assert.equal(calls[0].cookie, null, `${where}: Cookie deleted`);
-              assert.equal(calls[0].authorization, null, `${where}: Authorization deleted`);
+              // Issue #341: only a call to a plugin keeps Authorization, for the key check.
+              assert.equal(calls[0].authorization, path.startsWith("/_os/h/") ? COOKIES.authorization : null, `${where}: Authorization deleted, except on /_os/h/`);
               assert.equal(res.headers.get("set-cookie"), null, `${where}: Set-Cookie dropped`);
               break;
             case "shell":

@@ -4,7 +4,7 @@
 //
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
-import type { KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
+import type { InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
@@ -87,6 +87,11 @@ export class PluginView {
   #aboutOpen = false;
   #uninstalling = false;
   #uninstallStatus: FormState | undefined;
+  // Issue #341: calls from outside. The key just created is shown once,
+  // then forgotten; a revoke asks to confirm first.
+  #shownKey: { label: string; secret: string } | null = null;
+  #revoking: string | null = null;
+  #inboundStatus: FormState | undefined;
 
   constructor(opts: PluginViewOptions) {
     this.#opts = opts;
@@ -148,6 +153,14 @@ export class PluginView {
     if (!owner) return null;
     const scopes = consentLines(plugin.scopes ?? []);
     let log: VNode | null = null;
+    let inbound: VNode | null = null;
+    if (owner && this.#aboutOpen && client.getInbound) {
+      try {
+        inbound = this.#inboundSection(await client.getInbound(plugin.name));
+      } catch (err) {
+        inbound = errorBox("Could not load the calls from outside.", errorMessages(err));
+      }
+    }
     if (owner && this.#aboutOpen) {
       try {
         const lines = (await client.getPluginLog(plugin.name)).slice(0, ABOUT_LOG_LINES);
@@ -171,6 +184,7 @@ export class PluginView {
       h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}, its log and uninstall`),
       h("h3", {}, "What it may do"),
       scopes.length ? h("ul", { id: "plugin-permissions" }, scopes.map((s) => scopeItem(s, undefined))) : h("p", { class: "muted", id: "plugin-permissions" }, "It holds no permissions."),
+      inbound,
       h("h3", {}, "Log"),
       h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`),
       log,
@@ -178,6 +192,126 @@ export class PluginView {
       this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null,
       this.#uninstallControl(),
     );
+  }
+
+  // Issue #341: where outside systems call the plugin, its keys (create,
+  // shown once; revoke) and, when its manifest allows them, calls without a
+  // key from the websites the Owner lists. Nothing when it takes no calls.
+  #inboundSection(info: InboundInfo): VNode | null {
+    if (!info.declared) return null;
+    const name = this.#opts.plugin.name;
+    const fmt = (s: string) => formatValue(s, "datetime", this.#opts.format);
+    const st = this.#inboundStatus;
+    const shown = this.#shownKey;
+    return h(
+      "section",
+      { id: "plugin-inbound" },
+      h("h3", {}, "Calls from outside"),
+      h("p", {}, "Other systems, such as your website or a booking or payment service, can call this plugin. The plugin decides what a call means, with only the permissions above."),
+      info.endpoint ? h("dl", { class: "meta" }, h("dt", {}, "Address"), h("dd", {}, h("code", { id: "inbound-endpoint" }, info.endpoint))) : h("p", { class: "muted", id: "inbound-endpoint" }, "The address appears once the business site's address is set for this workspace."),
+      st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "inbound-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
+      shown
+        ? h(
+            "div",
+            { class: "card one-time", id: "inbound-shown-key", role: "status" },
+            h("p", {}, h("strong", {}, "Copy it now."), ` The key "${reveal(shown.label, { newlines: false })}" is shown only this once. The caller sends it as Authorization: Bearer <key>.`),
+            h("pre", { class: "secret", id: "inbound-new-key" }, shown.secret),
+            hOn("button", { type: "button", id: "inbound-key-done" }, { click: () => ((this.#shownKey = null), this.#opts.onChange()) }, "I copied it"),
+          )
+        : null,
+      h("h4", {}, "Keys"),
+      info.keys.length
+        ? h(
+            "ul",
+            { id: "inbound-keys" },
+            info.keys.map((k) =>
+              h(
+                "li",
+                { id: `inbound-key-${k.id}` },
+                h("strong", {}, reveal(k.label, { newlines: false })),
+                " ",
+                h("small", { class: "muted" }, `made ${fmt(k.createdAt)}, ${k.lastUsedAt ? `last used ${fmt(k.lastUsedAt)}` : "never used"}`),
+                " ",
+                this.#revoking === k.id
+                  ? h(
+                      "span",
+                      { class: "confirm" },
+                      "Revoke it? Callers using it are refused at once. ",
+                      hOn("button", { type: "button", class: "danger", id: `inbound-revoke-now-${k.id}` }, { click: () => this.revokeInboundKey(k.id) }, "Revoke"),
+                      hOn("button", { type: "button", id: `inbound-revoke-cancel-${k.id}` }, { click: () => ((this.#revoking = null), this.#opts.onChange()) }, "Cancel"),
+                    )
+                  : hOn("button", { type: "button", class: "danger", id: `inbound-revoke-${k.id}` }, { click: () => ((this.#revoking = k.id), (this.#inboundStatus = undefined), this.#opts.onChange()) }, "Revoke..."),
+              ),
+            ),
+          )
+        : h("p", { class: "muted", id: "inbound-keys" }, "No keys yet. A call without a valid key is refused."),
+      hOn(
+        "form",
+        { class: "form", id: `form-inbound-key-${name}` },
+        { submit: (v) => this.createInboundKey(v) },
+        h("div", { class: "field" }, h("label", { for: `f-inbound-label-${name}` }, "Label"), h("input", { id: `f-inbound-label-${name}`, name: "label", required: true, placeholder: "Website" })),
+        h("button", { type: "submit", id: `inbound-create-${name}` }, "Create a key"),
+      ),
+      info.declared.public ? this.#publicForm(info) : null,
+    );
+  }
+
+  #publicForm(info: InboundInfo): VNode {
+    const name = this.#opts.plugin.name;
+    return hOn(
+      "form",
+      { class: "form", id: `form-inbound-public-${name}` },
+      { submit: (v) => this.setInboundPublic(v) },
+      h("h4", {}, "Calls without a key"),
+      h("p", { class: "attention" }, "Pages on the websites you list can call this plugin without a key, so anyone visiting them can. Turn this on only for what the plugin treats as untrusted, such as a sign-up box."),
+      h("div", { class: "field" }, h("label", { for: `f-inbound-public-${name}` }, h("input", { type: "checkbox", id: `f-inbound-public-${name}`, name: "enabled", value: "1", checked: info.public.enabled }), " Allow calls without a key")),
+      h(
+        "div",
+        { class: "field" },
+        h("label", { for: `f-inbound-origins-${name}` }, "Websites allowed, one per line"),
+        h("textarea", { id: `f-inbound-origins-${name}`, name: "origins", rows: 3, placeholder: "https://www.example.com" }, info.public.origins.join("\n")),
+      ),
+      h("button", { type: "submit", id: `inbound-public-save-${name}` }, "Save"),
+    );
+  }
+
+  // Public so tests can drive them the same way the DOM applier does.
+  async createInboundKey(values: FormValues): Promise<void> {
+    const label = String(values.label ?? "").trim();
+    try {
+      const made = await this.#opts.client.createInboundKey!(this.#opts.plugin.name, label);
+      this.#shownKey = { label: made.key.label, secret: made.secret };
+      this.#inboundStatus = undefined;
+    } catch (err) {
+      this.#inboundStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#opts.onChange();
+  }
+
+  async revokeInboundKey(id: string): Promise<void> {
+    this.#revoking = null;
+    try {
+      await this.#opts.client.revokeInboundKey!(this.#opts.plugin.name, id);
+      this.#inboundStatus = { kind: "ok", messages: ["The key is revoked. Calls with it are refused."] };
+    } catch (err) {
+      this.#inboundStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#opts.onChange();
+  }
+
+  async setInboundPublic(values: FormValues): Promise<void> {
+    const enabled = values.enabled === true || values.enabled === "1";
+    const origins = String(values.origins ?? "")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
+    try {
+      const p = await this.#opts.client.setInboundPublic!(this.#opts.plugin.name, enabled, origins);
+      this.#inboundStatus = { kind: "ok", messages: [p.enabled ? `Calls without a key are allowed from ${p.origins.length === 1 ? "1 website" : `${p.origins.length} websites`}.` : "Calls without a key are off."] };
+    } catch (err) {
+      this.#inboundStatus = { kind: "error", messages: errorMessages(err) };
+    }
+    this.#opts.onChange();
   }
 
   #uninstallControl(): VNode {

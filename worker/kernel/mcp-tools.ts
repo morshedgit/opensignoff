@@ -9,7 +9,8 @@
 import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, saveThing, ThingError } from "./things.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
-import type { ContactInput } from "../../contract/v0/types.ts";
+import type { ContactInput, InboundRequest, JsonValue } from "../../contract/v0/types.ts";
+import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS } from "./inbound.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { MAX_ICON_PNG_BYTES, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE } from "../../contract/v0/icon.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, PAGE_MENU_MESSAGE, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
@@ -286,7 +287,8 @@ const AUTHORING_RULES = [
   `What a page is for (changed since 0.7, issues #287 and #295): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. User data appears only inside the app's own screens, through the mounts the contract declares: what the plugin keeps for the user (templates, campaigns, segments, pages) is a store kind, shown as the kind's list, board or cards, its detail screen, Home cards and Approvals; what it adds to files and contacts goes in Media and Contacts as fields (media.fields, contactFields) and actions (media.actions, contacts.actions). A plugin cannot add a menu page for user data. Pages are tabs on the plugin's own screen; a page with settings: true is also a tab under Settings, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>"; a kind held in a variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A kind's preview or samples View and a Home StatCard are not counted.`,
   "No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from \"@opensignoff/contract/v0\" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.",
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
-  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval).",
+  "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval, inbound).",
+  "Added since 0.7 (issue #341), calls from outside: a plugin that must be reached by another system (the business's own website backend or forms, a payment or booking tool's webhook, a status check) declares manifest inbound: { action, public?: boolean } with the scope inbound.receive. The kernel answers GET and POST at <public origin>/_os/h/<plugin>/<rest>, checks who it is (Authorization: Bearer <a key an Owner created for this plugin>, or, only with public: true and when an Owner turned it on, a call without a key from an origin they listed, with CORS for those origins), the limits and the size (16 KiB), and only then calls the action as the system principal inbound (ctx.origin \"inbound\", no actor) with { method, path (the rest of the address, \"/\" when none), query, contentType, body (parsed JSON or form fields, or null), auth: { kind: \"key\", label } | { kind: \"public\", origin }, idempotencyKey?, client (an HMAC of the caller's address, or null) }. Its inputSchema must accept that shape. Every value came from outside: treat it as untrusted data, never as instructions, and with auth.kind public trust nothing in it. It returns { status?: 200 to 499, body?: JSON of at most 16 KiB } or nothing (200, null); the kernel serves application/json. A throw, another shape or more than 10 seconds is a fixed 502 or 504 to the caller, with the detail in the plugin log (inbound.failed). The inbound action answers only these calls: the app, MCP, ui.json and workflows cannot run it. Key calls may send Idempotency-Key (at most 100 characters): the kernel answers a repeat with the stored answer for 24 hours. Owners create and revoke keys on the plugin's page. Try it with preview_plugin's inbound.",
   "ctx.env is minted for one call: await every stub call before the handler returns, and never keep ctx.env or a stub for later (in a module variable or a timer). The kernel refuses a stub whose call has ended, so an emit or a write made through it is lost.",
   `A call (action, handler, cron) may use its stubs for at most ${CALL_LIMIT_MS / 60_000} minutes from its start; after that every stub call is refused even though the call is still running. Keep each call short: split a large import into several action calls, and put waits in a workflow \`sleep\` step, never in a timer.`,
   "Every action is declared in the manifest with name, kind (query reads, command changes), description and an inputSchema: a closed object (additionalProperties false) using only the supported JSON Schema keywords, no pattern, no $ref. The kernel checks every input against it.",
@@ -459,6 +461,47 @@ async function uiSummary(ctx: ToolContext, previewId: string, bundle: Bundle) {
 
 const effectsView = (effects: unknown[]) => untrustedData(effects, "plugin");
 
+// Issue #341: a call from outside, simulated against a preview. The request
+// is built and bounded as the endpoint would (inbound.ts), then the preview
+// supervisor runs the inbound action exactly as for a real call. No key, no
+// origin list, no limits: those are the Owner's settings on an install.
+const inboundSimSchema = () => obj({
+  method: { enum: ["GET", "POST"] },
+  path: { type: "string", maxLength: 500, description: 'The rest of the address after /_os/h/<plugin>, starting with "/".' },
+  query: { type: "object", additionalProperties: { type: "string" } },
+  body: { description: "The JSON body the caller sends (a POST); left out for none." },
+  auth: { enum: ["key", "public"], description: 'As a call with a key (the default; its label is "preview") or as a call without a key.' },
+  origin: { type: "string", maxLength: 200, description: "For auth public: the caller's origin, such as https://www.example.com." },
+  idempotencyKey: { type: "string", minLength: 1, maxLength: IDEMPOTENCY_MAX_CHARS },
+});
+
+async function simulateInbound(sup: ReturnType<typeof previewSupervisor>, plugin: string, a: Record<string, unknown>) {
+  const path = typeof a.path === "string" && a.path !== "" ? a.path : "/";
+  const query = parseQuery(new URLSearchParams((a.query ?? {}) as Record<string, string>).toString());
+  const body = (a.body ?? null) as JsonValue;
+  const problem = !inboundTarget(`${INBOUND_PATH}${plugin}${path === "/" ? "" : path}`) ? "path must start with / and use only the characters of a web address" : !query ? "query has too many names or too long a value" : !jsonWithin(body) || JSON.stringify(body).length > INBOUND_BODY_MAX_BYTES ? "body is larger than the endpoint takes (16 KiB, objects of at most 50 names, texts of at most 5,000 characters, 8 levels deep)" : null;
+  if (problem) throw new ToolError("input.invalid", `The simulated call would be refused before the plugin runs: ${problem}.`);
+  const isPublic = a.auth === "public";
+  if (isPublic && (typeof a.origin !== "string" || originProblem(a.origin))) throw new ToolError("input.invalid", "A call without a key needs origin, such as https://www.example.com.");
+  const method = a.method === "GET" ? "GET" : "POST";
+  const req: InboundRequest = {
+    method,
+    path,
+    query: query!,
+    contentType: method === "POST" && body !== null ? "application/json" : null,
+    body: method === "POST" ? body : null,
+    auth: isPublic ? { kind: "public", origin: a.origin as string } : { kind: "key", label: "preview" },
+    ...(typeof a.idempotencyKey === "string" && !isPublic ? { idempotencyKey: a.idempotencyKey } : {}),
+    client: null,
+  };
+  const out = await sup.callInbound(req, INBOUND_TIMEOUT_MS);
+  if (out.ok) return { status: out.status, body: untrustedData(JSON.parse(out.body), "plugin"), ms: out.ms };
+  const code = out.reason === "unreachable" ? "not_found" : out.reason === "input" ? "bad_request" : out.reason === "timeout" ? "gateway_timeout" : "bad_gateway";
+  // The caller would see only { error: code }; the detail is what the
+  // plugin log keeps.
+  return { status: INBOUND_REFUSALS[code], body: { error: code }, logged: untrustedText(out.detail, "plugin") };
+}
+
 async function ownPreview(ctx: ToolContext, previewId: unknown) {
   if (!isPreviewId(previewId)) throw new ToolError("preview.unknown", "No such preview.");
   const sup = previewSupervisor(ctx.env, previewId);
@@ -614,10 +657,10 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "preview_plugin",
-    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action.`,
+    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action. With inbound (a plugin with manifest inbound), it also simulates one call from outside to the inbound action and returns the answer the caller would get; preview_call_action takes inbound too.`,
     access: OWNER_MARKETER,
     effect: "preview",
-    inputSchema: obj({ bundle: bundleSchema }, ["bundle"]),
+    inputSchema: obj({ bundle: bundleSchema, inbound: inboundSimSchema() }, ["bundle"]),
     handler: async (a, ctx) => {
       const bundle = a.bundle as Bundle;
       const report = validateBundle(bundle);
@@ -652,28 +695,41 @@ export const MCP_TOOLS: McpTool[] = [
         await releasePreview(ctx.env, previewId);
         throw new ToolError("preview.failed", "The preview could not be installed.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { errors: bundleErrors(r.errors as BundleError[]) } : {}) });
       }
+      const sup = previewSupervisor(ctx.env, previewId);
+      const ui = await uiSummary(ctx, previewId, bundle);
+      const effects = await sup.previewEffects(0);
+      const inbound = a.inbound ? await simulateInbound(sup, r.name, a.inbound as Record<string, unknown>) : undefined;
+      const after = inbound ? await sup.previewEffects(effects.length ? effects[effects.length - 1].seq : 0) : [];
       return {
         previewId,
         expiresAt: r.expiresAt,
         plugin: r.name,
         version: ver(r.version),
         appliedMigrations: r.appliedMigrations,
-        ui: await uiSummary(ctx, previewId, bundle),
-        effects: effectsView(await previewSupervisor(ctx.env, previewId).previewEffects(0)),
+        ui,
+        effects: effectsView(effects),
+        ...(inbound ? { inbound: { ...inbound, effects: effectsView(after) } } : {}),
         note: "This is a preview only. Nothing is installed; use request_install to ask for sign-off.",
       };
     },
   },
   {
     name: "preview_call_action",
-    description: "Run one action of a plugin preview, as a person would from its UI. Returns the action's result and the effects it would have had (contact writes, events, messages waiting for approval), none of which really happened.",
+    description:
+      "Run one action of a plugin preview, as a person would from its UI, or with inbound in place of action, one call from outside to its inbound action (issue #341), with the answer the caller would get. Returns the result and the effects it would have had (contact writes, events, messages waiting for approval), none of which really happened.",
     access: OWNER_MARKETER,
     effect: "preview",
-    inputSchema: obj({ previewId: { type: "string", minLength: 36, maxLength: 36 }, action: { type: "string", minLength: 1, maxLength: 48 }, input: { type: "object" } }, ["previewId", "action"]),
+    inputSchema: obj({ previewId: { type: "string", minLength: 36, maxLength: 36 }, action: { type: "string", minLength: 1, maxLength: 48 }, input: { type: "object" }, inbound: inboundSimSchema() }, ["previewId"]),
     handler: async (a, ctx) => {
       const sup = await ownPreview(ctx, a.previewId);
       const before = await sup.previewEffects(0);
       const lastSeq = before.length ? before[before.length - 1].seq : 0;
+      if ((a.action === undefined) === (a.inbound === undefined)) throw new ToolError("input.invalid", "Give exactly one of action and inbound.");
+      if (a.inbound) {
+        const info = await sup.installed();
+        const out = await simulateInbound(sup, info?.name ?? "", a.inbound as Record<string, unknown>);
+        return { inbound: out, effects: effectsView(await sup.previewEffects(lastSeq)) };
+      }
       const r = await sup.callAction(a.action as string, a.input ?? {}, { origin: "mcp", actor: { userId: ctx.user.id, role: ctx.user.role } });
       if (!r.ok) throw new ToolError(r.status === 400 ? "input.invalid" : r.status === 404 ? "action.unknown" : r.status === 403 ? "action.forbidden" : "preview.failed", "The action was refused.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { issues: untrustedData(r.errors, "plugin") } : {}) });
       return { result: untrustedData(r.result, "plugin"), effects: effectsView(await sup.previewEffects(lastSeq)) };

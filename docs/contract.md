@@ -60,6 +60,7 @@ Required: `contractVersion`, `name`, `displayName`, `version`, `description`, `a
 | `crons` | `name`, a five-field UTC `schedule` (numbers only), `description`. At most 8. |
 | `actions` | Every action the plugin offers (section 8). At most 64. |
 | `workflows` | Follow-up sequences: a `name` and `steps`, each `{ "sleep": "24 hours" }` (at most 365 days, else `manifest.workflow-sleep`), `{ "sleepFrom": "<input property>" }` or `{ "call": "<command action>" }`. At most 16, each up to 32 steps. Added since 0.7 (issue #316): `sleepFrom` waits for the duration (`"2 hours"`) or until the ISO-8601 time (`"2026-12-24T09:00:00Z"`) the run's input holds in that property, cut to 365 days (a time already past waits one second); `WORKFLOWS.start` refuses an input whose property holds neither. A call whose action declares `_prev` in its `inputSchema` gets the result of the call before as `_prev`; a result over 65,536 characters as JSON is not passed on, and the run fails before that action. A workflow never waits for an approval; a call that sends gets its own ticket. docs/kernel.md section 10. |
+| `inbound` | `{ action, public? }` (added since 0.7, issue #341): the one action that answers calls from outside at `/_os/h/<name>/<rest>` (section 7b). Needs `inbound.receive`, and the scope needs it. `public: true` lets an Owner turn on calls without a key from listed websites. No workflow step may call the action, and nothing but a call from outside runs it. |
 | `contactFields` | Details the plugin keeps on contacts (below). Needs `crm.fields.write`. |
 | `media` | `{ fields?, actions? }`: details the plugin keeps on files (needs `media.fields`) and its actions on a file (below; added since 0.7). |
 | `contacts` | `{ actions? }`: the plugin's actions on a contact (below; added since 0.7). |
@@ -213,6 +214,7 @@ The consent text below is what the install and update screens show, word for wor
 - `media.import` (`MEDIA`: `import`; needs `http.allowedHosts`). **Copy files into your workspace from listed websites.** Copy images, PDFs and text files from the websites listed below into your workspace's files, within your file limits. A copied file is public only once a page or email that uses it is approved.
 - `media.write` (no stub; implies `media.read`; added since 0.7, issue #297). **Edit your files.** Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files. Needed by a `file.editor` (section 6b).
 - `gate.publish` (`GATE`: `publish`, `unpublish`; needs approval). **Publish pages on your site (with your approval).** Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts.
+- `inbound.receive` (no stub; added since 0.7, issue #341). **Receive calls from outside.** Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here.
 
 ### Core events
 
@@ -346,9 +348,20 @@ export default {
 ```
 
 - A plain object, default-exported. The kernel wraps it in its own Durable Object class and runs it as the plugin's facet. The keys of `actions`, `events` and `crons` match the manifest.
-- `ctx.env` holds the granted stubs; `ctx.sql` is the plugin's own SQLite database; `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`); `ctx.actor` is the signed-in user when there is one.
+- `ctx.env` holds the granted stubs; `ctx.sql` is the plugin's own SQLite database; `ctx.origin` says where the call came from (`ui`, `mcp`, `workflow`, `cron`, `event`, `approval`, `inbound`); `ctx.actor` is the signed-in user when there is one.
 - `ctx.env` is minted for one call. Await every stub call before the handler returns, and never keep a stub for later; the kernel refuses a stub whose call has ended. A call may use its stubs for at most 5 minutes.
 - `approvalDecided` is called when a ticket this plugin caused is decided. An approved ticket can still fail when the kernel performs it: check `result.value.ok`, not only the state.
+
+## 7b. Calls from outside (added since 0.7, issue #341)
+
+A plugin with `inbound` and `inbound.receive` answers `GET` and `POST` at `/_os/h/<name>/<rest>` on the public site. The kernel decides everything before the plugin runs; the plugin decides what a call means.
+
+- **Who may call.** A key an Owner made for this plugin, sent as `Authorization: Bearer <key>`, checked in constant time; or, only when the manifest says `public: true` and an Owner turned it on with a list of websites, a browser on one of those origins (CORS answers only them). Anything else is `401` and the plugin does not run. A request with any `Authorization` header is a key call, never a public one.
+- **What the action gets** (`InboundRequest`): `{ method, path, query, contentType, body, auth, idempotencyKey?, client }`. `auth` is `{ kind: "key", label }` or `{ kind: "public", origin }`; the plugin never sees the key, cookies or the `Authorization` header. `body` is parsed JSON, URL-encoded or multipart fields (at most 16 KiB, 50 names per object, values of at most 5,000 characters, JSON nested at most 8 deep), or `null`; another content type is `415`. `client` is a per-deploy HMAC of the caller's address, or `null`.
+- **What it answers** (`InboundAnswer`): `{ status?, body? }`, status 200 to 499 (default 200), a JSON body of at most 16 KiB; nothing returned is `200 null`. It is served as `application/json` with `no-store` and `nosniff`, never with cookies. An error, another shape or more than 10 seconds is a fixed `502` or `504` with no detail; the detail is in the plugin log.
+- **Limits.** A key: 60 a minute and 5,000 a day. Without a key: 10 a minute per client and 1,000 a day per plugin. A deploy-wide daily cap on top. A refused call is `429` with `Retry-After`, and the Owners get one notice a day.
+- **Idempotency-Key** (key calls, at most 100 characters): a repeat within 24 hours gets the stored answer with `Idempotent-Replayed: true`, and the action does not run again. A failed call is not kept.
+- The call runs as the system principal `inbound` (`ctx.origin` is `inbound`, no `ctx.actor`) with only the plugin's scopes. Each call is in the plugin log (method, path, status, time, key label), never its body. `preview_plugin` and `preview_call_action` take `inbound` to simulate one.
 
 ## 8. Actions and MCP
 
@@ -396,6 +409,7 @@ Issue #261, additions only, so `contractVersion` stays `"0.7"`: every bundle tha
 - Issue #296, optional, so every valid bundle stays valid: the manifest field `experiences` and the bundle files `experiences/<id>.js` (sections 2 and 6b), the `ExperienceApi` types, and the warning `experience.sensitive-input`. A kernel without this addition refuses a bundle that uses them.
 - Issue #297, optional, so every valid bundle stays valid: the experience mounts `file.editor` and `contact.editor`, the scope `media.write` (section 4), and the channel's `saveFile`, `updateContact` and `mergeContacts` (section 6b). File versions: a file's `version`, and `publicPath` is `/_os/m/<id>/v<n>/<name>` (section 5). A kernel without this addition refuses a bundle that uses them.
 - Issue #277, optional, so every valid bundle and theme stays valid: the theme's `mode`, `warning`, `canvas` and `borderStrong` colours, `buttons.primary`, `density`, `tracking`, `numbers` and `radiusSmall` (section 3), and the `--os-*` variables they set in every View frame. A kernel of v0.10.0 or earlier refuses a theme that uses them (an unknown theme field).
+- Issue #341, optional, so every valid bundle stays valid: the manifest field `inbound`, the scope `inbound.receive` (sections 3 and 4), calls from outside at `/_os/h/<name>/<rest>` (section 7b), the types `InboundRequest` and `InboundAnswer`, and `ctx.origin` `inbound`. A kernel without this addition refuses a bundle that uses them.
 
 ### What 0.7 adds
 

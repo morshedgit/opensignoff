@@ -521,6 +521,16 @@
       "requiresApproval": false,
       "title": "Edit your files",
       "consent": "Save new versions of your files from its editors, when an Owner or a Marketer opens a file with it and saves. A file nothing uses is changed in place; a file that a page or an email uses keeps the version that was approved, and the new version goes out only after a new sign-off. It cannot delete files or publish anything. Includes seeing your files."
+    },
+    {
+      "name": "inbound.receive",
+      "binding": null,
+      "methods": [],
+      "implies": [],
+      "effect": "write",
+      "requiresApproval": false,
+      "title": "Receive calls from outside",
+      "consent": "Receive calls from outside systems, such as your website or other services, and answer them. A call needs a key you create for this plugin, unless you turn on calls without a key from websites you list. What a call sends is the caller's data: the plugin decides what it means, with only the permissions listed here."
     }
   ]
 }

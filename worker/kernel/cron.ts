@@ -14,6 +14,7 @@ import type { KernelEnv } from "./env.ts";
 import { pruneLinks } from "./engagement.ts";
 import { prunePluginLog } from "./events.ts";
 import { purgeFormCounters } from "./forms.ts";
+import { purgeInboundAnswers } from "./inbound.ts";
 import { purgeExpired } from "./identity.ts";
 import { purgeSendCounters } from "./send-limits.ts";
 import { deliverSends } from "./sends.ts";
@@ -30,6 +31,8 @@ export function runKernelCron(controller: ScheduledController, env: KernelEnv, c
   ctx.waitUntil(purgeExpired(env).catch((err) => console.error(`purge failed: ${err}`)));
   ctx.waitUntil(prunePluginLog(env).catch((err) => console.error(`log prune failed: ${err}`)));
   ctx.waitUntil(purgeFormCounters(env).catch((err) => console.error(`form counter purge failed: ${err}`)));
+  // Issue #341: answers kept for Idempotency-Key repeats, past 24 hours.
+  ctx.waitUntil(purgeInboundAnswers(env).catch((err) => console.error(`inbound answer purge failed: ${err}`)));
   // Each recipient is claimed before it is sent, so overlapping runs never
   // send one twice; a run sends for about 50 seconds at most.
   ctx.waitUntil(deliverSends(env).catch((err) => console.error(`sends failed: ${err}`)));

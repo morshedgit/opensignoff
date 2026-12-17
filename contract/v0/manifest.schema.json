@@ -91,7 +91,8 @@
           "media.read",
           "media.import",
           "media.fields",
-          "media.write"
+          "media.write",
+          "inbound.receive"
         ]
       }
     },
@@ -241,6 +242,23 @@
             "minLength": 1,
             "maxLength": 200
           }
+        }
+      }
+    },
+    "inbound": {
+      "description": "Added since 0.7 (issue #341): the plugin answers calls from outside at /_os/h/<name>/<rest> on the business site. action names one of its actions, which gets the request ({ method, path, query, contentType, body, auth, idempotencyKey?, client }) as input and returns { status?, body? }. public: true lets an Owner allow calls without a key from origins they list. Needs the scope inbound.receive.",
+      "type": "object",
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/identifier"
+        },
+        "public": {
+          "description": "Calls without a key may be turned on by an Owner, from the origins they list. The plugin must treat every such call as untrusted.",
+          "type": "boolean"
         }
       }
     },

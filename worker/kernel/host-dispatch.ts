@@ -7,8 +7,8 @@
 //     API under /api, the MCP server at /mcp and the shell's files at / and
 //     /_os/app/*. Anything else is a plain 404, never a site page;
 //   - the public host (the host of OS_PUBLIC_ORIGIN, and OS_PUBLIC_ALIASES):
-//     /_os/m/*, /_os/f/*, /_os/u/*, /_os/c/*, /_os/o/* and /_os/p/* go to the public app (the public router, with
-//     Cookie and Authorization deleted first); any other /_os path is 404;
+//     /_os/m/*, /_os/f/*, /_os/u/*, /_os/c/*, /_os/o/*, /_os/p/* and /_os/h/* go to the public app (the public router, with
+//     Cookie and Authorization deleted first, except Authorization on /_os/h/); any other /_os path is 404;
 //     everything else is the site's, and a site 404 for GET or HEAD of a
 //     valid page path asks the public router before it goes back;
 //   - the app host with a trailing dot: a plain 404 for everything;
@@ -100,12 +100,13 @@ export const PUBLIC_HOST_ROUTES = [
   { method: "ALL", path: "/_os/c/*", serves: "the public router: a tracked link in an email" },
   { method: "ALL", path: "/_os/o/*", serves: "the public router: the open image in an HTML email" },
   { method: "ALL", path: "/_os/p/*", serves: "the public router: signed provider events" },
+  { method: "ALL", path: "/_os/h/*", serves: "the public router: a call from outside to a plugin (Authorization kept for the key check)" },
 ] as const;
 
 // The kernel's public paths on the public host (the route table above).
 // scripts/embed.unit.test.ts checks them against the public router's own
 // table (public-routes.ts).
-export const PUBLIC_PREFIXES = ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/"] as const;
+export const PUBLIC_PREFIXES = ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/"] as const;
 
 const PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 export const NOT_FOUND_TEXT = "Not found.\n";
@@ -230,10 +231,13 @@ export function isReserved(pathname: string): boolean {
 // it. The URL parser has already removed "." and ".." segments.
 const SHELL_PATH = /^\/_os\/app\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]*$/;
 
+// Issue #341: a call to a plugin's inbound endpoint (/_os/h/) keeps its
+// Authorization header, which the public router lifts out for the kernel's
+// key check (public-site.ts servePublic); every other request loses it.
 function stripCredentials(request: Request): Request {
   const headers = new Headers(request.headers);
   headers.delete("cookie");
-  headers.delete("authorization");
+  if (!new URL(request.url).pathname.startsWith("/_os/h/")) headers.delete("authorization");
   return new Request(request, { headers });
 }
 
@@ -313,6 +317,7 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
   pub.all("/_os/c/*", toPublic);
   pub.all("/_os/o/*", toPublic);
   pub.all("/_os/p/*", toPublic);
+  pub.all("/_os/h/*", toPublic);
   pub.notFound(() => notFound());
   pub.onError((err) => {
     console.error(`opensignoff public: ${errorText(err)}`);

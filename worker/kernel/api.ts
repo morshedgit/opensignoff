@@ -68,6 +68,7 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
+import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { DECLARED_TEXT, listSenders, requestSender, SenderInputError, sendersFor } from "./senders.ts";
@@ -763,6 +764,71 @@ route("DELETE", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
   if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const removed = await deleteSecret(c.env, name, c.req.param("credential")!);
   return removed ? c.json({ ok: true }) : apiError(404, "credential.unknown", "No key is connected under this name.");
+});
+
+// ---------------------------------------------------------------------------
+// Calls from outside (issue #341, inbound.ts): an Owner creates and revokes a
+// plugin's keys and turns calls without a key on or off. A key is shown once,
+// in the answer that creates it, and never again.
+// ---------------------------------------------------------------------------
+
+async function inboundOf(c: C, name: string): Promise<{ action: string; public: boolean } | null | undefined> {
+  const inst = await installedBundle(c, name);
+  if (!inst) return undefined;
+  const m = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { inbound?: { action: string; public?: boolean }; scopes?: string[] };
+  return m.inbound && effectiveScopes(m.scopes ?? []).includes("inbound.receive") ?{ action: m.inbound.action, public: m.inbound.public === true } : null;
+}
+const NOT_INBOUND = "This plugin does not take calls from outside: its manifest declares no inbound action with the permission inbound.receive.";
+
+route("GET", "/plugins/:name/inbound", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  const decl = await inboundOf(c, name);
+  if (decl === undefined) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const origin = publicOrigin(c.env);
+  return c.json({
+    declared: decl,
+    endpoint: decl && origin ? `${origin}${INBOUND_PATH}${name}` : null,
+    keys: await listKeys(c.env, name),
+    public: await publicSetting(c.env, name),
+  });
+});
+
+route("POST", "/plugins/:name/inbound/keys", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  const decl = await inboundOf(c, name);
+  if (decl === undefined) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  if (decl === null) return apiError(409, "inbound.undeclared", NOT_INBOUND);
+  try {
+    const made = await createKey(c.env, name, c.get("body").label, { userId: c.get("user").id });
+    return c.json(made, 201);
+  } catch (err) {
+    if (err instanceof InboundInputError) return apiError(400, "input.invalid", err.message);
+    if (err instanceof VaultInputError) return apiError(400, "input.invalid", err.message);
+    return apiError(503, "vault.unavailable", "The key could not be kept: the vault is not available.");
+  }
+});
+
+route("DELETE", "/plugins/:name/inbound/keys/:id", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  if (!PLUGIN_NAME.test(name)) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  const removed = await revokeKey(c.env, name, c.req.param("id")!);
+  return removed ? c.json({ ok: true }) : apiError(404, "key.unknown", "No such key for this plugin, or it was already revoked.");
+});
+
+route("POST", "/plugins/:name/inbound/public", OWNER, async (c) => {
+  const name = c.req.param("name")!;
+  const decl = await inboundOf(c, name);
+  if (decl === undefined) return apiError(404, "plugin.unknown", "This plugin is not installed.");
+  if (decl === null) return apiError(409, "inbound.undeclared", NOT_INBOUND);
+  const { enabled, origins } = c.get("body");
+  if (typeof enabled !== "boolean") return apiError(400, "input.invalid", "enabled must be true or false.");
+  if (enabled && !decl.public) return apiError(409, "inbound.not-public", "This plugin's manifest does not allow calls without a key (inbound.public), so they cannot be turned on.");
+  try {
+    return c.json({ public: await setPublic(c.env, name, enabled, origins ?? [], { userId: c.get("user").id }) });
+  } catch (err) {
+    if (err instanceof InboundInputError) return apiError(400, "input.invalid", err.message);
+    throw err;
+  }
 });
 
 // ---------------------------------------------------------------------------

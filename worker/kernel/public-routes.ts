@@ -7,10 +7,10 @@
 // - "content": it serves something a reader opens (a published page, a
 //   file). A link to it in an email is tracked like any other link.
 // - "control": it acts (an unsubscribe, a click redirect, the open image, a form post,
-//   provider events). A link to it is never tracked (issue #335): the
+//   provider events, a call to a plugin). A link to it is never tracked (issue #335): the
 //   kernel's own control links go as written.
 
-export type PublicRoute = { method: "GET" | "POST"; path: string; serves: string; link: "content" | "control" };
+export type PublicRoute = { method: "GET" | "POST" | "OPTIONS"; path: string; serves: string; link: "content" | "control" };
 
 // HEAD is answered by Hono from the GET handler (same status and headers,
 // no body).
@@ -22,6 +22,9 @@ export const PUBLIC_ROUTES: PublicRoute[] = [
   { method: "GET", path: "/_os/c/:token", serves: "a tracked link in an email: records the click and redirects to the link that was sent", link: "control" },
   { method: "GET", path: "/_os/o/:token", serves: "the open image in an HTML email: records the open and answers a 1x1 transparent image", link: "control" },
   { method: "POST", path: "/_os/p/:provider", serves: "signed events from an email provider (bounces, complaints, deliveries and opens)", link: "control" },
+  { method: "GET", path: "/_os/h/*", serves: "a call from outside to a plugin's inbound action (issue #341)", link: "control" },
+  { method: "POST", path: "/_os/h/*", serves: "a call from outside to a plugin's inbound action (issue #341)", link: "control" },
+  { method: "OPTIONS", path: "/_os/h/*", serves: "the CORS preflight of a call without a key to a plugin's inbound action", link: "control" },
   { method: "GET", path: "/*", serves: "the published page at exactly this path", link: "content" },
 ];
 

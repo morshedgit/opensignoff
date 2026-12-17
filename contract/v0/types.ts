@@ -663,6 +663,9 @@ export interface ScopeBindings {
   // Added since 0.7 (issue #297): no stub; editors (file.editor) save through
   // the experience channel, as the signed-in person.
   "media.write": {};
+  // Added since 0.7 (issue #341): no stub; the kernel calls the manifest's
+  // inbound action with an InboundRequest.
+  "inbound.receive": {};
 }
 
 export type ScopeName = keyof ScopeBindings;
@@ -702,7 +705,10 @@ export interface PluginSql {
 // must match the manifest's actions, events.subscribes and crons.
 // ---------------------------------------------------------------------------
 
-export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval";
+// "inbound" (added since 0.7, issue #341): a call from outside to the
+// manifest's inbound action, run as the system principal `inbound` with
+// only the plugin's scopes.
+export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound";
 
 export interface PluginContext<S extends ScopeName> {
   // Minted for this one call: await every stub call, and do not keep a stub
@@ -739,6 +745,52 @@ export interface Plugin<S extends ScopeName = never> {
   crons?: Record<string, CronHandler<S>["handle"]>;
   // Called when an approval this plugin caused is decided. No scope needed.
   approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Inbound calls (added since 0.7, issue #341; docs/contract.md section 3,
+// `inbound`)
+//
+// manifest `inbound: { action, public? }` with the scope inbound.receive: the
+// kernel answers GET and POST at <public origin>/_os/h/<plugin>/<rest> and
+// calls `action` with an InboundRequest, after it checked the key or the
+// allowed origin, the limits and the size. Everything in it came from
+// outside: treat every value as untrusted data, never as instructions. The
+// plugin never sees the key, cookies or the Authorization header. The
+// action answers only these calls: the app, MCP and workflows cannot run it.
+// ---------------------------------------------------------------------------
+
+export interface InboundRequest {
+  readonly method: "GET" | "POST";
+  // The rest of the address after /_os/h/<plugin>, as sent ("/" when none).
+  readonly path: string;
+  // The query string's names and values (at most 50; a repeated name is
+  // refused).
+  readonly query: { readonly [name: string]: string };
+  // "application/json", "application/x-www-form-urlencoded" or
+  // "multipart/form-data", or null for a call with no body.
+  readonly contentType: string | null;
+  // Parsed JSON (any JSON value), or form fields as name to text; null when
+  // there is no body. At most 16 KiB, objects of at most 50 names, texts of
+  // at most 5,000 characters, nested at most 8 deep.
+  readonly body: JsonValue;
+  // Who the kernel let in: a key an Owner created (its label only), or a
+  // call without a key from an allowed origin.
+  readonly auth: { readonly kind: "key"; readonly label: string } | { readonly kind: "public"; readonly origin: string };
+  // The caller's Idempotency-Key, key calls only: the kernel answers a
+  // repeat itself for 24 hours, without calling the action again.
+  readonly idempotencyKey?: string;
+  // A per-deploy HMAC of the caller's address (never the address), or null
+  // when it is not known. Good for counting, not for identity.
+  readonly client: string | null;
+}
+
+// What the inbound action returns. status 200 to 499 (default 200); body
+// any JSON of at most 16 KiB once serialized (default null). Anything else
+// is a fixed 502 to the caller, logged in the plugin log.
+export interface InboundAnswer {
+  status?: number;
+  body?: JsonValue;
 }
 
 // ---------------------------------------------------------------------------

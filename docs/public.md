@@ -48,12 +48,12 @@ In embedded mode the kernel and the site are one Worker, and a dispatcher sends 
 
 ## 3. Which paths the site forwards
 
-- **`/_os/*`, always.** Form posts, public images, unsubscribe links, tracked email links and provider events. The prefix is reserved: no page path can hold `_`.
+- **`/_os/*`, always.** Form posts, public images, unsubscribe links, tracked email links, provider events and calls from outside to plugins. The prefix is reserved: no page path can hold `_`.
 - **Published page paths, such as `/spring-open-day`.** The site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back. So the business's own pages always win: a plugin can never shadow `/login` or `/checkout`. A site that never answers `404` (a single-page app) forwards a fixed prefix instead, such as `/p/*`.
 
-**The snippet** (docs/deploy.md section 8): if the path starts with `/_os/`, forward it; otherwise run the site's own handler and forward its `GET` or `HEAD` 404s; before forwarding, copy the request and delete `Cookie` and `Authorization`. The site adds one binding: `{ "binding": "SIGNOFF", "service": "<the opensignoff Worker>", "entrypoint": "PublicSite" }`. Both Workers must be in the same Cloudflare account.
+**The snippet** (docs/deploy.md section 8): if the path starts with `/_os/`, forward it; otherwise run the site's own handler and forward its `GET` or `HEAD` 404s; before forwarding, copy the request and delete `Cookie`, and `Authorization` except on `/_os/h/` (calls from outside, section 8). The site adds one binding: `{ "binding": "SIGNOFF", "service": "<the opensignoff Worker>", "entrypoint": "PublicSite" }`. Both Workers must be in the same Cloudflare account.
 
-The kernel does not trust the snippet: `PublicSite` drops `Cookie` and `Authorization` before any handler runs, never logs them, and removes any `Set-Cookie` from its answers. Visitors get no cookie from opensignoff.
+The kernel does not trust the snippet: `PublicSite` drops `Cookie` and `Authorization` before any handler runs (on `/_os/h/` it hands the `Authorization` value to the inbound handler alone, section 8), never logs them, and removes any `Set-Cookie` from its answers. Visitors get no cookie from opensignoff.
 
 ## 4. Page content
 
@@ -137,9 +137,12 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 | `GET /_os/c/:token` | a tracked link in an email: records the click and answers `302` to the link that was sent, with no referrer (docs/kernel.md section 31) |
 | `GET /_os/o/:token` | the open image in an HTML email: records the open and always answers a 1x1 transparent image (docs/kernel.md section 31) |
 | `POST /_os/p/:provider` | signed provider events (docs/kernel.md section 19) |
+| `GET`, `POST`, `OPTIONS /_os/h/:plugin/*` | a call from outside to a plugin's inbound action (below; docs/kernel.md section 32) |
 | `GET /*` | the published page at exactly this path |
 
 `HEAD` is answered from the `GET` handler. Requests are classified on the raw URL path before any database query: a page path must be exactly a valid page path, so a different spelling (case, a trailing slash, `//`, `%`-escapes) is never mapped onto a page. Anything else is `404` with fixed plain text. An error is a fixed `500` page; the detail goes only to the Worker's log. Pages and forms need `PUBLIC_ORIGIN` to be an `https:` origin (`http:` only on localhost); without it the router serves no page and accepts no form.
+
+**Calls from outside (issue #341).** `/_os/h/<plugin>/<rest>` reaches the one action a plugin declares in `inbound`, if it holds `inbound.receive`. It is the only route that reads `Authorization`: `PublicSite` still deletes the header from the request, and hands its value to this route alone. A call needs a key an Owner made for the plugin (`Authorization: Bearer <key>`), or, when the manifest allows it and an Owner turned it on, a browser on a listed origin (CORS for that origin only). Anything else is `401` before the plugin runs. Every answer is JSON with `no-store` and `nosniff` and no cookie; errors carry a fixed code and no detail. Sizes, limits and idempotency are in docs/kernel.md section 32.
 
 ## 9. The visit and keep rules
 

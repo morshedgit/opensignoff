@@ -808,6 +808,24 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0051_track_transactional",
     statements: [`ALTER TABLE sending_settings ADD COLUMN track_transactional INTEGER NOT NULL DEFAULT 0`],
   },
+  {
+    // Issue #341: calls from outside to a plugin's inbound action
+    // (inbound.ts). inbound_keys: the keys an Owner created per plugin, the
+    // secret itself in the vault (owner _kernel, name inbound:<plugin>:<id>);
+    // a revoked key's row and secret are deleted. inbound_public: calls
+    // without a key, on or off, and the origins allowed. inbound_answers:
+    // the answer to a key call with an Idempotency-Key, kept 24 hours
+    // ('running' while the action runs, so a repeat cannot run it twice).
+    // The limits count in form_counters, under keys starting with "h".
+    name: "0052_inbound",
+    statements: [
+      `CREATE TABLE inbound_keys (id TEXT PRIMARY KEY, plugin TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, last_used_at TEXT)`,
+      `CREATE INDEX inbound_keys_plugin ON inbound_keys (plugin)`,
+      `CREATE TABLE inbound_public (plugin TEXT PRIMARY KEY, enabled INTEGER NOT NULL, origins TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
+      `CREATE TABLE inbound_answers (plugin TEXT NOT NULL, key_id TEXT NOT NULL, idem_key TEXT NOT NULL, state TEXT NOT NULL, status INTEGER, body TEXT, expires_at INTEGER NOT NULL, PRIMARY KEY (plugin, key_id, idem_key))`,
+      `CREATE INDEX inbound_answers_expires ON inbound_answers (expires_at)`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names
