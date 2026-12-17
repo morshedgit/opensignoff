@@ -75,7 +75,7 @@ The Catalog tab shows each plugin's "Works with" (installed or not, required or 
 
 Open a pull request that adds `catalog/<name>/` with the files above. The review rules:
 
-1. **Generic.** It solves a need many small businesses share. No business data: no real names, domains, email addresses, phone numbers, brands, customer data, or ids of a workspace's files, things or contacts. Examples use `example.com` (or `example.org`, `example.net`, `example.test`). Public image hosts such as unsplash.com and pexels.com, and public APIs such as Google's (`*.googleapis.com`), are fine in `allowedHosts`.
+1. **Generic.** It solves a need many small businesses share. No business data: no real names, domains, email addresses, phone numbers, brands, customer data, or ids of a workspace's files, things or contacts. Examples use `example.com` (or `example.org`, `example.net`, `example.test`). Public image hosts such as unsplash.com and pexels.com, and Google's Drive API and token hosts (`www.googleapis.com`, `oauth2.googleapis.com`), are fine in `allowedHosts`.
 2. **Nothing special.** It passes `validate` for the current contract and uses nothing a generated plugin couldn't: no kernel change made for it, no trusted tier.
 3. **Narrow permissions.** Every scope is one the plugin needs. The README names each scope in backticks with why it is needed.
 4. **The README** starts with `# <Display name>` and a paragraph on what the plugin does. It has a `## Permissions` section and a `## What it sends or publishes` section, which says what goes out and that it waits for a sign-off (or "Nothing").

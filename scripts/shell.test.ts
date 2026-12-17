@@ -2816,8 +2816,10 @@ describe("uninstall and kept data (issue #166)", () => {
   test("an Owner connects a plugin's keys: a secret, or an OAuth 2.0 client's id, secret and refresh token", async () => {
     const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
     const creds = [
-      { name: "google", description: "A Google OAuth client.", hosts: ["www.googleapis.com"], sentAs: "authorization: Bearer <credential google>", oauth2: { tokenUrl: "https://oauth2.googleapis.com/token" }, connected: false },
-      { name: "partner", description: "Partner key.", hosts: ["api.example.com"], sentAs: "authorization: Bearer <credential partner>", connected: true, updatedAt: "2026-12-01T09:00:00.000Z" },
+      { name: "google", description: "A Google OAuth client.", hosts: ["www.googleapis.com"], sentAs: "authorization: Bearer <credential google>", kind: "oauth2", fields: ["clientId", "clientSecret", "refreshToken"], oauth2: { tokenUrl: "https://oauth2.googleapis.com/token" }, connected: false },
+      { name: "partner", description: "Partner key.", hosts: ["api.example.com"], sentAs: "authorization: Bearer <credential partner>", kind: "secret", fields: ["secret"], connected: true, updatedAt: "2026-12-01T09:00:00.000Z" },
+      // A kind the shell has no labels for yet: each field by its own name.
+      { name: "store", description: "Signing key.", hosts: ["s3.example.com"], sentAs: "authorization: <credential store>", kind: "other-kind", fields: ["accessKeyId", "region"], connected: false },
     ];
     const calls: unknown[] = [];
     const client = {
@@ -2840,9 +2842,11 @@ describe("uninstall and kept data (issue #166)", () => {
     view = await shell.render(parseHash("#/plugins/drive"));
     assert.match(textContent(byId(view, "form-key-drive-google")), /An OAuth 2\.0 client[\s\S]*https:\/\/oauth2\.googleapis\.com\/token/);
     assert.equal(textContent(byId(view, "key-state-google")), "not connected");
-    assert.ok(byId(view, "f-key-google-refresh-token"));
+    assert.ok(byId(view, "f-key-google-refreshToken"));
     assert.equal(byId(view, "f-key-google-secret"), undefined);
-    assert.equal(byId(view, "f-key-google-client-secret").attrs.type, "password");
+    assert.equal(byId(view, "f-key-google-clientSecret").attrs.type, "password");
+    assert.match(textContent(byId(view, "form-key-drive-store")), /accessKeyId[\s\S]*region/);
+    assert.ok(byId(view, "f-key-store-region"));
     assert.match(textContent(byId(view, "key-state-partner")), /^connected/);
     await byId(view, "form-key-drive-google").on.submit!({ clientId: "id-1", clientSecret: "s-1", refreshToken: "r-1" });
     view = await shell.render(parseHash("#/plugins/drive"));

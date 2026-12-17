@@ -57,7 +57,7 @@ describe("the catalog folder", () => {
     // Addresses only on example domains; no ids of a workspace's files,
     // things or contacts; web addresses only on hosts anyone may use
     // (public services such as Google's APIs and its developer consoles).
-    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.gstatic\.com|([a-z0-9-]+\.)?googleapis\.com|(developers|console\.cloud)\.google\.com|www\.w3\.org|github\.com)$/;
+    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|(www|oauth2)\.googleapis\.com|(developers|console\.cloud)\.google\.com|www\.w3\.org|github\.com)$/;
     for (const c of catalog) {
       const manifest = JSON.parse(c.bundle["manifest.json"]);
       assert.deepEqual(manifest.author, { name: "opensignoff catalog", url: "https://github.com/morshedgit/opensignoff" }, c.name);

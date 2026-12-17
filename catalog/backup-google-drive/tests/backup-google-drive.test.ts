@@ -31,11 +31,11 @@ const KIB256 = 256 * 1024;
 // The fake Google
 // ---------------------------------------------------------------------------
 
-type DFile = { id: string; name: string; parents: string[]; mimeType: string; data: Buffer; created: number; trashed?: boolean };
+type DFile = { id: string; name: string; parents: string[]; mimeType: string; data: Buffer; created: number; trashed?: boolean; props?: Record<string, string> };
 const createdTime = (f: DFile) => new Date(Date.UTC(2026, 11, 1) + f.created * 1000).toISOString();
 const g = {
   files: new Map<string, DFile>(),
-  sessions: new Map<string, { name: string; parents: string[]; total: number; data: Buffer[]; have: number; puts: number }>(),
+  sessions: new Map<string, { name: string; parents: string[]; props?: Record<string, string>; total: number; data: Buffer[]; have: number; puts: number }>(),
   // Access tokens and when each expires.
   tokens: new Map<string, number>(),
   issued: 0,
@@ -51,6 +51,11 @@ const g = {
   partialFirst: true,
   // The next chunk PUT answers 503 once.
   failNextChunk: false,
+  // Every chunk PUT answers 308 with the same Range and takes nothing.
+  stuck: false,
+  // Queries that asked for the plugin's marker.
+  markedQueries: 0,
+  queries: 0,
   // Every Authorization header Drive got, and every request body.
   auths: new Set<string>(),
   bodies: [] as Buffer[],
@@ -68,6 +73,8 @@ function matches(f: DFile, query: string): boolean {
   if (name && f.name !== unq(name[1])) return false;
   if (mime && f.mimeType !== unq(mime[1])) return false;
   if (parent && !f.parents.includes(unq(parent[1]))) return false;
+  const mark = /appProperties has \{ key='([^']*)' and value='([^']*)' \}/.exec(query);
+  if (mark && f.props?.[mark[1]] !== mark[2]) return false;
   return true;
 }
 
@@ -107,6 +114,8 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     if (parent && !g.files.has(unq(parent[1]))) return send(res, 404, { error: { code: 404, errors: [{ reason: "notFound" }] } });
     // No orderBy (Drive then has no set order): the newest-made last but
     // one, so the plugin must sort by createdTime itself.
+    g.queries++;
+    if (query.includes("appProperties has { key='opensignoff' and value='backup' }")) g.markedQueries++;
     const all = [...g.files.values()].filter((f) => !f.trashed && matches(f, query));
     if (all.length > 1) all.push(all.splice(all.length - 2, 1)[0]);
     // Pages of 3 at most, so the plugin must follow nextPageToken.
@@ -117,7 +126,7 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
   }
   if (p === "/drive/v3/files" && req.method === "POST") {
     const meta = JSON.parse(body.toString("utf8"));
-    const f: DFile = { id: nextId("fold"), name: meta.name, parents: meta.parents ?? ["root"], mimeType: meta.mimeType, data: Buffer.alloc(0), created: ++seq };
+    const f: DFile = { id: nextId("fold"), name: meta.name, parents: meta.parents ?? ["root"], mimeType: meta.mimeType, data: Buffer.alloc(0), created: ++seq, props: meta.appProperties };
     g.files.set(f.id, f);
     return send(res, 200, { id: f.id });
   }
@@ -126,7 +135,7 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     const f = g.files.get(decodeURIComponent(one[1]));
     if (!f) return send(res, 404, { error: { code: 404, errors: [{ reason: "notFound" }] } });
     if (req.method === "GET" && url.searchParams.get("alt") === "media") return send(res, 200, f.data);
-    if (req.method === "GET") return send(res, 200, { id: f.id, trashed: f.trashed === true });
+    if (req.method === "GET") return send(res, 200, { id: f.id, trashed: f.trashed === true, appProperties: f.props ?? {} });
     if (req.method === "DELETE") {
       g.files.delete(f.id);
       return send(res, 204);
@@ -136,7 +145,7 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     const meta = JSON.parse(body.toString("utf8"));
     if (!meta.parents?.every((x: string) => g.files.has(x))) return send(res, 404, { error: { code: 404, errors: [{ reason: "notFound" }] } });
     const id = nextId("up");
-    g.sessions.set(id, { name: meta.name, parents: meta.parents, total: Number(req.headers["x-upload-content-length"]), data: [], have: 0, puts: 0 });
+    g.sessions.set(id, { name: meta.name, parents: meta.parents, props: meta.appProperties, total: Number(req.headers["x-upload-content-length"]), data: [], have: 0, puts: 0 });
     return send(res, 200, undefined, { location: `https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=${id}` });
   }
   if (p === "/upload/drive/v3/files" && req.method === "PUT") {
@@ -150,6 +159,10 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     const last = Number(m[2]) + 1 === s.total;
     if (!last && body.length % KIB256 !== 0) return send(res, 400, { error: { code: 400, errors: [{ reason: "chunkSize" }] } });
     if (Number(m[1]) !== s.have) return progress();
+    if (g.stuck) {
+      s.puts++;
+      return progress();
+    }
     s.puts++;
     g.putSizes.push(body.length);
     if (g.failNextChunk) {
@@ -164,7 +177,7 @@ function driveApi(req: IncomingMessage, body: Buffer, res: ServerResponse) {
     s.data.push(body.subarray(0, take));
     s.have += take;
     if (s.have < s.total) return progress();
-    const f: DFile = { id: nextId("file"), name: s.name, parents: s.parents, mimeType: "application/octet-stream", data: Buffer.concat(s.data), created: ++seq };
+    const f: DFile = { id: nextId("file"), name: s.name, parents: s.parents, mimeType: "application/octet-stream", data: Buffer.concat(s.data), created: ++seq, props: s.props };
     g.files.set(f.id, f);
     g.chunks.set(s.name, { puts: s.puts, size: s.total });
     return send(res, 200, { id: f.id, name: f.name });
@@ -193,7 +206,8 @@ const inFolder = () => {
   const f = folders()[0];
   return f ? [...g.files.values()].filter((x) => x.parents.includes(f.id)) : [];
 };
-const backupIds = () => [...new Set(inFolder().map((f) => f.name.split("/")[0]))].sort();
+// The backups of the plugin's own files (with its marker).
+const backupIds = () => [...new Set(inFolder().filter((f) => f.props?.opensignoff === "backup").map((f) => f.name.split("/")[0]))].sort();
 
 async function driveRuns(k: Started) {
   const r = await k.post("/test/backups/drive", {});
@@ -283,7 +297,7 @@ describe("backup-google-drive", () => {
     assert.equal((await connect(t.A, t.owner)).status, 200);
     const listed = await t.A.get(`/plugins/${NAME}/credentials`, t.owner);
     assert.equal(listed.status, 200);
-    assert.deepEqual(listed.body.credentials.map((c: any) => [c.name, c.connected, c.oauth2?.tokenUrl]), [["google", true, "https://oauth2.googleapis.com/token"]]);
+    assert.deepEqual(listed.body.credentials.map((c: any) => [c.name, c.kind, c.fields, c.connected, c.oauth2?.tokenUrl]), [["google", "oauth2", ["clientId", "clientSecret", "refreshToken"], true, "https://oauth2.googleapis.com/token"]]);
     const rows = (await t.k.get("/test/vault/rows")).body.rows as Record<string, unknown>[];
     const text = JSON.stringify(listed.body) + JSON.stringify(rows);
     for (const s of [CLIENT_ID, CLIENT_SECRET, REFRESH]) assert.ok(!text.includes(s), "no part of the key in the answer or stored in clear");
@@ -308,6 +322,9 @@ describe("backup-google-drive", () => {
     assert.equal(first.selfCheck, true, "read back through get");
     firstBackup = first.backupId;
 
+    // Every file it made carries its marker, and every search asked for it.
+    for (const x of g.files.values()) assert.deepEqual(x.props, { opensignoff: "backup" }, x.name);
+    assert.equal(g.markedQueries, g.queries);
     // One folder, made by the plugin, holding the manifest and the parts.
     assert.deepEqual(folders().map((f) => f.name), [FOLDER_NAME]);
     const names = inFolder().map((f) => f.name);
@@ -360,6 +377,18 @@ describe("backup-google-drive", () => {
     const listed = await t.A.get("/backups/available", t.owner);
     assert.equal(listed.status, 200, JSON.stringify(listed.body));
     assert.deepEqual(listed.body.backups.map((b: { id: string }) => b.id).sort(), backupIds());
+    // A Drive that keeps answering the same Range: the upload gives up after
+    // its tries instead of looping, and the run fails.
+    g.stuck = true;
+    const stuck = await run(t.A, t.k, t.owner, "/backups/run", {});
+    g.stuck = false;
+    assert.equal(stuck.state, "failed", JSON.stringify(stuck));
+    assert.match(stuck.error, /kept taking none of/);
+    // Files in its folder it did not make (no marker), and another folder of
+    // the same name: never listed, read or deleted.
+    const own = folders()[0];
+    g.files.set("foreign-file", { id: "foreign-file", name: `${made()[0]}/manifest.json`, parents: [own.id], mimeType: "application/octet-stream", data: Buffer.from("not ours"), created: 0 });
+    g.files.set("foreign-folder", { id: "foreign-folder", name: FOLDER_NAME, parents: ["root"], mimeType: "application/vnd.google-apps.folder", data: Buffer.alloc(0), created: 0 });
     assert.equal((await t.A.post("/backups/settings", { keepDaily: 1, keepWeekly: 0, keepMonthly: 0, keepYearly: 0 }, t.owner)).status, 200);
     const last = await run(t.A, t.k, t.owner, "/backups/run", { selfCheck: true });
     assert.equal(last.state, "done", JSON.stringify(last));
@@ -367,8 +396,11 @@ describe("backup-google-drive", () => {
     assert.deepEqual(kept, [last.backupId], "only the newest, which is also the newest verified");
     const gone = made().filter((id) => !kept.includes(id));
     assert.ok(gone.length >= 3);
-    for (const id of gone) assert.deepEqual(inFolder().filter((f) => f.name.startsWith(`${id}/`)), [], `${id} is wholly deleted`);
+    for (const id of gone) assert.deepEqual(inFolder().filter((f) => f.props && f.name.startsWith(`${id}/`)), [], `${id} is wholly deleted`);
     assert.ok(inFolder().some((f) => f.name === `${last.backupId}/manifest.json`));
+    assert.ok(g.files.has("foreign-file") && g.files.has("foreign-folder"), "files it did not make are left alone");
+    g.files.delete("foreign-file");
+    g.files.delete("foreign-folder");
     assert.equal(folders().length, 1, "no other folder made");
     firstBackup = last.backupId;
     // The folder put in the trash in Drive: the next upload goes to a new
@@ -385,7 +417,7 @@ describe("backup-google-drive", () => {
     // An older file of the same name (Drive names are not unique, and a
     // repeated upload leaves one): get takes the newest, and the restore
     // below reads the right manifest.
-    g.files.set("file-older", { id: "file-older", name: `${firstBackup}/manifest.json`, parents: [folders()[0].id], mimeType: "application/octet-stream", data: Buffer.from("stale"), created: 0 });
+    g.files.set("file-older", { id: "file-older", name: `${firstBackup}/manifest.json`, parents: [folders()[0].id], mimeType: "application/octet-stream", data: Buffer.from("stale"), created: 0, props: { opensignoff: "backup" } });
   });
 
   test("a fresh workspace restores from the folder through the plugin", async () => {
@@ -415,9 +447,9 @@ describe("backup-google-drive", () => {
     assert.equal((await connect(t.A, t.owner, "refresh-token-revoked")).status, 200);
     const failed = await run(t.A, t.k, t.owner, "/backups/run", {});
     assert.equal(failed.state, "failed", JSON.stringify(failed));
-    assert.match(failed.error, /could not get an access token: the token address answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired: connect the credential again/);
+    assert.match(failed.error, /could not get an access token: the token address answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired\. Connect the key google again on the plugin's page: About this plugin, Keys it uses\.$/);
     const notes = (await t.A.get("/notifications", t.owner)).body.notifications as { title: string }[];
-    assert.ok(notes.some((n) => n.title === "A backup did not finish"), JSON.stringify(notes));
+    assert.ok(notes.some((n) => n.title === "A backup did not finish" && JSON.stringify(n).includes("Keys it uses. See Settings, Backups.")), JSON.stringify(notes));
     // The fake's error text quotes the refresh token: it is never passed on.
     const seen = [JSON.stringify(failed), JSON.stringify(notes), await view(), JSON.stringify(await t.log()), JSON.stringify((await t.A.get("/backups", t.owner)).body)].join("\n");
     for (const s of [...SECRETS(), "refresh-token-revoked"]) assert.ok(!seen.includes(s), `a secret is visible: ${s.slice(0, 12)}`);

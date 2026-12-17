@@ -65,6 +65,19 @@ async function seal(env: KernelEnv, plugin: string, name: string, value: string)
   return { iv: b64(iv), ct: b64(ct) };
 }
 
+// Whether a vault value is a JSON record (a key of a kind other than a plain
+// secret, such as an OAuth 2.0 client, issue #352). The gateway never sends
+// one as a plain key, and a plain key may not be one.
+export function isRecordValue(value: unknown): boolean {
+  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return false;
+  try {
+    const v = JSON.parse(value);
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+
 // Stores a value the caller has checked: an OAuth 2.0 credential's JSON
 // (issue #352), each of whose parts passed checkSecret.
 export async function storeValue(env: KernelEnv, plugin: string, name: string, value: string, by: { userId: string }): Promise<void> {

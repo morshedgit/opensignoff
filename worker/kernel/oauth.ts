@@ -40,17 +40,6 @@ export function oauth2Value(input: Partial<Record<keyof OAuth2Connect, unknown>>
   return JSON.stringify(s);
 }
 
-// Whether a vault value is an OAuth 2.0 client's record. The gateway never
-// sends one as a plain key.
-export function isOAuth2Value(value: string): boolean {
-  if (!value.startsWith("{")) return false;
-  try {
-    return JSON.parse(value)?.kind === "oauth2";
-  } catch {
-    return false;
-  }
-}
-
 function parseStored(credential: string, value: string): Stored {
   let s: Stored | null = null;
   try {
@@ -118,7 +107,7 @@ async function refresh(env: KernelEnv, credential: string, decl: OAuth2Decl, s: 
   } catch {}
   if (res.status !== 200) {
     const code = typeof body.error === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(body.error) ? body.error : null;
-    const again = code === "invalid_grant" ? ". The refresh token was revoked or has expired: connect the credential again" : "";
+    const again = code === "invalid_grant" ? `. The refresh token was revoked or has expired. Connect the key ${credential} again on the plugin's page: About this plugin, Keys it uses.` : "";
     throw fail(`the token address answered ${res.status}${code ? ` (${code})` : ""}${again}`);
   }
   const token = body.access_token;

@@ -70,7 +70,7 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { oauth2Value } from "./oauth.ts";
-import { checkSecret, deleteSecret, listSecrets, putSecret, storeValue, VaultInputError } from "./vault.ts";
+import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
@@ -726,6 +726,25 @@ async function declaredCredentials(c: C, name: string): Promise<DeclaredCredenti
   return manifest.http?.credentials ?? [];
 }
 
+// The kinds of key an Owner connects, each with the fields it takes and the
+// vault value made from them (issue #352). A plain key is one secret; any
+// other kind is kept as one JSON record, which the gateway never sends as a
+// plain key (isRecordValue). A new kind adds an entry here and labels for its
+// fields in the shell (plugin-view.ts, FIELD_LABELS).
+type CredentialKind = { fields: readonly string[]; value: (body: Record<string, unknown>) => string };
+const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
+  secret: {
+    fields: ["secret"],
+    value: (body) => {
+      checkSecret(body.secret);
+      if (isRecordValue(body.secret)) throw new VaultInputError("A key cannot be a JSON object. Paste the key itself.");
+      return body.secret;
+    },
+  },
+  oauth2: { fields: ["clientId", "clientSecret", "refreshToken"], value: (body) => oauth2Value(body) },
+};
+const kindOf = (d: DeclaredCredential): string => (d.oauth2 ? "oauth2" : "secret");
+
 route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
   const name = c.req.param("name")!;
   const declared = await declaredCredentials(c, name);
@@ -738,7 +757,9 @@ route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
       hosts: d.hosts,
       // How the gateway sends the key (issue #14), with a placeholder for it.
       sentAs: `${credentialWire(d).header}: ${credentialPlaceholder(d)}`,
-      // Issue #352: an OAuth 2.0 client, connected as three parts.
+      // Issue #352: what the Owner connects: the kind and its fields.
+      kind: kindOf(d),
+      fields: CREDENTIAL_KINDS[kindOf(d)].fields,
       ...(d.oauth2 ? { oauth2: { tokenUrl: d.oauth2.tokenUrl } } : {}),
       connected: connected.has(d.name),
       ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
@@ -753,40 +774,23 @@ route("POST", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
   if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const decl = declared.find((d) => d.name === credential);
   if (!decl) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
-  const body = c.get("body");
-  // Issue #352: an OAuth 2.0 credential is connected as its client id,
-  // client secret and refresh token; the gateway gets access tokens with them.
-  if (decl.oauth2) {
-    if (body.secret !== undefined) return apiError(400, "input.invalid", "This key is an OAuth 2.0 client: send clientId, clientSecret and refreshToken instead of secret.");
-    let value: string;
-    try {
-      value = oauth2Value(body);
-    } catch (err) {
-      if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
-      throw err;
-    }
-    try {
-      await storeValue(c.env, name, credential, value, { userId: c.get("user").id });
-    } catch (err) {
-      return apiError(503, "vault.unavailable", err instanceof Error ? err.message : String(err));
-    }
-    return c.json({ ok: true });
-  }
-  if (body.clientId !== undefined || body.clientSecret !== undefined || body.refreshToken !== undefined) return apiError(400, "input.invalid", "This key is not an OAuth 2.0 client: send secret alone.");
-  const secret = body.secret;
-  if (typeof secret !== "string" || secret === "" || secret.length > 8192) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
+  const body = c.get("body") as Record<string, unknown>;
+  const kind = CREDENTIAL_KINDS[kindOf(decl)];
+  const extra = Object.keys(body).filter((k) => !kind.fields.includes(k));
+  if (extra.length) return apiError(400, "input.invalid", `This key takes ${kind.fields.join(", ")}, not ${extra.join(", ")}.`);
+  if (kindOf(decl) === "secret" && (typeof body.secret !== "string" || body.secret === "" || body.secret.length > 8192)) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
   // Issue #52: a key with a control or hidden character could never be sent.
   // The message is fixed text and never quotes the key.
+  let value: string;
   try {
-    checkSecret(secret);
+    value = kind.value(body);
   } catch (err) {
     if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
     throw err;
   }
   try {
-    await putSecret(c.env, name, credential, secret, { userId: c.get("user").id });
+    await storeValue(c.env, name, credential, value, { userId: c.get("user").id });
   } catch (err) {
-    if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
     return apiError(503, "vault.unavailable", err instanceof Error ? err.message : String(err));
   }
   return c.json({ ok: true });

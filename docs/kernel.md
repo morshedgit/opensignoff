@@ -93,7 +93,7 @@ Roles: `owner`, `marketer`, `staff`, the same strings as `ctx.actor.role` in the
 | `POST /api/plugins/:name/queries` | any role | a page's query actions in one request, each checked as on the action route; a command is refused for its item (issue #266, docs/shell.md section 4) |
 | `GET /api/plugins/:name/views/:id` | any role | a View component's HTML, in a sandboxed frame (docs/store.md section 7) |
 | `GET /api/plugins/:name/log` | owner | the plugin log (section 10) |
-| `GET`, `POST`, `DELETE /api/plugins/:name/credentials[/:credential]` | owner | only names the manifest declares; never returns a secret. `POST` takes `{ secret }`, or for an OAuth 2.0 credential `{ clientId, clientSecret, refreshToken }` (issue #352) |
+| `GET`, `POST`, `DELETE /api/plugins/:name/credentials[/:credential]` | owner | only names the manifest declares; never returns a secret. `GET` gives each key's `kind` and the `fields` the Owner connects; `POST` takes one value per field: `{ secret }`, or for an OAuth 2.0 credential `{ clientId, clientSecret, refreshToken }` (issue #352). A kind other than a plain secret is kept as one JSON record, which the gateway never sends as a plain key |
 | `POST /api/plugins/:name/uninstall`; `GET /api/kept-data`; `POST /api/kept-data/:name/delete` | owner | section 13 |
 | `GET /api/contacts?text=&limit=`; `GET /api/contacts/:id` | any role | the list; one contact with its timeline and its plugin fields |
 | `POST /api/contacts`; `POST /api/contacts/:id` | any role | add a contact (never changes one); correct one's name, email or phone |

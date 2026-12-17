@@ -27,6 +27,11 @@ const CHUNK = 4 * 1024 * 1024;
 // time how much it already has.
 const RETRIES = 4;
 const KEEP_CALLS = 2000;
+// A private marker on the folder and every file this plugin makes, and in
+// every query, so even a key with a broader Drive scope than drive.file
+// lists, reads and deletes only the plugin's own files.
+const MARK = { opensignoff: "backup" };
+const MARKED = "appProperties has { key='opensignoff' and value='backup' }";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 // A string inside a Drive query: backslash and single quote escaped.
@@ -60,12 +65,12 @@ async function folderId(ctx: Ctx, target: string, create: boolean): Promise<stri
   if (known) {
     // Still there and not in the trash (an upload into a trashed folder
     // would succeed and be lost with it)?
-    const r = await drive(ctx, { method: "GET", url: `${API}/${encodeURIComponent(known.id)}?fields=${encodeURIComponent("id,trashed")}` });
-    if (r.status === 200 && json(r)?.trashed !== true) return known.id;
+    const r = await drive(ctx, { method: "GET", url: `${API}/${encodeURIComponent(known.id)}?fields=${encodeURIComponent("id,trashed,appProperties")}` });
+    if (r.status === 200 && json(r)?.trashed !== true && json(r)?.appProperties?.opensignoff === MARK.opensignoff) return known.id;
     if (r.status !== 200 && r.status !== 404) throw refused(`checking the folder ${target}`, r);
     ctx.sql.exec("DELETE FROM folders WHERE target = ?", target);
   }
-  const query = `name = ${q(target)} and mimeType = ${q(FOLDER)} and trashed = false`;
+  const query = `name = ${q(target)} and mimeType = ${q(FOLDER)} and trashed = false and ${MARKED}`;
   const found = await drive(ctx, { method: "GET", url: `${API}?q=${encodeURIComponent(query)}&pageSize=100&spaces=drive&fields=${encodeURIComponent("files(id,createdTime)")}` });
   if (found.status !== 200) throw refused(`looking for the folder ${target}`, found);
   // The oldest, if there are several of the name.
@@ -73,7 +78,7 @@ async function folderId(ctx: Ctx, target: string, create: boolean): Promise<stri
   let id = all[0]?.id as string | undefined;
   if (!id && !create) return null;
   if (!id) {
-    const made = await drive(ctx, { method: "POST", url: `${API}?fields=id`, headers: { "content-type": "application/json; charset=UTF-8" }, body: JSON.stringify({ name: target, mimeType: FOLDER }) });
+    const made = await drive(ctx, { method: "POST", url: `${API}?fields=id`, headers: { "content-type": "application/json; charset=UTF-8" }, body: JSON.stringify({ name: target, mimeType: FOLDER, appProperties: MARK }) });
     if (made.status !== 200) throw refused(`making the folder ${target}`, made);
     id = json(made)?.id;
     if (typeof id !== "string") throw new DriveError(`Google Drive made the folder ${target} but gave no id`);
@@ -107,7 +112,7 @@ type DriveFile = { id: string; name: string; size?: string; createdTime?: string
 // Every file in the folder, or those of one name, newest first (sorted here:
 // Drive advises against ordering by createdTime on large collections).
 async function files(ctx: Ctx, folder: string, name?: string): Promise<DriveFile[]> {
-  const query = `${q(folder)} in parents and trashed = false${name !== undefined ? ` and name = ${q(name)}` : ""}`;
+  const query = `${q(folder)} in parents and trashed = false and ${MARKED}${name !== undefined ? ` and name = ${q(name)}` : ""}`;
   const out: DriveFile[] = [];
   let page: string | undefined;
   do {
@@ -146,7 +151,7 @@ async function upload(ctx: Ctx, folder: string, name: string, data: Uint8Array):
     method: "POST",
     url: `${UPLOAD}?uploadType=resumable&fields=id`,
     headers: { "content-type": "application/json; charset=UTF-8", "x-upload-content-type": "application/octet-stream", "x-upload-content-length": String(total) },
-    body: JSON.stringify({ name, parents: [folder], mimeType: "application/octet-stream" }),
+    body: JSON.stringify({ name, parents: [folder], mimeType: "application/octet-stream", appProperties: MARK }),
   });
   if (start.status === 404) throw new FolderGone();
   if (start.status !== 200) throw refused(`starting the upload of ${name}`, start);
@@ -174,8 +179,15 @@ async function upload(ctx: Ctx, folder: string, name: string, data: Uint8Array):
       return id;
     }
     if (r && r.status === 308) {
-      at = nextByte(r);
-      tries = 0;
+      // Progress resets the tries; a Range that does not move counts as one.
+      const next = nextByte(r);
+      if (next > at) {
+        at = next;
+        tries = 0;
+        continue;
+      }
+      at = next;
+      if (++tries > RETRIES) throw new DriveError(`Google Drive kept taking none of ${name} (stuck at byte ${at})`);
       continue;
     }
     if (r && r.status === 404) throw new DriveError(`Google Drive's upload address for ${name} expired`);
@@ -183,7 +195,11 @@ async function upload(ctx: Ctx, folder: string, name: string, data: Uint8Array):
     // A 5xx or no answer: ask how much Drive has, then go on from there.
     if (++tries > RETRIES) throw r ? refused(`uploading ${name}`, r) : new DriveError(`Google Drive could not be reached while uploading ${name}`);
     const status = await drive(ctx, { method: "PUT", url: session, headers: { "content-range": `bytes */${total}` } });
-    if (status.status === 200 || status.status === 201) return json(status).id;
+    if (status.status === 200 || status.status === 201) {
+      const id = json(status)?.id;
+      if (typeof id !== "string") throw new DriveError(`Google Drive finished the upload of ${name} but gave no id`);
+      return id;
+    }
     if (status.status !== 308) throw refused(`asking how much of ${name} arrived`, status);
     at = nextByte(status);
   }

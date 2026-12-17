@@ -49,12 +49,16 @@ export type InboundInfo = {
 };
 
 // A key the plugin's manifest declares (GET /api/plugins/:name/credentials).
-// `oauth2` when it is connected as an OAuth 2.0 client (issue #352).
+// `kind` and the `fields` the Owner connects (a plain key is `secret` with
+// the one field `secret`); `oauth2` with its token address for an OAuth 2.0
+// client (issue #352).
 export type CredentialInfo = {
   readonly name: string;
   readonly description: string;
   readonly hosts: readonly string[];
   readonly sentAs: string;
+  readonly kind: string;
+  readonly fields: readonly string[];
   readonly oauth2?: { readonly tokenUrl: string };
   readonly connected: boolean;
   readonly updatedAt?: string;
@@ -671,10 +675,10 @@ export interface KernelClient {
   revokeInboundKey?(plugin: string, id: string): Promise<void>;
   setInboundPublic?(plugin: string, enabled: boolean, origins: readonly string[]): Promise<InboundPublic>;
   // Owner only: the keys the plugin's manifest declares and whether each is
-  // connected, and connecting one (a secret, or an OAuth 2.0 client's three
-  // parts, issue #352). Never returns a secret.
+  // connected, and connecting one: a value for each of its kind's fields
+  // (issue #352). Never returns a secret.
   getCredentials?(plugin: string): Promise<CredentialInfo[]>;
-  connectCredential?(plugin: string, credential: string, value: { secret: string } | { clientId: string; clientSecret: string; refreshToken: string }): Promise<void>;
+  connectCredential?(plugin: string, credential: string, value: Readonly<Record<string, string>>): Promise<void>;
   // Sender identities (issue #258): the ones this user may use, and asking
   // an Owner to add one.
   listSenders(): Promise<readonly SenderIdentity[]>;

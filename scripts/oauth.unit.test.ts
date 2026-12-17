@@ -111,7 +111,7 @@ describe("OAuth 2.0 credentials", () => {
     const { env, decl } = await setup();
     fake(() => json({ error: "invalid_grant", error_description: "token r-1 for secret:1 is revoked" }, 400));
     await assert.rejects(oauth2AccessToken(env, "plug", "svc", decl), (e: Error) => {
-      assert.match(e.message, /answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired: connect the credential again/);
+      assert.match(e.message, /answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired\. Connect the key svc again on the plugin's page: About this plugin, Keys it uses\.$/);
       for (const s of ["r-1", "secret:1", "is revoked"]) assert.ok(!e.message.includes(s), s);
       return true;
     });
@@ -123,7 +123,7 @@ describe("OAuth 2.0 credentials", () => {
     const { env } = await setup();
     const plain = { allowedHosts: [API], credentials: [{ name: "svc", description: "x", hosts: [API] }] };
     const seen = fake(() => json({}), () => new Response("ok"));
-    await assert.rejects(gatewayFetch(env, "plug", plain as any, { url: `https://${API}/v1`, method: "GET", credential: "svc" }), /connected as an OAuth 2\.0 client/);
+    await assert.rejects(gatewayFetch(env, "plug", plain as any, { url: `https://${API}/v1`, method: "GET", credential: "svc" }), /connected as a key of another kind/);
     assert.equal(seen.length, 0, "nothing was sent");
     await putSecret(env, "plug", "svc", "sk-plain", by);
     await assert.rejects(oauth2AccessToken(env, "plug", "svc", { tokenUrl: TOKEN_URL }), /not connected as an OAuth 2\.0 client/);

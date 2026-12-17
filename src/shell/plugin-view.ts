@@ -17,6 +17,16 @@ import type { FormatOptions } from "./format.ts";
 // How many of the newest log lines the plugin's About panel shows.
 export const ABOUT_LOG_LINES = 20;
 
+// The label of each field a key's kind takes (GET /api/plugins/:name/
+// credentials gives the fields, issue #352). A new kind of key adds its
+// fields here; an unknown field shows its own name.
+export const FIELD_LABELS: Readonly<Record<string, string>> = {
+  secret: "Key",
+  clientId: "Client id",
+  clientSecret: "Client secret",
+  refreshToken: "Refresh token",
+};
+
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
 
 export type PluginViewOptions = {
@@ -210,14 +220,17 @@ export class PluginView {
   }
 
   // The keys its manifest declares, connected or not, with a form to connect
-  // each: a secret, or an OAuth 2.0 client's id, secret and refresh token
-  // (issue #352). Stored in the vault; never shown again, never to the plugin.
+  // each: one password input per field the kernel names for the key's kind
+  // (issue #352), labelled from FIELD_LABELS. Stored in the vault; never
+  // shown again, never to the plugin.
   #keysSection(creds: readonly CredentialInfo[]): VNode | null {
     if (!creds.length) return null;
     const name = this.#opts.plugin.name;
     const st = this.#keysStatus;
-    const field = (id: string, label: string, field: string) =>
-      h("div", { class: "field" }, h("label", { for: id }, label), h("input", { id, name: field, type: "password", required: true, autocomplete: "off" }));
+    const field = (cred: string, f: string) => {
+      const id = `f-key-${cred}-${f}`;
+      return h("div", { class: "field" }, h("label", { for: id }, FIELD_LABELS[f] ?? f), h("input", { id, name: f, type: "password", required: true, autocomplete: "off" }));
+    };
     return h(
       "section",
       { id: "plugin-keys" },
@@ -231,14 +244,8 @@ export class PluginView {
           { submit: (v) => this.connectKey(c, v) },
           h("h4", {}, h("code", {}, c.name), " ", h("small", { class: "muted", id: `key-state-${c.name}` }, c.connected ? `connected ${c.updatedAt ? formatValue(c.updatedAt, "datetime", this.#opts.format) : ""}` : "not connected")),
           h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), ` Sent to ${c.hosts.join(", ")}.`),
-          c.oauth2
-            ? [
-                h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), "."),
-                field(`f-key-${c.name}-client-id`, "Client id", "clientId"),
-                field(`f-key-${c.name}-client-secret`, "Client secret", "clientSecret"),
-                field(`f-key-${c.name}-refresh-token`, "Refresh token", "refreshToken"),
-              ]
-            : field(`f-key-${c.name}-secret`, "Key", "secret"),
+          c.oauth2 ? h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), ".") : null,
+          c.fields.map((f) => field(c.name, f)),
           h("button", { type: "submit", id: `key-connect-${c.name}` }, c.connected ? "Replace" : "Connect"),
         ),
       ),
@@ -246,9 +253,8 @@ export class PluginView {
   }
 
   async connectKey(c: CredentialInfo, values: FormValues): Promise<void> {
-    const v = (k: string) => String(values[k] ?? "");
     try {
-      await this.#opts.client.connectCredential!(this.#opts.plugin.name, c.name, c.oauth2 ? { clientId: v("clientId"), clientSecret: v("clientSecret"), refreshToken: v("refreshToken") } : { secret: v("secret") });
+      await this.#opts.client.connectCredential!(this.#opts.plugin.name, c.name, Object.fromEntries(c.fields.map((f) => [f, String(values[f] ?? "")])));
       this.#keysStatus = { kind: "ok", messages: [`The key ${c.name} is connected.`] };
     } catch (err) {
       this.#keysStatus = { kind: "error", messages: errorMessages(err) };

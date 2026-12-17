@@ -5,7 +5,7 @@ Saves your workspace's encrypted backups to a folder in your Google Drive, and f
 ## How it works
 - The folder is the name an Owner types when choosing this plugin under Settings, Backups. The plugin makes it in My Drive at the first backup, or finds the one it made before (also from a new workspace that restores from it).
 - Each backup is one file per part and one manifest, named `<backup id>/part-…` and `<backup id>/manifest.json`, side by side in the folder. Parts are uploaded with Drive's resumable upload in chunks of 4 MB, and resumed from where Drive says it got to after an error.
-- Retention (Settings, Backups) deletes old backups through the plugin, only inside its folder and only files it made.
+- Retention (Settings, Backups) deletes old backups through the plugin, only inside its folder and only files it made. The folder and every file carry a private marker (`appProperties` `opensignoff=backup`), and every search asks for it, so even a key with a broader Drive scope touches only these.
 - Google's access tokens last about an hour. opensignoff keeps the client id, client secret and refresh token in its encrypted vault, gets a new access token from `https://oauth2.googleapis.com/token` when the old one is about to expire or is refused, and adds it to each request. The plugin never sees any of them.
 
 ## Setting it up
