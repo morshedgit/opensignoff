@@ -140,11 +140,35 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 | `GET /_os/o/:token` | the open image in an HTML email: records the open and always answers a 1x1 transparent image (docs/kernel.md section 31) |
 | `POST /_os/p/:provider` | signed provider events (docs/kernel.md section 19) |
 | `GET`, `POST`, `OPTIONS /_os/h/:plugin/*` | a call from outside to a plugin's inbound action (below; docs/kernel.md section 32) |
+| `GET`, `OPTIONS /_os/h/_token/:plugin/*` | a one-time token for a call without a key to that plugin address (below) |
 | `GET /*` | the published page at exactly this path |
 
 `HEAD` is answered from the `GET` handler. Requests are classified on the raw URL path before any database query: a page path must be exactly a valid page path, so a different spelling (case, a trailing slash, `//`, `%`-escapes) is never mapped onto a page. Anything else is `404` with fixed plain text. An error is a fixed `500` page; the detail goes only to the Worker's log. Pages and forms need `PUBLIC_ORIGIN` to be an `https:` origin (`http:` only on localhost); without it the router serves no page and accepts no form.
 
 **Calls from outside (issue #341).** `/_os/h/<plugin>/<rest>` reaches the one action a plugin declares in `inbound`, if it holds `inbound.receive`. It is the only route that reads `Authorization`: `PublicSite` still deletes the header from the request, and hands its value to this route alone. A call needs a key an Owner made for the plugin (`Authorization: Bearer <key>`), or, when the manifest allows it and an Owner turned it on, a browser on a listed origin (CORS for that origin only). Anything else is `401` before the plugin runs. A site behind HTTP Basic auth sends its own `Authorization` header with every request, so its calls without a key are taken as key calls and get `401`: use a key there. Every answer is JSON with `no-store` and `nosniff` and no cookie; errors carry a fixed code and no detail. Sizes, limits and idempotency are in docs/kernel.md section 32.
+
+**Bot protection for calls without a key (issue #368).** A call from a browser without a key gets the check a page's form gets (section 7), before it is counted or the plugin runs: a token the core issued, in the field `_os_t`, and the honeypot `_os_hp` left empty. Unlike the render token, which can be posted again within its 24 hours, this token is spent by its first call, is bound to the plugin and the path after `/_os/h/<plugin>`, and lasts 2 hours; the 3-second minimum is the same. A refusal is a plain code (`token.missing`, `token.invalid`, `token.expired`, `token.too_fast`, `token.honeypot`, all `400`; `token.used`, `409`), never a fake success, because the answer is the plugin's. The kernel takes both fields out before the plugin sees the call. The built-in forms are unchanged.
+
+A page the site's own server code renders (embedded mode) puts a token in its form:
+
+```ts
+import { env } from "cloudflare:workers";
+import { inboundFormToken } from "opensignoff/worker";
+const token = await inboundFormToken(env, "site-hooks", "/contact-form");
+// <input type="hidden" name="_os_t" value="{token}">
+// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">
+```
+
+A static page fetches one when it loads, from a website the plugin lists:
+
+```js
+const { token } = await (await fetch("https://example.com/_os/h/_token/site-hooks/contact-form")).json();
+const body = new FormData(form); // with the hidden _os_hp
+body.set("_os_t", token);
+await fetch("https://example.com/_os/h/site-hooks/contact-form", { method: "POST", body });
+```
+
+The token address answers only when the plugin's calls without a key are on and the `Origin` (or, on a same-origin `GET`, which carries none, the `Referer`'s origin) is listed; it has its own limits (docs/kernel.md section 32).
 
 ## 9. The visit and keep rules
 

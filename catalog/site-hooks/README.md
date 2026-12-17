@@ -6,9 +6,52 @@ Your website's own forms keep doing what they do (a thank-you, a download, a lon
 Three kinds of caller:
 - **Your site itself.** When opensignoff is installed inside your site (one deploy), your site's own server code calls the hook directly, with no key. The call never leaves your site, so a key would protect nothing. It gets the same answer as a call with a key, receipt included.
 - **Another server, with a key.** A separate backend, a booking tool or a payment tool sends a key an Owner made under Plugins, Site hooks, Calls from outside.
-- **Visitors' browsers, without a key.** Only for a hook that says so, and only from the websites an Owner listed. The answer is `{ ok }` or an error code, never a receipt.
+- **Visitors' browsers, without a key.** Only for a hook that says so, and only from the websites an Owner listed. The answer is `{ ok }` or an error code, never a receipt. Each call must also pass opensignoff's bot check (below).
 
 Every other check applies to all three: the hook's own checks, consent only when the box was ticked, the limits, the size, the log, and no email to a stored address for a call that gave a phone only. The plugin needs no extra permission for the first kind: the kernel decides which path a call took.
+
+## The bot check for browsers (1.3)
+Anyone can send to an address on the web, so a call from a browser without a key gets the same check as opensignoff's own forms before the hook runs. Your site's form must carry two things:
+- **A one-time pass from opensignoff.** The page gets it when it is shown, and the form sends it back. It works once, only for that hook, and only from 3 seconds to 2 hours after the page got it, so a script that sends at once, sends the same pass again, or makes one up is turned away.
+- **A hidden field left empty.** People never see it, so they leave it empty; bots that fill in every field give themselves away.
+
+A call that fails the check never reaches the hook: nobody is saved and nothing is sent. Calls from your site's own server code and calls with a key need neither.
+
+<details>
+<summary>For a site developer: the token and the honeypot</summary>
+
+The token goes in the field `_os_t`, the honeypot is the field `_os_hp`; the kernel checks both and takes them out, so the hook never sees them. A refusal is `{ "error": "token.missing" }` (or `token.invalid`, `token.expired`, `token.too_fast`, `token.honeypot`; all 400) or `token.used` (409). Each token is spent by the call that uses it, also when that call is then refused for its limits, so get a new one before sending again.
+
+A page your site's own server code renders (embedded mode, docs/embed.md section 5.4):
+
+```ts
+import { env } from "cloudflare:workers";
+import { inboundFormToken } from "opensignoff/worker";
+
+const token = await inboundFormToken(env, "site-hooks", "/contact-form");
+```
+
+```html
+<form id="contact">
+  <input type="hidden" name="_os_t" value="{token}">
+  <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">
+  <input name="email" type="email" required>
+  <button>Send</button>
+</form>
+```
+
+A static page gets a token from opensignoff when it loads, on one of the websites an Owner listed for Site hooks under Calls from outside:
+
+```js
+const { token } = await (await fetch("https://example.com/_os/h/_token/site-hooks/contact-form")).json();
+// When the visitor sends the form:
+const body = new FormData(form);
+body.set("_os_t", token);
+const answer = await (await fetch("https://example.com/_os/h/site-hooks/contact-form", { method: "POST", body })).json();
+```
+
+The token address answers only those websites (`Origin`, or for a page on the same website the `Referer`'s origin), 30 tokens a minute per visitor and 5,000 a day.
+</details>
 
 <details>
 <summary>For a site developer: calling a hook from your site's own code</summary>

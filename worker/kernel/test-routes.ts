@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
 import { approvalQueue, decideApproval } from "./approvals.ts";
-import { EMBED_PREFIX, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
+import { EMBED_PREFIX, errorMessage, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
@@ -31,8 +31,8 @@ import { recordContactEvent, type ContactEventRecord } from "./contact-events.ts
 import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
-import { callInbound as embeddedCallInbound, opensignoff } from "../embed.ts";
-import { callInbound as kernelCallInbound, type CallInboundOptions } from "./inbound.ts";
+import { callInbound as embeddedCallInbound, inboundFormToken as embeddedFormToken, opensignoff } from "../embed.ts";
+import { callInbound as kernelCallInbound, inboundFormToken, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
@@ -589,6 +589,21 @@ app.post("/inbound/same-deploy", async (c) => {
   const env: Record<string, unknown> = { OS_APP_HOST: "app.example.com", OS_PUBLIC_ORIGIN: "https://example.com" };
   for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) env[EMBED_PREFIX + name] = c.env[name];
   return c.json(await embeddedCallInbound(env, plugin, path, body, options));
+});
+
+// Issue #368: a token for a call without a key. `at`: made then (a test
+// back-dates it rather than wait 3 seconds); `embedded`: through
+// opensignoff/worker's inboundFormToken with the site's OS_ env.
+app.post("/inbound/token", async (c) => {
+  const { plugin, path, at, embedded } = await c.req.json<{ plugin: string; path: string; at?: number; embedded?: boolean }>();
+  try {
+    if (!embedded) return c.json({ token: await inboundFormToken(c.env, plugin, path, at ?? Date.now()) });
+    const env: Record<string, unknown> = { OS_APP_HOST: "app.example.com", OS_PUBLIC_ORIGIN: "https://example.com" };
+    for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) env[EMBED_PREFIX + name] = c.env[name];
+    return c.json({ token: await embeddedFormToken(env, plugin, path) });
+  } catch (err) {
+    return c.json({ error: errorMessage(err) }, 400);
+  }
 });
 
 app.get("/fake-core/log",async (c) => c.json({ entries: await fakeCore(c.env).log(c.req.query("plugin")) }));

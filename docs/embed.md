@@ -339,6 +339,24 @@ export const POST: APIRoute = async ({ request }) => {
 - **Checks.** Everything after the key still runs: limits of its own (10 a minute per visitor with `request`; 300 a minute and 20,000 a day per plugin; and the deploy's 20,000 a day for every call from outside together), the size and shape of the body, the idempotency key, the plugin's own validation, the 10-second limit, the answer's check and the plugin log (marked `via: same-deploy`). The plugin sees a key call labelled `same-deploy`.
 - **Not reachable from outside.** The trust comes from the call being made in-process with the deploy's own bindings, never from a header. No header, `Origin`, `Host` or cookie on `/_os/h/` turns this path on: a request without a key or an allowed origin is still `401`.
 - **Where it is not.** Standalone mode has no such call: the site is another Worker and calls over HTTP with a key. Code in a site that does not run in this Worker cannot import it.
+- **A form the visitor's browser sends itself** (issue #368). When the page's form posts straight to `/_os/h/<plugin>/<path>` without a key, instead of to the site's own endpoint above, the call must carry a one-time token from the core and an empty honeypot (docs/kernel.md section 32). A page the site renders gets the token from the package, with no I/O:
+
+  ```astro
+  ---
+  // src/pages/contact.astro
+  import { env } from "cloudflare:workers";
+  import { inboundFormToken } from "opensignoff/worker";
+  const token = await inboundFormToken(env, "site-hooks", "/contact-form");
+  ---
+  <form method="post" action="/_os/h/site-hooks/contact-form">
+    <input type="hidden" name="_os_t" value={token}>
+    <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">
+    <input name="email" type="email" required>
+    <button>Send</button>
+  </form>
+  ```
+
+  `inboundFormToken(env, plugin, path)` returns the token for that plugin and path (as for `callInbound`; a query is ignored). It works once, from 3 seconds to 2 hours after it was made, so render the page per visit (not prerendered) and send it with `cache-control: no-store`. The plugin's calls without a key must be on, with the site's origin listed. A static page fetches a token instead from `GET https://example.com/_os/h/_token/<plugin>/<path>`.
 
 ## 6. Static assets: `run_worker_first: true`
 

@@ -18,6 +18,10 @@
 //   the hook in-process with callInbound, without a key. The kernel hands it
 //   in as a key call (auth.kind "key"), so it gets the receipt; the hook
 //   needs no change, only its screen and README name the three callers.
+// - 1.3 (issue #368): a call from a browser, without a key, reaches the hook
+//   only with the core's one-time token and an empty honeypot; the kernel
+//   checks both and takes them out first. Only the screen and the README
+//   change: they say what the site's form must carry.
 // - The plugin sends nothing itself. Its own table keeps one row per call,
 //   counts only: what the person typed goes on the timeline.
 // - 1.1 (issue #350): a hook can answer the visitor at once: a message, a
@@ -346,7 +350,25 @@ function callers(h: Hook): string {
     : null;
   return (
     "Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes" +
-    (browsers ? `; and ${browsers}.` : ". Visitors' browsers cannot: this hook takes calls from servers only.")
+    (browsers
+      ? `; and ${browsers}. Each form on your site must carry a one-time pass that opensignoff gives the page, and a hidden field left empty, so automated sign-ups are turned away before the hook runs.`
+      : ". Visitors' browsers cannot: this hook takes calls from servers only.")
+  );
+}
+
+// Issue #368: what a page's form must carry for a call without a key: the
+// core's one-time token (_os_t) and the empty honeypot (_os_hp). A page
+// served by the site's own code gets the token from inboundFormToken; a
+// static page fetches it from the core when it loads.
+function browserCall(h: Hook, extra: string): string {
+  const path = `/${h.slug || "your-address"}`;
+  const url = `https://example.com${BASE}${h.slug || "your-address"}`;
+  const answer = `// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status:\n// token.missing, token.too_fast (sent within 3 seconds), token.used (send again\n// with a new token), token.expired (after 2 hours), token.honeypot.${h.message ? "\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;
+  return (
+    `// Every call from a browser carries a one-time token from opensignoff in the\n// field _os_t, and the hidden field _os_hp left empty (bots fill it in).\n\n` +
+    `// 1. A page your site's own server code renders (opensignoff in the same site):\nimport { inboundFormToken } from "opensignoff/worker";\nconst token = await inboundFormToken(env, "site-hooks", "${path}");\n// In the form:\n// <input type="hidden" name="_os_t" value="{token}">\n// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\n\n` +
+    `// 2. A static page: get a token when the page loads.\nconst { token } = await (await fetch("https://example.com/_os/h/_token/site-hooks${path}")).json();\n\n` +
+    `// Then, when the visitor sends the form:\nconst body = new FormData(form); // holds _os_t (or body.set("_os_t", token)) and _os_hp\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\n${answer}`
   );
 }
 
@@ -363,9 +385,7 @@ function exampleCall(h: Hook): string {
   sample.message = "Hello";
   const url = `https://example.com${BASE}${h.slug || "your-address"}`;
   const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");
-  if (h.publicCalls) {
-    return `fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(sample)})\n})\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;
-  }
+  if (h.publicCalls) return browserCall(h, extra);
   return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\n# Show message as text, never as HTML." : ""}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
 }
 
@@ -473,6 +493,9 @@ export default {
             ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],
             ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],
             ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],
+            ...(h.publicCalls
+              ? ([["Bot check", "Before the hook runs, opensignoff checks every call from a browser as it checks its own forms: a one-time token it gave the page (<code>_os_t</code>), sent at least 3 seconds and at most 2 hours after, and the hidden field <code>_os_hp</code> left empty. The token is for this hook's address only. Example call shows both ways to get one."]] as [string, string][])
+              : []),
           ]),
         ),
         fold(
