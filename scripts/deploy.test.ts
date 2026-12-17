@@ -389,7 +389,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       database: ["studio-a-db"],
       bucket: ["studio-a-files"],
       workflows: ["studio-a-approval-workflow", "studio-a-approval-ticket", "studio-a-plugin-workflow", "studio-a-event-delivery"],
-      ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1)],
+      ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1), String(instanceRateLimitBase("studio-a") + 2)],
     });
     for (const key of ["worker", "database", "bucket", "workflows", "ratelimits"] as const) {
       const all = [...names(a)[key], ...names(b)[key], ...names(def)[key]];
