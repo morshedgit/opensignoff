@@ -22,7 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
-import { endUndeclaredApprovals, performItemApproval, SEND_SCOPE, sendApprovalsAfter, standingOf, type ItemTicket } from "./sends.ts";
+import { endUndeclaredApprovals, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
@@ -484,11 +484,11 @@ export function mayDecide(user: Pick<User, "id" | "role">, a: Pick<Approval, "sc
 }
 
 // The ticket scopes a Marketer may decide: email to contacts (gate.send, an
-// approvable item). Installs, upgrades, publishing and spending stay
+// approvable item) and links to approved files (gate.share). Installs, upgrades, publishing and spending stay
 // Owner only. http.write stays Owner only: a call to a partner is the one
 // path that can spend money, and the contract cannot tell a spend from a
 // send.
-export const MARKETER_SCOPES: readonly string[] = [SEND_SCOPE];
+export const MARKETER_SCOPES: readonly string[] = [SEND_SCOPE, SHARE_SCOPE];
 
 // The plugin value of a sign-off a workspace user asked for directly (over
 // MCP, issue #7) rather than through a plugin. "core" is a reserved name
@@ -663,6 +663,12 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       const r = req as unknown as ItemTicket;
       return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
     }
+    // Issue #350: an item that hands out links to files: the item, the
+    // fields its kind lists, and each file at the version the ask froze.
+    case SHARE_SCOPE: {
+      const r = req as unknown as ShareTicket;
+      return { kind: "share_item", item: r.item, fields: r.fields, share: r.share };
+    }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
       return senderPayload(env, req as unknown as SenderRequest);
@@ -722,7 +728,7 @@ export async function toShell(env: KernelEnv, a: Approval, viewer?: Pick<User, "
   const [payload, { plugin, requester, runner }, standing, summary] = await Promise.all([
     shellPayload(env, a),
     shellPeople(env, a, viewer, lookups),
-    a.scope === SEND_SCOPE ? standingOf(env, a.approvalId) : null,
+    isItemScope(a.scope) ? standingOf(env, a.approvalId) : null,
     withInstalled(env, a.plugin, lineOf(a.scope, a.request), lookups),
   ]);
   const digest = await payloadDigest(payload);
@@ -786,6 +792,8 @@ const PERFORMERS: Record<string, Performer> = {
   },
   // Makes the item's approval active (sends.ts).
   [SEND_SCOPE]: async (env, a) => performItemApproval(env, a),
+  // Issue #350: makes a share item's approval active (sends.ts).
+  [SHARE_SCOPE]: async (env, a) => performItemApproval(env, a),
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.
   "http.write": async (env, a) => {

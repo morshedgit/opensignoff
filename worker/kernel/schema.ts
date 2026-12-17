@@ -852,6 +852,24 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #350 (share.ts, docs/kernel.md section 33): the files an item of
+    // a share kind may hand out links to, each at the version its ask froze
+    // (also pinned in approval_files, so the version is kept), with the
+    // field that named it and how many links were given out for it. Never
+    // public_files: a share file is served only through a signed link.
+    name: "0055_share_links",
+    statements: [
+      `CREATE TABLE approval_shares (
+        approval_id TEXT NOT NULL,
+        file_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        field TEXT NOT NULL,
+        links INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (approval_id, file_id)
+      )`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

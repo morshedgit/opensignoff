@@ -452,6 +452,37 @@ export interface GateSend {
   status(item: string): Promise<ItemApprovalStatus | null>;
 }
 
+// Added since 0.7 (issue #350): an item of a kind with approval.share. The
+// ask froze each file its share fields named at its version then; while the
+// approval is active, shareLink gives a signed link to exactly that version.
+export interface ShareApprovalStatus {
+  readonly approvalId: string;
+  readonly state: ItemApprovalStatus["state"];
+  readonly share: true;
+  // Each file the approval covers, at its frozen version, and how many links
+  // were given out for it under this approval.
+  readonly files: readonly { readonly field: string; readonly id: string; readonly name: string; readonly version: number; readonly links: number }[];
+}
+// A link the core signed: `url` on the business's public site, valid until
+// `expiresAt` (ISO time, 15 minutes after it was made). It serves exactly the
+// approved version, as a download (a raster image in place), and stops
+// working at once if the item changes or the approval ends.
+export interface ShareLink {
+  readonly url: string;
+  readonly expiresAt: string;
+  readonly name: string;
+  readonly version: number;
+}
+export interface GateShare {
+  ask(request: { readonly item: string }): Promise<ApprovalTicket>;
+  // The item's latest approval, or null when none was asked for.
+  status(item: string): Promise<ShareApprovalStatus | null>;
+  // A link to one file of an approved item of this plugin's share kinds.
+  // Throws for a file the approval does not cover, an item that is not
+  // approved now (pending, changed, withdrawn), or another plugin's item.
+  shareLink(item: string, fileId: string): Promise<ShareLink>;
+}
+
 // A public page: served exactly as approved at `path` on the business's
 // site, scripts included. `css` goes in a <style> element in the head.
 // A form on the page posts to /_os/f with the page's path; see docs/public.md.
@@ -691,6 +722,8 @@ export interface ScopeBindings {
   "store.write": { STORE: StoreRead & StoreWrite };
   "gate.send": { GATE: GateSend };
   "gate.publish": { GATE: GatePublish };
+  // Added since 0.7 (issue #350).
+  "gate.share": { GATE: GateShare };
   "activity.report": { ACTIVITY: ActivityReport };
   "media.read": { MEDIA: MediaRead };
   "media.import": { MEDIA: MediaImport };

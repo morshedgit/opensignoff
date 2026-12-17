@@ -29,7 +29,7 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, knownTrigger, linkTrackingText, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
@@ -205,6 +205,19 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       }
       if (p.samples) lines.push("", "The plugin's samples of the email are on the card in the inbox.");
       lines.push(...filesLines(p.files));
+      break;
+    }
+    // Issue #350: an item that hands out links to files, in the app's words.
+    case "share_item": {
+      const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
+      const share = Array.isArray(p.share) ? (p.share as { name?: unknown; contentType?: unknown; size?: unknown; version?: unknown; fieldTitle?: unknown }[]) : [];
+      if (share.length === 0) return null;
+      lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`, shareCardText(a.plugin), "", "Files anyone given a link can download:");
+      lines.push(...share.map((f) => `- ${String(f.name)} (${String(f.fieldTitle)}: ${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes, version ${String(f.version)})`));
+      for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
+        const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
+        lines.push("", `${String(f.title)}:`, v);
+      }
       break;
     }
     case "page_publish":

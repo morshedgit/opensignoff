@@ -2,6 +2,7 @@
 // thumbnail for a raster image, else the name, with the type and size. The
 // kernel froze the list when the sign-off was asked for, and the yes makes
 // exactly these public on the business site.
+import { SHARE_LINK_MINUTES } from "../../contract/v0/validate.ts";
 import type { CardFile } from "./client.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
@@ -37,14 +38,22 @@ export function sizeText(bytes: number): string {
   return `${Math.round(bytes / (1024 * 102.4)) / 10} MB`;
 }
 
-export function filesView(approvalId: string, files: unknown): VNode | null {
+// Issue #350: `share`, the files an item hands out links to: their own
+// heading and words, and an id of their own.
+export function filesView(approvalId: string, files: unknown, share = false): VNode | null {
   if (!Array.isArray(files) || files.length === 0) return null;
   const list = files.filter(isCardFile);
   return h(
     "section",
-    { class: "files", id: `files-${approvalId}` },
-    h("h4", {}, `Files it uses (${list.length})`),
-    h("p", { class: "muted" }, "Approving makes these files public on your site, at their own addresses, and they stay public. Images show in place; other files are downloads."),
+    { class: "files", id: `${share ? "share" : "files"}-${approvalId}` },
+    h("h4", {}, `${share ? "Files anyone given a link can download" : "Files it uses"} (${list.length})`),
+    h(
+      "p",
+      { class: "muted" },
+      share
+        ? `Each at the version shown here. They do not become public: only a link the plugin gives out opens one, for ${SHARE_LINK_MINUTES} minutes. Images show in place; other files are downloads.`
+        : "Approving makes these files public on your site, at their own addresses, and they stay public. Images show in place; other files are downloads.",
+    ),
     h(
       "ul",
       { class: "file-list" },

@@ -474,6 +474,20 @@
       "consent": "Prepare pages for your public site, with their own HTML, styles and scripts, and take its own pages down. Nothing is published until an Owner approves the exact page. A form on a page it published sends what visitors type to this plugin, and adds the visitor to your contacts."
     },
     {
+      "name": "gate.share",
+      "binding": "GATE",
+      "methods": [
+        "ask",
+        "status",
+        "shareLink"
+      ],
+      "implies": [],
+      "effect": "publish",
+      "requiresApproval": true,
+      "title": "Give out links to your files (with your approval)",
+      "consent": "Ask for approval of items that name files from your workspace, and once one is approved, give anyone a short-lived download link to exactly the version of those files you approved, for example in its answer to a visitor of your website. Nothing is shared until an Owner or a Marketer approves the item, and editing it or withdrawing the approval stops the links at once. It cannot share any other file."
+    },
+    {
       "name": "activity.report",
       "binding": "ACTIVITY",
       "methods": [

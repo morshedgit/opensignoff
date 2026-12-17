@@ -182,7 +182,7 @@ describe("the route table", () => {
   test("Hono registered exactly the declared routes, the form posts among them", async () => {
     const r = (await k.get("/test/public-routes")).body as { routes: { method: string; path: string }[]; registered: { method: string; path: string }[] };
     const declared = r.routes.map((x) => `${x.method} ${x.path}`).sort();
-    assert.deepEqual(declared, ["GET /*", "GET /_os/c/:token", "GET /_os/h/*", "GET /_os/m/:fileId/:version/:name", "GET /_os/o/:token", "GET /_os/u/:token", "OPTIONS /_os/h/*", "POST /_os/f/*", "POST /_os/h/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
+    assert.deepEqual(declared, ["GET /*", "GET /_os/c/:token", "GET /_os/h/*", "GET /_os/m/:fileId/:version/:name", "GET /_os/o/:token", "GET /_os/s/:token", "GET /_os/u/:token", "OPTIONS /_os/h/*", "POST /_os/f/*", "POST /_os/h/*", "POST /_os/p/:provider", "POST /_os/u/:token"]);
     assert.deepEqual(r.registered.map((x) => `${x.method} ${x.path}`).sort(), declared);
   });
 

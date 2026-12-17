@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, ShareApprovalStatus, ShareLink, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -39,7 +39,7 @@ import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
-import { askItem, itemStatus, queueSend, sendUnder } from "./sends.ts";
+import { askItem, itemStatus, queueSend, sendUnder, shareLinkFor } from "./sends.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
 import { getFile, importFile, listFiles, MediaInputError } from "./media.ts";
@@ -345,9 +345,16 @@ export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await spy(this.env, this.ctx.props, "GATE", "send", [request]);
     return sendUnder(this.env, this.ctx.props.plugin, request, this.ctx.props.cause);
   }
-  async status(item: string): Promise<ItemApprovalStatus | null> {
+  async status(item: string): Promise<ItemApprovalStatus | ShareApprovalStatus | null> {
     await admit(this.env, this.ctx.props, "GATE", "status");
     return itemStatus(this.env, this.ctx.props.plugin, item);
+  }
+  // Issue #350 (gate.share): a signed link to one file of an approved item of
+  // this plugin's share kinds. The plugin is the stub's, never the input's.
+  async shareLink(item: string, fileId: string): Promise<ShareLink> {
+    await admit(this.env, this.ctx.props, "GATE", "shareLink");
+    await spy(this.env, this.ctx.props, "GATE", "shareLink", [item, fileId]);
+    return shareLinkFor(this.env, this.ctx.props.plugin, item, fileId);
   }
   async publish(request: unknown): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "GATE", "publish");

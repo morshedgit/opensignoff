@@ -48,8 +48,9 @@ export const SETTING_MIN: Record<SettingName, number> = { sendRecipients: 1, dai
 export const ceilingText = (n: number) =>
   `This person was already sent ${n.toLocaleString("en-US")} email${n === 1 ? "" : "s"} in the last 24 hours, the most the Owner allows for one person (Settings, Sending limits).`;
 
-// The scopes that count as a send request for the per-plugin pending cap.
-export const SEND_SCOPES: readonly string[] = ["gate.send", "http.write"];
+// The scopes that count as a send request for the per-plugin pending cap
+// (issue #350: a share item asked for counts too).
+export const SEND_SCOPES: readonly string[] = ["gate.send", "gate.share", "http.write"];
 
 export class SendingInputError extends Error {}
 const bad = (m: string): never => {

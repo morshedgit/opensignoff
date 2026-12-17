@@ -4,7 +4,7 @@
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
 import { getContacts } from "./crm.ts";
-import { imagesOf, linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
+import { filesOf, imagesOf, linksOf, mergeData, nameProblem, type FieldDecl, type Kind } from "./kinds.ts";
 import { getFiles, notRasterImages, notRasterMessage, RASTER_TYPES } from "./media.ts";
 import { untrustedData, untrustedText } from "./mcp-shared.ts";
 import { installedPlugins } from "./registry.ts";
@@ -74,7 +74,9 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         ...(list ? { list } : {}),
         ...(detail ? { detail } : {}),
         ...(k.stats ? { stats: k.stats } : {}),
-        ...(k.approval && effectiveScopes(p.manifest.scopes).includes("gate.send") ? { approval: { ...k.approval, purpose: k.approval.purpose ?? "marketing" } } : {}),
+        // Issue #350: a share kind is approvable while the plugin holds
+        // gate.share; any other approvable kind while it holds gate.send.
+        ...(k.approval && effectiveScopes(p.manifest.scopes).includes(k.approval.share ? "gate.share" : "gate.send") ? { approval: { ...k.approval, purpose: k.approval.purpose ?? "marketing" } } : {}),
         fields: k.fields.map((f) => ({ ...f, ...(f.to ? { to: resolveTo(p.name, f.to) } : {}) }) as FieldDecl),
       });
     }
@@ -127,6 +129,12 @@ export async function saveThing(env: KernelEnv, kindName: string, input: SaveInp
     // deleted from Media can still be saved (the app shows it as gone).
     const images = imagesOf(kind, merged.data).filter((i) => before?.data[i.field] !== i.id);
     for (const field of await notRasterImages(env, images)) problems.push(notRasterMessage(field));
+    // Issue #350: a file field holds a file the workspace keeps, of any type.
+    const files = filesOf(kind, merged.data).filter((i) => before?.data[i.field] !== i.id);
+    if (files.length) {
+      const kept = new Set((await getFiles(env, files.map((f) => f.id))).map((f) => f.id));
+      for (const f of files) if (!kept.has(f.id)) problems.push(`${f.field} must be the id of a file in the workspace's files`);
+    }
   }
   if (problems.length) throw new ThingError(422, "thing.invalid", problems);
   if (input.revision !== undefined && typeof input.revision !== "number") throw new ThingError(400, "input.invalid", ["revision must be a number"]);
@@ -171,7 +179,7 @@ export function thingView(t: Thing, kind: Kind) {
   for (const f of kind.fields) {
     const v = t.data[f.name];
     if (v === undefined) continue;
-    data[f.name] = typeof v === "string" && f.type !== "link" && f.type !== "choice" && f.type !== "date" && f.type !== "image" ? untrustedText(v, source) : f.type === "json" ? untrustedData(v, source) : v;
+    data[f.name] = typeof v === "string" && f.type !== "link" && f.type !== "choice" && f.type !== "date" && f.type !== "image" && f.type !== "file" ? untrustedText(v, source) : f.type === "json" ? untrustedData(v, source) : v;
   }
   return { id: t.id, kind: t.kind, owner: t.owner, name: untrustedText(t.name, source), data, createdBy: t.createdBy, createdAt: t.createdAt, updatedBy: t.updatedBy, updatedAt: t.updatedAt, revision: t.revision };
 }
@@ -181,7 +189,7 @@ export function thingView(t: Thing, kind: Kind) {
 // kinds (`reader`); the file behind one is MEDIA.get's, with media.read.
 export function plainData(t: Pick<Thing, "data">, kind: Kind, reader?: string, canReadMedia = false): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const f of kind.fields) if (t.data[f.name] !== undefined && !(f.type === "image" && reader !== undefined && reader !== kind.owner && !canReadMedia)) out[f.name] = t.data[f.name];
+  for (const f of kind.fields) if (t.data[f.name] !== undefined && !((f.type === "image" || f.type === "file") && reader !== undefined && reader !== kind.owner && !canReadMedia)) out[f.name] = t.data[f.name];
   return out;
 }
 
@@ -198,14 +206,16 @@ export type ThingRefs = {
 };
 export const PEOPLE_SHOWN = 3;
 async function refsFor(env: KernelEnv, kind: Kind, list: readonly Thing[]): Promise<ThingRefs> {
-  const fileIds = list.flatMap((t) => imagesOf(kind, t.data).map((i) => i.id));
+  const fileIds = list.flatMap((t) => [...imagesOf(kind, t.data), ...filesOf(kind, t.data)].map((i) => i.id));
   const metaLinks = kind.fields.filter((f) => f.type === "link" && (kind.list?.meta ?? []).includes(f.name));
   const thingIds = list.flatMap((t) => metaLinks.flatMap((f) => (typeof t.data[f.name] === "string" ? [t.data[f.name] as string] : [])));
   const people = kind.fields.find((f) => f.name === kind.list?.people && f.type === "json");
   const contactIds = people ? list.flatMap((t) => (Array.isArray(t.data[people.name]) ? (t.data[people.name] as unknown[]).filter((x): x is string => typeof x === "string").slice(0, PEOPLE_SHOWN) : [])) : [];
   const [files, targets, contacts] = await Promise.all([getFiles(env, fileIds), getThings(env, [...new Set(thingIds)]), getContacts(env, [...new Set(contactIds)])]);
   const refs: ThingRefs = { files: {}, things: {}, contacts: {} };
-  for (const f of files) if (RASTER_TYPES.includes(f.contentType)) refs.files[f.id] = { id: f.id, name: f.name, contentType: f.contentType, size: f.size };
+  // A file field's file may be of any type; an image field's only raster.
+  const anyType = new Set(list.flatMap((t) => filesOf(kind, t.data).map((i) => i.id)));
+  for (const f of files) if (RASTER_TYPES.includes(f.contentType) || anyType.has(f.id)) refs.files[f.id] = { id: f.id, name: f.name, contentType: f.contentType, size: f.size };
   for (const x of targets) refs.things[x.id] = untrustedText(x.name, x.owner === "core" ? "user" : "plugin");
   for (const c of contacts) refs.contacts[c.id] = { name: c.name };
   return refs;

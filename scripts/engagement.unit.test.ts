@@ -159,7 +159,7 @@ describe("rewriting an email's links", () => {
     const short = /https:\/\/example\.com\/_os\/c\/[^"]+/.exec(r.html)![0];
     assert.equal(r.text, `The menu: ${short}.`, "the same link has one redirect in both parts");
     for (const p of ["/_os/m/x", "/_os/app/", "/_os", "/_os/", "/_os/unknown/x"]) assert.equal(trackable(`${O}${p}`, O), `${O}${p}`, `${p} is not a control route`);
-    assert.deepEqual([...CONTROL_PREFIXES].sort(), ["/_os/c/", "/_os/f/", "/_os/h/", "/_os/o/", "/_os/p/", "/_os/u/"], "the control routes come from the public router's table");
+    assert.deepEqual([...CONTROL_PREFIXES].sort(), ["/_os/c/", "/_os/f/", "/_os/h/", "/_os/o/", "/_os/p/", "/_os/s/", "/_os/u/"], "the control routes come from the public router's table");
   });
 
   test("the text part gets the short redirect address in place of each link; the same link has one index in both parts", async () => {

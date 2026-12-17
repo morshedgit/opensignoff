@@ -40,8 +40,8 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
-import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShellApproval, ShellApprovalItem, ShellApprovalSummary } from "./client.ts";
+import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -305,7 +305,8 @@ export class ApprovalInbox {
     // Issue #260: the lead (what, to whom, from whom, the samples or the
     // document, every warning, the buttons) is always shown; the rest is in
     // panels that start closed. Approving never needs a panel opened.
-    const email = a.payload?.kind === "email_item" ? itemSendParts(id, a.payload, fold) : null;
+    // Issue #350: an item that hands out links to files has the same parts.
+    const email = a.payload?.kind === "email_item" ? itemSendParts(id, a.payload, fold) : a.payload?.kind === "share_item" ? shareItemParts(id, a.payload, String(a.plugin?.name ?? ""), fold) : null;
     const runBy = requester && !direct ? requester : runner;
     const scopeText = a.scope ? `${a.scope}: ${SCOPE_BY_NAME.get(a.scope)?.title ?? "unknown scope"}` : "Kernel action (installing, updating or uninstalling a plugin, or adding a sender)";
     const pluginPanel = direct
@@ -405,11 +406,14 @@ export class ApprovalInbox {
     const s = a.standing!;
     const err = this.#errors.get(a.approvalId);
     const active = s.state === "active";
-    const label: Record<string, string> = { pending: "Waiting for a decision", active: "Active: the plugin may send under it", rejected: "Not approved", expired: "Expired", withdrawn: "Withdrawn", changed: "Ended: the item was changed", replaced: "Replaced by a newer approval" };
+    // Issue #350: a share item gives out links; it sends no email.
+    const share = a.payload?.kind === "share_item";
+    const label: Record<string, string> = { pending: "Waiting for a decision", active: share ? "Active: the plugin may give out links under it" : "Active: the plugin may send under it", rejected: "Not approved", expired: "Expired", withdrawn: "Withdrawn", changed: "Ended: the item was changed", replaced: "Replaced by a newer approval" };
+    const tally = share ? `. ${count(isCount(s.links) ? s.links : 0, "download link")} given out under it.` : `. ${count(s.sent, "email")} sent under it.`;
     return h(
       "div",
       { class: "standing", id: `standing-${a.approvalId}` },
-      h("dl", { class: "meta" }, h("dt", {}, "Now"), h("dd", {}, label[s.state] ?? one(s.state), `. ${count(s.sent, "email")} sent under it.`), s.reason && !active ? [h("dt", {}, "Why"), h("dd", {}, reveal(String(s.reason)))] : null),
+      h("dl", { class: "meta" }, h("dt", {}, "Now"), h("dd", {}, label[s.state] ?? one(s.state), tally), s.reason && !active ? [h("dt", {}, "Why"), h("dd", {}, reveal(String(s.reason)))] : null),
       active && !readOnly
         ? hOn(
             "form",
@@ -417,7 +421,7 @@ export class ApprovalInbox {
             { submit: () => this.withdraw(a.approvalId), busy: "Withdrawing…" },
             err ? h("div", { class: "notice error", role: "alert" }, err.message) : null,
             h("button", { type: "submit", class: "danger" }, "Withdraw approval"),
-            h("p", { class: "muted" }, "Nothing more is sent under it, queued emails included. Sending again needs a new approval."),
+            h("p", { class: "muted" }, share ? "Every link given out under it stops working at once, and no new one is given. Sharing again needs a new approval." : "Nothing more is sent under it, queued emails included. Sending again needs a new approval."),
           )
         : null,
     );
@@ -502,7 +506,7 @@ export class ApprovalInbox {
 // full.
 function lineFields(a: ShellApprovalSummary): VNode | null {
   const line = a?.summary;
-  if (!isObj(line) || line.kind !== "email_item" || !Array.isArray(line.fields) || !line.fields.length) return null;
+  if (!isObj(line) || (line.kind !== "email_item" && line.kind !== "share_item") || !Array.isArray(line.fields) || !line.fields.length) return null;
   const shownValue = (f: { value: unknown; cut?: true }): string =>
     f.value === null || f.value === undefined ? (f.cut ? "(too long to show here; open it to see it)" : "") : typeof f.value === "string" ? f.value : typeof f.value === "object" ? JSON.stringify(f.value) : String(f.value);
   return h(
@@ -610,6 +614,9 @@ function headlineOf(a: Headed): HeadPart[] | string {
         ? `: a ${email} to the person each time ${one(triggerText(p.on))}${from}, which the plugin may send each time it happens, requested by ${who}`
         : `: ${email} to ${count(p.recipients, "contact")}${from}, which the plugin may send once approved, requested by ${who}`];
     }
+    // Issue #350: what, and that anyone given a link can download the files.
+    case "share_item":
+      return [{ plugin: one(p.item?.kindTitle) }, ' "', { plugin: one(p.item?.name) }, `": download links to ${count(p.files, "file")} for anyone the plugin gives one, requested by ${who}`];
     case "page_publish":
       return `Publish the public page ${one(p.path)}, requested by ${who}`;
     case "http_send":
@@ -701,6 +708,16 @@ export function payloadProblems(p: ApprovalPayload): string[] {
         else if (p.on === null) out.push("A flow without a trigger is not known.");
         else if (flowLimits(f.flow as FrozenFlowSteps)?.maxEmails !== f.maxEmails) out.push("The most emails one person can get does not match the flow.");
       }
+      return out;
+    }
+    // Issue #350: every file is shown, at a known version.
+    case "share_item": {
+      const i = p.item as unknown;
+      const out: string[] = [];
+      if (!isObj(i) || !isStr(i.id) || !isStr(i.kind) || !isStr(i.kindTitle) || !isStr(i.name)) out.push("Which item this approves is not known.");
+      if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
+      const share = p.share as unknown;
+      if (!Array.isArray(share) || share.length === 0 || filesProblem(share) || !share.every((f) => isObj(f) && Number.isInteger(f.version) && (f.version as number) > 0 && isStr(f.field) && isStr(f.fieldTitle))) out.push("The files it would share are not in a known shape.");
       return out;
     }
     case "page_publish": {
@@ -1218,6 +1235,46 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
     ),
   );
+  const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
+  return { lead, warnings, panels, technical };
+}
+
+// Issue #350, gate.share: an item that hands out links to files. The lead,
+// always shown: what approving lets the plugin do, in plain words, and every
+// file with a preview at the version the ask froze. The warnings: that the
+// plugin decides who gets a link, and that a change ends it. The panel,
+// closed: the fields the kind lists.
+export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: string, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
+  const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
+  const share = Array.isArray(p.share) ? p.share.filter(isObj) : [];
+  const lead = h(
+    "div",
+    { class: "payload share" },
+    h("p", { class: "notice", id: `share-text-${approvalId}` }, shareCardText(one(plugin))),
+    filesView(approvalId, share, true),
+    share.length
+      ? h(
+          "dl",
+          { class: "meta", id: `share-fields-${approvalId}` },
+          share.map((f) => [h("dt", {}, byPlugin("the field's name", one(f.fieldTitle))), h("dd", {}, one(f.name), ` (version ${Number(f.version)})`)]),
+        )
+      : null,
+  );
+  const warnings = h(
+    "div",
+    { class: "warnings" },
+    h("p", { class: "notice", id: `trust-${approvalId}` }, "The plugin decides whom it gives a link to; opensignoff checks that the item is still approved and unchanged, and gives exactly these versions, nothing else."),
+    h("p", { class: "muted" }, "Any change to the item ends this approval. It stays active until you withdraw it; it does not expire."),
+  );
+  const panels = [
+    fold(
+      "content",
+      fields.length ? `Content (${count(fields.length, "field")})` : "Content",
+      fields.length
+        ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))])))
+        : h("p", { class: "muted" }, "The kind lists no other fields on the card."),
+    ),
+  ];
   const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
   return { lead, warnings, panels, technical };
 }

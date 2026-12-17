@@ -190,15 +190,22 @@ export const experienceKind = (plugin: string, kind: string): string => (kind.in
 
 // The kinds a plugin declares (docs/store.md).
 // `image` (added since 0.7, issue #288): the id of a raster image in the
-// workspace's files.
-export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image";
+// workspace's files. `file` (added since 0.7, issue #350): the id of any file
+// in the workspace's files (an image, a PDF or a text file).
+export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image" | "file";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
 // of a sender identity; empty means the channel's default.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string };
+// `share` (added since 0.7, issue #350): instead of sending, the item hands
+// out short-lived links to the files its `file` or `image` fields name
+// (GATE.shareLink, scope gate.share); such a kind takes no audience, on,
+// flow, sender, purpose or samples.
+export type ApprovalDecl = { purpose?: "marketing" | "transactional"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[] };
+export const SHARE_FIELD_TYPES: readonly StoreFieldType[] = ["file", "image"];
+export const SHARE_FIELDS_MAX = 10;
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 // Issue #308: any event of the trigger catalogue (triggerEntry, below).
@@ -1113,7 +1120,27 @@ function checkStore(m: Manifest, add: Add): void {
     // its audience (a json field) or its trigger (each time it fires, the item
     // sends).
     const ap = k.approval;
-    if (ap) {
+    // Issue #350: a share kind hands out links to the files its share
+    // fields name; it sends nothing, so it takes none of the email parts.
+    if (ap && ap.share !== undefined) {
+      const at = `/kinds/${i}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.share")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval.share requires the scope "gate.share"`);
+      ap.card.fields.forEach((f, j) => {
+        if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
+      });
+      for (const part of ["purpose", "audience", "on", "flow", "sender"] as const) {
+        if (ap[part] !== undefined) bad(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
+      }
+      if (ap.card.samples !== undefined) bad(`${at}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
+      if (ap.share.length < 1 || ap.share.length > SHARE_FIELDS_MAX) bad(`${at}/share`, `share lists 1 to ${SHARE_FIELDS_MAX} of the kind's file or image fields`);
+      const seen = new Set<string>();
+      ap.share.forEach((f, j) => {
+        const t = k.fields.find((x) => x.name === f)?.type;
+        if (!t || !SHARE_FIELD_TYPES.includes(t)) bad(`${at}/share/${j}`, `share must name ${k.name}'s file or image fields; "${f}" is not one`);
+        else if (seen.has(f)) bad(`${at}/share/${j}`, `field "${f}" is named twice in share`);
+        seen.add(f);
+      });
+    } else if (ap) {
       const at = `/kinds/${i}/approval`;
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f, j) => {
@@ -1281,6 +1308,13 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
 // clicks and opens on transactional email" was on at the ask too
 // (`trackTransactional`), and its card says so in its own words.
 const TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings when this was asked.";
+
+// Issue #350: what approving a share item lets its plugin do, in the same
+// words on the app's card and in the MCP approve summary.
+export const SHARE_LINK_MINUTES = 15;
+export function shareCardText(plugin: string): string {
+  return `If you approve, plugin ${plugin} may give anyone a download link to these files, for example in its answer to someone who sends a form on your website. Each link works for ${SHARE_LINK_MINUTES} minutes and gives exactly the version shown here; the files do not become public. Changing the item or withdrawing this approval stops every link at once.`;
+}
 export function linkTrackingText(trackClicks: boolean, purpose: unknown, trackTransactional?: unknown): string {
   const tx = purpose === "transactional";
   if (trackClicks) {

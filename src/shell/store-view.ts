@@ -307,7 +307,7 @@ export class StoreView {
         "tr",
         { id: `row-${t.id}` },
         h("td", {}, h("a", { href: storeHref(kindName, t.id) }, shown(t.name)), rowActivity(t.id, activity)),
-        columns.map((f) => h("td", {}, f.type === "image" ? this.#imageCell(f, t.data[f.name], refs) : one(cellText(f, t.data[f.name])))),
+        columns.map((f) => h("td", {}, f.type === "image" || f.type === "file" ? this.#imageCell(f, t.data[f.name], refs) : one(cellText(f, t.data[f.name])))),
         h("td", {}, madeBy(t.owner)),
         h("td", {}, t.updatedAt.slice(0, 10)),
         actions.length ? this.#actionsCell(k, actions, t.id) : null,
@@ -490,7 +490,10 @@ export class StoreView {
   #imageCell(f: KindFieldInfo, v: unknown, refs: ThingRefs): Child {
     const id = plain(v);
     if (typeof id !== "string" || id === "") return "";
-    return refs.files[id] ? thumb(id, one(f.title), "cell-thumb") : h("span", { class: "muted small" }, "(gone)");
+    const known = refs.files[id];
+    if (!known) return h("span", { class: "muted small" }, "(gone)");
+    // Issue #350: a file field's file shows by name unless it is a raster image.
+    return f.type === "file" && !/^image\/(png|jpeg|gif|webp|avif)$/.test(known.contentType) ? one(known.name) : thumb(id, one(f.title), "cell-thumb");
   }
 
   // A row's buttons and what the last one returned. Each button says it is
@@ -653,7 +656,7 @@ export class StoreView {
     const valueOf = (f: KindFieldInfo): unknown => (keep && `f:${f.name}` in keep ? (f.type === "boolean" ? keep[`f:${f.name}`] === true || keep[`f:${f.name}`] === "on" : keep[`f:${f.name}`]) : saved(f));
     const nameValue = keep && typeof keep.name === "string" ? keep.name : t ? String(plain(t.name)) : "";
     const input = (f: KindFieldInfo) =>
-      f.type === "image" ? this.#images.node(f, valueOf(f), writable) : senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : fieldControl(f, valueOf(f), writable);
+      f.type === "image" || f.type === "file" ? this.#images.node(f, valueOf(f), writable) : senders && f.name === k.approval?.sender ? this.#senderField(f, valueOf(f), writable, senders) : fieldControl(f, valueOf(f), writable);
     const empty = (f: KindFieldInfo) => cellText(f, valueOf(f)) === "";
     const nameField = h("label", {}, "Name", h("input", { name: "name", value: nameValue, required: true, disabled: !writable }));
     // A kind's title as the person reads it, for a link to another thing.
@@ -849,6 +852,12 @@ export class StoreView {
         const id = value(f);
         return h("div", {}, h("dt", {}, one(f.title)), h("dd", {}, typeof id === "string" && refsOr(refs).files[id] ? thumb(id, one(f.title), "stat-thumb") : placeholder("image", typeof id === "string" && id ? "The image is gone" : "No image", "stat-thumb empty")));
       }
+      // Issue #350: a file shows by its name.
+      if (f.type === "file") {
+        const id = value(f);
+        const known = typeof id === "string" ? refsOr(refs).files[id] : undefined;
+        return h("div", {}, h("dt", {}, one(f.title)), h("dd", {}, known ? one(known.name) : typeof id === "string" && id ? "The file is gone" : "None"));
+      }
       const v = cellText(f, value(f));
       return h("div", {}, h("dt", {}, one(f.title)), h("dd", {}, v === "" ? "None" : one(v)));
     }));
@@ -887,7 +896,7 @@ export class StoreView {
       { class: "group code-panel", id: "detail-code", open: fields.some((f) => f.required === true && empty(f)) || (this.#folds.get(key) ?? false) },
       { toggle: (o) => void this.#folds.set(key, o) },
       h("summary", {}, h("span", { "aria-hidden": "true" }, "</> "), "Code", h("small", { class: "muted" }, ` ${fields.length} field${fields.length === 1 ? "" : "s"}`)),
-      fields.map((f) => (f.type === "image" ? this.#images.node(f, valueOf(f), writable) : ["text", "longtext", "html", "json"].includes(f.type) ? editor(f) : fieldControl(f, valueOf(f), writable))),
+      fields.map((f) => (f.type === "image" || f.type === "file" ? this.#images.node(f, valueOf(f), writable) : ["text", "longtext", "html", "json"].includes(f.type) ? editor(f) : fieldControl(f, valueOf(f), writable))),
       ids.length ? h("dl", { class: "code-ids", id: "code-ids" }, ids.map((x, i) => this.#idRow(x.label, x.id, `code-id-${i}`))) : null,
     );
   }
@@ -945,7 +954,7 @@ export class StoreView {
     const problems: string[] = [];
     values = { ...values };
     for (const f of kind.fields) {
-      const file = f.type === "image" ? files[uploadName(f.name)] : undefined;
+      const file = f.type === "image" || f.type === "file" ? files[uploadName(f.name)] : undefined;
       if (!file || file.size === 0) continue;
       try {
         const up = await this.#o.client.uploadFile(file, typeof (file as { name?: unknown }).name === "string" && (file as File).name ? (file as File).name : "image");

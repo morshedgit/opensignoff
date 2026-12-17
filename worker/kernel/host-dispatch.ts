@@ -101,12 +101,13 @@ export const PUBLIC_HOST_ROUTES = [
   { method: "ALL", path: "/_os/o/*", serves: "the public router: the open image in an HTML email" },
   { method: "ALL", path: "/_os/p/*", serves: "the public router: signed provider events" },
   { method: "ALL", path: "/_os/h/*", serves: "the public router: a call from outside to a plugin (Authorization kept for the key check)" },
+  { method: "ALL", path: "/_os/s/*", serves: "the public router: a signed link to a file of an approved share item (issue #350)" },
 ] as const;
 
 // The kernel's public paths on the public host (the route table above).
 // scripts/embed.unit.test.ts checks them against the public router's own
 // table (public-routes.ts).
-export const PUBLIC_PREFIXES = ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/"] as const;
+export const PUBLIC_PREFIXES = ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/", "/_os/s/"] as const;
 
 const PLAIN = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 export const NOT_FOUND_TEXT = "Not found.\n";
@@ -318,6 +319,7 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
   pub.all("/_os/o/*", toPublic);
   pub.all("/_os/p/*", toPublic);
   pub.all("/_os/h/*", toPublic);
+  pub.all("/_os/s/*", toPublic);
   pub.notFound(() => notFound());
   pub.onError((err) => {
     console.error(`opensignoff public: ${errorText(err)}`);

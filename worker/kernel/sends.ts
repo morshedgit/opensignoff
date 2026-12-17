@@ -31,7 +31,7 @@
 // part gets the kernel's open image.
 import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
-import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult } from "../../contract/v0/types.ts";
+import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
 import { effectiveScopes, triggerEvents, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
@@ -50,11 +50,17 @@ import { database } from "./schema.ts";
 import { ceilingText, noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
-import { filesUsed, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
+import { fileCard, filesUsed, getFile, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
+import { SHARE_LINK_SECONDS, SHARE_PATH, signShare } from "./share.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
 export const SEND_SCOPE = "gate.send";
+// Issue #350: an item of a kind with approval.share hands out links to its
+// files instead of sending. Its ticket has this scope; both are item scopes.
+export const SHARE_SCOPE = "gate.share";
+export const ITEM_SCOPES: readonly string[] = [SEND_SCOPE, SHARE_SCOPE];
+export const isItemScope = (scope: string) => ITEM_SCOPES.includes(scope);
 export const SUBJECT_MAX = 200;
 export const HTML_MAX = 500_000;
 export const TEXT_MAX = 100_000;
@@ -191,6 +197,18 @@ export type ItemTicket = {
 
 export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number };
 
+// Issue #350: what a gate.share ticket stores. `share` are the files the
+// item's share fields named, each at the version current at the ask (also in
+// approval_shares and approval_files). Nothing is made public at the yes.
+export type ShareFile = FileCard & { field: string; fieldTitle: string };
+export type ShareTicket = {
+  kind: "share";
+  item: { id: string; kind: string; kindTitle: string; name: string };
+  digest: string;
+  fields: CardField[];
+  share: ShareFile[];
+};
+
 // The audience field: contact ids, or a contact search with the plugin's
 // own search rights. At most the workspace's recipient limit. Either way it
 // needs crm.contacts.read (issue #323): an audience reads who the contacts
@@ -238,8 +256,9 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const { item, kind } = await approvableItem(env, plugin, id);
   const owner = kind.owner;
   const m = await plugins(env, owner).manifest();
-  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad(`plugin ${owner} does not hold gate.send`);
   const ap = kind.approval;
+  if (ap.share !== undefined) return askShare(env, item, kind, m, runBy);
+  if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad(`plugin ${owner} does not hold gate.send`);
   let sender: FrozenSender | null = null;
   try {
     sender = await senderForAsk(env, ap.sender, ap.sender !== undefined ? item.data[ap.sender] : undefined, item);
@@ -364,6 +383,105 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   return ticket;
 }
 
+// Issue #350: the ask of a share item. No email part applies (no business,
+// sender, channel or audience): it freezes the item's digest and each file
+// its share fields name, at the version current now, and puts one card in
+// the inbox that shows them. An empty share field is skipped; at least one
+// must name a file the workspace keeps.
+async function askShare(env: KernelEnv, item: Thing, kind: Kind & { approval: NonNullable<Kind["approval"]> }, m: Manifest | null, runBy: string | null): Promise<ApprovalTicket> {
+  const owner = kind.owner;
+  if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) bad(`plugin ${owner} does not hold gate.share`);
+  const ap = kind.approval;
+  const share: ShareFile[] = [];
+  for (const name of ap.share ?? []) {
+    const field = kind.fields.find((f) => f.name === name);
+    const id = item.data[name];
+    if (!field || typeof id !== "string") continue;
+    const file = await getFile(env, id);
+    if (!file) bad(`the field ${name} names a file that is no longer in Media. Nothing was queued.`);
+    if (share.some((s) => s.id === file!.id)) continue;
+    share.push({ ...fileCard(file!), field: name, fieldTitle: field.title });
+  }
+  if (share.length === 0) bad(`none of the fields ${(ap.share ?? []).join(", ")} names a file, so there is nothing to share. Nothing was queued.`);
+  const request: ShareTicket = {
+    kind: "share",
+    item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
+    digest: await itemDigest(item),
+    fields: ap.card.fields.map((n) => kind.fields.find((f) => f.name === n)).filter((f) => !!f).map((f) => ({ name: f!.name, title: f!.title, type: f!.type, value: item.data[f!.name] ?? null })),
+    share,
+  };
+  const title = `${kind.title} "${item.name}": download links to ${share.length === 1 ? `the file ${share[0].name}` : `${share.length} files`} for anyone the plugin gives one`;
+  const ticket = await queueSend(env, { plugin: owner, scope: SHARE_SCOPE, title: title.slice(0, 200), request, runBy });
+  const db = await database(env);
+  const pins = JSON.stringify(share.map((f) => [f.id, f.version, f.field]));
+  // purpose, business and recipients are columns of every item approval; a
+  // share item sends nothing, so they hold placeholders nothing reads.
+  await db.batch([
+    db
+      .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, 'transactional', 'null', 0, 'pending', ?)")
+      .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, new Date().toISOString()),
+    db.prepare("INSERT OR IGNORE INTO approval_shares (approval_id, file_id, version, field) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(?)").bind(ticket.approvalId, pins),
+    db.prepare("INSERT OR IGNORE INTO approval_files (approval_id, file_id, version) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, pins),
+  ]);
+  return ticket;
+}
+
+// The kind of an approval row: a share kind's approvals hand out links,
+// every other kind's send email.
+const isShareKind = (m: Manifest | null, kind: string): boolean => !!(m?.store?.kinds ?? []).find((k) => `${m!.name}.${k.name}` === kind)?.approval?.share;
+
+// Issue #350: GATE.shareLink. A signed link to one file of an approved
+// item of this plugin's share kinds, at the version the ask froze. Refused
+// for another plugin's item, an item that is not approved now, an item
+// changed since (which ends its approval), a plugin no longer holding
+// gate.share, and a file the approval does not cover. Each link given out
+// is counted on the approval, in the same statement that checks it is
+// still active.
+export async function shareLinkFor(env: KernelEnv, plugin: string, itemId: unknown, fileId: unknown, nowMs = Date.now()): Promise<ShareLink> {
+  if (typeof fileId !== "string" || fileId === "") bad("give the id of one of the item's files: GATE.shareLink(item, fileId)");
+  const { item, kind } = await approvableItem(env, plugin, itemId);
+  if (!kind.approval.share) bad(`${kind.name} does not declare approval.share, so its items share no files`);
+  const db = await database(env);
+  const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? AND state = 'active'").bind(item.id, plugin).first<ApprovalRow>();
+  if (!row) {
+    const last = await db.prepare("SELECT state FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(item.id, plugin).first<{ state: string }>();
+    const why: Record<string, string> = {
+      pending: "this item is waiting for approval; no link is given until an Owner or a Marketer approves it",
+      changed: "this item changed after it was approved, so its approval ended; ask for approval again",
+      withdrawn: "this item's approval was withdrawn; no link is given until it is approved again",
+    };
+    bad(why[last?.state ?? ""] ?? "this item is not approved; ask for approval (GATE.ask) and wait for a yes");
+  }
+  if ((await itemDigest(item)) !== row!.digest) {
+    await endApprovals(env, { id: row!.id }, "changed", CHANGED);
+    bad("this item changed after it was approved, so its approval ended; ask for approval again");
+  }
+  const m = await plugins(env, plugin).manifest();
+  if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) bad(`plugin ${plugin} no longer holds gate.share`);
+  const origin = publicOrigin(env);
+  if (!origin) bad("the business site's address (PUBLIC_ORIGIN) is not set, so no link can be made");
+  const hit = await db
+    .prepare("UPDATE approval_shares SET links = links + 1 WHERE approval_id = ? AND file_id = ? AND EXISTS (SELECT 1 FROM item_approvals WHERE id = ? AND state = 'active') RETURNING version")
+    .bind(row!.id, fileId, row!.id)
+    .first<{ version: number }>();
+  if (!hit) bad("this file is not one of the files this item's approval covers; a link is given only for a file shown on its card");
+  const v = await db.prepare("SELECT name FROM file_versions WHERE file_id = ? AND version = ?").bind(fileId, hit!.version).first<{ name: string }>();
+  if (!v) bad("this file is no longer in Media");
+  const exp = Math.floor(nowMs / 1000) + SHARE_LINK_SECONDS;
+  const token = await signShare(env, { approvalId: row!.id, fileId: fileId as string, version: hit!.version, exp });
+  return { url: `${origin}${SHARE_PATH}${token}`, expiresAt: new Date(exp * 1000).toISOString(), name: v!.name, version: hit!.version };
+}
+
+// GATE.status of a share item (issue #350).
+async function shareStatus(env: KernelEnv, row: ApprovalRow): Promise<ShareApprovalStatus> {
+  const db = await database(env);
+  const files = (await db
+    .prepare("SELECT s.field, s.file_id AS id, s.version, s.links, v.name FROM approval_shares s LEFT JOIN file_versions v ON v.file_id = s.file_id AND v.version = s.version WHERE s.approval_id = ? ORDER BY s.rowid")
+    .bind(row.id)
+    .all<{ field: string; id: string; version: number; links: number; name: string | null }>()).results;
+  return { approvalId: row.id, state: row.state, share: true, files: files.map((f) => ({ field: f.field, id: f.id, name: f.name ?? "", version: f.version, links: f.links })) };
+}
+
 // ---------------------------------------------------------------------------
 // Approve, end, withdraw
 // ---------------------------------------------------------------------------
@@ -371,9 +489,9 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
 const failed = (reason: string) => ({ ok: false, error: reason, reason });
 
 // The plugin still holds gate.send.
-async function stillGranted(env: KernelEnv, plugin: string): Promise<boolean> {
+async function stillGranted(env: KernelEnv, plugin: string, scope = SEND_SCOPE): Promise<boolean> {
   const m = await plugins(env, plugin).manifest();
-  return !!m && effectiveScopes(m.scopes).includes(SEND_SCOPE);
+  return !!m && effectiveScopes(m.scopes).includes(scope);
 }
 
 // The business on the card is the business now: the footer names it.
@@ -423,18 +541,22 @@ export async function itemSaved(env: KernelEnv, item: Thing | null, deletedId?: 
 // The performer of an approved gate.send ticket: the item's approval
 // becomes active, if the item is still what the card showed.
 export async function performItemApproval(env: KernelEnv, a: Approval): Promise<unknown> {
+  const share = a.scope === SHARE_SCOPE;
   const req = a.request as ItemTicket;
   const row = await approvalRow(env, a.approvalId);
   if (!row || row.state !== "pending") return failed("This approval is no longer waiting for sign-off, so it was not made active.");
-  if (!(await stillGranted(env, a.plugin))) {
-    await endApprovals(env, { id: a.approvalId }, "withdrawn", `Plugin ${a.plugin} no longer holds gate.send.`);
-    return failed(`Plugin ${a.plugin} no longer holds gate.send, so nothing will be sent.`);
+  if (!(await stillGranted(env, a.plugin, a.scope))) {
+    await endApprovals(env, { id: a.approvalId }, "withdrawn", `Plugin ${a.plugin} no longer holds ${a.scope}.`);
+    return failed(`Plugin ${a.plugin} no longer holds ${a.scope}, so ${share ? "no file will be shared" : "nothing will be sent"}.`);
   }
   const item = await getThing(env, req.item.id);
   if (!item || (await itemDigest(item)) !== row.digest) {
     await endApprovals(env, { id: a.approvalId }, "changed", CHANGED);
     return failed(CHANGED);
   }
+  // Issue #350: a share item: every file on the card must still be there at
+  // the version it showed. It sends nothing and makes nothing public.
+  if (share) return activateShare(env, row, (a.request as ShareTicket).share);
   if (!sameBusiness(req.business, await businessNow(env))) {
     await endApprovals(env, { id: a.approvalId }, "withdrawn", BUSINESS_CHANGED);
     return failed(BUSINESS_CHANGED);
@@ -471,12 +593,35 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
   return { ok: true, item: row.item_id, recipients: row.recipients, ...(row.on_trigger ? { on: frozenTrigger(row) } : {}), note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 
+async function activateShare(env: KernelEnv, row: ApprovalRow, files: readonly ShareFile[]): Promise<unknown> {
+  const gone = await missingFiles(env, files);
+  if (gone.length) {
+    const why = missingFilesMessage(gone, "no file will be shared");
+    await endApprovals(env, { id: row.id }, "withdrawn", why);
+    return failed(why);
+  }
+  const db = await database(env);
+  const at = new Date().toISOString();
+  const [, r] = await db.batch([
+    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at, row.item_id, row.id),
+    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id),
+  ]);
+  if ((r.meta.changes ?? 0) === 0) return failed("This approval is no longer waiting for sign-off, so it was not made active.");
+  const lost = await missingFiles(env, files);
+  if (lost.length) {
+    const why = missingFilesMessage(lost, "no file will be shared");
+    await db.prepare("UPDATE item_approvals SET state = 'withdrawn', reason = ?, ended_at = ? WHERE id = ? AND state = 'active'").bind(why, new Date().toISOString(), row.id).run();
+    return failed(why);
+  }
+  return { ok: true, item: row.item_id, files: files.length, note: "Approved. The plugin may now give out short-lived links to exactly these files; changing the item or withdrawing the approval stops them." };
+}
+
 // The ticket's Workflow, once its wait ends: an approval whose ticket was not
 // approved ends with it.
 const ENDED: Partial<Record<string, ItemApprovalStatus["state"]>> = { rejected: "rejected", changes_requested: "rejected", expired: "expired", withdrawn: "withdrawn" };
 export async function endGateTicket(env: KernelEnv, a: Pick<Approval, "approvalId" | "scope" | "state">): Promise<void> {
   const to = ENDED[a.state];
-  if (a.scope !== SEND_SCOPE || !to) return;
+  if (!isItemScope(a.scope) || !to) return;
   const db = await database(env);
   await db.prepare("UPDATE item_approvals SET state = ?, ended_at = ? WHERE id = ? AND state = 'pending'").bind(to, new Date().toISOString(), a.approvalId).run();
 }
@@ -507,9 +652,18 @@ export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<vo
 // declares, declares without approval, or no longer declares its trigger event
 // for, ends, and so does everything queued under it. Losing gate.send ends
 // them all, with that reason.
-function approvalEndReason(plugin: string, m: Manifest | null, row: { kind: string; on_trigger: string | null }): string | null {
+// Issue #350: a share approval (`share`, it pinned files in approval_shares)
+// needs gate.share and its kind still declaring approval.share.
+type OpenRow = { kind: string; on_trigger: string | null; share: number };
+const OPEN_COLUMNS = "kind, on_trigger, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = item_approvals.id) AS share";
+function approvalEndReason(plugin: string, m: Manifest | null, row: OpenRow): string | null {
+  if (row.share) {
+    if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) return `Plugin ${plugin} no longer holds gate.share, so no more links are given under it.`;
+    if (!isShareKind(m, row.kind)) return `Plugin ${plugin} no longer declares ${row.kind} with approval.share, so no more links are given under it.`;
+    return null;
+  }
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) return `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
-  const k = (m.store?.kinds ?? []).find((x) => `${plugin}.${x.name}` === row.kind && x.approval);
+  const k = (m.store?.kinds ?? []).find((x) => `${plugin}.${x.name}` === row.kind && x.approval && !x.approval.share);
   if (!k) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
   if (row.on_trigger) {
     const ev = (JSON.parse(row.on_trigger) as FrozenTrigger).event;
@@ -522,7 +676,7 @@ function approvalEndReason(plugin: string, m: Manifest | null, row: { kind: stri
 // approvals stay active under the new code, and how many it ends.
 export async function sendApprovalsAfter(env: KernelEnv, plugin: string, next: Manifest | null): Promise<{ stay: number; end: number }> {
   const db = await database(env);
-  const rows = (await db.prepare("SELECT kind, on_trigger FROM item_approvals WHERE plugin = ? AND state = 'active'").bind(plugin).all<{ kind: string; on_trigger: string | null }>()).results;
+  const rows = (await db.prepare(`SELECT ${OPEN_COLUMNS} FROM item_approvals WHERE plugin = ? AND state = 'active'`).bind(plugin).all<OpenRow>()).results;
   const stay = rows.filter((r) => approvalEndReason(plugin, next, r) === null).length;
   return { stay, end: rows.length - stay };
 }
@@ -531,7 +685,7 @@ export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Pr
   const m = await plugins(env, plugin).manifest();
   if (!m) return;
   const db = await database(env);
-  const open = (await db.prepare("SELECT id, kind, on_trigger FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')").bind(plugin).all<{ id: string; kind: string; on_trigger: string | null }>()).results;
+  const open = (await db.prepare(`SELECT id, ${OPEN_COLUMNS} FROM item_approvals WHERE plugin = ? AND state IN ('pending', 'active')`).bind(plugin).all<OpenRow & { id: string }>()).results;
   for (const a of open) {
     const why = approvalEndReason(plugin, m, a);
     if (!why) continue;
@@ -540,12 +694,16 @@ export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Pr
 }
 
 // Where an item approval stands, for the card and the approval list.
-export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ state: ItemApprovalStatus["state"]; reason: string | null; sent: number } | null> {
+// Issue #350: `links`, how many links were given out under a share approval.
+export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ state: ItemApprovalStatus["state"]; reason: string | null; sent: number; links: number } | null> {
   const row = await approvalRow(env, approvalId);
   if (!row) return null;
   const db = await database(env);
-  const n = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE approval_id = ? AND status = 'sent'").bind(approvalId).first<{ n: number }>();
-  return { state: row.state, reason: row.reason, sent: n?.n ?? 0 };
+  const n = await db
+    .prepare("SELECT (SELECT COUNT(*) FROM sends WHERE approval_id = ? AND status = 'sent') AS n, (SELECT COALESCE(SUM(links), 0) FROM approval_shares WHERE approval_id = ?) AS links")
+    .bind(approvalId, approvalId)
+    .first<{ n: number; links: number }>();
+  return { state: row.state, reason: row.reason, sent: n?.n ?? 0, links: n?.links ?? 0 };
 }
 
 // Issue #331: the standing of many item approvals in two queries, for a
@@ -565,11 +723,12 @@ export async function standingsOf(env: KernelEnv, approvalIds: readonly string[]
 }
 
 // GATE.status: the item's latest approval.
-export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown): Promise<ItemApprovalStatus | null> {
+export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown): Promise<ItemApprovalStatus | ShareApprovalStatus | null> {
   if (typeof itemId !== "string") return null;
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND plugin = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(itemId, plugin).first<ApprovalRow>();
   if (!row) return null;
+  if (await db.prepare("SELECT 1 FROM approval_shares WHERE approval_id = ? LIMIT 1").bind(row.id).first()) return shareStatus(env, row);
   const unsent = row.on_trigger
     ? []
     : (await db
@@ -595,7 +754,9 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   if (typeof subject !== "string" || subject.trim() === "" || subject.length > SUBJECT_MAX || /[\r\n]/.test(subject)) bad(`subject must be one line of 1 to ${SUBJECT_MAX} characters`);
   if (typeof html !== "string" || html.trim() === "" || html.length > HTML_MAX) bad(`html must be 1 to ${HTML_MAX} characters`);
   if (typeof text !== "string" || text.trim() === "" || text.length > TEXT_MAX) bad(`text must be 1 to ${TEXT_MAX} characters`);
-  const { item } = await approvableItem(env, plugin, under);
+  const { item, kind: underKind } = await approvableItem(env, plugin, under);
+  // Issue #350: a share item's approval covers links to its files, never email.
+  if (underKind.approval.share) bad("this item shares files (approval.share); nothing is emailed under it. Use GATE.shareLink for a link to one of its files");
   const db = await database(env);
   const row = await db.prepare("SELECT * FROM item_approvals WHERE item_id = ? AND state = 'active'").bind(item.id).first<ApprovalRow>();
   if (!row) {
