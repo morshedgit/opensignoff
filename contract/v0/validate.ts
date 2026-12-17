@@ -999,9 +999,6 @@ function checkManifest(m: Manifest, add: Add): void {
   });
   if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
-  // Issue #341: the inbound action and its scope come together, and the
-  // action is one of the plugin's own. It answers only calls from outside,
-  // so nothing else in the manifest may run it.
   // Issue #366: a backup destination's place label and example are plain
   // text on one line, and only a plugin holding the scope declares them.
   if (m.backup) {
@@ -1011,6 +1008,9 @@ function checkManifest(m: Manifest, add: Add): void {
       if (typeof v === "string" && (hasHidden(v) || /[\r\n<>]/.test(v) || v.trim() !== v)) add("manifest.backup", F, `/backup/${k}`, `${k} must be plain text on one line: no hidden characters, angle brackets or spaces at either end`);
     }
   }
+  // Issue #341: the inbound action and its scope come together, and the
+  // action is one of the plugin's own. It answers only calls from outside,
+  // so nothing else in the manifest may run it.
   if (m.inbound) {
     needScope("inbound.receive", "/inbound", "inbound");
     const named = m.inbound.action;

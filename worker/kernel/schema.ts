@@ -991,6 +991,12 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `INSERT INTO backup_destination_next (id, kind, plugin, target, hosts, approval_id, requested_by, requested_at)
         SELECT 1, kind, plugin, target, hosts, approval_id, requested_by, requested_at FROM backup_destination WHERE state = 'pending' AND approval_id IS NOT NULL`,
       `DELETE FROM backup_destination WHERE state = 'pending' AND approval_id IS NOT NULL`,
+      // The place a run was started for and the place a kept backup is at
+      // (JSON: kind, plugin, target, hosts, approvalId), so a run never
+      // follows a switch and retention, restore and clean-up reach the
+      // backup's own place.
+      `ALTER TABLE backup_runs ADD COLUMN place TEXT`,
+      `ALTER TABLE backups ADD COLUMN place TEXT`,
     ],
   },
 ];

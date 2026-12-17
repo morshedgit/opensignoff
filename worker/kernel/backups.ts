@@ -479,7 +479,17 @@ export async function reviewDestination(env: KernelEnv, plugin: string): Promise
   return true;
 }
 
-export async function activeDestination(env: KernelEnv): Promise<Destination> {
+// Issue #366: one place backups are kept, as approved: a run freezes it
+// when it starts (backup_runs.place) and a kept backup records it
+// (backups.place), so neither follows a later switch.
+export type Place = { kind: "r2" | "plugin"; plugin: string | null; target: string; hosts: string[]; approvalId: string | null };
+
+const placeIdentity = (p: Pick<Place, "kind" | "plugin" | "target">) => (p.kind === "r2" ? `r2:${p.target}` : `plugin:${p.plugin}:${p.target}`);
+
+// The place approved now, checked against what is installed now (a plugin
+// that changed its hosts or is gone ends the approval), or a plain message
+// saying what to do first.
+async function approvedPlace(env: KernelEnv): Promise<Place> {
   const row = await destRow(env);
   // Issue #366: what to do next, in plain words, for each way there is none.
   if (!row || row.state !== "active") {
@@ -490,13 +500,52 @@ export async function activeDestination(env: KernelEnv): Promise<Destination> {
     if (row) throw new DestinationError("The approval of where backups are kept ended (its plugin changed or was removed). Choose where to keep backups and approve it again first.");
     throw new DestinationError("Choose where to keep backups and approve it first: in Settings, Backups, under Where backups are kept, pick a place and ask for approval, then approve it in Approvals.");
   }
+  if (row.kind === "plugin") {
+    const p = (await destinationPlugins(env)).find((x) => x.name === row.plugin);
+    if (!p || JSON.stringify(p.hosts) !== JSON.stringify(JSON.parse(row.hosts))) {
+      const db = await database(env);
+      await db.prepare("UPDATE backup_destination SET state = 'pending', approval_id = NULL WHERE id = 1").run();
+      await logChange(env, null, `The backup destination plugin ${row.plugin} was ${p ? "changed (its web addresses)" : "uninstalled"}; its approval ended`);
+      throw new DestinationError(`The backup destination plugin ${row.plugin} ${p ? "changed its web addresses" : "is not installed"}; an Owner must approve a destination again.`);
+    }
+  }
+  return { kind: row.kind, plugin: row.plugin, target: row.target, hosts: JSON.parse(row.hosts), approvalId: row.approval_id };
+}
+
+export async function activeDestination(env: KernelEnv): Promise<Destination> {
+  return placeDestination(env, await approvedPlace(env));
+}
+
+// The run's own place. A backup writes only while that place is still the
+// one approved (the same ticket): a switch to another place, or the end of
+// its approval, stops the run, so one backup never spans two places. A dry
+// run and a restore only read, from the place the backup was kept.
+async function runDestination(w: Work): Promise<Destination> {
+  const place = w.row.place ? (JSON.parse(w.row.place) as Place) : null;
+  if (!place) throw new DestinationError("this run does not say where it was going");
+  if (w.row.kind === "backup") {
+    const row = await destRow(w.env);
+    if (!row || row.state !== "active" || row.approval_id !== place.approvalId) {
+      throw new DestinationError(
+        row?.state === "active"
+          ? `where backups are kept was switched to ${placeWords(row)} while it ran, so it stopped and nothing of it stays at ${placeWords(place)}; the next backup goes to the new place`
+          : `the approval of ${placeWords(place)} ended while it ran, so it stopped`,
+      );
+    }
+  }
+  return placeDestination(w.env, place);
+}
+
+// A place's storage: this deploy's own bucket, or the plugin, which must be
+// installed with the web addresses the place was approved with.
+async function placeDestination(env: KernelEnv, row: Place): Promise<Destination> {
   if (row.kind === "r2") {
     const bucket = env.BACKUP_BUCKET;
     if (!bucket) throw new DestinationError("This deploy's own backup storage is not there any more (it was removed from the deploy).");
     const key = (name: string) => `${row.target}/${name}`;
     return {
       label: `this deploy's own backup storage, folder ${row.target}`,
-      identity: `r2:${row.target}`,
+      identity: placeIdentity(row),
       async put(name, data) {
         await bucket.put(key(name), data);
       },
@@ -520,11 +569,8 @@ export async function activeDestination(env: KernelEnv): Promise<Destination> {
     };
   }
   const p = (await destinationPlugins(env)).find((x) => x.name === row.plugin);
-  if (!p || JSON.stringify(p.hosts) !== JSON.stringify(JSON.parse(row.hosts))) {
-    const db = await database(env);
-    await db.prepare("UPDATE backup_destination SET state = 'pending', approval_id = NULL WHERE id = 1").run();
-    await logChange(env, null, `The backup destination plugin ${row.plugin} was ${p ? "changed (its web addresses)" : "uninstalled"}; its approval ended`);
-    throw new DestinationError(`The backup destination plugin ${row.plugin} ${p ? "changed its web addresses" : "is not installed"}; an Owner must approve a destination again.`);
+  if (!p || JSON.stringify(p.hosts) !== JSON.stringify(row.hosts)) {
+    throw new DestinationError(`The backup destination plugin ${row.plugin} ${p ? "changed its web addresses" : "is not installed"}, so ${placeWords(row)} cannot be reached through it.`);
   }
   const sup = plugins(env, p.name);
   const call = async (op: "put" | "get" | "list" | "delete", input: Record<string, unknown>) => {
@@ -536,7 +582,7 @@ export async function activeDestination(env: KernelEnv): Promise<Destination> {
   };
   return {
     label: `plugin ${p.displayName}, ${row.target}`,
-    identity: `plugin:${p.name}:${row.target}`,
+    identity: placeIdentity(row),
     async put(name, data) {
       await call("put", { name, data });
     },
@@ -635,6 +681,9 @@ type RunRow = {
   finished_at: string | null;
   lease_until: number;
   lease: string | null;
+  // Issue #366: the place the run was started for (Place as JSON), frozen:
+  // every step uses it, never the place approved now.
+  place: string | null;
 };
 
 type Tallies = Record<string, Tally>;
@@ -685,7 +734,7 @@ export async function restoreRunning(env: KernelEnv): Promise<boolean> {
   return (await db.prepare("SELECT 1 FROM backup_runs WHERE state = 'running' AND kind = 'restore' LIMIT 1").first()) !== null;
 }
 
-async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trigger: string; cursor: Cursor; dataKey: Uint8Array | null; selfcheck: boolean; startedBy: string | null; tallies?: Tallies }): Promise<string> {
+async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trigger: string; cursor: Cursor; dataKey: Uint8Array | null; selfcheck: boolean; startedBy: string | null; tallies?: Tallies; place: Place }): Promise<string> {
   const db = await database(env);
   const id = r.kind === "backup" ? r.backupId : `${r.kind}-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
@@ -693,9 +742,9 @@ async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trig
   // Only one run at a time: the insert happens only while none is running.
   const res = await db
     .prepare(
-      "INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, data_key, selfcheck, started_by, started_at, updated_at) SELECT ?, ?, ?, ?, 'running', ?, ?, ?, '[]', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM backup_runs WHERE state = 'running')",
+      "INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, data_key, selfcheck, started_by, started_at, updated_at, place) SELECT ?, ?, ?, ?, 'running', ?, ?, ?, '[]', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM backup_runs WHERE state = 'running')",
     )
-    .bind(id, r.kind, r.backupId, r.trigger, r.cursor.stage, JSON.stringify(r.cursor), JSON.stringify(r.tallies ?? {}), sealed, r.selfcheck ? 1 : 0, r.startedBy, now, now)
+    .bind(id, r.kind, r.backupId, r.trigger, r.cursor.stage, JSON.stringify(r.cursor), JSON.stringify(r.tallies ?? {}), sealed, r.selfcheck ? 1 : 0, r.startedBy, now, now, JSON.stringify(r.place))
     .run();
   if (!res.meta.changes) throw new BackupInputError("A backup, dry run or restore is already running. Wait for it to finish.", 409, "backup.busy");
   // Old finished runs go.
@@ -707,29 +756,44 @@ async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trig
 export async function startBackup(env: KernelEnv, opts: { trigger: "scheduled" | "manual"; userId: string | null; selfCheck?: boolean }): Promise<string> {
   const s = await settingsRow(env);
   if (!s.public_key) throw new BackupInputError("Create a backup key first.", 409, "backup.no_key");
-  await activeDestination(env).catch((err) => {
-    throw new BackupInputError(errorMessage(err), 409, "backup.no_destination");
-  });
+  // Issue #366: the run is for the place approved now, and only that one.
+  const place = await approvedPlace(env)
+    .then(async (p) => (await placeDestination(env, p), p))
+    .catch((err) => {
+      throw new BackupInputError(errorMessage(err), 409, "backup.no_destination");
+    });
   const backupId = newBackupId();
   const { raw } = await newDataKey(s.public_key, backupId);
   const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();
   // Checked when asked, monthly, and after a self-check that failed, until
   // one passes.
   const selfcheck = opts.selfCheck === true || !s.selfcheck_at || s.selfcheck_at < monthAgo || s.selfcheck_ok !== 1;
-  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1 }, dataKey: raw, selfcheck, startedBy: opts.userId });
+  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1 }, dataKey: raw, selfcheck, startedBy: opts.userId, place });
 }
 
 // A dry run: every part of a backup is read back, checked and counted.
 export async function startDryRun(env: KernelEnv, input: unknown, userId: string): Promise<string> {
-  const { backupId, raw } = await openBackup(env, input);
-  return insertRun(env, { kind: "dryrun", backupId, trigger: "manual", cursor: { stage: "verify", i: 0, after: 0 }, dataKey: raw, selfcheck: false, startedBy: userId });
+  const { backupId, raw, place } = await openBackup(env, input);
+  return insertRun(env, { kind: "dryrun", backupId, trigger: "manual", cursor: { stage: "verify", i: 0, after: 0 }, dataKey: raw, selfcheck: false, startedBy: userId, place });
 }
 
-async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: string; raw: Uint8Array; manifest: BackupManifest }> {
+// Issue #366: where a backup is kept: the place its record names (it
+// stays there after a switch), else (a fresh workspace has no records) the
+// place approved now.
+async function backupPlace(env: KernelEnv, backupId: string): Promise<Place> {
+  const db = await database(env);
+  const kept = await db.prepare("SELECT place FROM backups WHERE id = ? AND place IS NOT NULL").bind(backupId).first<{ place: string }>();
+  return kept ? (JSON.parse(kept.place) as Place) : approvedPlace(env);
+}
+
+async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: string; raw: Uint8Array; manifest: BackupManifest; place: Place }> {
   const i = (input ?? {}) as Record<string, unknown>;
   const backupId = String(i.backupId ?? "");
   if (!BACKUP_ID.test(backupId)) throw new BackupInputError("Name a backup by its id (bk-...).");
-  const dest = await activeDestination(env).catch((err) => {
+  const place = await backupPlace(env, backupId).catch((err) => {
+    throw new BackupInputError(errorMessage(err), 409, "backup.no_destination");
+  });
+  const dest = await placeDestination(env, place).catch((err) => {
     throw new BackupInputError(errorMessage(err), 409, "backup.no_destination");
   });
   const bytes = await dest.get(manifestName(backupId));
@@ -740,7 +804,7 @@ async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: s
     const key = await readBackupKey(String(i.key ?? ""));
     if (key.publicKey !== h.publicKey) throw new BackupKeyError("This is not the key this backup was made with.");
     const raw = await unwrapKey(h.key, key.privateKey, h.publicKey, backupId);
-    return { backupId, raw, manifest: await openManifest(raw, h) };
+    return { backupId, raw, manifest: await openManifest(raw, h), place };
   } catch (err) {
     if (err instanceof BackupKeyError) throw new BackupInputError(err.message, 400, "backup.key");
     throw new BackupInputError(`Backup ${backupId} cannot be read: ${errorMessage(err)}`, 422, "backup.unreadable");
@@ -779,7 +843,7 @@ export async function emptiness(env: KernelEnv): Promise<{ empty: boolean; found
 // backup passed in the last 24 hours, and only with the same schema and
 // VAULT_KEY.
 export async function startRestore(env: KernelEnv, input: unknown, userId: string): Promise<string> {
-  const { backupId, raw, manifest } = await openBackup(env, input);
+  const { backupId, raw, manifest, place } = await openBackup(env, input);
   const db = await database(env);
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
@@ -788,7 +852,7 @@ export async function startRestore(env: KernelEnv, input: unknown, userId: strin
   if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
   const e = await emptiness(env);
   if (!e.empty) throw new BackupInputError(`A restore goes only into an empty workspace, never over live data. This one has: ${e.found.join("; ")}.`, 409, "backup.not_empty");
-  return insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e.keep }, dataKey: raw, selfcheck: false, startedBy: userId });
+  return insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e.keep }, dataKey: raw, selfcheck: false, startedBy: userId, place });
 }
 
 // ---------------------------------------------------------------------------
@@ -931,7 +995,7 @@ async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boole
     // whose manifest was written stays, unverified, for the Owner to see.
     if (!(await keptRow(env, row.backup_id))) {
       try {
-        await removeBackup(env, row.backup_id);
+        await removeBackup(env, row.backup_id, row.place ? (JSON.parse(row.place) as Place) : undefined);
         await db.prepare("UPDATE backup_runs SET cleaned = 1 WHERE id = ?").bind(row.id).run();
       } catch (err) {
         console.error(`could not delete the parts of ${row.backup_id}: ${errorMessage(err)}`);
@@ -946,8 +1010,10 @@ async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boole
 
 // Deletes one backup where it is kept: the parts first, the manifest last,
 // so a half-deleted backup is never offered.
-async function removeBackup(env: KernelEnv, backupId: string): Promise<void> {
-  const dest = await activeDestination(env);
+// Issue #366: at its own place (the run's, or the one its record names),
+// not the place approved now.
+async function removeBackup(env: KernelEnv, backupId: string, place?: Place): Promise<void> {
+  const dest = await placeDestination(env, place ?? (await backupPlace(env, backupId)));
   const names = await dest.list(`${backupId}/`);
   for (const n of names.filter((n) => n !== manifestName(backupId))) await dest.delete(n);
   if (names.includes(manifestName(backupId))) await dest.delete(manifestName(backupId));
@@ -964,9 +1030,9 @@ async function keptRow(env: KernelEnv, backupId: string): Promise<boolean> {
 // destination, for example because the isolate died mid-run.
 export async function cleanFailed(env: KernelEnv): Promise<number> {
   const db = await database(env);
-  const runs = (await db.prepare("SELECT id, backup_id FROM backup_runs WHERE kind = 'backup' AND state = 'failed' AND cleaned = 0 AND backup_id NOT IN (SELECT id FROM backups WHERE state = 'kept') LIMIT 20").all<{ id: string; backup_id: string }>()).results;
+  const runs = (await db.prepare("SELECT id, backup_id, place FROM backup_runs WHERE kind = 'backup' AND state = 'failed' AND cleaned = 0 AND backup_id NOT IN (SELECT id FROM backups WHERE state = 'kept') LIMIT 20").all<{ id: string; backup_id: string; place: string | null }>()).results;
   for (const r of runs) {
-    await removeBackup(env, r.backup_id);
+    await removeBackup(env, r.backup_id, r.place ? (JSON.parse(r.place) as Place) : undefined);
     await db.prepare("UPDATE backup_runs SET cleaned = 1 WHERE id = ?").bind(r.id).run();
   }
   return runs.length;
@@ -1081,7 +1147,7 @@ export async function lostLeaseForTest(env: KernelEnv, runId: string, winner: st
 async function backupStep(w: Work): Promise<void> {
   const env = w.env;
   if (["d1", "approvals", "plugins", "files"].includes(w.cursor.stage)) {
-    const dest = await activeDestination(env);
+    const dest = await runDestination(w);
     while (Date.now() < w.deadline && ["d1", "approvals", "plugins", "files"].includes(w.cursor.stage)) {
       // Work on copies; they become the run's state when the part is written.
       const cursor: Cursor = JSON.parse(JSON.stringify(w.cursor));
@@ -1098,7 +1164,7 @@ async function backupStep(w: Work): Promise<void> {
   if (w.cursor.stage === "manifest" && Date.now() < w.deadline) await writeManifest(w);
   if (w.cursor.stage === "verify" && Date.now() < w.deadline) await verifyStep(w, true);
   if (w.cursor.stage === "retention" && Date.now() < w.deadline) {
-    await applyRetention(env).catch((err) => console.error(`backup retention failed: ${errorMessage(err)}`));
+    await applyRetention(env, w.row.place ? (JSON.parse(w.row.place) as Place) : undefined).catch((err) => console.error(`backup retention failed: ${errorMessage(err)}`));
     await cleanFailed(env).catch((err) => console.error(`could not clean up failed backups: ${errorMessage(err)}`));
     await finishBackup(w);
   }
@@ -1194,7 +1260,7 @@ async function nextRecords(env: KernelEnv, c: Cursor, tallies: Tallies, writer: 
 async function writeManifest(w: Work): Promise<void> {
   const env = w.env;
   const s = await settingsRow(env);
-  const dest = await activeDestination(env);
+  const dest = await runDestination(w);
   const missing = Object.entries(w.tallies).filter(([, t]) => (t as Tally & { missing?: boolean }).missing).map(([k]) => k);
   const manifest: BackupManifest & { missing: string[] } = {
     format: BACKUP_FORMAT,
@@ -1217,8 +1283,8 @@ async function writeManifest(w: Work): Promise<void> {
   const db = await database(env);
   const bytes = w.parts.reduce((n, p) => n + p.bytes, 0);
   await db
-    .prepare("INSERT OR REPLACE INTO backups (id, created_at, finished_at, trigger, parts, bytes, destination, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'kept')")
-    .bind(w.row.backup_id, w.row.started_at, manifest.finishedAt, w.row.trigger, w.parts.length, bytes, dest.identity)
+    .prepare("INSERT OR REPLACE INTO backups (id, created_at, finished_at, trigger, parts, bytes, destination, state, place) VALUES (?, ?, ?, ?, ?, ?, ?, 'kept', ?)")
+    .bind(w.row.backup_id, w.row.started_at, manifest.finishedAt, w.row.trigger, w.parts.length, bytes, dest.identity, w.row.place)
     .run();
   await db.prepare("UPDATE backup_settings SET missed_at = CASE WHEN ? = 'scheduled' THEN NULL ELSE missed_at END WHERE id = 1").bind(w.row.trigger).run();
   w.cursor = { stage: w.row.selfcheck === 1 ? "verify" : "retention", i: 0, after: 0 };
@@ -1297,7 +1363,7 @@ function summary(m: BackupManifest): Record<string, number> {
 // Reads parts back and tallies them; at the end compares with the manifest.
 // `selfCheck`: the step of a backup (the monthly self-check), else a dry run.
 async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
-  const dest = await activeDestination(w.env);
+  const dest = await runDestination(w);
   const m = await readManifest(w, dest);
   while (Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     tallyRecords(await readPart(w, dest, m, w.cursor.i + 1), w.tallies);
@@ -1356,11 +1422,13 @@ async function dryRunStep(w: Work): Promise<void> {
 // Retention
 // ---------------------------------------------------------------------------
 
-export async function applyRetention(env: KernelEnv): Promise<string[]> {
+// The backups kept at one place (the run's, else the place approved now),
+// each deleted there.
+export async function applyRetention(env: KernelEnv, at?: Place): Promise<string[]> {
   const s = await settingsRow(env);
-  const dest = await activeDestination(env);
+  const place = at ?? (await approvedPlace(env));
   const db = await database(env);
-  const kept = (await db.prepare("SELECT id, created_at, verified FROM backups WHERE state = 'kept' AND destination = ?").bind(dest.identity).all<{ id: string; created_at: string; verified: number }>()).results;
+  const kept = (await db.prepare("SELECT id, created_at, verified FROM backups WHERE state = 'kept' AND destination = ?").bind(placeIdentity(place)).all<{ id: string; created_at: string; verified: number }>()).results;
   // The newest backup whose self-check passed is always kept, whatever the
   // retention settings say: it is the one known to restore.
   const newestGood = kept.filter((b) => b.verified === 1).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]?.id;
@@ -1368,7 +1436,7 @@ export async function applyRetention(env: KernelEnv): Promise<string[]> {
   for (const id of gone) {
     // The parts first, the manifest last: a half-deleted backup has no
     // manifest and is never offered for a restore.
-    await removeBackup(env, id);
+    await removeBackup(env, id, place);
   }
   return gone;
 }
@@ -1404,7 +1472,7 @@ function settle(table: string, cols: string[], row: unknown[]): unknown[] {
 async function restoreStep(w: Work): Promise<void> {
   const env = w.env;
   const db = await database(env);
-  const dest = await activeDestination(env);
+  const dest = await runDestination(w);
   const m = await readManifest(w, dest);
   const skip = new Set(w.cursor.skip ?? []);
   if (w.cursor.stage === "prepare") {

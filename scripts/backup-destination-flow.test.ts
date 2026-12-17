@@ -31,6 +31,9 @@ const objects = new Map<string, { body: Buffer; meta: Record<string, string> }>(
 let server: Server;
 let t: CatalogTestKernel;
 const sentToDestination: unknown[] = [];
+let onPartPut: ((key: string) => Promise<void>) | null = null;
+let hookError: unknown = null;
+const seenReqs: string[] = [];
 
 before(async () => {
   server = createServer((req, res) => {
@@ -38,6 +41,7 @@ before(async () => {
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const body = Buffer.concat(chunks);
+      seenReqs.push(`${req.method} ${req.url}`);
       const url = new URL(req.url ?? "/", "http://localhost");
       const [bucket, ...rest] = url.pathname.slice(1).split("/").map(decodeURIComponent);
       const key = rest.join("/");
@@ -53,6 +57,17 @@ before(async () => {
         const meta: Record<string, string> = {};
         for (const [k, v] of Object.entries(req.headers)) if (k.startsWith("x-amz-meta-")) meta[k] = String(v);
         objects.set(key, { body, meta });
+        // A test's hook runs while the first part of a backup is being put
+        // (the run is in progress), and the answer waits for it.
+        const hook = /\/part-/.test(key) ? onPartPut : null;
+        if (hook) {
+          onPartPut = null;
+          hook(key).then(
+            () => res.writeHead(200, { etag: '"0"' }).end(),
+            (err) => (hookError = err, res.writeHead(500).end()),
+          );
+          return;
+        }
         return res.writeHead(200, { etag: '"0"' }).end();
       }
       const o = objects.get(key);
@@ -256,6 +271,49 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     assert.ok(objects.has(`second/${moved}/manifest.json`), JSON.stringify([...objects.keys()]));
     b = await shell.render(parseHash("#/settings/backups"));
     assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(OTHER)}, approved [^.]*\\.$`));
+  });
+
+  test("a new place approved while a backup runs: the run stops, its parts go from its own place, and nothing lands at the new one", async () => {
+    const OLD = `${HOST}/${BUCKET}/second`;
+    const NEW = `${HOST}/${BUCKET}/third`;
+    assert.equal((await t.A.get("/backups", t.owner)).body.destination.target, OLD, "the previous test switched to it");
+    const asked = await t.A.post("/backups/destination", { kind: "plugin", plugin: "backup-s3", target: NEW }, t.owner);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    let firstPart = "";
+    onPartPut = async (key) => {
+      firstPart = key;
+      assert.equal((await t.decide(asked.body.approvalId, "approve")).status, 200);
+    };
+    const started = await t.A.post("/backups/run", {}, t.owner);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    assert.equal((await t.k.post("/test/backups/drive", {})).status, 200);
+    assert.equal(hookError, null, String(hookError));
+    const runId = started.body.runId as string;
+    assert.ok(firstPart.startsWith(`second/${runId}/part-`), `its first part went to its own place: ${firstPart}`);
+    const run = (await t.A.get(`/backups/runs/${runId}`, t.owner)).body.run;
+    assert.equal(run.state, "failed", JSON.stringify(run));
+    assert.match(run.error, new RegExp(`where backups are kept was switched to plugin backup-s3, at ${esc(NEW)} while it ran, so it stopped and nothing of it stays at plugin backup-s3, at ${esc(OLD)}`));
+    const of = (id: string) => [...objects.keys()].filter((k) => k.includes(`/${id}/`));
+    // The run ends first; its parts are deleted right after, in the same
+    // step.
+    for (let i = 0; i < 100 && of(runId).length; i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.deepEqual(of(runId), [], "its parts were deleted at its own place, and none went to the new one");
+    assert.ok(!seenReqs.some((r) => r.includes(`/third/${runId}/`)), "nothing of it was sent to the new place");
+    const view = (await t.A.get("/backups", t.owner)).body;
+    assert.equal(view.destination.target, NEW);
+    assert.ok(!view.backups.some((b: { id: string }) => b.id === runId), "no backup record");
+
+    // The next backup goes wholly to the new place; the old backups stay
+    // where they were made, with their records.
+    const next = await t.A.post("/backups/run", {}, t.owner);
+    assert.equal(next.status, 200, JSON.stringify(next.body));
+    assert.equal((await t.k.post("/test/backups/drive", {})).status, 200);
+    const done = (await t.A.get(`/backups/runs/${next.body.runId}`, t.owner)).body.run;
+    assert.equal(done.state, "done", JSON.stringify(done));
+    assert.ok(of(done.backupId).length > 1 && of(done.backupId).every((k) => k.startsWith(`third/${done.backupId}/`)), JSON.stringify(of(done.backupId)));
+    const kept = (await t.A.get("/backups", t.owner)).body.backups as { id: string; destination: string }[];
+    assert.equal(kept.find((b) => b.id === done.backupId)?.destination, `plugin:backup-s3:${NEW}`);
+    assert.ok(kept.some((b) => b.destination === `plugin:backup-s3:${OLD}`), "the old place's backups keep their place");
   });
 
   test("a plugin names its place with backup.placeLabel and placeExample: plain text, only with backup.destination", () => {
