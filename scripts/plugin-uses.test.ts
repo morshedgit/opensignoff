@@ -170,7 +170,11 @@ describe("plugin dependencies (issue #349)", () => {
     assert.deepEqual(approvalProblems(c), []);
     const html = textContent(payloadView(c.payload, "plugin", id));
     assert.ok(html.indexOf("Required by dep-user") >= 0 && html.indexOf("Required by dep-user") < html.indexOf("If you approve"), html);
-    assert.match(html, /keeps its frozen copies/);
+    assert.match(html, /keep the frozen copies of what was already approved[^.]*\. Those that receive its events stop receiving them\./);
+    // A plugin that only subscribes to its events: no word of kinds or items.
+    const onlyEvents = usedByLines([{ plugin: "listener", required: false, kinds: [], events: [`${LIB}.saved`] }]).join("\n");
+    assert.match(onlyEvents, /Those that receive its events stop receiving them\./);
+    assert.doesNotMatch(onlyEvents, /frozen|items/);
     assert.match(usedByLines(c.payload.usedBy).join("\n"), /Required by dep-user: that plugin cannot do its job without it/);
     assert.notDeepEqual(approvalProblems({ ...c, payload: { ...c.payload, usedBy: [{ plugin: USER }] } }), []);
     await decide(id, "reject");

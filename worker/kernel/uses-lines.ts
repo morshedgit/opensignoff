@@ -1,6 +1,7 @@
 // Issue #349: what the MCP approve tool's summary says of a plugin's
 // "Works with" (install card) and "Used by" (uninstall card), in the same
 // words as the app's cards. Pure, so the tests read it without a runtime.
+import { usedByChanges } from "../../src/shell/uses-words.ts";
 
 export function worksWithLines(v: unknown): string[] {
   const entries = Array.isArray(v) ? (v as { plugin?: unknown; installed?: unknown; required?: unknown }[]) : [];
@@ -12,11 +13,12 @@ export function worksWithLines(v: unknown): string[] {
 }
 
 export function usedByLines(v: unknown): string[] {
-  const entries = Array.isArray(v) ? (v as { plugin?: unknown; required?: unknown }[]) : [];
+  const entries = Array.isArray(v) ? (v as { plugin?: unknown; required?: unknown; kinds?: unknown; events?: unknown }[]) : [];
   if (!entries.length) return [];
   const required = entries.filter((u) => u.required === true).map((u) => String(u.plugin));
+  const changes = usedByChanges(entries.map((u) => ({ kinds: Array.isArray(u.kinds) ? u.kinds : [], events: Array.isArray(u.events) ? u.events : [] })));
   return [
-    `Installed plugins that use it: ${entries.map((u) => `${String(u.plugin)}${u.required === true ? " (requires it)" : ""}`).join(", ")}. What they already had approved keeps its frozen copies; new items that need it can't be made.`,
+    `Installed plugins that use it: ${entries.map((u) => `${String(u.plugin)}${u.required === true ? " (requires it)" : ""}`).join(", ")}. ${changes}`,
     ...(required.length ? [`Required by ${required.join(", ")}: ${required.length === 1 ? "that plugin" : "those plugins"} cannot do ${required.length === 1 ? "its" : "their"} job without it.`] : []),
   ];
 }

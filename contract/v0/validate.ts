@@ -625,6 +625,18 @@ const EXPR_MAX = 2000;
 const LITERAL_MAX = 200;
 
 type Summary = { writes: string[]; reads: string[]; calls: string[] };
+type Hits = { store: { at: number; write: boolean; short: string }[]; calls: { at: number; name: string }[] };
+// The first of `xs` (in order of `at`) at or after `from`.
+function firstAtOrAfter(xs: readonly { at: number }[], from: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid].at < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 // worker.ts indexed once, in linear passes: its text without comments, the
 // same with string contents blanked, each bracket's partner, and where each
@@ -643,8 +655,7 @@ class WorkerReader {
     this.#left = budget;
     this.#prefix = `${plugin}.`;
     this.#spend(source.length * 3);
-    this.#code = stripJsComments(source);
-    this.#plain = blankStrings(this.#code);
+    ({ code: this.#code, plain: this.#plain } = workerText(source));
     this.#pair = bracketPairs(this.#plain);
     this.#index();
   }
@@ -739,6 +750,28 @@ class WorkerReader {
     return i > start ? [start, i] : null;
   }
 
+  // Every STORE call and every call of a defined name in the file, in
+  // order, found in one pass each (bodies nest, so scanning each body on
+  // its own would read the same text again and again). A body's summary
+  // is then the hits inside it.
+  #found: Hits | null = null;
+  #hits(): Hits {
+    if (this.#found) return this.#found;
+    const found: Hits = { store: [], calls: [] };
+    for (const mt of this.#plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
+      let short = "";
+      if (mt[2]) {
+        const q = mt.index! + mt[0].length;
+        const literal = this.#code.slice(q, q + LITERAL_MAX);
+        const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
+        if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
+      }
+      found.store.push({ at: mt.index!, write: mt[1] === "save" || mt[1] === "delete", short });
+    }
+    for (const mt of this.#plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) found.calls.push({ at: mt.index!, name: mt[1] });
+    return (this.#found = found);
+  }
+
   #summary(name: string): Summary | null {
     if (this.#summaries.has(name)) return this.#summaries.get(name)!;
     const at = this.#defs.get(name);
@@ -746,22 +779,15 @@ class WorkerReader {
     if (at) {
       const [start, end] = at;
       this.#spend(end - start);
-      const plain = this.#plain.slice(start, end);
+      const hits = this.#hits();
       s = { writes: [], reads: [], calls: [] };
-      for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
-        const write = mt[1] === "save" || mt[1] === "delete";
-        let short = "";
-        if (mt[2]) {
-          const q = start + mt.index! + mt[0].length;
-          const literal = this.#code.slice(q, q + LITERAL_MAX);
-          const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
-          if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
-        }
-        if (write) s.writes.push(short);
-        else if (short) s.reads.push(short);
+      for (let i = firstAtOrAfter(hits.store, start); i < hits.store.length && hits.store[i].at < end; i++) {
+        const h = hits.store[i];
+        if (h.write) s.writes.push(h.short);
+        else if (h.short) s.reads.push(h.short);
       }
       const calls = new Set<string>();
-      for (const mt of plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) calls.add(mt[1]);
+      for (let i = firstAtOrAfter(hits.calls, start); i < hits.calls.length && hits.calls[i].at < end; i++) calls.add(hits.calls[i].name);
       s.calls = [...calls];
     }
     this.#summaries.set(name, s);
@@ -1252,8 +1278,7 @@ const KIND_LITERAL = /^[a-z][a-z0-9-]{0,38}[a-z0-9]\.[a-z][a-zA-Z0-9]{0,47}$/;
 // The literal kinds worker.ts reads with STORE.get or STORE.list, in order,
 // each once. Read as text in one pass, comments out and strings blanked.
 export function storeKindLiterals(source: string): string[] {
-  const code = stripJsComments(source);
-  const plain = blankStrings(code);
+  const { code, plain } = workerText(source);
   const out = new Set<string>();
   for (const mt of plain.matchAll(/\bSTORE\s*\.\s*(?:list|get)\s*\(\s*(["'`])/g)) {
     const q = mt.index! + mt[0].length;
@@ -1316,6 +1341,36 @@ function checkUses(m: Manifest, worker: string | undefined, add: Add): void {
     const where = r.file === "worker.ts" ? ` (worker.ts reads it with STORE)` : "";
     add("manifest.uses", r.file, r.path, `${what}${where} belongs to plugin ${r.plugin}: list it in uses, as { "plugin": "${r.plugin}", "${key}": ["${r.kind ?? r.event}"] }, with "required": true if this plugin cannot do its job without ${r.plugin}`);
   }
+}
+
+// A uses list that covers every reference `m` and `worker` make to other
+// plugins: the entries in `lists`, merged in order (the first says whether
+// a plugin is required), plus what is still missing, optional. A rollback
+// to a version from before uses restores with it (issue #349).
+export function usesCovering(m: Manifest, worker: string | undefined, lists: readonly (readonly UsesDecl[] | undefined)[]): UsesDecl[] {
+  const by = new Map<string, UsesDecl>();
+  const entry = (plugin: string, required?: boolean): UsesDecl => {
+    let u = by.get(plugin);
+    if (!u) by.set(plugin, (u = { plugin, ...(required !== undefined ? { required } : {}) }));
+    return u;
+  };
+  const addTo = (u: UsesDecl, key: "kinds" | "events", xs: readonly string[] | undefined) => {
+    for (const x of xs ?? []) if (x.startsWith(`${u.plugin}.`) && !(u[key] ?? []).includes(x)) u[key] = [...(u[key] ?? []), x];
+  };
+  for (const list of lists) {
+    for (const d of list ?? []) {
+      if (d.plugin === m.name || RESERVED_NAMES.includes(d.plugin)) continue;
+      const u = entry(d.plugin, d.required);
+      addTo(u, "kinds", d.kinds);
+      addTo(u, "events", d.events);
+    }
+  }
+  for (const r of crossPluginRefs(m, worker)) {
+    const u = entry(r.plugin, false);
+    if (r.kind !== undefined) addTo(u, "kinds", [r.kind]);
+    else addTo(u, "events", [r.event!]);
+  }
+  return [...by.values()];
 }
 
 // Issue #349: what an update takes away from the installed plugins that use
@@ -1742,7 +1797,7 @@ function stripSql(sql: string): string {
 
 function checkWorker(source: string, add: Add): void {
   const F = "worker.ts";
-  const code = stripJsComments(source);
+  const { code } = workerText(source);
   const lineOf = (index: number) => `line ${code.slice(0, index).split("\n").length}`;
 
   // Whitespace after the keyword is optional: import{x}from"y" and
@@ -1794,6 +1849,16 @@ function importMessage(specifier: string): string {
 // ")", "]" or a string it is division. Linear: a regex scan that finds no end
 // on its line is not retried before that line ends.
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+
+// worker.ts without comments, and the same with string contents blanked,
+// made once for the text the checks of one validation share (the worker
+// lint, the uses check, the page check), not once per check.
+let lastWorker: { source: string; code: string; plain: string | null } | null = null;
+function workerText(source: string): { code: string; plain: string } {
+  if (lastWorker?.source !== source) lastWorker = { source, code: stripJsComments(source), plain: null };
+  lastWorker.plain ??= blankStrings(lastWorker.code);
+  return { code: lastWorker.code, plain: lastWorker.plain };
+}
 
 export function stripJsComments(src: string): string {
   const parts: string[] = [];

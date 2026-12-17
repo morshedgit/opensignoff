@@ -24,6 +24,7 @@ import {
   stripJsComments,
   crossPluginRefs,
   storeKindLiterals,
+  usesCovering,
   usesLosses,
   validateBundle,
   validateUpgrade,
@@ -1252,6 +1253,53 @@ describe("plugin dependencies: uses (issue #349)", () => {
     const withUses = mutate((p) => { p.manifest.version = "1.4.0"; subscribe(p, "booking.confirmed"); p.manifest.uses = [{ plugin: "booking", events: ["booking.confirmed"] }]; });
     assert.deepEqual(validateUpgrade(installed, withUses).errors, []);
     assert.deepEqual([...new Set(validateUpgrade(installed, without).errors.map((e) => e.code))], ["manifest.uses"]);
+  });
+
+  // A rollback restores an earlier version's code with a uses list from
+  // usesCovering (worker/kernel/mcp-tools.ts rollbackBundle), so it is never
+  // refused for uses.
+  describe("a rollback to a version from before uses", () => {
+    const code = 'async function tpl(ctx: any, id: string) { return ctx.env.STORE.get("templates.template", id); }';
+    const old = mutate((p) => {
+      subscribe(p, "booking.confirmed");
+      worker(p, code);
+    });
+    const restored = (lists: Parameters<typeof usesCovering>[2]) => {
+      const m = JSON.parse(old["manifest.json"]);
+      return { ...old, "manifest.json": JSON.stringify({ ...m, uses: usesCovering(m, old["worker.ts"], lists) }) };
+    };
+
+    test("the old version, as it was, is refused for uses", () => {
+      assert.ok(validateBundle(old).errors.some((e) => e.code === "manifest.uses"));
+    });
+
+    test("the installed version predates uses too: what the old code uses, optional", () => {
+      const r = restored([undefined, undefined]);
+      assert.deepEqual(validateBundle(r).errors, []);
+      assert.deepEqual(JSON.parse(r["manifest.json"]).uses, [
+        { plugin: "booking", required: false, events: ["booking.confirmed"] },
+        { plugin: "templates", required: false, kinds: ["templates.template"] },
+      ]);
+    });
+
+    test("the installed uses does not cover a kind the old code reads: the installed entry, with that kind added", () => {
+      const installed = [{ plugin: "booking", events: ["booking.confirmed"], required: true }, { plugin: "templates", kinds: ["templates.folder"] }];
+      const r = restored([undefined, installed]);
+      assert.deepEqual(validateBundle(r).errors, []);
+      assert.deepEqual(JSON.parse(r["manifest.json"]).uses, [
+        { plugin: "booking", events: ["booking.confirmed"], required: true },
+        { plugin: "templates", kinds: ["templates.folder", "templates.template"] },
+      ]);
+    });
+
+    test("its own entries come first; itself and core names are dropped", () => {
+      const r = restored([[{ plugin: "booking", required: false }], [{ plugin: "booking", required: true, events: ["booking.cancelled"] }, { plugin: "event-checkin" }, { plugin: "crm" }]]);
+      assert.deepEqual(validateBundle(r).errors, []);
+      assert.deepEqual(JSON.parse(r["manifest.json"]).uses, [
+        { plugin: "booking", required: false, events: ["booking.cancelled", "booking.confirmed"] },
+        { plugin: "templates", required: false, kinds: ["templates.template"] },
+      ]);
+    });
   });
 
   test("usesLosses names what an update takes from the plugins that use it", () => {

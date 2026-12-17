@@ -13,7 +13,7 @@ import type { ContactInput, InboundRequest, JsonValue } from "../../contract/v0/
 import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS } from "./inbound.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { MAX_ICON_PNG_BYTES, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE } from "../../contract/v0/icon.ts";
-import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, PAGE_MENU_MESSAGE, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
+import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, PAGE_MENU_MESSAGE, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, usesCovering, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { CHANNEL_LIMIT } from "./experience.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
@@ -582,11 +582,13 @@ async function rollbackBundle(ctx: ToolContext, name: string, version: string) {
   const next: Bundle = {};
   for (const [path, text] of Object.entries(old)) if (!path.startsWith("migrations/")) next[path] = text;
   next["manifest.json"] = withVersion(old["manifest.json"], newVersion);
-  // Issue #349: a version from before `uses` takes the installed version's
-  // list, so what the restored code uses of other plugins stays declared.
-  const oldUses = (JSON.parse(old["manifest.json"]) as { uses?: unknown }).uses;
-  const curUses = (JSON.parse(current.bundle["manifest.json"]) as { uses?: unknown }).uses;
-  if (oldUses === undefined && curUses !== undefined) next["manifest.json"] = `${JSON.stringify({ ...JSON.parse(next["manifest.json"]), uses: curUses }, null, 2)}\n`;
+  // Issue #349: the restored version's uses covers what its code uses of
+  // other plugins, so a rollback is never refused for it: its own list,
+  // the installed version's, then each reference still missing, optional.
+  const oldManifest = JSON.parse(next["manifest.json"]) as Manifest;
+  const curManifest = JSON.parse(current.bundle["manifest.json"]) as Manifest;
+  const uses = usesCovering(oldManifest, old["worker.ts"], [oldManifest.uses, curManifest.uses]);
+  if (uses.length || oldManifest.uses !== undefined) next["manifest.json"] = `${JSON.stringify({ ...oldManifest, uses }, null, 2)}\n`;
   // The data stays: every applied migration is kept.
   for (const f of currentMigrations) next[f] = current.bundle[f];
   return { bundle: next, from: current.version, restored: target.version, newVersion, newerMigrations, codeMigrations };

@@ -52,6 +52,7 @@ import { formatValue } from "./format.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from "./vdom.ts";
 import { hiddenChars, reveal } from "./visible.ts";
+import { usedByChanges } from "./uses-words.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
@@ -951,7 +952,7 @@ function usesLossesView(list: readonly UsesLossEntry[]): VNode | null {
           " loses ",
           [
             ...u.kinds.map((k) => ["the kind ", h("code", {}, one(k))]),
-            ...u.fields.map((f) => ["the field ", h("code", {}, one(f.field))," of ", h("code", {}, one(f.kind)), " (removed or renamed)"]),
+            ...u.fields.map((f) => ["the field ", h("code", {}, one(f.field)), " of ", h("code", {}, one(f.kind)), " (removed or renamed)"]),
             ...u.events.map((e) => ["the event ", h("code", {}, one(e))]),
           ].map((part, i) => [i ? "; " : "", part]),
           ".",
@@ -978,7 +979,7 @@ function usedByView(list: readonly UsedByEntry[]): VNode | null {
       {},
       list.map((u) => h("li", { id: `used-by-${u.plugin}` }, pluginNamed(u.plugin, u.displayName), u.required ? " (requires it)" : "", u.kinds.length || u.events.length ? [": ", usesWhat(u.kinds, u.events)] : "")),
     ),
-    h("p", {}, "What they already had approved keeps its frozen copies. New items that need this plugin can't be made."),
+    h("p", {}, usedByChanges(list)),
   );
 }
 
