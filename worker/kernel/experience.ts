@@ -115,18 +115,21 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
 // that also write. Never a write, a send or an emit, whatever else the
 // plugin holds.
 const READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
-const READ_HALVES: Record<string, readonly [binding: string, method: string]> = {
-  "gate.send": ["GATE", "status"],
-  "gate.share": ["GATE", "status"],
-  "crm.fields.write": ["CRM", "getContactFields"],
-  "media.fields": ["MEDIA", "getFileFields"],
+const READ_HALVES: Record<string, readonly (readonly [binding: string, method: string])[]> = {
+  // GATE.triggers (issue #344): the trigger catalogue, read-only.
+  "gate.send": [
+    ["GATE", "status"],
+    ["GATE", "triggers"],
+  ],
+  "crm.fields.write": [["CRM", "getContactFields"]],
+  "media.fields": [["MEDIA", "getFileFields"]],
+  "gate.share": [["GATE", "status"]],
 };
 export function readOnlyBindings(scopes: readonly string[]): Record<string, string[]> {
   const held = effectiveScopes(scopes);
   const out = bindingsFor(held.filter((s) => READ_SCOPES.has(s)));
   for (const s of held) {
-    const half = READ_HALVES[s];
-    if (half) out[half[0]] = [...new Set([...(out[half[0]] ?? []), half[1]])].sort();
+    for (const half of READ_HALVES[s] ?? []) out[half[0]] = [...new Set([...(out[half[0]] ?? []), half[1]])].sort();
   }
   return out;
 }

@@ -40,7 +40,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { ANY_TRIGGER_TEXT, CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, stateLabel } from "./common.ts";
@@ -2036,6 +2036,7 @@ function kindTriggers(k: unknown): string[] {
   const ap = isObj(k) && isObj(k.approval) ? k.approval : null;
   const on = ap && isObj(ap.on) ? ap.on : null;
   if (!on) return [];
+  if (on.events === "*") return ["*"];
   return Array.isArray(on.events) ? on.events.filter(isStr) : isStr(on.event) ? [on.event] : [];
 }
 // The trigger events the installed version's kind of that name declared.
@@ -2047,6 +2048,7 @@ function oldTriggers(before: Manifest | null, kind: unknown): string[] {
 // contact"), with its key after it; an event the app cannot put in words
 // shows its key alone.
 function triggerEventNode(e: string, one: (v: unknown) => string): Child {
+  if (e === "*") return ANY_TRIGGER_TEXT;
   const words = triggerText({ event: e, filter: "*" });
   return knownTrigger({ event: e, filter: "*" }) ? [one(words), " (", h("code", {}, one(e)), ")"] : h("code", {}, one(e));
 }

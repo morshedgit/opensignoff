@@ -193,6 +193,7 @@ describe("a share item", () => {
     // A share item sends no email.
     const send = await stub(SHARER, "GATE", "send", [{ under: id, to: "00000000-0000-4000-8000-000000000000", subject: "x", html: "<p>x</p>", text: "x" }]);
     assert.equal(send.ok, false);
+    assert.match(send.error!, /not granted/);
 
     // Tampered, wrong-version and expired links are a plain 404.
     const token = pathOf(link.url).slice("/_os/s/".length);
@@ -321,6 +322,19 @@ describe("a share item", () => {
     const contact = await stubOk(esc, "CRM", "upsertContact", [{ email: "visitor@example.com", name: "Visitor" }]);
     const send = await stub(esc, "GATE", "send", [{ under: e.id, to: contact.contact.id, subject: "x", html: "<p>x</p>", text: "x" }]);
     assert.equal(send.ok, false, JSON.stringify(send));
+  });
+
+  test("a plugin holding gate.send too still emails nothing under a share item", async () => {
+    const both = "share-both";
+    const b = sharer(both);
+    const m = JSON.parse(b["manifest.json"]);
+    m.scopes = ["gate.share", "gate.send", "store.write", "crm.contacts.write"];
+    await install({ ...b, "manifest.json": JSON.stringify(m) });
+    const s = await shared(both);
+    const contact = await stubOk(both, "CRM", "upsertContact", [{ email: "both@example.com", name: "Both" }]);
+    const send = await stub(both, "GATE", "send", [{ under: s.id, to: contact.contact.id, subject: "x", html: "<p>x</p>", text: "x" }]);
+    assert.equal(send.ok, false, JSON.stringify(send));
+    assert.match(send.error!, /shares files/);
   });
 
   test("a Marketer may decide a share card; Staff may not", async () => {

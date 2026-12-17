@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, ShareApprovalStatus, ShareLink, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -40,6 +40,7 @@ import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, prepareRequest, type GatewayRequest, type HttpConfig } from "./gateway.ts";
 import { askItem, itemStatus, queueSend, sendUnder, shareLinkFor } from "./sends.ts";
+import { triggerCatalogue } from "./triggers.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
 import { getFile, importFile, listFiles, MediaInputError } from "./media.ts";
@@ -355,6 +356,12 @@ export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "GATE", "shareLink");
     await spy(this.env, this.ctx.props, "GATE", "shareLink", [item, fileId]);
     return shareLinkFor(this.env, this.ctx.props.plugin, item, fileId);
+  }
+  // Issue #344: the trigger catalogue as this plugin may use it now.
+  async triggers(): Promise<TriggerCatalogueEntry[]> {
+    await admit(this.env, this.ctx.props, "GATE", "triggers");
+    const m = await plugins(this.env, this.ctx.props.plugin).manifest();
+    return m ? triggerCatalogue(this.env, m) : [];
   }
   async publish(request: unknown): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "GATE", "publish");

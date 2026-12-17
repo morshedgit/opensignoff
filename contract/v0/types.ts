@@ -445,11 +445,28 @@ export interface ItemApprovalStatus {
   readonly from: string | null;
 }
 
+// One event of the trigger catalogue (added since 0.7, issue #344), as
+// GATE.triggers gives it: the events an item's trigger may name now, from
+// the core and from installed plugins, limited to those this plugin may
+// read. `label` is the kernel's plain words for the event with any filter
+// ("a contact is added"); `fields` are its filter fields (a trigger's filter
+// is "*", a value or list of values of the first, or an object of them);
+// `emitter` is "core" or the plugin that emits it.
+export interface TriggerCatalogueEntry {
+  readonly event: string;
+  readonly label: string;
+  readonly fields: readonly { readonly name: string; readonly type: "string" | "number" | "boolean" }[];
+  readonly emitter: string;
+}
+
 export interface GateSend {
   ask(request: { readonly item: string }): Promise<ApprovalTicket>;
   send(request: ItemSend): Promise<SendResult>;
   // The item's latest approval, or null when none was asked for.
   status(item: string): Promise<ItemApprovalStatus | null>;
+  // Added since 0.7 (issue #344): the trigger catalogue as this plugin may
+  // use it now. Read-only; the ask still checks the item's trigger.
+  triggers(): Promise<TriggerCatalogueEntry[]>;
 }
 
 // Added since 0.7 (issue #350): an item of a kind with approval.share. The

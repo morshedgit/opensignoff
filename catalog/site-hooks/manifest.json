@@ -1,0 +1,323 @@
+{
+  "contractVersion": "0.7",
+  "name": "site-hooks",
+  "displayName": "Site hooks",
+  "version": "1.0.0",
+  "description": "Your website's own forms keep working as they are and also send what opensignoff needs: the person is saved as a contact, consent they ticked is recorded, tags are added and approved automations start. Each hook is one place your site sends to.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "inbound.receive",
+    "crm.consent.write",
+    "crm.timeline.write",
+    "events.emit",
+    "events.subscribe"
+  ],
+  "inbound": {
+    "action": "receive",
+    "public": true
+  },
+  "events": {
+    "emits": [
+      {
+        "type": "site-hooks.received",
+        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): the kernel emails no one because of it.",
+        "payloadSchema": {
+          "type": "object",
+          "required": [
+            "contactId",
+            "hook",
+            "trigger",
+            "emailTyped"
+          ],
+          "properties": {
+            "contactId": {
+              "type": "string"
+            },
+            "trigger": {
+              "type": "string"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "emailTyped": {
+              "type": "boolean"
+            },
+            "receipt": {
+              "type": "string"
+            }
+          }
+        },
+        "readScopes": [
+          "crm.contacts.read"
+        ],
+        "contact": "contactId"
+      }
+    ],
+    "subscribes": [
+      "crm.contact.deleted"
+    ]
+  },
+  "store": {
+    "kinds": [
+      {
+        "name": "hook",
+        "title": "Site hook",
+        "plural": "Site hooks",
+        "description": "One place your website sends to, such as a contact form or a download request: what it saves, the consent wording, tags and the event it emits.",
+        "menu": {
+          "section": "Marketing",
+          "order": 58
+        },
+        "list": {
+          "view": "cards",
+          "card": "hookCards",
+          "empty": "hook-empty",
+          "status": "status"
+        },
+        "stats": [
+          "stat-week"
+        ],
+        "detail": {
+          "summary": [
+            "purpose",
+            "status"
+          ],
+          "view": "hook-view",
+          "groups": [
+            {
+              "title": "Address",
+              "fields": [
+                "slug"
+              ],
+              "open": false
+            },
+            {
+              "title": "Field mapping",
+              "fields": [
+                "emailField",
+                "nameField",
+                "phoneField",
+                "consentField"
+              ],
+              "open": false
+            },
+            {
+              "title": "Keys and allowed websites",
+              "fields": [
+                "access",
+                "origins"
+              ],
+              "open": false
+            },
+            {
+              "title": "Consent",
+              "fields": [
+                "consentText"
+              ],
+              "open": false
+            },
+            {
+              "title": "Tags and automations",
+              "fields": [
+                "tags",
+                "trigger"
+              ],
+              "open": false
+            }
+          ]
+        },
+        "fields": [
+          {
+            "name": "purpose",
+            "title": "What it is for",
+            "type": "text",
+            "max": 200,
+            "description": "One line, for example: The download form on the guides page."
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "choice",
+            "options": [
+              "Live",
+              "Off"
+            ],
+            "description": "Only a live hook accepts calls."
+          },
+          {
+            "name": "slug",
+            "title": "Address",
+            "type": "text",
+            "max": 60,
+            "description": "The hook is called at /_os/h/site-hooks/ followed by this, for example download-request. Lowercase letters, digits and dashes."
+          },
+          {
+            "name": "access",
+            "title": "How it is called",
+            "type": "choice",
+            "options": [
+              "With a key, from your site's server",
+              "Without a key, from the browser"
+            ],
+            "description": "With a key: your site's server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Without a key: a visitor's browser calls it from a website an Owner listed there."
+          },
+          {
+            "name": "origins",
+            "title": "Websites for calls without a key",
+            "type": "text",
+            "max": 500,
+            "description": "Optional, separated by commas, such as https://www.example.com and https://shop.example.com; when set, a call without a key is taken only from these; the Owner's list under Calls from outside always applies."
+          },
+          {
+            "name": "emailField",
+            "title": "Email comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "The name your site sends the email address under. Empty means email."
+          },
+          {
+            "name": "nameField",
+            "title": "Name comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "Empty means name."
+          },
+          {
+            "name": "phoneField",
+            "title": "Phone comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "Empty means phone. A phone that already belongs to another contact is not added."
+          },
+          {
+            "name": "consentField",
+            "title": "Consent box comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "The tick box's name. Empty means consent. Ticked is true, on, yes or 1."
+          },
+          {
+            "name": "consentText",
+            "title": "Consent wording",
+            "type": "longtext",
+            "max": 1000,
+            "description": "The exact words next to the tick box on your site. Consent to marketing email is recorded only when the person typed their email, ticked the box, and this is set."
+          },
+          {
+            "name": "tags",
+            "title": "Tags to add",
+            "type": "text",
+            "max": 300,
+            "description": "Separated by commas, up to 10, for example download, guides. An automation that starts when one of these tags is added starts only the first time a person gets it."
+          },
+          {
+            "name": "trigger",
+            "title": "Trigger name (for plugins listening to the event)",
+            "type": "text",
+            "max": 60,
+            "description": "Sent with the event site-hooks.received as trigger, so a plugin that listens for it can tell hooks apart. Empty means the hook name."
+          }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "receive",
+      "kind": "command",
+      "title": "Receive a call",
+      "description": "Answers calls from your website at /_os/h/site-hooks/<address>, and GET /_os/h/site-hooks/receipts/<id> with a key. Nothing else can run it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object"
+          },
+          "contentType": {},
+          "body": {},
+          "auth": {
+            "type": "object"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "client": {}
+        }
+      }
+    },
+    {
+      "name": "hookView",
+      "kind": "query",
+      "title": "Hook",
+      "description": "What a hook does in plain words, the last 7 days, and its technical details folded.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "hookCards",
+      "kind": "query",
+      "title": "Hook cards",
+      "description": "Each hook's card: name, status, last call and calls this week.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "hookStats",
+      "kind": "query",
+      "title": "This week",
+      "description": "Calls and new contacts from every hook in the last 7 days.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "hookEmpty",
+      "kind": "query",
+      "title": "Empty state",
+      "description": "Shown when there are no hooks yet.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
