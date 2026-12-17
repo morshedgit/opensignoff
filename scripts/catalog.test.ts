@@ -24,10 +24,10 @@ import { catalogBundle, catalogTestKernel, type CatalogTestKernel } from "./cata
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const catalog = readCatalog();
-const NAMES = ["automations", "campaigns", "dark-look", "forms", "landing-pages", "media-library", "segments", "templates"];
+const NAMES = ["automations", "campaigns", "dark-look", "forms", "landing-pages", "media-library", "segments", "site-hooks", "templates"];
 
 describe("the catalog folder", () => {
-  test("holds the first eight plugins, one folder each, named as their manifest", () => {
+  test("holds the catalog's plugins, one folder each, named as their manifest", () => {
     assert.deepEqual(catalog.map((c) => c.name), NAMES);
     for (const c of catalog) assert.equal(JSON.parse(c.bundle["manifest.json"]).name, c.name);
   });
