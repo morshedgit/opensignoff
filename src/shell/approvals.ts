@@ -423,7 +423,7 @@ export class ApprovalInbox {
     const share = a.payload?.kind === "share_item";
     const internal = a.payload?.kind === "internal_item";
     const label: Record<string, string> = { pending: "Waiting for a decision", active: share ? "Active: the plugin may give out links under it" : internal ? "Active: opensignoff tells your team each time the trigger fires" : "Active: the plugin may send under it", rejected: "Not approved", expired: "Expired", withdrawn: "Withdrawn", changed: "Ended: the item was changed", replaced: "Replaced by a newer approval" };
-    const tally = share ? `. ${count(isCount(s.links) ? s.links : 0, "download link")} given out under it.` : `. ${count(s.sent, "email")} sent under it.`;
+    const tally = share ? `. ${count(isCount(s.links) ? s.links : 0, "download link")} given out under it.` : internal ? `. ${count(s.sent, "email")} sent to your team under it.` : `. ${count(s.sent, "email")} sent under it.`;
     return h(
       "div",
       { class: "standing", id: `standing-${a.approvalId}` },
@@ -2217,7 +2217,8 @@ function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string, 
       h(
         "li",
         { class: "kind-triggers" },
-        "Sends each time one of these happens:",
+        // Issue #367: an internal kind emails only your team, sent by opensignoff.
+        isObj(k.approval) && k.approval.purpose === "internal" ? "Emails your own team (only people an Owner approves), sent by opensignoff, each time one of these happens:" : "Sends each time one of these happens:",
         h("ul", {}, events.map((e) => h("li", {}, triggerEventNode(e, one), before && !before.includes(e) ? [" ", h("span", { class: "badge state-pending" }, "new in this update")] : null))),
       ),
     );

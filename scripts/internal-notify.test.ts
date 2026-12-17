@@ -21,7 +21,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { approvalProblems } from "../src/shell/approvals.ts";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { approvalProblems, headline, internalItemParts } from "../src/shell/approvals.ts";
+import { textContent } from "../src/shell/vdom.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
 import { INTERNAL_PER_ITEM_DAILY, internalCardText, renderInternal, teamOf, templateProblem } from "../contract/v0/internal.ts";
 import { startKernel, type Started } from "./harness.ts";
@@ -154,6 +156,9 @@ describe("the rules, without a kernel (issue #367)", () => {
     assert.equal(r.subject, "x To: y@example.com<b>z</b>");
     assert.match(r.text, /^x\nTo: y@example\.com<b>z<\/b> none $/);
     assert.match(internalCardText(), /needs no consent and carries no unsubscribe link/);
+    // A contact's name is text too.
+    const c = renderInternal({ subject: "From {{contact.name}}", text: "x" }, {}, { name: "Ann\r\nBcc: x@example.com", email: null, phone: null });
+    assert.equal(c.subject, "From Ann Bcc: x@example.com");
   });
 });
 
@@ -161,6 +166,7 @@ describe("internal notifications (issue #367)", () => {
   let item: string;
   let approvalId: string;
   let contactId: string;
+  let second: string;
 
   test("the ask refuses a bad address, an unknown placeholder and a subject with a line break", async () => {
     const base = { trigger: { event: HOOK, filter: "*" }, team: TEAM, ...EMAIL };
@@ -192,6 +198,13 @@ describe("internal notifications (issue #367)", () => {
     assert.deepEqual(c.payload.template, EMAIL);
     assert.equal(c.payload.perDay, INTERNAL_PER_ITEM_DAILY);
     assert.deepEqual(approvalProblems(c), []);
+    // The card as the app draws it: the kernel's sentence, every address, each
+    // role with who holds it, the email as written and the trigger in words.
+    const lead = textContent(internalItemParts(approvalId, c.payload).lead);
+    assert.ok(lead.includes(internalCardText()), lead);
+    for (const s of ["sales@example.com", "desk@example.com", "Every active marketer, now marketer (marketer@example.com)", EMAIL.subject, EMAIL.text, `${INTERNAL_PER_ITEM_DAILY} notices a day`]) assert.ok(lead.includes(s), `${s} in ${lead}`);
+    assert.match(lead, /emails your team each time .*tell-t\.hook/);
+    assert.match(JSON.stringify(headline(c)), /an email to your team \(2 addresses, every owner, every marketer\)/);
     // A Marketer decides gate.send tickets, not this one.
     const m = await A.post(`/approvals/${approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(c.payload) }, marketer);
     assert.ok(m.status === 403 || m.status === 404, JSON.stringify(m.body));
@@ -239,10 +252,12 @@ describe("internal notifications (issue #367)", () => {
     for (const note of ["one", "two"]) await stubOk("EVENTS", "emit", [HOOK, { contactId, emailTyped: true, note }]);
     await until("the next two notices", async () => ((await outbound()).length >= 12 ? true : null));
     await stubOk("EVENTS", "emit", [HOOK, { contactId, emailTyped: true, note: "three" }]);
+    await stubOk("EVENTS", "emit", [HOOK, { contactId, emailTyped: true, note: "four" }]);
     await until("the limit line", async () => ((await log("internal.limit")).length ? true : null));
-    await sleep(500);
+    await sleep(1500);
+    assert.equal((await log("internal.limit")).length, 1);
     const subjects = (await outbound()).map((o) => o.subject);
-    assert.equal(subjects.filter((s) => s.startsWith("New lead: three")).length, 0);
+    assert.equal(subjects.filter((s) => /^New lead: (three|four)/.test(s)).length, 0);
     assert.equal(subjects.length, 12);
   });
 
@@ -251,15 +266,58 @@ describe("internal notifications (issue #367)", () => {
     const s = await stubOk("GATE", "status", [item]);
     assert.equal(s.state, "changed");
     const before = (await outbound()).length;
-    // A second, approved item on the same event is the later positive.
-    const other = await saveNotice(null, { trigger: { event: HOOK, filter: "*" }, team: { addresses: ["second@example.com"] }, subject: "Second", text: "Second {{event.note}}" });
+    // A second item on the same event is the later positive. An Owner approves
+    // it through MCP, whose summary says who is told and the email.
+    const other = await saveNotice(null, { trigger: { event: HOOK, filter: "*" }, team: { addresses: ["second@example.com"], roles: ["marketer", "staff"] }, subject: "Second", text: "Second {{event.note}}" });
     const t = await stubOk("GATE", "ask", [{ item: other.id }]);
-    assert.equal((await decide(t.approvalId, owner)).status, 200);
+    second = t.approvalId;
+    const tok = await A.post("/mcp/tokens", { userId: owner.user.id, label: "internal-approve", mayApprove: true }, owner);
+    assert.equal(tok.status, 201, JSON.stringify(tok.body));
+    const asked: string[] = [];
+    const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" }, capabilities: { elicitation: {} } } as never);
+    client.setRequestHandler("elicitation/create", async (req: { params: { message: string } }) => {
+      asked.push(req.params.message);
+      return { action: "accept", content: { approve: true } };
+    });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${tok.body.token}` } } }));
+    try {
+      const r = await client.callTool({ name: "approve", arguments: { approvalId: second } });
+      assert.equal((r as { isError?: boolean }).isError, undefined, JSON.stringify(r));
+    } finally {
+      await client.close();
+    }
+    assert.equal(asked.length, 1);
+    for (const s of ["opensignoff emails your team", internalCardText(), "- second@example.com", "- every active marketer (now: marketer <marketer@example.com>)", "- every active staff (now: staff <staff@example.com>)", "Subject: Second", "Second {{event.note}}"]) assert.ok(asked[0].includes(s), `${s} in ${asked[0]}`);
+    assert.equal((await stubOk("GATE", "status", [other.id])).state, "active");
+    // Roles are read when the email goes: a Marketer disabled since is not
+    // told, a Staff member added since is.
+    assert.equal((await A.post(`/users/${marketer.user.id}/disable`, {}, owner)).status, 200);
+    await A.addUser(owner, "staff", "staff2@example.com");
     await stubOk("EVENTS", "emit", [HOOK, { contactId, emailTyped: true, note: "after" }]);
-    await until("the second item's email", async () => ((await outbound()).some((o) => o.to === "second@example.com") ? true : null));
+    await until("the second item's emails", async () => ((await outbound()).filter((o) => o.subject === "Second").length >= 3 ? true : null));
     await sleep(500);
     const after = (await outbound()).slice(before);
-    assert.deepEqual(after.map((o) => o.to), ["second@example.com"]);
+    assert.deepEqual(after.map((o) => o.to).sort(), ["second@example.com", "staff2@example.com", "staff@example.com"]);
     assert.ok(!(await outbound()).some((o) => o.to === "elsewhere@example.com"));
+  });
+
+  // Last: the workspace's daily message limit, which other tests share.
+  test("past the workspace's daily message limit, team emails are skipped, not queued", async () => {
+    const before = (await outbound()).length;
+    const sentToday = (await A.get("/settings/sending", owner)).body.sentToday as number;
+    assert.equal((await A.post("/settings/sending", { dailyMessages: sentToday }, owner)).status, 200);
+    try {
+      await stubOk("EVENTS", "emit", [HOOK, { contactId, emailTyped: true, note: "over" }]);
+      const rows = await until("the skipped claims", async () => {
+        const r = (await teamSends(second)).filter((x) => x.status === "skipped");
+        return r.length >= 3 ? r : null;
+      });
+      assert.equal(rows.length, 3);
+      await sleep(500);
+      assert.equal((await outbound()).length, before);
+      assert.equal((await teamSends(second)).filter((x) => x.status === "sending").length, 0);
+    } finally {
+      await A.post("/settings/sending", { dailyMessages: 1000 }, owner);
+    }
   });
 });

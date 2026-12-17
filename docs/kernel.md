@@ -48,6 +48,7 @@ Everything else (templates, lists, campaigns, page builders, automations) is a p
 | `worker/kernel/activity.ts` | Activity: one status record per piece of background work (section 24) |
 | `worker/kernel/contact-events.ts` | The per-contact event record (section 30) |
 | `worker/kernel/flows.ts`, `flow-walk.ts` | Automation flows: starting, running and stopping them (section 30) |
+| `worker/kernel/internal.ts` | Telling the team: the emails an internal item's approval sends on each matching event (section 35) |
 | `worker/kernel/backups.ts`, `backup-format.ts` | Backups: export, the self-check, dry runs, restore, destinations, schedule and retention; the archive format and its encryption (section 34) |
 
 Tests: `scripts/slim-core.test.ts` runs the whole core over MCP (plugins for templates, segments, campaigns and a page with a form, written in the test as an AI client would write them). Others: `scripts/kernel.test.ts`, `scripts/flow.test.ts`, `scripts/approval-outcomes.test.ts`, `scripts/email-channel.test.ts`, `scripts/public-site.test.ts`, `scripts/unsubscribe.test.ts`, `scripts/engagement.test.ts`, `scripts/contact-deletion.test.ts`, `scripts/contact-fields.test.ts`, `scripts/senders.test.ts`, and the plain Node unit tests (`*.unit.test.ts`).
