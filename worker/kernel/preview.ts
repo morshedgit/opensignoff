@@ -29,7 +29,8 @@ import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
-import { allow, type StubProps } from "./stubs.ts";
+import { allow, consentCallAllowed, type StubProps } from "./stubs.ts";
+import { NO_ADDRESS, PLUGIN_NO_LIFT, pluginConsentInput } from "./consent-input.ts";
 import { sleepFromProblem } from "./time.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
@@ -84,6 +85,7 @@ export function previewTables(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS _os_pv_timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_fields (contact_id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (contact_id, field));
     CREATE TABLE IF NOT EXISTS _os_pv_files (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS _os_pv_consents (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, contact_id TEXT NOT NULL, basis TEXT NOT NULL, address TEXT, text TEXT, source TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS _os_pv_effects (seq INTEGER PRIMARY KEY AUTOINCREMENT, binding TEXT NOT NULL, method TEXT NOT NULL, args TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL);
   `);
 }
@@ -236,6 +238,28 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
         }
         return previewFields(id);
       }
+      // Issue #342: the real input checks (consent-input.ts), on this
+      // preview's own contacts only; a real contact id is unknown here. A
+      // stop recorded in the preview is never lifted by it, and consent
+      // needs the contact's email address, as for the real CRM; the lists
+      // a preview cannot read (suppression, do-not-contact) are not checked.
+      case "CRM.recordConsent":
+      case "CRM.withdrawConsent": {
+        const agreed = method === "recordConsent" ? pluginConsentInput(args[0], true) : null;
+        const i = agreed ?? pluginConsentInput(args[0], false);
+        const c = sql.exec<ContactRow>("SELECT * FROM _os_pv_contacts WHERE id = ?", i.contactId).toArray()[0];
+        if (!c) throw new Error(`contact ${i.contactId} does not exist in this preview: a preview records consent only for contacts it made`);
+        const id = `preview-${crypto.randomUUID()}`;
+        if (!agreed) {
+          sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'withdrawn', ?, NULL, ?, ?)", id, c.id, c.email, i.source, now);
+          return { state: "withdrawn", consentId: id };
+        }
+        const last = sql.exec<{ basis: string }>("SELECT basis FROM _os_pv_consents WHERE contact_id = ? ORDER BY seq DESC LIMIT 1", c.id).toArray()[0];
+        if (last?.basis === "withdrawn") return { state: "not-recorded", reason: PLUGIN_NO_LIFT };
+        if (!c.email) return { state: "not-recorded", reason: NO_ADDRESS };
+        sql.exec("INSERT INTO _os_pv_consents (id, contact_id, basis, address, text, source, at) VALUES (?, ?, 'express', ?, ?, ?, ?)", id, c.id, c.email, agreed.text, agreed.source, now);
+        return { state: "recorded", consentId: id };
+      }
       case "EVENTS.emit":
         return { eventId: `preview-${crypto.randomUUID()}` };
       case "WORKFLOWS.start":
@@ -369,6 +393,18 @@ export class PreviewCrmStub extends PreviewStub {
   }
   setContactFields(contactId: string, values: unknown) {
     return this.op("CRM", "setContactFields", [contactId, values]);
+  }
+  // Issue #342: the same callers as the real stub (stubs.ts), on the
+  // preview's own contacts only.
+  recordConsent(input: unknown) {
+    allow(this.ctx.props, "CRM", "recordConsent");
+    consentCallAllowed(this.ctx.props, "recordConsent");
+    return this.op("CRM", "recordConsent", [input]);
+  }
+  withdrawConsent(input: unknown) {
+    allow(this.ctx.props, "CRM", "withdrawConsent");
+    consentCallAllowed(this.ctx.props, "withdrawConsent");
+    return this.op("CRM", "withdrawConsent", [input]);
   }
 }
 

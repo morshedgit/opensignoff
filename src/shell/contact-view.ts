@@ -76,14 +76,19 @@ const BY_USER_MCP = "recorded by a workspace user through an MCP client";
 // the do-not-contact list, so that consent from before the deletion cannot
 // count again (worker/kernel/do-not-contact.ts).
 const DNC_REMOVED = "removed from the do-not-contact list";
+// Issue #342: a plugin's CRM.recordConsent or withdrawConsent. The plugin's
+// own label for where (such as a hook's name) follows, as plain text.
+const BY_PLUGIN = "recorded by a plugin";
 const HOW_AGREED: Record<string, string> = {
   [BY_USER]: "They told your team",
   [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
   "public form": "They ticked the consent box on a public form",
+  [BY_PLUGIN]: "They agreed through the plugin",
 };
 const HOW_STOPPED: Record<string, string> = {
   [BY_USER]: "They told your team",
   [BY_USER_MCP]: "They told your team, and it was recorded through an MCP client",
+  [BY_PLUGIN]: "They asked to stop through the plugin",
   "unsubscribe link": "They pressed the unsubscribe link in an email",
   "spam complaint": "They marked an email as spam",
   [DNC_REMOVED]: "Their address was taken off the do-not-contact list, which gives no consent",
@@ -97,6 +102,12 @@ function recorder(by: ConsentRecorder | undefined, source: string): string {
   if (source === "core") return "opensignoff";
   const label = pluginLabel(source);
   return label === null ? `The plugin ${one(source)}` : `The plugin ${label} (${one(source)})`;
+}
+
+// How it was recorded, in the app's words, with a plugin's label after it.
+function howText(words: Record<string, string>, how: string, label: string | null | undefined): string {
+  const said = words[how] ?? one(how);
+  return label ? `${said} (${one(label)})` : said;
 }
 
 const stopped = (c: ChannelConsent) => !c.consent.valid && c.consent.status === "withdrawn";
@@ -347,9 +358,13 @@ export class ContactView {
     // Who recorded it, how and when.
     const rows: [string, VNode | string][] = [["Address", address ? one(address) : h("span", { class: "muted" }, "No email address")]];
     if (s.valid) {
-      rows.push(["Recorded by", recorder(s.recordedBy, s.source)], ["How", HOW_AGREED[s.how] ?? one(s.how)], ["When", when(s.givenAt)]);
+      rows.push(["Recorded by", recorder(s.recordedBy, s.source)], ["How", howText(HOW_AGREED, s.how, s.label)], ["When", when(s.givenAt)]);
+      // The exact statement they agreed to (a form's box, a plugin's record).
+      // Line breaks are kept as the person saw them; other hidden
+      // characters are shown as markers.
+      if (s.text) rows.push(["Wording", reveal(s.text)]);
     } else if (stop) {
-      if (c.withdrawal) rows.push(["Recorded by", recorder(c.withdrawal.recordedBy, "core")], ["How", HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)], ["When", when(c.withdrawal.at)]);
+      if (c.withdrawal) rows.push(["Recorded by", recorder(c.withdrawal.recordedBy, c.withdrawal.source ?? "core")], ["How", howText(HOW_STOPPED, c.withdrawal.how, c.withdrawal.label)], ["When", when(c.withdrawal.at)]);
       else if (s.at) rows.push(["When", when(s.at)]);
     } else if (s.at) {
       rows.push(["Listed", when(s.at)]);
@@ -463,7 +478,7 @@ export class ContactView {
     const w = WORDS[channel];
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     const at = c.withdrawal?.at ?? (!c.consent.valid ? c.consent.at : null);
-    const how = c.withdrawal ? (HOW_STOPPED[c.withdrawal.how] ?? one(c.withdrawal.how)) : null;
+    const how = c.withdrawal ? howText(HOW_STOPPED, c.withdrawal.how, c.withdrawal.label) : null;
     // The stop the kernel wrote when an Owner took the address off the
     // do-not-contact list is not something the person said.
     const offTheList = c.withdrawal?.how === DNC_REMOVED;

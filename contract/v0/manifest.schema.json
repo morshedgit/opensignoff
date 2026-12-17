@@ -76,6 +76,7 @@
           "crm.timeline.read",
           "crm.timeline.write",
           "crm.fields.write",
+          "crm.consent.write",
           "events.emit",
           "events.subscribe",
           "forms.read",

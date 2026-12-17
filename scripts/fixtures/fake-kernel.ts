@@ -149,7 +149,8 @@ export type ActivityRecord = {
 
 // What the fixture keeps for one contact and channel (issue #218): the
 // kernel's consent decision as JSON, and the stop that stands.
-export type FakeConsent = { consent: Record<string, unknown>; withdrawal: { at: string; how: string; recordedBy: { userId: string; name: string | null } | null } | null };
+// A stop a plugin recorded names it in `source`, with its `label` (#342).
+export type FakeConsent = { consent: Record<string, unknown>; withdrawal: { at: string; how: string; recordedBy: { userId: string; name: string | null } | null; source?: string; label?: string | null } | null };
 
 // The kernel's sentences for a suppression entry (worker/kernel/
 // suppression.ts suppressedText), copied so the fixture shows the same words.
