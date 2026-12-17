@@ -640,6 +640,21 @@ describe("the shell: the Media screen", () => {
   });
 
   // Issue #297: a file an editor saved while a page and an email use it.
+  // Issue #351: restored from a backup that left the files out.
+  test("a file whose contents were not in the backup shows as missing in the list and its details, with no broken image", async () => {
+    const { client } = fakeClient({
+      listFiles: async () => ({ files: [{ ...file(IMG, "hero.png"), missing: true }, file(NEW, "other.png")], next: null }),
+      fileInfo: async (id: string) => ({ file: { ...file(id, "hero.png"), missing: true }, uses: { pages: [], things: [], inUse: null, versions: [{ version: 1, name: "hero.png", contentType: "image/png", size: 1000, addedBy: "u1", plugin: null, addedAt: "2026-12-12T00:00:00Z", current: true, public: false, previewUrl: `/api/files/${IMG}?v=1`, publicPath: `/_os/m/${IMG}/v1/hero.png`, missing: true }] } }),
+    });
+    const page = await new MediaView({ client, onChange() {}, navigate() {} }).render(OWNER, IMG);
+    assert.equal(textContent(byId(page, `media-missing-${IMG}`)), "Missing: not in the backup");
+    assert.equal(findAll(page, (e) => e.attrs.id === `media-missing-${NEW}`).length, 0);
+    assert.equal(findAll(byId(page, `media-${IMG}`), (e) => e.tag === "img").length, 0, "no image that cannot load");
+    const details = byId(page, "media-details");
+    assert.match(textContent(byId(details, "media-details-missing")), /not in the backup it was restored from/);
+    assert.equal(findAll(details, (e) => e.tag === "img").length, 0);
+  });
+
   test("versions: each listed, the older uses named, and Use the new version for an Owner or a Marketer only", async () => {
     const v = (version: number, current: boolean, pub: boolean) => ({ version, name: "hero.png", contentType: "image/png", size: 1000, addedBy: "u1", plugin: version > 1 ? "pix" : null, addedAt: "2026-12-12T00:00:00Z", current, public: pub, previewUrl: `/api/files/${IMG}?v=${version}`, publicPath: `/_os/m/${IMG}/v${version}/hero.png` });
     const info = async (id: string) => ({

@@ -2977,9 +2977,11 @@ describe("sidebar and Home (issue #154)", () => {
       changes: [{ at: "2026-12-10T00:00:00Z", by: "u1", what: "Created the backup key" }],
     });
     let keySet = false;
+    const saved: Record<string, unknown>[] = [];
     const held: Array<() => void> = [];
     const client = clientFor("owner", {
       getBackups: async () => overview(keySet),
+      setBackupSettings: async (input: Record<string, unknown>) => (saved.push(input), overview(keySet)),
       createBackupKey: () =>
         new Promise((ok) =>
           held.push(() => {
@@ -2994,6 +2996,12 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(byId(page, "backup-missed")), /did not run/);
     assert.match(textContent(byId(page, "backup-self-check")), /^Passed/);
     assert.match(textContent(byId(page, "backup-destination-now")), /<b>backups<\/b>/, "the folder name is text");
+    // Include files: on by default, said plainly, and sent with the schedule.
+    assert.ok("checked" in byId(page, "f-backup-files").attrs, "on by default");
+    assert.match(textContent(byId(page, "backup-schedule")), /Include filesFiles \(images, PDFs\) take the most space\. Turn this off to back up only your data\./);
+    await byId(page, "form-backup-schedule").on.submit!({ enabled: true, includeFiles: false, frequency: "weekly", day: "1", time: "03:00", timeZone: "UTC", keepDaily: "7", keepWeekly: "4", keepMonthly: "12", keepYearly: "3" });
+    assert.equal(saved.at(-1)?.includeFiles, false);
+    page = await shell.render(parseHash("#/settings/backups"));
     // The key comes back once and is shown on this visit.
     const made = byId(page, "form-backup-key").on.submit!({});
     held.pop()!();

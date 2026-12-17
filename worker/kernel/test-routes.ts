@@ -32,7 +32,7 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
-import { activeDestination, BACKED_UP_TABLES, backupCron, claimRun, emptiness, flushForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -657,26 +657,19 @@ app.post("/backups/stale-step", async (c) => {
   const r = await db.prepare("SELECT state, error, lease FROM backup_runs WHERE id = ?").bind(id).first<{ state: string; error: string | null; lease: string | null }>();
   return c.json({ runId: id, state: r?.state, error: r?.error, heldBySecond: r?.lease === second });
 });
-// The lost-lease path of a part: the step holding the run writes part N and
-// saves; a step that lost the run writes the same part and fails to save.
-// The part stays at the destination, and the run lists it once.
+// The lost-lease path of a part: the step holding the run and a step that
+// lost it both write part N, in the order asked (lostLeaseForTest).
 app.post("/backups/lost-lease", async (c) => {
+  const { loserFirst } = await c.req.json<{ loserFirst?: boolean }>().catch(() => ({ loserFirst: false }));
   const db = await database(c.env);
   const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
   await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
   const loser = (await claimRun(c.env, id))!;
   await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(id).run();
   const winner = (await claimRun(c.env, id))!;
-  const run = await db.prepare("SELECT backup_id, parts FROM backup_runs WHERE id = ?").bind(id).first<{ backup_id: string; parts: string }>();
-  const index = (JSON.parse(run!.parts) as unknown[]).length + 1;
-  const won = await flushForTest(c.env, id, winner, "winner");
-  const lost = await flushForTest(c.env, id, loser, "winner");
-  const name = `${run!.backup_id}/part-${String(index).padStart(6, "0")}.bin`;
-  const dest = await activeDestination(c.env);
-  const there = (await dest.get(name)) !== null;
-  const parts = JSON.parse((await db.prepare("SELECT parts FROM backup_runs WHERE id = ?").bind(id).first<{ parts: string }>())!.parts) as { index: number }[];
+  const result = await lostLeaseForTest(c.env, id, winner, loser, loserFirst === true);
   await releaseRun(c.env, id, winner);
-  return c.json({ runId: id, won, lost, there, listed: parts.filter((p) => p.index === index).length });
+  return c.json({ runId: id, ...result });
 });
 // Moves a run's start back, to reach its age limit.
 app.post("/backups/runs/:id/started", async (c) => {

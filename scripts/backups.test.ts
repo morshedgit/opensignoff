@@ -190,7 +190,7 @@ async function openArchive(k: Started, prefix: string, id: string, key: string) 
   const raw = await unwrapKey(header.key, owner.privateKey, header.publicKey, id);
   const manifest: BackupManifest = await openManifest(raw, header);
   const plain: Uint8Array[] = [];
-  for (const p of manifest.parts) plain.push(await gunzip(await open(raw, id, p.index, await object(k, `${prefix}/${id}/part-${String(p.index).padStart(6, "0")}.bin`))));
+  for (const p of manifest.parts) plain.push(await gunzip(await open(raw, id, p.index, await object(k, `${prefix}/${id}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`))));
   return { header, manifest, plain };
 }
 
@@ -486,7 +486,8 @@ describe("backups", () => {
     assert.equal(r.body.error.code, "backup.vault_key", JSON.stringify(r.body));
 
     // A part changed: the dry run fails and says which.
-    const part = `main/${firstBackup}/part-000002.bin`;
+    const names = (await openArchive(other, "main", firstBackup, backupKey)).manifest.parts.map((p) => `main/${firstBackup}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`);
+    const part = names[1];
     const bytes = await object(other, part);
     const changed = Buffer.from(bytes);
     changed[changed.length - 1] ^= 1;
@@ -495,7 +496,7 @@ describe("backups", () => {
     assert.equal(bad.state, "failed");
     assert.match(bad.error, /part 2 is not the part the manifest lists/);
     // Two parts swapped: also found.
-    const p3 = await object(other, `main/${firstBackup}/part-000003.bin`);
+    const p3 = await object(other, names[2]);
     await putObject(other, part, p3);
     assert.match((await startAndDrive(other, O, otherOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey })).error, /part 2/);
     // A part missing.
@@ -568,12 +569,17 @@ describe("backups", () => {
     // The file's record is there; its contents answer plainly, no crash.
     const list = await B.get("/files", bareOwner);
     assert.equal(list.status, 200, JSON.stringify(list.body));
-    assert.ok(JSON.stringify(list.body).includes(fileId));
+    const listed = (list.body.files as { id: string; missing?: boolean }[]).find((f) => f.id === fileId);
+    assert.equal(listed?.missing, true, JSON.stringify(list.body));
     const bytes = await B.get(`/files/${fileId}?v=1`, bareOwner);
     assert.equal(bytes.status, 404);
     assert.equal(bytes.body.error.code, "file.missing", JSON.stringify(bytes.body));
-    const uses = await B.get(`/files/${fileId}/uses`, bareOwner);
-    if (uses.status === 200) assert.ok((uses.body.versions as { missing?: boolean }[]).every((v) => v.missing === true), JSON.stringify(uses.body));
+    const detail = await B.get(`/files/${fileId}/info`, bareOwner);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.equal(detail.body.file.missing, true);
+    const kept = detail.body.uses.versions as { version: number; missing?: boolean }[];
+    assert.equal(kept.length, 2);
+    assert.ok(kept.every((v) => v.missing === true), JSON.stringify(kept));
 
     assert.equal((await S.post("/backups/settings", { includeFiles: true }, owner)).body.includeFiles, true);
   });
@@ -604,11 +610,14 @@ describe("backups", () => {
     assert.deepEqual({ state: stale.state, error: stale.error, heldBySecond: stale.heldBySecond }, { state: "running", error: null, heldBySecond: true }, JSON.stringify(stale));
     assert.equal(stale.runId, l.runId);
 
-    // A step that lost the run writes the same part as the step holding it
-    // and fails to save: the part stays (the winner's), listed once.
-    const lostLease = (await src.post("/test/backups/lost-lease", {})).body;
-    assert.deepEqual({ won: lostLease.won, lost: lostLease.lost, there: lostLease.there, listed: lostLease.listed }, { won: "saved", lost: "lost", there: true, listed: 1 }, JSON.stringify(lostLease));
-    assert.equal(lostLease.runId, l.runId);
+    // A step that lost the run writes part N too, with other content, before
+    // or after the step holding it: its save fails, the winner's part stays
+    // as listed (size and SHA-256), and the loser's own object is gone.
+    for (const loserFirst of [false, true]) {
+      const lost = (await src.post("/test/backups/lost-lease", { loserFirst })).body;
+      assert.deepEqual({ won: lost.won, lost: lost.lost, listed: lost.listed, intact: lost.intact, objects: lost.objects }, { won: "saved", lost: "lost", listed: 1, intact: true, objects: 1 }, JSON.stringify({ loserFirst, lost }));
+      assert.equal(lost.runId, l.runId);
+    }
 
     // Stop: Owner only; the run ends as failed through the same path as a
     // failure, its key wiped.

@@ -941,33 +941,59 @@ function addRows(writer: PartWriter, tallies: Tallies, section: string, cols: st
 // Seals one part and writes it, then saves where the next one starts.
 async function flushPart(w: Work, dest: Destination, writer: PartWriter, cursor: Cursor, tallies: Tallies): Promise<void> {
   const index = w.parts.length + 1;
+  // Each write of a part has its own object name: a step that lost the run
+  // and wrote part N too never overwrites (or deletes) the part the step
+  // holding the run wrote and listed.
+  const tag = [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const name = partName(w.row.backup_id, index, tag);
   const sealed = await seal(w.raw, w.row.backup_id, index, await gzip(writer.bytes()));
-  await dest.put(partName(w.row.backup_id, index), sealed);
-  w.parts = [...w.parts, { index, bytes: sealed.length, sha256: await sha256Hex(sealed) }];
+  await dest.put(name, sealed);
+  w.parts = [...w.parts, { index, bytes: sealed.length, sha256: await sha256Hex(sealed), tag }];
   w.cursor = cursor;
   w.tallies = tallies;
-  // A step that lost the run (stopped meanwhile) leaves the part it wrote:
-  // the step holding the run writes the same name, so deleting it could
-  // remove that step's part. A stopped backup's parts are deleted when it
-  // ends, or by cleanFailed after the next good backup.
-  await save(w);
-}
-
-// Test-only (test routes): one part written and saved under a lease token,
-// as flushPart does in a step.
-export async function flushForTest(env: KernelEnv, runId: string, lease: string, text: string): Promise<"saved" | "lost"> {
-  const db = await database(env);
-  const r = (await db.prepare("SELECT * FROM backup_runs WHERE id = ?").bind(runId).first<RunRow>())!;
-  const w: Work = { env, row: r, cursor: JSON.parse(r.cursor), tallies: JSON.parse(r.tallies), parts: JSON.parse(r.parts), raw: await openRunKey(env, r.id, r.data_key!), deadline: 0, lease };
-  const writer = new PartWriter();
-  writer.addJson({ t: "rows", s: "test", cols: ["x"] }, [[text]]);
   try {
-    await flushPart(w, await activeDestination(env), writer, w.cursor, w.tallies);
-    return "saved";
+    await save(w);
   } catch (err) {
-    if (err instanceof LeaseLost) return "lost";
+    // Lost the run: this write's own object is listed nowhere, so it goes.
+    if (err instanceof LeaseLost) await dest.delete(name).catch(() => {});
     throw err;
   }
+}
+
+// Test-only (test routes): two steps that read the run at the same point
+// (so both write part N), one holding the lease and one that lost it, each
+// writing different content, in the order given. Returns what each save did
+// and whether every part the run lists is at the destination with the size
+// and SHA-256 listed.
+export async function lostLeaseForTest(env: KernelEnv, runId: string, winner: string, loser: string, loserFirst: boolean): Promise<Record<string, unknown>> {
+  const db = await database(env);
+  const r = (await db.prepare("SELECT * FROM backup_runs WHERE id = ?").bind(runId).first<RunRow>())!;
+  const raw = await openRunKey(env, r.id, r.data_key!);
+  const dest = await activeDestination(env);
+  const index = (JSON.parse(r.parts) as unknown[]).length + 1;
+  const flush = async (lease: string, text: string): Promise<"saved" | "lost"> => {
+    const w: Work = { env, row: r, cursor: JSON.parse(r.cursor), tallies: JSON.parse(r.tallies), parts: JSON.parse(r.parts), raw, deadline: 0, lease };
+    const writer = new PartWriter();
+    writer.addJson({ t: "rows", s: "test", cols: ["x"] }, [[text]]);
+    try {
+      await flushPart(w, dest, writer, w.cursor, w.tallies);
+      return "saved";
+    } catch (err) {
+      if (err instanceof LeaseLost) return "lost";
+      throw err;
+    }
+  };
+  const won = loserFirst ? undefined : await flush(winner, "the winner's part");
+  const lost = await flush(loser, "the loser's part, longer than the winner's");
+  const won2 = won ?? (await flush(winner, "the winner's part"));
+  const parts = JSON.parse((await db.prepare("SELECT parts FROM backup_runs WHERE id = ?").bind(runId).first<{ parts: string }>())!.parts) as BackupManifest["parts"];
+  let intact = true;
+  for (const p of parts) {
+    const bytes = await dest.get(partName(r.backup_id, p.index, p.tag));
+    if (!bytes || bytes.length !== p.bytes || (await sha256Hex(bytes)) !== p.sha256) intact = false;
+  }
+  const objects = (await dest.list(`${r.backup_id}/`)).filter((n) => n.includes(`/part-${String(index).padStart(6, "0")}-`));
+  return { won: won2, lost, listed: parts.filter((p) => p.index === index).length, intact, objects: objects.length };
 }
 
 async function backupStep(w: Work): Promise<void> {
@@ -1135,7 +1161,7 @@ async function readManifest(w: Work, dest: Destination): Promise<BackupManifest 
 
 async function readPart(w: Work, dest: Destination, m: BackupManifest, index: number): Promise<Uint8Array> {
   const p = m.parts[index - 1];
-  const bytes = await dest.get(partName(w.row.backup_id, index));
+  const bytes = await dest.get(partName(w.row.backup_id, index, p.tag));
   if (!bytes) throw new Error(`part ${index} of ${m.parts.length} is missing at ${dest.label}`);
   if (bytes.length !== p.bytes || (await sha256Hex(bytes)) !== p.sha256) throw new Error(`part ${index} is not the part the manifest lists (changed or replaced)`);
   return gunzip(await open(w.raw, w.row.backup_id, index, bytes));

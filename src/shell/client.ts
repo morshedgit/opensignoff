@@ -586,7 +586,7 @@ export type ThingList = { things: readonly ThingInfo[]; next: string | null; ref
 export type UploadedFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };
 // Issue #288: a file as the Media screen lists it (GET /api/files), and
 // where one is used (GET /api/files/:id/info).
-export type MediaFile = UploadedFile & { readonly source: "upload" | "import"; readonly plugin: string | null; readonly sourceUrl: string | null; readonly addedBy: string | null; readonly addedAt: string; readonly public: boolean; readonly version?: number };
+export type MediaFile = UploadedFile & { readonly source: "upload" | "import"; readonly plugin: string | null; readonly sourceUrl: string | null; readonly addedBy: string | null; readonly addedAt: string; readonly public: boolean; readonly version?: number; readonly missing?: true };
 export type FileUses = {
   readonly pages: readonly { readonly path: string; readonly title: unknown; readonly plugin: string }[];
   readonly things: readonly { readonly id: string; readonly kind: string; readonly owner: string; readonly name: unknown; readonly approval: "pending" | "active" | null }[];

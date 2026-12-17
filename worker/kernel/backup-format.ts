@@ -210,7 +210,9 @@ export type BackupManifest = {
   // "plugin:<name>" (its install record), "file:<id>:<version>".
   sections: Record<SectionKey, Tally>;
   plugins: string[];
-  parts: { index: number; bytes: number; sha256: string }[];
+  // `tag`: random for each write of a part, in its object name, so two steps
+  // that both wrote part N (one of them lost the run) never share an object.
+  parts: { index: number; bytes: number; sha256: string; tag: string }[];
   // Issue #351: false when the Owner left files out (Settings, Backups): the
   // file versions' rows are in it, their bytes are not. Absent means true.
   files?: boolean;
@@ -317,7 +319,7 @@ export const jsonBody = <T>(body: Uint8Array) => JSON.parse(dec.decode(body)) as
 
 // The names a backup's objects have at a destination.
 export const manifestName = (backupId: string) => `${backupId}/manifest.json`;
-export const partName = (backupId: string, index: number) => `${backupId}/part-${String(index).padStart(6, "0")}.bin`;
+export const partName = (backupId: string, index: number, tag: string) => `${backupId}/part-${String(index).padStart(6, "0")}-${tag}.bin`;
 export const BACKUP_ID = /^bk-\d{8}T\d{6}Z-[a-z0-9]{6}$/;
 export function newBackupId(now = new Date()): string {
   const t = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
