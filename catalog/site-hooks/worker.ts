@@ -347,9 +347,9 @@ function exampleCall(h: Hook): string {
   const url = `https://example.com${BASE}${h.slug || "your-address"}`;
   const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");
   if (h.publicCalls) {
-    return `fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(sample)})\n})\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.`;
+    return `fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(sample)})\n})\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;
   }
-  return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
+  return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\n# Show message as text, never as HTML." : ""}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
 }
 
 const VIEW_CSS = `<style>

@@ -394,6 +394,7 @@ describe("site-hooks: answer with a message, a page or a file", () => {
     const v = await t.act("hookView", { id });
     assert.match(v.html, /answers the visitor at once: it shows the message <em>Thanks, we will write back within a day.<\/em> and sends them to <em>\/thanks<\/em>/);
     assert.match(panelOf(v.html, "Answer to the call"), /<dt>redirect<\/dt><dd><code>\/thanks<\/code>/);
+    assert.match(panelOf(v.html, "Example call"), /textContent = answer.message\), never as HTML/);
     // A full address on the hook's own website is fine; any other site is not.
     const site = await saveHook("Shop form", { status: "Live", slug: "shop-form", answerRedirect: `${SITE}/shop/thanks`, origins: SITE });
     assert.deepEqual((await keyed("/shop-form", { email: "shop@example.com" })).json.redirect, `${SITE}/shop/thanks`);
@@ -426,6 +427,7 @@ describe("site-hooks: answer with a message, a page or a file", () => {
     assert.equal((await keyed("/guide", { email: "early@example.com" })).json.error, "download_not_approved", "still pending");
     const card = (await t.A.get(`/approvals/${asked.approvalId}`, t.owner)).body.approval;
     assert.equal(card.payload.kind, "share_item");
+    assert.deepEqual(card.payload.fields.map((f: { name: string }) => f.name), ["purpose", "answerMessage", "answerRedirect"]);
     assert.deepEqual(card.payload.share.map((f: { id: string; name: string }) => [f.id, f.name]), [[fileId, "guide.pdf"]]);
     const yes = await t.decide(asked.approvalId, "approve");
     assert.equal(yes.status, 200, JSON.stringify(yes.body));

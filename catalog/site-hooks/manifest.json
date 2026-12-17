@@ -259,7 +259,8 @@
           "card": {
             "fields": [
               "purpose",
-              "answerMessage"
+              "answerMessage",
+              "answerRedirect"
             ]
           },
           "share": [
