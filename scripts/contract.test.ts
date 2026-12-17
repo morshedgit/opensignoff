@@ -22,6 +22,10 @@ import {
   pagePathProblem,
   SCOPES,
   stripJsComments,
+  crossPluginRefs,
+  storeKindLiterals,
+  usesCovering,
+  usesLosses,
   validateBundle,
   validateUpgrade,
   type Bundle,
@@ -253,6 +257,7 @@ describe("manifest.json cross-field rules", () => {
     const files = mutate((p) => {
       p.manifest.scopes.push("events.subscribe");
       p.manifest.events.subscribes = ["booking.confirmed"];
+      p.manifest.uses = [{ plugin: "booking", events: ["booking.confirmed"] }];
     });
     assert.deepEqual(validateBundle(files).errors, []);
   });
@@ -468,6 +473,7 @@ describe("upgrades", () => {
       next((p) => {
         p.manifest.scopes.push("events.subscribe", "http.read");
         p.manifest.events.subscribes = ["booking.confirmed"];
+        p.manifest.uses = [{ plugin: "booking", events: ["booking.confirmed"] }];
         p.manifest.http = { allowedHosts: ["api.example.com"], credentials: [{ name: "booking", description: "Booking API key", hosts: ["api.example.com"] }] };
       }),
     );
@@ -875,7 +881,12 @@ describe("store and View", () => {
   test("store needs store.write", () => expectOnly(withStore(STORE, { scope: false }), "manifest.scope-missing", { path: "/store" }));
   test("a link field points at a kind by its own or full name", () => {
     const link = (to: string) => withStore({ kinds: [{ ...STORE.kinds[0], fields: [{ name: "l", title: "L", type: "link", to }] }] });
-    for (const to of ["shade", "other.thing"]) assert.deepEqual(validateBundle(link(to)).errors, [], to);
+    assert.deepEqual(validateBundle(link("shade")).errors, []);
+    // Issue #349: another plugin's kind is listed in uses.
+    const other = link("other.thing");
+    expectOnly(other, "manifest.uses", { path: "/store/kinds/0/fields/0/to" });
+    other["manifest.json"] = JSON.stringify({ ...JSON.parse(other["manifest.json"]), uses: [{ plugin: "other", kinds: ["other.thing"] }] });
+    assert.deepEqual(validateBundle(other).errors, []);
     expectOnly(link("nothing"), "manifest.store", { path: "/store/kinds/0/fields/0/to" });
   });
   test("a View needs a query source", () => {
@@ -1170,5 +1181,135 @@ describe("pages manage the plugin (issue #287)", () => {
     for (const ui of ['{"pages":[{"components":[null, 3, {"type":"Form","action":"x"}]}]}', '{"pages":[null]}', "not json"]) {
       assert.deepEqual(validateBundle({ "ui.json": ui, "manifest.json": '{"name":"x","store":{"kinds":[null,{}]}}', "worker.ts": "export default { actions: { x() { STORE.save(" }).warnings, []);
     }
+  });
+});
+
+describe("plugin dependencies: uses (issue #349)", () => {
+  const subscribe = (p: Parts, ...types: string[]) => {
+    p.manifest.scopes.push("events.subscribe");
+    p.manifest.events.subscribes = types;
+  };
+
+  test("a bundle with no reference to another plugin needs no uses", () => {
+    assert.deepEqual(validateBundle(example()).errors, []);
+    assert.deepEqual(crossPluginRefs(JSON.parse(example()["manifest.json"]), example()["worker.ts"]), []);
+  });
+
+  test("another plugin's event in events.subscribes must be listed", () => {
+    expectOnly(mutate((p) => subscribe(p, "booking.confirmed")), "manifest.uses", { path: "/events/subscribes/0" });
+    assert.deepEqual(validateBundle(mutate((p) => { subscribe(p, "booking.confirmed"); p.manifest.uses = [{ plugin: "booking", events: ["booking.confirmed"] }]; })).errors, []);
+    // A listed plugin without that event is not enough.
+    expectOnly(mutate((p) => { subscribe(p, "booking.confirmed"); p.manifest.uses = [{ plugin: "booking", events: ["booking.cancelled"] }]; }), "manifest.uses", { path: "/events/subscribes/0" });
+  });
+
+  test("core events and the plugin's own names are not references", () => {
+    assert.deepEqual(validateBundle(mutate((p) => { p.manifest.scopes.push("crm.contacts.read"); subscribe(p, "crm.contact.deleted", "event-checkin.checked_in"); })).errors, []);
+    assert.deepEqual(validateBundle(mutate((p) => p.manifest.store.kinds[0].fields.push({ name: "other", title: "Other", type: "link", to: "event-checkin.reminder" }))).errors, []);
+  });
+
+  test("a link field, an action input and an experience naming another plugin's kind must be listed", () => {
+    const at = JSON.parse(example()["manifest.json"]).store.kinds[0].fields.length;
+    expectOnly(mutate((p) => p.manifest.store.kinds[0].fields.push({ name: "tpl", title: "Template", type: "link", to: "templates.template" })), "manifest.uses", { path: `/store/kinds/0/fields/${at}/to` });
+    expectOnly(mutate((p) => (p.manifest.actions[0].input = [{ name: "tpl", title: "Template", type: "link", to: "templates.template" }]) && (p.manifest.actions[0].inputSchema.properties.tpl = { type: "string" })), "manifest.uses", { path: "/actions/0/input/0/to" });
+    expectOnly(mutate((p) => { p.manifest.scopes.push("store.read"); p.manifest.experiences = [{ id: "board", title: "Board", mount: "kind.view", kind: "templates.template" }]; p.files["experiences/board.js"] = "opensignoff.ready();"; }), "manifest.uses", { path: "/experiences/0/kind" });
+    const linked = mutate((p) => {
+      p.manifest.store.kinds[0].fields.push({ name: "tpl", title: "Template", type: "link", to: "templates.template" });
+      p.manifest.uses = [{ plugin: "templates", kinds: ["templates.template"], required: true }];
+    });
+    assert.deepEqual(validateBundle(linked).errors, []);
+    const refs = crossPluginRefs(JSON.parse(linked["manifest.json"]));
+    assert.deepEqual(refs.map((r) => [r.plugin, r.kind]), [["templates", "templates.template"]]);
+  });
+
+  test("a literal STORE.get or STORE.list of another plugin's kind in worker.ts must be listed", () => {
+    const code = 'async function tpl(ctx: any, id: string) { return ctx.env.STORE.get("templates.template", id); }\n// STORE.list("segments.segment") in a comment is not a read\nconst s = "STORE.get(\\"campaigns.campaign\\")";';
+    expectOnly(mutate((p) => worker(p, code)), "manifest.uses", { file: "worker.ts" });
+    assert.deepEqual(validateBundle(mutate((p) => { worker(p, code); p.manifest.uses = [{ plugin: "templates", kinds: ["templates.template"] }]; })).errors, []);
+    assert.deepEqual(storeKindLiterals("STORE.list('a-b.kind', {}); STORE.get(`own.x`, id); STORE.save(\"c.d\", {}); STORE.get(kind, id); STORE.get(\"xy.y\", id)"), ["a-b.kind", "own.x", "xy.y"]);
+  });
+
+  test("uses names other plugins, each once, with their own kinds and events", () => {
+    expectOnly(mutate((p) => (p.manifest.uses = [{ plugin: "event-checkin" }])), "manifest.uses", { path: "/uses/0/plugin" });
+    expectOnly(mutate((p) => (p.manifest.uses = [{ plugin: "crm" }])), "manifest.uses", { path: "/uses/0/plugin" });
+    expectOnly(mutate((p) => (p.manifest.uses = [{ plugin: "templates" }, { plugin: "templates" }])), "manifest.uses", { path: "/uses/1/plugin" });
+    expectOnly(mutate((p) => (p.manifest.uses = [{ plugin: "templates", kinds: ["segments.segment"] }])), "manifest.uses", { path: "/uses/0/kinds/0" });
+    expectOnly(mutate((p) => (p.manifest.uses = [{ plugin: "templates", events: ["segments.changed"] }])), "manifest.uses", { path: "/uses/0/events/0" });
+    // An entry listing nothing else (a plugin it works with) is fine.
+    assert.deepEqual(validateBundle(mutate((p) => (p.manifest.uses = [{ plugin: "templates" }]))).errors, []);
+  });
+
+  test("the schema: at most 20 entries, closed objects", () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({ plugin: `p${i}x` }));
+    assert.ok(validateBundle(mutate((p) => (p.manifest.uses = many))).errors.some((e) => e.code === "schema.maxItems"));
+    assert.ok(validateBundle(mutate((p) => (p.manifest.uses = [{ plugin: "templates", extra: true }]))).errors.some((e) => e.code === "schema.additionalProperties"));
+    assert.ok(validateBundle(mutate((p) => (p.manifest.uses = [{ plugin: "templates", kinds: ["templates"] }]))).errors.some((e) => e.code.startsWith("schema.")));
+  });
+
+  test("an upgrade from an installed version without uses is checked on the new bundle only", () => {
+    // The installed bundle refers to another plugin's event and predates
+    // uses: it is not validated again, and the new version needs uses.
+    const installed = mutate((p) => subscribe(p, "booking.confirmed"));
+    const without = mutate((p) => { p.manifest.version = "1.4.0"; subscribe(p, "booking.confirmed"); });
+    const withUses = mutate((p) => { p.manifest.version = "1.4.0"; subscribe(p, "booking.confirmed"); p.manifest.uses = [{ plugin: "booking", events: ["booking.confirmed"] }]; });
+    assert.deepEqual(validateUpgrade(installed, withUses).errors, []);
+    assert.deepEqual([...new Set(validateUpgrade(installed, without).errors.map((e) => e.code))], ["manifest.uses"]);
+  });
+
+  // A rollback restores an earlier version's code with a uses list from
+  // usesCovering (worker/kernel/mcp-tools.ts rollbackBundle), so it is never
+  // refused for uses.
+  describe("a rollback to a version from before uses", () => {
+    const code = 'async function tpl(ctx: any, id: string) { return ctx.env.STORE.get("templates.template", id); }';
+    const old = mutate((p) => {
+      subscribe(p, "booking.confirmed");
+      worker(p, code);
+    });
+    const restored = (lists: Parameters<typeof usesCovering>[2]) => {
+      const m = JSON.parse(old["manifest.json"]);
+      return { ...old, "manifest.json": JSON.stringify({ ...m, uses: usesCovering(m, old["worker.ts"], lists) }) };
+    };
+
+    test("the old version, as it was, is refused for uses", () => {
+      assert.ok(validateBundle(old).errors.some((e) => e.code === "manifest.uses"));
+    });
+
+    test("the installed version predates uses too: what the old code uses, optional", () => {
+      const r = restored([undefined, undefined]);
+      assert.deepEqual(validateBundle(r).errors, []);
+      assert.deepEqual(JSON.parse(r["manifest.json"]).uses, [
+        { plugin: "booking", required: false, events: ["booking.confirmed"] },
+        { plugin: "templates", required: false, kinds: ["templates.template"] },
+      ]);
+    });
+
+    test("the installed uses does not cover a kind the old code reads: the installed entry, with that kind added", () => {
+      const installed = [{ plugin: "booking", events: ["booking.confirmed"], required: true }, { plugin: "templates", kinds: ["templates.folder"] }];
+      const r = restored([undefined, installed]);
+      assert.deepEqual(validateBundle(r).errors, []);
+      assert.deepEqual(JSON.parse(r["manifest.json"]).uses, [
+        { plugin: "booking", events: ["booking.confirmed"], required: true },
+        { plugin: "templates", kinds: ["templates.folder", "templates.template"] },
+      ]);
+    });
+
+    test("its own entries come first; itself and core names are dropped", () => {
+      const r = restored([[{ plugin: "booking", required: false }], [{ plugin: "booking", required: true, events: ["booking.cancelled"] }, { plugin: "event-checkin" }, { plugin: "crm" }]]);
+      assert.deepEqual(validateBundle(r).errors, []);
+      assert.deepEqual(JSON.parse(r["manifest.json"]).uses, [
+        { plugin: "booking", required: false, events: ["booking.cancelled", "booking.confirmed"] },
+        { plugin: "templates", required: false, kinds: ["templates.template"] },
+      ]);
+    });
+  });
+
+  test("usesLosses names what an update takes from the plugins that use it", () => {
+    const before = { name: "templates", version: "1.0.0", contractVersion: "0.7", scopes: [], actions: [], store: { kinds: [{ name: "template", title: "T", plural: "Ts", fields: [{ name: "subject", title: "S", type: "text" }, { name: "html", title: "H", type: "html" }] }, { name: "folder", title: "F", plural: "Fs", fields: [] }] }, events: { emits: [{ type: "templates.saved", description: "x" }] } } as any;
+    const after = { ...before, version: "1.1.0", store: { kinds: [{ name: "template", title: "T", plural: "Ts", fields: [{ name: "subject", title: "S", type: "text" }, { name: "body", title: "B", type: "html" }] }] }, events: { emits: [] } } as any;
+    const user = { name: "campaigns", uses: [{ plugin: "templates", kinds: ["templates.template", "templates.folder"], events: ["templates.saved"], required: true }] } as any;
+    const bystander = { name: "forms", uses: [{ plugin: "segments" }] } as any;
+    assert.deepEqual(usesLosses(before, after, [user, bystander]), [
+      { plugin: "campaigns", required: true, kinds: ["templates.folder"], fields: [{ kind: "templates.template", field: "html" }], events: ["templates.saved"] },
+    ]);
+    assert.deepEqual(usesLosses(before, before, [user]), []);
   });
 });

@@ -23,6 +23,7 @@ import { stopRunsOf } from "./workflows.ts";
 import { endActivityOf } from "./activity.ts";
 import { livePages, unpublishAllOf } from "./pages.ts";
 import { activeApprovalsOf, endApprovalsOf } from "./sends.ts";
+import { usedBy } from "./uses.ts";
 
 export const UNINSTALL_SCOPE = "kernel.uninstall";
 
@@ -67,6 +68,8 @@ async function uninstallFacts(env: KernelEnv, plugin: string, self: string) {
     // Its approved items that may still send; the uninstall ends them.
     activeSendApprovals: await activeApprovalsOf(env, plugin),
     credentials: (await listSecrets(env, plugin)).map((s) => s.name),
+    // Issue #349: the installed plugins that use this one, and what of it.
+    usedBy: await usedBy(env, plugin),
   };
 }
 
