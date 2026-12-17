@@ -2,14 +2,15 @@
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.0.0",
-  "description": "Your website's own forms keep working as they are and also send what opensignoff needs: the person is saved as a contact, consent they ticked is recorded, tags are added and approved automations start. Each hook is one place your site sends to.",
+  "version": "1.1.0",
+  "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
   },
   "scopes": [
     "store.write",
+    "gate.share",
     "inbound.receive",
     "crm.consent.write",
     "crm.timeline.write",
@@ -127,7 +128,19 @@
                 "trigger"
               ],
               "open": false
+            },
+            {
+              "title": "Answer",
+              "fields": [
+                "answerMessage",
+                "answerRedirect",
+                "download"
+              ],
+              "open": false
             }
+          ],
+          "actions": [
+            "askDownload"
           ]
         },
         "fields": [
@@ -220,8 +233,40 @@
             "type": "text",
             "max": 60,
             "description": "Sent with the event site-hooks.received as trigger, so a plugin that listens for it can tell hooks apart. Empty means the hook name."
+          },
+          {
+            "name": "answerMessage",
+            "title": "Answer with a message",
+            "type": "longtext",
+            "max": 500,
+            "description": "Optional. Words your site can show the visitor right after they send the form, for example: Thanks, your guide is on its way."
+          },
+          {
+            "name": "answerRedirect",
+            "title": "Send them to a page",
+            "type": "text",
+            "max": 300,
+            "description": "Optional. A page on your site to send the visitor to, as a path such as /thanks, or a full address on one of the hook's websites."
+          },
+          {
+            "name": "download",
+            "title": "Give them a file to download",
+            "type": "file",
+            "description": "Optional. A file from Media. Each visitor gets their own download link, which works for 15 minutes. An Owner or a Marketer approves the hook first (Ask for approval); any change to the hook needs a new approval."
           }
-        ]
+        ],
+        "approval": {
+          "card": {
+            "fields": [
+              "purpose",
+              "answerMessage",
+              "answerRedirect"
+            ]
+          },
+          "share": [
+            "download"
+          ]
+        }
       }
     ]
   },
@@ -230,7 +275,7 @@
       "name": "receive",
       "kind": "command",
       "title": "Receive a call",
-      "description": "Answers calls from your website at /_os/h/site-hooks/<address>, and GET /_os/h/site-hooks/receipts/<id> with a key. Nothing else can run it.",
+      "description": "Answers calls from your website at /_os/h/site-hooks/<address> (with the hook's message, page or download link), and GET /_os/h/site-hooks/receipts/<id> with a key. Nothing else can run it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -253,6 +298,30 @@
             "type": "string"
           },
           "client": {}
+        }
+      }
+    },
+    {
+      "name": "askDownload",
+      "kind": "command",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve the file this hook gives each visitor. No link is given until they do.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
         }
       }
     },
