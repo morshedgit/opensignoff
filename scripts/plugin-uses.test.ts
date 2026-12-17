@@ -5,14 +5,16 @@
 //   allowed, and its card says so and still offers Approve;
 // - the plugin page's "Works with" and "Used by", and MCP get_plugin;
 // - the update card names what the plugins that use it lose;
-// - the uninstall card lists them, a required one first.
+// - the uninstall card lists them, a required one first;
+// - the MCP approve summaries, and Approve withheld on a malformed list.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
-import { approvalProblems, payloadView } from "../src/shell/approvals.ts";
+import { approvalProblems, payloadView, relationsLine } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { textContent } from "../src/shell/vdom.ts";
+import { usedByLines, worksWithLines } from "../worker/kernel/uses-lines.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, probeWorker, type Session } from "./kit.ts";
 
@@ -96,6 +98,12 @@ describe("plugin dependencies (issue #349)", () => {
     assert.match(html, /Required and not installed: dep-library/);
     assert.match(html, /You can still approve this first/);
     assert.match(html, /Works with/);
+    // The MCP approve tool's summary says the same.
+    assert.match(worksWithLines(c.payload.worksWith).join("\n"), /dep-library: not installed, required\. It cannot do its job until that plugin is installed too/);
+    // A malformed list withholds Approve.
+    for (const worksWith of [[{ ...c.payload.worksWith[0], plugin: "Not A Name" }], [{ ...c.payload.worksWith[0], required: "yes" }], "dep-library"]) {
+      assert.notDeepEqual(approvalProblems({ ...c, payload: { ...c.payload, worksWith } }), [], JSON.stringify(worksWith));
+    }
     assert.equal((await decide(id, "approve")).state, "approved");
   });
 
@@ -110,6 +118,10 @@ describe("plugin dependencies (issue #349)", () => {
     assert.equal(usr.body.worksWith[0].installed, true);
     assert.equal(usr.body.worksWith[0].version, "1.0.0");
     assert.deepEqual(usr.body.usedBy, []);
+    // The plugin page's line, both ways.
+    assert.equal(textContent(relationsLine("plugin-relations", usr.body.worksWith, usr.body.usedBy)!), `Works with: Test ${LIB} (${LIB}) (installed, required).`);
+    assert.equal(textContent(relationsLine("plugin-relations", lib.body.worksWith, lib.body.usedBy)!), `Used by: Test ${USER} (${USER}) (requires it).`);
+    assert.equal(relationsLine("plugin-relations", [], []), null);
 
     const me = await A.get("/me", owner);
     const tok = await A.post("/mcp/tokens", { userId: me.body.user.id, label: "uses test" }, owner);
@@ -145,6 +157,7 @@ describe("plugin dependencies (issue #349)", () => {
     const html = textContent(payloadView(c.payload, "plugin", c.approvalId));
     assert.match(html, /removes what other installed plugins use/);
     assert.match(html, /the field color of dep-library.folder \(removed or renamed\)/);
+    assert.notDeepEqual(approvalProblems({ ...c, payload: { ...c.payload, usesLosses: [{ ...c.payload.usesLosses[0], fields: [{ kind: 1 }] }] } }), []);
     await decide(r.body.ticket.approvalId, "reject");
   });
 
@@ -158,6 +171,8 @@ describe("plugin dependencies (issue #349)", () => {
     const html = textContent(payloadView(c.payload, "plugin", id));
     assert.ok(html.indexOf("Required by dep-user") >= 0 && html.indexOf("Required by dep-user") < html.indexOf("If you approve"), html);
     assert.match(html, /keeps its frozen copies/);
+    assert.match(usedByLines(c.payload.usedBy).join("\n"), /Required by dep-user: that plugin cannot do its job without it/);
+    assert.notDeepEqual(approvalProblems({ ...c, payload: { ...c.payload, usedBy: [{ plugin: USER }] } }), []);
     await decide(id, "reject");
   });
 });

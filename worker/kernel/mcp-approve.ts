@@ -33,6 +33,7 @@ import { effectiveScopes, knownTrigger, linkTrackingText, openTrackingText, trig
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
+import { usedByLines, worksWithLines } from "./uses-lines.ts";
 import type { KernelEnv } from "./env.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
 
@@ -131,27 +132,6 @@ function installLines(p: Record<string, unknown>): string[] | null {
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
     ...worksWithLines(p.worksWith),
     "Its code is shown in the inbox.",
-  ];
-}
-
-// Issue #349: the install card's "Works with", in plain lines.
-function worksWithLines(v: unknown): string[] {
-  const entries = Array.isArray(v) ? (v as { plugin?: unknown; installed?: unknown; required?: unknown }[]) : [];
-  if (!entries.length) return [];
-  return [
-    "Works with:",
-    ...entries.map((u) => `- ${String(u.plugin)}: ${u.installed === true ? "installed" : "not installed"}${u.required === true ? ", required" : ", optional"}${u.required === true && u.installed !== true ? ". It cannot do its job until that plugin is installed too; installing it first is allowed." : ""}`),
-  ];
-}
-
-// Issue #349: the uninstall card's "Used by", in plain lines.
-function usedByLines(v: unknown): string[] {
-  const entries = Array.isArray(v) ? (v as { plugin?: unknown; required?: unknown }[]) : [];
-  if (!entries.length) return [];
-  const required = entries.filter((u) => u.required === true).map((u) => String(u.plugin));
-  return [
-    `Installed plugins that use it: ${entries.map((u) => `${String(u.plugin)}${u.required === true ? " (requires it)" : ""}`).join(", ")}. What they already had approved keeps its frozen copies; new items that need it can't be made.`,
-    ...(required.length ? [`Required by ${required.join(", ")}: ${required.length === 1 ? "that plugin" : "those plugins"} cannot do ${required.length === 1 ? "its" : "their"} job without it.`] : []),
   ];
 }
 
