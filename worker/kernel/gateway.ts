@@ -5,7 +5,8 @@
 // (a redirect could point at a host outside the allowlist).
 import { credentialHeaderForbidden, credentialPlaceholder, credentialWire, type Manifest } from "../../contract/v0/validate.ts";
 import { testMode, type KernelEnv } from "./env.ts";
-import { readSecret } from "./vault.ts";
+import { oauth2AccessToken } from "./oauth.ts";
+import { isRecordValue, readSecret } from "./vault.ts";
 
 export type HttpConfig = NonNullable<Manifest["http"]>;
 
@@ -198,14 +199,26 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
   const { host, ...prepared } = prepareRequest(plugin, http, req);
   if (expected !== undefined && JSON.stringify(prepared) !== JSON.stringify(expected)) throw new Error("the request no longer matches the approved request");
   const headers = new Headers(prepared.headers);
-  if (prepared.credential !== undefined) {
-    const cred = http!.credentials!.find((c) => c.name === prepared.credential)!;
-    const secret = await readSecret(env, plugin, prepared.credential);
-    if (secret === null) throw new Error(`credential ${prepared.credential} is not connected yet`);
+  const cred = prepared.credential !== undefined ? http!.credentials!.find((c) => c.name === prepared.credential)! : undefined;
+  let token: string | undefined;
+  if (cred) {
     // The credential's header and scheme (contract 0.3, issue #14); by
     // default `Authorization: Bearer <secret>` (owner decision 2026-12-02).
     const { header, scheme } = credentialWire(cred);
-    setCredentialHeader(headers, prepared.credential, header, scheme, secret);
+    if (cred.oauth2) {
+      // Issue #352: an OAuth 2.0 credential sends a short-lived access token
+      // the kernel gets with the stored refresh token (oauth.ts).
+      token = await oauth2AccessToken(env, plugin, cred.name, cred.oauth2);
+      setCredentialHeader(headers, cred.name, header, scheme, token);
+    } else {
+      const secret = await readSecret(env, plugin, cred.name);
+      if (secret === null) throw new Error(`credential ${cred.name} is not connected yet`);
+      // A key of another kind (an OAuth 2.0 client, or any later kind), and
+      // the manifest (an upgrade, a rollback) no longer says so: its record
+      // holds secrets that are never sent as a key.
+      if (isRecordValue(secret)) throw new Error(`credential ${cred.name} is connected as a key of another kind than this version of the plugin declares: connect it again`);
+      setCredentialHeader(headers, cred.name, header, scheme, secret);
+    }
   }
   const url = new URL(prepared.url);
   let target = prepared.url;
@@ -214,6 +227,15 @@ export async function gatewayResponse(env: KernelEnv, plugin: string, http: Http
     target = `${local}${url.pathname}${url.search}`;
     headers.set("x-test-original-host", host);
   }
-  const res = await fetch(target, { method: prepared.method, headers, body: rawBody ?? prepared.body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  const body = rawBody ?? prepared.body;
+  let res = await fetch(target, { method: prepared.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  if (res.status === 401 && cred?.oauth2 && token !== undefined) {
+    // Refused: the token was revoked or expired early. One new token, one
+    // more try; its answer is returned whatever it is.
+    await res.body?.cancel();
+    const { header, scheme } = credentialWire(cred);
+    setCredentialHeader(headers, cred.name, header, scheme, await oauth2AccessToken(env, plugin, cred.name, cred.oauth2, { stale: token }));
+    res = await fetch(target, { method: prepared.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  }
   return { res, url: prepared.url };
 }

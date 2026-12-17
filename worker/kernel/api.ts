@@ -15,7 +15,7 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { credentialPlaceholder, credentialWire, effectiveScopes, experienceKind, pageComponents, type Bundle } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, effectiveScopes, experienceKind, pageComponents, type Bundle, type OAuth2Decl } from "../../contract/v0/validate.ts";
 import { experienceResponse, FAILURE_REASONS, MOUNT_WORDS, parseChannelCall, type FailureReason } from "./experience.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
@@ -69,7 +69,8 @@ import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
-import { checkSecret, deleteSecret, listSecrets, putSecret, VaultInputError } from "./vault.ts";
+import { oauth2Value } from "./oauth.ts";
+import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
@@ -717,13 +718,32 @@ route("GET", "/plugins/:name/log", OWNER, async (c) => {
 // secret goes in and never comes back out of the API.
 // ---------------------------------------------------------------------------
 
-type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string };
+type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl };
 async function declaredCredentials(c: C, name: string): Promise<DeclaredCredential[] | null> {
   const inst = await installedBundle(c, name);
   if (!inst) return null;
   const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: DeclaredCredential[] } };
   return manifest.http?.credentials ?? [];
 }
+
+// The kinds of key an Owner connects, each with the fields it takes and the
+// vault value made from them (issue #352). A plain key is one secret; any
+// other kind is kept as one JSON record, which the gateway never sends as a
+// plain key (isRecordValue). A new kind adds an entry here and labels for its
+// fields in the shell (plugin-view.ts, FIELD_LABELS).
+type CredentialKind = { fields: readonly string[]; value: (body: Record<string, unknown>) => string };
+const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
+  secret: {
+    fields: ["secret"],
+    value: (body) => {
+      checkSecret(body.secret);
+      if (isRecordValue(body.secret)) throw new VaultInputError("A key cannot be a JSON object. Paste the key itself.");
+      return body.secret;
+    },
+  },
+  oauth2: { fields: ["clientId", "clientSecret", "refreshToken"], value: (body) => oauth2Value(body) },
+};
+const kindOf = (d: DeclaredCredential): string => (d.oauth2 ? "oauth2" : "secret");
 
 route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
   const name = c.req.param("name")!;
@@ -737,6 +757,10 @@ route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
       hosts: d.hosts,
       // How the gateway sends the key (issue #14), with a placeholder for it.
       sentAs: `${credentialWire(d).header}: ${credentialPlaceholder(d)}`,
+      // Issue #352: what the Owner connects: the kind and its fields.
+      kind: kindOf(d),
+      fields: CREDENTIAL_KINDS[kindOf(d)].fields,
+      ...(d.oauth2 ? { oauth2: { tokenUrl: d.oauth2.tokenUrl } } : {}),
       connected: connected.has(d.name),
       ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
     })),
@@ -748,21 +772,25 @@ route("POST", "/plugins/:name/credentials/:credential", OWNER, async (c) => {
   const credential = c.req.param("credential")!;
   const declared = await declaredCredentials(c, name);
   if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  if (!declared.some((d) => d.name === credential)) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
-  const secret = c.get("body").secret;
-  if (typeof secret !== "string" || secret === "" || secret.length > 8192) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
+  const decl = declared.find((d) => d.name === credential);
+  if (!decl) return apiError(404, "credential.unknown", "The plugin's manifest does not declare this key.");
+  const body = c.get("body") as Record<string, unknown>;
+  const kind = CREDENTIAL_KINDS[kindOf(decl)];
+  const extra = Object.keys(body).filter((k) => !kind.fields.includes(k));
+  if (extra.length) return apiError(400, "input.invalid", `This key takes ${kind.fields.join(", ")}, not ${extra.join(", ")}.`);
+  if (kindOf(decl) === "secret" && (typeof body.secret !== "string" || body.secret === "" || body.secret.length > 8192)) return apiError(400, "input.invalid", "secret must be 1 to 8192 characters.");
   // Issue #52: a key with a control or hidden character could never be sent.
   // The message is fixed text and never quotes the key.
+  let value: string;
   try {
-    checkSecret(secret);
+    value = kind.value(body);
   } catch (err) {
     if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
     throw err;
   }
   try {
-    await putSecret(c.env, name, credential, secret, { userId: c.get("user").id });
+    await storeValue(c.env, name, credential, value, { userId: c.get("user").id });
   } catch (err) {
-    if (err instanceof VaultInputError) return apiError(400, "secret.invalid", err.message);
     return apiError(503, "vault.unavailable", err instanceof Error ? err.message : String(err));
   }
   return c.json({ ok: true });

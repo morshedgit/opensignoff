@@ -75,7 +75,25 @@ export type ActionInputType = "text" | "longtext" | "html" | "json" | "number" |
 export type ActionInputDecl = { name: string; title: string; type: ActionInputType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
 // `header` and `scheme` say how the gateway sends the secret. Both omitted:
 // `Authorization: Bearer <secret>`.
-type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string };
+type Credential = { name: string; description?: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl };
+// Issue #352 (added since 0.7): an OAuth 2.0 credential. The Owner connects a
+// client id, client secret and refresh token; the gateway refreshes the
+// access token at tokenUrl and sends it. The plugin never sees any of them.
+export type OAuth2Decl = { tokenUrl: string; clientAuth?: "body" | "basic" };
+
+// The token URL's problem, or null when it is usable: https on the default
+// port, no user info, no fragment.
+export function oauth2TokenUrlProblem(tokenUrl: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(tokenUrl);
+  } catch {
+    return "tokenUrl is not a URL";
+  }
+  if (url.protocol !== "https:") return "tokenUrl must be an https address";
+  if (url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "") return "tokenUrl must have no port, user info or fragment";
+  return null;
+}
 
 // How the gateway sends a credential: the header (lower-cased) and the
 // scheme before the secret ("" for none). With no `header`, it is
@@ -927,6 +945,8 @@ function checkManifest(m: Manifest, add: Add): void {
     if (cred.header !== undefined && credentialHeaderForbidden(cred.header)) {
       add("manifest.credential-header", F, `/http/credentials/${i}/header`, `a credential cannot be sent in the ${cred.header} header`);
     }
+    const tokenProblem = cred.oauth2 ? oauth2TokenUrlProblem(cred.oauth2.tokenUrl) : null;
+    if (tokenProblem) add("manifest.credential-oauth2", F, `/http/credentials/${i}/oauth2/tokenUrl`, tokenProblem);
   }
 
   // Events.
@@ -2070,7 +2090,9 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   // Credentials are compared by name, host set and how they are sent: the
   // same name sent to a new host, in another header or with another scheme
   // is a change the owner must see. Writing out the defaults is no change.
-  const wire = (c: Credential) => JSON.stringify(credentialWire(c));
+  // So is an OAuth 2.0 credential's token URL or client authentication
+  // (issue #352): the client secret and refresh token go there.
+  const wire = (c: Credential) => JSON.stringify({ ...credentialWire(c), oauth2: c.oauth2 ? { tokenUrl: c.oauth2.tokenUrl, clientAuth: c.oauth2.clientAuth ?? "body" } : null });
   const oldCredentials = new Map((before?.http?.credentials ?? []).map((c) => [c.name, { hosts: new Set(c.hosts), wire: wire(c) }]));
   const newCredentials = after?.http?.credentials ?? [];
   const addedCredentials = newCredentials.map((c) => c.name).filter((n) => !oldCredentials.has(n));

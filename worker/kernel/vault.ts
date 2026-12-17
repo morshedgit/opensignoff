@@ -55,15 +55,39 @@ export function checkSecret(secret: unknown): asserts secret is string {
 
 export async function putSecret(env: KernelEnv, plugin: string, name: string, secret: string, by: { userId: string }): Promise<void> {
   checkSecret(secret);
+  await storeValue(env, plugin, name, secret, by);
+}
+
+async function seal(env: KernelEnv, plugin: string, name: string, value: string): Promise<{ iv: string; ct: string }> {
   const key = await vaultKey(env);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc.encode(secret)));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(plugin, name, KEY_VERSION) }, key, enc.encode(value)));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+
+// Whether a vault value is a JSON record (a key of a kind other than a plain
+// secret, such as an OAuth 2.0 client, issue #352). The gateway never sends
+// one as a plain key, and a plain key may not be one.
+export function isRecordValue(value: unknown): boolean {
+  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return false;
+  try {
+    const v = JSON.parse(value);
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+
+// Stores a value the caller has checked: an OAuth 2.0 credential's JSON
+// (issue #352), each of whose parts passed checkSecret.
+export async function storeValue(env: KernelEnv, plugin: string, name: string, value: string, by: { userId: string }): Promise<void> {
+  const { iv, ct } = await seal(env, plugin, name, value);
   const db = await database(env);
   await db
     .prepare(
       "INSERT INTO vault (plugin, name, iv, ciphertext, key_version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (plugin, name) DO UPDATE SET iv = excluded.iv, ciphertext = excluded.ciphertext, key_version = excluded.key_version, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
     )
-    .bind(plugin, name, b64(iv), b64(ct), KEY_VERSION, new Date().toISOString(), by.userId)
+    .bind(plugin, name, iv, ct, KEY_VERSION, new Date().toISOString(), by.userId)
     .run();
 }
 
@@ -71,16 +95,32 @@ export async function putSecret(env: KernelEnv, plugin: string, name: string, se
 // the key is missing or the ciphertext does not decrypt under this plugin
 // and name.
 export async function readSecret(env: KernelEnv, plugin: string, name: string): Promise<string | null> {
+  return (await readSecretRow(env, plugin, name))?.value ?? null;
+}
+
+// The plaintext with the stored ciphertext, which replaceValue takes so it
+// changes the row only if nothing else changed it meanwhile.
+export async function readSecretRow(env: KernelEnv, plugin: string, name: string): Promise<{ value: string; ciphertext: string } | null> {
   const db = await database(env);
   const row = await db.prepare("SELECT iv, ciphertext, key_version FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).first<{ iv: string; ciphertext: string; key_version: number }>();
   if (!row) return null;
   const key = await vaultKey(env);
   try {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, name, row.key_version) }, key, unb64(row.ciphertext));
-    return new TextDecoder().decode(pt);
+    return { value: new TextDecoder().decode(pt), ciphertext: row.ciphertext };
   } catch {
     throw new Error(`credential ${name} of plugin ${plugin} could not be decrypted`);
   }
+}
+
+// Replaces a stored value only while the row still holds `ciphertext` (a
+// refreshed OAuth 2.0 access token, issue #352), keeping who connected it and
+// when. False when the row changed or is gone.
+export async function replaceValue(env: KernelEnv, plugin: string, name: string, ciphertext: string, value: string): Promise<boolean> {
+  const { iv, ct } = await seal(env, plugin, name, value);
+  const db = await database(env);
+  const r = await db.prepare("UPDATE vault SET iv = ?, ciphertext = ?, key_version = ? WHERE plugin = ? AND name = ? AND ciphertext = ?").bind(iv, ct, KEY_VERSION, plugin, name, ciphertext).run();
+  return r.meta.changes > 0;
 }
 
 export async function deleteSecret(env: KernelEnv, plugin: string, name: string): Promise<boolean> {
