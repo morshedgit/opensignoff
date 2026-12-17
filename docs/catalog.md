@@ -20,7 +20,7 @@ catalog/<name>/
 
 `README.md` and `tests/` stay out of the bundle. Every other file is the bundle, read with LF line endings (`.gitattributes` keeps them LF on every checkout), so the same files give the same bundle hash everywhere.
 
-The first eight are automations, campaigns, forms, landing-pages, media-library (shown as "Media Import"), segments, templates (shown as "Email Templates") and dark-look (a theme and layout: near-black and zinc greys, a cyan accent, Geist type). site-hooks ("Site hooks", issue #344) followed: a website's own forms save contacts and consent through the inbound endpoint, and automations (from 2.7) can start each time a hook is sent.
+The first eight are automations, campaigns, forms, landing-pages, media-library (shown as "Media Import"), segments, templates (shown as "Email Templates") and dark-look (a theme and layout: near-black and zinc greys, a cyan accent, Geist type). site-hooks ("Site hooks", issue #344) followed: a website's own forms save contacts and consent through the inbound endpoint, and automations (from 2.7) can start each time a hook is sent. From 1.1 (issue #350) a hook can answer the visitor at once with a message, a page on the site, or a file through a share link (docs/kernel.md section 33), once an Owner or a Marketer approved the hook.
 
 ## 2. How the kernel gets it
 
