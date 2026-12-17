@@ -79,8 +79,14 @@ function hookOf(t: StoredThing): Hook {
 }
 
 // What needs fixing before the hook can take calls; nothing about wording.
-function problems(h: Hook): string[] {
+// `others`: the other live hooks, so two hooks never share a trigger name or a
+// name (one automation would start for both).
+function problems(h: Hook, others: Hook[] = []): string[] {
   const p: string[] = [];
+  const sameTrigger = others.find((o) => o.id !== h.id && o.trigger.toLowerCase() === h.trigger.toLowerCase());
+  if (sameTrigger) p.push(`The hook ${sameTrigger.name} has the same trigger name, ${h.trigger}, so an automation would start for both. Give one of them another trigger name.`);
+  const sameName = others.find((o) => o.id !== h.id && o.name.toLowerCase() === h.name.toLowerCase());
+  if (sameName && sameName !== sameTrigger) p.push(`Another hook is also named ${h.name}. Give one of them another name.`);
   if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");
   const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];
   if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");
@@ -88,6 +94,7 @@ function problems(h: Hook): string[] {
   return p;
 }
 
+const liveHooks = async (ctx: Ctx): Promise<Hook[]> => (await allHooks(ctx)).map(hookOf).filter((h) => h.live);
 async function allHooks(ctx: Ctx): Promise<StoredThing[]> {
   const out: StoredThing[] = [];
   let after: string | undefined = undefined;
@@ -155,7 +162,7 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   if (live.length > 1) return refuse(409, "hook_ambiguous");
   const h = live[0];
   if (req.method !== "POST") return refuse(405, "method_not_allowed");
-  if (problems(h).length) return refuse(409, "hook_not_ready");
+  if (problems(h, await liveHooks(ctx)).length) return refuse(409, "hook_not_ready");
 
   // Who may call: a key always; without a key only a hook that says so, and
   // only from its own websites when it lists any.
@@ -314,7 +321,7 @@ export default {
       if (!t) return emptyView("Nothing to show", "This hook was deleted.");
       const h = hookOf(t);
       const w = weekOf(ctx, h.id);
-      const bad = problems(h);
+      const bad = problems(h, await liveHooks(ctx));
       const address = `${BASE}${h.slug || "your-address"}`;
 
       const head =

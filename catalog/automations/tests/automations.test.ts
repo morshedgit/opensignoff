@@ -162,4 +162,28 @@ describe("automations: a website hook as the trigger", () => {
     assert.equal((await runs()).filter((x) => x.contact_id === phoneOnly).length, 0);
     assert.equal((await mails("phone.person@example.com")).length, 0);
   });
+
+  test("a filter on the hook's name keeps it when asked, and starts only for that hook", async () => {
+    await save("site-hooks.hook", "Price list", { status: "Live", slug: "price-list", access: "With a key, from your site's server", consentText: "Send me the newsletter." });
+    const only = await save(FLOW, "Price list follow-up", {
+      trigger: { event: "site-hooks.received", filter: { hook: "Price list" } },
+      flow: { steps: [{ id: "hello", send: { template: ids.template }, next: "done" }, { id: "done", end: true }] },
+    });
+    const g = await t.act("flowGraph", { id: only });
+    assert.equal(g.trigger.title, `When a website hook named "Price list" is received`);
+    const r = await t.act("askFlow", { id: only }, t.owner);
+    const trig = (await t.A.get(`/store/${FLOW}/${only}`, t.owner)).body.thing.data.trigger;
+    assert.deepEqual(trig.kind === "untrusted_data" ? trig.value : trig, { event: "site-hooks.received", filter: { hook: "Price list", emailTyped: true } });
+    assert.equal((await t.decide(r.approvalId, "approve")).status, 200);
+    const onlyRuns = async () => (await t.k.get(`/test/flow-runs?item=${only}`)).body.runs as { contact_id: string }[];
+    // The guide hook: the guide automation runs, this one does not.
+    const guide = await call({ email: "guide.only@example.com", consent: "on" });
+    await t.until("the guide email", async () => (await mails("guide.only@example.com")).length === 1);
+    const price = (await t.k.post("/test/public-loopback", { path: "/_os/h/site-hooks/price-list", method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ email: "price.only@example.com", consent: "on" }) })).body;
+    assert.equal(price.status, 200);
+    await t.until("the price list email", async () => (await mails("price.only@example.com")).length === 1);
+    const ran = (await onlyRuns()).map((x) => x.contact_id);
+    assert.equal(ran.length, 1);
+    assert.ok(!ran.includes(guide.contactId));
+  });
 });

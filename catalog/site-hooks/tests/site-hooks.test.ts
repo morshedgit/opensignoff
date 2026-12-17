@@ -322,4 +322,17 @@ describe("site-hooks: the screens", () => {
     assert.equal(r.status, 403, JSON.stringify(r.body));
     assert.equal((await contactByEmail("forged@example.com")).length, 0);
   });
+
+  test("negative: two live hooks with the same trigger name are not ready, so one automation never starts for both", async () => {
+    const dup = await saveHook("Second download", { status: "Live", slug: "second-download", trigger: "download request" });
+    const v = await t.act("hookView", { id: ids.download });
+    assert.match(v.html, /Not ready to take calls: The hook Second download has the same trigger name/);
+    const r = await keyed("/download-request", { your_email: "twice@example.com" });
+    assert.equal(r.status, 409);
+    assert.deepEqual(r.json, { error: "hook_not_ready" });
+    assert.equal((await contactByEmail("twice@example.com")).length, 0);
+    const del = await t.A.post(`/store/${KIND}/${dup}/delete`, {}, t.owner);
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal((await keyed("/download-request", { your_email: "twice@example.com" })).status, 200);
+  });
 });

@@ -14,16 +14,27 @@ type Ctx = PluginContext<Scopes>;
 const FLOW_KIND = "automations.flow";
 const HOOK_EVENT = "site-hooks.received";
 
-// A website hook trigger's filter: the trigger names it matches ("*" or none
-// for any hook) and whether it asks for people who typed their email.
-function hookFilter(flt: unknown): { names: string[]; emailTyped?: boolean } {
-  const names = (v: unknown) => (typeof v === "string" ? (v === "*" ? [] : [v]) : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+// A website hook trigger's filter: the trigger names and hook names it
+// matches (none of either: any hook) and whether it asks for people who
+// typed their email.
+const hookNames = (v: unknown) => (typeof v === "string" ? (v === "*" ? [] : [v]) : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+function hookFilter(flt: unknown): { names: string[]; hooks: string[]; emailTyped?: boolean } {
   if (flt && typeof flt === "object" && !Array.isArray(flt)) {
-    const o = flt as { trigger?: unknown; emailTyped?: unknown };
+    const o = flt as { trigger?: unknown; hook?: unknown; emailTyped?: unknown };
     const typed = Array.isArray(o.emailTyped) ? o.emailTyped[0] : o.emailTyped;
-    return { names: names(o.trigger), ...(typeof typed === "boolean" ? { emailTyped: typed } : {}) };
+    return { names: hookNames(o.trigger), hooks: hookNames(o.hook), ...(typeof typed === "boolean" ? { emailTyped: typed } : {}) };
   }
-  return { names: names(flt) };
+  return { names: hookNames(flt), hooks: [] };
+}
+// The filter askFlow freezes: every key kept, a bare name or list as the
+// trigger name, and emailTyped: true unless it is already set.
+function hookFilterForAsk(flt: unknown): JsonObject | null {
+  if (flt && typeof flt === "object" && !Array.isArray(flt)) {
+    if ("emailTyped" in (flt as object)) return null;
+    return { ...(flt as JsonObject), emailTyped: true };
+  }
+  const names = hookNames(flt);
+  return { ...(names.length ? { trigger: names } : {}), emailTyped: true };
 }
 
 type FlowStep = {
@@ -99,10 +110,12 @@ async function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: str
   const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";
   const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;
   if (ev === HOOK_EVENT) {
-    const name = hookFilter(flt).names[0];
-    if (!name) return null;
+    const hf = hookFilter(flt);
+    const name = hf.names[0];
+    const hookName = hf.hooks[0];
+    if (!name && !hookName) return null;
     const hooks = await ctx.env.STORE.list("site-hooks.hook", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));
-    const hit = hooks.things.find((h) => (str(h.data.trigger).trim() || str(h.name).trim()) === name);
+    const hit = hooks.things.find((h) => (name ? (str(h.data.trigger).trim() || str(h.name).trim()) === name : str(h.name).trim() === hookName));
     return hit ? { kind: "site-hooks.hook", id: hit.id, hint: "Open hook" } : null;
   }
   const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";
@@ -139,7 +152,8 @@ function formatTrigger(raw: unknown): { headline: string; sub: string; short: st
   }
   if (ev === HOOK_EVENT) {
     const hf = hookFilter(flt);
-    const target = hf.names.length ? `website hook ${hf.names.map((n) => `"${n}"`).join(" or ")}` : "any website hook";
+    const quoted = (l: string[]) => l.map((n) => `"${n}"`).join(" or ");
+    const target = hf.names.length ? `website hook ${quoted(hf.names)}${hf.hooks.length ? ` named ${quoted(hf.hooks)}` : ""}` : hf.hooks.length ? `website hook named ${quoted(hf.hooks)}` : "any website hook";
     const who = hf.emailTyped === false ? "for people who gave only a phone number" : "for people who typed their email address";
     return { headline: `When a ${target} is received`, sub: `Runs each time someone sends it from your website, ${who}`, short: `on ${target}` };
   }
@@ -238,8 +252,8 @@ export default {
       // otherwise, the automation runs only for people who typed their email.
       const trig = plain(f.data.trigger) as { event?: unknown; filter?: unknown } | null;
       if (trig && typeof trig === "object" && !Array.isArray(trig) && trig.event === HOOK_EVENT) {
-        const hf = hookFilter(trig.filter);
-        if (hf.emailTyped === undefined) data.trigger = { event: HOOK_EVENT, filter: { ...(hf.names.length ? { trigger: hf.names } : {}), emailTyped: true } };
+        const filter = hookFilterForAsk(trig.filter);
+        if (filter) data.trigger = { event: HOOK_EVENT, filter };
       }
       if (Object.keys(data).length) await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data });
       const ticket = await ctx.env.GATE.ask({ item: f.id });
