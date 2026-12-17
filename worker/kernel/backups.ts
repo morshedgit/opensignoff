@@ -338,9 +338,10 @@ export async function requestDestination(env: KernelEnv, input: unknown, userId:
     req = { kind: "plugin", plugin: p.name, version: p.version, target, hosts: p.hosts };
     // Issue #353: check the connection first, with a read-only list of the
     // place, so a wrong address, bucket or key is said now, not at the
-    // first run after the approval. Nothing is written.
+    // first run after the approval. Nothing is written: the plugin's
+    // transfer may only read during this call.
     try {
-      await plugins(env, p.name).callBackup("list", { target, prefix: "" });
+      await plugins(env, p.name).callBackup("list", { target, prefix: "" }, { check: true });
     } catch (err) {
       throw new BackupInputError(`The plugin could not reach ${target}, so nothing was asked: ${errorMessage(err)}`, 400, "backup.destination_unreachable");
     }

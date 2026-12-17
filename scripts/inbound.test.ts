@@ -630,13 +630,26 @@ describe("negative: the daily caps refuse before the plugin runs", () => {
     await install(hookBundle(name));
     const key = await newKey(name);
     const wrong = { authorization: "Bearer osk_0123456789abcdef_" + "A".repeat(43), "cf-connecting-ip": "198.51.100.70" };
+    // The local gate counts in windows of one wall-clock minute (miniflare's
+    // rate limiter, the same as Cloudflare's fixed windows), and no clock can
+    // be given to it. A flood that crosses a minute starts a new count, so
+    // it starts with at least 30 s of its minute left.
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 30_000) await new Promise((r) => setTimeout(r, left + 50));
+    const started = Date.now();
     let gated: Pub | null = null;
+    let letThrough = 0;
     for (let i = 0; i < 200 && !gated; i++) {
       const r = await call(`/_os/h/${name}/x`, { headers: wrong });
       if (r.status === 429) gated = r;
-      else assert.equal(r.status, 401);
+      else {
+        assert.equal(r.status, 401);
+        letThrough++;
+      }
     }
-    assert.ok(gated, "the gate (120 a minute) refuses within 200 calls");
+    assert.ok(Date.now() - started < 30_000, "the flood stayed in one minute");
+    assert.ok(gated, "the gate refuses within 200 calls");
+    assert.equal(letThrough, 120, "the gate lets exactly its limit (120 a minute) through, then refuses");
     assert.deepEqual(gated.json, { error: "rate_limited" });
     assert.equal(gated.headers["retry-after"], "60");
     // The right key from the same client is gated too; from another client it works.
