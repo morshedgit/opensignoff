@@ -418,7 +418,15 @@ export async function reviewDestination(env: KernelEnv, plugin: string): Promise
 
 export async function activeDestination(env: KernelEnv): Promise<Destination> {
   const row = await destRow(env);
-  if (!row || row.state !== "active") throw new DestinationError("No backup destination is approved yet.");
+  // Issue #366: what to do next, in plain words, for each way there is none.
+  if (!row) throw new DestinationError("Choose where to keep backups and approve it first: in Settings, Backups, under Where backups are kept, pick a place and ask for approval, then approve it in Approvals.");
+  if (row.state !== "active") {
+    throw new DestinationError(
+      row.approval_id
+        ? "Where backups are kept is still waiting for an Owner's sign-off. Approve it in Approvals first, then back up."
+        : "The approval of where backups are kept ended (its plugin changed or was removed). Choose where to keep backups and approve it again first.",
+    );
+  }
   if (row.kind === "r2") {
     const bucket = env.BACKUP_BUCKET;
     if (!bucket) throw new DestinationError("This deploy's own backup storage is not there any more (it was removed from the deploy).");

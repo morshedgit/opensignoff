@@ -5,7 +5,7 @@
 // backup, enter the key, a dry run first, then the restore into an empty
 // workspace and what to set up again. The kernel enforces every rule; this
 // screen says them plainly.
-import type { BackupOverview, BackupRun, KernelClient, WorkspaceUser } from "./client.ts";
+import { KernelApiError, type BackupOverview, type BackupRun, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -17,7 +17,14 @@ export type BackupsOptions = {
   format?: FormatOptions;
 };
 
-type Status = { kind: "ok" | "error"; messages: string[] };
+// Issue #366: a status is shown next to what made it: the destination's
+// answer by its form, Back up now's by its button (a page drawn again keeps
+// its scroll, so a box at the top would be out of sight). `note` is a next
+// step in plain words, not a failure.
+type Status = { kind: "ok" | "error" | "note"; messages: string[]; at?: "destination" | "now"; heading?: string };
+
+// The answers of Back up now that say what to do first, not that it failed.
+const NEXT_STEP_CODES = ["backup.no_destination", "backup.no_key"];
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const LOST_KEY = "Keep this key somewhere safe, apart from this workspace (a password manager, or printed and locked away). opensignoff keeps no copy: if the key is lost, every backup made with it can never be read or restored, by anyone.";
@@ -34,6 +41,8 @@ export class BackupsView {
   // picked, and the key typed (kept only in this page's memory).
   #available: readonly { id: string }[] | undefined;
   #poll: ReturnType<typeof setTimeout> | undefined;
+  // The place last asked for, kept on the form when it was refused.
+  #asked: { where: string; target: string } | undefined;
 
   constructor(o: BackupsOptions) {
     this.#o = o;
@@ -49,6 +58,7 @@ export class BackupsView {
     this.#status = undefined;
     this.#newKey = undefined;
     this.#available = undefined;
+    this.#asked = undefined;
     if (this.#poll) clearTimeout(this.#poll);
     this.#poll = undefined;
   }
@@ -67,7 +77,7 @@ export class BackupsView {
       { class: "account", id: "backups" },
       h("h1", {}, "Backups"),
       h("p", { class: "muted" }, "A backup is one encrypted copy of everything in this workspace: contacts, consent and do-not-contact lists, plugins and their data, files with every version, and approvals. Secrets are never in it (connected keys, provider secrets, sign-ins): after a restore they are set up again."),
-      this.#status ? (this.#status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#status.messages.join(" ")) : errorBox("That did not work.", this.#status.messages)) : null,
+      this.#statusAt(undefined),
       this.#health(v),
       this.#key(v),
       this.#destination(v),
@@ -77,6 +87,15 @@ export class BackupsView {
       this.#restore(v),
       this.#changes(v),
     );
+  }
+
+  #statusAt(at: Status["at"]): VNode | null {
+    const s = this.#status;
+    if (!s || s.at !== at) return null;
+    const id = at ? `backup-status-${at}` : "backup-status";
+    if (s.kind === "ok") return h("div", { class: "notice ok", role: "status", id }, s.messages.join(" "));
+    if (s.kind === "note") return h("div", { class: "notice warn", role: "status", id }, s.messages.join(" "));
+    return h("div", { id }, errorBox(s.heading ?? "That did not work.", s.messages));
   }
 
   // While a run is going, look again every few seconds.
@@ -136,7 +155,16 @@ export class BackupsView {
 
   #destination(v: BackupOverview): VNode {
     const d = v.destination;
-    const options = [...(v.available.r2 ? [h("option", { value: "r2" }, "This deploy's own backup storage")] : []), ...v.available.plugins.map((p) => h("option", { value: `plugin:${p.name}` }, `Plugin ${p.displayName} (${p.hosts.join(", ")})`))];
+    const asked = this.#asked;
+    const values = [...(v.available.r2 ? ["r2"] : []), ...v.available.plugins.map((p) => `plugin:${p.name}`)];
+    const chosen = asked && values.includes(asked.where) ? asked.where : d ? (d.kind === "r2" ? "r2" : `plugin:${d.plugin}`) : values[0];
+    const options = [
+      ...(v.available.r2 ? [h("option", { value: "r2", selected: chosen === "r2" }, "This deploy's own backup storage")] : []),
+      ...v.available.plugins.map((p) => h("option", { value: `plugin:${p.name}`, selected: chosen === `plugin:${p.name}` }, `Plugin ${p.displayName} (${p.hosts.join(", ")})`)),
+    ];
+    // A folder is the default only for this deploy's own storage: a plugin
+    // names its own place (its page says how).
+    const target = asked?.target ?? d?.target ?? (chosen === "r2" ? "backups" : "");
     return h(
       "section",
       { id: "backup-destination" },
@@ -146,17 +174,28 @@ export class BackupsView {
             "p",
             { id: "backup-destination-now" },
             d.kind === "r2" ? `This deploy's own backup storage, in the folder ${d.target}` : `Plugin ${d.plugin ?? "?"}, at ${d.target}`,
-            d.state === "active" ? [", approved ", this.#when(d.approvedAt), "."] : d.approvalId ? h("span", {}, ". Waiting for an Owner's sign-off: ", h("a", { href: `#/approvals/${d.approvalId}` }, "open it")) : ". Its approval ended (the plugin changed or was removed); ask again.",
+            d.state === "active"
+              ? [", approved ", this.#when(d.approvedAt), "."]
+              : d.approvalId
+                ? h("span", {}, ". Waiting for an Owner's sign-off: ", h("a", { href: "#/approvals", id: "backup-destination-open" }, "open it in Approvals"), ".")
+                : ". Its approval ended (the plugin changed or was removed); ask again.",
           )
         : h("p", { class: "muted" }, "None yet. Backups need a place approved by an Owner."),
+      this.#statusAt("destination"),
       options.length
         ? hOn(
             "form",
             { class: "form", id: "form-backup-destination" },
             { submit: (f) => this.requestDestination(f) },
             h("div", { class: "field" }, h("label", { for: "f-backup-where" }, "Keep them in"), h("select", { id: "f-backup-where", name: "where" }, options)),
-            h("div", { class: "field" }, h("label", { for: "f-backup-target" }, "Folder"), h("input", { id: "f-backup-target", name: "target", required: true, value: d?.target ?? "backups" }), h("small", { class: "muted" }, "Letters, digits, dots, dashes, underscores or slashes.")),
-            h("small", { class: "muted" }, "An Owner approves it once. A plugin gets only encrypted files it cannot read; a change of its web addresses ends the approval."),
+            h(
+              "div",
+              { class: "field" },
+              h("label", { for: "f-backup-target" }, "Where in it"),
+              h("input", { id: "f-backup-target", name: "target", required: true, value: target }),
+              h("small", { class: "muted" }, "For this deploy's own storage, a folder name. For a plugin, the place its own page asks for, such as a folder name, or a storage address and bucket. Letters, digits, dots, dashes, underscores or slashes."),
+            ),
+            h("small", { class: "muted" }, "A plugin's place is checked first, by listing it; nothing is asked if it cannot be reached. An Owner approves it once. A plugin gets only encrypted files it cannot read; a change of its web addresses ends the approval."),
             h("button", { type: "submit" }, "Ask for approval"),
           )
         : h("p", { class: "muted" }, "Nothing can keep backups yet. Whoever deploys opensignoff can add its own backup storage (the deploy guide says how), or an Owner can install a plugin that stores backups."),
@@ -200,7 +239,14 @@ export class BackupsView {
         num("keepYearly", "Yearly", r.yearly),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
-      hOn("form", { class: "form", id: "form-backup-now" }, { submit: () => this.backUpNow() }, h("button", { type: "submit", disabled: v.runs.some((x) => x.state === "running") }, "Back up now")),
+      hOn(
+        "form",
+        { class: "form", id: "form-backup-now" },
+        { submit: () => this.backUpNow() },
+        h("button", { type: "submit", disabled: v.runs.some((x) => x.state === "running") }, "Back up now"),
+        v.destination?.state !== "active" ? h("small", { class: "muted", id: "backup-now-needs" }, "A backup needs a place approved first, under Where backups are kept.") : null,
+      ),
+      this.#statusAt("now"),
     );
   }
 
@@ -297,11 +343,12 @@ export class BackupsView {
 
   // ---------------------------------------------------------------- actions
 
-  async #do(fn: () => Promise<string>): Promise<void> {
+  async #do(fn: () => Promise<string>, o: { at?: Status["at"]; heading?: string; nextStep?: readonly string[] } = {}): Promise<void> {
     try {
-      this.#status = { kind: "ok", messages: [await fn()] };
+      this.#status = { kind: "ok", messages: [await fn()], at: o.at };
     } catch (err) {
-      this.#status = { kind: "error", messages: errorMessages(err) };
+      const next = err instanceof KernelApiError && (o.nextStep ?? []).includes(err.code);
+      this.#status = { kind: next ? "note" : "error", messages: errorMessages(err), at: o.at, heading: o.heading };
     }
     this.#o.onChange();
   }
@@ -323,11 +370,16 @@ export class BackupsView {
   async requestDestination(f: FormValues): Promise<void> {
     const where = String(f.where ?? "");
     const target = String(f.target ?? "").trim();
-    await this.#do(async () => {
-      const input = where === "r2" ? { kind: "r2" as const, target } : { kind: "plugin" as const, plugin: where.replace(/^plugin:/, ""), target };
-      await this.#o.client.requestBackupDestination(input);
-      return "Asked. An Owner approves it in Approvals.";
-    });
+    this.#asked = { where, target };
+    await this.#do(
+      async () => {
+        const input = where === "r2" ? { kind: "r2" as const, target } : { kind: "plugin" as const, plugin: where.replace(/^plugin:/, ""), target };
+        await this.#o.client.requestBackupDestination(input);
+        this.#asked = undefined;
+        return "Asked. It waits in Approvals for an Owner's sign-off.";
+      },
+      { at: "destination", heading: "Nothing was asked for approval." },
+    );
   }
 
   async saveSchedule(f: FormValues): Promise<void> {
@@ -350,10 +402,13 @@ export class BackupsView {
   }
 
   async backUpNow(): Promise<void> {
-    await this.#do(async () => {
-      await this.#o.client.startBackup();
-      return "The backup started. This page follows it.";
-    });
+    await this.#do(
+      async () => {
+        await this.#o.client.startBackup();
+        return "The backup started. This page follows it.";
+      },
+      { at: "now", nextStep: NEXT_STEP_CODES },
+    );
   }
 
   async stop(id: string): Promise<void> {
