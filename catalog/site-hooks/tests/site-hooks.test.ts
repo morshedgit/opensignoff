@@ -322,7 +322,7 @@ describe("site-hooks: the screens", () => {
     assert.match(html, /class="state live"><i><\/i>Live/);
     assert.match(html, /Last 7 days/);
     const folds = [...html.matchAll(/<details([^>]*)><summary>([^<]+)<\/summary>/g)];
-    assert.deepEqual(folds.map((f) => f[2]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Example call"]);
+    assert.deepEqual(folds.map((f) => f[2]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Answer to the call", "Example call"]);
     for (const f of folds) assert.doesNotMatch(f[1], /open/, f[2]);
     const panel = (title: string) => panelOf(html, title);
     assert.match(panel("Field mapping"), /Consent wording/);
@@ -369,5 +369,117 @@ describe("site-hooks: the screens", () => {
     const del = await t.A.post(`/store/${KIND}/${dup}/delete`, {}, t.owner);
     assert.equal(del.status, 200, JSON.stringify(del.body));
     assert.equal((await keyed("/download-request", { your_email: "twice@example.com" })).status, 200);
+  });
+});
+
+// Issue #350 (1.1): the answer to the visitor.
+describe("site-hooks: answer with a message, a page or a file", () => {
+  const PDF = Buffer.from("%PDF-1.4\n%guide\n");
+  const PDF_2 = Buffer.from("%PDF-1.4\n%guide, edited\n");
+  async function upload(bytes: Buffer, name: string): Promise<string> {
+    const r = await t.A.upload(t.owner, bytes, name);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body.file.id;
+  }
+  async function fetchLink(url: string) {
+    const r = (await t.k.post("/test/public-loopback", { path: new URL(url).pathname })).body as { status: number; headers: [string, string][]; body: string };
+    return { status: r.status, headers: Object.fromEntries(r.headers) as Record<string, string>, bytes: Buffer.from(r.body, "base64") };
+  }
+
+  test("a message and a page come back to the browser; a page elsewhere is refused", async () => {
+    const id = await saveHook("Contact form", { status: "Live", slug: "contact-form", access: "Without a key, from the browser", origins: SITE, answerMessage: "Thanks, we will write back within a day.", answerRedirect: "/thanks" });
+    const r = await browser("/contact-form", { email: "ann@example.com", message: "Hi" });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.json, { ok: true, message: "Thanks, we will write back within a day.", redirect: "/thanks" });
+    const v = await t.act("hookView", { id });
+    assert.match(v.html, /answers the visitor at once: it shows the message <em>Thanks, we will write back within a day.<\/em> and sends them to <em>\/thanks<\/em>/);
+    assert.match(panelOf(v.html, "Answer to the call"), /<dt>redirect<\/dt><dd><code>\/thanks<\/code>/);
+    // A full address on the hook's own website is fine; any other site is not.
+    const site = await saveHook("Shop form", { status: "Live", slug: "shop-form", answerRedirect: `${SITE}/shop/thanks`, origins: SITE });
+    assert.deepEqual((await keyed("/shop-form", { email: "shop@example.com" })).json.redirect, `${SITE}/shop/thanks`);
+    for (const bad of ["https://elsewhere.example.com/thanks", "//elsewhere.example.com", "javascript:alert(1)"]) {
+      await t.A.post(`/store/${KIND}/${site}`, { name: "Shop form", data: { status: "Live", slug: "shop-form", answerRedirect: bad, origins: SITE } }, t.owner);
+      const x = await keyed("/shop-form", { email: "shop@example.com" });
+      assert.equal(x.status, 409, bad);
+      assert.deepEqual(x.json, { error: "hook_not_ready" });
+    }
+  });
+
+  test("a file answer: refused until approved, then a link to exactly the approved version, stopped by a change", async () => {
+    const fileId = await upload(PDF, "guide.pdf");
+    const data = { status: "Live", slug: "guide", access: "With a key, from your site's server", answerMessage: "Here is your guide.", download: fileId };
+    const id = await saveHook("Guide download", data);
+
+    // Not approved: refused before anything is saved.
+    const before = await keyed("/guide", { email: "early@example.com" });
+    assert.equal(before.status, 409);
+    assert.deepEqual(before.json, { error: "download_not_approved" });
+    assert.equal((await contactByEmail("early@example.com")).length, 0);
+    let v = await t.act("hookView", { id });
+    assert.match(v.html, /class="warn" id="download-state">The file needs approval/);
+    assert.match(v.html, /gives them a download link to <em>the chosen file<\/em> that works for 15 minutes/);
+
+    // Staff cannot ask; an Owner asks; the card shows the file.
+    assert.equal((await t.tryAct("askDownload", { id })).status, 403);
+    const asked = await t.act("askDownload", { id }, t.owner);
+    assert.match(asked.message, /Asked for approval/);
+    assert.equal((await keyed("/guide", { email: "early@example.com" })).json.error, "download_not_approved", "still pending");
+    const card = (await t.A.get(`/approvals/${asked.approvalId}`, t.owner)).body.approval;
+    assert.equal(card.payload.kind, "share_item");
+    assert.deepEqual(card.payload.share.map((f: { id: string; name: string }) => [f.id, f.name]), [[fileId, "guide.pdf"]]);
+    const yes = await t.decide(asked.approvalId, "approve");
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
+
+    // Approved: each call gets its own link to the approved bytes.
+    const r = await keyed("/guide", { email: "reader@example.com" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.message, "Here is your guide.");
+    assert.equal(r.json.download.name, "guide.pdf");
+    assert.match(r.json.download.url, /^https:\/\/example\.com\/_os\/s\//);
+    const left = Date.parse(r.json.download.expiresAt) - Date.now();
+    assert.ok(left > 14 * 60_000 && left <= 15 * 60_000 + 5000, String(left));
+    assert.ok(r.json.receiptId && r.json.contactId);
+    const got = await fetchLink(r.json.download.url);
+    assert.equal(got.status, 200);
+    assert.deepEqual(got.bytes, PDF);
+    assert.equal(got.headers["cache-control"], "no-store");
+    // A browser call gets the answer too, and nothing about the person.
+    await t.A.post(`/store/${KIND}/${id}`, { name: "Guide download", data: { ...data, access: "Without a key, from the browser", origins: SITE } }, t.owner);
+    assert.equal((await keyed("/guide", { email: "x@example.com" })).json.error, "download_not_approved", "the change ended the approval");
+    const again = await t.act("askDownload", { id }, t.owner);
+    assert.equal((await t.decide(again.approvalId, "approve")).status, 200);
+    const b = await browser("/guide", { email: "visitor@example.com" });
+    assert.equal(b.status, 200, b.text);
+    assert.deepEqual(Object.keys(b.json).sort(), ["download", "message", "ok"]);
+    v = await t.act("hookView", { id });
+    assert.match(v.html, /id="download-state">The file is approved: each visitor gets their own link to exactly the version approved. 1 link given out so far./);
+    assert.match(v.html, /gives them a download link to <em>guide.pdf<\/em>/);
+
+    // A new version of the file in Media: links still give the approved one.
+    const saved = await t.k.post(`/test/files/${fileId}/versions`, { data: PDF_2.toString("base64") });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const later = await browser("/guide", { email: "later@example.com" });
+    assert.deepEqual((await fetchLink(later.json.download.url)).bytes, PDF);
+
+    // A change to the hook stops the links already given out and new ones.
+    await t.A.post(`/store/${KIND}/${id}`, { name: "Guide download", data: { ...data, access: "Without a key, from the browser", origins: SITE, answerMessage: "Changed." } }, t.owner);
+    assert.equal((await fetchLink(later.json.download.url)).status, 404);
+    const after = await browser("/guide", { email: "after@example.com" });
+    assert.equal(after.status, 409);
+    assert.deepEqual(after.json, { error: "download_not_approved" });
+  });
+
+  test("negative: another plugin cannot hand out the hook's file", async () => {
+    const fileId = await upload(PDF, "other.pdf");
+    const id = await saveHook("Other download", { status: "Live", slug: "other-download", download: fileId });
+    const asked = await t.act("askDownload", { id }, t.owner);
+    assert.equal((await t.decide(asked.approvalId, "approve")).status, 200);
+    const thief = "share-thief";
+    const tb = bundle({ name: thief, scopes: ["gate.share", "store.write"] });
+    const tm = JSON.parse(tb["manifest.json"]);
+    tm.store = { kinds: [{ name: "doc", title: "Doc", plural: "Docs", fields: [{ name: "file", title: "File", type: "file" }], approval: { card: { fields: ["file"] }, share: ["file"] } }] };
+    await t.install({ ...tb, "manifest.json": JSON.stringify(tm) });
+    const r = await t.k.post(`/test/plugins/${thief}/actions/call`, { input: { o: { binding: "GATE", method: "shareLink", args: [id, fileId] } } });
+    assert.equal(r.body.result.ok, false, JSON.stringify(r.body));
   });
 });

@@ -16,9 +16,15 @@
 //   already known. GET /receipts/<id>, with a key, gives a receipt's status.
 // - The plugin sends nothing itself. Its own table keeps one row per call,
 //   counts only: what the person typed goes on the timeline.
+// - 1.1 (issue #350): a hook can answer the visitor at once: a message, a
+//   page to go to (a path, or an address on one of the hook's websites), and
+//   a file to download. The file goes out only as a core-signed link
+//   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer
+//   approved for this hook (Ask for approval); until then, or after any
+//   change to the hook, a call to it is refused with download_not_approved.
 import type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";
 
-type Scopes = "store.write" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";
+type Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";
 type Ctx = PluginContext<Scopes>;
 const KIND = "site-hooks.hook";
 const EVENT = "site-hooks.received";
@@ -59,7 +65,23 @@ type Hook = {
   consentText: string;
   tags: string[];
   trigger: string;
+  // What the visitor gets back (1.1): each optional.
+  message: string;
+  redirect: string;
+  download: string;
 };
+// A page on the business's own site: a path, or an https address on one of
+// the hook's websites.
+const PATH = /^\/(?!\/)[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/;
+function redirectOk(r: string, origins: string[]): boolean {
+  if (PATH.test(r)) return true;
+  try {
+    const u = new URL(r);
+    return u.protocol === "https:" && !u.username && !u.password && origins.includes(u.origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 function hookOf(t: StoredThing): Hook {
   const d = t.data;
   const name = oneLine(str(t.name), 120) || "Untitled hook";
@@ -75,6 +97,9 @@ function hookOf(t: StoredThing): Hook {
     consentText: str(d.consentText),
     tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),
     trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),
+    message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),
+    redirect: str(d.answerRedirect),
+    download: str(d.download),
   };
 }
 
@@ -91,6 +116,7 @@ function problems(h: Hook, others: Hook[] = []): string[] {
   const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];
   if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");
   for (const o of h.origins) if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);
+  if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook's websites.");
   return p;
 }
 
@@ -170,6 +196,12 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   if (req.auth.kind === "public") {
     if (!h.publicCalls) return refuse(401, "key_required");
     if (h.origins.length && !h.origins.includes(req.auth.origin.toLowerCase())) return refuse(403, "origin_not_allowed");
+  }
+  // A file answer only once the hook is approved as it is now: refused
+  // before anything is saved, so the visitor can try again later.
+  if (h.download) {
+    const s = await ctx.env.GATE.status(h.id);
+    if (!s || s.state !== "active") return refuse(409, "download_not_approved");
   }
 
   const body = req.body;
@@ -251,9 +283,44 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });
   ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);
 
-  // A call without a key learns nothing about the person.
-  if (!keyed) return answer(200, { ok: true });
-  return answer(200, { ok: true, receiptId: id, contactId, consent });
+  // What the visitor gets back. A call without a key learns nothing about
+  // the person: only the hook's own answer.
+  const back: JsonObject = { ok: true };
+  if (h.message) back.message = h.message;
+  if (h.redirect) back.redirect = h.redirect;
+  if (h.download) {
+    try {
+      const link = await ctx.env.GATE.shareLink(h.id, h.download);
+      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };
+    } catch {
+      // The approval ended between the check above and now.
+      back.downloadError = "download_not_approved";
+    }
+  }
+  if (!keyed) return answer(200, back);
+  return answer(200, { ...back, receiptId: id, contactId, consent });
+}
+
+// The answer in plain words, for the hook's screen.
+function answerWords(h: Hook, file: string): string {
+  const parts: string[] = [];
+  if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);
+  if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);
+  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);
+  if (!parts.length) return "Then your site answers the visitor as it always has.";
+  const last = parts.pop()!;
+  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;
+}
+// Where the file answer stands, in plain words; "" when there is none.
+async function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {
+  if (!h.download) return { file: "", words: "", ok: true, links: 0 };
+  const s = await ctx.env.GATE.status(h.id);
+  const f = s && "share" in s ? s.files.find((x) => x.id === h.download) : undefined;
+  const file = f?.name ?? "";
+  const links = s && "share" in s ? s.files.reduce((n, x) => n + x.links, 0) : 0;
+  if (s?.state === "active") return { file, ok: true, links, words: `The file is approved: each visitor gets their own link to exactly the version approved. ${plural(links, "link", "links")} given out so far.` };
+  if (s?.state === "pending") return { file, ok: false, links, words: "The file waits for approval in Approvals. Until an Owner or a Marketer approves it, calls to this hook are refused." };
+  return { file, ok: false, links, words: "The file needs approval before the hook hands it out: press Ask for approval. Until then calls to this hook are refused. Any change to the hook needs a new approval." };
 }
 
 // --- screens ---------------------------------------------------------------------
@@ -278,10 +345,11 @@ function exampleCall(h: Hook): string {
   if (h.consentText) sample[h.map.consent] = true;
   sample.message = "Hello";
   const url = `https://example.com${BASE}${h.slug || "your-address"}`;
+  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");
   if (h.publicCalls) {
-    return `fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(sample)})\n})\n// Answers {"ok":true}, or {"error":"..."} with a 4xx status.`;
+    return `fetch("${url}", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify(${JSON.stringify(sample)})\n})\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.`;
   }
-  return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
+  return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
 }
 
 const VIEW_CSS = `<style>
@@ -321,6 +389,19 @@ export default {
       return (await receive(input as unknown as InboundRequest, ctx)) as JsonObject;
     },
 
+    // Issue #350: the sign-off for the file a hook hands out.
+    async askDownload(input: { id: string }, ctx: Ctx): Promise<JsonObject> {
+      const t = await ctx.env.STORE.get(KIND, input.id);
+      if (!t) throw new Error("This hook was deleted.");
+      const h = hookOf(t);
+      if (!h.download) throw new Error("This hook gives no file: choose one under Answer first.");
+      const s = await ctx.env.GATE.status(h.id);
+      if (s?.state === "active") return { message: "The file is already approved for this hook." };
+      if (s?.state === "pending") return { message: "Already waiting for approval in Approvals.", approvalId: s.approvalId };
+      const ticket = await ctx.env.GATE.ask({ item: h.id });
+      return { message: "Asked for approval of the file. It waits in Approvals; no link is given until an Owner or a Marketer approves it.", approvalId: ticket.approvalId };
+    },
+
     async hookView(input: { id?: string }, ctx: Ctx) {
       if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");
       const t = await ctx.env.STORE.get(KIND, input.id);
@@ -329,11 +410,14 @@ export default {
       const w = weekOf(ctx, h.id);
       const bad = problems(h, await liveHooks(ctx));
       const address = `${BASE}${h.slug || "your-address"}`;
+      const dl = await downloadState(h, ctx);
 
       const head =
         `<h2>${esc(h.name)}</h2>` +
         (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +
         `<p class="does">${sentence(h)}</p>` +
+        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +
+        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +
         `<p class="muted">${automations(h)}</p>` +
         `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">· last call ${esc(when(w.last))}</span></p>` +
         (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");
@@ -368,6 +452,16 @@ export default {
           "Event for automations",
           `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation's other steps still run. Such a call adds none of the hook's tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +
             pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),
+        ),
+        fold(
+          "Answer to the call",
+          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +
+            pairs([
+              ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],
+              ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],
+              ["download", h.download ? `<code>{ url, expiresAt, name }</code>${dl.file ? ` for ${esc(dl.file)}` : ""}` : "None"],
+              ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],
+            ]),
         ),
         fold("Example call", `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>`),
       ].join("");
