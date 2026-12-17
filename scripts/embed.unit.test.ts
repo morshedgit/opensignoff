@@ -609,6 +609,9 @@ describe("the OS_ env mapping", () => {
     assert.deepEqual([...KERNEL_ENV_NAMES].sort(), [...names.filter((n) => !STANDALONE_ONLY.includes(n) && n !== "EMAIL"), "PUBLIC_ORIGIN", "EMAIL", "BACKUP_BUCKET"].sort());
     // No test-only name is ever mapped.
     for (const n of TEST_ENV_NAMES) assert.ok(!(KERNEL_ENV_NAMES as readonly string[]).includes(n), n);
+    // The binding `--backup-bucket` writes reaches the kernel as BACKUP_BUCKET.
+    const bucket = { put() {} };
+    assert.equal((embeddedKernelEnv({ OS_BACKUP_BUCKET: bucket }) as unknown as Record<string, unknown>).BACKUP_BUCKET, bucket);
   });
 
   test("worker/embed-classes.ts exports every kernel class worker/index.ts exports, under the same name, and no test class", () => {

@@ -12,7 +12,8 @@ export const WRAPPER_MODULE = "_os_host.js";
 // Part of every loader id (supervisor.ts): change it with the wrapper's code.
 // 2: osAction answers { result, ms } (issue #266).
 // 3: osDumpSchema, osDump, osLoad and osBackup (issue #351).
-export const WRAPPER_VERSION = "w3";
+// 4: osLoad's marker and osRestoreDone (issue #351).
+export const WRAPPER_VERSION = "w4";
 export const FACET_CLASS = "PluginFacet";
 export const DESCRIBE_ENTRYPOINT = "Describe";
 
@@ -39,7 +40,8 @@ export type FacetApi = {
   // destination plugin's backup handler.
   osDumpSchema(): Promise<SchemaRow[]>;
   osDump(table: string, after: number, limit: number, maxBytes: number): Promise<DumpPage>;
-  osLoad(schema: string[] | null, table: string | null, cols: string[], rows: unknown[][]): Promise<void>;
+  osLoad(schema: string[] | null, table: string | null, cols: string[], rows: unknown[][], marker?: string): Promise<void>;
+  osRestoreDone(): Promise<void>;
   osBackup(op: string, input: unknown, meta: ActionMeta, env: Record<string, unknown>): Promise<unknown>;
   // `env` is the call's own stubs, minted for this one call (issue #23): they
   // carry the call's causation chain (events.ts) and are refused once the
@@ -93,14 +95,14 @@ export class ${FACET_CLASS} extends DurableObject {
 
   osTables() {
     return this.ctx.storage.sql
-      .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' AND name <> '_os_restore' ORDER BY name")
       .toArray()
       .map((r) => r.name);
   }
 
   osDumpSchema() {
     return this.ctx.storage.sql
-      .exec("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE '_cf_%' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, name")
+      .exec("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE '_cf_%' AND tbl_name <> '_os_restore' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, name")
       .toArray();
   }
 
@@ -133,17 +135,29 @@ export class ${FACET_CLASS} extends DurableObject {
   }
 
   // A restore: the schema (into an empty database), then rows, in one
-  // transaction.
-  osLoad(schema, table, cols, rows) {
+  // transaction. "marker" names one record of one part: a record already
+  // loaded (the part replayed after an interruption) is not loaded twice.
+  // The markers are in _os_restore, which the dump leaves out and
+  // osRestoreDone drops when the restore ends.
+  osLoad(schema, table, cols, rows, marker) {
     const storage = this.ctx.storage;
     storage.transactionSync(() => {
       for (const s of schema ?? []) storage.sql.exec(s);
       if (table === null || rows.length === 0) return;
+      if (marker) {
+        storage.sql.exec("CREATE TABLE IF NOT EXISTS _os_restore (k TEXT PRIMARY KEY)");
+        if (storage.sql.exec("SELECT 1 FROM _os_restore WHERE k = ?", marker).toArray().length) return;
+        storage.sql.exec("INSERT INTO _os_restore (k) VALUES (?)", marker);
+      }
       const q = '"' + String(table).replace(/"/g, '""') + '"';
       const names = cols.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(", ");
       const stmt = "INSERT INTO " + q + " (" + names + ") VALUES (" + cols.map(() => "?").join(", ") + ")";
       for (const r of rows) storage.sql.exec(stmt, ...r);
     });
+  }
+
+  osRestoreDone() {
+    this.ctx.storage.sql.exec("DROP TABLE IF EXISTS _os_restore");
   }
 
   async osBackup(op, input, meta, env) {

@@ -24,6 +24,7 @@ import { endActivityOf } from "./activity.ts";
 import { livePages, unpublishAllOf } from "./pages.ts";
 import { activeApprovalsOf, endApprovalsOf } from "./sends.ts";
 import { usedBy } from "./uses.ts";
+import { reviewDestination } from "./backups.ts";
 
 export const UNINSTALL_SCOPE = "kernel.uninstall";
 
@@ -162,6 +163,8 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   // the name starts with neither.
   await step("take its pages down", () => unpublishAllOf(env, name), 0);
   await step("end its send approvals", () => endApprovalsOf(env, name), undefined);
+  // Issue #351: its approval as the backup destination ends with it.
+  await step("end its approval as the backup destination", () => reviewDestination(env, name), false);
   const reason = `The plugin ${name} was uninstalled (sign-off ${a.approvalId}), so this request was withdrawn and nothing was performed.`;
   const withdrawn = await step("withdraw its waiting sign-offs", async () => approvalQueue(env).withdrawPending(name, reason), [] as string[]);
   for (const id of withdrawn) await signalTicket(env, id);

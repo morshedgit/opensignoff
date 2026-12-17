@@ -229,6 +229,10 @@ export type BackupReport = {
   readonly checks?: readonly { readonly name: string; readonly ok: boolean; readonly detail: string }[];
   readonly differences?: readonly string[];
   readonly recreate?: readonly string[];
+  // A restore: the people of the backup, back without a password.
+  readonly reinvite?: readonly { readonly id: string; readonly name: string; readonly email: string; readonly role: string }[];
+  readonly selfCheck?: string;
+  readonly retention?: string;
 };
 export type BackupFrequency = "daily" | "weekly" | "monthly";
 export type BackupOverview = {
@@ -241,7 +245,7 @@ export type BackupOverview = {
   readonly missedAt: string | null;
   readonly selfCheck: { readonly at: string; readonly backupId: string; readonly ok: boolean; readonly message: string } | null;
   readonly runs: readonly BackupRun[];
-  readonly backups: readonly { readonly id: string; readonly created_at: string; readonly trigger: string; readonly parts: number; readonly bytes: number }[];
+  readonly backups: readonly { readonly id: string; readonly created_at: string; readonly trigger: string; readonly parts: number; readonly bytes: number; readonly verified?: number }[];
   readonly changes: readonly { readonly at: string; readonly by: string | null; readonly what: string }[];
 };
 export type BackupSettingsInput = { enabled?: boolean; frequency?: BackupFrequency; day?: number; time?: string; timeZone?: string; keepDaily?: number; keepWeekly?: number; keepMonthly?: number; keepYearly?: number };
@@ -770,6 +774,7 @@ export interface KernelClient {
   startBackupDryRun(backupId: string, key: string): Promise<{ runId: string }>;
   startRestore(backupId: string, key: string): Promise<{ runId: string }>;
   getBackupRun(id: string): Promise<BackupRun>;
+  stopBackupRun(id: string): Promise<BackupRun>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>> & Partial<Record<SendingSwitchName, boolean>>): Promise<SendingLimits>;
   // Issue #259: the active theme and layout; an Owner chooses them (null:
   // the app's own).
@@ -1176,6 +1181,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async getBackupRun(id) {
       return (await call<{ run: BackupRun }>("GET", `/backups/runs/${encodeURIComponent(id)}`)).run;
+    },
+    async stopBackupRun(id) {
+      return (await call<{ run: BackupRun }>("POST", `/backups/runs/${encodeURIComponent(id)}/stop`, {})).run;
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);

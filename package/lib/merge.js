@@ -80,6 +80,7 @@ export function ourNames(required, instance, appHost) {
     ...required.workflows.flatMap((w) => [w.binding, fill(w.name, instance)]),
     ...required.ratelimits.map((l) => l.name),
     ...(required.send_email ?? []).map((b) => b.name),
+    ...(required.backup_bucket ?? []).flatMap((b) => [b.binding, fill(b.bucket_name, instance)]),
     ...required.secrets.required,
     ...required.vars.required,
     ...required.vars.optional,
@@ -169,7 +170,11 @@ export function mergeConfig(text, required, o) {
   named("d1_databases", dbs.map((d) => `${d.binding} (${d.database_name})`));
   // Issue #262: the file store. Like the database, a deploy creates the
   // bucket when it is missing (R2 must be enabled on the account).
-  const buckets = missing(required.r2_buckets ?? [], cfg.r2_buckets, "binding").map((b) => ({ ...b, bucket_name: fill(b.bucket_name, o.instance) }));
+  // Issue #351: the backup bucket only with --backup-bucket (optional; the
+  // kernel's backups can go to a plugin instead).
+  const backupBuckets = missing(required.backup_bucket ?? [], cfg.r2_buckets, "binding").map((b) => ({ ...b, bucket_name: fill(b.bucket_name, o.instance) }));
+  const buckets = [...missing(required.r2_buckets ?? [], cfg.r2_buckets, "binding").map((b) => ({ ...b, bucket_name: fill(b.bucket_name, o.instance) })), ...(o.backupBucket ? backupBuckets : [])];
+  if (!o.backupBucket && backupBuckets.length) notes.push(`r2_buckets: the backup bucket was not added (optional; rerun with --backup-bucket to keep backups in R2)`);
   put(["r2_buckets"], buckets);
   named("r2_buckets", buckets.map((b) => `${b.binding} (${b.bucket_name})`));
   const dos = missing(required.durable_objects.bindings, cfg.durable_objects?.bindings, "name");

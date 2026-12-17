@@ -938,7 +938,9 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         started_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         finished_at TEXT,
-        lease_until INTEGER NOT NULL DEFAULT 0
+        lease_until INTEGER NOT NULL DEFAULT 0,
+        lease TEXT,
+        cleaned INTEGER NOT NULL DEFAULT 0
       )`,
       `CREATE INDEX backup_runs_state ON backup_runs (state, kind)`,
       `CREATE TABLE backups (
@@ -950,6 +952,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         bytes INTEGER NOT NULL,
         destination TEXT NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('kept', 'deleted')),
+        verified INTEGER NOT NULL DEFAULT 0,
         deleted_at TEXT
       )`,
       // The change log of the backup settings: who changed what, and when.

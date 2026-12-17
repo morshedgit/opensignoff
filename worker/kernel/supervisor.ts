@@ -842,11 +842,23 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   // A restore into a workspace where this plugin has nothing: the records
-  // first, then the schema of its database. Refused when anything is here.
+  // first, then the schema of its database. Refused when anything else is
+  // here; the same state already here (the part replayed after an
+  // interruption) counts as done, with the schema made if it is missing.
   async restoreState(state: SupervisorState, schema: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
     let out: { ok: true } | { ok: false; error: string } = { ok: true };
     await this.ctx.blockConcurrencyWhile(async () => {
       const sql = this.ctx.storage.sql;
+      const here = this.backupState();
+      const same = JSON.stringify(here.install) === JSON.stringify(state.install) && JSON.stringify(here.uninstalled) === JSON.stringify(state.uninstalled) && here.versions.length === state.versions.length && here.migrations.length === state.migrations.length;
+      if (same && (here.install || here.uninstalled)) {
+        try {
+          if (schema.length && (await this.#facet().osTables()).length === 0) await this.#facet().osLoad(schema, null, [], []);
+        } catch (err) {
+          out = { ok: false, error: `its database schema could not be created: ${errorMessage(err)}` };
+        }
+        return;
+      }
       const busy = sql.exec<{ n: number }>("SELECT (SELECT COUNT(*) FROM _os_install) + (SELECT COUNT(*) FROM _os_uninstalled) + (SELECT COUNT(*) FROM _os_preview) AS n").one().n;
       if (busy > 0) {
         out = { ok: false, error: "this plugin already has an install or kept data here" };
@@ -874,8 +886,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     });
     return out;
   }
-  async restoreRows(table: string, cols: string[], rows: unknown[][]): Promise<void> {
-    await this.#facet().osLoad(null, table, cols, rows);
+  // `marker` names the record: one already loaded is not loaded again.
+  async restoreRows(table: string, cols: string[], rows: unknown[][], marker: string): Promise<void> {
+    await this.#facet().osLoad(null, table, cols, rows, marker);
+  }
+  // The restore ended: the markers go.
+  async restoreDone(): Promise<void> {
+    if (!this.#row() && !this.#keptRow()) return;
+    await this.#facet().osRestoreDone();
   }
 
   // One backup handler of a destination plugin (put, get, list, delete),
@@ -1089,6 +1107,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       bindings = readOnly ? readOnlyBindings(manifest.scopes) : bindingsFor(manifest.scopes);
       if (fromCache) loaded.bindings.set(readOnly, bindings);
     }
+    // Issue #351: a backup call carries the sealed archive and nothing else,
+    // so it gets HTTP.transfer alone: none of the plugin's other stubs.
+    if (backup) bindings = bindings.HTTP?.includes("transfer") ? { HTTP: ["transfer"] } : {};
     for (const [binding, methods] of Object.entries(bindings)) {
       const cls = classes[binding];
       if (!cls) throw new Error(`no kernel stub for binding ${binding}`);

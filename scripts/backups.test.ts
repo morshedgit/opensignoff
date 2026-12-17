@@ -20,10 +20,16 @@ let origin = "";
 const stored = new Map<string, Buffer>();
 const received: Buffer[] = [];
 let storeFails = false;
+// Puts that still succeed before the store goes down (-1: no limit).
+let failAfterPuts = -1;
+// Reads fail (a self-check that cannot read back).
+let getFails = false;
 
 let src: Started;
 let dst: Started;
 let other: Started;
+// A fourth deploy, restored into by an Owner whose email the backup lacks.
+let spare: Started;
 let S: ReturnType<typeof api>;
 let D: ReturnType<typeof api>;
 let O: ReturnType<typeof api>;
@@ -55,6 +61,16 @@ before(async () => {
         return;
       }
       const key = decodeURIComponent(url.pathname.slice(3));
+      if (req.method === "PUT" && failAfterPuts === 0) {
+        storeFails = true;
+        res.writeHead(500).end("down");
+        return;
+      }
+      if (req.method === "PUT" && failAfterPuts > 0) failAfterPuts--;
+      if (req.method === "GET" && getFails) {
+        res.writeHead(500).end("down");
+        return;
+      }
       if (req.method === "PUT") {
         const body = Buffer.concat(chunks);
         received.push(body);
@@ -74,20 +90,21 @@ before(async () => {
   const addr = server.address();
   origin = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
   const vars = { TEST_BACKUP_PART_BYTES: PART_BYTES, TEST_HTTP_ORIGINS: JSON.stringify({ [STORE_HOST]: origin }), PUBLIC_ORIGIN: "https://example.com" };
-  [src, dst, other] = await Promise.all([
+  [src, dst, other, spare] = await Promise.all([
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars, secrets: { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString("base64") } }),
+    startKernel({ r2: ["BACKUP_BUCKET"], vars }),
   ]);
   S = api(src);
   D = api(dst);
   O = api(other);
   owner = await S.setup("owner@example.com", OWNER_PASSWORD);
-  dstOwner = await D.setup("restorer@example.com", "restorer-password-1");
+  dstOwner = await D.setup("owner@example.com", "restorer-password-1");
 });
 
 after(async () => {
-  await Promise.all([src?.stop(), dst?.stop(), other?.stop()]);
+  await Promise.all([src?.stop(), dst?.stop(), other?.stop(), spare?.stop()]);
   server?.close();
 });
 
@@ -116,7 +133,7 @@ async function sql(k: Started, plugin: string, s: string) {
 }
 
 // Runs the running run to its end, as the minute cron would.
-async function drive(k: Started, o: { cron?: boolean; now?: number } = {}) {
+async function drive(k: Started, o: { cron?: boolean; now?: number; steps?: number; interruptEachPart?: boolean } = {}) {
   const r = await k.post("/test/backups/drive", o);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body as { steps: number; runs: { id: string; kind: string; state: string; error: string | null; report: string | null }[] };
@@ -298,6 +315,11 @@ describe("backups", () => {
     const text = Buffer.concat(plain.map((p) => Buffer.from(p))).toString("latin1");
     assert.ok(text.includes(NOTE) && text.includes(CONTACT_EMAIL), "the archive opens to the data");
     for (const secret of [PLUGIN_SECRET, TEST_SECRETS.VAULT_KEY, TEST_SECRETS.SETUP_TOKEN, owner.cookie.split("=")[1], backupKey]) assert.ok(!text.includes(secret), `a secret is in the archive: ${secret.slice(0, 6)}`);
+    // No password and no invite: the Owner's hash and salt, the Marketer's
+    // invite, are not in it.
+    const people = (await src.get("/test/backups/rows/users")).body.rows as Record<string, string | null>[];
+    assert.ok(people.some((u) => u.pw_hash), "the workspace has a password");
+    for (const u of people) for (const k of ["pw_hash", "pw_salt", "invite_hash"]) if (u[k]) assert.ok(!text.includes(u[k]!), `${k} of ${u.email} is in the archive`);
     const sections = new Set(plain.flatMap((p) => [...readRecords(p)].map((r) => r.header.s)));
     for (const s of ["d1:vault", "d1:sessions", "d1:mcp_tokens", "d1:inbound_keys", "d1:login_attempts", "d1:workflow_runs"]) assert.ok(!sections.has(s), s);
   });
@@ -336,24 +358,58 @@ describe("backups", () => {
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
     assert.equal(dry.report.counts.fileVersions, 2);
 
+    // Every part is interrupted once after its tickets, plugin records,
+    // plugin rows and file slices were written and before its D1 batch, as
+    // if the isolate died there; the next step loads it again.
+    await drive(dst, { interruptEachPart: true, steps: 0 });
     const started = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner);
     assert.equal(started.status, 200, JSON.stringify(started.body));
-    await drive(dst);
+    const driven = await drive(dst, { interruptEachPart: true });
+    await drive(dst, { steps: 0 });
+    const loaded = JSON.parse(driven.runs[0].report ?? "{}");
+    // One step for each interruption (one may have run in the background
+    // right after the start).
+    assert.ok(driven.steps >= loaded.counts.parts - 1, `parts were loaded again (${driven.steps} steps, ${loaded.counts.parts} parts)`);
 
-    // The people of the backup replace the restoring account; the restored
-    // Owner signs in with their own password.
-    assert.equal((await D.get("/backups", dstOwner)).status, 401, "the restoring session is gone");
-    assert.equal((await D.post("/login", { email: "restorer@example.com", password: "restorer-password-1" })).status, 401, "the restoring account was replaced");
-    const signedIn = D.sessionFrom(await D.post("/login", { email: "owner@example.com", password: OWNER_PASSWORD }));
+    // The people of the backup come back without passwords. The Owner who
+    // restored has an account in the backup (the same email): it takes their
+    // password here, so they sign in with their own, as that account.
+    // Everyone else is invited again.
+    assert.equal((await D.get("/backups", dstOwner)).status, 401, "their old account's session went with it");
+    assert.equal((await D.post("/login", { email: "owner@example.com", password: OWNER_PASSWORD })).status, 401, "no password came back");
+    const signedIn = D.sessionFrom(await D.post("/login", { email: "owner@example.com", password: "restorer-password-1" }));
+    assert.equal(signedIn.user.id, owner.user.id, "as the backup's account");
     const restore = await runOf(D, signedIn, started.body.runId);
     assert.equal(restore.state, "done", JSON.stringify(restore));
     assert.equal(restore.report.ok, true, JSON.stringify(restore.report.differences));
+    // No duplicate anywhere: every count and checksum matched, and the
+    // markers of the loaded records are gone from the plugin's database.
+    assert.deepEqual(restore.report.differences, []);
+    assert.deepEqual(await sql(dst, NOTES, "SELECT name FROM sqlite_master WHERE name = '_os_restore'"), []);
+    // The people to invite again: everyone of the backup but the restorer.
+    const reinvite = (restore.report.reinvite as { id: string; email: string }[]).map((p) => p.email).sort();
+    assert.deepEqual(reinvite, ["marketer@example.com"]);
+    const srcPeople = (await src.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
+    const dstPeople = (await dst.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
+    const SECRET_COLS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at"];
+    assert.equal(dstPeople.length, srcPeople.length, "the restorer's account here was replaced by theirs in the backup");
+    for (const u of srcPeople) {
+      const back = dstPeople.find((x) => x.id === u.id)!;
+      for (const [k, v] of Object.entries(u)) {
+        if (!SECRET_COLS.includes(k)) assert.deepEqual(back[k], v, `${u.email} ${k}`);
+        else if (u.email !== "owner@example.com") assert.equal(back[k], null, `${u.email} ${k}`);
+      }
+    }
+    assert.ok(dstPeople.find((x) => x.email === "owner@example.com")!.pw_hash);
+    // A new invite works for a restored person.
+    const marketerId = (restore.report.reinvite as { id: string; email: string }[])[0].id;
+    assert.equal((await D.post(`/users/${marketerId}/invite`, {}, signedIn)).status, 200);
     assert.ok(restore.report.recreate.some((l: string) => l.includes("partner-key")), JSON.stringify(restore.report.recreate));
     const told = (await D.get("/notifications", signedIn)).body.notifications as { title: string }[];
     assert.ok(told.some((n) => n.title === "The restore finished"), JSON.stringify(told));
 
     // Consent, suppression and the do-not-contact list, row for row.
-    for (const t of ["contacts", "consents", "contact_consents", "suppressions", "do_not_contact", "contact_deletions", "files", "file_versions", "users", "plugins"]) {
+    for (const t of ["contacts", "consents", "contact_consents", "suppressions", "do_not_contact", "contact_deletions", "files", "file_versions", "plugins"]) {
       assert.deepEqual((await dst.get(`/test/backups/rows/${t}`)).body.rows, (await src.get(`/test/backups/rows/${t}`)).body.rows, t);
     }
     // The lists keyed by VAULT_KEY still work.
@@ -381,6 +437,37 @@ describe("backups", () => {
     const restored = new Map<string, unknown[]>(now.rows.map((r: unknown[]) => [r[id] as string, r]));
     for (const r of before.rows as unknown[][]) assert.ok(restored.has(r[id] as string), `ticket ${r[id]} restored`);
     assert.equal(restored.get(pendingTicket)![state], "withdrawn");
+  });
+
+  test("the Owner doing a restore stays signed in all through it, as themselves when the backup lacks their email", async () => {
+    const P = api(spare);
+    const restorer = await P.setup("restorer@example.com", "restorer-password-1");
+    await r2Destination(spare, P, restorer);
+    await copyBucket(src, spare, `main/${firstBackup}/`);
+    const dry = await startAndDrive(spare, P, restorer, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+    await drive(spare, { interruptEachPart: true, steps: 0 });
+    const started = await P.post("/backups/restore", { backupId: firstBackup, key: backupKey }, restorer);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    // Part-way (a step stopped before a part's batch): still signed in, and
+    // able to follow or stop it.
+    await drive(spare, { interruptEachPart: true, steps: 1 });
+    const midway = await runOf(P, restorer, started.body.runId);
+    assert.equal(midway.state, "running", JSON.stringify(midway));
+    assert.equal((await P.post("/login", { email: "restorer@example.com", password: "restorer-password-1" })).status, 200);
+    await drive(spare, { interruptEachPart: true });
+    await drive(spare, { steps: 0 });
+    // At the end: the same session, the same account (an Owner, with their
+    // password), next to the backup's people, who are all to be invited.
+    const done = await runOf(P, restorer, started.body.runId);
+    assert.equal(done.state, "done", JSON.stringify(done));
+    assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
+    assert.deepEqual((done.report.reinvite as { email: string }[]).map((p) => p.email).sort(), ["marketer@example.com", "owner@example.com"]);
+    const people = (await spare.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
+    const me = people.find((u) => u.id === restorer.user.id)!;
+    assert.equal(me.role, "owner");
+    assert.ok(me.pw_hash);
+    assert.equal(people.length, (await src.get("/test/backups/rows/users")).body.rows.length + 1);
   });
 
   test("a backup made with another VAULT_KEY is refused, and a changed or missing part is found", async () => {
@@ -421,12 +508,15 @@ describe("backups", () => {
     const third = (await startAndDrive(src, S, owner, "/backups/run", {})).backupId;
     assert.notEqual(second, third);
     // Keep 2 daily is the newest of each of the last 2 days that have one:
-    // all three are from today, so only the newest stays. Parts and manifest
-    // of the others are deleted at the destination.
+    // all three are from today, so the newest stays; and the newest backup
+    // whose self-check passed (the first; the others were not checked) is
+    // always kept. Parts and manifest of the second are deleted at the
+    // destination.
     const ids = new Set((await bucket(src, "main/")).map((o) => o.key.split("/")[1]));
-    assert.deepEqual([...ids], [third]);
+    assert.deepEqual([...ids].sort(), [firstBackup, third].sort());
     const view = (await S.get("/backups", owner)).body;
-    assert.deepEqual(view.backups.map((b: { id: string }) => b.id), [third]);
+    assert.deepEqual(view.backups.map((b: { id: string }) => b.id), [third, firstBackup]);
+    assert.equal(view.lastGood.id, firstBackup, "the last good backup is the last one checked");
     assert.ok(view.changes.some((c: { what: string }) => /keep 2 daily/.test(c.what)), "the change log has it");
   });
 
@@ -444,16 +534,47 @@ describe("backups", () => {
     assert.equal(again.runs[0].id, run.id);
   });
 
+  test("a step keeps its lease until it returns; an Owner can stop a run; a run past its age limit ends", async () => {
+    // A second claim while the first step holds the run (after it saved part
+    // of its work) is refused; after the step gives it back, a claim works.
+    const l = (await src.post("/test/backups/lease", {})).body;
+    assert.deepEqual({ first: l.first, secondDuringStep: l.secondDuringStep, afterRelease: l.afterRelease }, { first: true, secondDuringStep: false, afterRelease: true }, JSON.stringify(l));
+
+    // Stop: Owner only; the run ends as failed through the same path as a
+    // failure, its key wiped.
+    const marketer = (await src.get("/test/backups/rows/users")).body.rows.find((u: { role: string }) => u.role === "marketer");
+    assert.ok(marketer);
+    assert.equal((await S.post(`/backups/runs/${l.runId}/stop`, {}, owner)).status, 200);
+    const stopped = await runOf(S, owner, l.runId);
+    assert.equal(stopped.state, "failed");
+    assert.match(stopped.error, /an Owner stopped it/);
+    assert.equal((await S.post(`/backups/runs/${l.runId}/stop`, {}, owner)).status, 409, "not running any more");
+    const row = (await src.get("/test/backups/rows/backup_runs")).body.rows.find((r: { id: string }) => r.id === l.runId);
+    assert.equal(row.data_key, null, "its key is wiped");
+    assert.ok((await S.get("/backups", owner)).body.changes.some((c: { what: string }) => /^Stopped a backup/.test(c.what)));
+
+    // A run older than a day is stuck: the next step ends it, so it cannot
+    // hold the cron back.
+    const l2 = (await src.post("/test/backups/lease", {})).body;
+    await src.post(`/test/backups/runs/${l2.runId}/started`, { at: new Date(Date.now() - 25 * 3_600_000).toISOString() });
+    await drive(src);
+    const old = await runOf(S, owner, l2.runId);
+    assert.equal(old.state, "failed");
+    assert.match(old.error, /ran longer than 24 hours/);
+    const notes = (await S.get("/notifications", owner)).body.notifications as { title: string }[];
+    assert.ok(notes.some((n) => n.title === "A backup did not finish"), JSON.stringify(notes));
+  });
+
   test("a destination plugin gets only encrypted bytes, needs one approval, and a change of its hosts ends it", async () => {
     await install(
       src,
       owner.user.id,
       bundle({
         name: STORE_PLUGIN,
-        scopes: ["backup.destination"],
+        scopes: ["backup.destination", "crm.contacts.read"],
         actions: ["sql"],
         http: { allowedHosts: [STORE_HOST] },
-        migrations: ["CREATE TABLE got (name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL, origin TEXT)"],
+        migrations: [GOT_TABLE],
         worker: STORE_WORKER,
       }),
     );
@@ -472,37 +593,109 @@ describe("backups", () => {
     assert.equal(checked.ok, true, checked.message);
     assert.ok([...stored.keys()].some((k) => k === `site-a/${second.backupId}/manifest.json`));
     // What the plugin was handed: bytes, from the kernel, and nothing readable.
-    const got = await sql(src, STORE_PLUGIN, "SELECT DISTINCT type, origin FROM got");
-    assert.deepEqual(got, [{ type: "[object Uint8Array]", origin: "backup" }]);
+    const got = await sql(src, STORE_PLUGIN, "SELECT DISTINCT type, origin, env FROM got");
+    // In a backup call the plugin has HTTP (for transfer) and none of its
+    // other stubs, though it holds crm.contacts.read.
+    assert.deepEqual(got, [{ type: "[object Uint8Array]", origin: "backup", env: "HTTP" }]);
     assert.ok(received.length > 3);
     for (const body of received) for (const needle of [CONTACT_EMAIL, NOTE, PLUGIN_SECRET, "owner@example.com"]) assert.ok(!body.toString("latin1").includes(needle), needle);
     // The plugin cannot call HTTP.transfer outside a backup call.
     const outside = await src.post(`/test/plugins/${STORE_PLUGIN}/actions/sql`, { input: { o: { transfer: true } } });
     assert.match(JSON.stringify(outside.body), /backup/i);
 
-    // A storage failure: the run fails and the Owners are told.
-    storeFails = true;
+    // A storage failure after two parts: the run fails and the Owners are
+    // told. The store is still down, so its parts stay there for now; the
+    // next good backup deletes them.
+    failAfterPuts = 2;
     const failed = await startAndDrive(src, S, owner, "/backups/run", {});
-    storeFails = false;
     assert.equal(failed.state, "failed");
     const notes = (await S.get("/notifications", owner)).body.notifications as { title: string; link: string }[];
     assert.ok(notes.some((n) => n.title === "A backup did not finish" && n.link === "#/settings/backups"), JSON.stringify(notes));
+    const leftovers = () => [...stored.keys()].filter((k) => k.startsWith(`site-a/${failed.backupId}/`));
+    assert.ok(leftovers().length > 0, "its parts are there while the store is down");
+    storeFails = false;
+    failAfterPuts = -1;
+    assert.equal((await startAndDrive(src, S, owner, "/backups/run", {})).state, "done");
+    assert.deepEqual(leftovers(), [], "the parts of the failed run were deleted");
+
+    // A self-check that cannot read back fails the run: the backup stays,
+    // unchecked; nothing is deleted by retention; the last good backup is
+    // still the last one checked.
+    assert.equal((await S.post("/backups/settings", { keepDaily: 1, keepWeekly: 0, keepMonthly: 0, keepYearly: 0 }, owner)).status, 200);
+    const before = [...stored.keys()].filter((k) => k.endsWith("manifest.json")).sort();
+    getFails = true;
+    const unchecked = await startAndDrive(src, S, owner, "/backups/run", { selfCheck: true });
+    getFails = false;
+    assert.equal(unchecked.state, "failed", JSON.stringify(unchecked));
+    const manifests = [...stored.keys()].filter((k) => k.endsWith("manifest.json")).sort();
+    assert.deepEqual(manifests, [...before, `site-a/${unchecked.backupId}/manifest.json`].sort(), "retention was skipped");
+    const afterCheck = (await S.get("/backups", owner)).body;
+    assert.equal(afterCheck.lastGood.id, second.backupId);
+    assert.equal(afterCheck.backups.find((b: { id: string }) => b.id === unchecked.backupId).verified, 0);
+    assert.equal(afterCheck.selfCheck.ok, false, "the self-check is shown as failed");
+    // The next backup checks itself again (not only a month later).
+    const rechecked = await startAndDrive(src, S, owner, "/backups/run", {});
+    assert.equal(rechecked.state, "done", JSON.stringify(rechecked));
+    assert.equal(rechecked.selfCheck, true);
+    assert.equal((await S.get("/backups", owner)).body.lastGood.id, rechecked.backupId);
+    assert.equal((await S.post("/backups/settings", { keepDaily: 30 }, owner)).status, 200);
 
     // An upgrade that adds a host ends the approval: the next scheduled run
     // does not start, is shown as missed, and the Owners are told.
     const up = await src.post(`/test/plugins/${STORE_PLUGIN}/upgrade`, {
-      bundle: bundle({ name: STORE_PLUGIN, version: "1.1.0", scopes: ["backup.destination"], actions: ["sql"], http: { allowedHosts: [STORE_HOST, "cdn.example.com"] }, migrations: ["CREATE TABLE got (name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL, origin TEXT)"], worker: STORE_WORKER }),
+      bundle: bundle({ name: STORE_PLUGIN, version: "1.1.0", scopes: ["backup.destination", "crm.contacts.read"], actions: ["sql"], http: { allowedHosts: [STORE_HOST, "cdn.example.com"] }, migrations: [GOT_TABLE], worker: STORE_WORKER }),
     });
     assert.equal(up.status, 202, JSON.stringify(up.body));
     await approveOn(src, up.body.ticket.approvalId, owner.user.id);
+    // Ended by the upgrade itself, before any backup tries it.
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "pending");
+    const ended = (await S.get("/notifications", owner)).body.notifications as { title: string }[];
+    assert.ok(ended.some((n) => n.title === "Backups have no destination"), JSON.stringify(ended));
     await drive(src, { cron: true, now: Date.now() + 2 * 86_400_000 + 3_600_000 });
     const view = (await S.get("/backups", owner)).body;
     assert.equal(view.destination.state, "pending");
     assert.ok(view.missedAt, "the missed run is shown");
     const after = (await S.get("/notifications", owner)).body.notifications as { title: string }[];
     assert.ok(after.some((n) => n.title === "A scheduled backup did not start"), JSON.stringify(after));
+
+    // Approved again, then uninstalled: the uninstall ends the approval.
+    const again = await S.post("/backups/destination", { kind: "plugin", plugin: STORE_PLUGIN, target: "site-a" }, owner);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    await approveOn(src, again.body.approvalId, owner.user.id);
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "active");
+    const un = await S.post(`/plugins/${STORE_PLUGIN}/uninstall`, { deleteData: true }, owner);
+    assert.equal(un.status, 202, JSON.stringify(un.body));
+    await approveOn(src, un.body.ticket.approvalId, owner.user.id);
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "pending");
+
+    // Installed again and approved, then upgraded to a version without
+    // backup.destination: that ends the approval too.
+    await install(src, owner.user.id, bundle({ name: STORE_PLUGIN, scopes: ["backup.destination"], actions: ["sql"], http: { allowedHosts: [STORE_HOST] }, migrations: [GOT_TABLE], worker: STORE_WORKER }));
+    const third = await S.post("/backups/destination", { kind: "plugin", plugin: STORE_PLUGIN, target: "site-a" }, owner);
+    await approveOn(src, third.body.approvalId, owner.user.id);
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "active");
+    const dropped = await src.post(`/test/plugins/${STORE_PLUGIN}/upgrade`, {
+      bundle: bundle({ name: STORE_PLUGIN, version: "2.0.0", scopes: ["crm.contacts.read"], actions: ["sql"], migrations: [GOT_TABLE], worker: SQL_WORKER }),
+    });
+    assert.equal(dropped.status, 202, JSON.stringify(dropped.body));
+    await approveOn(src, dropped.body.ticket.approvalId, owner.user.id);
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "pending");
+  });
+
+  test("a destination plugin installed from the catalog leaves the workspace empty for a restore; another catalog record does not", async () => {
+    await install(other, (await other.get("/test/backups/rows/users")).body.rows[0].id, bundle({ name: STORE_PLUGIN, scopes: ["backup.destination"], actions: ["sql"], http: { allowedHosts: [STORE_HOST] }, migrations: [GOT_TABLE], worker: STORE_WORKER }));
+    assert.equal((await other.post("/test/backups/catalog-record", { name: STORE_PLUGIN })).status, 200);
+    let e = (await other.get("/test/backups/emptiness")).body;
+    assert.equal(e.empty, true, JSON.stringify(e.found));
+    assert.deepEqual(e.keep, [STORE_PLUGIN]);
+    assert.equal((await other.post("/test/backups/catalog-record", { name: "some-other-plugin" })).status, 200);
+    e = (await other.get("/test/backups/emptiness")).body;
+    assert.equal(e.empty, false);
+    assert.match(e.found.join("; "), /1 catalog bundles/);
   });
 });
+
+const GOT_TABLE = "CREATE TABLE got (name TEXT NOT NULL, size INTEGER NOT NULL, type TEXT NOT NULL, origin TEXT, env TEXT)";
 
 // A plugin with one action: run SQL on its own database.
 const SQL_WORKER = `
@@ -532,7 +725,7 @@ export default {
   },
   backup: {
     async put(i: any, ctx: any) {
-      ctx.sql.exec("INSERT INTO got (name, size, type, origin) VALUES (?, ?, ?, ?)", i.name, i.data.length, Object.prototype.toString.call(i.data), ctx.origin);
+      ctx.sql.exec("INSERT INTO got (name, size, type, origin, env) VALUES (?, ?, ?, ?, ?)", i.name, i.data.length, Object.prototype.toString.call(i.data), ctx.origin, Object.keys(ctx.env).sort().join(","));
       const r = await ctx.env.HTTP.transfer({ url: url(i), method: "PUT", body: i.data });
       if (r.status !== 200) throw new Error("the store answered " + r.status);
     },

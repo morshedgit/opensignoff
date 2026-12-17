@@ -136,7 +136,7 @@ export class BackupsView {
 
   #destination(v: BackupOverview): VNode {
     const d = v.destination;
-    const options = [...(v.available.r2 ? [h("option", { value: "r2" }, "This deploy's R2 bucket")] : []), ...v.available.plugins.map((p) => h("option", { value: `plugin:${p.name}` }, `Plugin ${p.displayName} (${p.hosts.join(", ")})`))];
+    const options = [...(v.available.r2 ? [h("option", { value: "r2" }, "This deploy's own backup storage")] : []), ...v.available.plugins.map((p) => h("option", { value: `plugin:${p.name}` }, `Plugin ${p.displayName} (${p.hosts.join(", ")})`))];
     return h(
       "section",
       { id: "backup-destination" },
@@ -145,7 +145,7 @@ export class BackupsView {
         ? h(
             "p",
             { id: "backup-destination-now" },
-            d.kind === "r2" ? `This deploy's R2 bucket, under ${d.target}` : `Plugin ${d.plugin ?? "?"}, at ${d.target}`,
+            d.kind === "r2" ? `This deploy's own backup storage, in the folder ${d.target}` : `Plugin ${d.plugin ?? "?"}, at ${d.target}`,
             d.state === "active" ? [", approved ", this.#when(d.approvedAt), "."] : d.approvalId ? h("span", {}, ". Waiting for an Owner's sign-off: ", h("a", { href: `#/approvals/${d.approvalId}` }, "open it")) : ". Its approval ended (the plugin changed or was removed); ask again.",
           )
         : h("p", { class: "muted" }, "None yet. Backups need a place approved by an Owner."),
@@ -159,7 +159,7 @@ export class BackupsView {
             h("small", { class: "muted" }, "An Owner approves it once. A plugin gets only encrypted files it cannot read; a change of its web addresses ends the approval."),
             h("button", { type: "submit" }, "Ask for approval"),
           )
-        : h("p", { class: "muted" }, "Nothing can keep backups yet: bind an R2 bucket as BACKUP_BUCKET (see the deploy guide), or install a plugin that stores backups."),
+        : h("p", { class: "muted" }, "Nothing can keep backups yet. Whoever deploys opensignoff can add its own backup storage (the deploy guide says how), or an Owner can install a plugin that stores backups."),
     );
   }
 
@@ -216,6 +216,9 @@ export class BackupsView {
                 r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "",
                 r.error ? [": ", reveal(r.error, { newlines: false })] : "",
                 r.kind !== "backup" && r.report ? this.#report(r) : null,
+                r.state === "running"
+                  ? hOn("form", { class: "form inline", id: `form-backup-stop-${r.id}` }, { submit: () => this.stop(r.id) }, h("button", { type: "submit" }, "Stop"), h("small", { class: "muted" }, "Ends it as failed; a backup's partial files are deleted."))
+                  : null,
               ),
             ),
           )
@@ -232,6 +235,13 @@ export class BackupsView {
       rep.counts ? h("p", { class: "muted" }, Object.entries(rep.counts).map(([k, n]) => `${k} ${n}`).join(", ")) : null,
       rep.differences?.length ? h("ul", {}, rep.differences.map((d) => h("li", { class: "warn" }, d))) : null,
       rep.recreate?.length ? [h("h3", {}, "Set up again"), h("ul", { id: "backup-recreate" }, rep.recreate.map((x) => h("li", {}, x)))] : null,
+      rep.reinvite?.length
+        ? [
+            h("h3", {}, "People to invite"),
+            h("p", { class: "muted" }, "A backup holds no passwords. Give each of them a new invite in Settings, Users."),
+            h("ul", { id: "backup-reinvite" }, rep.reinvite.map((p) => h("li", {}, `${p.name} (${p.email}), ${p.role}`))),
+          ]
+        : null,
     );
   }
 
@@ -240,7 +250,7 @@ export class BackupsView {
       "section",
       { id: "backup-list" },
       h("h2", {}, "Backups kept"),
-      v.backups.length ? h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}`))) : h("p", { class: "muted" }, "None yet."),
+      v.backups.length ? h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`))) : h("p", { class: "muted" }, "None yet."),
     );
   }
 
@@ -335,6 +345,13 @@ export class BackupsView {
     await this.#do(async () => {
       await this.#o.client.startBackup();
       return "The backup started. This page follows it.";
+    });
+  }
+
+  async stop(id: string): Promise<void> {
+    await this.#do(async () => {
+      await this.#o.client.stopBackupRun(id);
+      return "Stopped.";
     });
   }
 

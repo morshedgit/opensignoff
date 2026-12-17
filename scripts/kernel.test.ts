@@ -515,6 +515,7 @@ describe("roles: every route declares who may call it", () => {
       "POST /backups/key",
       "POST /backups/restore",
       "POST /backups/run",
+      "POST /backups/runs/:id/stop",
       "POST /backups/settings",
       "POST /catalog/:name/request",
       "POST /contacts/:id/delete",

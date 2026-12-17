@@ -368,6 +368,41 @@ describe("the email binding: only with --email", () => {
   });
 });
 
+// Issue #351: the backup bucket (the built-in backup destination) only with
+// --backup-bucket, the same way: backups are optional.
+describe("the backup bucket: only with --backup-bucket", () => {
+  test("add --backup-bucket adds OS_BACKUP_BUCKET next to the files bucket", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    const t = io(dir);
+    assert.equal(await runAdd({ ...FLAGS, "backup-bucket": true }, t, PKG), 0, t.text);
+    assert.match(t.text, /\+ r2_buckets: OS_FILES \([^)]+-files\), OS_BACKUP_BUCKET \([^)]+-backups\)/);
+    assert.doesNotMatch(t.text, /backup bucket was not added/);
+    const buckets = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).r2_buckets;
+    assert.deepEqual(buckets.map((b: { binding: string }) => b.binding), ["OS_FILES", "OS_BACKUP_BUCKET"]);
+    assert.match(buckets[1].bucket_name, /-backups$/);
+  });
+
+  test("sync without it leaves it out and says so; sync --backup-bucket adds it; then sync says nothing", async () => {
+    const dir = site({ config: fixture("exports.jsonc") });
+    assert.equal(await runAdd(FLAGS, io(dir), PKG), 0);
+    const before = readFileSync(join(dir, "wrangler.jsonc"), "utf8");
+    const t = io(dir);
+    assert.equal(await runSync({ yes: true }, t, PKG), 0, t.text);
+    assert.match(t.text, /r2_buckets: the backup bucket was not added \(optional; rerun with --backup-bucket to keep backups in R2\)/);
+    assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), before);
+    const t2 = io(dir);
+    assert.equal(await runSync({ yes: true, "backup-bucket": true }, t2, PKG), 0, t2.text);
+    assert.match(t2.text, /\+ r2_buckets: OS_BACKUP_BUCKET \([^)]+-backups\)/);
+    const t3 = io(dir);
+    assert.equal(await runSync({ yes: true }, t3, PKG), 0, t3.text);
+    assert.doesNotMatch(t3.text, /backup bucket/, "once it is there, sync says nothing about it");
+  });
+
+  test("parseArgs takes --backup-bucket", () => {
+    assert.equal(parseArgs(["sync", "--backup-bucket"]).flags["backup-bucket"], true);
+  });
+});
+
 // The next release in the tests: one more Durable Object class and binding.
 function nextPackage(): string {
   const dir = join(work, "pkg-next");

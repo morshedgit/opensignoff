@@ -24,7 +24,7 @@ import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./p
 import { database } from "./schema.ts";
 import { endUndeclaredApprovals, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
-import { destinationPayload, performDestination } from "./backups.ts";
+import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 import { updateLosses, worksWith } from "./uses.ts";
@@ -823,6 +823,9 @@ const PERFORMERS: Record<string, Performer> = {
     const result = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
     // Issue #244: a kind dropped, or no longer approvable, ends its approvals.
     await endUndeclaredApprovals(env, a.plugin);
+    // Issue #351: other web addresses, or no backup.destination, end its
+    // approval as the backup destination.
+    await reviewDestination(env, a.plugin).catch((err) => console.error(`could not review the backup destination: ${errorMessage(err)}`));
     return result;
   },
   // Makes the item's approval active (sends.ts).

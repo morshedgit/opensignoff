@@ -217,6 +217,10 @@ export function requiredConfig(raw: Raw, classes: readonly string[], digest: str
     // wrangler.jsonc (it needs Email Routing on the account), so it is named
     // here; add and sync write it only with --email.
     send_email: [{ name: os("EMAIL") }],
+    // Issue #351: the built-in backup destination, a second bucket. Commented
+    // out in wrangler.jsonc (optional), so it is named here; add and sync
+    // write it only with --backup-bucket.
+    backup_bucket: [{ binding: os("BACKUP_BUCKET"), bucket_name: "{instance}-backups" }],
     triggers: { crons: raw.triggers.crons },
     secrets: { required: (raw.secrets.required as string[]).map(os) },
     // The dispatcher's vars (worker/kernel/host-dispatch.ts EmbedVars).

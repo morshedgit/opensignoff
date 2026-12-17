@@ -1550,7 +1550,7 @@ function backupDestinationView(p: Extract<ApprovalPayload, { kind: "backup_desti
       "dl",
       { class: "meta", id: "backup-destination" },
       h("dt", {}, "Kept by"),
-      h("dd", {}, p.destination === "plugin" ? `Plugin ${one(p.plugin ?? "?")}, version ${one(p.version ?? "?")}` : "This deploy's R2 bucket (BACKUP_BUCKET)"),
+      h("dd", {}, p.destination === "plugin" ? `Plugin ${one(p.plugin ?? "?")}, version ${one(p.version ?? "?")}` : "This deploy's own backup storage (on Cloudflare, in the same account)"),
       h("dt", {}, "Where"),
       h("dd", {}, one(p.target)),
       p.destination === "plugin" ? [h("dt", {}, "Web addresses it uploads to"), h("dd", { id: "backup-hosts" }, hosts.length ? hosts.map((x, i) => [i ? ", " : "", one(x)]) : "(none)")] : null,

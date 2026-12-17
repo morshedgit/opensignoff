@@ -32,7 +32,7 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { tidyActivity } from "./activity.ts";
 import { opensignoff } from "../embed.ts";
-import { BACKED_UP_TABLES, backupCron, LEFT_OUT_TABLES, stepBackups } from "./backups.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -594,7 +594,8 @@ app.post("/workflow-row/seed", async (c) => {
 // and then steps the running run until it ends (at most `steps`), as the
 // minute cron would over many invocations.
 app.post("/backups/drive", async (c) => {
-  const b = await c.req.json<{ now?: number; steps?: number; cron?: boolean }>().catch(() => ({}) as { now?: number; steps?: number; cron?: boolean });
+  const b = await c.req.json<{ now?: number; steps?: number; cron?: boolean; interruptEachPart?: boolean }>().catch(() => ({}) as { now?: number; steps?: number; cron?: boolean; interruptEachPart?: boolean });
+  interruptForTest(b.interruptEachPart === true);
   if (b.cron) await backupCron(c.env, b.now ?? Date.now());
   const db = await database(c.env);
   let steps = 0;
@@ -605,6 +606,38 @@ app.post("/backups/drive", async (c) => {
     await stepBackups(c.env);
   }
   return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
+});
+// The lease of the running run: a claim, a save in the middle of a step,
+// a second claim (refused while the first step holds it), and a release.
+app.post("/backups/lease", async (c) => {
+  const db = await database(c.env);
+  // A backup started here takes no step (no waitUntil), so nothing races.
+  const id = (await db.prepare("SELECT id FROM backup_runs WHERE state = 'running' LIMIT 1").first<{ id: string }>())?.id ?? (await startBackup(c.env, { trigger: "manual", userId: null }));
+  const r = { id };
+  await db.prepare("UPDATE backup_runs SET lease_until = 0 WHERE id = ?").bind(r.id).run();
+  const first = await claimRun(c.env, r.id);
+  if (!first) return c.json({ error: "no first claim" }, 500);
+  await saveForTest(c.env, r.id, first);
+  const second = await claimRun(c.env, r.id);
+  await releaseRun(c.env, r.id, first);
+  const third = await claimRun(c.env, r.id);
+  if (third) await releaseRun(c.env, r.id, third);
+  return c.json({ runId: r.id, first: !!first, secondDuringStep: !!second, afterRelease: !!third });
+});
+// What a restore would find in this workspace, and a catalog record to add.
+app.get("/backups/emptiness", async (c) => c.json(await emptiness(c.env)));
+app.post("/backups/catalog-record", async (c) => {
+  const { name } = await c.req.json<{ name: string }>();
+  const db = await database(c.env);
+  await db.prepare("INSERT OR REPLACE INTO catalog_bundles (name, hash, version, recorded_at) VALUES (?, ?, '1.0.0', ?)").bind(name, `h-${name}`, new Date().toISOString()).run();
+  return c.json({ ok: true });
+});
+// Moves a run's start back, to reach its age limit.
+app.post("/backups/runs/:id/started", async (c) => {
+  const db = await database(c.env);
+  const { at } = await c.req.json<{ at: string }>();
+  await db.prepare("UPDATE backup_runs SET started_at = ? WHERE id = ?").bind(at, c.req.param("id")).run();
+  return c.json({ ok: true });
 });
 // The backup bucket's objects: names and sizes, one object's bytes, and a
 // put or delete to tamper with them or copy them to another deploy.

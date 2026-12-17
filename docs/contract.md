@@ -399,8 +399,9 @@ backup: {
 },
 ```
 
-- **Only the kernel calls them**, with `ctx.origin` `backup`, after an Owner approved this plugin as the destination (a `kernel.backup` ticket: the plugin, its version, the `target` and its `http.allowedHosts` as frozen). After that, scheduled backups, retention's deletes, a restore's reads and the monthly self-check call them without asking again. An upgrade that changes the allowed hosts, an uninstall, or a new target or plugin ends that approval until an Owner approves again.
+- **Only the kernel calls them**, with `ctx.origin` `backup`, after an Owner approved this plugin as the destination (a `kernel.backup` ticket: the plugin, its version, the `target` and its `http.allowedHosts` as frozen). After that, scheduled backups, retention's deletes, a restore's reads and the monthly self-check call them without asking again. The approval ends at once, and the Owners are told, when the plugin is uninstalled or upgraded (or rolled back) to a version that lists other allowed hosts or no longer holds `backup.destination`; a new target or plugin needs a new approval. Backups stop until an Owner approves again.
 - **`name`** is `<backup id>/manifest.json` or `<backup id>/part-NNNNNN.bin`. `target` is the place the Owner typed (a folder name, say); the plugin decides what it means. `data` is encrypted with a key the workspace does not hold; the plugin cannot read it.
+- **In these handlers `ctx.env` holds `HTTP` with `transfer` alone**: none of the plugin's other stubs, whatever its other scopes.
 - **`HTTP.transfer(request)`** works only inside these handlers: the gateway's checks (https, a host in `http.allowedHosts`, no redirect, the gateway's timeout, a connected credential in its header), a body of text or bytes up to 32 MiB, and the answer as text or, with `response: "bytes"`, as bytes. No ticket. Anywhere else it throws.
 - A part is at most about 9 MiB (filled to 4 MiB plus one record, a file slice being at most 5 MiB), and compressed before it is sealed, so one `put` stays well inside the 32 MiB of a transfer.
 

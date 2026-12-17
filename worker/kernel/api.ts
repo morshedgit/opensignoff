@@ -79,7 +79,7 @@ import { deleteContact, DeletionError, listDeletions } from "./deletion.ts";
 import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, saveThing, ThingError, type StoreActor } from "./things.ts";
 
 import { checkAddress, DncInputError, listRemovals, removeAddress } from "./do-not-contact.ts";
-import { BackupInputError, backupOverview, backupsAtDestination, createKey as createBackupKey, requestDestination, runView, setSettings, startBackup, startDryRun, startRestore, stepBackups } from "./backups.ts";
+import { BackupInputError, backupOverview, backupsAtDestination, createKey as createBackupKey, requestDestination, runView, setSettings, startBackup, startDryRun, startRestore, stepBackups, stopRun } from "./backups.ts";
 
 type Vars = { user: User; body: Record<string, unknown> };
 type C = Context<{ Bindings: KernelEnv; Variables: Vars }>;
@@ -1588,6 +1588,14 @@ route("GET", "/backups/runs/:id", OWNER, async (c) => {
   const r = await runView(c.env, c.req.param("id")!);
   return r ? c.json({ run: r }) : apiError(404, "backup.run_unknown", "No such backup run.");
 });
+// An Owner stops a run that is stuck or not wanted: it ends as failed, its
+// key wiped, as when a step fails.
+route("POST", "/backups/runs/:id/stop", OWNER, (c) =>
+  backupCall(c, async () => {
+    await stopRun(c.env, c.req.param("id")!, c.get("user").id);
+    return c.json({ run: await runView(c.env, c.req.param("id")!) });
+  }),
+);
 
 // `consent` is the decision a send relies on. `stops` (issue #218, for the
 // contact's page) is what else the page shows: the stop on record, with how

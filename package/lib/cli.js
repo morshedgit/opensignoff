@@ -68,6 +68,8 @@ Options for add:
   --email                  add the Cloudflare Email Service binding (OS_EMAIL), the
                            kernel's email channel. Needs Email Routing enabled and a
                            verified address on the account first; also for sync
+  --backup-bucket          add the backup bucket (OS_BACKUP_BUCKET, <instance>-backups),
+                           the built-in backup destination; also for sync
 
   --help, --version
 `;
@@ -75,7 +77,7 @@ Options for add:
 export function parseArgs(argv) {
   const o = { command: null, flags: {}, errors: [] };
   const valued = ["--subdomain", "--domain", "--public-origin", "--app-host", "--instance"];
-  const bool = ["--yes", "--no-create-db", "--no-secrets", "--declare-secrets", "--email", "--help", "-h", "--version", "-v"];
+  const bool = ["--yes", "--no-create-db", "--no-secrets", "--declare-secrets", "--email", "--backup-bucket", "--help", "-h", "--version", "-v"];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (valued.includes(a)) {
@@ -354,7 +356,7 @@ export async function runAdd(flags, io, pkgDir = PACKAGE_DIR) {
   if (!problems.length && !INSTANCE_PATTERN.test(instance ?? "")) problems.push(`The admin address ${appHost} gives no usable name for the database and Workflows.`);
   if (problems.length) return fail(out, problems);
 
-  const mergeOptions = { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd), email: flags.email === true };
+  const mergeOptions = { mode: "add", instance, appHost, publicOrigin: publicOrigin.replace(/\/$/, ""), declareSecrets: flags["declare-secrets"] === true, devVarsKeys: devVarsKeys(io.cwd), email: flags.email === true, backupBucket: flags["backup-bucket"] === true };
   let merged = mergeConfig(pre.text, required, mergeOptions);
   if (merged.problems.length) return fail(out, merged.problems);
   const astroEdit = editAstroConfig(pre.astro.text);
@@ -546,7 +548,7 @@ export async function runSync(flags, io, pkgDir = PACKAGE_DIR) {
   }
   const instance = siteInstance(cfg, required);
   if (!instance) return fail(out, [`${found.name} has no ${required.d1_databases[0].binding} database named "<instance>-db", so sync cannot tell the instance. Was add run here?`]);
-  const merged = mergeConfig(text, required, { mode: "sync", instance, email: flags.email === true });
+  const merged = mergeConfig(text, required, { mode: "sync", instance, email: flags.email === true, backupBucket: flags["backup-bucket"] === true });
   if (merged.problems.length) return fail(out, merged.problems);
   const installed = readJson(join(folder, "package.json")).version;
   out(`opensignoff sync: ${FOLDER}/ ${installed} -> ${version}\n`);

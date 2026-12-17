@@ -3013,6 +3013,53 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(m), /Only an Owner can see and change backups/);
   });
 
+  test("the backup destination card says where in plain words, with no binding name", () => {
+    const own = textContent(payloadView({ kind: "backup_destination", destination: "r2", plugin: null, version: null, target: "main", hosts: [] } as never));
+    assert.match(own, /This deploy's own backup storage/);
+    assert.doesNotMatch(own, /BACKUP_BUCKET|R2 bucket/);
+    const plugin = textContent(payloadView({ kind: "backup_destination", destination: "plugin", plugin: "drive-store", version: "1.0.0", target: "site-a", hosts: ["store.example.com"] } as never));
+    assert.match(plugin, /Plugin drive-store, version 1\.0\.0/);
+    assert.match(plugin, /store\.example\.com/);
+  });
+
+  test("Settings, Backups: a running run has Stop; a restore lists the people to invite; no binding names", async () => {
+    const stopped: string[] = [];
+    let running = true;
+    const run = (over: Record<string, unknown>) => ({ id: "r1", kind: "backup", backupId: "bk-1", trigger: "manual", state: "running", stage: "d1", parts: 1, bytes: 10, selfCheck: false, report: null, error: null, startedAt: "2026-12-16T03:00:00Z", finishedAt: null, ...over });
+    const client = clientFor("owner", {
+      getBackups: async () => ({
+        key: { set: true, createdAt: "2026-12-10T00:00:00Z" },
+        schedule: { enabled: false, frequency: "daily", day: 0, time: "03:00", timeZone: "UTC" },
+        retention: { daily: 7, weekly: 4, monthly: 12, yearly: 3 },
+        destination: null,
+        available: { r2: false, plugins: [] },
+        lastGood: null,
+        missedAt: null,
+        selfCheck: null,
+        runs: [
+          running ? run({}) : run({ state: "failed", error: "an Owner stopped it." }),
+          run({ id: "r0", kind: "restore", state: "done", report: { ok: true, recreate: ["x"], reinvite: [{ id: "u2", name: "Sam <i>", email: "sam@example.com", role: "staff" }] } }),
+        ],
+        backups: [],
+        changes: [],
+      }),
+      stopBackupRun: async (id: string) => {
+        stopped.push(id);
+        running = false;
+        return run({ state: "failed" });
+      },
+    });
+    const shell = new Shell(client, () => {}, FORMAT);
+    let page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-reinvite")), /Sam <i> \(sam@example\.com\), staff/);
+    assert.doesNotMatch(JSON.stringify(page), /BACKUP_BUCKET|R2 bucket/, "plain words, no binding names");
+    assert.match(textContent(page), /Whoever deploys opensignoff can add its own backup storage/);
+    await byId(page, "form-backup-stop-r1").on.submit!({});
+    assert.deepEqual(stopped, ["r1"]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.equal(findAll(page, (e) => e.attrs.id === "form-backup-stop-r1").length, 0, "no Stop once it ended");
+  });
+
   test("an approvable kind's sender field offers the senders the user may use (issue #258)", async () => {
     const kind = { name: "event-checkin.mail", title: "Mail", plural: "Mails", owner: "event-checkin", approval: { sender: "from" }, fields: [{ name: "subject", title: "Subject", type: "text" }, { name: "from", title: "From", type: "text" }] };
     const senders = [

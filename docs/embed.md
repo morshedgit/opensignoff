@@ -143,7 +143,10 @@ What is added, for the admin address `app.example.com` (instance `app-example-co
   "assets": { "binding": "ASSETS", "run_worker_first": true },   // section 6
   "worker_loaders": [{ "binding": "OS_LOADER" }],
   "d1_databases": [{ "binding": "OS_DB", "database_name": "app-example-com-db" }],
-  "r2_buckets": [{ "binding": "OS_FILES", "bucket_name": "app-example-com-files" }],   // the files (issue #262); R2 enabled on the account once
+  "r2_buckets": [
+    { "binding": "OS_FILES", "bucket_name": "app-example-com-files" },             // the files (issue #262); R2 enabled on the account once
+    { "binding": "OS_BACKUP_BUCKET", "bucket_name": "app-example-com-backups" }    // issue #351: only with --backup-bucket (below)
+  ],
   "durable_objects": { "bindings": [
     { "name": "OS_PLUGINS", "class_name": "PluginSupervisor" },
     { "name": "OS_APPROVAL_QUEUE", "class_name": "ApprovalQueue" }
@@ -170,6 +173,8 @@ What is added, for the admin address `app.example.com` (instance `app-example-co
 ```
 
 The email binding (issue #156, the kernel's email channel through Cloudflare Email Service) is written only with `add --email` or `sync --email`. Cloudflare's Wrangler configuration page (Email bindings) says: "Before you can bind an email address to your Worker, you need to enable Email Routing and have at least one verified email address." A site's deploy must not depend on that unasked, so without the flag the plan prints `send_email: not added (needs Email Routing enabled and a verified address; rerun with --email)` and the config gets nothing.
+
+The backup bucket (issue #351, the built-in backup destination, docs/kernel.md section 34) is written only with `add --backup-bucket` or `sync --backup-bucket`, like the email binding: backups are optional and can go to a destination plugin instead. With the flag the plan shows `+ r2_buckets: OS_BACKUP_BUCKET (<instance>-backups)` and the deploy creates the bucket in the site's account, as for the files bucket; without it the plan prints `r2_buckets: the backup bucket was not added (optional; rerun with --backup-bucket to keep backups in R2)`. An Owner then picks it in Settings, Backups and approves it once. Removing the entry restores the previous config; backups already in the bucket stay there.
 
 Durable Object lifecycle, following the site:
 
