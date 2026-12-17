@@ -17,7 +17,8 @@ import { CATALOG } from "./catalog-data.ts";
 import { installedState, type CatalogState } from "./catalog-state.ts";
 import { plugins, sha256, type KernelEnv } from "./env.ts";
 import { requestInstall, requestUpgrade, type RequestResult } from "./install.ts";
-import { installedPlugins } from "./registry.ts";
+import { installedPlugins, type RegistryEntry } from "./registry.ts";
+import { usedByOf, worksWithOf, type WorksWith } from "./uses.ts";
 import { database } from "./schema.ts";
 
 export type { CatalogState };
@@ -43,6 +44,11 @@ export type CatalogEntry = {
   blocked: string | null;
   // An install or upgrade of this plugin already waits for sign-off.
   waiting: boolean;
+  // Issue #349: the plugins its catalog version works with, and the plugins
+  // that use it: installed ones (by their installed manifest) and the
+  // catalog's others that are not installed.
+  uses: WorksWith[];
+  usedBy: { plugin: string; displayName: string; required: boolean; installed: boolean }[];
 };
 
 type Source = { name: string; bundle: Bundle; readme: string };
@@ -93,7 +99,25 @@ function upgradeProblem(installed: Bundle, next: Bundle, installedVersion: strin
 
 type Status = { entry: CatalogEntry; source: Source; hash: string; basedOn: string | null };
 
-async function status(env: KernelEnv, source: Source, installedNames: Set<string>, waiting: Set<string>): Promise<Status> {
+type Context = { installed: Set<string>; list: RegistryEntry[]; waiting: Set<string>; installs: Set<string> };
+
+// Issue #349: who uses `name`: the installed plugins by their installed
+// manifests, then the catalog's plugins that are not installed.
+function catalogUsedBy(name: string, c: Context): CatalogEntry["usedBy"] {
+  const installed = usedByOf(name, c.list).map((u) => ({ plugin: u.plugin, displayName: u.displayName, required: u.required, installed: true }));
+  const available = sources()
+    .filter((s) => !c.installed.has(s.name))
+    .flatMap((s) => {
+      const m = manifestOf(s.bundle);
+      return usedByOf(name, [{ name: s.name, displayName: m.displayName ?? s.name, manifest: m }]);
+    })
+    .map((u) => ({ plugin: u.plugin, displayName: u.displayName, required: u.required, installed: false }));
+  return [...installed, ...available];
+}
+
+async function status(env: KernelEnv, source: Source, c: Context): Promise<Status> {
+  const installedNames = c.installed;
+  const waiting = c.waiting;
   const m = manifestOf(source.bundle);
   const hash = await bundleHash(source.bundle);
   const icon = source.bundle["icon.svg"] !== undefined || source.bundle["icon.png"] !== undefined ? `/api/catalog/${source.name}/icon?v=${encodeURIComponent(m.version)}` : null;
@@ -115,6 +139,8 @@ async function status(env: KernelEnv, source: Source, installedNames: Set<string
     offer: "install",
     blocked: null,
     waiting: waiting.has(source.name),
+    uses: worksWithOf(m, c.list, c.installs),
+    usedBy: catalogUsedBy(source.name, c),
   };
   if (!installedNames.has(source.name)) return { entry, source, hash, basedOn: null };
   const sup = plugins(env, source.name);
@@ -135,17 +161,17 @@ async function status(env: KernelEnv, source: Source, installedNames: Set<string
   return { entry, source, hash, basedOn: entry.basedOn };
 }
 
-async function context(env: KernelEnv) {
+async function context(env: KernelEnv): Promise<Context> {
   const q = approvalQueue(env);
   const [list, installs, upgrades] = await Promise.all([installedPlugins(env), q.pendingPlugins("kernel.install"), q.pendingPlugins("kernel.upgrade")]);
-  return { installed: new Set(list.map((p) => p.name)), waiting: new Set([...installs, ...upgrades]) };
+  return { installed: new Set(list.map((p) => p.name)), list, waiting: new Set([...installs, ...upgrades]), installs: new Set(installs) };
 }
 
 // Every catalog plugin with what this workspace has of it.
 export async function catalogEntries(env: KernelEnv): Promise<CatalogEntry[]> {
   if (sources().length === 0) return [];
   const c = await context(env);
-  return Promise.all(sources().map(async (s) => (await status(env, s, c.installed, c.waiting)).entry));
+  return Promise.all(sources().map(async (s) => (await status(env, s, c)).entry));
 }
 
 export type CatalogRequest = RequestResult & { mode?: "install" | "upgrade" };
@@ -158,7 +184,7 @@ export async function requestFromCatalog(env: KernelEnv, name: string, opts: { k
   const source = catalogSource(name);
   if (!source) return { ok: false, status: 404, error: `the catalog has no plugin named ${name}` };
   const c = await context(env);
-  const s = await status(env, source, c.installed, c.waiting);
+  const s = await status(env, source, c);
   const e = s.entry;
   if (e.waiting) return { ok: false, status: 409, error: `an install or upgrade of ${name} already waits for sign-off in the approval inbox` };
   if (e.blocked) return { ok: false, status: 409, error: e.blocked };

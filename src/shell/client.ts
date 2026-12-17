@@ -28,7 +28,9 @@ export type PluginSummary = {
 
 // GET /api/plugins/:name/ui. `ui` is the plugin's ui.json as stored; the
 // shell validates it again before rendering. `scopes` are the manifest's.
-export type PluginUi = PluginSummary & { readonly ui: unknown; readonly scopes?: readonly string[] };
+// `worksWith` and `usedBy` (issue #349): the plugins it uses, and the
+// installed plugins that use it.
+export type PluginUi = PluginSummary & { readonly ui: unknown; readonly scopes?: readonly string[]; readonly worksWith?: readonly WorksWithEntry[]; readonly usedBy?: readonly UsedByEntry[] };
 
 // GET /api/plugins/:name/log (Owner): the plugin's run log, newest first.
 export type PluginLogLine = { readonly id: string; readonly at: string; readonly kind: string; readonly message: string; readonly data: unknown };
@@ -77,7 +79,9 @@ export type ApprovalPayload =
   // reads consent text from its own copy of contract/v0/scopes.json.
   // `keptData` (issue #166): a reinstall over the kept database of an
   // uninstalled plugin of the same name, and whether it restores it.
-  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel }
+  // `worksWith` (issue #349): the plugins its manifest uses, read while the
+  // ticket waits.
+  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; readonly worksWith?: readonly WorksWithEntry[] }
   // Kernel uninstall (issue #166). The live facts (pages, waiting sign-offs,
   // runs, keys) are present only while the ticket waits.
   | {
@@ -93,11 +97,39 @@ export type ApprovalPayload =
       // Issue #255: its active send approvals, which the uninstall ends.
       readonly activeSendApprovals?: number;
       readonly credentials?: readonly string[];
+      // Issue #349: the installed plugins that use it.
+      readonly usedBy?: readonly UsedByEntry[];
     }
   // `rollback` is set by the kernel when the update restores an earlier
   // version's code (MCP rollback_plugin). `newerMigrations` are the applied
   // migrations the restored code was not written for; they stay applied.
-  | { readonly kind: "plugin_upgrade"; readonly installed: BundleFiles; readonly next: BundleFiles; readonly rollback?: RollbackLabel; readonly sendApprovals?: { readonly stay: number; readonly end: number }; readonly catalog?: CatalogLabel };
+  // `worksWith` and `usesLosses` (issue #349): the plugins the new version
+  // uses, and what the installed plugins that use this one lose with it.
+  | {
+      readonly kind: "plugin_upgrade";
+      readonly installed: BundleFiles;
+      readonly next: BundleFiles;
+      readonly rollback?: RollbackLabel;
+      readonly sendApprovals?: { readonly stay: number; readonly end: number };
+      readonly catalog?: CatalogLabel;
+      readonly worksWith?: readonly WorksWithEntry[];
+      readonly usesLosses?: readonly UsesLossEntry[];
+    };
+
+// Issue #349: plugin dependencies, as the kernel reads them (worker/kernel/uses.ts).
+export type WorksWithEntry = {
+  readonly plugin: string;
+  readonly displayName: string | null;
+  readonly installed: boolean;
+  readonly version: string | null;
+  readonly required: boolean;
+  readonly kinds: readonly string[];
+  readonly events: readonly string[];
+  readonly catalog: boolean;
+  readonly waiting: boolean;
+};
+export type UsedByEntry = { readonly plugin: string; readonly displayName: string; readonly required: boolean; readonly kinds: readonly string[]; readonly events: readonly string[] };
+export type UsesLossEntry = UsedByEntry & { readonly fields: readonly { readonly kind: string; readonly field: string }[] };
 
 // The business name and address the email's footer carries.
 export type EmailBusiness = { readonly name: string; readonly address: string };
@@ -389,6 +421,9 @@ export type CatalogPlugin = {
   readonly offer: "install" | "upgrade" | null;
   readonly blocked: string | null;
   readonly waiting: boolean;
+  // Issue #349.
+  readonly uses: readonly WorksWithEntry[];
+  readonly usedBy: readonly { readonly plugin: string; readonly displayName: string; readonly required: boolean; readonly installed: boolean }[];
 };
 
 export type KeptDataInfo = { readonly name: string; readonly displayName: string; readonly version: string; readonly uninstalledAt: string; readonly deleteAfter: string; readonly uninstalledBy: string };

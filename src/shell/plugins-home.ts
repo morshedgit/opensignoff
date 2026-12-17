@@ -20,6 +20,7 @@ import { errorBox, errorMessage, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { pluginIcon } from "./icon.ts";
 import { pageHref } from "./plugin-view.ts";
+import { relationsLine } from "./approvals.ts";
 import { h, hOn, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
@@ -157,6 +158,8 @@ export class PluginsHome {
       ),
       h("p", {}, one(p.description)),
       state.detail ? h("p", { class: "muted", id: `catalog-detail-${p.name}` }, state.detail) : null,
+      // Issue #349: the plugins it works with, and the ones that use it.
+      relationsLine(`catalog-relations-${p.name}`, p.uses, p.usedBy),
       h(
         "details",
         { class: "catalog-scopes" },

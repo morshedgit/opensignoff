@@ -248,6 +248,21 @@ describe("a share item", () => {
     return { id, approvalId, url: link.url };
   }
 
+  test("after a withdrawal and a new yes, an old link stays dead; a shared file cannot be deleted from Media", async () => {
+    const s = await shared(SHARER);
+    const fileId = new URL(s.url).pathname.split(".")[1];
+    const busy = await A.post(`/files/${fileId}/delete`, {}, owner);
+    assert.equal(busy.status, 409, JSON.stringify(busy.body));
+    assert.match(JSON.stringify(busy.body), /share item/);
+    const w = await A.post(`/approvals/${s.approvalId}/withdraw`, {}, owner);
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+    const again = await ask(SHARER, s.id);
+    await decide(again, "approve");
+    assert.equal((await pub(pathOf(s.url))).status, 404, "the old approval's link");
+    const fresh = await stubOk(SHARER, "GATE", "shareLink", [s.id, fileId]);
+    assert.equal((await pub(pathOf(fresh.url))).status, 200);
+  });
+
   test("deleting the item, an uninstall and an upgrade that drops the share stop links given out", async () => {
     const del = await shared(SHARER);
     await stubOk(SHARER, "STORE", "delete", [`${SHARER}.doc`, del.id]);

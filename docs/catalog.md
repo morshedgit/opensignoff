@@ -59,6 +59,18 @@ The kernel refuses a request, with the reason shown on the tab and over MCP, whe
 
 The kernel never installs or upgrades a catalog plugin by itself. A newer catalog in a new release only changes the state to "Update available".
 
+### Plugins that work together (issue #349)
+
+A catalog plugin that uses another's kinds or events says so in its manifest's `uses` (docs/contract.md section 3), as any plugin must:
+
+| Plugin | Uses |
+|--------|------|
+| campaigns | templates (`templates.template`, required), segments (`segments.segment`, required) |
+| automations | templates (`templates.template`, required: a flow's emails are templates), landing-pages (`landing-pages.page`), segments (`segments.segment`), campaigns (`campaigns.campaign`) |
+| dark-look | campaigns, templates, automations, segments, landing-pages and media-library, the kinds and Home cards its layout places (optional) |
+
+The Catalog tab shows each plugin's "Works with" (installed or not, required or not) and "Used by" (the installed plugins, and the catalog's others that are not installed). Installing one whose required plugin is missing is allowed, so the order does not matter; its install card says so plainly and offers to request each missing catalog plugin too, each its own ticket. Uninstalling one that others use, and an update that removes what they use, say so on the card. `list_catalog` gives the same as `uses` and `usedBy`.
+
 ## 5. Proposing a plugin
 
 Open a pull request that adds `catalog/<name>/` with the files above. The review rules:
@@ -69,6 +81,7 @@ Open a pull request that adds `catalog/<name>/` with the files above. The review
 4. **The README** starts with `# <Display name>` and a paragraph on what the plugin does. It has a `## Permissions` section and a `## What it sends or publishes` section, which says what goes out and that it waits for a sign-off (or "Nothing").
 5. **Tests.** `catalog/<name>/tests/<name>.test.ts` checks that the bundle validates, that it previews in the sandbox (`preview_plugin`), that it installs from the catalog, and a few of its behaviours, including at least one refusal. `scripts/catalog-kit.ts` (`catalogTestKernel`) starts a kernel with the plugin installed through the catalog path. `npm test` runs these files.
 6. **Author.** `"author": { "name": "opensignoff catalog", "url": "https://github.com/morshedgit/opensignoff" }`.
-7. **Changing a catalog plugin:** raise its version, and only append migrations. Workspaces that installed it from the catalog then see "Update available". Workspaces that run their own version see the switch offer, or the reason it is refused.
+7. **Dependencies.** Every other plugin's kind or event it refers to is in `uses`, with `required: true` for one it cannot work without (the validator refuses a reference that is not listed, rule 2).
+8. **Changing a catalog plugin:** raise its version, and only append migrations. Workspaces that installed it from the catalog then see "Update available". Workspaces that run their own version see the switch offer, or the reason it is refused.
 
 `scripts/catalog.test.ts` checks rules 1 (generically), 2, 4, 5 and 6 for every folder.
