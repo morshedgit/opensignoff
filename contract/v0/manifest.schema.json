@@ -156,6 +156,12 @@
                 "type": "string",
                 "pattern": "^([!#$%&'*+.^_`|~0-9A-Za-z-]{1,32})?$"
               },
+              "kind": {
+                "description": "Added since 0.7 (issue #353). Omitted: the secret is sent in a header as connected. s3-sigv4: the Owner connects an access key id, a secret, a region and a service, and the gateway signs each request with AWS Signature Version 4 (S3 and S3-compatible storage). Not with header or scheme.",
+                "enum": [
+                  "s3-sigv4"
+                ]
+              },
               "oauth2": {
                 "description": "An OAuth 2.0 credential (added since 0.7, issue #352): the Owner connects a client id, client secret and refresh token; the gateway gets a short-lived access token from tokenUrl when it is missing, about to expire or refused with 401, and sends that. The plugin never sees any of them. clientAuth: how the client id and secret go to tokenUrl, in the form body (default) or as HTTP Basic.",
                 "type": "object",

@@ -27,7 +27,7 @@ import { catalogBundle, catalogTestKernel, type CatalogTestKernel } from "./cata
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const catalog = readCatalog();
-const NAMES = ["automations", "backup-google-drive", "campaigns", "dark-look", "forms", "landing-pages", "media-library", "segments", "site-hooks", "templates"];
+const NAMES = ["automations", "backup-google-drive", "backup-s3", "campaigns", "dark-look", "forms", "landing-pages", "media-library", "segments", "site-hooks", "templates"];
 
 describe("the catalog folder", () => {
   test("holds the catalog's plugins, one folder each, named as their manifest", () => {
@@ -57,7 +57,11 @@ describe("the catalog folder", () => {
     // Addresses only on example domains; no ids of a workspace's files,
     // things or contacts; web addresses only on hosts anyone may use
     // (public services such as Google's APIs and its developer consoles).
-    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|(www|oauth2)\.googleapis\.com|(developers|console\.cloud)\.google\.com|www\.w3\.org|github\.com)$/;
+    // Issue #353: the public S3-compatible storage services' own addresses:
+    // an account's host only as a wildcard (or the suffix written in text)
+    // or as the one made-up placeholder, never a real account; Amazon S3's
+    // and Filebase's shared regional endpoints.
+    const HOSTS = /^(127\.0\.0\.1|localhost|example\.(com|org|net|test)|[a-z0-9.-]*\.example\.com|(images\.)?unsplash\.com|(images\.)?pexels\.com|fonts\.(googleapis|gstatic)\.com|(www|oauth2)\.googleapis\.com|(developers|console\.cloud)\.google\.com|www\.w3\.org|github\.com|(\*\.|0123456789abcdef0123456789abcdef\.)?(eu\.)?r2\.cloudflarestorage\.com|(\*\.|s3\.us-west-004\.)?backblazeb2\.com|s3(\.[a-z]{2}-[a-z]+-\d)?\.amazonaws\.com|s3\.filebase\.(io|com))$/;
     for (const c of catalog) {
       const manifest = JSON.parse(c.bundle["manifest.json"]);
       assert.deepEqual(manifest.author, { name: "opensignoff catalog", url: "https://github.com/morshedgit/opensignoff" }, c.name);

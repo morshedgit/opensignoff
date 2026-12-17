@@ -25,6 +25,20 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   clientId: "Client id",
   clientSecret: "Client secret",
   refreshToken: "Refresh token",
+  // Issue #353: an access key the core signs with (kind s3-sigv4).
+  accessKeyId: "Access key id",
+  secretAccessKey: "Secret access key",
+  region: "Region",
+  service: "Service",
+};
+
+// Fields that are not secret, or have a usual value: shown as text with that
+// value already filled in, or hidden with it. Every other field is a
+// password input with no value.
+export const FIELD_INPUTS: Readonly<Record<string, { type: "text" | "hidden"; value?: string; hint?: string }>> = {
+  accessKeyId: { type: "text" },
+  region: { type: "text", value: "auto", hint: "auto for Cloudflare R2; the bucket's region elsewhere, such as us-west-004 or us-east-2." },
+  service: { type: "hidden", value: "s3" },
 };
 
 type FormState = { kind: "ok" | "error"; messages: string[]; values?: FormValues };
@@ -229,7 +243,15 @@ export class PluginView {
     const st = this.#keysStatus;
     const field = (cred: string, f: string) => {
       const id = `f-key-${cred}-${f}`;
-      return h("div", { class: "field" }, h("label", { for: id }, FIELD_LABELS[f] ?? f), h("input", { id, name: f, type: "password", required: true, autocomplete: "off" }));
+      const shape = FIELD_INPUTS[f];
+      if (shape?.type === "hidden") return h("input", { id, name: f, type: "hidden", value: shape.value ?? "" });
+      return h(
+        "div",
+        { class: "field" },
+        h("label", { for: id }, FIELD_LABELS[f] ?? f),
+        h("input", { id, name: f, type: shape?.type ?? "password", required: true, autocomplete: "off", ...(shape?.value !== undefined ? { value: shape.value } : {}) }),
+        shape?.hint ? h("small", { class: "muted" }, shape.hint) : null,
+      );
     };
     return h(
       "section",
