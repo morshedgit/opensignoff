@@ -216,6 +216,8 @@ export class InboundInputError extends Error {}
 export function labelProblem(label: unknown): string | null {
   if (typeof label !== "string" || label.trim() === "" || label.length > LABEL_MAX_CHARS || label.trim() !== label) return `A label is 1 to ${LABEL_MAX_CHARS} characters, with no spaces at either end.`;
   if (hasHidden(label)) return "A label cannot hold line breaks or hidden characters.";
+  // Issue #361: the label a call from the site's own code carries.
+  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code in the same deploy. Choose another label.`;
   return null;
 }
 
@@ -582,19 +584,22 @@ export async function callInbound(env: KernelEnv, plugin: string, path: string, 
 async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: JsonValue | undefined, options: CallInboundOptions): Promise<Response> {
   const method = options.method ?? "POST";
   if (method !== "GET" && method !== "POST") return refuse("method_not_allowed", { allow: "GET, POST" });
-  if (typeof plugin !== "string" || typeof path !== "string" || (path !== "" && !path.startsWith("/"))) return refuse("not_found");
+  if (typeof plugin !== "string" || typeof path !== "string") return refuse("not_found");
+  // As on a key call: printable ASCII, 1 to 100 characters.
+  const idem = options.idempotencyKey;
+  if (idem !== undefined && (typeof idem !== "string" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse("bad_request");
   // The same address check as a call over HTTP, on a request made here from
-  // only what the caller gave.
+  // only what the caller gave. "contact-form" and "/contact-form" are the same.
   let url: URL;
   try {
-    url = new URL(`${INBOUND_PATH}${plugin}${path}`, "https://same-deploy.invalid");
+    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
   } catch {
     return refuse("not_found");
   }
   const target = inboundTarget(url.pathname);
   if (!target || target.plugin !== plugin) return refuse("not_found");
   const headers: Record<string, string> = {};
-  if (options.idempotencyKey !== undefined) headers["idempotency-key"] = options.idempotencyKey;
+  if (idem !== undefined) headers["idempotency-key"] = idem;
   const hasBody = method === "POST" && body !== undefined && body !== null;
   if (hasBody) headers["content-type"] = "application/json";
   try {

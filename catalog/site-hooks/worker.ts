@@ -525,7 +525,7 @@ export default {
 
     async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {
       return {
-        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. Then an Owner makes a key under Plugins, Site hooks, Calls from outside for your site.</p></div>`,
+        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. When opensignoff is installed in your site, its own code needs no key; another server needs a key an Owner makes under Plugins, Site hooks, Calls from outside.</p></div>`,
       };
     },
   },

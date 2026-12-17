@@ -681,7 +681,22 @@ describe("a call from code in the same deploy (issue #361)", () => {
     const keyed = await call(`/_os/h/${name}/pay`, postJson(key.secret, { amount: 5 }, { "idempotency-key": "site-order-1" }));
     assert.equal(keyed.status, 201);
     assert.equal(keyed.headers["idempotent-replayed"], undefined);
-    assert.equal((await sameDeploy(name, "/pay", {}, { idempotencyKey: "x".repeat(101) })).status, 400);
+    for (const bad of ["x".repeat(101), "", "line\nbreak", "café"]) assert.equal((await sameDeploy(name, "/pay", {}, { idempotencyKey: bad })).status, 400, JSON.stringify(bad));
+    assert.equal((await runs(name)).n, before + 2, "a refused idempotency key runs nothing");
+  });
+
+  test("a path without its leading slash is the same address", async () => {
+    const r = await sameDeploy(name, "contact-form?ref=footer", { a: 1 });
+    assert.equal(r.status, 201, JSON.stringify(r));
+    assert.equal(r.body.got.path, "/contact-form");
+    assert.deepEqual(r.body.got.query, { ref: "footer" });
+  });
+
+  test("negative: an Owner cannot name a key same-deploy", async () => {
+    for (const label of ["same-deploy", "Same-Deploy"]) {
+      const r = await A.post(`/plugins/${name}/inbound/keys`, { label }, owner);
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+    }
   });
 
   test("negative: the request's bounds, the address and an undeclared or unknown plugin still refuse, and nothing runs", async () => {
@@ -694,8 +709,8 @@ describe("a call from code in the same deploy (issue #361)", () => {
       ["51 names", sameDeploy(name, "/size", wide), 400],
       ["too deep", sameDeploy(name, "/size", deep), 400],
       ["51 query names", sameDeploy(name, `/size?${Array.from({ length: 51 }, (_, i) => `q${i}=1`).join("&")}`), 400],
-      ["a path without a slash", sameDeploy(name, "size"), 404],
       ["a path that leaves the plugin", sameDeploy(name, "/../other"), 404],
+      ["a path without a slash that leaves the plugin", sameDeploy(name, "../other"), 404],
       ["an invalid plugin name", sameDeploy("Not A Name", "/x"), 404],
       ["not installed", sameDeploy(uniqueName(), "/x"), 404],
       ["PUT", sameDeploy(name, "/x", null, { method: "PUT" as "GET" }), 405],
