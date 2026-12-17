@@ -71,6 +71,9 @@ export default {
     async "crm.contact.tagged"(event: any, ctx: any) {
       ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
     },
+    async "crm.contact.field_changed"(event: any, ctx: any) {
+      ctx.sql.exec("INSERT INTO seen (payload) VALUES (?)", JSON.stringify({ type: event.type, payload: event.payload }));
+    },
   },
 };
 `;
@@ -78,7 +81,7 @@ export default {
 before(async () => {
   t = await catalogTestKernel("site-hooks", { vars: { PUBLIC_ORIGIN: "https://example.com" } });
   await t.installFromCatalog();
-  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received", "crm.contact.tagged"] }, uses: [{ plugin: "site-hooks", events: ["site-hooks.received"] }], actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
+  await t.install(bundle({ name: LISTENER, scopes: ["crm.contacts.read", "events.subscribe"], events: { subscribes: ["site-hooks.received", "crm.contact.tagged", "crm.contact.field_changed"] }, uses: [{ plugin: "site-hooks", events: ["site-hooks.received"] }], actions: ["seen"], worker: LISTENER_WORKER, migrations: ["CREATE TABLE seen (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);"] }));
   const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
   assert.equal(k.status, 201, JSON.stringify(k.body));
   key = k.body.secret;
@@ -211,6 +214,22 @@ describe("site-hooks: a call with a key", () => {
       assert.ok(!(await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === id), id);
       assert.ok((await heard()).some((e) => e.type === "site-hooks.received" && e.payload.contactId === id && e.payload.emailTyped === false), id);
     }
+  });
+
+  test("negative: a phone-only call to a known contact with no name changes nothing and raises no crm.contact.field_changed", async () => {
+    const known = await t.saveContact({ email: "no.name@example.com", phone: "+12025550186" });
+    const before = (await t.contact(known)).contact;
+    const r = await keyed("/download-request", { tel: "+12025550186", name: "Given Name", company: "Example Co" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.contactId, known);
+    // A later typed email is tagged: once its event arrived, an earlier field change would have too.
+    const typed = await keyed("/download-request", { your_email: "fills.name@example.com", tel: "+12025550187" });
+    await t.until("the typed call's tag event", async () => (await heard()).some((e) => e.type === "crm.contact.tagged" && e.payload.contactId === typed.json.contactId));
+    const after = (await t.contact(known)).contact;
+    assert.equal(after.name, before.name);
+    assert.deepEqual(after.tags, before.tags);
+    assert.equal(after.updatedAt, before.updatedAt);
+    assert.ok(!(await heard()).some((e) => e.type === "crm.contact.field_changed" && e.payload.contactId === known));
   });
 
   test("negative: an email or phone of the wrong shape is refused before any lookup", async () => {
