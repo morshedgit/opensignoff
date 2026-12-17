@@ -24,7 +24,7 @@
     "emits": [
       {
         "type": "site-hooks.received",
-        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped whether the person typed an email address: email them only when it is true.",
+        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): the kernel emails no one because of it.",
         "payloadSchema": {
           "type": "object",
           "required": [

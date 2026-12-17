@@ -360,7 +360,7 @@ export default {
         ),
         fold(
           "Event for automations",
-          `<p>Each call emits this event. The Automations plugin starts on it by trigger name, only for people who typed their email unless the automation says otherwise. Any other plugin that listens for it can tell hooks apart by trigger, and should email the person only when emailTyped is true (they typed an email address).</p>` +
+          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation's other steps still run. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +
             pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),
         ),
         fold("Example call", `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>`),

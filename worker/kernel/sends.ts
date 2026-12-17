@@ -730,7 +730,7 @@ const saysNotTyped = (e: ChainEvent): boolean => {
 };
 // The reason no email may go to `address` because of `ev`, or null.
 async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Promise<string | null> {
-  if (saysNotTyped(ev)) return NOT_TYPED_EVENT(ev.type);
+  if (ev.type !== FORM_SENT_EVENT && saysNotTyped(ev)) return NOT_TYPED_EVENT(ev.type);
   const root = ev.root_id === ev.id ? ev : await db.prepare("SELECT id, type, payload, root_id FROM events WHERE id = ?").bind(ev.root_id).first<ChainEvent>();
   if (!root) return NOT_TYPED;
   if (root.type === FORM_SENT_EVENT) return typedAddress(JSON.parse(root.payload)) !== address ? NOT_TYPED : null;
