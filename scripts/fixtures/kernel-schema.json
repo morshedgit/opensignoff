@@ -189,6 +189,21 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE backup_destination(id INTEGER PRIMARY KEY CHECK(id = 1),kind TEXT NOT NULL CHECK(kind IN('r2','plugin')),plugin TEXT,target TEXT NOT NULL,hosts TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('pending','active')),approval_id TEXT,requested_by TEXT NOT NULL,requested_at TEXT NOT NULL,approved_at TEXT)"
  },
+ "backup_destination_next": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["kind", "TEXT", 1, null, 0, 0],
+   ["plugin", "TEXT", 0, null, 0, 0],
+   ["target", "TEXT", 1, null, 0, 0],
+   ["hosts", "TEXT", 1, null, 0, 0],
+   ["approval_id", "TEXT", 1, null, 0, 0],
+   ["requested_by", "TEXT", 1, null, 0, 0],
+   ["requested_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE backup_destination_next(id INTEGER PRIMARY KEY CHECK(id = 1),kind TEXT NOT NULL CHECK(kind IN('r2','plugin')),plugin TEXT,target TEXT NOT NULL,hosts TEXT NOT NULL,approval_id TEXT NOT NULL,requested_by TEXT NOT NULL,requested_at TEXT NOT NULL)"
+ },
  "backup_runs": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],
@@ -210,7 +225,8 @@
    ["finished_at", "TEXT", 0, null, 0, 0],
    ["lease_until", "INTEGER", 1, "0", 0, 0],
    ["lease", "TEXT", 0, null, 0, 0],
-   ["cleaned", "INTEGER", 1, "0", 0, 0]
+   ["cleaned", "INTEGER", 1, "0", 0, 0],
+   ["place", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -236,7 +252,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE backup_runs(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN('backup','dryrun','restore')),backup_id TEXT NOT NULL,trigger TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('running','done','failed')),phase TEXT NOT NULL,cursor TEXT NOT NULL,tallies TEXT NOT NULL,parts TEXT NOT NULL,data_key TEXT,selfcheck INTEGER NOT NULL DEFAULT 0,report TEXT,error TEXT,started_by TEXT,started_at TEXT NOT NULL,updated_at TEXT NOT NULL,finished_at TEXT,lease_until INTEGER NOT NULL DEFAULT 0,lease TEXT,cleaned INTEGER NOT NULL DEFAULT 0)"
+  "sql": "CREATE TABLE backup_runs(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN('backup','dryrun','restore')),backup_id TEXT NOT NULL,trigger TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('running','done','failed')),phase TEXT NOT NULL,cursor TEXT NOT NULL,tallies TEXT NOT NULL,parts TEXT NOT NULL,data_key TEXT,selfcheck INTEGER NOT NULL DEFAULT 0,report TEXT,error TEXT,started_by TEXT,started_at TEXT NOT NULL,updated_at TEXT NOT NULL,finished_at TEXT,lease_until INTEGER NOT NULL DEFAULT 0,lease TEXT,cleaned INTEGER NOT NULL DEFAULT 0,place TEXT)"
  },
  "backup_settings": {
   "columns": [
@@ -278,7 +294,8 @@
    ["destination", "TEXT", 1, null, 0, 0],
    ["state", "TEXT", 1, null, 0, 0],
    ["verified", "INTEGER", 1, "0", 0, 0],
-   ["deleted_at", "TEXT", 0, null, 0, 0]
+   ["deleted_at", "TEXT", 0, null, 0, 0],
+   ["place", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -293,7 +310,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE backups(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,finished_at TEXT NOT NULL,trigger TEXT NOT NULL,parts INTEGER NOT NULL,bytes INTEGER NOT NULL,destination TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('kept','deleted')),verified INTEGER NOT NULL DEFAULT 0,deleted_at TEXT)"
+  "sql": "CREATE TABLE backups(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,finished_at TEXT NOT NULL,trigger TEXT NOT NULL,parts INTEGER NOT NULL,bytes INTEGER NOT NULL,destination TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('kept','deleted')),verified INTEGER NOT NULL DEFAULT 0,deleted_at TEXT,place TEXT)"
  },
  "business_identity": {
   "columns": [

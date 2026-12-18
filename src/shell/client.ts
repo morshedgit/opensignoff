@@ -253,14 +253,31 @@ export type BackupReport = {
   readonly files?: { readonly included: boolean; readonly missing: number };
 };
 export type BackupFrequency = "daily" | "weekly" | "monthly";
+export type BackupNextPlace = {
+  readonly kind: "r2" | "plugin";
+  readonly plugin: string | null;
+  readonly target: string;
+  readonly hosts: readonly string[];
+  readonly approvalId: string;
+  readonly requestedAt: string;
+  readonly state: "pending" | "approved" | "rejected" | "changes_requested" | "withdrawn" | "expired" | "failed";
+  readonly reason: string | null;
+};
 export type BackupOverview = {
   readonly key: { readonly set: boolean; readonly createdAt: string | null };
   readonly schedule: { readonly enabled: boolean; readonly frequency: BackupFrequency; readonly day: number; readonly time: string; readonly timeZone: string };
   // Issue #351: whether a backup holds the files' contents (default on).
   readonly includeFiles?: boolean;
   readonly retention: { readonly daily: number; readonly weekly: number; readonly monthly: number; readonly yearly: number };
-  readonly destination: { readonly kind: "r2" | "plugin"; readonly plugin: string | null; readonly target: string; readonly hosts: readonly string[]; readonly state: "pending" | "active"; readonly approvalId: string | null; readonly approvedAt: string | null } | null;
-  readonly available: { readonly r2: boolean; readonly plugins: readonly { readonly name: string; readonly displayName: string; readonly version: string; readonly hosts: readonly string[] }[] };
+  // The approved place, or one whose approval ended (its plugin changed or
+  // was removed).
+  readonly destination: { readonly kind: "r2" | "plugin"; readonly plugin: string | null; readonly target: string; readonly hosts: readonly string[]; readonly state: "active" | "ended"; readonly approvalId: string | null; readonly approvedAt: string | null } | null;
+  // Issue #366: the place asked for since, kept apart until it is approved,
+  // and where its ticket stands; `reason` when an approval could not be
+  // applied.
+  readonly next?: BackupNextPlace | null;
+  // Issue #366: `placeLabel` and `placeExample`, how a plugin names its place.
+  readonly available: { readonly r2: boolean; readonly plugins: readonly { readonly name: string; readonly displayName: string; readonly version: string; readonly hosts: readonly string[]; readonly placeLabel?: string | null; readonly placeExample?: string | null }[] };
   readonly lastGood: { readonly id: string; readonly finishedAt: string; readonly parts: number; readonly bytes: number } | null;
   readonly missedAt: string | null;
   readonly selfCheck: { readonly at: string; readonly backupId: string; readonly ok: boolean; readonly message: string } | null;
