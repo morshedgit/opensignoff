@@ -1,9 +1,10 @@
 // `npm run setup` (issue #384): install or update opensignoff on your own
 // Cloudflare account with one command (docs/deploy.md section 5).
 //
-//   npm run setup               log in if needed, pick the domain (first run
-//                               only), set the secrets that are missing,
-//                               deploy, check the hosts
+//   npm run setup               log in if needed, ask the hosts, the Worker
+//                               name and email (first run only), set the
+//                               secrets that are missing, deploy, check
+//                               the hosts
 //   npm run setup -- --dry-run  no Cloudflare call at all: needs
 //                               deploy.local.json; builds and bundles only
 //
@@ -14,12 +15,19 @@
 //      account's zones and suggests crm.<zone> and go.<zone>, never the zone
 //      itself or www, and never a host that already resolves (Wrangler
 //      replaces an existing record without asking when stdout is not a TTY);
-//      with no zone, <instance>.<subdomain>.workers.dev.
-//      Writes deploy.local.json. A re-run asks nothing.
-//   3. `wrangler secret list`: VAULT_KEY and SETUP_TOKEN are generated here
-//      and piped into `wrangler secret put` only when missing; SETUP_TOKEN is
-//      printed once, with a pause to save it. Existing secrets are never replaced. Any answer other
-//      than a list or "Worker not found" stops before anything is set.
+//      with no zone, <instance>.<subdomain>.workers.dev. Then the Worker
+//      name (issue #398), suggested from the app host (crm.example.com:
+//      example-crm) and never one the account already has, and whether to
+//      send email through Cloudflare Email Service. Writes deploy.local.json
+//      once (instance, hosts, email). A re-run asks nothing: keys already in
+//      the file win, and a file with hosts and no instance stays opensignoff.
+//   3. `wrangler secret list`: only the missing secrets are set, piped into
+//      `wrangler secret put`. A missing VAULT_KEY is asked for (hidden; paste
+//      the old install's key to move, Enter for a new one); SETUP_TOKEN is
+//      generated. Each value set is shown once, then a pause to save them
+//      (Ctrl+C there does not stop setup). Existing secrets are never
+//      replaced. Any answer other than a list or "Worker not found" stops
+//      before anything is set.
 //   4. scripts/deploy.ts with the shell build only (no test suite): the same
 //      checks and `wrangler deploy`. Wrangler creates the D1 database and the
 //      R2 bucket by name when they are missing.
@@ -31,18 +39,22 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { deploy, type DeployArgs } from "./deploy.ts";
-import { checkLocalConfig, DEFAULT_INSTANCE, LOCAL_CONFIG, readLocalConfig, REQUIRED_SECRETS, ROOT, WORKERS_DEV, type LocalConfig } from "./predeploy-check.ts";
+import { checkLocalConfig, DEFAULT_INSTANCE, INSTANCE_PATTERN, LOCAL_CONFIG, readLocalConfig, REQUIRED_SECRETS, ROOT, WORKERS_DEV, type LocalConfig } from "./predeploy-check.ts";
 
 export type WranglerResult = { status: number | null; stdout: string; stderr: string };
 export type Auth = { token: string } | { key: string; email: string };
 export type ApiAnswer = { success?: boolean; result?: unknown; errors?: { code?: number; message?: string }[] };
+
+// `hidden`: nothing typed is shown (a vault key). `pause`: the wait to save
+// the secrets, where Ctrl+C (pressed to copy) must not stop setup.
+export type AskOptions = { hidden?: boolean; pause?: boolean };
 
 export type SetupIo = {
   // `capture`: stdout and stderr returned apart, nothing shown. `input`: piped to
   // stdin (secret values; never in argv). Otherwise the terminal is inherited.
   wrangler: (argv: string[], opts?: { capture?: boolean; input?: string }) => WranglerResult;
   api: (path: string, auth: Auth) => Promise<ApiAnswer>;
-  ask: (question: string) => Promise<string>;
+  ask: (question: string, opts?: AskOptions) => Promise<string>;
   log: (line: string) => void;
   deploy: (args: DeployArgs & { buildOnly: true }) => Promise<void>;
   status: (url: string) => Promise<number>;
@@ -71,9 +83,39 @@ export function jsonFrom(out: string): unknown {
   }
 }
 
+// The app host's first label, also the Worker name suggested on workers.dev.
+const APP_LABEL = "crm";
+
 // The two hosts suggested under a zone: never the zone itself or its www.
 export function suggestHosts(zone: string): { appDomain: string; publicDomain: string } {
-  return { appDomain: `crm.${zone}`, publicDomain: `go.${zone}` };
+  return { appDomain: `${APP_LABEL}.${zone}`, publicDomain: `go.${zone}` };
+}
+
+// The Worker name suggested for an app host: its domain's first label, then
+// its own (crm.example.com: example-crm), or null when that is no instance
+// name (deploy.local.json's rule).
+export function suggestInstance(appDomain: string): string | null {
+  const [own, domain] = appDomain.split(".");
+  const name = `${domain}-${own}`.replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 40).replace(/-+$/, "");
+  return INSTANCE_PATTERN.test(name) ? name : null;
+}
+
+// What the kernel accepts as VAULT_KEY (worker/kernel/vault.ts): base64 of
+// 32 bytes.
+export function isVaultKey(value: string): boolean {
+  return /^[A-Za-z0-9+/]{43}=$/.test(value) && Buffer.from(value, "base64").length === 32;
+}
+
+// Keys typed with no echo: what was typed so far, read up to Enter or Ctrl+C.
+// Backspace removes one character; other control keys are ignored.
+export function typeKeys(typed: string, chunk: string): { typed: string; enter?: true; ctrlC?: true } {
+  for (const ch of chunk) {
+    if (ch === "\r" || ch === "\n") return { typed, enter: true };
+    if (ch === "\u0003") return { typed, ctrlC: true };
+    if (ch === "\b" || ch === "\u007f") typed = typed.slice(0, -1);
+    else if (ch >= " ") typed += ch;
+  }
+  return { typed };
 }
 
 // Which required secrets the Worker lacks, from `wrangler secret list`.
@@ -106,15 +148,38 @@ async function chooseAccount(io: SetupIo, accounts: { id: string; name: string }
   }
 }
 
-// The hosts for a first install, asked once (issue #382's rules: never the
-// zone itself or www, the same checks as deploy.local.json).
-export async function chooseHosts(io: SetupIo, zones: string[], workersSubdomain: string | null, instance: string): Promise<LocalConfig> {
-  if (!zones.length) {
-    if (!workersSubdomain) stop("this account has no domain and no workers.dev subdomain yet. Add a domain to Cloudflare, or open Workers & Pages in the dashboard once to pick a workers.dev subdomain, then run npm run setup again.");
-    const appDomain = `${instance}.${workersSubdomain}.workers.dev`;
-    io.log(`No domain on this account: installing at ${appDomain}. Public pages need a domain of your own; add one to Cloudflare later and put it in ${LOCAL_CONFIG}.`);
-    return { appDomain };
+// The Worker name for a first install (issue #398): Enter takes the
+// suggestion. A name the account already has is refused: the secrets and the
+// deploy would take that Worker over.
+export async function chooseInstance(io: SetupIo, workers: string[], suggestion: string | null): Promise<string> {
+  let offer = suggestion;
+  if (offer && workers.includes(offer)) {
+    io.log(`A Worker named ${offer} already exists on this account.`);
+    offer = null;
   }
+  for (;;) {
+    const name = (await io.ask(offer ? `Worker name for this install? [${offer}] ` : "Worker name for this install (such as example-crm)? ")).trim().toLowerCase() || offer;
+    if (!name) continue;
+    if (!INSTANCE_PATTERN.test(name)) io.log("  Use 1 to 40 lower-case letters, digits and hyphens, starting with a letter.");
+    else if (workers.includes(name)) io.log(`  A Worker named ${name} already exists on this account; setup would take it over. Choose another name. If that Worker is this install, put "instance": "${name}" in ${LOCAL_CONFIG} and run npm run setup again.`);
+    else return name;
+  }
+}
+
+// A missing VAULT_KEY: an old install's key, pasted to move its workspace
+// here (a backup needs the same key), or a new one.
+async function chooseVaultKey(io: SetupIo): Promise<string> {
+  for (;;) {
+    const key = (await io.ask("Moving from another install? Paste its vault key, or press Enter for a new one: ", { hidden: true })).trim();
+    if (!key) return secretValue("VAULT_KEY");
+    if (isVaultKey(key)) return key;
+    io.log("  That is not a vault key (base64 of 32 bytes). Paste it again, or press Enter for a new one.");
+  }
+}
+
+// The hosts for a first install under a zone, asked once (issue #382's
+// rules: never the zone itself or www, the same checks as deploy.local.json).
+export async function chooseHosts(io: SetupIo, zones: string[]): Promise<LocalConfig> {
   let zone = zones[0];
   if (zones.length > 1) {
     zones.forEach((z, i) => io.log(`  ${i + 1}) ${z}`));
@@ -174,7 +239,6 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
   const read = readLocalConfig(io.localPath);
   if (read.problems.length) stop(read.problems.join("\n  "));
   let local: LocalConfig = read.config ?? {};
-  const instance = local.instance ?? DEFAULT_INSTANCE;
 
   if (opts.dryRun) {
     if (!local.appDomain) stop(`--dry-run makes no Cloudflare call, so it needs ${LOCAL_CONFIG} with appDomain (such as { "appDomain": "crm.example.com", "publicDomain": "go.example.com" }).`);
@@ -202,14 +266,31 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
     const r2 = await io.api(`/accounts/${accountId}/r2/buckets?per_page=1`, auth);
     if (r2.errors?.some((e) => e.code === 10042 || /enable R2/i.test(e.message ?? ""))) stop("R2 is not enabled on this account. In the Cloudflare dashboard open R2 Object Storage and enable it once, then run npm run setup again.");
 
-    // 2. The hosts, first run only.
+    // 2. The hosts, the Worker name and email, first run only.
     if (!local.appDomain) {
       const z = await io.api(`/zones?account.id=${accountId}&status=active&per_page=50`, auth);
       if (!z.success) stop("could not list the domains on this Cloudflare account.");
       const zones = ((z.result as { name: string }[]) ?? []).map((r) => r.name).sort();
       const sub = zones.length ? null : (((await io.api(`/accounts/${accountId}/workers/subdomain`, auth)).result as { subdomain?: string } | undefined)?.subdomain ?? null);
-      const hosts = await chooseHosts(io, zones, sub, instance);
-      const next = { ...local, ...hosts };
+      if (!zones.length && !sub) stop("this account has no domain and no workers.dev subdomain yet. Add a domain to Cloudflare, or open Workers & Pages in the dashboard once to pick a workers.dev subdomain, then run npm run setup again.");
+      const name = async (suggestion: string | null) => {
+        if (local.instance) return local.instance;
+        const w = await io.api(`/accounts/${accountId}/workers/scripts`, auth);
+        if (!w.success || !Array.isArray(w.result)) stop("could not list the Workers on this Cloudflare account, so the name could not be checked.");
+        return chooseInstance(io, (w.result as { id?: string }[]).map((s) => String(s.id)), suggestion);
+      };
+      let hosts: LocalConfig;
+      let instance: string;
+      if (zones.length) {
+        hosts = await chooseHosts(io, zones);
+        instance = await name(suggestInstance(hosts.appDomain!));
+      } else {
+        instance = await name(APP_LABEL);
+        hosts = { appDomain: `${instance}.${sub}.workers.dev` };
+        io.log(`No domain on this account: installing at ${hosts.appDomain}. Public pages need a domain of your own; add one to Cloudflare later and put it in ${LOCAL_CONFIG}.`);
+      }
+      const email = local.email ?? /^y(es)?$/i.test((await io.ask("Send email through Cloudflare Email Service (needs Email Routing on; docs/deploy.md section 5, step 10)? [y/N] ")).trim());
+      const next: LocalConfig = { instance, ...hosts, email, ...local };
       const { problems } = checkLocalConfig(next);
       if (problems.length) stop(problems.join("\n  "));
       writeFileSync(io.localPath, JSON.stringify(next, null, 2) + "\n");
@@ -218,24 +299,29 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
     }
   }
 
+  const instance = local.instance ?? DEFAULT_INSTANCE;
   const workersDev = WORKERS_DEV.test(local.appDomain!);
   const newWorker = instance !== DEFAULT_INSTANCE;
   let setupToken = false; // set on this run
 
-  // 3. Secrets: only the missing ones, never a replacement.
+  // 3. Secrets: only the missing ones, never a replacement. Each is shown
+  // once as soon as it is set, so a stop after it still leaves it shown.
   if (!opts.dryRun) {
     const missing = missingSecrets(io.wrangler(["secret", "list", "--format", "json", "--name", instance], { capture: true }), instance);
     if (!missing) stop(`could not list the secrets of the Worker "${instance}", so none was set. Check the login (npx wrangler whoami) and run npm run setup again.`);
-    for (const name of missing) {
-      const value = secretValue(name);
+    const values = new Map<string, string>();
+    for (const name of missing) values.set(name, name === "VAULT_KEY" ? await chooseVaultKey(io) : secretValue(name));
+    if (missing.length) io.log("");
+    for (const [name, value] of values) {
       if (io.wrangler(["secret", "put", name, "--name", instance], { input: value }).status !== 0) stop(`could not set ${name}.`);
-      if (name === "SETUP_TOKEN") {
-        setupToken = true;
-        io.log(`\nSETUP_TOKEN: ${value}\nSave it in your password manager now. It creates the first Owner and recovers an Owner's sign-in; it is not shown again.`);
-        await io.ask("Saved it? Press Enter to deploy. ");
-      }
+      io.log(`${name}: ${value}`);
+      if (name === "SETUP_TOKEN") setupToken = true;
     }
-    if (!missing.length) io.log("Secrets already set; kept.");
+    if (missing.length) {
+      io.log("Save these in your password manager now; they are not shown again. SETUP_TOKEN creates the first Owner and recovers an Owner's sign-in. VAULT_KEY moves this workspace to another install: paste it when that install's setup asks.");
+      io.log("To copy: select the text with the mouse (Git Bash copies what you select), or select it and press Ctrl+Insert. Ctrl+C does not stop setup here.");
+      await io.ask("Saved? Press Enter to deploy. ", { pause: true });
+    } else io.log("Secrets already set; kept.");
   }
 
   // 4. Deploy.
@@ -247,6 +333,45 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
   io.log(`\nopensignoff is at https://${local.appDomain}/`);
   if (!setupToken) io.log("Updated. Your data and secrets were kept.");
   io.log(`If you have not created the first Owner yet: https://${local.appDomain}/#/setup with your SETUP_TOKEN.`);
+}
+
+// One line, the terminal echoing. Closed after each answer, so Wrangler gets
+// the terminal back.
+async function readLine(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+// A terminal in raw mode: nothing echoed, and Ctrl+C arrives as a key, not
+// as a signal (npm would stop setup on the signal). At the pause it says how
+// to copy and waits on; anywhere else it stops setup.
+function readRaw(question: string, opts: AskOptions): Promise<string> {
+  const { stdin, stdout } = process;
+  return new Promise((resolve, reject) => {
+    let typed = "";
+    const end = (then: () => void) => {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdout.write("\n");
+      then();
+    };
+    const onData = (chunk: Buffer) => {
+      const r = typeKeys(typed, chunk.toString("utf8"));
+      typed = r.typed;
+      if (r.enter) end(() => resolve(typed));
+      else if (r.ctrlC && opts.pause) stdout.write(`\nCtrl+C does not stop setup here. To copy, select the text with the mouse or press Ctrl+Insert.\n${question}`);
+      else if (r.ctrlC) end(() => reject(new SetupError("you pressed Ctrl+C.")));
+    };
+    stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on("data", onData);
+  });
 }
 
 function realIo(): SetupIo {
@@ -265,13 +390,23 @@ function realIo(): SetupIo {
         return { success: false };
       }
     },
-    async ask(question) {
-      // Closed after each answer, so Wrangler gets the terminal back.
-      const rl = createInterface({ input: process.stdin, output: process.stdout });
+    async ask(question, opts = {}) {
+      if (!opts.hidden && !opts.pause) return readLine(question);
+      if (process.stdin.isTTY) return readRaw(question, opts);
+      // A pipe, as in Git Bash's own window (mintty): the terminal behind it
+      // echoes and turns Ctrl+C into a signal, so ask it not to (stty on the
+      // inherited stdin). npm would stop setup on that signal.
+      const flags = opts.hidden ? ["echo"] : ["isig"];
+      const stty = (on: boolean) => spawnSync("stty", flags.map((f) => (on ? f : `-${f}`)), { stdio: "inherit" }).status === 0;
+      const set = stty(false);
+      if (!set) console.log(opts.hidden ? "(This terminal cannot hide what you type: the key shows as you paste it.)" : "(In this terminal Ctrl+C stops setup: copy by selecting instead.)");
       try {
-        return await rl.question(question);
+        return await readLine(question);
       } finally {
-        rl.close();
+        if (set) {
+          stty(true);
+          if (opts.hidden) console.log("");
+        }
       }
     },
     log: (line) => console.log(line),

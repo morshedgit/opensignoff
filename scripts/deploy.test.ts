@@ -328,6 +328,17 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.deepEqual(localConfigProblems(null, {}), []);
   });
 
+  test('"email": true adds the Cloudflare Email Service binding EMAIL to the deploy config; false or absent adds none, and wrangler.jsonc carries none (#398)', async () => {
+    const raw = await readWranglerConfig();
+    assert.equal("send_email" in raw, false, "wrangler.jsonc keeps the binding commented");
+    const on = read({ ...good, email: true });
+    assert.deepEqual(on.problems, []);
+    assert.deepEqual(deployConfig(raw, {}, on.config).send_email, [{ name: "EMAIL" }]);
+    assert.deepEqual(deployConfig(raw, { workersDev: true }, read({ appDomain: "example-crm.example-sub.workers.dev", instance: "example-crm", email: true }).config).send_email, [{ name: "EMAIL" }]);
+    for (const off of [{ ...good, email: false }, good]) assert.equal("send_email" in deployConfig(raw, {}, read(off).config), false);
+    assert.match(read({ ...good, email: "yes" }).problems.join("\n"), /email must be true or false/);
+  });
+
   test("an example.com file puts the two hosts and the vars in the deploy config and keeps the name; the main site is not one of them (#374)", async () => {
     const raw = await readWranglerConfig();
     const { config: local, problems } = read(good);

@@ -76,9 +76,10 @@
   // (worker/kernel/email-channel.ts). Off by default: Cloudflare's Wrangler
   // docs say "Before you can bind an email address to your Worker, you need
   // to enable Email Routing and have at least one verified email address",
-  // so a deploy with it can fail on an account without them. Enable Email
-  // Routing and verify one address, then uncomment (docs/deploy.md section 5,
-  // step 10). Unrestricted: any recipient once a sending domain is onboarded
+  // so a deploy with it can fail on an account without them. Never
+  // uncommented here: npm run setup's email question writes "email": true to
+  // deploy.local.json and the deploy adds this binding (issue #398,
+  // docs/deploy.md section 5, step 10). Unrestricted: any recipient once a sending domain is onboarded
   // in Email Service, before that only the account's verified addresses. The
   // sender is an Owner setting, never a plugin's.
   // "send_email": [{ "name": "EMAIL" }],

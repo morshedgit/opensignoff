@@ -83,7 +83,12 @@ export const DEFAULT_NAMES = {
 // siteOrigins: the main website's origins, which may frame the public host's
 // pages (detected from publicDomain when absent). On workers.dev, appDomain
 // alone is the Worker's workers.dev host and there is no public host.
-export type LocalConfig = { instance?: string; appDomain?: string; publicDomain?: string; siteOrigins?: string[] };
+// email (issue #398): true adds the Cloudflare Email Service binding
+// (EMAIL_BINDING) to the deploy; wrangler.jsonc is never edited for it.
+export type LocalConfig = { instance?: string; appDomain?: string; publicDomain?: string; siteOrigins?: string[]; email?: boolean };
+
+// The kernel's email channel binding (worker/kernel/email-channel.ts).
+export const EMAIL_BINDING = { name: "EMAIL" };
 
 export const WORKERS_DEV = /\.workers\.dev$/;
 
@@ -187,8 +192,9 @@ export function checkLocalConfig(data: unknown): { config: LocalConfig | null; p
   for (const k of Object.keys(d)) {
     if (k === "workerName") problems.push(`${LOCAL_CONFIG}: workerName was replaced by "instance" (issue #124), which names the Worker, the database, the Workflows and the rate limits together. Rename the key.`);
     else if (k === "publicOrigin") problems.push(`${LOCAL_CONFIG}: publicOrigin was replaced by "publicDomain" (issue #374): the public host is a subdomain of its own, such as go.example.com, added to this Worker as a custom domain. It is never the main site, which this deploy does not change.`);
-    else if (!["instance", "appDomain", "publicDomain", "siteOrigins"].includes(k)) problems.push(`${LOCAL_CONFIG}: unknown key ${k}.`);
+    else if (!["instance", "appDomain", "publicDomain", "siteOrigins", "email"].includes(k)) problems.push(`${LOCAL_CONFIG}: unknown key ${k}.`);
   }
+  if (d.email !== undefined && typeof d.email !== "boolean") problems.push(`${LOCAL_CONFIG}: email must be true or false.`);
   if (d.instance !== undefined && (typeof d.instance !== "string" || !INSTANCE_PATTERN.test(d.instance))) problems.push(`${LOCAL_CONFIG}: instance must be 1 to 40 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen, such as "example-signoff".`);
   const host = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
   const onWorkersDev = typeof d.appDomain === "string" && WORKERS_DEV.test(d.appDomain);
@@ -332,8 +338,9 @@ export function secretProblems(names: readonly string[]): string[] {
 // two hosts (issue #374) as the Worker's only Custom Domains (a deploy
 // removes any other), with the APP_HOST, PUBLIC_ORIGIN and SITE_ORIGINS vars;
 // a workers.dev appDomain gives APP_HOST only; and every account-wide name
-// from its instance (instanceNames). With no file, or the default instance
-// and no domain, the result is exactly what it always was.
+// from its instance (instanceNames); with email true, the email binding.
+// With no file, or the default instance and no domain, the result is exactly
+// what it always was.
 export function deployConfig(raw: Record<string, unknown>, opts: CheckOptions = {}, local: LocalConfig | null = null): Record<string, unknown> {
   const config = structuredClone(raw);
   config.workers_dev = opts.workersDev === true;
@@ -353,6 +360,7 @@ export function deployConfig(raw: Record<string, unknown>, opts: CheckOptions = 
   } else if (local?.appDomain !== undefined && WORKERS_DEV.test(local.appDomain)) {
     config.vars = { ...(config.vars as Record<string, unknown> | undefined), APP_HOST: local.appDomain };
   }
+  if (local?.email === true) config.send_email = [EMAIL_BINDING];
   const instance = local?.instance ?? DEFAULT_INSTANCE;
   if (instance !== DEFAULT_INSTANCE) {
     const names = instanceNames(raw, instance);

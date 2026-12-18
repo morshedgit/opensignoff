@@ -20,7 +20,7 @@ git clone --branch vX.Y.Z https://github.com/morshedgit/opensignoff.git
 cd opensignoff && npm ci && npm run setup
 ```
 
-It asks only what it cannot detect, usually just to confirm the domain (`crm.example.com` for the app, `go.example.com` for public pages), then deploys and prints the address. To update: `git fetch --tags && git checkout <newer tag>`, then `npm run setup` again. Details: [docs/deploy.md](docs/deploy.md).
+The first run asks a few questions, each with a default that Enter accepts: the hosts (`crm.example.com` for the app, `go.example.com` for public pages), the Worker name (`example-crm`), whether to send email through Cloudflare Email Service, and a vault key (paste the old one when moving from another install). It shows `SETUP_TOKEN` and `VAULT_KEY` once to save, then deploys and prints the address. To update: `git fetch --tags && git checkout <newer tag>`, then `npm run setup` again. Details: [docs/deploy.md](docs/deploy.md).
 
 ## License
 
