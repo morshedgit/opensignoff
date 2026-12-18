@@ -3163,8 +3163,13 @@ describe("sidebar and Home (issue #154)", () => {
       }),
       listBackupsAtDestination: async () => [{ id: "bk-1" }],
       startBackupDryRun: async (...a: unknown[]) => (calls.push(["dryrun", ...a]), { runId: "d2" }),
-      startRestore: async (...a: unknown[]) => (calls.push(["restore", ...a]), { runId: "bk-safe", safetyBackupId: "bk-safe" }),
+      startRestore: async (...a: unknown[]) => {
+        calls.push(["restore", ...a]);
+        if (pendingFirst && a[3] !== true) throw new KernelApiError(409, "backup.restore_safety_first", "This backup cannot be restored yet: an earlier restore over this workspace did not finish. Restore its safety backup bk-old over this workspace first.");
+        return { runId: "bk-safe", safetyBackupId: "bk-safe" };
+      },
     });
+    let pendingFirst = false;
     const shell = new Shell(client, () => {}, FORMAT);
     let page = await shell.render(parseHash("#/settings/backups"));
     assert.match(textContent(page), /Restore over this workspace only\. It replaces what is here now \(contacts 5\) and keeps the do-not-contact list and suppressions \(doNotContact 2, suppressions 1\)/);
@@ -3193,7 +3198,28 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(page, (e) => e.attrs.id === "backup-restore-confirm").length, 0);
     // Restore into an empty workspace: no confirmation step, no `over`.
     await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "restore" });
-    assert.deepEqual(calls[2], ["restore", "bk-1", "osbk1_k"]);
+    assert.deepEqual(calls[2], ["restore", "bk-1", "osbk1_k", false]);
+    // Refused until an unfinished restore's safety backup is restored: the
+    // refusal offers Restore anyway, saying what may be lost, and only the
+    // confirmation sends `anyway`.
+    pendingFirst = true;
+    page = await shell.render(parseHash("#/settings/backups"));
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "over" });
+    page = await shell.render(parseHash("#/settings/backups"));
+    await byId(page, "form-backup-restore-over").on.submit!({});
+    assert.deepEqual(calls[3], ["restore", "bk-1", "osbk1_k", true]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-status-restore")), /Restore its safety backup bk-old over this workspace first/);
+    const anyway = textContent(byId(page, "backup-restore-anyway"));
+    assert.match(anyway, /Restore bk-1 anyway\?/);
+    assert.match(anyway, /Withdrawals of consent and deletions on request made since that earlier restore's backup may then be lost/);
+    assert.match(anyway, /recorded under Changes/);
+    assert.equal(calls.length, 4, "nothing more until confirmed");
+    await byId(page, "form-backup-restore-anyway").on.submit!({});
+    assert.deepEqual(calls[4], ["restore", "bk-1", "osbk1_k", true, true]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-status-restore")), /Restoring anyway\. The safety backup bk-safe is being made first/);
+    assert.equal(findAll(page, (e) => e.attrs.id === "backup-restore-anyway").length, 0);
   });
 
   test("an approvable kind's sender field offers the senders the user may use (issue #258)", async () => {

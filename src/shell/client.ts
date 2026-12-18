@@ -911,7 +911,9 @@ export interface KernelClient {
   startBackupDryRun(backupId: string, key: string): Promise<{ runId: string }>;
   // `over` (issue #400): restore over this workspace, after a safety backup
   // (the run started; the restore follows it).
-  startRestore(backupId: string, key: string, over?: boolean): Promise<{ runId: string; safetyBackupId?: string }>;
+  // `anyway`: past the refusal to restore before an unfinished restore's
+  // safety backup (backup.restore_safety_first), an Owner's explicit choice.
+  startRestore(backupId: string, key: string, over?: boolean, anyway?: boolean): Promise<{ runId: string; safetyBackupId?: string }>;
   getBackupRun(id: string): Promise<BackupRun>;
   stopBackupRun(id: string): Promise<BackupRun>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>> & Partial<Record<SendingSwitchName, boolean>>): Promise<SendingLimits>;
@@ -1354,8 +1356,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async startBackupDryRun(backupId, key) {
       return call<{ runId: string }>("POST", "/backups/dry-run", { backupId, key });
     },
-    async startRestore(backupId, key, over) {
-      return call<{ runId: string; safetyBackupId?: string }>("POST", "/backups/restore", { backupId, key, ...(over ? { over: true } : {}) });
+    async startRestore(backupId, key, over, anyway) {
+      return call<{ runId: string; safetyBackupId?: string }>("POST", "/backups/restore", { backupId, key, ...(over ? { over: true } : {}), ...(anyway ? { anyway: true } : {}) });
     },
     async getBackupRun(id) {
       return (await call<{ run: BackupRun }>("GET", `/backups/runs/${encodeURIComponent(id)}`)).run;

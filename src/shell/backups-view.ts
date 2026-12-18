@@ -49,6 +49,9 @@ export class BackupsView {
   // Issue #400: "Restore over this workspace" pressed, waiting for the
   // Owner to confirm (the backup and key kept in this page's memory only).
   #confirmOver: { backupId: string; key: string } | undefined;
+  // A restore refused because an earlier restore over this workspace did not
+  // finish: kept so the Owner can choose to restore anyway.
+  #anyway: { backupId: string; key: string; over: boolean } | undefined;
 
   constructor(o: BackupsOptions) {
     this.#o = o;
@@ -67,6 +70,7 @@ export class BackupsView {
     this.#asked = undefined;
     this.#choice = undefined;
     this.#confirmOver = undefined;
+    this.#anyway = undefined;
     if (this.#poll) clearTimeout(this.#poll);
     this.#poll = undefined;
   }
@@ -397,7 +401,25 @@ export class BackupsView {
           ? hOn("form", { class: "form", id: "form-backup-list" }, { submit: () => this.loadAvailable() }, h("button", { type: "submit" }, "List the backups where they are kept"))
           : list.length === 0
             ? h("p", { class: "muted" }, "There are no backups there.")
-            : confirm
+            : this.#anyway
+              ? h(
+                  "div",
+                  { class: "card", id: "backup-restore-anyway" },
+                  h("h3", {}, `Restore ${this.#anyway.backupId} anyway?`),
+                  h(
+                    "p",
+                    {},
+                    "An earlier restore over this workspace did not finish, and its safety backup should be restored first (the message below names it). Restore anyway only if that safety backup cannot be restored any more (its parts are lost, or where it is kept is gone).",
+                  ),
+                  h(
+                    "p",
+                    { class: "warn" },
+                    "Withdrawals of consent and deletions on request made since that earlier restore's backup may then be lost: people who unsubscribed could get marketing again, and people deleted on request could come back. This choice is recorded under Changes.",
+                  ),
+                  hOn("form", { class: "form inline", id: "form-backup-restore-anyway" }, { submit: () => this.restoreAnyway() }, h("button", { type: "submit" }, "Restore anyway")),
+                  hOn("form", { class: "form inline", id: "form-backup-restore-anyway-cancel" }, { submit: () => this.cancelAnyway() }, h("button", { type: "submit" }, "Cancel")),
+                )
+              : confirm
               ? h(
                   "div",
                   { class: "card", id: "backup-restore-confirm" },
@@ -531,6 +553,7 @@ export class BackupsView {
   async restore(f: FormValues): Promise<void> {
     const backupId = String(f.backupId ?? "");
     const key = String(f.key ?? "").trim();
+    this.#anyway = undefined;
     if (f.action === "over") {
       // Issue #400: nothing starts before the Owner confirms.
       this.#confirmOver = { backupId, key };
@@ -541,11 +564,43 @@ export class BackupsView {
     await this.#do(
       async () => {
         if (f.action === "restore") {
-          await this.#o.client.startRestore(backupId, key);
+          await this.#start(backupId, key, false);
           return "The restore started. When it ends, everyone signs in again with the accounts in the backup.";
         }
         await this.#o.client.startBackupDryRun(backupId, key);
         return "The dry run started. Its result shows under Recent runs.";
+      },
+      { at: "restore" },
+    );
+  }
+
+  // A refusal to restore before an unfinished restore's safety backup offers
+  // "Restore anyway" with what it may lose.
+  async #start(backupId: string, key: string, over: boolean): Promise<{ runId: string; safetyBackupId?: string }> {
+    try {
+      return await this.#o.client.startRestore(backupId, key, over);
+    } catch (err) {
+      if (err instanceof KernelApiError && err.code === "backup.restore_safety_first") this.#anyway = { backupId, key, over };
+      throw err;
+    }
+  }
+
+  cancelAnyway(): void {
+    this.#anyway = undefined;
+    this.#status = undefined;
+    this.#o.onChange();
+  }
+
+  async restoreAnyway(): Promise<void> {
+    const a = this.#anyway;
+    if (!a) return;
+    this.#anyway = undefined;
+    await this.#do(
+      async () => {
+        const r = await this.#o.client.startRestore(a.backupId, a.key, a.over, true);
+        return a.over && r.safetyBackupId
+          ? `Restoring anyway. The safety backup ${r.safetyBackupId} is being made first; then the restore over this workspace starts.`
+          : "Restoring anyway. When it ends, everyone signs in again with the accounts in the backup.";
       },
       { at: "restore" },
     );
@@ -562,7 +617,7 @@ export class BackupsView {
     this.#confirmOver = undefined;
     await this.#do(
       async () => {
-        const r = await this.#o.client.startRestore(c.backupId, c.key, true);
+        const r = await this.#start(c.backupId, c.key, true);
         const safety = r.safetyBackupId ?? "the safety backup";
         return `The safety backup ${safety} is being made. Once it is made and checked, the restore over this workspace starts; this page follows both. To go back afterwards, restore ${safety} with the same key.`;
       },

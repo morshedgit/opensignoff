@@ -1087,6 +1087,16 @@ describe("backups", () => {
     assert.equal(retry.status, 409, JSON.stringify(retry.body));
     assert.equal(retry.body.error.code, "backup.restore_safety_first");
     assert.match(retry.body.error.message, new RegExp(`Restore its safety backup ${safety3} over this workspace first`));
+    // Weeks later: more than 50 newer runs (the prune keeps 50), and the
+    // safety backup older than the 30 days hold. The failed run stays, so
+    // the refusal holds, and retention still keeps that safety backup.
+    assert.equal((await dst.post("/test/backups/filler", { n: 55 })).status, 200);
+    assert.equal((await dst.post("/test/backups/age", { id: safety3, days: 40 })).status, 200);
+    const weeks = await startAndDrive(dst, D, me, "/backups/run", { selfCheck: true });
+    assert.equal(weeks.state, "done", JSON.stringify(weeks));
+    assert.equal((await runOf(D, me, restore3.id)).state, "failed", "the failed restore over is not pruned");
+    assert.ok((await D.get("/backups", me)).body.backups.some((b: { id: string }) => b.id === safety3), "the pending safety backup is kept past 30 days");
+    assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me)).body.error.code, "backup.restore_safety_first");
     const dryRetry = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(dryRetry.report.canRestore, false);
     assert.equal(dryRetry.report.checks.find((c: { name: string }) => c.name === "pending").ok, false);
@@ -1104,6 +1114,36 @@ describe("backups", () => {
     // Resolved: other restores are allowed again.
     const free = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(free.report.checks.find((c: { name: string }) => c.name === "pending").ok, true);
+
+    // The way out when a pending safety backup could not be restored: another
+    // over-restore fails at its first restore step, and an Owner restores a
+    // different backup anyway; the choice is logged.
+    const fourth = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(fourth.status, 200, JSON.stringify(fourth.body));
+    const safety4 = fourth.body.safetyBackupId as string;
+    let restore4: { id: string; kind: string } | undefined;
+    for (let i = 0; i < 500 && !restore4; i++) {
+      const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+      assert.ok(running, "a run is going");
+      if (running.kind === "restore") restore4 = running;
+      else await drive(dst, { steps: 1 });
+    }
+    assert.ok(restore4);
+    await dst.post("/test/backups/fail-next", { message: "the storage went away" });
+    await drive(dst, { steps: 1 });
+    await dst.post("/test/backups/fail-next", { message: null });
+    assert.equal((await runOf(D, me, restore4.id)).state, "failed");
+    const refused4 = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(refused4.body.error.code, "backup.restore_safety_first");
+    assert.match(refused4.body.error.message, /restore this one anyway/);
+    const anyway = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true, anyway: true }, me);
+    assert.equal(anyway.status, 200, JSON.stringify(anyway.body));
+    assert.ok(anyway.body.safetyBackupId);
+    await drive(dst);
+    const anywayRun = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
+    assert.equal(anywayRun.state, "done", JSON.stringify(anywayRun));
+    const logged = (await D.get("/backups", me)).body.changes as { what: string }[];
+    assert.ok(logged.some((x) => x.what.startsWith(`Started restoring ${firstBackup} anyway`) && x.what.includes(safety4) && x.what.includes("may be lost")), JSON.stringify(logged));
   });
 });
 
