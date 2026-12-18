@@ -1,0 +1,30 @@
+# Transactional Email
+
+Email each person their own message: their booking link, their access code, their appointment time. A message is a subject and a text (and optional HTML) with merge fields filled in from the person's own contact: `{{first_name}}`, `{{name}}`, `{{email}}`, `{{phone}}`, and three details this plugin keeps on each contact, `{{link}}`, `{{code}}` and `{{details}}`. Any merge field can have a fallback, such as `{{first_name|there}}`. An Owner or a Marketer sets a person's details with **Set personal details** on their contact, or an AI client runs the same action.
+
+There are two kinds of message, both under Operations:
+
+- **Triggered email**: goes to a person when something happens to them. The trigger is one of: a tag is added to the contact (`{"event": "crm.contact.tagged", "filter": "booked"}`), the contact is added, a contact detail changes (for example their personal link is set: `{"event": "crm.contact.field_changed", "filter": "transactional-email.link"}`), they send a form on your site (`{"event": "form.sent", "filter": "/sign-up"}`), or the Site hooks plugin reports them (`{"event": "site-hooks.received", "filter": {"hook": "booking"}}`).
+- **Email to a list**: goes to the people you choose, a list of contacts or a search such as `{"tags": ["booked"]}`, fixed when you ask for approval. Send now mails 50 at a time.
+
+Each person gets a message once, however often the trigger fires for them. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
+
+## What transactional means here
+
+Transactional email is a message a person needs about their own matter: a booking confirmation, their link or code, their receipt, a change to their appointment, the download they asked for. It is sent **without checking marketing consent**, so it must carry no promotions: no offers, no discounts, no "you may also like", no newsletter content. Anything promotional belongs in Campaigns or Automations, which send only to people who agreed to marketing email. The approval card says the purpose plainly ("Transactional"), and so do the samples.
+
+The kernel still applies its rules to every transactional email: an address that hard-bounced is never emailed, the per-person daily limit (Settings, Sending limits) holds, and the business name and address go at the bottom. A person who unsubscribed from marketing still gets transactional email, as they asked for the matter it is about.
+
+## Permissions
+- `store.write`: keeps the messages (triggered emails and emails to a list) in the store.
+- `gate.send`: asks for approval of a message and sends each person their own email under it, once approved.
+- `crm.contacts.read`: reads each person's name, email and phone to fill in the message, finds sample people for the card, and receives the contact events that can trigger a message.
+- `crm.fields.write`: keeps each person's personal link, code and details on their contact, and reads them to fill in the message.
+- `forms.read`: lets a form sent on your site trigger a message.
+- `events.subscribe`: listens for the triggers (a tag added, a contact added or changed, a form sent, a Site hooks call) and forgets a contact who is deleted.
+
+## What it sends or publishes
+Transactional email, one person at a time, each filled in with that person's own details. Nothing goes out until an Owner or a Marketer approves the message in Approvals; the approval covers exactly its subject, text, HTML, sender and trigger (or list), and any change ends it until it is approved again. Each person gets a message at most once. No marketing consent is checked, so a message must not carry promotions; hard-bounced addresses are skipped and the per-person daily limit applies.
+
+## Settings
+None. The optional "Send from" field on each message takes an approved sender address; left empty, the workspace's default sender is used.

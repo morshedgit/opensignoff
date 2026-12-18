@@ -1,0 +1,519 @@
+{
+  "contractVersion": "0.7",
+  "name": "transactional-email",
+  "displayName": "Transactional Email",
+  "version": "1.0.0",
+  "description": "Email each person their own message (a link, a code or details from their contact) when a trigger fires or to a list you choose, once per person, after one approval. Transactional: no marketing consent needed, so no promotions.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "store.write",
+    "gate.send",
+    "crm.contacts.read",
+    "crm.fields.write",
+    "forms.read",
+    "events.subscribe"
+  ],
+  "contactFields": [
+    {
+      "name": "link",
+      "title": "Personal link",
+      "type": "text",
+      "description": "A web address that belongs to this person, such as their booking, their download or their account page. Put it in a message as {{link}}."
+    },
+    {
+      "name": "code",
+      "title": "Personal code",
+      "type": "text",
+      "description": "A code that belongs to this person, such as a booking reference or an access code. Put it in a message as {{code}}."
+    },
+    {
+      "name": "details",
+      "title": "Details for this person",
+      "type": "text",
+      "description": "A short note only this person gets, such as their appointment time. Put it in a message as {{details}}."
+    }
+  ],
+  "contacts": {
+    "actions": [
+      "setDetails"
+    ]
+  },
+  "events": {
+    "subscribes": [
+      "crm.contact.tagged",
+      "crm.contact.created",
+      "crm.contact.field_changed",
+      "form.sent",
+      "site-hooks.received",
+      "crm.contact.deleted"
+    ]
+  },
+  "uses": [
+    {
+      "plugin": "site-hooks",
+      "events": [
+        "site-hooks.received"
+      ]
+    }
+  ],
+  "store": {
+    "kinds": [
+      {
+        "name": "message",
+        "title": "Triggered email",
+        "plural": "Triggered emails",
+        "description": "A transactional email that goes to a person when something happens to them: a tag is added, they send a form, another plugin reports them. Each person gets it once, filled in with their own details. No marketing consent is needed, so it must not carry promotions.",
+        "menu": {
+          "section": "Operations",
+          "order": 20
+        },
+        "approval": {
+          "purpose": "transactional",
+          "card": {
+            "fields": [
+              "subject",
+              "trigger",
+              "sender",
+              "text"
+            ],
+            "samples": "samples"
+          },
+          "on": {
+            "events": [
+              "crm.contact.tagged",
+              "crm.contact.created",
+              "crm.contact.field_changed",
+              "form.sent",
+              "site-hooks.received"
+            ],
+            "field": "trigger"
+          },
+          "sender": "sender"
+        },
+        "list": {
+          "columns": [
+            "subject"
+          ],
+          "actions": [
+            "askMessage"
+          ]
+        },
+        "detail": {
+          "view": "samples",
+          "summary": [
+            "subject",
+            "trigger"
+          ],
+          "groups": [
+            {
+              "title": "Sender",
+              "fields": [
+                "sender"
+              ]
+            },
+            {
+              "title": "Notes",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "actions": [
+            "askMessage"
+          ],
+          "related": [
+            {
+              "title": "People",
+              "source": "messagePeople",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "result",
+                  "label": "Result",
+                  "format": "badge"
+                },
+                {
+                  "field": "why",
+                  "label": "Why"
+                },
+                {
+                  "field": "at",
+                  "label": "When",
+                  "format": "datetime"
+                }
+              ],
+              "empty": "Nobody yet. Once it is approved, each person it fires for shows here."
+            }
+          ],
+          "code": [
+            "html"
+          ]
+        },
+        "fields": [
+          {
+            "name": "trigger",
+            "title": "When it goes",
+            "type": "json",
+            "required": true,
+            "description": "{ \"event\", \"filter\" }. A tag added: {\"event\": \"crm.contact.tagged\", \"filter\": \"booked\"}. A form sent: {\"event\": \"form.sent\", \"filter\": \"/sign-up\"} (or \"*\"). A personal link set: {\"event\": \"crm.contact.field_changed\", \"filter\": \"transactional-email.link\"}."
+          },
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "required": true,
+            "max": 200,
+            "description": "Merge fields: {{first_name}}, {{name}}, {{email}}, {{phone}}, and the person's own {{link}}, {{code}} and {{details}}. A fallback: {{first_name|there}}."
+          },
+          {
+            "name": "text",
+            "title": "Message",
+            "type": "longtext",
+            "required": true,
+            "description": "The email as plain text, with the same merge fields. A person whose message needs a field they do not have (and no fallback) is not sent it, and the People list says why."
+          },
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "description": "Optional. Empty: the message is sent as simple HTML made from the text, with web addresses as links."
+          },
+          {
+            "name": "sender",
+            "title": "Send from",
+            "type": "text",
+            "max": 200,
+            "description": "An approved sender address. Empty: the workspace's default sender."
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext",
+            "description": "What this email is for. Not sent."
+          }
+        ]
+      },
+      {
+        "name": "listMessage",
+        "title": "Email to a list",
+        "plural": "Emails to a list",
+        "description": "A transactional email to people you choose, each filled in with their own details, once per person. No marketing consent is needed, so it must not carry promotions.",
+        "menu": {
+          "section": "Operations",
+          "order": 21
+        },
+        "approval": {
+          "purpose": "transactional",
+          "card": {
+            "fields": [
+              "subject",
+              "sender",
+              "text"
+            ],
+            "samples": "samples"
+          },
+          "audience": "audience",
+          "sender": "sender"
+        },
+        "list": {
+          "columns": [
+            "subject"
+          ],
+          "actions": [
+            "askList",
+            "sendList"
+          ]
+        },
+        "detail": {
+          "view": "samples",
+          "summary": [
+            "subject",
+            "audience"
+          ],
+          "groups": [
+            {
+              "title": "Sender",
+              "fields": [
+                "sender"
+              ]
+            },
+            {
+              "title": "Notes",
+              "fields": [
+                "notes"
+              ]
+            }
+          ],
+          "actions": [
+            "askList",
+            "sendList"
+          ],
+          "related": [
+            {
+              "title": "People",
+              "source": "messagePeople",
+              "columns": [
+                {
+                  "field": "name",
+                  "label": "Name"
+                },
+                {
+                  "field": "email",
+                  "label": "Email"
+                },
+                {
+                  "field": "result",
+                  "label": "Result",
+                  "format": "badge"
+                },
+                {
+                  "field": "why",
+                  "label": "Why"
+                },
+                {
+                  "field": "at",
+                  "label": "When",
+                  "format": "datetime"
+                }
+              ],
+              "empty": "Nobody yet. Once it is approved, press Send now."
+            }
+          ],
+          "code": [
+            "html"
+          ]
+        },
+        "fields": [
+          {
+            "name": "audience",
+            "title": "Who gets it",
+            "type": "json",
+            "required": true,
+            "description": "A list of contact ids, or a search such as {\"tags\": [\"booked\"]}. Fixed when you ask for approval."
+          },
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "required": true,
+            "max": 200,
+            "description": "Merge fields: {{first_name}}, {{name}}, {{email}}, {{phone}}, and the person's own {{link}}, {{code}} and {{details}}. A fallback: {{first_name|there}}."
+          },
+          {
+            "name": "text",
+            "title": "Message",
+            "type": "longtext",
+            "required": true,
+            "description": "The email as plain text, with the same merge fields. A person whose message needs a field they do not have (and no fallback) is not sent it, and the People list says why."
+          },
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "description": "Optional. Empty: the message is sent as simple HTML made from the text, with web addresses as links."
+          },
+          {
+            "name": "sender",
+            "title": "Send from",
+            "type": "text",
+            "max": 200,
+            "description": "An approved sender address. Empty: the workspace's default sender."
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext",
+            "description": "What this email is for. Not sent."
+          }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "setDetails",
+      "kind": "command",
+      "title": "Set personal details",
+      "description": "Set this person's own link, code or details, for transactional emails. Fields left empty keep their value.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "input": [
+        {
+          "name": "link",
+          "title": "Personal link",
+          "type": "text",
+          "max": 500
+        },
+        {
+          "name": "code",
+          "title": "Personal code",
+          "type": "text",
+          "max": 200
+        },
+        {
+          "name": "details",
+          "title": "Details for this person",
+          "type": "text",
+          "max": 500
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "contactId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "contactId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "link": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    {
+      "name": "askMessage",
+      "kind": "command",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve this triggered email. Nothing is sent until they do; then each person it fires for gets it once.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "askList",
+      "kind": "command",
+      "title": "Ask for approval",
+      "description": "Ask an Owner or a Marketer to approve this email for the people it names. Nothing is sent until they do.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "sendList",
+      "kind": "command",
+      "title": "Send now",
+      "description": "Send the approved email to the next 50 people who have not had it. Press again for the rest.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "messagePeople",
+      "kind": "query",
+      "title": "People",
+      "description": "Each person this email went to or was held from, and why.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "samples",
+      "kind": "query",
+      "title": "Samples",
+      "description": "The email as a few of its people get it, each with their own details.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "stats",
+      "kind": "query",
+      "title": "Totals",
+      "description": "How many transactional emails were sent and held.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ]
+}
