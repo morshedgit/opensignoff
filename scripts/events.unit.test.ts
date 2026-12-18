@@ -142,7 +142,7 @@ test("noticeWithheld: one Owner notice and one log line per affected plugin, onc
   const env = { DB: fakeD1() } as any;
   const now = new Date().toISOString();
   const db = await database(env);
-  await db.prepare("INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at) VALUES ('u1', 'o@example.com', 'O', 'owner', 'x', 'y', 1, ?)").bind(now).run();
+  await db.prepare("INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at, joined_at) VALUES ('u1', 'o@example.com', 'O', 'owner', 'x', 'y', 1, ?, ?)").bind(now, now).run();
   await register(env, formEmitter(), now);
   await register(env, manifest("old", ["events.subscribe"], ["pg.lead"]), now);
   await register(env, manifest("reader", ["events.subscribe", "crm.contacts.read"], ["pg.lead"]), now);
@@ -170,7 +170,7 @@ test("form.sent: forms.read with crm.contacts.read, or the page's own plugin wit
   const env = { DB: fakeD1() } as any;
   const now = new Date().toISOString();
   const db = await database(env);
-  await db.prepare("INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at) VALUES ('u1', 'o@example.com', 'O', 'owner', 'x', 'y', 1, ?)").bind(now).run();
+  await db.prepare("INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at, joined_at) VALUES ('u1', 'o@example.com', 'O', 'owner', 'x', 'y', 1, ?, ?)").bind(now, now).run();
   await register(env, manifest("pages", ["events.subscribe", "gate.publish"], ["form.sent"]), now);
   await register(env, manifest("other-pages", ["events.subscribe", "gate.publish"], ["form.sent"]), now);
   await register(env, manifest("auto", ["events.subscribe", "forms.read", "crm.contacts.read"], ["form.sent"]), now);

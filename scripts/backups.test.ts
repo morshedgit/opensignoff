@@ -396,7 +396,7 @@ describe("backups", () => {
     assert.deepEqual(reinvite, ["invited@example.com", "marketer@example.com"]);
     const srcPeople = (await src.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
     const dstPeople = (await dst.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
-    const SECRET_COLS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at"];
+    const SECRET_COLS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at", "joined_at"];
     assert.equal(dstPeople.length, srcPeople.length, "the restorer's account here was replaced by theirs in the backup");
     for (const u of srcPeople) {
       const back = dstPeople.find((x) => x.id === u.id)!;

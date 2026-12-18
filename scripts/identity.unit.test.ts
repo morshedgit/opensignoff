@@ -24,9 +24,11 @@ async function insertUser(db: D1Like, o: { id: string; email: string; role: stri
   }
   const salt = new Uint8Array(16).fill(7);
   const hash = await hashPassword(o.password, salt, PBKDF2_ITERATIONS);
+  // Before 0059_signin_providers (issue #375) there is no joined_at.
+  const joined = (db.raw.prepare("PRAGMA table_info(users)").all() as { name: string }[]).some((c) => c.name === "joined_at");
   db.raw
-    .prepare("INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(o.id, o.email, o.id, o.role, b64(hash), b64(salt), PBKDF2_ITERATIONS, now());
+    .prepare(`INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, created_at${joined ? ", joined_at" : ""}) VALUES (?, ?, ?, ?, ?, ?, ?, ?${joined ? ", ?" : ""})`)
+    .run(o.id, o.email, o.id, o.role, b64(hash), b64(salt), PBKDF2_ITERATIONS, now(), ...(joined ? [now()] : []));
 }
 
 // Issue #294: the steps before 0043_schema were folded into it.
@@ -61,7 +63,9 @@ describe("schema (issue #294)", () => {
     await insertUser(db, { id: "u1", email: "old@example.test", role: "owner", password: "old-password-123" });
     db.raw.prepare("INSERT INTO contacts (id, email, tags, created_by, created_at, updated_at) VALUES ('c1', 'c@example.test', '[\"vip\"]', 'u1', 'a', 'a')").run();
     db.raw.prepare("INSERT INTO things (id, kind, owner, name, data, created_at, updated_at) VALUES ('t1', 'shop.item', 'shop', 'One', '{}', 'a', 'a')").run();
-    const rows = () => JSON.stringify(["users", "contacts", "things"].map((t) => db.raw.prepare(`SELECT * FROM ${t}`).all()));
+    // users without joined_at, which 0059_signin_providers adds (issue #375).
+    const rows = () =>
+      JSON.stringify(["users", "contacts", "things"].map((t) => (db.raw.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]).map(({ joined_at: _, ...r }) => r)));
     const before = { rows: rows(), master: master(db) };
     const env = { DB: db } as any;
     await database(env);
@@ -74,7 +78,7 @@ describe("schema (issue #294)", () => {
     // which 0048_consent_address adds a column to (issue #323), and events
     // and flow_runs, which 0049_cause_lineage adds a column to (issue #322).
     const after = new Set((JSON.parse(master(db)) as unknown[]).map((r) => JSON.stringify(r)));
-    const changedLater = new Set(["files", "public_files", "item_approvals", "sends", "sending_settings", "contact_consents", "events", "flow_runs"]);
+    const changedLater = new Set(["files", "public_files", "item_approvals", "sends", "sending_settings", "contact_consents", "events", "flow_runs", "users"]);
     for (const r of JSON.parse(before.master) as { name: string }[]) {
       if (changedLater.has(r.name)) continue;
       assert.ok(after.has(JSON.stringify(r)), `0043_schema did not run: ${JSON.stringify(r)}`);
