@@ -397,7 +397,7 @@ function realIo(): SetupIo {
       // echoes and turns Ctrl+C into a signal, so ask it not to (stty on the
       // inherited stdin). npm would stop setup on that signal.
       const flags = opts.hidden ? ["echo"] : ["isig"];
-      const stty = (on: boolean) => spawnSync("stty", flags.map((f) => (on ? f : `-${f}`)), { stdio: "inherit" }).status === 0;
+      const stty = (on: boolean) => spawnSync("stty", flags.map((f) => (on ? f : `-${f}`)), { stdio: ["inherit", "ignore", "ignore"] }).status === 0;
       const set = stty(false);
       if (!set) console.log(opts.hidden ? "(This terminal cannot hide what you type: the key shows as you paste it.)" : "(In this terminal Ctrl+C stops setup: copy by selecting instead.)");
       try {
