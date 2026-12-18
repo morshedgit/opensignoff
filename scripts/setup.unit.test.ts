@@ -32,7 +32,7 @@ type Fake = {
 // Worker yet), or "error" (the list fails some other way). `workers`: the
 // account's Worker names, or "error". The pause to save the secrets answers
 // itself.
-function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdomain?: string | null; secrets?: string[] | "absent" | "error"; answers?: string[]; r2?: ApiAnswer; accounts?: number; inUse?: string[]; workers?: string[] | "error" } = {}): Fake {
+function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdomain?: string | null; secrets?: string[] | "absent" | "error"; answers?: string[]; r2?: ApiAnswer; accounts?: number; inUse?: string[]; workers?: string[] | "error"; noTotalPages?: boolean } = {}): Fake {
   const path = join(dir, `deploy-${n++}.local.json`);
   if (o.file !== undefined) writeFileSync(path, JSON.stringify(o.file));
   const calls: string[][] = [];
@@ -71,11 +71,13 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
       if (path.includes("/r2/buckets")) return o.r2 ?? { success: true, result: [] };
       if (path.startsWith("/zones?")) return { success: true, result: (o.zones ?? []).map((name) => ({ name })) };
       if (path.includes("/workers/workers?")) {
-        // Two Workers a page, so every test with names reads several pages.
+        // Pages of per_page Workers; total_pages left out when asked.
         if (o.workers === "error") return { success: false, errors: [{ code: 10000, message: "Authentication error" }] };
         const all = o.workers ?? [];
-        const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
-        return { success: true, result: all.slice((page - 1) * 2, page * 2).map((name) => ({ id: `id-${name}`, name })), result_info: { total_pages: Math.max(1, Math.ceil(all.length / 2)) } };
+        const q = new URLSearchParams(path.split("?")[1]);
+        const [page, per] = [Number(q.get("page")), Number(q.get("per_page"))];
+        const result = all.slice((page - 1) * per, page * per).map((name) => ({ id: `id-${name}`, name }));
+        return { success: true, result, ...(o.noTotalPages ? {} : { result_info: { total_pages: Math.max(1, Math.ceil(all.length / per)) } }) };
       }
       if (path.endsWith("/workers/subdomain")) return o.subdomain ? { success: true, result: { subdomain: o.subdomain } } : { success: false, errors: [{ code: 10007, message: "not found" }] };
       throw new Error(`unexpected api ${path}`);
@@ -107,6 +109,8 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
 
 // The first run's questions after the hosts: Worker name, email, vault key.
 const KEY = Buffer.alloc(32, 7).toString("base64");
+// A full first page of the account's Workers (100 a page).
+const MANY = Array.from({ length: 100 }, (_, i) => `example-${i}`);
 const isName = (q: string) => q.startsWith("Worker name");
 const isVault = (q: string) => q.startsWith("Moving from another install?");
 const isEmail = (q: string) => q.startsWith("Send email");
@@ -170,12 +174,13 @@ describe("npm run setup, first run", () => {
     assert.ok(f.logs.includes("  Using the pasted vault key."));
     assert.ok(f.logs.some((l) => l.includes("That is not a vault key")));
     assert.equal(f.asked.filter(isVault).length, 2);
-    assert.deepEqual(f.logs.filter((l) => l.includes(KEY)), [`VAULT_KEY: ${KEY}`]);
+    assert.deepEqual(f.logs.filter((l) => l.includes(KEY)), [], "a pasted key is never printed");
+    assert.ok(f.logs.some((l) => l.startsWith("Save it ") && l.includes("SETUP_TOKEN creates") && !l.includes("VAULT_KEY")), "the save note names only what was shown");
     assert.equal(JSON.parse(readFileSync(f.path, "utf8")).email, true);
   });
 
   test("the name: a Worker the account has is never suggested or taken; an invalid name is asked again; a typed name wins", async () => {
-    const f = fake({ zones: ["example.com"], workers: ["example-a", "example-b", "opensignoff", "example-crm"], answers: ["", "", "Bad_Name", "opensignoff", "example-signoff", "", ""] });
+    const f = fake({ zones: ["example.com"], workers: [...MANY, "opensignoff", "example-crm"], answers: ["", "", "Bad_Name", "opensignoff", "example-signoff", "", ""] });
     await setup(f.io);
     assert.ok(f.logs.includes("A Worker named example-crm already exists on this account."));
     assert.ok(!f.asked.some((q) => q.includes("[example-crm]")));
@@ -183,6 +188,13 @@ describe("npm run setup, first run", () => {
     assert.ok(f.logs.some((l) => l.includes("lower-case letters")));
     assert.ok(f.logs.some((l) => l.includes("A Worker named opensignoff already exists") && l.includes('"instance": "opensignoff"')));
     assert.equal(JSON.parse(readFileSync(f.path, "utf8")).instance, "example-signoff");
+  });
+
+  test("without total_pages, a full page of Workers means another page is read", async () => {
+    const f = fake({ zones: ["example.com"], workers: [...MANY, "example-crm"], noTotalPages: true, answers: ["", "example-other", "", ""] });
+    await setup(f.io);
+    assert.ok(f.logs.includes("A Worker named example-crm already exists on this account."), "found on page 2");
+    assert.equal(JSON.parse(readFileSync(f.path, "utf8")).instance, "example-other");
   });
 
   test("a Workers list that fails stops before the file is written or anything is set", async () => {
@@ -321,6 +333,7 @@ describe("typing with no echo", () => {
     assert.deepEqual(typeKeys("ab", "c\x7fd\r"), { typed: "abd", enter: true });
     assert.deepEqual(typeKeys("", "x\by\x1b\n"), { typed: "y", enter: true });
     assert.deepEqual(typeKeys("abc", "\x03rest"), { typed: "abc", ctrlC: true });
+    assert.deepEqual(typeKeys("", `\x1b[200~${KEY}\x1b[201~\r`), { typed: KEY, enter: true }, "bracketed-paste markers are dropped");
   });
 
   test("a vault key is base64 of 32 bytes, as the kernel reads it", () => {

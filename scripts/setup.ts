@@ -83,6 +83,9 @@ export function jsonFrom(out: string): unknown {
   }
 }
 
+// Workers asked for per page of the account's list (Cloudflare's maximum).
+const WORKERS_PAGE = 100;
+
 // The app host's first label, also the Worker name suggested on workers.dev.
 const APP_LABEL = "crm";
 
@@ -107,9 +110,11 @@ export function isVaultKey(value: string): boolean {
 }
 
 // Keys typed with no echo: what was typed so far, read up to Enter or Ctrl+C.
-// Backspace removes one character; other control keys are ignored.
+// Backspace removes one character; escape sequences (such as the
+// bracketed-paste markers ESC[200~ and ESC[201~) and other control keys are
+// ignored.
 export function typeKeys(typed: string, chunk: string): { typed: string; enter?: true; ctrlC?: true } {
-  for (const ch of chunk) {
+  for (const ch of chunk.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")) {
     if (ch === "\r" || ch === "\n") return { typed, enter: true };
     if (ch === "\u0003") return { typed, ctrlC: true };
     if (ch === "\b" || ch === "\u007f") typed = typed.slice(0, -1);
@@ -167,17 +172,18 @@ export async function chooseInstance(io: SetupIo, workers: string[], suggestion:
 }
 
 // A missing VAULT_KEY: an old install's key, pasted to move its workspace
-// here (a backup needs the same key), or a new one.
-async function chooseVaultKey(io: SetupIo): Promise<string> {
+// here (a backup needs the same key), or a new one. A pasted key is never
+// printed: the person has it, and it was typed hidden.
+async function chooseVaultKey(io: SetupIo): Promise<{ value: string; pasted: boolean }> {
   for (;;) {
     const key = (await io.ask("Moving from another install? Paste its vault key, or press Enter for a new one: ", { hidden: true })).trim();
     if (!key) {
       io.log("  A new vault key was made.");
-      return secretValue("VAULT_KEY");
+      return { value: secretValue("VAULT_KEY"), pasted: false };
     }
     if (isVaultKey(key)) {
       io.log("  Using the pasted vault key.");
-      return key;
+      return { value: key, pasted: true };
     }
     io.log("  That is not a vault key (base64 of 32 bytes). Paste it again, or press Enter for a new one.");
   }
@@ -284,11 +290,14 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
         // Every page of the account's Workers (GET .../workers/workers);
         // anything but a list stops, as a name not seen would pass as free.
         const workers: string[] = [];
-        for (let page = 1, pages = 1; page <= pages; page++) {
-          const w = await io.api(`/accounts/${accountId}/workers/workers?per_page=100&page=${page}`, auth);
+        // Without total_pages, a full page means there may be another.
+        for (let page = 1; ; page++) {
+          const w = await io.api(`/accounts/${accountId}/workers/workers?per_page=${WORKERS_PAGE}&page=${page}`, auth);
           if (!w.success || !Array.isArray(w.result)) stop("could not list the Workers on this Cloudflare account, so the name could not be checked.");
-          workers.push(...(w.result as { name?: string }[]).map((x) => String(x.name)));
-          pages = w.result_info?.total_pages ?? 1;
+          const list = w.result as { name?: string }[];
+          workers.push(...list.map((x) => String(x.name)));
+          const total = w.result_info?.total_pages;
+          if (total !== undefined ? page >= total : list.length < WORKERS_PAGE) break;
         }
         return chooseInstance(io, workers, suggestion);
       };
@@ -322,19 +331,27 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
   if (!opts.dryRun) {
     const missing = missingSecrets(io.wrangler(["secret", "list", "--format", "json", "--name", instance], { capture: true }), instance);
     if (!missing) stop(`could not list the secrets of the Worker "${instance}", so none was set. Check the login (npx wrangler whoami) and run npm run setup again.`);
-    const values = new Map<string, string>();
-    for (const name of missing) values.set(name, name === "VAULT_KEY" ? await chooseVaultKey(io) : secretValue(name));
+    const values = new Map<string, { value: string; pasted: boolean }>();
+    for (const name of missing) values.set(name, name === "VAULT_KEY" ? await chooseVaultKey(io) : { value: secretValue(name), pasted: false });
+    const shown: string[] = [];
     if (missing.length) io.log("");
-    for (const [name, value] of values) {
+    for (const [name, { value, pasted }] of values) {
       if (io.wrangler(["secret", "put", name, "--name", instance], { input: value }).status !== 0) stop(`could not set ${name}.`);
-      io.log(`${name}: ${value}`);
+      if (!pasted) {
+        io.log(`${name}: ${value}`);
+        shown.push(name);
+      }
       if (name === "SETUP_TOKEN") setupToken = true;
     }
-    if (missing.length) {
-      io.log("Save these in your password manager now; they are not shown again. SETUP_TOKEN creates the first Owner and recovers an Owner's sign-in. VAULT_KEY moves this workspace to another install: paste it when that install's setup asks.");
+    if (shown.length) {
+      const why: Record<string, string> = {
+        SETUP_TOKEN: "SETUP_TOKEN creates the first Owner and recovers an Owner's sign-in.",
+        VAULT_KEY: "VAULT_KEY moves this workspace to another install: paste it when that install's setup asks.",
+      };
+      io.log(`Save ${shown.length > 1 ? "these" : "it"} in your password manager now; ${shown.length > 1 ? "they are" : "it is"} not shown again. ${shown.map((n) => why[n]).join(" ")}`);
       io.log("To copy: select the text with the mouse (Git Bash copies what you select), or select it and press Ctrl+Insert. Ctrl+C does not stop setup here.");
       await io.ask("Saved? Press Enter to deploy. ", { pause: true });
-    } else io.log("Secrets already set; kept.");
+    } else if (!missing.length) io.log("Secrets already set; kept.");
   }
 
   // 4. Deploy.
@@ -413,11 +430,26 @@ function realIo(): SetupIo {
       const stty = (on: boolean) => spawnSync("stty", flags.map((f) => (on ? f : `-${f}`)), { stdio: ["inherit", "ignore", "ignore"] }).status === 0;
       const set = stty(false);
       if (!set) console.log(opts.hidden ? "(This terminal cannot hide what you type: the key shows as you paste it.)" : "(In this terminal Ctrl+C stops setup: copy by selecting instead.)");
+      // Echo and Ctrl+C come back however setup ends: an answer, an exit, or
+      // a signal (a killed process cannot; docs/deploy.md says stty sane).
+      const restore = () => {
+        process.off("exit", restore);
+        for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(sig, onSignal);
+        stty(true);
+      };
+      const onSignal = (sig: NodeJS.Signals) => {
+        restore();
+        process.kill(process.pid, sig);
+      };
+      if (set) {
+        process.once("exit", restore);
+        for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(sig, onSignal);
+      }
       try {
         return await readLine(question);
       } finally {
         if (set) {
-          stty(true);
+          restore();
           if (opts.hidden) console.log("");
         }
       }
