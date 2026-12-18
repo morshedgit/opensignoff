@@ -30,6 +30,7 @@ import { pruneLinks } from "./engagement.ts";
 import { recordContactEvent, type ContactEventRecord } from "./contact-events.ts";
 import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
+import { notifyTeamFor } from "./internal.ts";
 import { tidyActivity } from "./activity.ts";
 import { callInbound as embeddedCallInbound, inboundFormToken as embeddedFormToken, opensignoff } from "../embed.ts";
 import { callInbound as kernelCallInbound, inboundFormToken, type CallInboundOptions } from "./inbound.ts";
@@ -402,6 +403,26 @@ app.post("/flows/redeliver", async (c) => {
   const { eventId } = await c.req.json<{ eventId: string }>();
   const ev = await loadEvent(c.env, eventId);
   return c.json({ started: ev ? await startFlowsFor(c.env, ev) : null });
+});
+
+// Issue #367: an event's internal notices again, as a second delivery of
+// it would; the claims of one approval; and notices already sent today by
+// other events, to reach the item's daily limit.
+app.post("/internal/redeliver", async (c) => {
+  const { eventId } = await c.req.json<{ eventId: string }>();
+  const ev = await loadEvent(c.env, eventId);
+  return c.json({ sent: ev ? await notifyTeamFor(c.env, ev) : null });
+});
+app.get("/internal/team-sends", async (c) => {
+  const db = await database(c.env);
+  return c.json({ rows: (await db.prepare("SELECT * FROM team_sends WHERE approval_id = ? ORDER BY created_at, address").bind(c.req.query("approval") ?? "").all()).results });
+});
+app.post("/internal/seed-today", async (c) => {
+  const { approvalId, itemId, plugin, n, event } = await c.req.json<{ approvalId: string; itemId: string; plugin: string; n: number; event?: string }>();
+  const db = await database(c.env);
+  const at = new Date().toISOString();
+  for (let i = 0; i < n; i++) await db.prepare("INSERT INTO team_sends (id, approval_id, item_id, plugin, event_id, address, status, created_at, at) VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?)").bind(crypto.randomUUID(), approvalId, itemId, plugin, event ?? `seed-${i}-${crypto.randomUUID()}`, `seed-${i}@example.com`, at, at).run();
+  return c.json({ ok: true });
 });
 
 // Makes the test outbound channel fail (or work again).

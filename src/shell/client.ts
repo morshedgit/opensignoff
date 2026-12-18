@@ -81,6 +81,9 @@ export type ApprovalPayload =
   // Issue #350 (gate.share): an item whose approval lets its plugin give
   // anyone a short-lived download link to the files shown, at their version.
   | ShareItemPayload
+  // Issue #367 (gate.internal, Owner only): an item that, once approved,
+  // makes opensignoff email the team shown each time its trigger fires.
+  | InternalItemPayload
   // Issue #258: a sender identity to add (kernel.sender, Owner only).
   | SenderAddPayload
   // Issue #351: the place backups are kept (kernel.backup, Owner only).
@@ -196,6 +199,22 @@ export type ShareItemPayload = {
   readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown }[];
   // Each file at the version the ask froze, with the field that named it.
   readonly share: readonly (CardFile & { readonly version: number; readonly field: string; readonly fieldTitle: string })[];
+};
+// Issue #367: who is told (every fixed address and role, and who held each
+// role at the ask), the email as written (the kernel fills it in from each
+// event, as plain text), the trigger and the most notices a day.
+export type InternalItemPayload = {
+  readonly kind: "internal_item";
+  readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
+  readonly purpose: "internal";
+  readonly on: FrozenTrigger;
+  readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown }[];
+  readonly team: { readonly addresses: readonly string[]; readonly roles: readonly string[] };
+  readonly members: readonly { readonly role: string; readonly name: string; readonly email: string }[];
+  readonly template: { readonly subject: string; readonly text: string };
+  readonly perDay: number;
+  readonly business: { readonly name: string; readonly address: string };
+  readonly sender: FrozenSender | null;
 };
 export type FrozenSender = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly default: boolean; readonly checked: string };
 export type SenderAddPayload = {
@@ -468,6 +487,14 @@ export type ApprovalLine =
       readonly kind: "share_item";
       readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
       readonly files: number;
+      readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown; readonly cut?: true }[];
+    }
+  | {
+      readonly kind: "internal_item";
+      readonly item: { readonly id: string; readonly kind: string; readonly kindTitle: string; readonly name: string };
+      readonly on: FrozenTrigger | null;
+      readonly addresses: number;
+      readonly roles: readonly string[];
       readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown; readonly cut?: true }[];
     }
   | { readonly kind: "page_publish"; readonly path: string; readonly title: string }

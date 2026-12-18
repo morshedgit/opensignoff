@@ -185,6 +185,8 @@ What goes out is a one-time email, a campaign or an automation, and whichever it
 
 **Sharing files instead** (issue #350). A kind with `approval.share` and the scope `gate.share` sends no email: approving one of its items lets the plugin give anyone a 15-minute link to exactly the versions of the files the item names (`GATE.shareLink`). Everything below about email, audiences, triggers and senders does not apply to it; the digest, the card's fields, ending on any change and Withdraw do. docs/contract.md section 3 (`approval.share`) and docs/kernel.md section 33.
 
+**Telling the team instead** (issue #367). A kind with `approval.purpose: "internal"`, `approval.on` and `approval.team` emails the business's own people, not contacts: an Owner approves who is told (fixed addresses and roles) and the subject and text, and on each matching event the core fills them in from the event as plain text and sends them itself. It needs no consent and has no unsubscribe link; the plugin cannot send under it or change who gets it. docs/kernel.md section 35.
+
 **Register.** A kind declares `approval` (docs/contract.md section 3), with the `gate.send` scope:
 
 ```json

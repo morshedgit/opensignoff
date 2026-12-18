@@ -52,6 +52,7 @@ import { getThing, type Thing } from "./store.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { fileCard, filesUsed, getFile, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
 import { SHARE_LINK_SECONDS, SHARE_PATH, signShare } from "./share.ts";
+import { INTERNAL_PER_ITEM_DAILY, teamOf, templateProblem, type InternalTemplate, type Team, type TeamRole } from "../../contract/v0/internal.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
@@ -59,7 +60,12 @@ export const SEND_SCOPE = "gate.send";
 // Issue #350: an item of a kind with approval.share hands out links to its
 // files instead of sending. Its ticket has this scope; both are item scopes.
 export const SHARE_SCOPE = "gate.share";
-export const ITEM_SCOPES: readonly string[] = [SEND_SCOPE, SHARE_SCOPE];
+// Issue #367: an item of a kind with purpose "internal" tells the team; its
+// ticket has this scope, which only an Owner decides (it is not one of the
+// Marketers' scopes), so the list of who is told is an Owner's choice. The
+// plugin holds gate.send; gate.internal is a ticket scope only.
+export const INTERNAL_SCOPE = "gate.internal";
+export const ITEM_SCOPES: readonly string[] = [SEND_SCOPE, SHARE_SCOPE, INTERNAL_SCOPE];
 export const isItemScope = (scope: string) => ITEM_SCOPES.includes(scope);
 export const SUBJECT_MAX = 200;
 export const HTML_MAX = 500_000;
@@ -259,6 +265,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   const ap = kind.approval;
   if (ap.share !== undefined) return askShare(env, item, kind, m, runBy);
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad(`plugin ${owner} does not hold gate.send`);
+  if (ap.purpose === "internal") return askInternal(env, item, kind, m!, runBy);
   let sender: FrozenSender | null = null;
   try {
     sender = await senderForAsk(env, ap.sender, ap.sender !== undefined ? item.data[ap.sender] : undefined, item);
@@ -426,6 +433,90 @@ async function askShare(env: KernelEnv, item: Thing, kind: Kind & { approval: No
   return ticket;
 }
 
+// Issue #367: what a gate.internal ticket stores. Who is told (`team`, and
+// who holds each role now, for the card: a role means its active users when
+// each email goes), the email as written (`template`; the kernel fills it in
+// from each event), the trigger, the sender and the business of the footer.
+// Also frozen in item_approvals.team.
+export type InternalTicket = {
+  kind: "internal";
+  item: { id: string; kind: string; kindTitle: string; name: string };
+  digest: string;
+  purpose: "internal";
+  on: FrozenTrigger;
+  fields: CardField[];
+  team: Team;
+  members: { role: TeamRole; name: string; email: string }[];
+  template: InternalTemplate;
+  perDay: number;
+  business: Business;
+  sender: FrozenSender | null;
+  files: FileCard[];
+};
+export type FrozenInternal = { team: Team; template: InternalTemplate };
+
+// The active users who hold one of `roles` (signed up, not disabled), each
+// with their sign-in address.
+export async function roleHolders(env: KernelEnv, roles: readonly TeamRole[]): Promise<{ id: string; role: TeamRole; name: string; email: string }[]> {
+  if (roles.length === 0) return [];
+  const db = await database(env);
+  return (await db
+    .prepare("SELECT id, role, name, email FROM users WHERE role IN (SELECT value FROM json_each(?)) AND pw_hash IS NOT NULL AND disabled_at IS NULL ORDER BY role, created_at, id")
+    .bind(JSON.stringify(roles))
+    .all<{ id: string; role: TeamRole; name: string; email: string }>()).results;
+}
+
+// Issue #367: the ask of an internal item. Its trigger, who is told and its
+// email are checked and frozen now; the card shows every address and role,
+// the subject and text as written and the trigger. Only an Owner decides it.
+async function askInternal(env: KernelEnv, item: Thing, kind: Kind & { approval: NonNullable<Kind["approval"]> }, m: Manifest, runBy: string | null): Promise<ApprovalTicket> {
+  const owner = kind.owner;
+  const ap = kind.approval;
+  if (!ap.on || ap.team === undefined) bad(`${kind.name} is internal but names no trigger or team field`);
+  const team = teamOf(item.data[ap.team!]);
+  if (typeof team === "string") bad(`the team field ${ap.team}: ${team}. Nothing was queued.`);
+  const template = { subject: item.data.subject, text: item.data.text };
+  const wrong = templateProblem(template.subject, template.text);
+  if (wrong) bad(`${wrong}. Nothing was queued.`);
+  let sender: FrozenSender | null = null;
+  try {
+    sender = await senderForAsk(env, ap.sender, ap.sender !== undefined ? item.data[ap.sender] : undefined, item);
+  } catch (err) {
+    if (err instanceof SenderInputError) bad(err.message);
+    throw err;
+  }
+  const problem = await emailProblem(env, sender);
+  if (problem) bad(`${problem} Nothing was queued.`);
+  const on = await frozenOn(env, owner, m, ap.on!, item.data[triggerField(ap.on!)]);
+  const t = team as Team;
+  const members = (await roleHolders(env, t.roles)).map((u) => ({ role: u.role, name: u.name, email: u.email }));
+  const frozen: FrozenInternal = { team: t, template: template as InternalTemplate };
+  const request: InternalTicket = {
+    kind: "internal",
+    item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
+    digest: await itemDigest(item),
+    purpose: "internal",
+    on,
+    fields: ap.card.fields.map((n) => kind.fields.find((f) => f.name === n)).filter((f) => !!f).map((f) => ({ name: f!.name, title: f!.title, type: f!.type, value: item.data[f!.name] ?? null })),
+    team: t,
+    members,
+    template: frozen.template,
+    perDay: INTERNAL_PER_ITEM_DAILY,
+    business: (await businessNow(env))!,
+    sender,
+    files: [],
+  };
+  const who = [...t.addresses, ...t.roles.map((r) => `every ${r}`)];
+  const title = `${kind.title} "${item.name}": an email to your team (${who.slice(0, 3).join(", ")}${who.length > 3 ? ` and ${who.length - 3} more` : ""}) each time ${triggerText(on)}`;
+  const ticket = await queueSend(env, { plugin: owner, scope: INTERNAL_SCOPE, title: title.slice(0, 200), request, runBy });
+  const db = await database(env);
+  await db
+    .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, business, sender, recipients, team, state, created_at) VALUES (?, ?, ?, ?, ?, 'internal', ?, ?, ?, ?, ?, 'pending', ?)")
+    .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, JSON.stringify(on), JSON.stringify(request.business), JSON.stringify(sender), t.addresses.length, JSON.stringify(frozen), new Date().toISOString())
+    .run();
+  return ticket;
+}
+
 // The kind of an approval row: a share kind's approvals hand out links,
 // every other kind's send email.
 const isShareKind = (m: Manifest | null, kind: string): boolean => !!(m?.store?.kinds ?? []).find((k) => `${m!.name}.${k.name}` === kind)?.approval?.share;
@@ -501,7 +592,7 @@ const BUSINESS_CHANGED = "The business name or address in Settings changed after
 const ONCE_STATUSES = "'queued', 'sending', 'sent', 'unknown'";
 const CHANGED = "The item was changed after it was asked for or approved, so this approval no longer holds. Ask again.";
 
-type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional"; on_trigger: string | null; flow: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null; track_clicks: number; track_opens: number };
+type ApprovalRow = { id: string; item_id: string; kind: string; plugin: string; digest: string; purpose: "marketing" | "transactional" | "internal"; on_trigger: string | null; flow: string | null; team: string | null; business: string; sender: string | null; recipients: number; state: ItemApprovalStatus["state"]; reason: string | null; created_at: string; approved_at: string | null; track_clicks: number; track_opens: number };
 
 const frozenSender = (row: Pick<ApprovalRow, "sender">): FrozenSender | null => (row.sender ? (JSON.parse(row.sender) as FrozenSender | null) : null);
 const frozenTrigger = (row: Pick<ApprovalRow, "on_trigger">): FrozenTrigger | null => (row.on_trigger ? (JSON.parse(row.on_trigger) as FrozenTrigger) : null);
@@ -545,9 +636,11 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
   const req = a.request as ItemTicket;
   const row = await approvalRow(env, a.approvalId);
   if (!row || row.state !== "pending") return failed("This approval is no longer waiting for sign-off, so it was not made active.");
-  if (!(await stillGranted(env, a.plugin, a.scope))) {
-    await endApprovals(env, { id: a.approvalId }, "withdrawn", `Plugin ${a.plugin} no longer holds ${a.scope}.`);
-    return failed(`Plugin ${a.plugin} no longer holds ${a.scope}, so ${share ? "no file will be shared" : "nothing will be sent"}.`);
+  // gate.internal is a ticket scope only: the plugin holds gate.send.
+  const held = a.scope === INTERNAL_SCOPE ? SEND_SCOPE : a.scope;
+  if (!(await stillGranted(env, a.plugin, held))) {
+    await endApprovals(env, { id: a.approvalId }, "withdrawn", `Plugin ${a.plugin} no longer holds ${held}.`);
+    return failed(`Plugin ${a.plugin} no longer holds ${held}, so ${share ? "no file will be shared" : "nothing will be sent"}.`);
   }
   const item = await getThing(env, req.item.id);
   if (!item || (await itemDigest(item)) !== row.digest) {
@@ -590,6 +683,7 @@ export async function performItemApproval(env: KernelEnv, a: Approval): Promise<
   }
   // The files the card showed become public (the item is unchanged since).
   await publishFiles(env, req.files);
+  if (row.purpose === "internal") return { ok: true, item: row.item_id, on: frozenTrigger(row), note: "Approved. opensignoff now emails the team on the card each time the trigger fires." };
   return { ok: true, item: row.item_id, recipients: row.recipients, ...(row.on_trigger ? { on: frozenTrigger(row) } : {}), note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 
@@ -654,8 +748,8 @@ export async function endApprovalsOf(env: KernelEnv, plugin: string): Promise<vo
 // them all, with that reason.
 // Issue #350: a share approval (`share`, it pinned files in approval_shares)
 // needs gate.share and its kind still declaring approval.share.
-type OpenRow = { kind: string; on_trigger: string | null; share: number };
-const OPEN_COLUMNS = "kind, on_trigger, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = item_approvals.id) AS share";
+type OpenRow = { kind: string; on_trigger: string | null; share: number; purpose: string };
+const OPEN_COLUMNS = "kind, on_trigger, purpose, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = item_approvals.id) AS share";
 function approvalEndReason(plugin: string, m: Manifest | null, row: OpenRow): string | null {
   if (row.share) {
     if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) return `Plugin ${plugin} no longer holds gate.share, so no more links are given under it.`;
@@ -665,6 +759,9 @@ function approvalEndReason(plugin: string, m: Manifest | null, row: OpenRow): st
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) return `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
   const k = (m.store?.kinds ?? []).find((x) => `${plugin}.${x.name}` === row.kind && x.approval && !x.approval.share);
   if (!k) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
+  // Issue #367: an internal approval tells the team, any other emails
+  // contacts; a kind that changed between the two needs a new approval.
+  if ((row.purpose === "internal") !== (k.approval!.purpose === "internal")) return `Plugin ${plugin} changed whether ${row.kind} tells your team or emails contacts, so nothing more is sent under it.`;
   if (row.on_trigger) {
     const ev = (JSON.parse(row.on_trigger) as FrozenTrigger).event;
     if (!k.approval!.on || !triggerAllows(k.approval!.on, ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
@@ -700,8 +797,8 @@ export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ 
   if (!row) return null;
   const db = await database(env);
   const n = await db
-    .prepare("SELECT (SELECT COUNT(*) FROM sends WHERE approval_id = ? AND status = 'sent') AS n, (SELECT COALESCE(SUM(links), 0) FROM approval_shares WHERE approval_id = ?) AS links")
-    .bind(approvalId, approvalId)
+    .prepare("SELECT (SELECT COUNT(*) FROM sends WHERE approval_id = ? AND status = 'sent') + (SELECT COUNT(*) FROM team_sends WHERE approval_id = ? AND status = 'sent') AS n, (SELECT COALESCE(SUM(links), 0) FROM approval_shares WHERE approval_id = ?) AS links")
+    .bind(approvalId, approvalId, approvalId)
     .first<{ n: number; links: number }>();
   return { state: row.state, reason: row.reason, sent: n?.n ?? 0, links: n?.links ?? 0 };
 }
@@ -715,7 +812,7 @@ export async function standingsOf(env: KernelEnv, approvalIds: readonly string[]
   const ids = JSON.stringify([...new Set(approvalIds)]);
   const [rows, sent] = await Promise.all([
     db.prepare("SELECT id, state, reason FROM item_approvals WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all<{ id: string; state: ItemApprovalStatus["state"]; reason: string | null }>(),
-    db.prepare("SELECT approval_id, COUNT(*) AS n FROM sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent' GROUP BY approval_id").bind(ids).all<{ approval_id: string; n: number }>(),
+    db.prepare("SELECT approval_id, COUNT(*) AS n FROM (SELECT approval_id FROM sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent' UNION ALL SELECT approval_id FROM team_sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent') GROUP BY approval_id").bind(ids, ids).all<{ approval_id: string; n: number }>(),
   ]);
   const counts = new Map(sent.results.map((r) => [r.approval_id, r.n]));
   for (const r of rows.results) out.set(r.id, { state: r.state, reason: r.reason, sent: counts.get(r.id) ?? 0 });
@@ -735,7 +832,7 @@ export async function itemStatus(env: KernelEnv, plugin: string, itemId: unknown
         .prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`)
         .bind(row.id, itemId)
         .all<{ id: string }>()).results.map((r) => r.id);
-  const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first<{ n: number }>();
+  const sent = await db.prepare(`SELECT COUNT(*) AS n FROM ${row.purpose === "internal" ? "team_sends" : "sends"} WHERE item_id = ? AND status = 'sent'`).bind(itemId).first<{ n: number }>();
   return { approvalId: row.id, state: row.state, purpose: row.purpose, on: frozenTrigger(row), recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
 }
 
@@ -777,6 +874,9 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   // Issue #307: a flow's emails are the ones on its card, and the kernel
   // sends each at its step; nothing else goes under it.
   if (row!.flow) bad("this item is a flow: the kernel sends each of its emails at its step, exactly as the card showed them, and the plugin sends nothing under it");
+  // Issue #367: an internal item's email goes only to the team its card
+  // shows, and the kernel sends it; the plugin can send it to no one.
+  if (row!.purpose === "internal") bad("this item tells your team: the kernel emails the team its card shows each time its trigger fires, and the plugin sends nothing under it");
   if (purpose !== undefined && purpose !== row!.purpose) bad(`this item was approved as ${row!.purpose} email; purpose must be ${row!.purpose} or left out`);
   // Issue #258: every send under the item is from the sender it was approved
   // with; `from`, when given, must be that address.

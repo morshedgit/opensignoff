@@ -170,7 +170,7 @@ export async function logOnce(env: KernelEnv, plugin: string, kind: string, mess
 // data it keeps about the deleted contact may remain. So is a call from
 // outside the plugin's inbound action failed or did not answer in time
 // (issue #341).
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed"] as const;
+export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed", "internal.failed", "internal.limit"] as const;
 
 // Issue #270: a plugin is "failing" on the Plugins grid while its log has a
 // failed workflow run or a failed approved action from the last day.
@@ -386,10 +386,12 @@ async function anySubscriber(env: KernelEnv, type: string): Promise<boolean> {
   return (await installedPlugins(env)).some((p) => (p.manifest.events?.subscribes ?? []).includes(type) && effectiveScopes(p.manifest.scopes).includes("events.subscribe"));
 }
 
-// Whether an active flow approval's frozen trigger is `type` (flows.ts).
+// Whether an active approval the kernel acts on itself has `type` as its
+// frozen trigger: a flow (flows.ts) or an internal item (issue #367,
+// internal.ts).
 async function anyFlowOn(env: KernelEnv, type: string): Promise<boolean> {
   const db = await database(env);
-  return !!(await db.prepare("SELECT 1 AS x FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND json_extract(on_trigger, '$.event') = ? LIMIT 1").bind(type).first());
+  return !!(await db.prepare("SELECT 1 AS x FROM item_approvals WHERE state = 'active' AND (flow IS NOT NULL OR purpose = 'internal') AND json_extract(on_trigger, '$.event') = ? LIMIT 1").bind(type).first());
 }
 
 // Core events never fail the write that caused them; a failure is logged,

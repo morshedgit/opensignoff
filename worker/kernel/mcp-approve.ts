@@ -32,6 +32,7 @@ import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approv
 import { effectiveScopes, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { usedByLines, worksWithLines } from "./uses-lines.ts";
 import type { KernelEnv } from "./env.ts";
@@ -217,6 +218,27 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       if (share.length === 0) return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`, shareCardText(a.plugin), "", "Files anyone given a link can download:");
       lines.push(...share.map((f) => `- ${String(f.name)} (${String(f.fieldTitle)}: ${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes, version ${String(f.version)})`));
+      for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
+        const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
+        lines.push("", `${String(f.title)}:`, v);
+      }
+      break;
+    }
+    // Issue #367: an item that tells the team, in the app's words: every
+    // address and role, the trigger, and the email as written.
+    case "internal_item": {
+      const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
+      const team = teamOf(p.team);
+      const t = p.template as { subject?: unknown; text?: unknown } | undefined;
+      if (typeof team === "string" || !p.on || !isFrozenTrigger(p.on) || templateProblem(t?.subject, t?.text) || typeof p.perDay !== "number") return null;
+      const members = Array.isArray(p.members) ? (p.members as { role?: unknown; name?: unknown; email?: unknown }[]) : [];
+      lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`, `Each time ${triggerText(p.on)}, opensignoff emails your team.`, internalCardText(p.perDay), "", "Who is told:");
+      lines.push(...team.addresses.map((a) => `- ${a}`));
+      for (const r of team.roles) {
+        const now = members.filter((m) => m.role === r).map((m) => `${String(m.name)} <${String(m.email)}>`);
+        lines.push(`- every active ${r}${now.length ? ` (now: ${now.join(", ")})` : " (no one now)"}`);
+      }
+      lines.push("", `Subject: ${String(t!.subject)}`, "Text:", String(t!.text));
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
         lines.push("", `${String(f.title)}:`, v);

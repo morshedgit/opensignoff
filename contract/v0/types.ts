@@ -354,6 +354,12 @@ export interface ApprovalsRequest {
 // Either way an address on the suppression list (a bounce, a complaint) is
 // never sent to.
 export type MessagePurpose = "marketing" | "transactional";
+// An approvable kind's purpose (docs/store.md section 9). "internal" (added
+// since 0.7, issue #367): the kernel itself emails the workspace's own team
+// (the addresses and roles an Owner approved) each time the item's trigger
+// fires, from the item's subject and text; the plugin sends nothing under it,
+// and no consent or unsubscribe applies.
+export type ItemPurpose = MessagePurpose | "internal";
 
 // Sending works on approvable items: things of a store kind that declares
 // `approval` (docs/store.md section 9). The kernel does not know what the
@@ -430,7 +436,7 @@ export interface ItemApprovalStatus {
   // it, or the plugin was uninstalled. replaced: a newer approval of the
   // same item took over.
   readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";
-  readonly purpose: MessagePurpose;
+  readonly purpose: ItemPurpose;
   // The item's trigger as the ask froze it (issue #276); null for an item
   // with an audience.
   readonly on: FrozenTrigger | null;

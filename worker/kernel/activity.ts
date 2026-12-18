@@ -328,7 +328,7 @@ function runEntry(r: RunRow, owner: boolean): ActivityEntry {
 // A ticket waiting for a decision, from its summary (issue #331): the item
 // a send is for comes from its line.
 function approvalEntry(a: Pick<ApprovalSummaryRow, "approvalId" | "plugin" | "title" | "runBy" | "requestedBy" | "createdAt" | "line">): ActivityEntry {
-  const item = (a.line.kind === "email_item" || a.line.kind === "share_item") && typeof a.line.item?.id === "string" ? a.line.item.id : null;
+  const item = (a.line.kind === "email_item" || a.line.kind === "share_item" || a.line.kind === "internal_item") && typeof a.line.item?.id === "string" ? a.line.item.id : null;
   return {
     id: `approval:${a.approvalId}`,
     kind: "approval",

@@ -22,7 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
-import { endUndeclaredApprovals, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type ItemTicket, type ShareTicket } from "./sends.ts";
+import { endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
@@ -695,6 +695,13 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
       const r = req as unknown as ShareTicket;
       return { kind: "share_item", item: r.item, fields: r.fields, share: r.share };
     }
+    // Issue #367: an item that tells the team: who is told (every address
+    // and role, and who holds each role as asked), the email as written, the
+    // trigger and the daily limit. The digest covers all of it.
+    case INTERNAL_SCOPE: {
+      const r = req as unknown as InternalTicket;
+      return { kind: "internal_item", item: r.item, purpose: "internal", on: r.on, fields: r.fields, team: r.team, members: r.members, template: r.template, perDay: r.perDay, business: r.business, sender: r.sender ?? null };
+    }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
       return senderPayload(env, req as unknown as SenderRequest);
@@ -832,6 +839,8 @@ const PERFORMERS: Record<string, Performer> = {
   [SEND_SCOPE]: async (env, a) => performItemApproval(env, a),
   // Issue #350: makes a share item's approval active (sends.ts).
   [SHARE_SCOPE]: async (env, a) => performItemApproval(env, a),
+  // Issue #367: makes an internal item's approval active (sends.ts).
+  [INTERNAL_SCOPE]: async (env, a) => performItemApproval(env, a),
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.
   "http.write": async (env, a) => {

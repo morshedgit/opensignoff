@@ -29,6 +29,7 @@ import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, sleepFromMs, sleepFromProblem, testSleepMs } from "./time.ts";
 import { endGateTicket } from "./sends.ts";
 import { runFlow, startFlowsFor, type FlowRunParams } from "./flows.ts";
+import { notifyTeamFor } from "./internal.ts";
 import type { FlowOutcome } from "./flow-walk.ts";
 
 export { isWaitTimeout };
@@ -378,6 +379,18 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     // of it. A run is unique on item, event and person, so a retry or a
     // second delivery starts none again.
     await step.do("start flows", async () => (await startFlowsFor(this.env, ev)).length);
+    // Issue #367: the internal items this event fires tell the team. Each
+    // recipient is claimed before its email goes, so the step is not
+    // retried (a retry would find the claims and send nothing more).
+    // A failure here never stops the event: subscribers still get it.
+    await step.do("tell the team", { retries: { limit: 0, delay: 1000 } }, async () => {
+      try {
+        return await notifyTeamFor(this.env, ev);
+      } catch (err) {
+        console.error(`could not tell the team about event ${ev.event.eventId}: ${errorMessage(err)}`);
+        return 0;
+      }
+    });
     const subs = await step.do("find subscribers", async () => {
       // form.sent goes to plugins holding forms.read, and to the plugin
       // whose page the form is on (issue #276).
