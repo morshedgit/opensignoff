@@ -201,7 +201,8 @@ export type BackupManifest = {
   createdAt: string;
   finishedAt: string;
   trigger: "scheduled" | "manual";
-  // The kernel's schema: its migrations, in order. A restore needs the same.
+  // The kernel's schema: its D1 migrations, in order. A restore needs the
+  // same or the first of its own (issue #403: brought forward through the rest).
   schema: string[];
   // A check of VAULT_KEY (HKDF, never the key): the do-not-contact list and
   // the suppression lookups are keyed by it, so a restore needs the same.
