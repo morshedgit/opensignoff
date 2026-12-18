@@ -146,6 +146,14 @@ describe("transactional-email: a triggered email, each person their own link", (
     assert.equal((await people(ids.item)).filter((r) => r.email === ann).length, 1);
   });
 
+  test("an event the item's filter does not take leaves no row, even for a contact missing the link", async () => {
+    const other = `other${n}@example.com`;
+    await t.saveContact({ email: other, tags: [`other-${n}`] });
+    const jo = await person("jo", { tag: true });
+    await t.until("Jo's email", async () => (await mailTo(jo)).length === 1);
+    assert.equal((await people(ids.item)).filter((r) => r.email === other).length, 0);
+  });
+
   test("a contact without the personal link is held, not sent a blank", async () => {
     const erin = await person("erin", { link: false, tag: true });
     const row = await rowFor(ids.item, erin, "Held");
@@ -160,7 +168,7 @@ describe("transactional-email: a triggered email, each person their own link", (
     assert.equal((await t.k.post("/test/suppressions/add", { channel: "email", address: dana, reason: "hard_bounce" })).status, 200);
     await person("dana", { tag: true });
     const row = await rowFor(ids.item, dana, "Skipped");
-    assert.ok(row.why.length > 0, "the kernel's reason is kept");
+    assert.match(row.why, /bounced permanently/, "the kernel's reason is kept");
     const gail = await person("gail", { tag: true });
     await t.until("Gail's email", async () => (await mailTo(gail)).length === 1);
     assert.deepEqual(await mailTo(dana), []);
@@ -172,13 +180,16 @@ describe("transactional-email: an email to a list", () => {
     const hana = await person("hana");
     const item = await save("transactional-email.listMessage", "Your code", { audience: [ids.hana], subject: "Your code", text: "Your code is {{code}}. Details: {{details|none yet}}." });
     refused(await t.tryAct("sendList", { id: item }, t.owner), /not approved yet/);
-    await approveItem("askList", item);
+    const approvalId = await approveItem("askList", item);
     const r = await t.act("sendList", { id: item }, t.owner);
     assert.match(r.message, /^1 sent\./);
     const [m] = await t.until("Hana's email", async () => { const x = await mailTo(hana); return x.length ? x : null; });
     assert.ok(m.text.includes("Your code is C-hana. Details: none yet."), m.text);
     assert.equal(m.purpose, "transactional");
     assert.match((await t.act("sendList", { id: item }, t.owner)).message, /Everyone it was approved for has it/);
+    const res = await fetch(new URL(`/api/approvals/${approvalId}/samples`, t.k.url), { headers: { cookie: t.owner.cookie } });
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes("Your code is C-hana."), "the list's samples show Hana's own code");
   });
 });
 
@@ -200,5 +211,17 @@ describe("transactional-email: the per-person daily limit", () => {
     } finally {
       assert.equal((await t.A.post("/settings/sending", { perPersonDaily: 20 }, t.owner)).status, 200);
     }
+  });
+});
+
+// Last: this item fires on every later personal-link change, so it would
+// add emails to the people of the tests above.
+describe("transactional-email: a personal link set triggers its email", () => {
+  test("Set personal details fires crm.contact.field_changed, and the person gets their new link", async () => {
+    const item = await save("transactional-email.message", "Your link is ready", { trigger: { event: "crm.contact.field_changed", filter: "transactional-email.link" }, subject: "Your link is ready", text: "Open it here: {{link}}" });
+    await approveItem("askMessage", item);
+    const kim = await person("kim");
+    const [m] = await t.until("Kim's email", async () => { const x = await mailTo(kim); return x.length ? x : null; });
+    assert.ok(m.text.includes(`Open it here: ${LINK("kim")}`), m.text);
   });
 });

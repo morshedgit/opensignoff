@@ -12,7 +12,7 @@
 // list; for a trigger it guarantees once per event, so the plugin's own
 // `deliveries` table keeps it to once per person.
 // Nothing is saved on an item after it is asked for: a save ends its approval.
-import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch } from "@opensignoff/contract/v0";
+import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "crm.fields.write" | "forms.read" | "events.subscribe";
 type Ctx = PluginContext<Scopes>;
@@ -62,13 +62,17 @@ function merge(s: string, p: Person, html: boolean, missing: Set<string>): strin
 // Simple HTML made from the plain text: paragraphs, line breaks, links.
 function htmlFromText(text: string): string {
   const paras = text.split(/\n\s*\n/).map((para) => {
-    const body = esc(para.trim())
-      .replace(/https?:\/\/[^\s<]+/g, (u) => {
-        const tail = (u.match(/[.,;:!?)]+$/) ?? [""])[0];
-        const href = tail ? u.slice(0, u.length - tail.length) : u;
-        return `<a href="${href}">${href}</a>${tail}`;
-      })
-      .replace(/\n/g, "<br>");
+    // Links are found in the raw text, then every piece is escaped.
+    const raw = para.trim();
+    let body = "";
+    let last = 0;
+    for (const m of raw.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+      const tail = (m[0].match(/[.,;:!?)]+$/) ?? [""])[0];
+      const href = m[0].slice(0, m[0].length - tail.length);
+      body += esc(raw.slice(last, m.index)) + `<a href="${esc(href)}">${esc(href)}</a>`;
+      last = m.index! + href.length;
+    }
+    body = (body + esc(raw.slice(last))).replace(/\n/g, "<br>");
     return `<p style="margin:0 0 16px">${body}</p>`;
   });
   return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#ffffff;color:#1f2937;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5">${paras.join("")}</body></html>`;
@@ -160,16 +164,31 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean)
   }
 }
 
+// Whether an event's payload matches a frozen trigger's filter, as the
+// kernel checks it at the send (which stays the authority): "*", a form's
+// pages, or for each filter field one of its values (a list field: any).
+function matches(on: FrozenTrigger, payload: Record<string, unknown>): boolean {
+  const f = on.filter as unknown;
+  if (f === "*") return true;
+  if (Array.isArray(f)) return f.some((x) => x && typeof x === "object" && (x as { path?: unknown }).path === payload.path);
+  if (!f || typeof f !== "object") return false;
+  return Object.entries(f as Record<string, unknown>).every(([k, want]) => {
+    const wanted = Array.isArray(want) ? want : [want];
+    const got = Array.isArray(payload[k]) ? (payload[k] as unknown[]) : [payload[k]];
+    return got.some((g) => wanted.includes(g));
+  });
+}
+
 // Every approved triggered email whose frozen trigger is this event, to its person.
 async function onTrigger(event: PluginEvent, ctx: Ctx) {
-  const p = plain(event.payload) as { contactId?: unknown } | null;
+  const p = plain(event.payload) as Record<string, unknown> | null;
   const to = p && typeof p.contactId === "string" ? p.contactId : "";
-  if (!to) return;
+  if (!p || !to) return;
   for (const t of await allOf(ctx, TRIGGERED)) {
     const trig = plain(t.data.trigger) as { event?: unknown } | null;
     if (!trig || typeof trig !== "object" || trig.event !== event.type) continue;
     const s = await ctx.env.GATE.status(t.id);
-    if (s?.state !== "active" || s.on?.event !== event.type) continue;
+    if (s?.state !== "active" || s.on?.event !== event.type || !matches(s.on, p)) continue;
     await deliver(ctx, t, to, true);
   }
 }
