@@ -521,9 +521,12 @@ app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: pub
 app.post("/public-loopback", async (c) => {
   const { path, method = "GET", headers = {}, body: sent, origin } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string>; body?: string; origin?: string }>();
   const { standalone } = await import("../index.ts");
-  // A redirect comes back, not followed.
-  const req = new Request(`${origin ?? publicOrigin(c.env) ?? "https://example.com"}${path}`, { method, headers, body: sent, redirect: "manual" });
-  const res = await standalone.fetch(req, c.env as never, c.executionCtx as unknown as ExecutionContext);
+  // A redirect comes back, not followed. A kernel started without a public
+  // origin gets https://example.com for this request, so its public routes
+  // are reachable in tests as before.
+  const env = publicOrigin(c.env) ? c.env : { ...c.env, PUBLIC_ORIGIN: "https://example.com" };
+  const req = new Request(`${origin ?? publicOrigin(env) ?? "https://example.com"}${path}`, { method, headers, body: sent, redirect: "manual" });
+  const res = await standalone.fetch(req, env as never, c.executionCtx as unknown as ExecutionContext);
   const bytes = new Uint8Array(await res.arrayBuffer());
   let body = "";
   for (let i = 0; i < bytes.length; i += 0x8000) body += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

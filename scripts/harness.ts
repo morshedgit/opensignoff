@@ -54,7 +54,7 @@ export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: bool
   // Issue #374: the app host is the host the local server listens on, so
   // the API, MCP and the shell answer there; public routes are reached on
   // the public host (PUBLIC_ORIGIN) through /test/public-loopback.
-  if (!opts.config) bindings.APP_HOST = { type: "plain_text", value: "127.0.0.1" };
+  bindings.APP_HOST = { type: "plain_text", value: "127.0.0.1" };
   for (const [name, value] of Object.entries(vars)) bindings[name] = { type: "plain_text", value };
   for (const [name, value] of Object.entries({ ...TEST_SECRETS, ...opts.secrets })) if (value !== null) bindings[name] = { type: "secret_text", value };
   const worker = await unstable_startWorker({
