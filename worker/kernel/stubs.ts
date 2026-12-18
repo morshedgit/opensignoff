@@ -34,6 +34,7 @@ import { getOwnFields, setOwnFields } from "./contact-fields.ts";
 import * as things from "./things.ts";
 import { getThing, listOptionsProblem, listThings } from "./store.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
+import { eventDataProblem, type EventDataDecl } from "../../contract/v0/event-data.ts";
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
@@ -58,6 +59,8 @@ export type StubProps = {
   workflows: { name: string; steps: Step[] }[];
   // events.emits payloadSchema by event type, where the manifest gives one.
   emitSchemas: Record<string, unknown>;
+  // events.emits data by event type, where the manifest declares it (issue #416).
+  emitData?: Record<string, EventDataDecl>;
   // Set on stubs handed to one event handler call, or to a workflow step
   // whose run a handler started: what caused this call (events.ts).
   cause: Cause | null;
@@ -260,15 +263,29 @@ async function installedManifest(env: KernelEnv, plugin: string): Promise<Manife
   return m;
 }
 
+// The checks of an emitted payload, for EVENTS.emit and the preview's: the
+// payloadSchema (without `data`), then the declared values in `data` (issue
+// #416). An event that declares no data carries none.
+export function checkEmitPayload(props: Pick<StubProps, "emitSchemas" | "emitData">, type: string, payload: JsonObject): void {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error(`${type}: payload must be an object`);
+  const { data, ...rest } = payload;
+  const schema = props.emitSchemas[type];
+  if (schema !== undefined) {
+    const errors = validateSchema(schema as JsonSchema, rest);
+    if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e) => `${e.path || "/"} ${e.message}`).join("; ")}`);
+  }
+  if (data === undefined) return;
+  const decl = props.emitData?.[type];
+  if (!decl) throw new Error(`${type} declares no data in events.emits, so its payload cannot carry data`);
+  const problem = eventDataProblem(decl, data);
+  if (problem) throw new Error(`the data of ${type} is refused: ${problem}`);
+}
+
 export class EventsStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async emit(type: string, payload: JsonObject) {
     await admit(this.env, this.ctx.props, "EVENTS", "emit");
     if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
-    const schema = this.ctx.props.emitSchemas[type];
-    if (schema !== undefined) {
-      const errors = validateSchema(schema as JsonSchema, payload);
-      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e) => `${e.path || "/"} ${e.message}`).join("; ")}`);
-    }
+    checkEmitPayload(this.ctx.props, type, payload);
     await spy(this.env, this.ctx.props, "EVENTS", "emit", [type, payload]);
     const r = await emitEvent(this.env, this.ctx.props.plugin, type, payload, this.ctx.props.plugin, this.ctx.props.cause);
     // A cut event is stored and logged but not delivered; the plugin is told.

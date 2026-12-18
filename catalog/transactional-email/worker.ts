@@ -8,20 +8,32 @@
 // Each email is filled in from the person's own contact: name, email, phone,
 // and the details this plugin keeps on contacts (link, code, details). A
 // person whose email needs a detail they lack, with no fallback, is held,
-// not sent a blank. Once per person per item: the kernel guarantees it for a
-// list; for a trigger it guarantees once per event, so the plugin's own
-// `deliveries` table keeps it to once per person.
+// not sent a blank. A list: once per person per item, as the kernel keeps it.
+// A trigger (1.1, issue 416): once per triggering event, as the kernel keeps
+// it (a retried delivery of the same event sends nothing again), so each hook
+// call, form post or tag added sends its own email. The plugin's own
+// `deliveries` table keeps the last result per person, for the People list.
 // Nothing is saved on an item after it is asked for: a save ends its approval.
-import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger } from "@opensignoff/contract/v0";
+// 1.1 (issue 416): a triggered email may also use the values its triggering
+// event carries (the event's `data`, declared by its emitter with a type
+// each and checked by the kernel at the emit): {{event.<name>}}, such as the
+// link a website hook passed on. Only a web address value may be a link's
+// address; a text value is never made a link. A value the event did not
+// carry, with no fallback, holds the email as a missing detail does. The ask
+// refuses a name the event does not declare.
+import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger, EventValueType } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "crm.fields.write" | "forms.read" | "events.subscribe";
 type Ctx = PluginContext<Scopes>;
 const TRIGGERED = "transactional-email.message";
 const LISTED = "transactional-email.listMessage";
 const BATCH = 50;
+// The kernel's longest subject.
+const SUBJECT_MAX = 200;
 // The statuses that mean the person has the email, or it is on its way.
 const HAS = new Set(["sent", "queued", "sending", "unknown"]);
-const MERGE = /\{\{\s*([a-zA-Z_]+)\s*(?:\|([^}]*))?\}\}/g;
+const MERGE = /\{\{\s*((?:event\.)?[A-Za-z_][A-Za-z0-9_-]*)\s*(?:\|([^}]*))?\}\}/g;
+const EVENT_PREFIX = "event.";
 const FIELDS = ["first_name", "name", "email", "phone", "link", "code", "details"];
 const OWN_FIELDS = ["link", "code", "details"];
 
@@ -43,18 +55,91 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 type Email = { subject: string; html: string; text: string };
 type Person = Record<string, string>;
+// The values the triggering event carries (its `data`), and their declared
+// types, when known ("*": any name). Empty for an email to a list.
+type EventValues = { values: Record<string, string>; types: Record<string, EventValueType> | null };
+const NO_EVENT: EventValues = { values: {}, types: null };
+const typeOf = (ev: EventValues, name: string): EventValueType | undefined => ev.types?.[name] ?? ev.types?.["*"];
+const isWebAddress = (v: string) => /^https?:\/\/[^\s<>"'`\\]+$/i.test(v);
+// Where a placeholder sits in an HTML template:
+// - "start": in a quoted href or src, where it can still choose the address's
+//   scheme or host (no fixed scheme://host/ before it): only a web address;
+// - "inside": in a quoted href or src after a fixed scheme://host and a /, ?
+//   or #: any value, URL-encoded;
+// - "tag": anywhere else inside a tag (another attribute, an unquoted one,
+//   style, srcset, a meta refresh) or inside a style or script element,
+//   where a value could change what the tag does: never;
+// - null: the text, escaped.
+function attrPlace(before: string): "start" | "inside" | "tag" | null {
+  const lt = before.lastIndexOf("<");
+  if (lt > before.lastIndexOf(">")) {
+    const m = /\b(?:href|src)\s*=\s*(["'])([^"']*)$/i.exec(before.slice(lt));
+    if (!m) return "tag";
+    return /^\s*[a-z][a-z0-9+.-]*:\/\/[^\/?#\s"']+[\/?#]/i.test(m[2]) ? "inside" : "start";
+  }
+  const low = before.toLowerCase();
+  if (low.lastIndexOf("<style") > low.lastIndexOf("</style") || low.lastIndexOf("<script") > low.lastIndexOf("</script")) return "tag";
+  return null;
+}
+type Place = ReturnType<typeof attrPlace>;
+// The event values an email uses, each with whether it is a link's or an
+// image's address in the HTML.
+function eventNames(e: Email): { name: string; address: boolean; tag: boolean }[] {
+  const out = new Map<string, { address: boolean; tag: boolean }>();
+  const look = (s: string, html: boolean) => {
+    for (const m of s.matchAll(MERGE)) {
+      if (!m[1].startsWith(EVENT_PREFIX)) continue;
+      const name = m[1].slice(EVENT_PREFIX.length);
+      const place: Place = html ? attrPlace(s.slice(0, m.index)) : null;
+      const was = out.get(name) ?? { address: false, tag: false };
+      out.set(name, { address: was.address || place === "start", tag: was.tag || place === "tag" });
+    }
+  };
+  look(e.subject, false);
+  look(e.text, false);
+  look(e.html, true);
+  return [...out].map(([name, w]) => ({ name, ...w }));
+}
 
 // --- merge fields ------------------------------------------------------------
-// The merge fields an email uses that no person can have.
-function unknownFields(e: Email): string[] {
+// The merge fields an email uses that no person can have. An event value is
+// a merge field only for a triggered email; the ask checks its name.
+function unknownFields(e: Email, triggered: boolean): string[] {
   const out = new Set<string>();
-  for (const s of [e.subject, e.html, e.text]) for (const m of s.matchAll(MERGE)) if (!FIELDS.includes(m[1])) out.add(m[1]);
+  for (const s of [e.subject, e.html, e.text]) {
+    for (const m of s.matchAll(MERGE)) {
+      if (m[1].startsWith(EVENT_PREFIX) && triggered) continue;
+      if (!FIELDS.includes(m[1])) out.add(m[1]);
+    }
+  }
   return [...out];
 }
-// Fills in one text; `missing` collects fields used with no value and no fallback.
-function merge(s: string, p: Person, html: boolean, missing: Set<string>): string {
-  return s.replace(MERGE, (_m, k: string, fb?: string) => {
-    const val = (p[k] ?? "").trim() || (fb ?? "").trim();
+// Fills in one text; `missing` collects fields used with no value and no
+// fallback. In HTML, an event value at the start of a link's address must be
+// a web address (else it is missing), and one inside an address is encoded.
+// `hold`, when given, replaces each event value of type text with a marker
+// (for htmlFromText, so a visitor's words never become a link).
+function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Set<string>, hold?: string[]): string {
+  return s.replace(MERGE, (_m, k: string, fb: string | undefined, at: number) => {
+    const fallback = (fb ?? "").trim();
+    if (k.startsWith(EVENT_PREFIX)) {
+      const name = k.slice(EVENT_PREFIX.length);
+      let val = (ev.values[name] ?? "").trim() || fallback;
+      const place = html ? attrPlace(s.slice(0, at)) : null;
+      const ty = typeOf(ev, name);
+      if (place === "tag" || (place === "start" && (!isWebAddress(val) || (ty !== undefined && ty !== "url")))) val = "";
+      if (!val) {
+        missing.add(k);
+        return "";
+      }
+      if (place === "inside") return esc(encodeURIComponent(val));
+      if (hold && !(ev.values[name] && typeOf(ev, name) === "url" && isWebAddress(val))) {
+        hold.push(val);
+        return `\uE000${hold.length - 1}\uE001`;
+      }
+      return html ? esc(val) : val;
+    }
+    const val = (p[k] ?? "").trim() || fallback;
     if (!val) missing.add(k);
     return html ? esc(val) : val;
   });
@@ -66,7 +151,9 @@ function htmlFromText(text: string): string {
     const raw = para.trim();
     let body = "";
     let last = 0;
-    for (const m of raw.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    // A link ends before a held value (\uE000n\uE001), so a value typed by
+    // whoever caused the event never becomes part of a link's address.
+    for (const m of raw.matchAll(/https?:\/\/[^\s<>"'\uE000\uE001]+/g)) {
       const tail = (m[0].match(/[.,;:!?)]+$/) ?? [""])[0];
       const href = m[0].slice(0, m[0].length - tail.length);
       body += esc(raw.slice(last, m.index)) + `<a href="${esc(href)}">${esc(href)}</a>`;
@@ -77,11 +164,18 @@ function htmlFromText(text: string): string {
   });
   return `<!DOCTYPE html><html><body style="margin:0;padding:24px;font-size:16px;line-height:1.5">${paras.join("")}</body></html>`;
 }
-function render(e: Email, p: Person): { email: Email; missing: string[] } {
+function render(e: Email, p: Person, ev: EventValues = NO_EVENT): { email: Email; missing: string[] } {
   const missing = new Set<string>();
-  const subject = merge(e.subject, p, false, missing).replace(/\s+/g, " ").trim();
-  const text = merge(e.text, p, false, missing);
-  const html = e.html.trim() ? merge(e.html, p, true, missing) : htmlFromText(text);
+  const subject = merge(e.subject, p, ev, false, missing).replace(/\s+/g, " ").trim();
+  const text = merge(e.text, p, ev, false, missing);
+  let html: string;
+  if (e.html.trim()) html = merge(e.html, p, ev, true, missing);
+  else {
+    // Event values that are not web addresses go in after the links are
+    // found, so they are never made links.
+    const held: string[] = [];
+    html = htmlFromText(merge(e.text, p, ev, false, new Set(), held)).replace(/\uE000(\d+)\uE001/g, (_m, i: string) => esc(held[Number(i)] ?? "").replace(/\n/g, "<br>"));
+  }
   return { email: { subject, html, text }, missing: [...missing] };
 }
 const emailOf = (t: StoredThing): Email => ({ subject: str(t.data.subject), html: str(t.data.html), text: str(t.data.text) });
@@ -115,8 +209,32 @@ async function itemOf(ctx: Ctx, id: string): Promise<StoredThing | null> {
 function checkEmail(t: StoredThing) {
   const e = emailOf(t);
   if (!e.subject.trim() || !e.text.trim()) throw new Error("Write a subject and a message first.");
-  const bad = unknownFields(e);
-  if (bad.length) throw new Error(`${bad.map((f) => `{{${f}}}`).join(", ")} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}. Use ${FIELDS.map((f) => `{{${f}}}`).join(", ")}.`);
+  const triggered = t.kind === TRIGGERED;
+  const bad = unknownFields(e, triggered);
+  if (bad.length) throw new Error(`${bad.map((f) => `{{${f}}}`).join(", ")} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}. Use ${FIELDS.map((f) => `{{${f}}}`).join(", ")}${triggered ? ", or {{event.<name>}} for a value the trigger's event carries" : ""}.`);
+}
+const typeWords: Record<EventValueType, string> = { text: "text", url: "a web address", number: "a number" };
+// The values the trigger's event declares, as GATE.triggers() gives them, or
+// null when the catalogue does not list the event for this plugin (the ask
+// then refuses the trigger itself).
+async function declaredValues(ctx: Ctx, event: string): Promise<Record<string, EventValueType> | null | undefined> {
+  const row = (await ctx.env.GATE.triggers()).find((r) => r.event === event);
+  if (!row) return undefined;
+  return row.data ? { ...row.data } : null;
+}
+// The ask's check of the event values a triggered email uses: each must be
+// one the event declares, and a link's or an image's address a web address.
+function checkEventValues(e: Email, event: string, declared: Record<string, EventValueType> | null) {
+  const used = eventNames(e);
+  if (!used.length) return;
+  if (!declared) throw new Error(`${used.map((u) => `{{event.${u.name}}}`).join(", ")}: the event ${event} carries no values, so nothing can fill ${used.length === 1 ? "it" : "them"} in.`);
+  const offered = Object.entries(declared).filter(([n]) => n !== "*").map(([n, ty]) => `{{event.${n}}} (${typeWords[ty]})`);
+  for (const u of used) {
+    const ty = declared[u.name] ?? declared["*"];
+    if (!ty) throw new Error(`{{event.${u.name}}} is not a value the event ${event} carries.${offered.length ? ` It carries ${offered.join(", ")}.` : ""}`);
+    if (u.tag) throw new Error(`{{event.${u.name}}} is inside an HTML tag other than a quoted href or src, or inside a style or script, where a value could change what the tag does. Put it in the text, or in a quoted href or src.`);
+    if (u.address && ty !== "url") throw new Error(`{{event.${u.name}}} is ${typeWords[ty]}, so it cannot be a link's or an image's address, or choose its host: only a web address value can. After a fixed address such as https://example.com/ it may follow.`);
+  }
 }
 function stateWords(state: string): string {
   const w: Record<string, string> = { active: "approved", pending: "waiting for approval", changed: "changed since it was approved, so ask again", withdrawn: "withdrawn", rejected: "turned down", expired: "expired", replaced: "replaced by a newer approval" };
@@ -132,24 +250,31 @@ function record(ctx: Ctx, item: string, contact: string, status: string, why = "
   ctx.sql.exec("INSERT OR REPLACE INTO deliveries (item, contact, status, why, send_id, at) VALUES (?, ?, ?, ?, ?, ?)", item, contact, status, why.slice(0, 300), sendId, new Date().toISOString());
 }
 
-// Sends item `t` to contact `to` once. Returns what happened, in one word.
-// For a trigger the kernel keeps one email per event, so the plugin's row
-// keeps it to one per person. For a list the kernel keeps one per person and
+// Sends item `t` to contact `to`. Returns what happened, in one word.
+// For a trigger the kernel keeps one email per event: a second delivery of
+// the same event is refused and changes nothing here. For a list the kernel
+// keeps one per person and
 // its `unsent` is the truth (a queued email it later skipped or cancelled
 // is unsent again), so the plugin's row is only a record there.
-async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean): Promise<string> {
-  if (triggered && HAS.has(rowOf(ctx, t.id, to)?.status ?? "")) return "already";
+async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean, ev: EventValues = NO_EVENT): Promise<string> {
   const p = await person(ctx, to);
   if (!p) return "gone";
-  const { email, missing } = render(emailOf(t), p);
-  if (missing.length) {
-    record(ctx, t.id, to, "held", `needs ${missing.map((f) => `{{${f}}}`).join(", ")}, which this person does not have`);
+  const { email, missing } = render(emailOf(t), p, ev);
+  if (!missing.length && email.subject.length > SUBJECT_MAX) {
+    record(ctx, t.id, to, "held", `the subject is longer than ${SUBJECT_MAX} characters with this person's values`);
     return "held";
   }
-  // Read again after the awaits, then claim: no await between the two, so
-  // two events for one person cannot both send.
+  if (missing.length) {
+    const own = missing.filter((f) => !f.startsWith(EVENT_PREFIX));
+    const fromEvent = missing.filter((f) => f.startsWith(EVENT_PREFIX));
+    const why = [
+      ...(own.length ? [`needs ${own.map((f) => `{{${f}}}`).join(", ")}, which this person does not have`] : []),
+      ...(fromEvent.length ? [`needs ${fromEvent.map((f) => `{{${f}}}`).join(", ")}, which the event did not carry${fromEvent.length === 1 ? "" : " (or not as a web address)"}`] : []),
+    ].join("; ");
+    record(ctx, t.id, to, "held", why);
+    return "held";
+  }
   const before = rowOf(ctx, t.id, to);
-  if (triggered && HAS.has(before?.status ?? "")) return "already";
   record(ctx, t.id, to, "sending");
   try {
     const r = await ctx.env.GATE.send({ under: t.id, to, purpose: "transactional", ...email });
@@ -158,7 +283,8 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean)
   } catch (err) {
     const msg = errText(err);
     // A trigger event this item's filter does not take (another tag, another
-    // page) is not an attempt: put back what was there.
+    // page), or the same event delivered again, is not an attempt: put back
+    // what was there.
     if (triggered && /does not match the item's trigger|already sent for this/.test(msg)) {
       if (before) ctx.sql.exec("UPDATE deliveries SET status = ?, why = ?, at = ? WHERE item = ? AND contact = ?", before.status, before.why, before.at, t.id, to);
       else ctx.sql.exec("DELETE FROM deliveries WHERE item = ? AND contact = ?", t.id, to);
@@ -190,16 +316,37 @@ function matches(on: FrozenTrigger, payload: Record<string, unknown>): boolean {
 }
 
 // Every approved triggered email whose frozen trigger is this event, to its person.
+// The values an event carries, as text, with their declared types.
+async function eventValues(ctx: Ctx, event: PluginEvent, p: Record<string, unknown>): Promise<EventValues> {
+  const data = plain(p.data);
+  if (!data || typeof data !== "object" || Array.isArray(data)) return NO_EVENT;
+  const values: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
+    const x = plain(v);
+    if (typeof x === "string") values[k] = x;
+    else if (typeof x === "number" && Number.isFinite(x)) values[k] = String(x);
+  }
+  let types: Record<string, EventValueType> | null = null;
+  try {
+    types = (await declaredValues(ctx, event.type)) ?? null;
+  } catch {
+    // Unknown types: no value is taken as a web address but by its shape.
+  }
+  return { values, types };
+}
+
 async function onTrigger(event: PluginEvent, ctx: Ctx) {
   const p = plain(event.payload) as Record<string, unknown> | null;
   const to = p && typeof p.contactId === "string" ? p.contactId : "";
   if (!p || !to) return;
+  let ev: EventValues | null = null;
   for (const t of await allOf(ctx, TRIGGERED)) {
     const trig = plain(t.data.trigger) as { event?: unknown } | null;
     if (!trig || typeof trig !== "object" || trig.event !== event.type) continue;
     const s = await ctx.env.GATE.status(t.id);
     if (s?.state !== "active" || s.on?.event !== event.type || !matches(s.on, p)) continue;
-    await deliver(ctx, t, to, true);
+    ev ??= await eventValues(ctx, event, p);
+    await deliver(ctx, t, to, true, ev);
   }
 }
 
@@ -216,7 +363,9 @@ const CHROME = `<style>
 .tx-held{color:var(--os-danger);margin:var(--os-space-xs) 0 0}
 </style>`;
 const NOTE =
-  "Transactional email: each person gets their own message about their own matter (a booking, a link, an account), once. It is sent without checking marketing consent, so it must not carry promotions. An address that hard-bounced is still never emailed, and the per-person daily limit still applies.";
+  "Transactional email: each person gets their own message about their own matter (a booking, a link, an account): a triggered email once each time its trigger fires for them, an email to a list once. It is sent without checking marketing consent, so it must not carry promotions. An address that hard-bounced is still never emailed, and the per-person daily limit still applies.";
+// Shown for the values an event carries: the card cannot know them ahead.
+const exampleValue = (name: string, ty: EventValueType | undefined) => (ty === "url" ? `https://example.com/${encodeURIComponent(name)}` : ty === "number" ? "42" : `(${name} from the event)`);
 const EXAMPLE: Person = { first_name: "Ann", name: "Ann Lee", email: "ann@example.com", phone: "", link: "https://example.com/your-booking", code: "A1B2C3", details: "Tuesday at 10:00" };
 
 async function samplePeople(ctx: Ctx, t: StoredThing): Promise<string[]> {
@@ -280,8 +429,12 @@ export default {
       checkEmail(t);
       const trig = plain(t.data.trigger) as { event?: unknown } | null;
       if (!trig || typeof trig !== "object" || typeof trig.event !== "string") throw new Error('Say when it goes first, for example {"event": "crm.contact.tagged", "filter": "booked"}.');
+      if (eventNames(emailOf(t)).length) {
+        const declared = await declaredValues(ctx, trig.event);
+        if (declared !== undefined) checkEventValues(emailOf(t), trig.event, declared);
+      }
       const ticket = await ctx.env.GATE.ask({ item: t.id });
-      return { message: "Asked for approval. Once an Owner or a Marketer approves it, each person it fires for gets it once.", approvalId: ticket.approvalId };
+      return { message: "Asked for approval. Once an Owner or a Marketer approves it, each person it fires for gets it, once each time it fires.", approvalId: ticket.approvalId };
     },
     async askList(input: { id: string }, ctx: Ctx) {
       const t = await ctx.env.STORE.get(LISTED, input.id);
@@ -342,15 +495,36 @@ export default {
       if (people.length === 0) people.push({ label: `${EXAMPLE.name} (an example person)`, p: EXAMPLE });
       const s = await ctx.env.GATE.status(t.id);
       const state = s ? stateWords(s.state) : "not asked for approval yet";
+      // The event values it uses, with example values: each person's come
+      // with the event that sends them their email.
+      const used = t.kind === TRIGGERED ? eventNames(e) : [];
+      let ev: EventValues = NO_EVENT;
+      let usesLine = "";
+      if (used.length) {
+        const trig = plain(t.data.trigger) as { event?: unknown } | null;
+        const event = trig && typeof trig.event === "string" ? trig.event : "";
+        let types: Record<string, EventValueType> | null = null;
+        try {
+          types = event ? ((await declaredValues(ctx, event)) ?? null) : null;
+        } catch {
+          // The card shows the names without their types.
+        }
+        ev = { values: Object.fromEntries(used.map((u) => [u.name, exampleValue(u.name, types?.[u.name] ?? types?.["*"] ?? (u.address ? "url" : undefined))])), types };
+        const words = used.map((u) => {
+          const ty = types?.[u.name] ?? types?.["*"];
+          return `{{event.${u.name}}}${ty ? ` (${typeWords[ty]})` : ""}`;
+        });
+        usesLine = `<p class="tx-note" id="event-values">Uses values from the event that sends it: ${esc(words.join(", "))}. They come with each event, from whoever caused it (your website through a hook, or a visitor who sent a form), not from the contact; the examples below stand in for them. An event that does not carry one holds the email for that person.</p>`;
+      }
       const blocks = people.map(({ label, p }) => {
-        const r = render(e, p);
+        const r = render(e, p, ev);
         return `<section class="tx-p"><h3>To ${esc(label)}${p.email ? ` &lt;${esc(p.email)}&gt;` : ""}</h3><p class="tx-m">Subject: ${esc(r.email.subject)}</p>${
           r.missing.length ? `<p class="tx-held">Held for this person: it ${esc(`needs ${r.missing.map((f) => `{{${f}}}`).join(", ")}`)}, which they do not have.</p>` : ""
         }<pre>${esc(r.email.text)}</pre></section>`;
       });
-      const first = render(e, people[0].p).email;
-      const bad = unknownFields(e);
-      const head = `<h2>${esc(t.name || "Transactional email")}</h2><p class="tx-note">${esc(NOTE)}</p><p class="tx-m">${esc(state[0].toUpperCase() + state.slice(1))}. From ${esc(str(t.data.sender) || "the default sender")}.</p>${
+      const first = render(e, people[0].p, ev).email;
+      const bad = unknownFields(e, t.kind === TRIGGERED);
+      const head = `<h2>${esc(t.name || "Transactional email")}</h2><p class="tx-note">${esc(NOTE)}</p><p class="tx-m">${esc(state[0].toUpperCase() + state.slice(1))}. From ${esc(str(t.data.sender) || "the default sender")}.</p>${usesLine}${
         bad.length ? `<p class="tx-held">${esc(bad.map((f) => `{{${f}}}`).join(", "))} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}.</p>` : ""
       }`;
       // The chrome goes just inside the email's own body, as the campaigns plugin does.

@@ -31,6 +31,13 @@
 //   change to the hook, a call to it is refused with download_not_approved.
 // - 1.5 (issue #385): that caller is a site Worker through the Hooks
 //   binding; the screen and README no longer show opensignoff/worker.
+// - 1.6 (issue #416): a hook may pass posted values on with its event, in
+//   the event's data (contract 0.7, events.emits[].data): a personal link
+//   (url), a code and details (text), each under the name the hook says the
+//   site sends it as. The kernel checks them again at the emit. Only a hook
+//   called with a key (or through the binding) passes values on: from a
+//   browser anyone could put their own link in an email sent because of the
+//   event. A bad link is refused before anything is saved.
 import type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";
@@ -71,6 +78,9 @@ type Hook = {
   publicCalls: boolean;
   origins: string[];
   map: { email: string; name: string; phone: string; consent: string };
+  // 1.6: the posted names passed on with the event, by value name; an empty
+  // name passes nothing on.
+  pass: Record<PassName, string>;
   consentText: string;
   tags: string[];
   trigger: string;
@@ -79,6 +89,29 @@ type Hook = {
   redirect: string;
   download: string;
 };
+// 1.6: the values a hook can pass on with its event, as the manifest
+// declares them in events.emits[].data.
+type PassName = "link" | "code" | "details";
+const PASS: { name: PassName; field: string; words: string; url: boolean }[] = [
+  { name: "link", field: "linkField", words: "Personal link", url: true },
+  { name: "code", field: "codeField", words: "Code", url: false },
+  { name: "details", field: "detailsField", words: "Details", url: false },
+];
+const TEXT_MAX = 1000;
+const URL_MAX = 2000;
+// Hidden or control characters other than line breaks and tabs: the
+// characters the kernel refuses in a text value.
+const HIDDEN_TEXT = /(?![\n\r\t])[\p{Cc}\p{Cf}\u{2028}\u{2029}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/u;
+function webAddress(v: string): boolean {
+  if (v.length > URL_MAX || !/^https?:\/\/[^\s<>"'`\\]+$/i.test(v)) return false;
+  try {
+    const u = new URL(v);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
 // A page on the business's own site: a path, or an https address on one of
 // the hook's websites.
 const PATH = /^\/(?!\/)[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/;
@@ -103,6 +136,7 @@ function hookOf(t: StoredThing): Hook {
     publicCalls: str(d.access) === ACCESS_PUBLIC,
     origins: list(str(d.origins), 20).map((o) => o.replace(/\/+$/, "").toLowerCase()),
     map: { email: str(d.emailField) || "email", name: str(d.nameField) || "name", phone: str(d.phoneField) || "phone", consent: str(d.consentField) || "consent" },
+    pass: Object.fromEntries(PASS.map((x) => [x.name, oneLine(str(d[x.field]), 50)])) as Record<PassName, string>,
     consentText: str(d.consentText),
     tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),
     trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),
@@ -124,6 +158,9 @@ function problems(h: Hook, others: Hook[] = []): string[] {
   if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");
   const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];
   if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");
+  const passed = PASS.map((x) => h.pass[x.name]).filter(Boolean);
+  if (new Set(passed).size !== passed.length || passed.some((n) => names.includes(n))) p.push("A value passed on with the event comes in under the same name as another field. Give each its own name.");
+  if (passed.length && h.publicCalls) p.push("Values passed on with the event need calls with a key or from your site's Worker: from a browser anyone could put their own link or words in an email sent because of the event. Set How it is called to With a key, or clear the values passed on.");
   for (const o of h.origins) if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);
   if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook's websites.");
   return p;
@@ -225,6 +262,17 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");
   if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");
   const emailTyped = email !== "";
+  // 1.6: the values passed on with the event, checked before anything is
+  // saved, as the kernel checks them again at the emit.
+  const data: JsonObject = {};
+  for (const x of PASS) {
+    const posted = h.pass[x.name];
+    if (!posted) continue;
+    const v = str(b[posted]);
+    if (!v) continue;
+    if (x.url ? !webAddress(v) : v.length > TEXT_MAX || HIDDEN_TEXT.test(v)) return refuse(400, `invalid_${x.name}`);
+    data[x.name] = v;
+  }
 
   // Save or update the contact. A call from a website never changes a stored
   // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A
@@ -289,7 +337,7 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const id = newId();
   await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });
 
-  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });
+  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id, ...(Object.keys(data).length ? { data } : {}) });
   ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);
 
   // What the visitor gets back. A call without a key learns nothing about
@@ -495,6 +543,7 @@ export default {
               ["Phone", `<code>${esc(h.map.phone)}</code>`],
               ["Consent box", `<code>${esc(h.map.consent)}</code>`],
               ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],
+              ...PASS.map((x): [string, string] => [`${x.words}, passed on with the event`, h.pass[x.name] ? `<code>${esc(h.pass[x.name])}</code>` : "Not passed on"]),
             ]),
         ),
         fold(
@@ -512,7 +561,14 @@ export default {
         fold(
           "Event for automations",
           `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation's other steps still run. Such a call adds none of the hook's tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +
-            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),
+            `<p>The event can also carry values the site sends for the person, such as a personal link, for an email sent because of it (a triggered email's <code>{{event.link}}</code>). The site sends them under the names below; a call whose link is not a web address starting with https:// (or http://) is refused (<code>invalid_link</code>, 400) and nothing is saved. Only calls with a key or from your site's Worker can pass values on.</p>` +
+            pairs([
+              ["Event", `<code>${EVENT}</code>`],
+              ["trigger", `<code>${esc(h.trigger)}</code>`],
+              ["hook", `<code>${esc(h.name)}</code>`],
+              ["emailTyped", "true when the person typed an email address, false for a phone only"],
+              ...PASS.map((x): [string, string] => [`data.${x.name}`, h.pass[x.name] ? `${x.url ? "a web address" : "text"}, sent as <code>${esc(h.pass[x.name])}</code>` : "Not passed on"]),
+            ]),
         ),
         fold(
           "Answer to the call",

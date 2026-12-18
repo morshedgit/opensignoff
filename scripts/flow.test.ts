@@ -1004,6 +1004,36 @@ export default {
       assert.match(r.error!, /does not match the payloadSchema/);
     }
   });
+
+  // Issue #416: the values an event carries, checked at every emit.
+  test("EVENTS.emit checks the declared values in data, and refuses data an event does not declare", async () => {
+    const p = uniqueName("data");
+    const b = loopBundle(p, []);
+    const m = JSON.parse(b["manifest.json"]);
+    m.events.emits[0].payloadSchema = { type: "object", additionalProperties: false, properties: { visitId: { type: "integer" } } };
+    m.events.emits[0].data = { link: "url", note: "text", count: "number" };
+    b["manifest.json"] = JSON.stringify(m);
+    await install(b);
+    await stubOk(p, "EVENTS", "emit", [`${p}.ping`, { visitId: 3, data: { link: "https://example.com/a?b=1", note: "two\nlines", count: 2 } }]);
+    await stubOk(p, "EVENTS", "emit", [`${p}.ping`, { visitId: 4, data: {} }]);
+    for (const [bad, words] of [
+      [{ link: "javascript:alert(1)" }, /data\.link must be a web address/],
+      [{ link: "https://example.com/a b" }, /data\.link must be a web address/],
+      [{ note: "x".repeat(1001) }, /data\.note is longer than 1000 characters/],
+      [{ note: "zero\u200bwidth" }, /data\.note holds hidden or control characters/],
+      [{ count: "2" }, /data\.count must be a number/],
+      [{ coupon: "X" }, /data\.coupon is not declared/],
+    ] as const) {
+      const r = await stub(p, "EVENTS", "emit", [`${p}.ping`, { visitId: 5, data: bad }]);
+      assert.equal(r.ok, false, JSON.stringify(bad));
+      assert.match(r.error!, words);
+    }
+    const q = uniqueName("nodata");
+    await install(loopBundle(q, []));
+    const r = await stub(q, "EVENTS", "emit", [`${q}.ping`, { data: { link: "https://example.com" } }]);
+    assert.equal(r.ok, false);
+    assert.match(r.error!, /declares no data in events\.emits/);
+  });
 });
 
 describe("core events from CRM writes", () => {

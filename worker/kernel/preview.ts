@@ -20,7 +20,6 @@
 // - deletes itself (facet and storage) with an alarm after PREVIEW_TTL_MS.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ApprovalRequest, ContactInput, ContactQuery, HistoryInput, JsonObject } from "../../contract/v0/types.ts";
-import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { contactFieldProblem, effectiveScopes, fileFieldProblem, type ContactFieldDecl, type FileFieldDecl } from "../../contract/v0/validate.ts";
 import { matchesSearch, parseSearch } from "./contact-search.ts";
 import { listOptionsProblem } from "./store.ts";
@@ -29,7 +28,7 @@ import { checkApprovalShape } from "./assets.ts";
 import { normalizePhone } from "./crm.ts";
 import { prepareRequest } from "./gateway.ts";
 import { normalizeEmail } from "./identity.ts";
-import { allow, consentCallAllowed, type StubProps } from "./stubs.ts";
+import { allow, checkEmitPayload, consentCallAllowed, type StubProps } from "./stubs.ts";
 import { NO_ADDRESS, PLUGIN_NO_LIFT, pluginConsentInput } from "./consent-input.ts";
 import { sleepFromProblem } from "./time.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
@@ -420,11 +419,7 @@ export class PreviewEventsStub extends PreviewStub {
   emit(type: string, payload: JsonObject) {
     allow(this.ctx.props, "EVENTS", "emit");
     if (!this.ctx.props.emits.includes(type)) throw new Error(`event type ${type} is not listed in events.emits of plugin ${this.ctx.props.plugin}`);
-    const schema = this.ctx.props.emitSchemas[type];
-    if (schema !== undefined) {
-      const errors = validateSchema(schema as JsonSchema, payload);
-      if (errors.length > 0) throw new Error(`payload does not match the payloadSchema of ${type}: ${errors.map((e) => `${e.path || "/"} ${e.message}`).join("; ")}`);
-    }
+    checkEmitPayload(this.ctx.props, type, payload);
     return this.op("EVENTS", "emit", [type, payload]);
   }
 }

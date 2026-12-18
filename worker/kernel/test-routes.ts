@@ -408,6 +408,15 @@ app.post("/flow-runs/stale", async (c) => {
   await db.prepare("INSERT INTO flow_runs (id, approval_id, item_id, plugin, contact_id, event_id, state, step, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'running', 'welcome', ?, ?)").bind(id, approvalId, itemId, plugin, contactId, `stale-${id}`, at, at).run();
   return c.json({ id });
 });
+// Issue #416: the latest event of a type about a contact delivered again to
+// one plugin's handler, as a retried delivery of the same event would.
+app.post("/events/redeliver", async (c) => {
+  const { type, contactId, plugin } = await c.req.json<{ type: string; contactId: string; plugin: string }>();
+  const db = await database(c.env);
+  const row = await db.prepare("SELECT id FROM events WHERE type = ? AND instr(payload, ?) > 0 ORDER BY occurred_at DESC LIMIT 1").bind(type, `"contactId":"${contactId}"`).first<{ id: string }>();
+  const ev = row ? await loadEvent(c.env, row.id) : null;
+  return c.json({ eventId: row?.id ?? null, delivered: ev ? (await plugins(c.env, plugin).deliverEvent(ev)).delivered : null });
+});
 app.post("/flows/redeliver", async (c) => {
   const { eventId } = await c.req.json<{ eventId: string }>();
   const ev = await loadEvent(c.env, eventId);

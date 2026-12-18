@@ -452,6 +452,59 @@ describe("site-hooks: the screens", () => {
   });
 });
 
+// Issue #416 (1.6): values passed on with the event.
+describe("site-hooks: values passed on with the event", () => {
+  before(async () => {
+    ids.pass = await saveHook("Link ready", { status: "Live", slug: "link-ready", access: "With a key, from your site's server", linkField: "download_url", codeField: "order_id", detailsField: "when" });
+  });
+
+  test("a call's link, code and details go in the event's data, and stay on the timeline", async () => {
+    const link = "https://example.com/files/abc?sig=1";
+    const r = await keyed("/link-ready", { email: "linked@example.com", download_url: link, order_id: "A-17", when: "Tuesday\n10:00", other: "kept" });
+    assert.equal(r.status, 200, r.text);
+    const got = await t.until("the event with data", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.json.contactId));
+    assert.deepEqual(got.payload.data, { link, code: "A-17", details: "Tuesday\n10:00" });
+    const entry = (await t.contact(r.json.contactId)).history.find((h: { kind: string }) => h.kind === "site-hooks.received");
+    assert.match(JSON.stringify(entry.data), /A-17/);
+  });
+
+  test("a value the call leaves out is not passed on, and a hook passing nothing on carries no data", async () => {
+    const r = await keyed("/link-ready", { email: "nolink@example.com", order_id: "B-2" });
+    assert.equal(r.status, 200, r.text);
+    const got = await t.until("the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.json.contactId));
+    assert.deepEqual(got.payload.data, { code: "B-2" });
+    const plainCall = await keyed("/download-request", { your_email: "nodata@example.com" });
+    const ev = await t.until("the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === plainCall.json.contactId));
+    assert.equal(ev.payload.data, undefined);
+  });
+
+  test("negative: a link that is not a web address, or a code with hidden characters, is refused before anything is saved", async () => {
+    for (const [body, error] of [
+      [{ email: "badlink@example.com", download_url: "javascript:alert(1)" }, "invalid_link"],
+      [{ email: "badlink@example.com", download_url: "ftp://example.com/x" }, "invalid_link"],
+      [{ email: "badlink@example.com", download_url: "https://example.com/a b" }, "invalid_link"],
+      [{ email: "badlink@example.com", order_id: "A\u200b17" }, "invalid_code"],
+      [{ email: "badlink@example.com", when: "x".repeat(1001) }, "invalid_details"],
+    ] as const) {
+      const r = await keyed("/link-ready", body);
+      assert.equal(r.status, 400, r.text);
+      assert.deepEqual(r.json, { error });
+    }
+    assert.equal((await contactByEmail("badlink@example.com")).length, 0);
+  });
+
+  test("negative: a hook called from the browser cannot pass values on, so it is not ready", async () => {
+    const id = await saveHook("Browser link", { status: "Live", slug: "browser-link", access: "Without a key, from the browser", origins: SITE, linkField: "download_url" });
+    const v = await t.act("hookView", { id });
+    assert.match(v.html, /Not ready to take calls: Values passed on with the event need calls with a key/);
+    const r = await browser("/browser-link", { email: "browserlink@example.com", download_url: "https://example.com/x" });
+    assert.equal(r.status, 409, r.text);
+    assert.deepEqual(r.json, { error: "hook_not_ready" });
+    assert.equal((await contactByEmail("browserlink@example.com")).length, 0);
+    assert.equal((await t.A.post(`/store/${KIND}/${id}/delete`, {}, t.owner)).status, 200);
+  });
+});
+
 // Issue #350 (1.1): the answer to the visitor.
 describe("site-hooks: answer with a message, a page or a file", () => {
   const PDF = Buffer.from("%PDF-1.4\n%guide\n");
