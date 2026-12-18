@@ -17,8 +17,6 @@
 // - 1.2 (issue #361): a call in-process, without a key, reaches the hook as
 //   a key call (auth.kind "key"), so it gets the receipt; the hook needs no
 //   change, only its screen and README name the three callers.
-// - 1.5 (issue #385): that caller is a site Worker through the Hooks
-//   binding; the screen and README no longer show opensignoff/worker.
 // - 1.3 (issue #368): a call from a browser, without a key, reaches the hook
 //   only with the core's one-time token and an empty honeypot; the kernel
 //   checks both and takes them out first. Only the screen and the README
@@ -31,6 +29,8 @@
 //   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer
 //   approved for this hook (Ask for approval); until then, or after any
 //   change to the hook, a call to it is refused with download_not_approved.
+// - 1.5 (issue #385): that caller is a site Worker through the Hooks
+//   binding; the screen and README no longer show opensignoff/worker.
 import type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";

@@ -78,10 +78,10 @@ export type StubProps = {
   // call starts runs with its own origin and without these.
   invokedBy?: "inbound";
   inboundAuth?: "key" | "public";
-  // Issue #361: "same-deploy" when code in the same deploy made the call,
-  // in-process and without a key (inbound.ts callInbound); inboundAuth is
+  // Issue #361: "site-worker" when a site Worker made the call through
+  // the Hooks binding, without a key (inbound.ts); inboundAuth is
   // then "key".
-  via?: "same-deploy";
+  via?: "site-worker";
   // Issue #342: who the call is for, when it may record consent
   // (consentCallerOf below); absent otherwise.
   consentCaller?: ConsentCaller;

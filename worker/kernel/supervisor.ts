@@ -797,9 +797,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // held, and for a public call `public: true`. The answer is checked here
   // (inbound.ts answerOf); `ms` is the plugin's time. Never throws: a
   // refusal, a throw or a timeout comes back as a reason, with the detail
-  // for the plugin log only. `via` "same-deploy" (issue #361): inbound.ts
-  // let in a call from code in the same deploy; the request says key.
-  async callInbound(request: InboundRequest, timeoutMs: number, via?: "same-deploy"): Promise<InboundOutcome> {
+  // for the plugin log only. `via` "site-worker" (issue #361): inbound.ts
+  // let in a call from a site Worker through Hooks; the request says key.
+  async callInbound(request: InboundRequest, timeoutMs: number, via?: "site-worker"): Promise<InboundOutcome> {
     const manifest = this.#current()?.manifest;
     const decl = manifest?.inbound;
     if (!manifest || !decl || !effectiveScopes(manifest.scopes).includes("inbound.receive")) return { ok: false, reason: "unreachable", detail: "the plugin declares no inbound action, or does not hold inbound.receive" };
@@ -1099,9 +1099,9 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // is the running call the stubs belong to (see #calls).
   // `inbound` (issue #341): the call is a call from outside to the inbound
   // action, let in by a key or as a public call; the stubs carry
-  // invokedBy "inbound" and inboundAuth, and via "same-deploy" for a call
-  // from code in the same deploy (issue #361).
-  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: { auth: "key" | "public"; via?: "same-deploy" } | null = null, backup: "backup" | "check" | null = null): Record<string, unknown> {
+  // invokedBy "inbound" and inboundAuth, and via "site-worker" for a call
+  // from a site Worker through Hooks (issues #361, #374).
+  #stubs(manifest: Manifest, call: string, cause: Cause | null = null, actor: string | null = null, startedBy: string | null = null, readOnly = false, consentCaller?: ConsentCaller, inbound: { auth: "key" | "public"; via?: "site-worker" } | null = null, backup: "backup" | "check" | null = null): Record<string, unknown> {
     const loopback = this.ctx.exports as unknown as Record<string, (opts: { props: StubProps & { preview?: string } }) => unknown>;
     const env: Record<string, unknown> = {};
     // A preview gets the preview stubs, which only touch its own store.

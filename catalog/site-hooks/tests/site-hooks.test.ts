@@ -317,10 +317,9 @@ describe("site-hooks: a call without a key", () => {
   });
 });
 
-// Issue #361: an in-process call through callInbound, without a key (the
-// Hooks entrypoint wraps it).
+// Issue #361: an in-process call through the Hooks path, without a key.
 async function sameSite(path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}): Promise<{ status: number; body: any }> {
-  const r = await t.k.post("/test/inbound/same-deploy", { plugin: "site-hooks", path, body, options });
+  const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path, body, options });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 }
@@ -341,8 +340,8 @@ describe("site-hooks: an in-process call without a key", () => {
     assert.equal(s.status, 200, JSON.stringify(s));
     assert.equal(s.body.receiptId, r.body.receiptId);
     assert.equal(s.body.eventSent, true);
-    const line = (await t.log()).find((l) => l.kind === "inbound.call" && (l as { data?: { via?: string } }).data?.via === "same-deploy");
-    assert.ok(line, "the log marks it via same-deploy");
+    const line = (await t.log()).find((l) => l.kind === "inbound.call" && (l as { data?: { via?: string } }).data?.via === "site-worker");
+    assert.ok(line, "the log marks it via site-worker");
   });
 
   test("negative: a phone only still records no consent and emits emailTyped false; an off hook still refuses", async () => {
@@ -397,7 +396,7 @@ describe("site-hooks: the screens", () => {
     assert.doesNotMatch(panelOf(html, "Keys and allowed websites"), /Bot check/);
     for (const word of ["_os_t", "inboundFormToken"]) assert.ok(!signup.slice(0, signup.indexOf("<details")).includes(word), word);
     assert.match(panelOf(html, "Keys and allowed websites"), /Site Worker/);
-    assert.doesNotMatch(html, /opensignoff\/worker|callInbound|inboundFormToken/);
+    assert.doesNotMatch(html, /opensignoff\/worker|callInboundFromSiteWorker|inboundFormToken/);
     assert.doesNotMatch(html, /listening for/);
     assert.doesNotMatch(html, /consentChannel|consentPurpose/);
     assert.match(html, /class="state live"><i><\/i>Live/);

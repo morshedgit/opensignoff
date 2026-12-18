@@ -63,9 +63,9 @@ export type ActionMeta = {
   // plugin gets the same in the request's `auth`; the stubs get it as
   // StubProps.inboundAuth.
   inbound?: "key" | "public";
-  // Issue #361: "same-deploy" for a call from code in the same deploy (no
+  // Issue #361: "site-worker" for a call from a site Worker through Hooks (no
   // key; the request's auth says key). The plugin does not see it.
-  via?: "same-deploy";
+  via?: "site-worker";
   // Issue #374: the public host's origin (env.ts publicOrigin), for
   // ctx.publicUrl. Null or absent: ctx.publicUrl gives null.
   publicOrigin?: string | null;
