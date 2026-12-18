@@ -11,7 +11,7 @@
     "typecheck": "node scripts/catalog.ts && tsc -p . && tsc -p tsconfig.shell.json && tsc -p tsconfig.plugin-tests.json",
     "test:affected": "node scripts/affected-tests.ts",
     "test": "node scripts/build-shell.ts && tsc -p . && tsc -p tsconfig.shell.json && tsc -p tsconfig.plugin-tests.json && node scripts/run-tests.ts",
-    "dev": "node scripts/build-shell.ts && wrangler dev",
+    "dev": "node scripts/build-shell.ts && wrangler dev --var APP_HOST:localhost --var PUBLIC_ORIGIN:http://go.localhost:8787",
     "shell:fake": "node scripts/build-shell.ts && node scripts/fixtures/serve-fake-kernel.ts",
     "predeploy:check": "node scripts/predeploy-check.ts",
     "deploy": "node scripts/deploy.ts"
