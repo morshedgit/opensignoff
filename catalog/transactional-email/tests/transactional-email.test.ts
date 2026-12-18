@@ -8,6 +8,7 @@
 // email to a list, and the refusals. Sample data is made up.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { fixedStyles } from "../../../contract/v0/theme.ts";
 import { validateBundle } from "../../../contract/v0/validate.ts";
 import { catalogTestKernel, type CatalogTestKernel } from "../../../scripts/catalog-kit.ts";
 import { bundle } from "../../../scripts/kit.ts";
@@ -74,6 +75,9 @@ describe("transactional-email: the bundle", () => {
     assert.deepEqual(validateBundle(t.bundle).errors, []);
   });
 
+  test("holds no fixed colour or font, so the install card shows no theme warning", () => {
+    assert.deepEqual(fixedStyles(t.bundle["worker.ts"]), { colors: 0, fonts: 0 });
+  });
   test("previews in the sandbox, with nothing real touched", async () => {
     const p = await t.preview();
     assert.equal(p.plugin, "transactional-email");
