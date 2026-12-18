@@ -29,7 +29,8 @@
 import { AuthorizationError, authorizationErrorRedirect, CimdFetchError, OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
 import { appOrigin, sha256, type KernelEnv } from "./env.ts";
 import type { Role, User } from "./identity.ts";
-import { createMcpGrant, tokenRowUser, type McpPrincipal, type McpToken } from "./mcp-tokens.ts";
+import { createMcpGrant, revokeMcpToken, tokenRowUser, type McpPrincipal, type McpToken } from "./mcp-tokens.ts";
+import { schemaRefusal } from "./schema.ts";
 
 // The one scope: everything the user's role allows over MCP.
 export const MCP_SCOPE = "mcp";
@@ -128,10 +129,22 @@ const notFound = () => page(404, "Not found.");
 
 // The authorization server's routes on the app host (host-dispatch.ts):
 // the two metadata documents, registration, the token endpoint and the
-// authorize endpoint.
+// authorize endpoint. The library answers browsers from any origin (CORS);
+// those headers are taken off, as the Worker sends none anywhere (mcp.ts):
+// the clients this is for call from their servers.
 export async function serveOAuth(env: KernelEnv, request: Request, ctx: ExecutionContext): Promise<Response> {
   const s = serversFor(env, request);
   if (!s) return notFound();
+  // A database newer than this code: a plain 503, nothing written (issue #131).
+  const ahead = await schemaRefusal(env);
+  if (ahead) return ahead;
+  const res = await route(env, request, ctx, s);
+  const out = new Response(res.body, res);
+  for (const name of [...out.headers.keys()]) if (name.startsWith("access-control-")) out.headers.delete(name);
+  return out;
+}
+
+async function route(env: KernelEnv, request: Request, ctx: ExecutionContext, s: Servers): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === AUTHORIZE_PATH) return authorize(env, request, s);
   if (url.pathname === RESOURCE_METADATA_PATH) return s.rs.fetch(request, env, ctx);
@@ -203,14 +216,20 @@ export async function decideConsent(env: KernelEnv, request: Request, user: User
     await env.OAUTH_KV!.delete(key);
     const row = await createMcpGrant(env, user.id, approved.request.clientId, facts.clientName);
     if (!row) throw new ConsentError("Your account cannot sign in an AI app.");
-    const { redirectTo } = await oauth.completeAuthorization({
-      request: approved.request,
-      userId: user.id,
-      metadata: { grantId: row.id },
-      scope: [MCP_SCOPE],
-      props: { grantId: row.id } satisfies Props,
-    });
-    return { redirectTo, headers: approved.headers };
+    try {
+      const { redirectTo } = await oauth.completeAuthorization({
+        request: approved.request,
+        userId: user.id,
+        metadata: { grantId: row.id },
+        scope: [MCP_SCOPE],
+        props: { grantId: row.id } satisfies Props,
+      });
+      return { redirectTo, headers: approved.headers };
+    } catch (err) {
+      // No grant behind the row: it is not listed as signed in.
+      await revokeMcpToken(env, row.id);
+      throw err;
+    }
   } catch (err) {
     if (err instanceof AuthorizationError) throw new ConsentError("This sign-in request expired, was already used, or was opened in another browser. Start again from your AI app.");
     throw err;

@@ -136,6 +136,13 @@ describe("discovery", () => {
     }
   });
 
+  test("no CORS headers on the OAuth routes either: the Worker sends none", async () => {
+    for (const [method, path] of [["GET", "/.well-known/oauth-authorization-server"], ["GET", "/.well-known/oauth-protected-resource/mcp"], ["POST", "/oauth/token"], ["OPTIONS", "/oauth/token"], ["POST", "/oauth/register"]]) {
+      const r = await k.request(method, path, { headers: { origin: "https://elsewhere.example", "content-type": "application/x-www-form-urlencoded" }, body: method === "POST" ? "grant_type=x" : undefined });
+      assert.deepEqual([...r.headers.keys()].filter((h) => h.startsWith("access-control-")), [], `${method} ${path}`);
+    }
+  });
+
   test("the authorization server metadata: authorize, token, registration, PKCE S256 only", async () => {
     const r = await k.request("GET", "/.well-known/oauth-authorization-server");
     assert.equal(r.status, 200, JSON.stringify(r.body));

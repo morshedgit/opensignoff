@@ -256,6 +256,35 @@ describe("an AI app signing in with OAuth", () => {
     assert.equal(byId(p2, "authorize-allow"), undefined);
   });
 
+  test("signed out, the consent page shows the sign-in form, and after a password sign-in it is the consent page again", async () => {
+    let signedIn = false;
+    const client = {
+      me: async () => {
+        if (!signedIn) throw new KernelApiError(401, "auth.required", "Sign in first.");
+        return staff;
+      },
+      signinOptions: async () => ({ passwords: true, providers: [] }),
+      login: async () => ((signedIn = true), staff),
+      oauthConsent: async () => info,
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [],
+      getAppearance: async () => null,
+      listPlugins: async () => [],
+      approvalCounts: async () => ({ pending: 0 }),
+      activitySummary: async () => ({ running: 0, notices: [] }),
+    } as unknown as KernelClient;
+    const went: string[] = [];
+    const shell = new Shell(client, () => {}, undefined, { leave: () => {}, navigate: (hash: string) => void went.push(hash) });
+    const route = parseHash(`#/authorize/${handle}`);
+    let page = await shell.render(route);
+    assert.ok(byId(page, "form-sign-in"), "the sign-in form in place of the page");
+    assert.equal(byId(page, "authorize-allow"), undefined);
+    await byId(page, "form-sign-in")!.on.submit!({ email: "sam@example.com", password: "a long password 1" }, {});
+    assert.deepEqual(went, [], "the address stays where it is");
+    page = await shell.render(route);
+    assert.ok(byId(page, "authorize-allow"), "back on the consent page");
+  });
+
   test("Profile lists the AI apps signed in as you, and Revoke signs one out", async () => {
     const calls: string[] = [];
     let grants = [{ id: "g1", userId: "u3", label: "ChatGPT", createdBy: "u3", createdAt: "2026-12-18T10:00:00Z", lastUsedAt: null, revokedAt: null, mayApprove: false, clientId: "c1" }];
