@@ -393,7 +393,7 @@ describe("transactional-email: values from the event, through a website hook", (
     await approveItem("askMessage", pages);
     const sam = `sam${n}@example.com`;
     const link = `https://example.com/redesign/sam-${n}`;
-    const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path: "/link-ready", body: { email: sam, name: "Sam Example", download_url: link, order: "evil.com/login x" } });
+    const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path: "/link-ready", body: { email: sam, name: "Sam Example", download_url: link, order: "attacker.example/login x" } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.status, 200, JSON.stringify(r.body));
     const mails = await t.until("Sam's two emails", async () => { const x = await mailTo(sam); return x.length === 2 ? x : null; });
@@ -401,9 +401,9 @@ describe("transactional-email: values from the event, through a website hook", (
     assert.ok(own && own.text.includes(`Your download: ${link}`), JSON.stringify(mails.map((m) => m.text)));
     assert.ok(own.html.includes(`href="${link}"`), own.html);
     const p = mails.find((m) => m.message.subject === "Your pages");
-    assert.ok(p.text.includes("Your page: https://evil.com/login x and https://example.com/p/evil.com/login x"), p.text);
-    assert.ok(!p.html.includes('href="https://evil.com'), p.html);
-    assert.ok(p.html.includes('href="https://example.com/p/"') && !p.html.includes("href=\"https://example.com/p/evil"), p.html);
+    assert.ok(p.text.includes("Your page: https://attacker.example/login x and https://example.com/p/attacker.example/login x"), p.text);
+    assert.ok(!p.html.includes('href="https://attacker.example'), p.html);
+    assert.ok(p.html.includes('href="https://example.com/p/"') && !p.html.includes("href=\"https://example.com/p/attacker"), p.html);
   });
 
   test("negative: a subject too long with the event's values is held for that person; the event's other emails still go", async () => {
