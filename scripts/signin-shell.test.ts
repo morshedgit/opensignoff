@@ -1,0 +1,139 @@
+// Issue #375: the app's sign-in provider screens (src/shell/signin-view.ts
+// and the sign-in and invite pages in account.ts), drawn from what the
+// kernel lists, with a hand-built client in place of the kernel.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { KernelApiError, type KernelClient, type SigninSettings, type WorkspaceUser } from "../src/shell/client.ts";
+import { parseHash, Shell } from "../src/shell/routes.ts";
+import { SigninViews } from "../src/shell/signin-view.ts";
+import { findAll, textContent, type VElement, type VNode } from "../src/shell/vdom.ts";
+
+const byId = (page: VNode, id: string): VElement | undefined => findAll(page, (e) => e.attrs.id === id)[0];
+const owner: WorkspaceUser = { id: "u1", email: "owner@example.com", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
+
+function signedOut(over: Partial<Record<keyof KernelClient, unknown>> = {}) {
+  const calls: unknown[][] = [];
+  const client = {
+    me: async () => {
+      throw new KernelApiError(401, "auth.required", "Sign in first.");
+    },
+    signinOptions: async () => ({ passwords: true, providers: [{ id: "github", label: "GitHub" }, { id: "google", label: "Google" }] }),
+    startSignin: async (...a: unknown[]) => (calls.push(["startSignin", ...a]), { url: "https://id.example.com/authorize?x=1" }),
+    ...over,
+  } as unknown as KernelClient;
+  const left: string[] = [];
+  const shell = new Shell(client, () => {}, undefined, { leave: (url) => void left.push(url) });
+  return { shell, calls, left };
+}
+
+describe("sign-in providers in the app", () => {
+  test("the sign-in page has a button per enabled provider, which opens the provider", async () => {
+    const { shell, calls, left } = signedOut();
+    const page = await shell.render(parseHash("#/sign-in"));
+    assert.ok(byId(page, "form-sign-in"));
+    const button = byId(page, "signin-with-github")!;
+    assert.equal(textContent(button), "Sign in with GitHub");
+    assert.ok(byId(page, "signin-with-google"));
+    await button.on.click!();
+    assert.deepEqual(calls, [["startSignin", "github", undefined]]);
+    assert.deepEqual(left, ["https://id.example.com/authorize?x=1"]);
+  });
+
+  test("a refused provider sign-in comes back with one plain message; passwords off hides the form", async () => {
+    const { shell } = signedOut({ signinOptions: async () => ({ passwords: false, providers: [{ id: "github", label: "GitHub" }] }) });
+    const page = await shell.render(parseHash("#/sign-in/refused"));
+    assert.match(textContent(byId(page, "signin-problem")!), /did not work/);
+    assert.equal(byId(page, "form-sign-in"), undefined);
+    assert.ok(byId(page, "passwords-off"));
+    assert.deepEqual(parseHash("#/sign-in/anything-else"), { kind: "not-found", hash: "#/sign-in/anything-else" });
+  });
+
+  test("without an answer about providers the password form is shown alone", async () => {
+    const { shell } = signedOut({ signinOptions: async () => Promise.reject(new Error("offline")) });
+    const page = await shell.render(parseHash("#/sign-in"));
+    assert.ok(byId(page, "form-sign-in"));
+    assert.equal(byId(page, "signin-providers"), undefined);
+  });
+
+  test("an invite can be accepted with a provider: the code goes with it, no password needed", async () => {
+    const { shell, calls, left } = signedOut();
+    const page = await shell.render(parseHash("#/invite"));
+    const form = byId(page, "form-accept-invite")!;
+    assert.ok(byId(page, "invite-with-google"));
+    await form.on.submit!({ token: " the-code ", provider: "google" }, {});
+    assert.deepEqual(calls, [["startSignin", "google", "the-code"]]);
+    assert.equal(left.length, 1);
+  });
+
+  test("Settings, Sign-in: one form from the kernel's fields; the secret is sent once and never shown", async () => {
+    const settings: SigninSettings = {
+      passwords: true,
+      providers: [{ id: "google", label: "Google", config: { kind: "oidc", issuer: "https://accounts.google.com" }, clientId: "cid", enabled: true, secretSet: true, linked: 2, callbackUrl: "https://app.example.com/api/signin/google/callback" }],
+      presets: [
+        { id: "github", label: "GitHub", note: "Make an OAuth app.", config: { kind: "oauth2", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id" } },
+      ],
+      fields: [
+        { key: "issuer", kinds: ["oidc"], label: "Issuer address", help: "", required: true },
+        { key: "authorizeUrl", kinds: ["oauth2"], label: "Sign-in page address", help: "", required: true },
+        { key: "tokenUrl", kinds: ["oauth2"], label: "Token address", help: "", required: true },
+        { key: "userUrl", kinds: ["oauth2"], label: "Account details address", help: "", required: true },
+        { key: "subjectField", kinds: ["oauth2"], label: "Account id field", help: "", required: true },
+      ],
+      callbackPattern: "https://app.example.com/api/signin/{id}/callback",
+    };
+    const added: unknown[] = [];
+    const client = {
+      signinSettings: async () => settings,
+      addSigninProvider: async (input: unknown) => (added.push(input), settings.providers[0]),
+    } as unknown as KernelClient;
+    let n = 0;
+    const view = new SigninViews({ client, onChange: () => void n++, leave: () => {}, onSignedIn: () => {} });
+    let page = await view.settings(owner);
+    assert.match(textContent(byId(page, "provider-google")!), /Google.*OpenID Connect.*On.*2.*\/api\/signin\/google\/callback/);
+    await byId(page, "preset-github")!.on.click!();
+    page = await view.settings(owner);
+    const form = byId(page, "form-signin-provider")!;
+    assert.equal(textContent(byId(page, "callback-address")!).includes("https://app.example.com/api/signin/github/callback"), true);
+    // Only the fields of the preset's kind, filled in from it.
+    assert.ok(byId(form, "f-signin-provider-authorizeUrl"));
+    assert.equal(byId(form, "f-signin-provider-issuer"), undefined);
+    assert.equal(byId(form, "f-signin-provider-tokenUrl")!.attrs.value, "https://a.example.com/token");
+    assert.equal(byId(form, "f-signin-provider-clientSecret")!.attrs.type, "password");
+    await form.on.submit!(
+      { label: "GitHub", id: "github", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id", clientId: "gh", clientSecret: "s3cret" },
+      {},
+    );
+    assert.deepEqual(added, [
+      { label: "GitHub", clientId: "gh", id: "github", clientSecret: "s3cret", config: { kind: "oauth2", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id" } },
+    ]);
+    page = await view.settings(owner);
+    assert.ok(!textContent(page).includes("s3cret"));
+    assert.match(textContent(page), /GitHub is added/);
+    // Not an Owner: nothing to see.
+    assert.match(textContent(await view.settings({ ...owner, role: "marketer" })), /Only an Owner/);
+  });
+
+  test("Profile lists the linked providers, links another and shows the kernel's refusal to remove the last way in", async () => {
+    const calls: unknown[][] = [];
+    const client = {
+      mySignin: async () => ({ hasPassword: true, passwords: true, logins: [{ providerId: "google", label: "Google", email: "me@example.com", linkedAt: "2026-12-10T10:00:00Z" }], providers: [{ id: "google", label: "Google" }, { id: "github", label: "GitHub" }] }),
+      linkProvider: async (id: string) => (calls.push(["link", id]), { url: "https://git.example.com/authorize" }),
+      unlinkProvider: async (id: string) => {
+        calls.push(["unlink", id]);
+        throw new KernelApiError(409, "signin.last_way", "This is your only way to sign in, so it cannot be removed. Link another provider first.");
+      },
+    } as unknown as KernelClient;
+    const left: string[] = [];
+    const view = new SigninViews({ client, onChange: () => {}, leave: (u) => void left.push(u), onSignedIn: () => {} });
+    let page = await view.profile(owner, "linked");
+    assert.match(textContent(byId(page, "profile-note")!), /linked/);
+    assert.ok(byId(page, "login-google"));
+    assert.equal(byId(page, "link-google"), undefined, "already linked");
+    await byId(page, "link-github")!.on.click!();
+    assert.deepEqual(left, ["https://git.example.com/authorize"]);
+    await byId(page, "unlink-google")!.on.click!();
+    page = await view.profile(owner);
+    assert.match(textContent(page), /only way to sign in/);
+    assert.deepEqual(calls, [["link", "github"], ["unlink", "google"]]);
+  });
+});
