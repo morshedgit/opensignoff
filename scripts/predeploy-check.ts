@@ -85,7 +85,7 @@ export const DEFAULT_NAMES = {
 // alone is the Worker's workers.dev host and there is no public host.
 export type LocalConfig = { instance?: string; appDomain?: string; publicDomain?: string; siteOrigins?: string[] };
 
-const WORKERS_DEV = /\.workers\.dev$/;
+export const WORKERS_DEV = /\.workers\.dev$/;
 
 // Issue #374: the main website's origins detected from the public host: its
 // parent domain and that domain's www, such as https://example.com and
@@ -175,6 +175,12 @@ export function readLocalConfig(path: string = join(ROOT, LOCAL_CONFIG)): { conf
   } catch {
     return { config: null, problems: [`${LOCAL_CONFIG} is not valid JSON.`] };
   }
+  return checkLocalConfig(data);
+}
+
+// The rules for deploy.local.json's content, also used by npm run setup
+// (scripts/setup.ts) on the hosts it suggests or is given.
+export function checkLocalConfig(data: unknown): { config: LocalConfig | null; problems: string[] } {
   const problems: string[] = [];
   if (data === null || typeof data !== "object" || Array.isArray(data)) return { config: null, problems: [`${LOCAL_CONFIG} must be a JSON object.`] };
   const d = data as Record<string, unknown>;
@@ -317,7 +323,7 @@ export function digestProblems(root: string = ROOT): string[] {
 export function secretProblems(names: readonly string[]): string[] {
   const out: string[] = [];
   for (const name of TEST_ONLY) if (names.includes(name)) out.push(`The Worker has a secret named ${name}. Remove it: npx wrangler secret delete ${name}`);
-  for (const name of REQUIRED_SECRETS) if (!names.includes(name)) out.push(`The Worker has no ${name} secret. Set it first (docs/deploy.md step 3).`);
+  for (const name of REQUIRED_SECRETS) if (!names.includes(name)) out.push(`The Worker has no ${name} secret. Run npm run setup, which sets it (docs/deploy.md section 5).`);
   return out;
 }
 

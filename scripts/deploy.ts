@@ -82,12 +82,13 @@ function failWith(problems: string[]): void {
   fail(`the pre-deploy check found problems:\n${[...new Set(problems)].map((p) => `  - ${p}`).join("\n")}`);
 }
 
-async function main(): Promise<void> {
-  const parsed = parseDeployArgs(process.argv.slice(2));
-  if ("error" in parsed) fail(parsed.error);
-  const args = parsed;
-
-  if (args.skipTests) {
+// The deploy itself. `buildOnly` (npm run setup, scripts/setup.ts): build the
+// shell only, no test suite and no typecheck: an install from a release tag
+// runs what was tested before the tag.
+export async function deploy(args: DeployArgs & { buildOnly?: boolean }): Promise<void> {
+  if (args.buildOnly) {
+    npm("build the shell", "run", "build");
+  } else if (args.skipTests) {
     npm("build the shell", "run", "build");
     npm("typecheck", "run", "typecheck");
   } else {
@@ -135,13 +136,19 @@ async function main(): Promise<void> {
     try {
       if (r.status === 0 && start >= 0) names = (JSON.parse(out.slice(start)) as { name: string }[]).map((s) => s.name);
     } catch {}
-    if (!names) fail("could not list the Worker's secrets. Run npx wrangler login, then set VAULT_KEY and SETUP_TOKEN (docs/deploy.md steps 1 to 3).");
+    if (!names) fail("could not list the Worker's secrets. Run npm run setup, which logs in and sets VAULT_KEY and SETUP_TOKEN (docs/deploy.md section 5).");
     failWith(secretProblems(names));
     console.log(`  secrets set: ${names.length ? names.join(", ") : "none"}`);
   }
 
   run(`wrangler ${wranglerDeployArgs(args).join(" ")}`, process.execPath, [WRANGLER, ...wranglerDeployArgs(args)]);
-  console.log(args.dryRun ? "\nDry run finished. Nothing was uploaded." : "\nDeployed. Next: docs/deploy.md step 5.");
+  console.log(args.dryRun ? "\nDry run finished. Nothing was uploaded." : "\nDeployed.");
+}
+
+async function main(): Promise<void> {
+  const parsed = parseDeployArgs(process.argv.slice(2));
+  if ("error" in parsed) fail(parsed.error);
+  await deploy(parsed);
 }
 
 if (process.argv[1]?.endsWith("deploy.ts")) await main();

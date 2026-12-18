@@ -193,7 +193,7 @@ export class AccountViews {
       h(
         "p",
         { class: "muted" },
-        "This creates the first Owner. It works only once, while the workspace has no users. You need the setup token that was set on the server with wrangler secret put SETUP_TOKEN (docs/deploy.md step 3).",
+        "This creates the first Owner. It works only once, while the workspace has no users. You need the setup token that npm run setup printed when it installed the workspace.",
       ),
       statusBox(state, "Could not set up the workspace."),
       hOn(
