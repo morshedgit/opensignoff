@@ -192,7 +192,7 @@ Each value is cut to 2,000 characters.
 
 The business domain and an install's name are never committed.
 
-- A local file, `deploy.local.json`, gitignored, holds `{ "appDomain": "crm.example.com", "publicDomain": "go.example.com" }` (the app host and the public host, issue #374), an optional `"siteOrigins"` and, for a separate install, an optional `"instance": "example-signoff"`. Every key is optional; `appDomain` and `publicDomain` come together or not at all.
+- A local file, `deploy.local.json`, gitignored, holds `{ "appDomain": "crm.example.com", "publicDomain": "go.example.com" }` (the app host and the public host, issue #374), an optional `"siteOrigins"` and, for a separate install, an optional `"instance": "example-signoff"` (`npm run setup` always writes it), and an optional `"email": true` that adds the email binding (issue #398). Every key is optional; `appDomain` and `publicDomain` come together or not at all.
 - `instance` names the Worker, its D1 database (`<instance>-db`), its Workflows (`<instance>-<workflow>`) and its rate-limit ids together, so two installs in one account never share data. The default `opensignoff` keeps the names in `wrangler.jsonc`. A new instance needs `--new-worker`.
 - `npm run deploy` writes the derived names, and with the two hosts their two custom domains and the vars `APP_HOST`, `PUBLIC_ORIGIN` and `SITE_ORIGINS`, into a temporary `wrangler.deploy.json` it deletes afterwards.
 - `npm run predeploy:check` refuses `routes`, `route`, `APP_HOST`, `PUBLIC_ORIGIN` or `SITE_ORIGINS` in `wrangler.jsonc`, names other than the default instance's, a tracked or unignored `deploy.local.json`, half a host pair, the same host twice, and the old `publicOrigin` key.

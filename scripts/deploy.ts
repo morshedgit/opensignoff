@@ -20,7 +20,8 @@
 //      PUBLIC_ORIGIN and SITE_ORIGINS vars (the main site is never touched),
 //      and, for an instance other than opensignoff, the names
 //      derived from it: Worker, database, Workflows, rate-limit ids
-//      (issue #124). Wrangler
+//      (issue #124), and with "email": true the Cloudflare Email Service
+//      binding EMAIL (issue #398). Wrangler
 //      reads it instead of wrangler.jsonc, so if Wrangler writes a provisioned
 //      D1 id back into its config, it lands in this file, not in git.
 //   3. The pre-deploy checks (scripts/predeploy-check.ts) on wrangler.jsonc,
@@ -118,7 +119,7 @@ export async function deploy(args: DeployArgs & { buildOnly?: boolean }): Promis
     ...environmentProblems(),
   ]);
 
-  console.log(`  instance ${config.name}: database ${(config.d1_databases as { database_name: string }[])[0]?.database_name}, files bucket ${(config.r2_buckets as { bucket_name: string }[] | undefined)?.[0]?.bucket_name}, Workflows ${(config.workflows as { name: string }[]).map((w) => w.name).join(", ")}, rate-limit ids ${(config.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id).join(", ")}`);
+  console.log(`  instance ${config.name}: database ${(config.d1_databases as { database_name: string }[])[0]?.database_name}, files bucket ${(config.r2_buckets as { bucket_name: string }[] | undefined)?.[0]?.bucket_name}, Workflows ${(config.workflows as { name: string }[]).map((w) => w.name).join(", ")}, rate-limit ids ${(config.ratelimits as { namespace_id: string }[]).map((l) => l.namespace_id).join(", ")}${config.send_email ? ", email binding EMAIL" : ""}`);
 
   if (args.dryRun) {
     console.log("\n> dry run: the account's names and the Worker's secrets are not checked (that needs a Cloudflare login)");
