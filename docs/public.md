@@ -1,6 +1,6 @@
 # Public pages and forms
 
-Two of the gate's three verbs face the public: **publish** (a plugin's page on the business site, served exactly as approved) and **receive** (a visitor's form post on that page). The third, **send**, is in docs/kernel.md section 21.
+Two of the gate's three verbs face the public: **publish** (a plugin's page on the public host, served exactly as approved) and **receive** (a visitor's form post on that page). The third, **send**, is in docs/kernel.md section 21.
 
 A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the whole document, an Owner approves it, and the public router serves that exact document. No plugin code runs on a public request.
 
@@ -13,52 +13,56 @@ A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the 
 | `worker/kernel/unsubscribe.ts`, `suppression.ts` | The unsubscribe link and provider events (docs/kernel.md section 19) |
 | `worker/kernel/engagement.ts` | Tracked links in email and the click redirect (docs/kernel.md section 31) |
 
-Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, an approved thank-you automation thanks each visitor), `scripts/site-snippet.test.ts`, `scripts/deploy.test.ts`.
+Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin publishes a styled page with a form, posts make contacts, the visit is kept, keep rules fill contact fields, an approved thank-you automation thanks each visitor), `scripts/hooks-entrypoint.test.ts`, `scripts/deploy.test.ts`.
 
 ## 1. In short
 
-- A plugin with `gate.publish` calls `GATE.publish({ path, title, html, css?, form? })`. The card shows the whole page in a sandboxed frame. After an Owner's yes the page is live at `path` on the business site.
+- A plugin with `gate.publish` calls `GATE.publish({ path, title, html, css?, form? })`. The card shows the whole page in a sandboxed frame. After an Owner's yes the page is live at `path` on the public host.
 - A form on the page posts to `/_os/f<path>`. The kernel checks it, finds or makes the contact, records consent if the box was ticked, applies the page's keep rules, keeps the raw visit on the contact's timeline, and sends `form.sent` to the plugin that published the page and to every plugin holding `forms.read` (issue #276).
 - A plugin reacts in its `form.sent` handler. To email the visitor, it sends an item of an automation kind (`approval: { on: { event: "form.sent", filter } }`, docs/store.md section 9), approved once with its trigger (this page's path), to the contact of that post. Keep pages and automations in separate plugins: a pages plugin publishes, an automations plugin subscribes and names its trigger, and either can be replaced without the other.
 
 ## 2. The shape
 
+Issue #374: a standalone opensignoff Worker serves two subdomains of the business's domain, and the main site is not touched.
+
 ```
-visitor ──> example.com (business site Worker)
-              ├── its own pages
-              └── /_os/* and published page paths ──> env.SIGNOFF.fetch(request)
-                                                       └── opensignoff Worker, entrypoint PublicSite
-                                                             ├── GET  <page path>           a published page
-                                                             ├── GET  /_os/m/<id>/v<n>/<name> a public file version
-                                                             ├── GET  /_os/s/<token>         a share link to an approved file
-                                                             ├── POST /_os/f<page path>      a form post on that page
-                                                             ├── GET, POST /_os/u/<token>    the unsubscribe link
-                                                             ├── GET  /_os/c/<token>         a tracked link in an email
-                                                             ├── GET  /_os/o/<token>         the open image in an email
-                                                             └── POST /_os/p/<provider>      signed provider events
+visitor, email ──> go.example.com (the public host: the opensignoff Worker)
+                     ├── GET  <page path>             a published page
+                     ├── GET  /_os/m/<id>/v<n>/<name> a public file version
+                     ├── GET  /_os/s/<token>          a share link to an approved file
+                     ├── POST /_os/f<page path>       a form post on that page
+                     ├── GET, POST /_os/u/<token>     the unsubscribe link (and one-click)
+                     ├── GET  /_os/c/<token>          a tracked link in an email
+                     ├── GET  /_os/o/<token>          the open image in an email
+                     ├── POST /_os/p/<provider>       signed provider events
+                     └── GET, POST /_os/h/<plugin>/…  a call to a plugin, and its bot-check token
 
-owner, AI ──> app.example.com (the same opensignoff Worker, default entrypoint)
-                 ├── /          the admin app
-                 ├── /api/*     kernel API, signed in
-                 └── /mcp       MCP server, token
+owner, AI ──> crm.example.com (the app host: the same Worker)
+                 ├── /, /_os/app/*  the admin app
+                 ├── /api/*         kernel API, signed in
+                 └── /mcp           MCP server, token
+
+visitor ──> example.com (the main site: not opensignoff; links to go.example.com,
+             may embed its forms; a site Worker may call hooks through the Hooks binding)
 ```
 
-The business site binds to a **named entrypoint**, `PublicSite`, not to the default export. `PublicSite.fetch` serves only the public routes above: no `/api`, no `/mcp`, no app files, no test routes, whatever path the site forwards. The default entrypoint does not serve the public routes. So a mistake in the site's forwarding (for example forwarding `/api/*`) cannot reach the kernel API. A request through the binding does not pass through the Worker's static assets layer (tested locally: the app's files answer `404` through the binding).
+**One host map.** `HOST_MAP` in `worker/kernel/host-dispatch.ts` assigns each route family to the app host or the public host; the dispatcher registers exactly those routes per host, and the other host answers them `404` (docs/deploy.md section 8). The public host never serves the shell, the API or MCP, and drops `Cookie` before any handler runs; the app host never serves a public route; any other host serves nothing. The Worker runs before its static files (`run_worker_first`), so the shell's files are only ever served on the app host.
 
-In embedded mode the kernel and the site are one Worker, and a dispatcher sends each host and path to the right part (docs/embed.md section 5).
+**Why two hosts.** The app host holds the sign-in cookie. A script that runs on a public page (an uploaded SVG, a sanitizer bug, a pasted analytics snippet) must never run on the app's origin, where it could read the API and send approvals with the owner's cookie. The cookie is host-only (`__Host-`), and a state-changing `/api` request whose `Origin` is not the app's own is refused, the public host's included (same-site is not same-origin).
 
-## 3. Which paths the site forwards
+**Links.** Every link the kernel and plugins make to a public route (emails, unsubscribe, share links, the Forms embed snippet, the Site hooks address) is made by `publicUrl()` (`worker/kernel/env.ts`; a plugin uses `ctx.publicUrl(path)`), on the public host.
 
-- **`/_os/*`, always.** Form posts, public images, unsubscribe links, tracked email links, provider events and calls from outside to plugins. The prefix is reserved: no page path can hold `_`.
-- **Published page paths, such as `/spring-open-day`.** The site handles the request first, and only when its own answer is `404` for a `GET` or `HEAD` does it ask opensignoff. If opensignoff also answers `404`, the site's own `404` goes back. So the business's own pages always win: a plugin can never shadow `/login` or `/checkout`. A site that never answers `404` (a single-page app) forwards a fixed prefix instead, such as `/p/*`.
+In embedded mode the kernel and the site are one Worker, and the same dispatcher and host map serve both families with the public host being the site's own host (docs/embed.md section 5).
 
-**The snippet** (docs/deploy.md section 8): if the path starts with `/_os/`, forward it; otherwise run the site's own handler and forward its `GET` or `HEAD` 404s; before forwarding, copy the request and delete `Cookie`, and `Authorization` except on `/_os/h/` (calls from outside, section 8). The site adds one binding: `{ "binding": "SIGNOFF", "service": "<the opensignoff Worker>", "entrypoint": "PublicSite" }`. Both Workers must be in the same Cloudflare account.
+## 3. The main site
 
-The kernel does not trust the snippet: `PublicSite` drops `Cookie` and `Authorization` before any handler runs (on `/_os/h/` it hands the `Authorization` value to the inbound handler alone, section 8), never logs them, and removes any `Set-Cookie` from its answers. Visitors get no cookie from opensignoff.
+The main website stays as it is: no Worker, no route and no forward, so its static page views stay free. It links to pages on the public host, and may embed a form from it: the Forms plugin's snippet frames `https://go.example.com/forms/<slug>`, and pages allow framing by the main site's origins (`SITE_ORIGINS`, detected by the deploy from the public host: `https://example.com` and `https://www.example.com`). A site with its own Worker in the same account calls a plugin's inbound action through a service binding to the `Hooks` entrypoint, without a key (docs/deploy.md section 9); any other site calls the public host over HTTPS.
+
+The public router does not trust its caller: it drops `Cookie` and `Authorization` before any handler runs (on `/_os/h/` it hands the `Authorization` value to the inbound handler alone, section 8), never logs them, and removes any `Set-Cookie` from its answers. Visitors get no cookie from opensignoff.
 
 ## 4. Page content
 
-A published page is the plugin's own document, scripts included. It is not sanitized: the Owner approves the exact document, and it is served only on the business site, never on the app's origin, so its scripts cannot reach the app, a session or the API.
+A published page is the plugin's own document, scripts included. It is not sanitized: the Owner approves the exact document, and it is served only on the public host, never on the app's origin, so its scripts cannot reach the app, a session or the API.
 
 Every page answer carries:
 
@@ -145,7 +149,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 
 `HEAD` is answered from the `GET` handler. Requests are classified on the raw URL path before any database query: a page path must be exactly a valid page path, so a different spelling (case, a trailing slash, `//`, `%`-escapes) is never mapped onto a page. Anything else is `404` with fixed plain text. An error is a fixed `500` page; the detail goes only to the Worker's log. Pages and forms need `PUBLIC_ORIGIN` to be an `https:` origin (`http:` only on localhost); without it the router serves no page and accepts no form.
 
-**Calls from outside (issue #341).** `/_os/h/<plugin>/<rest>` reaches the one action a plugin declares in `inbound`, if it holds `inbound.receive`. It is the only route that reads `Authorization`: `PublicSite` still deletes the header from the request, and hands its value to this route alone. A call needs a key an Owner made for the plugin (`Authorization: Bearer <key>`), or, when the manifest allows it and an Owner turned it on, a browser on a listed origin (CORS for that origin only). Anything else is `401` before the plugin runs. A site behind HTTP Basic auth sends its own `Authorization` header with every request, so its calls without a key are taken as key calls and get `401`: use a key there. Every answer is JSON with `no-store` and `nosniff` and no cookie; errors carry a fixed code and no detail. Sizes, limits and idempotency are in docs/kernel.md section 32.
+**Calls from outside (issue #341).** `/_os/h/<plugin>/<rest>` reaches the one action a plugin declares in `inbound`, if it holds `inbound.receive`. It is the only route that reads `Authorization`: the public router still deletes the header from the request, and hands its value to this route alone. A call needs a key an Owner made for the plugin (`Authorization: Bearer <key>`), or, when the manifest allows it and an Owner turned it on, a browser on a listed origin (CORS for that origin only). Anything else is `401` before the plugin runs. A site behind HTTP Basic auth sends its own `Authorization` header with every request, so its calls without a key are taken as key calls and get `401`: use a key there. Every answer is JSON with `no-store` and `nosniff` and no cookie; errors carry a fixed code and no detail. Sizes, limits and idempotency are in docs/kernel.md section 32.
 
 **Bot protection for calls without a key (issue #368).** A call from a browser without a key gets the check a page's form gets (section 7), before it is counted or the plugin runs: a token the core issued, in the field `_os_t`, and the honeypot `_os_hp` left empty. Unlike the render token, which can be posted again within its 24 hours, this token is spent by its first call, is bound to the plugin and the path after `/_os/h/<plugin>`, and lasts 2 hours; the 3-second minimum is the same. A refusal is a plain code (`token.missing`, `token.invalid`, `token.expired`, `token.too_fast`, `token.honeypot`, all `400`; `token.used`, `409`), never a fake success, because the answer is the plugin's. The kernel takes both fields out before the plugin sees the call. The built-in forms are unchanged.
 
@@ -200,10 +204,10 @@ Each value is cut to 2,000 characters.
 
 The business domain and an install's name are never committed.
 
-- A local file, `deploy.local.json`, gitignored, holds `{ "appDomain": "app.example.com", "publicOrigin": "https://example.com" }` and, for a separate install, an optional `"instance": "example-signoff"`. Every key is optional; `appDomain` and `publicOrigin` come together or not at all.
+- A local file, `deploy.local.json`, gitignored, holds `{ "appDomain": "crm.example.com", "publicDomain": "go.example.com" }` (the app host and the public host, issue #374), an optional `"siteOrigins"` and, for a separate install, an optional `"instance": "example-signoff"`. Every key is optional; `appDomain` and `publicDomain` come together or not at all.
 - `instance` names the Worker, its D1 database (`<instance>-db`), its Workflows (`<instance>-<workflow>`) and its rate-limit ids together, so two installs in one account never share data. The default `opensignoff` keeps the names in `wrangler.jsonc`. A new instance needs `--new-worker`.
-- `npm run deploy` writes the derived names, and with a domain the custom-domain route and `PUBLIC_ORIGIN`, into a temporary `wrangler.deploy.json` it deletes afterwards.
-- `npm run predeploy:check` refuses `routes`, `route` or `PUBLIC_ORIGIN` in `wrangler.jsonc`, names other than the default instance's, a tracked or unignored `deploy.local.json`, half a domain pair, and a `publicOrigin` that is not `https:` with no path.
+- `npm run deploy` writes the derived names, and with the two hosts their two custom domains and the vars `APP_HOST`, `PUBLIC_ORIGIN` and `SITE_ORIGINS`, into a temporary `wrangler.deploy.json` it deletes afterwards.
+- `npm run predeploy:check` refuses `routes`, `route`, `APP_HOST`, `PUBLIC_ORIGIN` or `SITE_ORIGINS` in `wrangler.jsonc`, names other than the default instance's, a tracked or unignored `deploy.local.json`, half a host pair, the same host twice, and the old `publicOrigin` key.
 
 docs/deploy.md has the steps.
 
@@ -215,5 +219,5 @@ A share link (issue #350, docs/kernel.md section 33) is not a public file: `/_os
 
 ## 12. Verified and not verified
 
-- Verified locally (`scripts/public-site.test.ts`, `scripts/slim-core.test.ts`): only the public routes answer through `PublicSite`; cookies and `Authorization` are dropped and no answer sets a cookie; a page is served exactly as approved with the token added; a form post makes the contact, keeps the visit, applies keep rules and reaches the plugin; the limits and the honeypot.
-- Not verified on Cloudflare: the Rate Limiting bindings, the service binding to a named entrypoint, and that the static assets layer is skipped for it. After a deploy, `/index.html` and `/_astro/*` through the binding must be `404` (docs/deploy.md section 6).
+- Verified locally (`scripts/public-site.test.ts`, `scripts/slim-core.test.ts`, `scripts/hooks-entrypoint.test.ts`): over HTTP with the public host's name, only the public routes answer there, the shell, API and MCP are `404` even with a session and a token, the app host serves no public route, and another host serves nothing; a state-changing API request from the public origin is refused; cookies and `Authorization` are dropped and no answer sets a cookie; a page is served exactly as approved with the token added; a form post makes the contact, keeps the visit, applies keep rules and reaches the plugin; the limits and the honeypot.
+- Not verified on Cloudflare: the Rate Limiting bindings, the two custom domains, `run_worker_first` keeping the shell's files off the public host, and the `Hooks` service binding. After a deploy, `https://go.example.com/_os/app/index.html` and `https://go.example.com/api/me` must be `404` (docs/deploy.md section 8).

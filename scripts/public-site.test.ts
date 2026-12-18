@@ -1,54 +1,39 @@
-// Issue #77: the PublicSite named entrypoint and the public router
-// (docs/public.md sections 2, 3, 5 and 8). The kernel runs under its own
-// Worker name in a private dev registry, and a stand-in business site
-// (scripts/fixtures/site-worker.ts) binds to it with
-// { service: <that name>, entrypoint: "PublicSite" }, the way a real site
-// does. Every public request in this file goes through that binding.
+// Issue #77, #374: the public router on the public host (docs/public.md
+// sections 2, 3, 5 and 8). The kernel runs with PUBLIC_ORIGIN
+// https://example.com and its app host 127.0.0.1 (scripts/harness.ts).
+// Every public request in this file goes to the kernel's own server over
+// HTTP with Host: example.com, so through the asset layer and the host map
+// (worker/kernel/host-dispatch.ts), the way a visitor's request arrives.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { unstable_startWorker } from "wrangler";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { ERROR_TEXT, NOT_FOUND_TEXT, pageHeaders, publicTarget, servePublic } from "../worker/kernel/public-site.ts";
-import { startKernel, type Started } from "./harness.ts";
+import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
-const NAME = `opensignoff-public-test-${process.pid}`;
-const registry = mkdtempSync(join(tmpdir(), "opensignoff-registry-"));
+const PUBLIC_HOST = "example.com";
 let k: Started;
 let A: ReturnType<typeof api>;
 let owner: Session;
 let mcpToken: string;
-let site: Awaited<ReturnType<typeof unstable_startWorker>>;
-let siteUrl: URL;
 
 before(async () => {
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN }, name: NAME, registry });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN } });
   A = api(k);
   owner = await A.setup();
   const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "public-site" }, owner);
   assert.equal(t.status, 201, JSON.stringify(t.body));
   mcpToken = t.body.token;
-  site = await unstable_startWorker({
-    config: fileURLToPath(new URL("./fixtures/site-worker.jsonc", import.meta.url)),
-    bindings: { SIGNOFF: { type: "service", service: NAME, entrypoint: "PublicSite" } },
-    dev: { registry, server: { hostname: "127.0.0.1", port: 0 }, inspector: false, watch: false, persist: false, logLevel: "warn" },
-  } as Parameters<typeof unstable_startWorker>[0]);
-  await site.ready;
-  siteUrl = await site.url;
   await publishFixture();
 });
 
 after(async () => {
-  await site?.dispose();
   await k?.stop();
-  rmSync(registry, { recursive: true, force: true });
 });
 
 // ---------------------------------------------------------------------------
@@ -63,31 +48,33 @@ const toPub = (e: Envelope): Pub => {
   return { status: e.status, headers: Object.fromEntries(e.headers), setCookies: e.setCookies, bytes, text: bytes.toString("utf8"), seenPath: e.seenPath };
 };
 
-// A request through the stand-in site, so through the PublicSite binding.
-async function pub(path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Pub> {
-  // Concatenated, not new URL(path, base): "//x" would be read as a host.
-  const res = await fetch(siteUrl.origin + path, { method: "POST", headers: { ...o.headers, "x-test-method": o.method ?? "GET" }, body: o.body, redirect: "manual" });
-  assert.equal(res.status, 200, `the stand-in site itself failed for ${o.method ?? "GET"} ${path}: ${await res.clone().text()}`);
-  return toPub((await res.json()) as Envelope);
-}
+// Headers the local dev server adds to every answer; not the Worker's.
+const TRANSPORT = new Set(["date", "connection", "keep-alive", "transfer-encoding"]);
 
-// The same, but the request line carries the path exactly as given (fetch
-// would resolve "..", "." and "%2e" segments before sending).
-function pubRaw(rawPath: string): Promise<Pub> {
+// A request to the public host over HTTP, the request line carrying the
+// path exactly as given (fetch would resolve "..", "." and "%2e" segments
+// before sending). `seenPath` is the path as sent.
+function pub(path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Pub> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: siteUrl.hostname, port: siteUrl.port, path: rawPath, method: "GET" }, (res) => {
+    const req = httpRequest({ host: k.url.hostname, port: k.url.port, path, method: o.method ?? "GET", headers: { ...o.headers, host: PUBLIC_HOST } }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        if (res.statusCode !== 200) return reject(new Error(`stand-in site answered ${res.statusCode} for ${rawPath}: ${text}`));
-        resolve(toPub(JSON.parse(text)));
+        const bytes = Buffer.concat(chunks);
+        const headers: Record<string, string> = {};
+        for (const [name, value] of Object.entries(res.headers)) if (!TRANSPORT.has(name) && name !== "set-cookie" && value !== undefined) headers[name] = Array.isArray(value) ? value.join(", ") : value;
+        resolve({ status: res.statusCode ?? 0, headers, setCookies: res.headers["set-cookie"] ?? [], bytes, text: bytes.toString("utf8"), seenPath: path });
       });
     });
     req.on("error", reject);
+    if (o.body !== undefined) req.write(o.body);
     req.end();
   });
 }
+
+// In-process through the standalone dispatcher (/test/public-loopback):
+// the URL parser has resolved the path, and `seenPath` is what it became.
+const pubRaw = async (rawPath: string): Promise<Pub> => toPub((await k.post("/test/public-loopback", { path: rawPath })).body);
 
 const PLAIN_HEADERS = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 
@@ -96,7 +83,8 @@ const PLAIN_HEADERS = { "content-type": "text/plain; charset=utf-8", "x-content-
 function assertRouter404(r: Pub, what: string) {
   assert.equal(r.status, 404, `${what}: status (the site saw ${r.seenPath.slice(0, 80)})`);
   assert.equal(r.text, what.startsWith("HEAD ") ? "" : NOT_FOUND_TEXT, `${what}: the router's own 404 text`);
-  assert.deepEqual(r.headers, PLAIN_HEADERS, `${what}: the router's own 404 headers`);
+  const { "content-length": _length, ...headers } = r.headers;
+  assert.deepEqual(headers, PLAIN_HEADERS, `${what}: the router's own 404 headers`);
   assert.deepEqual(r.setCookies, [], `${what}: no cookie`);
 }
 
@@ -243,39 +231,42 @@ describe("the route table", () => {
     ]) {
       assert.equal(publicTarget(p), null, JSON.stringify(p.length > 60 ? `${p.slice(0, 60)}... (${p.length})` : p));
     }
-    // Paths such as /api/me or /mcp are valid page paths on the business's
-    // own domain: the router looks them up as pages and finds none (the
-    // binding test below shows the kernel API is never behind them).
+    // Paths such as /api/me or /mcp are valid page paths on the public host:
+    // the router looks them up as pages and finds none (the host tests below
+    // show the kernel API is never behind them there).
     assert.deepEqual(publicTarget("/api/me"), { kind: "page", path: "/api/me" });
     assert.deepEqual(publicTarget(`/${"a".repeat(99)}`), { kind: "page", path: `/${"a".repeat(99)}` }, "100 characters is the longest page path");
   });
 });
 
 // ---------------------------------------------------------------------------
-// Nothing but the public routes through the binding (docs/public.md 2, 12.1)
+// Nothing but the public routes on the public host (docs/public.md 2, 12)
 // ---------------------------------------------------------------------------
 
-describe("the binding reaches only the public router", () => {
-  test("positive control: the default entrypoint serves the shell's files and the API", async () => {
-    const files = readdirSync(fileURLToPath(new URL("../dist/_astro/", import.meta.url)));
+describe("the public host serves only the public router (issue #374)", () => {
+  test("positive control: the app host serves the shell's files and the API", async () => {
+    const files = readdirSync(fileURLToPath(new URL("../dist/_os/app/_astro/", import.meta.url)));
     assert.ok(files.length > 0, "the shell is built (npm run build) so the asset checks below are not vacuous");
     const index = await k.request("GET", "/");
     assert.equal(index.status, 200);
     assert.match(String(index.body), /<!DOCTYPE html>|<!doctype html>/);
-    for (const f of files) assert.equal((await k.request("GET", `/_astro/${f}`)).status, 200, `/_astro/${f} directly`);
+    for (const f of files) assert.equal((await k.request("GET", `/_os/app/_astro/${f}`)).status, 200, `/_os/app/_astro/${f} on the app host`);
     assert.equal((await A.get("/me", owner)).status, 200, "the owner's cookie is a working session");
   });
 
-  test("static assets, /api, /mcp, /test and /spike are the router's 404 through the binding, even with a valid session and token", async () => {
-    const files = readdirSync(fileURLToPath(new URL("../dist/_astro/", import.meta.url)));
+  test("static assets, /api, /mcp, /test and /spike are the router's 404 on the public host, even with a valid session and token", async () => {
+    const files = readdirSync(fileURLToPath(new URL("../dist/_os/app/_astro/", import.meta.url)));
     const creds = { cookie: owner.cookie, authorization: `Bearer ${mcpToken}` };
-    const paths = ["/", "/index.html", "/_headers", ...files.map((f) => `/_astro/${f}`), "/api/me", "/api/pages", "/mcp", "/test/public-routes", `/test/pages/live?path=${pagePath}`, "/spike/compile"];
+    const paths = ["/", "/index.html", "/_os/app/", "/_os/app/index.html", ...files.map((f) => `/_os/app/_astro/${f}`), "/api/me", "/api/pages", "/mcp", "/test/public-routes", `/test/pages/live?path=${pagePath}`, "/spike/compile"];
     for (const p of paths) {
       assertRouter404(await pub(p), `GET ${p}`);
       assertRouter404(await pub(p, { headers: creds }), `GET ${p} with a session and a token`);
     }
     const mcp = await pub("/mcp", { method: "POST", headers: { ...creds, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     assertRouter404(mcp, "POST /mcp with a token");
+    const write = await pub("/api/pages/unpublish", { method: "POST", headers: { ...creds, "content-type": "application/json", origin: ORIGIN }, body: JSON.stringify({ path: pagePath }) });
+    assertRouter404(write, "POST /api/pages/unpublish with a session");
+    assert.ok(await live(pagePath), "the page is still live");
   });
 
   test("every method on a page or image path: only GET and HEAD of a live page or image answer", async () => {
@@ -292,9 +283,38 @@ describe("the binding reaches only the public router", () => {
     assertRouter404(await pub("/nothing-here", { method: "HEAD" }), "HEAD /nothing-here");
   });
 
-  test("the default entrypoint does not serve the public routes", async () => {
-    assert.equal((await k.request("GET", pagePath)).status, 404);
-    assert.equal((await k.request("GET", fp(pageImage))).status, 404);
+  test("the app host serves no public route: pages, files, forms, hooks and email links are 404", async () => {
+    for (const p of [pagePath, fp(pageImage), `/_os/f${pagePath}`, "/_os/h/x/y", "/_os/h/_token/x/y", "/_os/u/t", "/_os/c/t", "/_os/o/t", "/_os/p/generic", "/_os/s/t"]) {
+      for (const method of ["GET", "POST"]) assert.equal((await k.request(method, p, method === "POST" ? { body: "a=b", headers: { "content-type": "application/x-www-form-urlencoded" } } : {})).status, 404, `${method} ${p} on the app host`);
+    }
+  });
+
+  test("any other host serves nothing", async () => {
+    const other = (path: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = httpRequest({ host: k.url.hostname, port: k.url.port, path, headers: { host: "other.example.net" } }, (res) => (res.resume(), resolve(res.statusCode ?? 0)));
+        req.on("error", reject);
+        req.end();
+      });
+    for (const p of ["/", "/api/me", "/mcp", pagePath, fp(pageImage)]) assert.equal(await other(p), 404, p);
+  });
+
+  test("a state-changing API request from another origin is refused, even with a valid session", async () => {
+    const r = await k.request("POST", "/api/pages/unpublish", { body: { path: pagePath }, headers: { "content-type": "application/json", cookie: owner.cookie, origin: ORIGIN } });
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "csrf.origin");
+    assert.ok(await live(pagePath), "the page is still live");
+    const sameOrigin = await k.request("GET", "/api/me", { headers: { cookie: owner.cookie } });
+    assert.equal(sameOrigin.status, 200, "the session itself works on the app host");
+  });
+
+  test("the public host ignores the sign-in cookie: a page answers the same with and without it, and sets none", async () => {
+    const plain = await pub(pagePath);
+    const withCookie = await pub(pagePath, { headers: { cookie: owner.cookie } });
+    assert.equal(withCookie.status, 200);
+    assert.deepEqual(withCookie.headers, plain.headers);
+    assert.ok(withCookie.bytes.equals(plain.bytes));
+    assert.deepEqual(withCookie.setCookies, []);
   });
 });
 
@@ -364,7 +384,7 @@ describe("a published page", () => {
 // Path spellings: nothing but the exact canonical path serves a page
 // ---------------------------------------------------------------------------
 
-describe("path spellings through the binding", () => {
+describe("path spellings on the public host", () => {
   test("case, trailing slash, double slash, encoded characters and long paths are 404", async () => {
     const enc = (s: string) => s.replace(/-/g, "%2d");
     const spellings = [
@@ -386,36 +406,17 @@ describe("path spellings through the binding", () => {
     for (const s of spellings) assertRouter404(await pub(s), JSON.stringify(s.length > 80 ? `${s.slice(0, 80)}... (${s.length})` : s));
   });
 
-  test("through the local dev registry, a double slash is collapsed before PublicSite runs (a transport artifact)", async () => {
-    // Observed with wrangler 4.170.0: the stand-in site sees "//x", and the
-    // request that reaches PublicSite across the dev registry hop has "/x",
-    // so "//x" answers exactly like "/x". In-process, with no registry hop
-    // (next test), the same path reaches PublicSite as "//x" and is the
-    // router's 404. Whether the deployed binding keeps "//" is a post-deploy
-    // check (docs/public.md section 12, point 1).
-    for (const [spelling, canonical] of [[`/${pagePath}`, pagePath], [fp(pageImage).replace("/_os/m/", "/_os/m//"), fp(pageImage)]]) {
-      const r = await pub(spelling);
-      assert.equal(r.seenPath, spelling, "the site saw the double slash");
-      const c = await pub(canonical);
-      assert.equal(c.status, 200);
-      assert.equal(r.status, c.status, spelling);
-      assert.deepEqual(r.headers, c.headers, spelling);
-      assert.ok(r.bytes.equals(c.bytes), spelling);
-    }
-  });
-
-  test("in-process (ctx.exports, no registry hop): a double slash is the router's 404, and the page header set is the same", async () => {
-    const loop = async (path: string, method = "GET") => toPub((await k.post("/test/public-loopback", { path, method })).body);
+  test("a double slash is the router's 404, in-process too, and the page header set is the same", async () => {
     for (const s of [`/${pagePath}`, `${pagePath}//`, `/pub/${pagePath}`.replace("/pub/", "/pub//"), fp(pageImage).replace("/_os/m/", "/_os/m//")]) {
-      const r = await loop(s);
-      assert.equal(r.seenPath, s, "the double slash reached the entrypoint");
+      const r = await pubRaw(s);
+      assert.equal(r.seenPath, s, "the double slash reached the dispatcher");
       assertRouter404(r, `in-process ${s}`);
     }
-    const viaBinding = await pub(pagePath);
-    const inProcess = await loop(pagePath);
+    const overHttp = await pub(pagePath);
+    const inProcess = await pubRaw(pagePath);
     assert.equal(inProcess.status, 200);
-    assert.deepEqual(inProcess.headers, viaBinding.headers);
-    assert.ok(inProcess.bytes.equals(viaBinding.bytes));
+    assert.deepEqual(inProcess.headers, overHttp.headers);
+    assert.ok(inProcess.bytes.equals(overHttp.bytes));
   });
 
   test("dot segments, also as %2e, are resolved by the URL parser before the router, as a browser resolves them", async () => {
@@ -526,5 +527,74 @@ describe("servePublic without workerd", () => {
     } finally {
       console.error = orig;
     }
+  });
+});
+
+// Issue #374: a real same-site pair. The app host crm.example.test and the
+// public host go.example.test share example.test, so a browser sends the
+// app's SameSite=Strict cookie with a request a public page makes. Every
+// request goes over HTTP with the host's name, as a browser's would.
+describe("the app host refuses requests from its same-site public host (issue #374)", () => {
+  const APP = "crm.example.test";
+  const PUB = "https://go.example.test";
+  let s: Started;
+  let cookie = "";
+  const call = (method: string, path: string, headers: Record<string, string> = {}, body?: unknown): Promise<{ status: number; body: any; setCookie: string }> =>
+    new Promise((resolve, reject) => {
+      const data = body === undefined ? undefined : JSON.stringify(body);
+      const req = httpRequest({ host: s.url.hostname, port: s.url.port, path, method, headers: { ...headers, host: APP, ...(data ? { "content-type": "application/json" } : {}) } }, (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (text += c));
+        res.on("end", () => {
+          let parsed: any = text;
+          try {
+            parsed = JSON.parse(text);
+          } catch {}
+          resolve({ status: res.statusCode ?? 0, body: parsed, setCookie: String(res.headers["set-cookie"] ?? "") });
+        });
+      });
+      req.on("error", reject);
+      req.end(data);
+    });
+  before(async () => {
+    s = await startKernel({ vars: { APP_HOST: APP, PUBLIC_ORIGIN: PUB } });
+    const r = await call("POST", "/api/setup", { origin: `http://${APP}` }, { token: TEST_SECRETS.SETUP_TOKEN, email: "owner@example.test", name: "Owner", password: "owner-password-1" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    cookie = r.setCookie.split(";")[0];
+  });
+  after(async () => {
+    await s?.stop();
+  });
+
+  test("same-origin works; a GET a public-host page makes (Sec-Fetch-Site: same-site) is refused, cookie and all", async () => {
+    assert.equal((await call("GET", "/api/me", { cookie, "sec-fetch-site": "same-origin" })).status, 200);
+    assert.equal((await call("GET", "/api/me", { cookie })).status, 200, "no header: not a browser's request");
+    for (const site of ["same-site", "cross-site"]) {
+      const r = await call("GET", "/api/me", { cookie, "sec-fetch-site": site, origin: PUB });
+      assert.equal(r.status, 403, site);
+      assert.equal(r.body.error.code, "csrf.site", site);
+    }
+  });
+
+  test("a state-changing request from the public host's origin is refused (same-site is not same-origin)", async () => {
+    const r = await call("POST", "/api/users", { cookie, origin: PUB }, { email: "x@example.test", name: "X", role: "staff" });
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "csrf.origin");
+    const signed = await call("POST", "/api/users", { cookie, origin: PUB, "sec-fetch-site": "same-site" }, { email: "x@example.test", name: "X", role: "staff" });
+    assert.equal(signed.body.error.code, "csrf.site");
+  });
+});
+
+describe("page headers and the main site's origins (issue #374)", () => {
+  test("frame-ancestors is 'self' plus each listed main-site origin, and only well-formed ones", async () => {
+    const { siteOrigins } = await import("../worker/kernel/env.ts");
+    assert.equal(pageHeaders({})["content-security-policy"], "base-uri 'self'; frame-ancestors 'self'");
+    assert.equal(pageHeaders({ SITE_ORIGINS: "https://example.com,https://www.example.com" } as never)["content-security-policy"], "base-uri 'self'; frame-ancestors 'self' https://example.com https://www.example.com");
+    assert.deepEqual(
+      siteOrigins({ SITE_ORIGINS: " https://example.com , https://*.example.com,https://example.com;script-src *,http://example.net,https://example.org/x,https://example.org:8443,https://EXAMPLE.org,https://example.com,'self',*" }),
+      ["https://example.com"],
+    );
+    assert.equal(pageHeaders({ SITE_ORIGINS: "https://*.example.com,https://example.com; script-src *" } as never)["content-security-policy"], "base-uri 'self'; frame-ancestors 'self'");
   });
 });

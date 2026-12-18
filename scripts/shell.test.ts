@@ -12,6 +12,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
+import { SHELL_HEADERS } from "../worker/kernel/host-dispatch.ts";
 import { ApprovalInbox, type InboxFilter, approvalProblems, bundleView, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
 import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
@@ -3944,34 +3945,35 @@ describe("shell plumbing", () => {
 
 describe("build", () => {
   test("dist/ holds the static shell with external scripts only", () => {
-    const html = readFileSync(join(root, "dist/index.html"), "utf8");
+    const html = readFileSync(join(root, "dist/_os/app/index.html"), "utf8");
     assert.match(html, /<main id="app"/);
     const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
     assert.ok(scripts.length >= 1);
     for (const [, attrs, body] of scripts) {
-      assert.match(attrs, /src="\/_astro\/[^"]+\.js"/);
+      assert.match(attrs, /src="\/_os\/app\/_astro\/[^"]+\.js"/);
       assert.equal(body.trim(), "");
     }
     assert.doesNotMatch(html, /<style/);
     // Diff lines stack one per row and grow to their full width.
-    const css = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".css")).map((f) => readFileSync(join(root, "dist/_astro", f), "utf8")).join(" ");
+    const css = readdirSync(join(root, "dist/_os/app/_astro")).filter((f) => f.endsWith(".css")).map((f) => readFileSync(join(root, "dist/_os/app/_astro", f), "utf8")).join(" ");
     for (const tag of ["ins", "del"]) {
       const rule = css.match(new RegExp(String.raw`pre\.diff ${tag}\s*\{([^}]*)\}`))?.[1] ?? "";
       assert.match(rule, /display:\s*block/, tag);
       assert.match(rule, /min-width:\s*max-content/, tag);
       assert.doesNotMatch(rule, /inline-block/, tag);
     }
-    const js = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".js"));
+    const js = readdirSync(join(root, "dist/_os/app/_astro")).filter((f) => f.endsWith(".js"));
     assert.ok(js.length >= 1);
-    for (const f of js) assert.doesNotMatch(readFileSync(join(root, "dist/_astro", f), "utf8"), /innerHTML|insertAdjacentHTML|document\.write/);
+    for (const f of js) assert.doesNotMatch(readFileSync(join(root, "dist/_os/app/_astro", f), "utf8"), /innerHTML|insertAdjacentHTML|document\.write/);
     // The exact policy: adding 'unsafe-inline', 'unsafe-eval' or a scheme
     // source such as https: must fail this test.
-    const csp = readFileSync(join(root, "dist/_headers"), "utf8").match(/^\s*Content-Security-Policy: (.*)$/m)?.[1]?.trim();
-    assert.equal(csp, CSP);
+    // Issue #374: the headers are set in code (SHELL_HEADERS), not by a _headers file.
+    assert.equal(existsSync(join(root, "dist/_headers")), false);
+    assert.equal(SHELL_HEADERS["content-security-policy"], CSP);
   });
 
   test("the Worker serves the shell through its assets binding", async () => {
-    assert.ok(existsSync(join(root, "dist/index.html")), "run the build first");
+    assert.ok(existsSync(join(root, "dist/_os/app/index.html")), "run the build first");
     const kernel = await startKernel({ spikeRoutes: false });
     try {
       const res = await fetch(new URL("/", kernel.url));

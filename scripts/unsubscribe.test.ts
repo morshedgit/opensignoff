@@ -1,7 +1,7 @@
 // Issue #162: the unsubscribe link, the suppression list and signed provider
-// events (docs/kernel.md section 19). Public requests go to the PublicSite
-// entrypoint in-process (the /test/public-loopback route); the stand-in
-// site and its binding are covered by scripts/public-site.test.ts. Sends are
+// events (docs/kernel.md section 19). Public requests go to the public host
+// in-process (the /test/public-loopback route); the hosts themselves are
+// covered by scripts/public-site.test.ts. Sends are
 // approved email items (GATE.ask, then GATE.send): consent and the suppression list are checked for each
 // recipient when each email goes out, so a refused one is "skipped".
 import assert from "node:assert/strict";

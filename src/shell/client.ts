@@ -37,7 +37,7 @@ export type PluginLogLine = { readonly id: string; readonly at: string; readonly
 
 // Issue #341: calls from outside to a plugin (GET /api/plugins/:name/inbound).
 // `declared` is null when the plugin takes none; `endpoint` is null until the
-// business site's address is set. A key's secret is never in here: only the
+// public host (PUBLIC_ORIGIN) is set. A key's secret is never in here: only the
 // answer that creates it carries it, once.
 export type InboundKeyInfo = { readonly id: string; readonly label: string; readonly createdAt: string; readonly createdBy: string; readonly lastUsedAt: string | null };
 export type InboundPublic = { readonly enabled: boolean; readonly origins: readonly string[]; readonly updatedAt: string | null; readonly updatedBy: string | null };

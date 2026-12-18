@@ -22,10 +22,13 @@
 //     default instance's (the domain and a new instance's name live in
 //     deploy.local.json, gitignored; docs/public.md section 10);
 //   - deploy.local.json tracked by git or not ignored, malformed, an appDomain
-//     without a publicOrigin or the reverse, a publicOrigin that is not https:
-//     with no path, an appDomain with --workers-dev, a malformed instance, the
-//     old workerName key, or an instance other than opensignoff without
-//     --new-worker (issue #124);
+//     without a publicDomain or the reverse (issue #374: the app host and the
+//     public host, two subdomains), the two the same, a domain that is not a
+//     bare host name, the old publicOrigin key, a siteOrigins entry that is
+//     not an https origin, a custom appDomain with --workers-dev or a
+//     workers.dev one without it, --workers-dev with no appDomain, a
+//     malformed instance, the old workerName key, or an instance other than
+//     opensignoff without --new-worker (issue #124);
 //   - with --account (and in every real deploy of an instance other than
 //     opensignoff): a Workflow name of the instance that belongs to another
 //     Worker, or a database of the instance's name that exists before the
@@ -39,6 +42,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { committedDigest, contractDigest } from "./gen-contract-digest.ts";
+import { siteOrigin } from "../worker/kernel/env.ts";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -72,9 +76,27 @@ export const DEFAULT_NAMES = {
   ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" } as Record<string, string>,
 };
 
-// deploy.local.json: never committed (docs/public.md section 10). Every key
-// is optional; appDomain and publicOrigin come together or not at all.
-export type LocalConfig = { instance?: string; appDomain?: string; publicOrigin?: string };
+// deploy.local.json: never committed (docs/deploy.md section 4). Every key
+// is optional. Issue #374: appDomain (the app host, such as crm.example.com)
+// and publicDomain (the public host, such as go.example.com) come together,
+// both custom domains of the Worker; the main site is never one of them.
+// siteOrigins: the main website's origins, which may frame the public host's
+// pages (detected from publicDomain when absent). On workers.dev, appDomain
+// alone is the Worker's workers.dev host and there is no public host.
+export type LocalConfig = { instance?: string; appDomain?: string; publicDomain?: string; siteOrigins?: string[] };
+
+const WORKERS_DEV = /\.workers\.dev$/;
+
+// Issue #374: the main website's origins detected from the public host: its
+// parent domain and that domain's www, such as https://example.com and
+// https://www.example.com for go.example.com. None when the parent would be
+// a single label.
+export function detectedSiteOrigins(publicDomain: string): string[] {
+  const parent = publicDomain.split(".").slice(1);
+  if (parent.length < 2) return [];
+  const p = parent.join(".");
+  return [`https://${p}`, `https://www.${p}`];
+}
 
 export type InstanceNames = { worker: string; database: string; bucket: string; workflows: Record<string, string>; ratelimits: Record<string, string> };
 
@@ -121,7 +143,7 @@ export const COMMITTED_VARS: readonly string[] = [];
 export function committedConfigProblems(config: Record<string, unknown>): string[] {
   const out: string[] = [];
   if (config.routes !== undefined || config.route !== undefined) out.push("routes and route must not be committed. Put the app domain in deploy.local.json (docs/deploy.md section 4).");
-  if ((config.vars as Record<string, unknown> | undefined)?.PUBLIC_ORIGIN !== undefined || JSON.stringify(config).includes("PUBLIC_ORIGIN")) out.push("PUBLIC_ORIGIN must not be committed. Put publicOrigin in deploy.local.json.");
+  for (const name of ["APP_HOST", "PUBLIC_ORIGIN", "SITE_ORIGINS"]) if (JSON.stringify(config).includes(name)) out.push(`${name} must not be committed. Put appDomain and publicDomain in deploy.local.json.`);
   const vars = config.vars;
   if (vars !== undefined && (vars === null || typeof vars !== "object" || Array.isArray(vars))) out.push("vars must be an object with only allowlisted names.");
   else for (const k of Object.keys((vars as Record<string, unknown> | undefined) ?? {})) if (!COMMITTED_VARS.includes(k)) out.push(`var ${k} is not on the allowlist for the committed config (COMMITTED_VARS in scripts/predeploy-check.ts). Values such as domains do not belong in wrangler.jsonc.`);
@@ -158,20 +180,37 @@ export function readLocalConfig(path: string = join(ROOT, LOCAL_CONFIG)): { conf
   const d = data as Record<string, unknown>;
   for (const k of Object.keys(d)) {
     if (k === "workerName") problems.push(`${LOCAL_CONFIG}: workerName was replaced by "instance" (issue #124), which names the Worker, the database, the Workflows and the rate limits together. Rename the key.`);
-    else if (!["instance", "appDomain", "publicOrigin"].includes(k)) problems.push(`${LOCAL_CONFIG}: unknown key ${k}.`);
+    else if (k === "publicOrigin") problems.push(`${LOCAL_CONFIG}: publicOrigin was replaced by "publicDomain" (issue #374): the public host is a subdomain of its own, such as go.example.com, added to this Worker as a custom domain. It is never the main site, which this deploy does not change.`);
+    else if (!["instance", "appDomain", "publicDomain", "siteOrigins"].includes(k)) problems.push(`${LOCAL_CONFIG}: unknown key ${k}.`);
   }
   if (d.instance !== undefined && (typeof d.instance !== "string" || !INSTANCE_PATTERN.test(d.instance))) problems.push(`${LOCAL_CONFIG}: instance must be 1 to 40 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen, such as "example-signoff".`);
-  if ((d.appDomain === undefined) !== (d.publicOrigin === undefined)) problems.push(`${LOCAL_CONFIG}: appDomain and publicOrigin go together. Set both (a custom domain) or neither (workers.dev, or no public URL).`);
   const host = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-  if (d.appDomain !== undefined && (typeof d.appDomain !== "string" || !host.test(d.appDomain))) problems.push(`${LOCAL_CONFIG}: appDomain must be a bare lower-case host name such as app.example.com (no scheme, path or wildcard).`);
-  if (d.publicOrigin !== undefined) {
-    const origin = typeof d.publicOrigin === "string" ? d.publicOrigin : "";
-    let originOk = false;
-    try {
-      const u = new URL(origin);
-      originOk = u.protocol === "https:" && u.origin === origin && !u.username && !u.password;
-    } catch {}
-    if (!originOk) problems.push(`${LOCAL_CONFIG}: publicOrigin must be https: with no path, such as https://example.com (no trailing slash).`);
+  const onWorkersDev = typeof d.appDomain === "string" && WORKERS_DEV.test(d.appDomain);
+  if (d.appDomain !== undefined && (typeof d.appDomain !== "string" || !host.test(d.appDomain))) problems.push(`${LOCAL_CONFIG}: appDomain must be a bare lower-case host name such as crm.example.com (no scheme, path or wildcard).`);
+  if (d.publicDomain !== undefined && (typeof d.publicDomain !== "string" || !host.test(d.publicDomain) || WORKERS_DEV.test(d.publicDomain))) problems.push(`${LOCAL_CONFIG}: publicDomain must be a bare lower-case host name of your own domain such as go.example.com (no scheme, path or wildcard).`);
+  if (!onWorkersDev && (d.appDomain === undefined) !== (d.publicDomain === undefined)) problems.push(`${LOCAL_CONFIG}: appDomain and publicDomain go together: the app host (such as crm.example.com) and the public host (such as go.example.com), two subdomains this Worker serves. Set both, or neither for a deploy with no domain.`);
+  if (onWorkersDev && d.publicDomain !== undefined) problems.push(`${LOCAL_CONFIG}: a workers.dev appDomain has no publicDomain: public pages need your own domain.`);
+  if (d.appDomain !== undefined && d.appDomain === d.publicDomain) problems.push(`${LOCAL_CONFIG}: appDomain and publicDomain must differ. The app host holds the sign-in cookie; the public host serves pages and forms, so they are kept apart.`);
+  if (d.siteOrigins !== undefined) {
+    const list = Array.isArray(d.siteOrigins) ? d.siteOrigins : [null];
+    // The same parser the Worker reads SITE_ORIGINS with (env.ts siteOrigin).
+    for (const o of list) if (typeof o !== "string" || siteOrigin(o) !== o) problems.push(`${LOCAL_CONFIG}: siteOrigins must be a list of https origins, each https:// and a bare host name with no port, path or wildcard, such as ["https://example.com", "https://www.example.com"].`);
+    if (d.publicDomain === undefined) problems.push(`${LOCAL_CONFIG}: siteOrigins needs a publicDomain.`);
+  }
+  // Never the main site (issue #374): the two hosts are subdomains of their
+  // own, never the bare domain, its www, or a host of the main site's origins.
+  for (const key of ["appDomain", "publicDomain"] as const) {
+    const h = d[key];
+    if (typeof h !== "string" || !host.test(h) || WORKERS_DEV.test(h)) continue;
+    if (h.split(".").length === 2) problems.push(`${LOCAL_CONFIG}: ${key} ${h} is a bare domain, usually the main website. Use a subdomain of its own, such as ${key === "appDomain" ? "crm" : "go"}.${h}; the deploy never changes the main site.`);
+    else if (h.startsWith("www.")) problems.push(`${LOCAL_CONFIG}: ${key} ${h} is a www host, usually the main website. Use a subdomain of its own, such as ${key === "appDomain" ? "crm" : "go"}.${h.slice(4)}; the deploy never changes the main site.`);
+  }
+  if (typeof d.publicDomain === "string" && host.test(d.publicDomain) && (d.siteOrigins === undefined || Array.isArray(d.siteOrigins))) {
+    const site = (Array.isArray(d.siteOrigins) ? d.siteOrigins : detectedSiteOrigins(d.publicDomain)).filter((o): o is string => typeof o === "string");
+    for (const key of ["appDomain", "publicDomain"] as const) {
+      const h = d[key];
+      if (typeof h === "string" && site.includes(`https://${h}`)) problems.push(`${LOCAL_CONFIG}: ${key} ${h} is one of the main site's origins (siteOrigins${d.siteOrigins === undefined ? ", detected" : ""}: ${site.join(", ")}). The two hosts are never the main site.`);
+    }
   }
   return { config: problems.length ? null : (d as unknown as LocalConfig), problems };
 }
@@ -179,7 +218,12 @@ export function readLocalConfig(path: string = join(ROOT, LOCAL_CONFIG)): { conf
 // Problems with deploy.local.json against the deploy's flags.
 export function localConfigProblems(local: LocalConfig | null, opts: CheckOptions = {}): string[] {
   const out: string[] = [];
-  if (local?.appDomain !== undefined && opts.workersDev) out.push(`--workers-dev cannot be used with an appDomain in ${LOCAL_CONFIG}. The app is served on its own domain; remove the flag.`);
+  const onWorkersDev = local?.appDomain !== undefined && WORKERS_DEV.test(local.appDomain);
+  if (local?.appDomain !== undefined && !onWorkersDev && opts.workersDev) out.push(`--workers-dev cannot be used with a custom appDomain in ${LOCAL_CONFIG}. The app is served on its own domain; remove the flag.`);
+  if (onWorkersDev && !opts.workersDev) out.push(`${LOCAL_CONFIG} names a workers.dev appDomain; deploy it with --workers-dev.`);
+  // Issue #374: the app answers only on its own host (fails closed), so a
+  // workers.dev deploy must name it.
+  if (opts.workersDev && local?.appDomain === undefined) out.push(`--workers-dev needs appDomain in ${LOCAL_CONFIG}: the Worker's workers.dev host, such as ${local?.instance ?? DEFAULT_INSTANCE}.your-subdomain.workers.dev. The app answers only on its own host.`);
   const instance = local?.instance ?? DEFAULT_INSTANCE;
   const other = instance !== DEFAULT_INSTANCE;
   if (other && !opts.newWorker) out.push(`${LOCAL_CONFIG} names the instance "${instance}", not "${DEFAULT_INSTANCE}". It deploys as its own Worker with its own database, Workflows and rate limits, all new and empty: no secrets, no approval queue, no plugin data. For a separate install only, pass --new-worker (on every deploy of that instance).`);
@@ -232,8 +276,11 @@ export function configProblems(config: Record<string, unknown>, opts: CheckOptio
   for (const name of REQUIRED_SECRETS) {
     if (!Array.isArray(required) || !required.includes(name)) out.push(`secrets.required must list ${name}.`);
   }
-  const assets = (config.assets as { directory?: unknown } | undefined)?.directory;
-  if (assets !== "./dist" && assets !== "dist") out.push('assets.directory must be "./dist" (the built shell).');
+  const assets = config.assets as { directory?: unknown; binding?: unknown; run_worker_first?: unknown } | undefined;
+  if (assets?.directory !== "./dist" && assets?.directory !== "dist") out.push('assets.directory must be "./dist" (the built shell).');
+  // Issue #374: the host map decides who serves the shell; files served
+  // before the Worker would reach the public host too.
+  if (assets?.binding !== "ASSETS" || assets?.run_worker_first !== true) out.push('assets must have "binding": "ASSETS" and "run_worker_first": true, so the shell is served on the app host only.');
   return out;
 }
 
@@ -256,7 +303,7 @@ export function digestProblems(root: string = ROOT): string[] {
   const current = contractDigest(join(root, "contract", "v0"));
   if (committedDigest(root) !== current) out.push("contract/digest.ts is out of date with contract/v0. Run npm run build and commit contract/digest.ts.");
   const dist = join(root, "dist");
-  if (!existsSync(join(dist, "index.html"))) {
+  if (!existsSync(join(dist, "_os", "app", "index.html"))) {
     out.push("dist/ has no built shell. Run npm run build.");
     return out;
   }
@@ -276,17 +323,29 @@ export function secretProblems(names: readonly string[]): string[] {
 
 // The config `npm run deploy` hands to Wrangler: wrangler.jsonc as parsed,
 // with workers_dev turned on only when asked. With a deploy.local.json: the
-// app Custom Domain route and the PUBLIC_ORIGIN var when it has an appDomain,
-// and every account-wide name from its instance (instanceNames). With no file,
-// or the default instance and no domain, the result is exactly what it always
-// was.
+// two hosts (issue #374) as the Worker's only Custom Domains (a deploy
+// removes any other), with the APP_HOST, PUBLIC_ORIGIN and SITE_ORIGINS vars;
+// a workers.dev appDomain gives APP_HOST only; and every account-wide name
+// from its instance (instanceNames). With no file, or the default instance
+// and no domain, the result is exactly what it always was.
 export function deployConfig(raw: Record<string, unknown>, opts: CheckOptions = {}, local: LocalConfig | null = null): Record<string, unknown> {
   const config = structuredClone(raw);
   config.workers_dev = opts.workersDev === true;
   config.preview_urls = false;
-  if (local?.appDomain !== undefined && local.publicOrigin !== undefined) {
-    config.routes = [{ pattern: local.appDomain, custom_domain: true }];
-    config.vars = { ...(config.vars as Record<string, unknown> | undefined), PUBLIC_ORIGIN: local.publicOrigin };
+  if (local?.appDomain !== undefined && local.publicDomain !== undefined) {
+    config.routes = [
+      { pattern: local.appDomain, custom_domain: true },
+      { pattern: local.publicDomain, custom_domain: true },
+    ];
+    const site = local.siteOrigins ?? detectedSiteOrigins(local.publicDomain);
+    config.vars = {
+      ...(config.vars as Record<string, unknown> | undefined),
+      APP_HOST: local.appDomain,
+      PUBLIC_ORIGIN: `https://${local.publicDomain}`,
+      ...(site.length ? { SITE_ORIGINS: site.join(",") } : {}),
+    };
+  } else if (local?.appDomain !== undefined && WORKERS_DEV.test(local.appDomain)) {
+    config.vars = { ...(config.vars as Record<string, unknown> | undefined), APP_HOST: local.appDomain };
   }
   const instance = local?.instance ?? DEFAULT_INSTANCE;
   if (instance !== DEFAULT_INSTANCE) {

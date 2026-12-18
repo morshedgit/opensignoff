@@ -15,7 +15,7 @@ import { AddressKept, ContactUnknown } from "./crm.ts";
 import type { Role } from "./identity.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
 import { compilePlugin, type Compiled } from "./compile.ts";
-import { errorMessage, sha256, type KernelEnv, type Refusal } from "./env.ts";
+import { errorMessage, publicOrigin, sha256, type KernelEnv, type Refusal } from "./env.ts";
 import { causeForHandler, mayReceiveNow, pluginLog, type Cause, type StoredEvent } from "./events.ts";
 import { forgetKeptData, KEEP_DATA_DAYS, register } from "./registry.ts";
 import { activateOnInstall } from "./appearance.ts";
@@ -660,6 +660,12 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // `personRun` (issue #342): the person asked for this run themselves (the
   // app's Run, call_plugin_action, preview_call_action), as opposed to a
   // call made because a page, a View, a sample or a frame was opened.
+  // What every plugin call's context carries besides its origin: the plugin
+  // itself, and the public host's origin for ctx.publicUrl (issue #374).
+  #who(m: { name: string; version: string }): { plugin: { name: string; version: string }; publicOrigin: string | null } {
+    return { plugin: { name: m.name, version: m.version }, publicOrigin: publicOrigin(this.env) };
+  }
+
   async callAction(action: string, input: unknown, meta: Omit<ActionMeta, "plugin">, cause: Cause | null = null, startedBy: string | null = null, readOnly = false, personRun = false): Promise<{ ok: true; result: unknown; timing: CallTiming } | Refusal> {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
@@ -745,7 +751,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const { result, ms } = await this.#call((call) => {
       const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? { auth: meta.inbound ?? "public", ...(meta.via ? { via: meta.via } : {}) } : null);
       t2 = Date.now();
-      return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
+      return this.#facet().osAction(action, input, { ...meta, ...this.#who(manifest) }, env);
     });
     const t3 = Date.now();
     const timing: CallTiming = {
@@ -905,7 +911,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const m = this.#current()?.manifest;
     if (!m || !effectiveScopes(m.scopes).includes("backup.destination")) throw new Error("the plugin is not installed or does not hold backup.destination");
     if (!BACKUP_HANDLERS.includes(op)) throw new Error(`no backup handler ${op}`);
-    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, false, undefined, null, opts.check ? "check" : "backup")));
+    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", ...this.#who(m) }, this.#stubs(m, call, null, null, null, false, undefined, null, opts.check ? "check" : "backup")));
   }
 
   // Issue #296: an experience frame's code, with the facts the frame needs.
@@ -996,7 +1002,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (stored.chain.includes(m.name)) return { delivered: false };
     // Scopes again at delivery (issue #177): an upgrade since the find step.
     if (!(await mayReceiveNow(this.env, m, event.type, stored.causedBy))) return { delivered: false };
-    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", ...this.#who(m) }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }
 
@@ -1005,7 +1011,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     const m = this.manifest();
     if (!m) throw new Error("plugin is not installed");
     if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
-    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
+    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", ...this.#who(m) }, this.#stubs(m, call)));
   }
 
   // Tells the plugin a ticket it caused was decided or expired. Returns
@@ -1013,7 +1019,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   async approvalDecided(status: ApprovalStatus): Promise<boolean> {
     const m = this.manifest();
     if (!m) return false;
-    return this.#call((call) => this.#facet().osApprovalDecided(status, { origin: "approval", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
+    return this.#call((call) => this.#facet().osApprovalDecided(status, { origin: "approval", ...this.#who(m) }, this.#stubs(m, call)));
   }
 
   #facet(): FacetApi {

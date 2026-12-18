@@ -24,7 +24,7 @@ import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/them
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { errorMessage, plugins, testMode, type KernelEnv, type Refusal } from "./env.ts";
+import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -124,6 +124,24 @@ export function csrfProblem(req: Request): Response | null {
   return null;
 }
 
+// Issue #374: no request from another site, of any method. The public host
+// (and the main site) is same-site with the app host, so a browser sends
+// the SameSite=Strict session cookie with a request a page there makes,
+// GETs included. A browser says where a request came from in
+// Sec-Fetch-Site: same-origin and none (typed, a bookmark) pass, and so does
+// a request without the header (not a browser, or an old one; state-changing
+// requests still need the Origin check above). The one exception is a
+// signed file address (?exp=, ?sig=, issue #278): a sealed frame's image,
+// judged by its signature alone and sent with no cookie.
+const SIGNED_FILE = /^\/api\/files\/[^/]+$/;
+export function fetchSiteProblem(req: Request): Response | null {
+  const site = req.headers.get("sec-fetch-site");
+  if (site !== "same-site" && site !== "cross-site") return null;
+  const url = new URL(req.url);
+  if (req.method === "GET" && SIGNED_FILE.test(url.pathname) && (url.searchParams.has("sig") || url.searchParams.has("exp"))) return null;
+  return apiError(403, "csrf.site", "This request did not come from this site.");
+}
+
 export const api = new Hono<{ Bindings: KernelEnv; Variables: Vars }>();
 
 // Contract digest (docs/deploy.md section 1). Every answer carries the
@@ -143,7 +161,7 @@ api.use("*", async (c, next) => {
   // A database newer than this code: a plain 503, nothing written (issue #131).
   const ahead = await schemaRefusal(c.env);
   if (ahead) return ahead;
-  const refused = csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
+  const refused = fetchSiteProblem(c.req.raw) ?? csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
   if (refused) {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
     return refused;
@@ -550,7 +568,7 @@ route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
   const theme = (await readAppearance(c.env)).theme?.theme ?? null;
   const mode = c.req.query("mode");
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
-  const res = await experienceResponse({ origin: new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  const res = await experienceResponse({ origin: appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
   return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
 });
 
@@ -834,10 +852,9 @@ route("GET", "/plugins/:name/inbound", OWNER, async (c) => {
   const name = c.req.param("name")!;
   const decl = await inboundOf(c, name);
   if (decl === undefined) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const origin = publicOrigin(c.env);
   return c.json({
     declared: decl,
-    endpoint: decl && origin ? `${origin}${INBOUND_PATH}${name}` : null,
+    endpoint: decl ? publicUrl(c.env, `${INBOUND_PATH}${name}`) : null,
     keys: await listKeys(c.env, name),
     public: await publicSetting(c.env, name),
   });
@@ -1211,7 +1228,10 @@ const signedFile = async (c: C): Promise<Response | null> => {
   const id = c.req.param("id")!;
   if (!(await fileUrlSignatureValid(c.env, id, exp ?? "", sig ?? ""))) return apiError(403, "file.signature", "This file link is not valid or has expired.");
   const f = await getFile(c.env, id);
-  if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
+  // Issue #374: a signed address never goes on to the session check, so a
+  // page on another host of this site (which fetchSiteProblem lets through
+  // for signed addresses only) can never get a file served with the cookie.
+  if (!f || !RASTER_TYPES.includes(f.contentType)) return apiError(404, "file.unknown", "No such file.");
   // No CORS header (docs/embed.md section 5.3): a frame shows the image but
   // cannot read its pixels. An editor gets the bytes from the app over the
   // channel instead (opensignoff.readFile, issue #297).
@@ -1339,18 +1359,17 @@ route("POST", "/settings/files", OWNER, async (c) => {
 
 // ---------------------------------------------------------------------------
 // Public pages (issue #76, docs/public.md sections 6 and 9a). Visitors reach
-// live pages through the PublicSite entrypoint (#77), never through /api.
+// live pages on the public host (#374), never through /api.
 // ---------------------------------------------------------------------------
 
 
 route("GET", "/pages", ANY_ROLE, async (c) => {
   const pages = await livePages(c.env);
-  const origin = c.env.PUBLIC_ORIGIN?.trim() || null;
   return c.json({
-    publicOrigin: origin,
+    publicOrigin: publicOrigin(c.env),
     pages: pages.map((p) => ({
       path: p.path,
-      url: origin ? `${origin.replace(/\/$/, "")}${p.path}` : null,
+      url: publicUrl(c.env, p.path),
       plugin: p.plugin,
       title: p.title,
       publishedAt: p.publishedAt,
@@ -1771,10 +1790,7 @@ route("DELETE", "/suppressions/:id", OWNER, async (c) => {
   return done ? c.json({ ok: true }) : apiError(404, "suppression.unknown", "No such entry on the suppression list.");
 });
 
-const providerEndpoint = (env: Parameters<typeof publicOrigin>[0], p: string) => {
-  const o = publicOrigin(env);
-  return o ? `${o}${PROVIDER_PATH}${p}` : null;
-};
+const providerEndpoint = (env: Parameters<typeof publicUrl>[0], p: string) => publicUrl(env, `${PROVIDER_PATH}${p}`);
 const UNKNOWN_PROVIDER = "No such provider. The kernel takes signed events in its own format, as generic.";
 
 route("GET", "/settings/provider-events", OWNER, async (c) =>

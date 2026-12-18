@@ -15,8 +15,9 @@
 //   serves the page.
 // - Posts on its own pages (form.sent, which the publisher gets with
 //   gate.publish alone) are counted by path and time only, never by contact.
-// - Addresses are shown as paths on the business site (/forms/<address>):
-//   the plugin does not need to know the site's domain.
+// - Addresses are shown in full on the public host (ctx.publicUrl, issue
+//   #374, such as https://go.example.com/forms/<address>), and the embed
+//   snippet frames the form from there.
 import type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.publish" | "events.subscribe";
@@ -151,8 +152,8 @@ var root=document.documentElement,q=new URLSearchParams(location.search);
 function theme(t){if(t==="dark"||t==="light")root.setAttribute("data-theme",t)}
 theme(q.get("theme"));
 var framed=window.parent!==window;
-function tell(s){if(!framed)return;var m={osForm:location.pathname,height:Math.ceil(root.scrollHeight)};if(s)m.sent=true;parent.postMessage(m,location.origin)}
-addEventListener("message",function(e){if(e.origin!==location.origin||!e.data)return;if(e.data.osFormTheme)theme(e.data.osFormTheme);tell()});
+function tell(s){if(!framed)return;var m={osForm:location.pathname,height:Math.ceil(root.scrollHeight)};if(s)m.sent=true;parent.postMessage(m,"*")}
+addEventListener("message",function(e){if(e.source!==parent||!e.data)return;if(e.data.osFormTheme)theme(e.data.osFormTheme);tell()});
 if(window.ResizeObserver)new ResizeObserver(function(){tell()}).observe(document.body);
 addEventListener("load",function(){tell()});tell();
 var form=document.querySelector('form[action^="/_os/f/"]');if(!form)return;
@@ -217,8 +218,13 @@ async function getForm(ctx: Ctx, id: string): Promise<StoredThing> {
 const changedSinceLive = (f: StoredThing, s: State) => str(f.data.status) === "Live" && s.liveHash !== "" && problems(f).length === 0 && request(f).digest !== s.liveHash;
 const count = (ctx: Ctx, sql: string, ...args: string[]) => (ctx.sql.exec<{ n: number }>(sql, ...args).toArray()[0]?.n as number) ?? 0;
 
-const embedHtml = (slug: string) =>
-  `<iframe src="${pathOf(slug)}" title="Form" loading="lazy" data-os-form style="width:100%;border:0"></iframe>\n<script>(function(){var d=document.documentElement;function t(){return d.classList.contains("dark")||d.getAttribute("data-theme")==="dark"?"dark":"light"}function all(){return document.querySelectorAll("iframe[data-os-form]")}addEventListener("message",function(e){if(e.origin!==location.origin||!e.data||!e.data.osForm)return;all().forEach(function(f){if(f.contentWindow===e.source&&e.data.height)f.style.height=e.data.height+"px"})});all().forEach(function(f){f.addEventListener("load",function(){f.contentWindow.postMessage({osFormTheme:t()},location.origin)})});new MutationObserver(function(){all().forEach(function(f){f.contentWindow&&f.contentWindow.postMessage({osFormTheme:t()},location.origin)})}).observe(d,{attributes:true,attributeFilter:["class","data-theme"]})})()</script>`;
+// Issue #374: the form lives on the public host and the snippet goes on
+// the main site, so the frame's address is the full one (ctx.publicUrl) and
+// the messages go to and come from the public host's origin only. The page
+// in the frame sends only its height (any parent may read it) and takes
+// only a theme name from its parent.
+const embedHtml = (slug: string, url: string | null) =>
+  `<iframe src="${url ?? pathOf(slug)}" title="Form" loading="lazy" data-os-form style="width:100%;border:0"></iframe>\n<script>(function(){var O=${JSON.stringify(url ? new URL(url).origin : "")}||location.origin,d=document.documentElement;function t(){return d.classList.contains("dark")||d.getAttribute("data-theme")==="dark"?"dark":"light"}function all(){return document.querySelectorAll("iframe[data-os-form]")}addEventListener("message",function(e){if(e.origin!==O||!e.data||!e.data.osForm)return;all().forEach(function(f){if(f.contentWindow===e.source&&e.data.height)f.style.height=e.data.height+"px"})});all().forEach(function(f){f.addEventListener("load",function(){f.contentWindow.postMessage({osFormTheme:t()},O)})});new MutationObserver(function(){all().forEach(function(f){f.contentWindow&&f.contentWindow.postMessage({osFormTheme:t()},O)})}).observe(d,{attributes:true,attributeFilter:["class","data-theme"]})})()</script>`;
 
 const PANEL_CSS = `<style>
 *{box-sizing:border-box}
@@ -262,8 +268,9 @@ export default {
       const s = getState(ctx, f.id);
       const slug = str(f.data.slug);
       const html = str(f.data.html);
-      // The form's address on the business site, as a path.
-      const url = pathOf(slug || "your-address");
+      // The form's address on the public host (issue #374); the path when
+      // the workspace has no public address yet.
+      const url = ctx.publicUrl(pathOf(slug || "your-address")) ?? pathOf(slug || "your-address");
       const bad = problems(f);
       const status = str(f.data.status) || "Draft";
 
@@ -286,7 +293,7 @@ export default {
         : `<div class="stage empty">This form has no content yet. Ask Claude to write it.</div>`;
 
       const embed = SLUG.test(slug)
-        ? `<details><summary>Add it to your website</summary><div class="in"><p>Paste this where the form should appear, on any page of your site. Other sites, emails and posts can link to your site's address followed by ${esc(pathOf(slug))}.</p><pre>${esc(embedHtml(slug))}</pre></div></details>`
+        ? `<details><summary>Add it to your website</summary><div class="in"><p>Paste this where the form should appear, on any page of your site. Other sites, emails and posts can link to ${esc(url)}.</p><pre>${esc(embedHtml(slug, ctx.publicUrl(pathOf(slug))))}</pre></div></details>`
         : "";
 
       return { html: `${PANEL_CSS}<div class="wrap">${state}${stage}${embed}</div>` };

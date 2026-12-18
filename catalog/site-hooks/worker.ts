@@ -360,14 +360,14 @@ function callers(h: Hook): string {
 // core's one-time token (_os_t) and the empty honeypot (_os_hp). A page
 // served by the site's own code gets the token from inboundFormToken; a
 // static page fetches it from the core when it loads.
-function browserCall(h: Hook, extra: string): string {
+function browserCall(h: Hook, extra: string, origin: string): string {
   const path = `/${h.slug || "your-address"}`;
-  const url = `https://example.com${BASE}${h.slug || "your-address"}`;
+  const url = `${origin}${BASE}${h.slug || "your-address"}`;
   const answer = `// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status:\n// token.missing, token.too_fast (sent within 3 seconds), token.used (send again\n// with a new token), token.expired (after 2 hours), token.honeypot.${h.message ? "\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;
   return (
     `// Every call from a browser carries a one-time token from opensignoff in the\n// field _os_t, and the hidden field _os_hp left empty (bots fill it in).\n\n` +
     `// 1. A page your site's own server code renders (opensignoff in the same site):\nimport { inboundFormToken } from "opensignoff/worker";\nconst token = await inboundFormToken(env, "site-hooks", "${path}");\n// In the form:\n// <input type="hidden" name="_os_t" value="{token}">\n// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\n\n` +
-    `// 2. A static page: get a token when the visitor first focuses the form,\n// not on every page load.\nlet token;\nform.addEventListener("focusin", () => {\n  token = fetch("https://example.com/_os/h/_token/site-hooks${path}").then((r) => r.json()).then((j) => j.token);\n}, { once: true });\n\n` +
+    `// 2. A static page: get a token when the visitor first focuses the form,\n// not on every page load.\nlet token;\nform.addEventListener("focusin", () => {\n  token = fetch("${origin}/_os/h/_token/site-hooks${path}").then((r) => r.json()).then((j) => j.token);\n}, { once: true });\n\n` +
     `// Then, when the visitor sends the form:\nconst body = new FormData(form); // holds _os_hp, and _os_t on a page of type 1\nbody.set("_os_t", await token); // on a page of type 2\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\n${answer}`
   );
 }
@@ -379,13 +379,21 @@ function automations(h: Hook): string {
   return h.tags.length ? `${each} Or start them when the tag ${tags} is added, only the first time.` : each;
 }
 
-function exampleCall(h: Hook): string {
+// Issue #374: `origin` is the public host's (ctx.publicUrl), where hooks are
+// served; a placeholder until the workspace has one.
+const PLACEHOLDER_ORIGIN = "https://go.example.com";
+function originOf(ctx: Ctx): string | null {
+  const u = ctx.publicUrl("/");
+  return u ? u.slice(0, -1) : null;
+}
+
+function exampleCall(h: Hook, origin: string): string {
   const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };
   if (h.consentText) sample[h.map.consent] = true;
   sample.message = "Hello";
-  const url = `https://example.com${BASE}${h.slug || "your-address"}`;
-  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");
-  if (h.publicCalls) return browserCall(h, extra);
+  const url = `${origin}${BASE}${h.slug || "your-address"}`;
+  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"${origin}/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");
+  if (h.publicCalls) return browserCall(h, extra, origin);
   return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\n# Show message as text, never as HTML." : ""}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
 }
 
@@ -395,6 +403,15 @@ function sameSiteCall(h: Hook): string {
   const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };
   if (h.consentText) sample[h.map.consent] = true;
   return `// env: the Worker's own env, which an Astro page or endpoint imports\n// from the cloudflare:workers module.\nimport { callInbound } from "opensignoff/worker";\n\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\n// request: the visitor's request your code is answering, so each visitor has their own limit.\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;
+}
+
+// Issue #374: a site with its own Worker in the same Cloudflare account
+// calls the hook through a service binding to opensignoff's Hooks
+// entrypoint, without a key; the site declares the binding.
+function bindingCall(h: Hook): string {
+  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };
+  if (h.consentText) sample[h.map.consent] = true;
+  return `// In the site Worker's wrangler.jsonc:\n// "services": [{ "binding": "HOOKS", "service": "<opensignoff Worker>", "entrypoint": "Hooks" }]\n// <opensignoff Worker>: the name this workspace was deployed as, "opensignoff"\n// unless deploy.local.json names another instance. Another name binds another workspace.\n\nconst r = await env.HOOKS.call("site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\n// request: the visitor's request your Worker is answering, so each visitor has their own limit.\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}`;
 }
 
 const VIEW_CSS = `<style>
@@ -454,7 +471,9 @@ export default {
       const h = hookOf(t);
       const w = weekOf(ctx, h.id);
       const bad = problems(h, await liveHooks(ctx));
-      const address = `${BASE}${h.slug || "your-address"}`;
+      const origin = originOf(ctx);
+      const path = `${BASE}${h.slug || "your-address"}`;
+      const address = ctx.publicUrl(path) ?? `${PLACEHOLDER_ORIGIN}${path}`;
       const dl = await downloadState(h, ctx);
 
       const head =
@@ -474,7 +493,7 @@ export default {
         `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;
 
       const technical = [
-        fold("Endpoint address", `<p>Your business site's address followed by this path. Plugins, Site hooks, Calls from outside shows the full address.</p><pre>${esc(address)}</pre>`),
+        fold("Endpoint address", `<p>The hook's full address on your public host.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre>${esc(address)}</pre>`),
         fold(
           "Field mapping",
           `<p>What your site sends under each name. Everything else is kept on the contact's timeline as their answers.</p>` +
@@ -515,8 +534,9 @@ export default {
         ),
         fold(
           "Example call",
-          `<p>For a site developer. Replace https://example.com with your business site's address.</p><pre>${esc(exampleCall(h))}</pre>` +
-            `<p>From your site's own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>`,
+          `<p>For a site developer.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre>${esc(exampleCall(h, origin ?? PLACEHOLDER_ORIGIN))}</pre>` +
+            `<p>From your site's own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>` +
+            `<p>From your site's own Worker in the same Cloudflare account, through a service binding: no key, and the same answer as a call with a key.</p><pre>${esc(bindingCall(h))}</pre>`,
         ),
       ].join("");
 

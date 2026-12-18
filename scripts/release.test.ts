@@ -95,7 +95,7 @@ describe("the package tree", () => {
     const control = join(work, "control");
     await bundleWorker({ index: "worker/index.ts" }, control, { release: false });
     const found = scanForTestCode(control).map((f) => f.replace(/^[^:]+: /, ""));
-    for (const what of ["the /spike routes", "the /test routes", "FakeCore", "the class PluginHost", "the class ApprovalWorkflow", "the class CoreApi", "the class DenyAllGateway", "the class PublicSite"]) {
+    for (const what of ["the /spike routes", "the /test routes", "FakeCore", "the class PluginHost", "the class ApprovalWorkflow", "the class CoreApi", "the class DenyAllGateway"]) {
       assert.ok(found.includes(what), `the control bundle should show ${what}; found ${found.join(", ")}`);
     }
   });
@@ -176,7 +176,7 @@ describe("config/required.json", () => {
     assert.deepEqual(req.assets, { binding: "ASSETS", run_worker_first: true });
     // Every name the kernel reads in embedded mode (worker/kernel/env.ts),
     // and no other: bindings, secrets and the public origin var.
-    const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.r2_buckets.map((b: any) => b.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.send_email.map((b: any) => b.name), ...req.backup_bucket.map((b: any) => b.binding), ...req.secrets.required, "OS_PUBLIC_ORIGIN"];
+    const names = [...req.worker_loaders.map((l: any) => l.binding), ...req.d1_databases.map((d: any) => d.binding), ...req.r2_buckets.map((b: any) => b.binding), ...req.durable_objects.bindings.map((b: any) => b.name), ...req.workflows.map((w: any) => w.binding), ...req.ratelimits.map((l: any) => l.name), ...req.send_email.map((b: any) => b.name), ...req.backup_bucket.map((b: any) => b.binding), ...req.secrets.required, "OS_APP_HOST", "OS_PUBLIC_ORIGIN"];
     assert.deepEqual(names.map(plain).sort(), [...KERNEL_ENV_NAMES].sort());
     // Issue #351: the backup bucket is optional, one per instance.
     assert.deepEqual(req.backup_bucket, [{ binding: "OS_BACKUP_BUCKET", bucket_name: "{instance}-backups" }]);
@@ -190,7 +190,7 @@ describe("config/required.json", () => {
     assert.deepEqual([...js].sort(), req.classes);
     assert.deepEqual([...dts].sort(), req.classes);
     for (const c of [...req.durable_objects.bindings.map((b: any) => b.class_name), ...req.workflows.map((w: any) => w.class_name)]) assert.ok(req.classes.includes(c), c);
-    for (const c of ["PluginHost", "FakeCore", "ApprovalWorkflow", "CoreApi", "DenyAllGateway", "PublicSite"]) assert.ok(!req.classes.includes(c), c);
+    for (const c of ["PluginHost", "FakeCore", "ApprovalWorkflow", "CoreApi", "DenyAllGateway"]) assert.ok(!req.classes.includes(c), c);
   });
 });
 

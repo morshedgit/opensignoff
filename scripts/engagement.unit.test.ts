@@ -84,7 +84,7 @@ describe("the open token and image (issue #335)", () => {
   });
 
   test("the image goes just before </body>, or at the end; its address is a control route, never a tracked link", async () => {
-    const img = openImage(O, "tok");
+    const img = openImage((p) => `${O}${p}`, "tok");
     assert.equal(img, `<img src="${O}/_os/o/tok" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`);
     assert.equal(withOpenImage("<html><body><p>Hi</p></BODY></html>", img), `<html><body><p>Hi</p>${img}</BODY></html>`);
     assert.equal(withOpenImage("<p>Hi</p>", img), `<p>Hi</p>${img}`);
@@ -95,7 +95,7 @@ describe("the open token and image (issue #335)", () => {
 });
 
 describe("rewriting an email's links", () => {
-  const rewrite = (html: string, text = "") => rewriteLinks(KEY, { sendId: SEND, origin: O, html, text, now: NOW });
+  const rewrite = (html: string, text = "") => rewriteLinks(KEY, { sendId: SEND, origin: O, link: (p) => `${O}${p}`, html, text, now: NOW });
 
   test("each http(s) <a href> goes through the redirect, which names the link that was sent", async () => {
     const r = await rewrite(`<p><a href="https://shop.example.com/sale?a=1&amp;b=2">Sale</a> <a class="x" href='http://example.org/'>Org</a></p>`);

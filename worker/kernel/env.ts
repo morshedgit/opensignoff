@@ -28,10 +28,24 @@ export interface KernelEnv {
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.
   VAULT_KEY?: string;
   SETUP_TOKEN?: string;
-  // The business's public origin, such as https://example.com (docs/public.md
-  // section 10). Written into the deploy config from deploy.local.json, never
-  // committed. Unset: pages cannot be checked or published (pages.ts).
+  // The two hosts (issue #374, the host map in host-dispatch.ts). APP_HOST:
+  // the app host, a bare host name such as crm.example.com (the shell,
+  // sign-in, the API, MCP). PUBLIC_ORIGIN: the public host's origin, such as
+  // https://go.example.com (pages, forms, hooks, files, email links);
+  // embedded, the site's own origin. Both are written into the deploy config
+  // from deploy.local.json, never committed. Unset PUBLIC_ORIGIN: no public
+  // route answers and no public link is made (publicUrl). Unset APP_HOST:
+  // no app route answers (fails closed).
+  APP_HOST?: string;
   PUBLIC_ORIGIN?: string;
+  // Standalone only (issue #374): the business's main website, which
+  // opensignoff does not serve, as a comma-separated list of https origins
+  // (https://example.com,https://www.example.com). They may frame the public
+  // host's pages (a form embedded on the main site). Written by the deploy
+  // from deploy.local.json siteOrigins (detected from the public host when
+  // absent). Embedded, the site is the public host itself, so it is never
+  // mapped.
+  SITE_ORIGINS?: string;
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
   FAKE_CORE: DurableObjectNamespace<FakeCore>;
@@ -96,7 +110,7 @@ export const EMBED_PREFIX = "OS_";
 
 // The one list of what the kernel reads from env outside tests, and so what
 // embedded mode maps. scripts/embed.unit.test.ts compares it with
-// wrangler.jsonc (bindings and secrets) plus PUBLIC_ORIGIN, which a deploy
+// wrangler.jsonc (bindings and secrets) plus APP_HOST and PUBLIC_ORIGIN, which a deploy
 // writes from deploy.local.json.
 export const KERNEL_ENV_NAMES = [
   "LOADER",
@@ -110,6 +124,7 @@ export const KERNEL_ENV_NAMES = [
   "BACKUP_BUCKET",
   "VAULT_KEY",
   "SETUP_TOKEN",
+  "APP_HOST",
   "PUBLIC_ORIGIN",
   "FORM_CLIENT_GATE",
   "FORM_GATE",
@@ -134,9 +149,13 @@ export const TEST_ENV_NAMES = [
   "TEST_BACKUP_PART_BYTES",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
-// Every KernelEnv name is in exactly one of the two lists (tsc fails here
+// Standalone-only names (issue #374): read by the standalone Worker, never
+// mapped in embedded mode.
+export const STANDALONE_ENV_NAMES = ["SITE_ORIGINS"] as const satisfies readonly (keyof KernelEnv)[];
+
+// Every KernelEnv name is in exactly one of the lists (tsc fails here
 // otherwise), so a new binding has to be classified.
-type Listed = (typeof KERNEL_ENV_NAMES)[number] | (typeof TEST_ENV_NAMES)[number];
+type Listed = (typeof KERNEL_ENV_NAMES)[number] | (typeof TEST_ENV_NAMES)[number] | (typeof STANDALONE_ENV_NAMES)[number];
 const everyNameListed: [Exclude<keyof KernelEnv, Listed>] extends [never] ? true : never = true;
 void everyNameListed;
 
@@ -180,16 +199,99 @@ export const errorMessage = (err: unknown) => (err instanceof Error ? err.messag
 // the RPC hop from a Durable Object.
 export type Refusal = { ok: false; status: 400 | 403 | 404 | 409 | 422; error: string; errors?: unknown[] };
 
-// The business site's own origin (PUBLIC_ORIGIN), https only (http for
-// localhost); null when unset or not usable.
-export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
-  const raw = env.PUBLIC_ORIGIN?.trim();
-  if (!raw) return null;
+// ---------------------------------------------------------------------------
+// Hosts and links (issue #374). One parser for every host the kernel reads
+// (APP_HOST, PUBLIC_ORIGIN, SITE_ORIGINS, the embedded OS_ names) and for
+// deploy.local.json (scripts/predeploy-check.ts imports it), so the same
+// value is never accepted in one place and refused in another.
+// ---------------------------------------------------------------------------
+
+const HOSTNAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+// A bare hostname (no scheme, port, path, wildcard or trailing dot),
+// lowercased, or null.
+export function bareHost(raw: string | undefined): string | null {
+  const h = raw?.trim().toLowerCase();
+  return h && h.length <= 253 && HOSTNAME.test(h) ? h : null;
+}
+
+export const isLocalHost = (host: string) => host === "localhost" || host.endsWith(".localhost");
+
+// The host of a public origin: https: with no path, query or credentials;
+// http: only for localhost (docs/embed.md section 4.5). Otherwise null.
+export function originHost(raw: string | undefined): string | null {
+  const s = raw?.trim();
+  if (!s) return null;
+  let u: URL;
   try {
-    const u = new URL(raw);
-    const local = u.hostname === "localhost" || u.hostname.endsWith(".localhost");
-    return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.origin : null;
+    u = new URL(s);
   } catch {
     return null;
   }
+  if (u.username || u.password || u.search || u.hash || u.pathname !== "/") return null;
+  const host = bareHost(u.hostname);
+  if (!host) return null;
+  return u.protocol === "https:" || (u.protocol === "http:" && isLocalHost(host)) ? host : null;
+}
+
+// The public host's origin (PUBLIC_ORIGIN), exactly as strict as the host
+// map's reading of it (originHost); null when unset or not usable.
+export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
+  const raw = env.PUBLIC_ORIGIN;
+  return originHost(raw) ? new URL(raw!.trim()).origin : null;
+}
+
+// A path a link may carry: starts with one "/" (never "//", which a browser
+// reads as another host).
+const linkPath = (path: unknown): path is string => typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
+
+// Every link the kernel and plugins make to a public route (a page, a form,
+// a hook, a file, an unsubscribe, a share link, a tracked link, the open
+// image) is made here, on the public host. Null when there is no usable
+// public origin or the path is not a path: no link is made (fails closed).
+// Plugins get the same through ctx.publicUrl (wrapper.ts).
+export function publicUrl(env: Pick<KernelEnv, "PUBLIC_ORIGIN">, path: string): string | null {
+  const origin = publicOrigin(env);
+  return origin && linkPath(path) ? `${origin}${path}` : null;
+}
+
+// The app host's origin (APP_HOST), for a link into the app (the inbox in an
+// MCP answer, a sign-in callback): https, or http for a localhost name.
+// APP_HOST has no port, so when `from` (the request being answered) is on
+// the app host, its own origin is used, port included: that is the local
+// dev server and the tests. Null when APP_HOST is unset or not a bare host.
+export function appOrigin(env: Pick<KernelEnv, "APP_HOST">, from?: Request | URL | string): string | null {
+  const h = bareHost(env.APP_HOST);
+  if (!h) return null;
+  if (from !== undefined) {
+    const u = new URL(typeof from === "string" ? from : from instanceof URL ? from.href : from.url);
+    if (u.hostname === h) return u.origin;
+  }
+  const local = isLocalHost(h) || h === "127.0.0.1";
+  return `${local ? "http" : "https"}://${h}`;
+}
+
+export function appUrl(env: Pick<KernelEnv, "APP_HOST">, path: string, from?: Request | URL | string): string | null {
+  const origin = appOrigin(env, from);
+  return origin && linkPath(path) ? `${origin}${path}` : null;
+}
+
+// One main-site origin (SITE_ORIGINS, deploy.local.json siteOrigins):
+// https:// and a bare host, nothing else (no port, path, wildcard or ";").
+// The origin, or null.
+export function siteOrigin(raw: string): string | null {
+  const m = /^https:\/\/([^/]+)$/.exec(raw.trim());
+  const host = m ? bareHost(m[1]) : null;
+  return host && host === m![1] ? `https://${host}` : null;
+}
+
+// The main website's origins (SITE_ORIGINS), which may frame the public
+// host's pages; anything else in the list is dropped.
+export function siteOrigins(env: Pick<KernelEnv, "SITE_ORIGINS">): string[] {
+  const out: string[] = [];
+  for (const raw of (env.SITE_ORIGINS ?? "").split(",")) {
+    const o = siteOrigin(raw);
+    if (o && !out.includes(o)) out.push(o);
+  }
+  return out;
 }
