@@ -3943,12 +3943,12 @@ is not a problem with esbuild. You need to fix your environment instead.
         return { id: "", pluginName, text: text2, location: location2, notes: note ? [note] : [], detail: stash ? stash.store(e3) : -1 };
       }
       function parseStackLinesV8(streamIn, lines, ident) {
-        let at = "    at ";
-        if (streamIn.readFileSync && !lines[0].startsWith(at) && lines[1].startsWith(at)) {
+        let at2 = "    at ";
+        if (streamIn.readFileSync && !lines[0].startsWith(at2) && lines[1].startsWith(at2)) {
           for (let i4 = 1; i4 < lines.length; i4++) {
             let line = lines[i4];
-            if (!line.startsWith(at)) continue;
-            line = line.slice(at.length);
+            if (!line.startsWith(at2)) continue;
+            line = line.slice(at2.length);
             while (true) {
               let match2 = /^(?:new |async )?\S+ \((.*)\)$/.exec(line);
               if (match2) {
@@ -6898,9 +6898,11 @@ var manifest_schema_default = {
                 ],
                 properties: {
                   purpose: {
+                    description: "marketing (the default), transactional, or internal (added since 0.7, issue #367): the kernel itself emails the workspace's team each time the trigger (on) fires, to the addresses and roles the team field names, from the item's subject (a text field) and text (a longtext field) with {{event.<path>}} and {{contact.name|email|phone}} filled in. An Owner approves it; no consent or unsubscribe applies, and the plugin sends nothing under it.",
                     enum: [
                       "marketing",
-                      "transactional"
+                      "transactional",
+                      "internal"
                     ]
                   },
                   card: {
@@ -6985,6 +6987,10 @@ var manifest_schema_default = {
                     $ref: "#/$defs/identifier"
                   },
                   sender: {
+                    $ref: "#/$defs/identifier"
+                  },
+                  team: {
+                    description: `Added since 0.7 (issue #367), only with purpose internal: one of this kind's json fields holding who is told, { "addresses": [up to 20 email addresses], "roles": ["owner", "marketer", "staff"] } (roles become the active users' sign-in addresses when each email goes). Asking freezes it; the card shows every address and role.`,
                     $ref: "#/$defs/identifier"
                   },
                   share: {
@@ -9124,13 +9130,13 @@ function collectRefs(node) {
   if (!isObject(node)) return [];
   return Object.entries(node).flatMap(([k2, v]) => k2 === "$ref" && typeof v === "string" && v.startsWith("#/$defs/") ? [v] : collectRefs(v));
 }
-function scan(schema, at, allowRefs, depth) {
-  if (depth > MAX_DEPTH) return [`${at}: schema nests deeper than ${MAX_DEPTH} levels`];
+function scan(schema, at2, allowRefs, depth) {
+  if (depth > MAX_DEPTH) return [`${at2}: schema nests deeper than ${MAX_DEPTH} levels`];
   if (typeof schema === "boolean") return [];
-  if (!isObject(schema)) return [`${at || "/"}: schema must be an object or boolean`];
+  if (!isObject(schema)) return [`${at2 || "/"}: schema must be an object or boolean`];
   const out = [];
   for (const [key, value] of Object.entries(schema)) {
-    const here = pointer(at, key);
+    const here = pointer(at2, key);
     if (ANNOTATIONS.has(key)) continue;
     if (!SUPPORTED_KEYWORDS.has(key) || !allowRefs && (key === "$ref" || key === "$defs" || key === "pattern")) {
       out.push(`${here}: unsupported keyword "${key}"`);
@@ -9204,7 +9210,7 @@ function check(schema, v, path, root, errors) {
     return;
   }
   const s3 = schema;
-  const fail2 = (keyword, message4, at = path) => errors.push({ keyword, path: at, message: message4 });
+  const fail2 = (keyword, message4, at2 = path) => errors.push({ keyword, path: at2, message: message4 });
   if (typeof s3.$ref === "string") check(resolve(s3.$ref, root), v, path, root, errors);
   if (typeof s3.type === "string" && !matchesType(v, s3.type)) {
     fail2("type", `must be ${s3.type}, got ${typeOf(v)}`);
@@ -9962,8 +9968,8 @@ function fileFieldProblem(field, value) {
 }
 var MAX_HOME_CARDS_PER_PLUGIN = 4;
 function pageComponents(page) {
-  const obj3 = (c2) => !!c2 && typeof c2 === "object" && !Array.isArray(c2);
-  return page.components.filter(obj3).flatMap((c2) => c2.type === "Section" && Array.isArray(c2.components) ? [c2, ...c2.components.filter(obj3)] : [c2]);
+  const obj4 = (c2) => !!c2 && typeof c2 === "object" && !Array.isArray(c2);
+  return page.components.filter(obj4).flatMap((c2) => c2.type === "Section" && Array.isArray(c2.components) ? [c2, ...c2.components.filter(obj4)] : [c2]);
 }
 var MAX_UNGROUPED_FIELDS = 6;
 function layoutWarnings(files) {
@@ -10110,7 +10116,7 @@ var PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own sc
 var PAGE_CHECK_BUDGET = 8e6;
 var PAGE_CHECK_SKIPPED = "The check for pages that edit or show this plugin's own kinds was skipped: worker.ts is too large or too intricate to read in time.";
 function pageDataWarnings(files, ui) {
-  const obj3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const obj4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
   let m;
   try {
     m = JSON.parse(files["manifest.json"] ?? "");
@@ -10118,11 +10124,11 @@ function pageDataWarnings(files, ui) {
     return [];
   }
   const source = files["worker.ts"];
-  const pages = obj3(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj3) : [];
-  if (!obj3(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
-  const kinds = obj3(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj3) : [];
+  const pages = obj4(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj4) : [];
+  if (!obj4(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
+  const kinds = obj4(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj4) : [];
   if (!kinds.length) return [];
-  const exempt = new Set(kinds.flatMap((k2) => [obj3(k2.detail) ? k2.detail.view : void 0, obj3(k2.list) ? k2.list.empty : void 0, obj3(k2.approval) && obj3(k2.approval.card) ? k2.approval.card.samples : void 0]).filter((x2) => typeof x2 === "string"));
+  const exempt = new Set(kinds.flatMap((k2) => [obj4(k2.detail) ? k2.detail.view : void 0, obj4(k2.list) ? k2.list.empty : void 0, obj4(k2.approval) && obj4(k2.approval.card) ? k2.approval.card.samples : void 0]).filter((x2) => typeof x2 === "string"));
   const out = [];
   try {
     const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
@@ -10284,10 +10290,10 @@ var WorkerReader = class {
   }
   #summary(name) {
     if (this.#summaries.has(name)) return this.#summaries.get(name);
-    const at = this.#defs.get(name);
+    const at2 = this.#defs.get(name);
     let s3 = null;
-    if (at) {
-      const [start, end] = at;
+    if (at2) {
+      const [start, end] = at2;
       this.#spend(end - start);
       const hits = this.#hits();
       s3 = { writes: [], reads: [], calls: [] };
@@ -10411,10 +10417,10 @@ function checkManifest(m, add) {
     if (!e3.type.startsWith(`${m.name}.`)) add("manifest.event-prefix", F, `/events/emits/${i4}/type`, `emitted event types start with "${m.name}."`);
     if (e3.payloadSchema) checkPluginSchema(e3.payloadSchema, `/events/emits/${i4}/payloadSchema`, add);
     if (e3.contact !== void 0) {
-      const at = `/events/emits/${i4}/contact`;
+      const at2 = `/events/emits/${i4}/contact`;
       const ps = e3.payloadSchema;
       if (!ps || ps.properties?.[e3.contact]?.type !== "string" || !Array.isArray(ps.required) || !ps.required.includes(e3.contact)) {
-        add("manifest.event-contact", F, at, `contact must name a required string property of the event's payloadSchema, holding the contact's id`);
+        add("manifest.event-contact", F, at2, `contact must name a required string property of the event's payloadSchema, holding the contact's id`);
       }
       if (!(e3.readScopes ?? []).includes("crm.contacts.read")) add("manifest.event-contact", F, `/events/emits/${i4}/readScopes`, `an event about a contact needs "crm.contacts.read" in readScopes`);
     }
@@ -10486,11 +10492,11 @@ function checkManifest(m, add) {
     needScope("media.fields", "/media/fields", "media.fields");
     unique(m.media.fields, "/media/fields", "name");
     m.media.fields.forEach((f3, i4) => {
-      const at = `/media/fields/${i4}`;
-      if (f3.type === "choice" !== (f3.options !== void 0)) add("manifest.file-field", F, at, "options belong to a choice field, and a choice field needs them");
-      if (f3.min !== void 0 && f3.type !== "number") add("manifest.file-field", F, `${at}/min`, "min is only for number fields");
-      if (f3.max !== void 0 && !["text", "longtext", "number"].includes(f3.type)) add("manifest.file-field", F, `${at}/max`, "max is only for text, longtext and number fields");
-      if (f3.max !== void 0 && (f3.type === "text" || f3.type === "longtext") && !(Number.isInteger(f3.max) && f3.max >= 1 && f3.max <= FILE_FIELD_TEXT_CEILING)) add("manifest.file-field", F, `${at}/max`, `the most characters is a whole number from 1 to ${FILE_FIELD_TEXT_CEILING}`);
+      const at2 = `/media/fields/${i4}`;
+      if (f3.type === "choice" !== (f3.options !== void 0)) add("manifest.file-field", F, at2, "options belong to a choice field, and a choice field needs them");
+      if (f3.min !== void 0 && f3.type !== "number") add("manifest.file-field", F, `${at2}/min`, "min is only for number fields");
+      if (f3.max !== void 0 && !["text", "longtext", "number"].includes(f3.type)) add("manifest.file-field", F, `${at2}/max`, "max is only for text, longtext and number fields");
+      if (f3.max !== void 0 && (f3.type === "text" || f3.type === "longtext") && !(Number.isInteger(f3.max) && f3.max >= 1 && f3.max <= FILE_FIELD_TEXT_CEILING)) add("manifest.file-field", F, `${at2}/max`, `the most characters is a whole number from 1 to ${FILE_FIELD_TEXT_CEILING}`);
     });
   }
   const mountActions2 = (names, path, key, what) => (names ?? []).forEach((n3, i4) => {
@@ -10509,16 +10515,16 @@ function checkManifest(m, add) {
   });
   m.actions.forEach(
     (a2, i4) => (a2.input ?? []).forEach((f3, j) => {
-      const at = `/actions/${i4}/input/${j}`;
+      const at2 = `/actions/${i4}/input/${j}`;
       const props = a2.inputSchema.properties ?? {};
       const required = Array.isArray(a2.inputSchema.required) ? a2.inputSchema.required : [];
-      if (f3.name === "id") add("manifest.action-input", F, `${at}/name`, `an input may not be named "id": the app sends the thing's id under it`);
-      else if (!Object.hasOwn(props, f3.name)) add("manifest.action-input", F, `${at}/name`, `"${f3.name}" is not a property of the action's inputSchema`);
-      else if (required.includes(f3.name) && f3.required !== true) add("manifest.action-input", F, `${at}/required`, `the inputSchema requires "${f3.name}": mark the input required: true`);
-      if ((a2.input ?? []).findIndex((x2) => x2.name === f3.name) !== j) add("manifest.action-input", F, `${at}/name`, `input ${f3.name} is declared twice`);
-      if (f3.type === "choice" !== (f3.options !== void 0)) add("manifest.action-input", F, at, "options belong to a choice input, and a choice input needs them");
-      if (f3.type === "link" !== (f3.to !== void 0)) add("manifest.action-input", F, at, "to belongs to a link input, and a link input needs it");
-      if (f3.to !== void 0 && !(m.store?.kinds ?? []).some((k2) => k2.name === f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) add("manifest.action-input", F, `${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+      if (f3.name === "id") add("manifest.action-input", F, `${at2}/name`, `an input may not be named "id": the app sends the thing's id under it`);
+      else if (!Object.hasOwn(props, f3.name)) add("manifest.action-input", F, `${at2}/name`, `"${f3.name}" is not a property of the action's inputSchema`);
+      else if (required.includes(f3.name) && f3.required !== true) add("manifest.action-input", F, `${at2}/required`, `the inputSchema requires "${f3.name}": mark the input required: true`);
+      if ((a2.input ?? []).findIndex((x2) => x2.name === f3.name) !== j) add("manifest.action-input", F, `${at2}/name`, `input ${f3.name} is declared twice`);
+      if (f3.type === "choice" !== (f3.options !== void 0)) add("manifest.action-input", F, at2, "options belong to a choice input, and a choice input needs them");
+      if (f3.type === "link" !== (f3.to !== void 0)) add("manifest.action-input", F, at2, "to belongs to a link input, and a link input needs it");
+      if (f3.to !== void 0 && !(m.store?.kinds ?? []).some((k2) => k2.name === f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) add("manifest.action-input", F, `${at2}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     })
   );
   if (m.store) {
@@ -10536,16 +10542,16 @@ function checkManifest(m, add) {
   });
   const ownKinds = new Set((m.store?.kinds ?? []).map((k2) => k2.name));
   (m.experiences ?? []).forEach((e3, i4) => {
-    const at = `/experiences/${i4}`;
-    if ((m.experiences ?? []).findIndex((o3) => o3.id === e3.id) !== i4) add("manifest.duplicate-name", F, `${at}/id`, `"${e3.id}" is declared twice`);
+    const at2 = `/experiences/${i4}`;
+    if ((m.experiences ?? []).findIndex((o3) => o3.id === e3.id) !== i4) add("manifest.duplicate-name", F, `${at2}/id`, `"${e3.id}" is declared twice`);
     const aboutKind = e3.mount === "kind.view" || e3.mount === "thing.panel";
-    if (aboutKind && e3.kind === void 0) add("manifest.experience", F, at, `a ${e3.mount} names its kind`);
-    if (!aboutKind && e3.kind !== void 0) add("manifest.experience", F, `${at}/kind`, `kind belongs to kind.view and thing.panel only`);
-    if (aboutKind && e3.kind !== void 0 && !ownKinds.has(e3.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e3.kind)) add("manifest.experience", F, `${at}/kind`, `${e3.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
-    if (typeof e3.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(reservedTitleKey(e3.title))) add("manifest.experience", F, `${at}/title`, `"${reservedTitleKey(e3.title)}" is the app's own tab or view mode; give the experience a title that says what it shows`);
-    needScope(EXPERIENCE_MOUNT_SCOPE[e3.mount], `${at}/mount`, `an experience on ${e3.mount}`);
+    if (aboutKind && e3.kind === void 0) add("manifest.experience", F, at2, `a ${e3.mount} names its kind`);
+    if (!aboutKind && e3.kind !== void 0) add("manifest.experience", F, `${at2}/kind`, `kind belongs to kind.view and thing.panel only`);
+    if (aboutKind && e3.kind !== void 0 && !ownKinds.has(e3.kind) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/.test(e3.kind)) add("manifest.experience", F, `${at2}/kind`, `${e3.kind} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+    if (typeof e3.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(reservedTitleKey(e3.title))) add("manifest.experience", F, `${at2}/title`, `"${reservedTitleKey(e3.title)}" is the app's own tab or view mode; give the experience a title that says what it shows`);
+    needScope(EXPERIENCE_MOUNT_SCOPE[e3.mount], `${at2}/mount`, `an experience on ${e3.mount}`);
     (e3.actions ?? []).forEach((name, j) => {
-      if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
+      if (!actions.has(name)) add("manifest.experience", F, `${at2}/actions/${j}`, `no action named "${name}"`);
     });
   });
 }
@@ -10560,12 +10566,12 @@ function checkStore(m, add) {
     kindNames.add(k2.name);
     const names = /* @__PURE__ */ new Set();
     k2.fields.forEach((f3, j) => {
-      const at = `/kinds/${i4}/fields/${j}`;
-      if (names.has(f3.name)) bad15(`${at}/name`, `field ${f3.name} is declared twice`);
+      const at2 = `/kinds/${i4}/fields/${j}`;
+      if (names.has(f3.name)) bad15(`${at2}/name`, `field ${f3.name} is declared twice`);
       names.add(f3.name);
-      if (f3.type === "choice" !== (f3.options !== void 0)) bad15(at, "options belong to a choice field, and a choice field needs them");
-      if (f3.type === "link" !== (f3.to !== void 0)) bad15(at, "to belongs to a link field, and a link field needs it");
-      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad15(`${at}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
+      if (f3.type === "choice" !== (f3.options !== void 0)) bad15(at2, "options belong to a choice field, and a choice field needs them");
+      if (f3.type === "link" !== (f3.to !== void 0)) bad15(at2, "to belongs to a link field, and a link field needs it");
+      if (f3.to !== void 0 && !own.has(f3.to) && !/^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9-]*$/.test(f3.to)) bad15(`${at2}/to`, `${f3.to} is not one of this plugin's kinds or a full kind name "<plugin>.<name>"`);
     });
     if (k2.menu) {
       const problem = menuLabelProblem(k2.menu.section);
@@ -10590,48 +10596,48 @@ function checkStore(m, add) {
       if (l2.people !== void 0 && typeOf2(l2.people) !== "json" && typeOf2(l2.people) !== "number") bad15(`/kinds/${i4}/list/people`, `people must name one of ${k2.name}'s json fields (a list of contact ids) or number fields (a count)`);
       if (l2.card !== void 0) {
         const a2 = m.actions.find((x2) => x2.name === l2.card);
-        const at = `/kinds/${i4}/list/card`;
-        if (!a2) bad15(at, `no action named "${l2.card}" in manifest.json`);
-        else if (a2.kind !== "query") bad15(at, `"${l2.card}" is a command; cards come from a query action`);
-        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "ids")) bad15(at, `"${l2.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
+        const at2 = `/kinds/${i4}/list/card`;
+        if (!a2) bad15(at2, `no action named "${l2.card}" in manifest.json`);
+        else if (a2.kind !== "query") bad15(at2, `"${l2.card}" is a command; cards come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "ids")) bad15(at2, `"${l2.card}" is called with { ids }: give its inputSchema an ids property (an array of strings)`);
       }
     }
     const ap = k2.approval;
     if (ap && ap.share !== void 0) {
-      const at = `/kinds/${i4}/approval`;
-      if (!effectiveScopes(m.scopes).includes("gate.share")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval.share requires the scope "gate.share"`);
+      const at2 = `/kinds/${i4}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.share")) add("manifest.scope-missing", "manifest.json", `/store${at2}`, `a kind with approval.share requires the scope "gate.share"`);
       ap.card.fields.forEach((f3, j) => {
-        if (!names.has(f3)) bad15(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
+        if (!names.has(f3)) bad15(`${at2}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
       });
-      for (const part of ["purpose", "audience", "on", "flow", "sender"]) {
-        if (ap[part] !== void 0) bad15(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
+      for (const part of ["purpose", "audience", "on", "flow", "sender", "team"]) {
+        if (ap[part] !== void 0) bad15(`${at2}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
       }
-      if (ap.card.samples !== void 0) bad15(`${at}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
-      if (ap.share.length < 1 || ap.share.length > SHARE_FIELDS_MAX) bad15(`${at}/share`, `share lists 1 to ${SHARE_FIELDS_MAX} of the kind's file or image fields`);
+      if (ap.card.samples !== void 0) bad15(`${at2}/card/samples`, "a kind with approval.share takes no samples View: the card shows the files themselves");
+      if (ap.share.length < 1 || ap.share.length > SHARE_FIELDS_MAX) bad15(`${at2}/share`, `share lists 1 to ${SHARE_FIELDS_MAX} of the kind's file or image fields`);
       const seen = /* @__PURE__ */ new Set();
       ap.share.forEach((f3, j) => {
         const t4 = k2.fields.find((x2) => x2.name === f3)?.type;
-        if (!t4 || !SHARE_FIELD_TYPES.includes(t4)) bad15(`${at}/share/${j}`, `share must name ${k2.name}'s file or image fields; "${f3}" is not one`);
-        else if (seen.has(f3)) bad15(`${at}/share/${j}`, `field "${f3}" is named twice in share`);
+        if (!t4 || !SHARE_FIELD_TYPES.includes(t4)) bad15(`${at2}/share/${j}`, `share must name ${k2.name}'s file or image fields; "${f3}" is not one`);
+        else if (seen.has(f3)) bad15(`${at2}/share/${j}`, `field "${f3}" is named twice in share`);
         seen.add(f3);
       });
     } else if (ap) {
-      const at = `/kinds/${i4}/approval`;
-      if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
+      const at2 = `/kinds/${i4}/approval`;
+      if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at2}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f3, j) => {
-        if (!names.has(f3)) bad15(`${at}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
+        if (!names.has(f3)) bad15(`${at2}/card/fields/${j}`, `${k2.name} has no field "${f3}"`);
       });
-      if (ap.card.fields.length === 0 && ap.flow === void 0) bad15(`${at}/card/fields`, "list at least one of the item's fields on the card (only a flow, whose card shows its trigger and every email, may list none)");
-      if (ap.audience === void 0 === (ap.on === void 0)) bad15(at, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
-      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad15(`${at}/audience`, `audience must name one of ${k2.name}'s json fields`);
-      if (ap.audience !== void 0 && !effectiveScopes(m.scopes).includes("crm.contacts.read")) add("manifest.scope-missing", "manifest.json", `/store${at}/audience`, `a kind with an audience requires the scope "crm.contacts.read"`);
-      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad15(`${at}/sender`, `sender must name one of ${k2.name}'s text fields`);
+      if (ap.card.fields.length === 0 && ap.flow === void 0) bad15(`${at2}/card/fields`, "list at least one of the item's fields on the card (only a flow, whose card shows its trigger and every email, may list none)");
+      if (ap.audience === void 0 === (ap.on === void 0)) bad15(at2, "give exactly one of audience (who it goes to) or on (the trigger that makes it send each time it fires)");
+      if (ap.audience !== void 0 && k2.fields.find((f3) => f3.name === ap.audience)?.type !== "json") bad15(`${at2}/audience`, `audience must name one of ${k2.name}'s json fields`);
+      if (ap.audience !== void 0 && !effectiveScopes(m.scopes).includes("crm.contacts.read")) add("manifest.scope-missing", "manifest.json", `/store${at2}/audience`, `a kind with an audience requires the scope "crm.contacts.read"`);
+      if (ap.sender !== void 0 && k2.fields.find((f3) => f3.name === ap.sender)?.type !== "text") bad15(`${at2}/sender`, `sender must name one of ${k2.name}'s text fields`);
       if (ap.on !== void 0) {
         const held = effectiveScopes(m.scopes);
         const events = triggerEvents(ap.on);
         const list = "events" in ap.on;
         events.forEach((ev, j) => {
-          const evPath = list ? `${at}/on/events/${j}` : `${at}/on/event`;
+          const evPath = list ? `${at2}/on/events/${j}` : `${at2}/on/event`;
           const area = ev.split(".")[0];
           if (RESERVED_NAMES.includes(area)) {
             const core = CORE_EVENTS.find((e3) => e3.type === ev);
@@ -10642,19 +10648,27 @@ function checkStore(m, add) {
           } else if (area === m.name && !m.events?.emits?.find((e3) => e3.type === ev && e3.contact !== void 0)) {
             bad15(evPath, `${ev} is this plugin's own event, and it does not declare it with a contact in events.emits, so it cannot be a trigger`);
           }
-          if (ap.flow === void 0 && !(m.events?.subscribes ?? []).includes(ev)) bad15(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
+          if (ap.flow === void 0 && ap.purpose !== "internal" && !(m.events?.subscribes ?? []).includes(ev)) bad15(evPath, `the plugin must subscribe to ${ev} (events.subscribes), or the trigger could never fire`);
         });
         const field = triggerField(ap.on);
         if (k2.fields.find((f3) => f3.name === field)?.type !== "json") {
           bad15(
-            list ? `${at}/on/field` : `${at}/on/filter`,
+            list ? `${at2}/on/field` : `${at2}/on/filter`,
             list ? `field must name one of ${k2.name}'s json fields (the item's trigger: { "event": "<one of on.events>", "filter": ... })` : `filter must name one of ${k2.name}'s json fields (the trigger's filter: "*", a value or list of values of the event's first filter field, or an object of filter fields)`
           );
         }
       }
-      if (ap.flow !== void 0 && ap.on === void 0) bad15(`${at}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
-      if (ap.flow !== void 0 && k2.fields.find((f3) => f3.name === ap.flow)?.type !== "json") bad15(`${at}/flow`, `flow must name one of ${k2.name}'s json fields (the flow: { steps, exits? })`);
-      if (ap.flow !== void 0 && ap.card.samples !== void 0) bad15(`${at}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
+      if (ap.flow !== void 0 && ap.on === void 0) bad15(`${at2}/flow`, "a flow runs for each person its trigger fires for: give on (the trigger) too, not audience");
+      if (ap.flow !== void 0 && k2.fields.find((f3) => f3.name === ap.flow)?.type !== "json") bad15(`${at2}/flow`, `flow must name one of ${k2.name}'s json fields (the flow: { steps, exits? })`);
+      if (ap.flow !== void 0 && ap.card.samples !== void 0) bad15(`${at2}/card/samples`, "a flow's card shows every email of the flow in full, so it takes no samples View");
+      if (ap.purpose === "internal") {
+        if (ap.on === void 0) bad15(`${at2}/on`, "an internal kind tells your team each time something happens: give on (the trigger)");
+        if (ap.audience !== void 0) bad15(`${at2}/audience`, "an internal kind goes only to the team its team field names, never to contacts: it takes no audience");
+        if (ap.flow !== void 0) bad15(`${at2}/flow`, "an internal kind sends one email to the team each time its trigger fires: it takes no flow");
+        if (ap.card.samples !== void 0) bad15(`${at2}/card/samples`, "an internal kind's card shows its subject and text as they will be filled in, so it takes no samples View");
+        if (ap.team === void 0 || k2.fields.find((f3) => f3.name === ap.team)?.type !== "json") bad15(`${at2}/team`, `team must name one of ${k2.name}'s json fields (who is told: { "addresses": [...], "roles": [...] })`);
+        if (k2.fields.find((f3) => f3.name === "subject")?.type !== "text" || k2.fields.find((f3) => f3.name === "text")?.type !== "longtext") bad15(`/kinds/${i4}/fields`, "an internal kind keeps its email in a text field named subject and a longtext field named text");
+      } else if (ap.team !== void 0) bad15(`${at2}/team`, "team is only for a kind with purpose internal");
     }
     const d = k2.detail;
     if (d) {
@@ -10668,25 +10682,25 @@ function checkStore(m, add) {
       (d.groups ?? []).forEach((g, j) => g.fields.forEach((f3, n3) => name(f3, `/kinds/${i4}/detail/groups/${j}/fields/${n3}`)));
       (d.related ?? []).forEach((r3, j) => {
         const a2 = m.actions.find((x2) => x2.name === r3.source);
-        const at = `/kinds/${i4}/detail/related/${j}/source`;
-        if (!a2) bad15(at, `no action named "${r3.source}" in manifest.json`);
-        else if (a2.kind !== "query") bad15(at, `"${r3.source}" is a command; related records come from a query action`);
-        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad15(at, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
+        const at2 = `/kinds/${i4}/detail/related/${j}/source`;
+        if (!a2) bad15(at2, `no action named "${r3.source}" in manifest.json`);
+        else if (a2.kind !== "query") bad15(at2, `"${r3.source}" is a command; related records come from a query action`);
+        else if (!Object.hasOwn(a2.inputSchema.properties ?? {}, "id")) bad15(at2, `"${r3.source}" is called with { id }: give its inputSchema an id property`);
       });
       (d.actions ?? []).forEach((a2, j) => {
         if (!actionNames.has(a2)) bad15(`/kinds/${i4}/detail/actions/${j}`, `no action named "${a2}" in manifest.json`);
       });
       (d.code ?? []).forEach((f3, j) => {
-        const at = `/kinds/${i4}/detail/code/${j}`;
-        if (!names.has(f3)) bad15(at, `${k2.name} has no field "${f3}"`);
-        else if (named.has(f3)) bad15(at, `field "${f3}" is in the detail summary or a group; a code field is in neither`);
+        const at2 = `/kinds/${i4}/detail/code/${j}`;
+        if (!names.has(f3)) bad15(at2, `${k2.name} has no field "${f3}"`);
+        else if (named.has(f3)) bad15(at2, `field "${f3}" is in the detail summary or a group; a code field is in neither`);
       });
       if (d.panel !== void 0) {
         const exp = (m.experiences ?? []).find((e3) => e3.id === d.panel);
-        const at = `/kinds/${i4}/detail/panel`;
-        if (!exp) bad15(at, `no experience with id "${d.panel}" in manifest.json`);
-        else if (exp.mount !== "thing.panel") bad15(at, `experience "${d.panel}" has mount "${exp.mount}"; detail.panel must name a thing.panel experience`);
-        else if (!exp.kind || experienceKind(m.name, exp.kind) !== `${m.name}.${k2.name}`) bad15(at, `experience "${d.panel}" is mounted on ${exp.kind ? experienceKind(m.name, exp.kind) : "nothing"}, not ${m.name}.${k2.name}`);
+        const at2 = `/kinds/${i4}/detail/panel`;
+        if (!exp) bad15(at2, `no experience with id "${d.panel}" in manifest.json`);
+        else if (exp.mount !== "thing.panel") bad15(at2, `experience "${d.panel}" has mount "${exp.mount}"; detail.panel must name a thing.panel experience`);
+        else if (!exp.kind || experienceKind(m.name, exp.kind) !== `${m.name}.${k2.name}`) bad15(at2, `experience "${d.panel}" is mounted on ${exp.kind ? experienceKind(m.name, exp.kind) : "nothing"}, not ${m.name}.${k2.name}`);
       }
     }
   });
@@ -10732,16 +10746,16 @@ function checkUses(m, worker, add) {
   const F = "manifest.json";
   const seen = /* @__PURE__ */ new Set();
   (m.uses ?? []).forEach((u2, i4) => {
-    const at = `/uses/${i4}`;
-    if (u2.plugin === m.name) add("manifest.uses", F, `${at}/plugin`, "a plugin does not list itself in uses");
-    else if (RESERVED_NAMES.includes(u2.plugin)) add("manifest.uses", F, `${at}/plugin`, `"${u2.plugin}" is the kernel's; core events need no uses entry`);
-    if (seen.has(u2.plugin)) add("manifest.uses", F, `${at}/plugin`, `${u2.plugin} is listed twice`);
+    const at2 = `/uses/${i4}`;
+    if (u2.plugin === m.name) add("manifest.uses", F, `${at2}/plugin`, "a plugin does not list itself in uses");
+    else if (RESERVED_NAMES.includes(u2.plugin)) add("manifest.uses", F, `${at2}/plugin`, `"${u2.plugin}" is the kernel's; core events need no uses entry`);
+    if (seen.has(u2.plugin)) add("manifest.uses", F, `${at2}/plugin`, `${u2.plugin} is listed twice`);
     seen.add(u2.plugin);
     (u2.kinds ?? []).forEach((k2, j) => {
-      if (!k2.startsWith(`${u2.plugin}.`)) add("manifest.uses", F, `${at}/kinds/${j}`, `${k2} is not one of ${u2.plugin}'s kinds: write it "${u2.plugin}.<kind>"`);
+      if (!k2.startsWith(`${u2.plugin}.`)) add("manifest.uses", F, `${at2}/kinds/${j}`, `${k2} is not one of ${u2.plugin}'s kinds: write it "${u2.plugin}.<kind>"`);
     });
     (u2.events ?? []).forEach((e3, j) => {
-      if (!e3.startsWith(`${u2.plugin}.`)) add("manifest.uses", F, `${at}/events/${j}`, `${e3} is not one of ${u2.plugin}'s events: its type starts with "${u2.plugin}."`);
+      if (!e3.startsWith(`${u2.plugin}.`)) add("manifest.uses", F, `${at2}/events/${j}`, `${e3} is not one of ${u2.plugin}'s events: its type starts with "${u2.plugin}."`);
     });
   });
   for (const r3 of crossPluginRefs(m, worker)) {
@@ -10967,35 +10981,35 @@ function checkUi(ui, m, add) {
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
     const located = page.components.flatMap((c2, i4) => {
-      const at = `/pages/${p}/components/${i4}`;
-      return [{ c: c2, at }, ...c2.type === "Section" ? c2.components.map((x2, j) => ({ c: x2, at: `${at}/components/${j}` })) : []];
+      const at2 = `/pages/${p}/components/${i4}`;
+      return [{ c: c2, at: at2 }, ...c2.type === "Section" ? c2.components.map((x2, j) => ({ c: x2, at: `${at2}/components/${j}` })) : []];
     });
-    located.forEach(({ c: c2, at }) => {
-      claim(c2.id, `${at}/id`);
+    located.forEach(({ c: c2, at: at2 }) => {
+      claim(c2.id, `${at2}/id`);
       if (c2.type === "StatCard" && c2.home !== void 0) {
-        if (c2.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
+        if (c2.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at2}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
       }
       switch (c2.type) {
         case "Form": {
-          const action = ref(c2.action, "command", `${at}/action`);
-          checkFormFields(c2, action, at, add);
+          const action = ref(c2.action, "command", `${at2}/action`);
+          checkFormFields(c2, action, at2, add);
           break;
         }
         case "DataTable":
         case "StatCard":
         case "Summary":
-          ref(c2.source, "query", `${at}/source`);
+          ref(c2.source, "query", `${at2}/source`);
           break;
         case "Kanban":
-          ref(c2.source, "query", `${at}/source`);
-          if (c2.move !== void 0) ref(c2.move, "command", `${at}/move`);
+          ref(c2.source, "query", `${at2}/source`);
+          if (c2.move !== void 0) ref(c2.move, "command", `${at2}/move`);
           break;
         case "View":
-          ref(c2.source, "query", `${at}/source`);
+          ref(c2.source, "query", `${at2}/source`);
           break;
         case "ApprovalCard":
           if (!APPROVAL_SOURCES().some((s3) => scopes.has(s3))) {
-            add("ui.approval-scope", F, at, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);
+            add("ui.approval-scope", F, at2, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);
           }
           break;
       }
@@ -11013,18 +11027,18 @@ function checkUi(ui, m, add) {
     if (samples !== void 0 && !views.has(samples)) add("manifest.store", "manifest.json", `/store/kinds/${i4}/approval/card/samples`, `no View with id "${samples}" in ui.json`);
   });
 }
-function checkFormFields(form, action, at, add) {
+function checkFormFields(form, action, at2, add) {
   const F = "ui.json";
   const fields2 = form.fields;
   fields2.forEach((f3, i4) => {
-    if (f3.input === "select" && !f3.options) add("ui.form-options", F, `${at}/fields/${i4}`, "a select field needs options");
-    if (f3.input !== "select" && f3.options) add("ui.form-options", F, `${at}/fields/${i4}/options`, "options are only for select fields");
+    if (f3.input === "select" && !f3.options) add("ui.form-options", F, `${at2}/fields/${i4}`, "a select field needs options");
+    if (f3.input !== "select" && f3.options) add("ui.form-options", F, `${at2}/fields/${i4}/options`, "options are only for select fields");
   });
   const fieldNames = new Set(fields2.map((f3) => f3.name));
   const grouped = /* @__PURE__ */ new Set();
   (form.groups ?? []).forEach(
     (g, j) => g.fields.forEach((name, n3) => {
-      const path = `${at}/groups/${j}/fields/${n3}`;
+      const path = `${at2}/groups/${j}/fields/${n3}`;
       if (!fieldNames.has(name)) add("ui.form-group", F, path, `the form has no field "${name}"`);
       else if (grouped.has(name)) add("ui.form-group", F, path, `field "${name}" is in two groups`);
       grouped.add(name);
@@ -11035,17 +11049,17 @@ function checkFormFields(form, action, at, add) {
   (form.groups ?? []).forEach(
     (g, j) => g.fields.forEach((name, n3) => {
       const f3 = fields2.find((x2) => x2.name === name);
-      if (f3 && needed.has(name) && f3.required !== true) add("ui.form-group", F, `${at}/groups/${j}/fields/${n3}`, `${action.name} requires "${name}": mark the field required: true, so its group is shown open`);
+      if (f3 && needed.has(name) && f3.required !== true) add("ui.form-group", F, `${at2}/groups/${j}/fields/${n3}`, `${action.name} requires "${name}": mark the field required: true, so its group is shown open`);
     })
   );
   const props = action.inputSchema.properties ?? {};
   const required = action.inputSchema.required ?? [];
   const names = new Set(fields2.map((f3) => f3.name));
   fields2.forEach((f3, i4) => {
-    if (!Object.hasOwn(props, f3.name)) add("ui.form-field-unknown", F, `${at}/fields/${i4}/name`, `"${f3.name}" is not a property of ${action.name}'s inputSchema`);
+    if (!Object.hasOwn(props, f3.name)) add("ui.form-field-unknown", F, `${at2}/fields/${i4}/name`, `"${f3.name}" is not a property of ${action.name}'s inputSchema`);
   });
   for (const r3 of required) {
-    if (!names.has(r3)) add("ui.form-field-missing", F, `${at}/fields`, `${action.name} requires "${r3}" but the form has no field for it`);
+    if (!names.has(r3)) add("ui.form-field-missing", F, `${at2}/fields`, `${action.name} requires "${r3}" but the form has no field for it`);
   }
 }
 var RESERVED_SQL_NAME = /\b(_os_[a-z0-9_]*|_cf_[a-z0-9_]*|sqlite_[a-z0-9_]*)\b/i;
@@ -11083,11 +11097,11 @@ function checkWorker(source, add) {
   const staticImport = /(?:^|[^\w$.])(import|export)\b\s*(type\b\s*)?([\w*{}\s,$]*?)\s*from\s*(["'])([^"'\n]*)\4/g;
   for (const m of code.matchAll(staticImport)) {
     const [, keyword, typeKeyword, clause, , specifier] = m;
-    const at = lineOf2(m.index + m[0].indexOf(keyword));
+    const at2 = lineOf2(m.index + m[0].indexOf(keyword));
     if (specifier !== CONTRACT_TYPES_MODULE) {
-      add("worker.import", F, at, importMessage(specifier));
+      add("worker.import", F, at2, importMessage(specifier));
     } else if (!typeKeyword && !allInlineTypes(clause)) {
-      add("worker.value-import", F, at, `${keyword} from "${CONTRACT_TYPES_MODULE}" must be type-only: write "${keyword} type { ... }"`);
+      add("worker.value-import", F, at2, `${keyword} from "${CONTRACT_TYPES_MODULE}" must be type-only: write "${keyword} type { ... }"`);
     }
   }
   for (const m of code.matchAll(/(?:^|[^\w$.])import\s*(["'])([^"'\n]*)\1/g)) {
@@ -12294,6 +12308,66 @@ var KERNEL_MIGRATIONS = [
       `ALTER TABLE backup_runs ADD COLUMN place TEXT`,
       `ALTER TABLE backups ADD COLUMN place TEXT`
     ]
+  },
+  {
+    // Issue #367: internal notifications (internal.ts, docs/kernel.md
+    // section 35). An item of a kind with purpose "internal" emails the
+    // workspace's own team each time its trigger fires.
+    // - item_approvals is made again with 'internal' among its purposes, and
+    //   `team`: who is told (fixed addresses and roles) and the email's
+    //   subject and text as the ask froze them, as JSON; NULL for any other
+    //   item. Every row is copied as it is.
+    // - team_sends: one row per notice and recipient, claimed before the
+    //   email goes, unique on the approval, the event and the address, so an
+    //   event delivered twice tells no one twice. It keeps the address and
+    //   how it ended, never the email (no contact's details stay in it).
+    name: "0058_internal",
+    statements: [
+      `ALTER TABLE item_approvals RENAME TO item_approvals_0056`,
+      `CREATE TABLE item_approvals (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('marketing', 'transactional', 'internal')),
+        business TEXT NOT NULL,
+        recipients INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'rejected', 'expired', 'withdrawn', 'changed', 'replaced')),
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        approved_at TEXT,
+        ended_at TEXT,
+        ended_by TEXT,
+        sender TEXT,
+        on_trigger TEXT,
+        flow TEXT,
+        track_clicks INTEGER NOT NULL DEFAULT 0,
+        track_opens INTEGER NOT NULL DEFAULT 0,
+        team TEXT
+      )`,
+      `INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, reason, created_at, approved_at, ended_at, ended_by, sender, on_trigger, flow, track_clicks, track_opens)
+        SELECT id, item_id, kind, plugin, digest, purpose, business, recipients, state, reason, created_at, approved_at, ended_at, ended_by, sender, on_trigger, flow, track_clicks, track_opens FROM item_approvals_0056`,
+      `DROP TABLE item_approvals_0056`,
+      `CREATE INDEX item_approvals_item ON item_approvals (item_id, state)`,
+      `CREATE INDEX item_approvals_plugin ON item_approvals (plugin, state)`,
+      `CREATE TABLE team_sends (
+        id TEXT PRIMARY KEY,
+        approval_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        plugin TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        address TEXT NOT NULL,
+        user_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'skipped', 'failed', 'unknown')),
+        reason TEXT,
+        provider_ref TEXT,
+        created_at TEXT NOT NULL,
+        at TEXT,
+        UNIQUE (approval_id, event_id, address)
+      )`,
+      `CREATE INDEX team_sends_item ON team_sends (item_id, created_at)`
+    ]
   }
 ];
 var BASELINE = "0043_schema";
@@ -12594,10 +12668,10 @@ async function enableUser(env, targetId) {
   return { ok: true, user: toUser(row) };
 }
 var PURGE_BATCH = 1e3;
-async function purgeExpired(env, at = /* @__PURE__ */ new Date(), limit = PURGE_BATCH) {
+async function purgeExpired(env, at2 = /* @__PURE__ */ new Date(), limit = PURGE_BATCH) {
   const db = await database(env);
-  const sessions = await db.prepare("DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)").bind(at.toISOString(), limit).run();
-  const attempts = await db.prepare("DELETE FROM login_attempts WHERE id IN (SELECT id FROM login_attempts WHERE at <= ? LIMIT ?)").bind(new Date(at.getTime() - WINDOW_MS).toISOString(), limit).run();
+  const sessions = await db.prepare("DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)").bind(at2.toISOString(), limit).run();
+  const attempts = await db.prepare("DELETE FROM login_attempts WHERE id IN (SELECT id FROM login_attempts WHERE at <= ? LIMIT ?)").bind(new Date(at2.getTime() - WINDOW_MS).toISOString(), limit).run();
   return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
 }
 async function createSession(env, userId) {
@@ -12751,7 +12825,7 @@ async function logOnce(env, plugin, kind, message4, data) {
     console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
   }
 }
-var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed"];
+var LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed", "internal.failed", "internal.limit"];
 var FAILING_KINDS = ["workflow.failed", "approval.failed"];
 var FAILING_WINDOW_MS = 24 * 60 * 60 * 1e3;
 async function failingPlugins(env, now = Date.now()) {
@@ -12774,9 +12848,9 @@ async function readPluginLog(env, plugin, opts = {}) {
   const args = [plugin];
   if (opts.before !== void 0) {
     const bar = opts.before.indexOf("|");
-    const at = opts.before.slice(0, bar);
+    const at2 = opts.before.slice(0, bar);
     where.push("(at < ? OR (at = ? AND id < ?))");
-    args.push(at, at, opts.before.slice(bar + 1));
+    args.push(at2, at2, opts.before.slice(bar + 1));
   }
   if (opts.kinds && opts.kinds.length > 0) {
     where.push(`kind IN (${opts.kinds.map(() => "?").join(", ")})`);
@@ -12791,14 +12865,14 @@ async function readPluginLog(env, plugin, opts = {}) {
   };
 }
 var LOG_PRUNE_BATCH = 1e3;
-async function prunePluginLog(env, at = /* @__PURE__ */ new Date(), limit = LOG_PRUNE_BATCH) {
+async function prunePluginLog(env, at2 = /* @__PURE__ */ new Date(), limit = LOG_PRUNE_BATCH) {
   const db = await database(env);
   const day = 864e5;
   const keep = LOG_ATTENTION_KINDS.map(() => "?").join(", ");
-  const routine = await db.prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep}) AND at <= ? LIMIT ?)`).bind(...LOG_ATTENTION_KINDS, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit).run();
+  const routine = await db.prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep}) AND at <= ? LIMIT ?)`).bind(...LOG_ATTENTION_KINDS, new Date(at2.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit).run();
   const left = limit - routine.meta.changes;
   if (left <= 0) return routine.meta.changes;
-  const old = await db.prepare("DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE at <= ? LIMIT ?)").bind(new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left).run();
+  const old = await db.prepare("DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE at <= ? LIMIT ?)").bind(new Date(at2.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left).run();
   return routine.meta.changes + old.meta.changes;
 }
 async function recordEcho(env, plugin, data) {
@@ -12880,7 +12954,7 @@ async function anySubscriber(env, type) {
 }
 async function anyFlowOn(env, type) {
   const db = await database(env);
-  return !!await db.prepare("SELECT 1 AS x FROM item_approvals WHERE state = 'active' AND flow IS NOT NULL AND json_extract(on_trigger, '$.event') = ? LIMIT 1").bind(type).first();
+  return !!await db.prepare("SELECT 1 AS x FROM item_approvals WHERE state = 'active' AND (flow IS NOT NULL OR purpose = 'internal') AND json_extract(on_trigger, '$.event') = ? LIMIT 1").bind(type).first();
 }
 async function emitCoreEvent(env, type, payload, causedBy, cause, follows, lineage) {
   try {
@@ -13407,6 +13481,7 @@ var shellLookups = () => ({ users: /* @__PURE__ */ new Map() });
 var KIND_OF_SCOPE = {
   "gate.send": "email_item",
   "gate.share": "share_item",
+  "gate.internal": "internal_item",
   "kernel.sender": "sender_add",
   "http.write": "http_send",
   "approvals.request": "request",
@@ -13449,6 +13524,15 @@ function lineOf(scope, request) {
       };
     case "gate.share":
       return { kind: "share_item", item: r3.item, files: Array.isArray(r3.share) ? r3.share.length : 0, fields: Array.isArray(r3.fields) ? r3.fields.map(lineField) : [] };
+    case "gate.internal":
+      return {
+        kind: "internal_item",
+        item: r3.item,
+        on: r3.on ?? null,
+        addresses: Array.isArray(r3.team?.addresses) ? r3.team.addresses.length : 0,
+        roles: Array.isArray(r3.team?.roles) ? r3.team.roles.filter((x2) => typeof x2 === "string") : [],
+        fields: Array.isArray(r3.fields) ? r3.fields.map(lineField) : []
+      };
     case "gate.publish":
       return { kind: "page_publish", path: str(r3.path), title: str(r3.title) };
     case "http.write":
@@ -13898,12 +13982,12 @@ async function appendHistory(env, source, contactId, entry, cause = null, how = 
   if (entry.data !== void 0 && !isPlainObject(entry.data)) bad("data must be an object");
   const data = entry.data === void 0 ? null : JSON.stringify(entry.data);
   if (data !== null && data.length > LIMITS.data) bad(`data must be at most ${LIMITS.data} characters as JSON`);
-  const at = checkTimestamp(entry.at, "at") ?? (/* @__PURE__ */ new Date()).toISOString();
-  if (Date.parse(at) > Date.now() + MAX_FUTURE_MS) bad("at must not be more than one day in the future");
+  const at2 = checkTimestamp(entry.at, "at") ?? (/* @__PURE__ */ new Date()).toISOString();
+  if (Date.parse(at2) > Date.now() + MAX_FUTURE_MS) bad("at must not be more than one day in the future");
   const db = await database(env);
   if (!await db.prepare("SELECT 1 FROM contacts WHERE id = ?").bind(contactId).first()) bad(`contact ${contactId} does not exist`);
   const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq, origin) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline), ?)").bind(id, contactId, source, entry.kind, entry.summary, data, at, origin).run();
+  await db.prepare("INSERT INTO timeline (id, contact_id, source, kind, summary, data, at, seq, origin) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM timeline), ?)").bind(id, contactId, source, entry.kind, entry.summary, data, at2, origin).run();
   const row = await db.prepare("SELECT * FROM timeline WHERE id = ?").bind(id).first();
   await emitCoreEvent(env, "crm.timeline.appended", { contactId, entryId: id, kind: entry.kind, by: source }, how.causedBy ?? (source === "core" ? null : source), cause, void 0, how.lineage);
   return toHistory(row);
@@ -14018,8 +14102,8 @@ async function verifyOpen(env, token, now = Date.now()) {
 }
 var openImage = (origin, token) => `<img src="${origin}${OPEN_PATH}${token}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`;
 function withOpenImage(html, img) {
-  const at = [...html.matchAll(/<\/body/gi)].pop()?.index ?? -1;
-  return at < 0 ? html + img : html.slice(0, at) + img + html.slice(at);
+  const at2 = [...html.matchAll(/<\/body/gi)].pop()?.index ?? -1;
+  return at2 < 0 ? html + img : html.slice(0, at2) + img + html.slice(at2);
 }
 var ENTITIES = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
 function decodeHref(v) {
@@ -14067,12 +14151,12 @@ async function rewriteLinks(env, o3) {
   };
   const replaceAsync = async (s3, re, f3) => {
     let out = "";
-    let at = 0;
+    let at2 = 0;
     for (const m of s3.matchAll(re)) {
-      out += s3.slice(at, m.index) + await f3(m);
-      at = m.index + m[0].length;
+      out += s3.slice(at2, m.index) + await f3(m);
+      at2 = m.index + m[0].length;
     }
-    return out + s3.slice(at);
+    return out + s3.slice(at2);
   };
   const html = await replaceAsync(o3.html, /<a\b[^>]*>/gi, async (tag) => {
     const h = /(\shref\s*=\s*)("([^"]*)"|'([^']*)')/i.exec(tag[0]);
@@ -14133,10 +14217,10 @@ async function handleClick(env, token, o3) {
   const res = new Response(null, { status: 302, headers: redirectHeaders(row.url) });
   if (!o3.record || row.last_clicked_at !== null && Date.parse(row.last_clicked_at) > now - CLICK_WRITE_GAP_MS) return res;
   try {
-    const at = new Date(now).toISOString();
-    const r3 = await db.prepare("UPDATE send_links SET clicks = clicks + 1, last_clicked_at = ?, first_clicked_at = COALESCE(first_clicked_at, ?) WHERE send_id = ? AND idx = ? AND (last_clicked_at IS NULL OR last_clicked_at <= ?)").bind(at, at, who.sendId, who.index, new Date(now - CLICK_WRITE_GAP_MS).toISOString()).run();
+    const at2 = new Date(now).toISOString();
+    const r3 = await db.prepare("UPDATE send_links SET clicks = clicks + 1, last_clicked_at = ?, first_clicked_at = COALESCE(first_clicked_at, ?) WHERE send_id = ? AND idx = ? AND (last_clicked_at IS NULL OR last_clicked_at <= ?)").bind(at2, at2, who.sendId, who.index, new Date(now - CLICK_WRITE_GAP_MS).toISOString()).run();
     if (r3.meta.changes > 0 && row.first_clicked_at === null && (row.status === "sent" || row.status === "unknown")) {
-      const claim = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'clicked', ?)").bind(who.sendId, at).run();
+      const claim = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'clicked', ?)").bind(who.sendId, at2).run();
       if (claim.meta.changes > 0) {
         await appendHistory(
           env,
@@ -14152,7 +14236,7 @@ async function handleClick(env, token, o3) {
         );
       }
       const ev = await emitCoreEvent(env, "email.clicked", { ...base(who.sendId, row), link: { index: who.index, url: linkWithoutQuery(row.url) } }, row.plugin, null, void 0, parseLineage(row.lineage));
-      await recordAgainst(env, "email.clicked", row, ev?.eventId ?? null, at);
+      await recordAgainst(env, "email.clicked", row, ev?.eventId ?? null, at2);
     }
   } catch (err2) {
     console.error(`click on send ${who.sendId}: not recorded: ${errorMessage(err2)}`);
@@ -14179,11 +14263,11 @@ async function handleOpen(env, token, now = Date.now()) {
     const db = await database(env);
     const s3 = await db.prepare("SELECT id, plugin, item_id, contact_id, approval_id, step, lineage FROM sends WHERE id = ? AND status IN ('sent', 'unknown')").bind(sendId).first();
     if (!s3) return;
-    const at = new Date(now).toISOString();
-    const r3 = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'opened', ?)").bind(s3.id, at).run();
+    const at2 = new Date(now).toISOString();
+    const r3 = await db.prepare("INSERT OR IGNORE INTO send_engagement (send_id, type, at) VALUES (?, 'opened', ?)").bind(s3.id, at2).run();
     if (r3.meta.changes === 0) return;
     const ev = await emitCoreEvent(env, "email.opened", base(s3.id, s3), s3.plugin, null, void 0, parseLineage(s3.lineage));
-    await recordAgainst(env, "email.opened", s3, ev?.eventId ?? null, at);
+    await recordAgainst(env, "email.opened", s3, ev?.eventId ?? null, at2);
   } catch (err2) {
     console.error(`open: not recorded: ${errorMessage(err2)}`);
   }
@@ -14193,7 +14277,7 @@ function linkWithoutQuery(url) {
   return `${u2.origin}${u2.pathname}`;
 }
 var base = (sendId, s3) => ({ contactId: s3.contact_id, item: s3.item_id, step: s3.step, sendId, approvalId: s3.approval_id });
-var recordAgainst = (env, type, s3, eventId, at) => recordContactEvent(env, { contactId: s3.contact_id, type, itemId: s3.item_id, step: s3.step, eventId, at });
+var recordAgainst = (env, type, s3, eventId, at2) => recordContactEvent(env, { contactId: s3.contact_id, type, itemId: s3.item_id, step: s3.step, eventId, at: at2 });
 var MESSAGE_ID_MAX = 300;
 async function recordProviderEngagement(env, o3, now = Date.now()) {
   const db = await database(env);
@@ -14251,10 +14335,10 @@ async function addSuppression(env, o3, now = Date.now()) {
   if (!address) throw new Error("the address does not normalize");
   const fp = await addressFingerprint(env, o3.channel, address);
   const db = await database(env);
-  const at = new Date(now).toISOString();
+  const at2 = new Date(now).toISOString();
   const r3 = await db.prepare(
     "INSERT INTO suppressions (id, channel, fingerprint, address, reason, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (channel, fingerprint, reason) DO UPDATE SET address = excluded.address, source = excluded.source, created_at = excluded.created_at, removed_at = NULL, removed_by = NULL WHERE suppressions.removed_at IS NOT NULL"
-  ).bind(crypto.randomUUID(), o3.channel, fp, address, o3.reason, o3.source, at).run();
+  ).bind(crypto.randomUUID(), o3.channel, fp, address, o3.reason, o3.source, at2).run();
   const changed = r3.meta.changes > 0;
   const contact2 = await db.prepare("SELECT id FROM contacts WHERE email = ? ORDER BY created_at LIMIT 1").bind(address).first();
   if (contact2 && changed) {
@@ -14396,12 +14480,12 @@ async function fingerprint(env, channel, value) {
   const a2 = normalizeAddress(channel, value);
   return a2 === null ? null : addressFingerprint(env, channel, a2);
 }
-async function listStatements(db, env, addresses, at) {
+async function listStatements(db, env, addresses, at2) {
   const out = [];
   for (const a2 of addresses) {
     const fp = a2.value === null ? null : await fingerprint(env, a2.channel, a2.value);
     if (fp === null) continue;
-    out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fp, a2.channel, at));
+    out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fp, a2.channel, at2));
     out.push(db.prepare("UPDATE suppressions SET address = NULL WHERE channel = ? AND fingerprint = ?").bind(a2.channel, fp));
   }
   return out;
@@ -14422,8 +14506,8 @@ function addressInput(address) {
   return address;
 }
 async function checkAddress(env, address) {
-  const at = await listedAt(env, "email", addressInput(address));
-  return [{ channel: "email", listed: at !== null, addedAt: at }];
+  const at2 = await listedAt(env, "email", addressInput(address));
+  return [{ channel: "email", listed: at2 !== null, addedAt: at2 }];
 }
 async function removeAddress(env, address, by) {
   const value = addressInput(address);
@@ -14813,7 +14897,9 @@ var VALUE_MAX_CHARS = 5e3;
 var MIN_AGE_MS = 3e3;
 var MAX_AGE_MS = 24 * 36e5;
 var FORM_SENT_EVENT = "form.sent";
-var KERNEL_NAMES = /* @__PURE__ */ new Set(["_os_t", "_os_hp", "_os_u", "_os_r"]);
+var TOKEN_FIELD = "_os_t";
+var HONEYPOT_FIELD = "_os_hp";
+var KERNEL_NAMES = /* @__PURE__ */ new Set([TOKEN_FIELD, HONEYPOT_FIELD, "_os_u", "_os_r"]);
 var SEND_MARKER = "os_s";
 var CONTEXT_MAX = 2e3;
 var cut = (v) => v ? v.slice(0, CONTEXT_MAX) : null;
@@ -14846,20 +14932,34 @@ function unb64url(s3) {
     return null;
   }
 }
-var tokenMessage = (path, at) => new TextEncoder().encode(`v2
+var tokenMessage = (path, at2) => new TextEncoder().encode(`v2
 ${path}
-${at}`);
-async function signToken(env, path, at) {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, TOKEN_LABEL), tokenMessage(path, at)));
-  return `v1.${at}.${b64url2(sig)}`;
+${at2}`);
+async function signToken(env, path, at2) {
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await derivedKey(env, TOKEN_LABEL), tokenMessage(path, at2)));
+  return `v1.${at2}.${b64url2(sig)}`;
 }
 async function verifyToken(env, path, token) {
   const m = token === void 0 ? null : /^v1\.(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(token);
   if (!m) return null;
   const sig = unb64url(m[2]);
   if (!sig) return null;
-  const at = Number(m[1]);
-  return await crypto.subtle.verify("HMAC", await derivedKey(env, TOKEN_LABEL), sig, tokenMessage(path, at)) ? at : null;
+  const at2 = Number(m[1]);
+  return await crypto.subtle.verify("HMAC", await derivedKey(env, TOKEN_LABEL), sig, tokenMessage(path, at2)) ? at2 : null;
+}
+var callScope = (plugin, path, nonce) => `h
+${plugin}
+${path}
+${nonce}`;
+async function signCallToken(env, plugin, path, at2) {
+  const nonce = b64url2(crypto.getRandomValues(new Uint8Array(16)));
+  return `${nonce}.${await signToken(env, callScope(plugin, path, nonce), at2)}`;
+}
+async function verifyCallToken(env, plugin, path, token) {
+  const m = /^([A-Za-z0-9_-]{22})\.(v1\..+)$/.exec(token);
+  if (!m) return null;
+  const at2 = await verifyToken(env, callScope(plugin, path, m[1]), m[2]);
+  return at2 === null ? null : { nonce: m[1], at: at2 };
 }
 async function withTokens(env, path, document, visit = { url: "", referrer: null }, now = Date.now()) {
   const action = `${FORM_PATH}${path}`;
@@ -14994,8 +15094,8 @@ async function readCapped(request, max2 = BODY_MAX_BYTES) {
     chunks2.push(value);
   }
   const out = new Uint8Array(size);
-  let at = 0;
-  for (const c2 of chunks2) out.set(c2, at), at += c2.byteLength;
+  let at2 = 0;
+  for (const c2 of chunks2) out.set(c2, at2), at2 += c2.byteLength;
   return out;
 }
 async function handleFormPost(request, env, path, origin, opts = {}) {
@@ -15026,9 +15126,9 @@ async function handleFormPost(request, env, path, origin, opts = {}) {
     if (typeof v !== "string" || values.has(k2) || values.size >= MAX_NAMES || v.length > VALUE_MAX_CHARS || k2.length > 64 || CONTROL.test(k2)) return refuse2("form.malformed");
     values.set(k2, v);
   }
-  const at = await verifyToken(env, path, values.get("_os_t"));
-  if (at === null) return refuse2("form.token");
-  const age = now() - at;
+  const at2 = await verifyToken(env, path, values.get("_os_t"));
+  if (at2 === null) return refuse2("form.token");
+  const age = now() - at2;
   if (age > MAX_AGE_MS || age < -6e4) return refuse2("form.expired");
   const page = await livePage(env, path);
   if (!page) return refuse2("form.unknown");
@@ -15165,8 +15265,8 @@ async function livePage(env, path) {
 }
 function markUrl(url, origin, sendId) {
   if (url !== origin && !["/", "?", "#"].includes(url.charAt(origin.length)) || !url.startsWith(origin)) return url;
-  const at = url.indexOf("#");
-  const [rest, hash] = at < 0 ? [url, ""] : [url.slice(0, at), url.slice(at)];
+  const at2 = url.indexOf("#");
+  const [rest, hash] = at2 < 0 ? [url, ""] : [url.slice(0, at2), url.slice(at2)];
   const sep = rest.includes("?") ? rest.endsWith("?") || rest.endsWith("&") ? "" : "&" : "?";
   return `${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash}`;
 }
@@ -15260,7 +15360,7 @@ function safeName(raw, contentType) {
   }
   return s3;
 }
-var startsWith = (b3, sig, at = 0) => b3.length >= at + sig.length && sig.every((x2, i4) => b3[at + i4] === x2);
+var startsWith = (b3, sig, at2 = 0) => b3.length >= at2 + sig.length && sig.every((x2, i4) => b3[at2 + i4] === x2);
 var ascii = (s3) => [...s3].map((c2) => c2.charCodeAt(0));
 function utf8(bytes) {
   try {
@@ -15307,10 +15407,10 @@ async function setMediaSettings(env, input2, userId) {
   const maxFileBytes = int(input2.maxFileBytes, "maxFileBytes", 1024, MAX_FILE_BYTES_CEILING);
   const quotaBytes = int(input2.quotaBytes, "quotaBytes", 1024, MAX_QUOTA_BYTES);
   if (quotaBytes < maxFileBytes) bad4("quotaBytes must be at least maxFileBytes");
-  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
   const db = await database(env);
-  await db.prepare("INSERT INTO media_settings (id, max_file_bytes, quota_bytes, updated_by, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET max_file_bytes = excluded.max_file_bytes, quota_bytes = excluded.quota_bytes, updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(maxFileBytes, quotaBytes, userId, at).run();
-  return { maxFileBytes, quotaBytes, updatedAt: at, updatedBy: userId };
+  await db.prepare("INSERT INTO media_settings (id, max_file_bytes, quota_bytes, updated_by, updated_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET max_file_bytes = excluded.max_file_bytes, quota_bytes = excluded.quota_bytes, updated_by = excluded.updated_by, updated_at = excluded.updated_at").bind(maxFileBytes, quotaBytes, userId, at2).run();
+  return { maxFileBytes, quotaBytes, updatedAt: at2, updatedBy: userId };
 }
 async function mediaUsage(env) {
   const db = await database(env);
@@ -15339,19 +15439,19 @@ async function storeFile(env, f3, settings) {
   return insertFile(env, { ...f3, ...r3, id });
 }
 async function insertFile(env, f3) {
-  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
   try {
     const db = await database(env);
     await db.batch([
-      db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at),
-      db.prepare("INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, firstKey(f3.id), f3.plugin ?? null, f3.addedBy, at)
+      db.prepare("INSERT INTO files (id, name, content_type, size, source, plugin, source_url, added_by, created_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").bind(f3.id, f3.name, f3.contentType, f3.size, f3.source, f3.plugin ?? null, f3.sourceUrl ?? null, f3.addedBy, at2),
+      db.prepare("INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)").bind(f3.id, f3.name, f3.contentType, f3.size, firstKey(f3.id), f3.plugin ?? null, f3.addedBy, at2)
     ]);
   } catch (err2) {
     await bucket(env).delete(firstKey(f3.id)).catch(() => {
     });
     throw err2;
   }
-  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at, version: 1, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name, 1), public: false };
+  return { id: f3.id, name: f3.name, contentType: f3.contentType, size: f3.size, source: f3.source, plugin: f3.plugin ?? null, sourceUrl: f3.sourceUrl ?? null, addedBy: f3.addedBy, addedAt: at2, version: 1, previewUrl: previewUrl(f3.id), publicPath: publicPath(f3.id, f3.name, 1), public: false };
 }
 function statedLength(headers) {
   const raw = headers.get("content-length");
@@ -15428,17 +15528,17 @@ async function receiveBody(env, body, length2, meta, key) {
     return { contentType: magic, size: length2, name: safeName(meta.name, magic) };
   }
   const buf = new Uint8Array(cap);
-  let at = 0;
-  for (const part of head) buf.set(part, at), at += part.length;
+  let at2 = 0;
+  for (const part of head) buf.set(part, at2), at2 += part.length;
   for (; ; ) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (at + value.length > cap) return fail2(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
-    buf.set(value, at);
-    at += value.length;
+    if (at2 + value.length > cap) return fail2(length2 === null ? new MediaInputError(`a file can be at most ${mib(max2)}`, 413, "file.too_large") : new MediaInputError("the file is longer than its stated length", 400, "input.invalid"));
+    buf.set(value, at2);
+    at2 += value.length;
   }
-  if (length2 !== null && at !== length2) bad4("the file ended before its stated length");
-  return putBytes(env, buf.subarray(0, at), meta, key, settings);
+  if (length2 !== null && at2 !== length2) bad4("the file ended before its stated length");
+  return putBytes(env, buf.subarray(0, at2), meta, key, settings);
 }
 async function storeBody(env, body, length2, meta) {
   const id = crypto.randomUUID();
@@ -15467,7 +15567,7 @@ async function saveVersion(env, fileId, body, length2, meta) {
     bad4(problem, 415, "file.type");
   }
   const name = safeName(`${base2}.${EXTENSIONS[r3.contentType]?.[0] ?? "bin"}`, r3.contentType);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
   const db = await database(env);
   let version = null;
   try {
@@ -15476,7 +15576,7 @@ async function saveVersion(env, fileId, body, length2, meta) {
         `INSERT INTO file_versions (file_id, version, name, content_type, size, object_key, plugin, added_by, created_at)
            SELECT ?, MAX(version) + 1, ?, ?, ?, ?, ?, ?, ? FROM file_versions WHERE file_id = ? AND EXISTS (SELECT 1 FROM files WHERE id = ?) HAVING MAX(version) IS NOT NULL
            RETURNING version`
-      ).bind(fileId, name, r3.contentType, r3.size, key, meta.plugin, meta.addedBy, at, fileId, fileId),
+      ).bind(fileId, name, r3.contentType, r3.size, key, meta.plugin, meta.addedBy, at2, fileId, fileId),
       db.prepare(
         `UPDATE files SET version = v.version, name = v.name, content_type = v.content_type, size = v.size
            FROM (SELECT version, name, content_type, size FROM file_versions WHERE file_id = ? AND object_key = ?) AS v
@@ -15520,8 +15620,8 @@ async function removeVersion(env, id, version, guard) {
 }
 function join(parts, n3) {
   const out = new Uint8Array(n3);
-  let at = 0;
-  for (const p of parts) out.set(p, at), at += p.length;
+  let at2 = 0;
+  for (const p of parts) out.set(p, at2), at2 += p.length;
   return out;
 }
 async function uploadRequest(env, req, userId) {
@@ -15572,17 +15672,17 @@ async function importFile(env, plugin, http, input2) {
     });
     bad4(res.status >= 300 && res.status < 400 ? `the host answered with a redirect (${res.status}); give the file's own address` : `the host answered ${res.status}, not the file`);
   }
-  const at = new URL(url);
-  at.search = "";
-  at.hash = "";
-  const segment = at.pathname.split("/").pop() ?? "";
+  const at2 = new URL(url);
+  at2.search = "";
+  at2.hash = "";
+  const segment = at2.pathname.split("/").pop() ?? "";
   let fromPath = segment;
   try {
     fromPath = decodeURIComponent(segment);
   } catch {
   }
   const name = o3.name ?? fromPath.slice(0, 200);
-  return storeBody(env, res.body, statedLength(res.headers), { name, declaredType: res.headers.get("content-type") ?? void 0, source: "import", plugin, sourceUrl: at.toString(), addedBy: null });
+  return storeBody(env, res.body, statedLength(res.headers), { name, declaredType: res.headers.get("content-type") ?? void 0, source: "import", plugin, sourceUrl: at2.toString(), addedBy: null });
 }
 async function getFile(env, id) {
   if (typeof id !== "string" || !FILE_ID.test(id)) return null;
@@ -15626,10 +15726,10 @@ async function listFiles(env, options, fields2 = null) {
   }
   const db = await database(env);
   if (o3.after !== void 0) {
-    const at = typeof o3.after === "string" && FILE_ID.test(o3.after) ? await db.prepare("SELECT created_at FROM files WHERE id = ?").bind(o3.after).first() : null;
-    if (!at) bad4("after must be the id of a file from the page before");
+    const at2 = typeof o3.after === "string" && FILE_ID.test(o3.after) ? await db.prepare("SELECT created_at FROM files WHERE id = ?").bind(o3.after).first() : null;
+    if (!at2) bad4("after must be the id of a file from the page before");
     where.push("(f.created_at < ? OR (f.created_at = ? AND f.id < ?))");
-    args.push(at.created_at, at.created_at, o3.after);
+    args.push(at2.created_at, at2.created_at, o3.after);
   }
   const limit = o3.limit === void 0 ? 50 : o3.limit;
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) bad4("limit must be 1 to 100");
@@ -15651,8 +15751,8 @@ async function openFile(env, id, version) {
   if (!file) return null;
   const v = await fileVersion(env, id, version ?? file.version);
   if (!v) return null;
-  const obj3 = await bucket(env).get(v.object_key);
-  return obj3 ? { file: { ...file, version: v.version, name: v.name, contentType: v.content_type, size: v.size }, body: obj3.body } : null;
+  const obj4 = await bucket(env).get(v.object_key);
+  return obj4 ? { file: { ...file, version: v.version, name: v.name, contentType: v.content_type, size: v.size }, body: obj4.body } : null;
 }
 var FILE_URL_LABEL = "opensignoff-file-url-v1";
 var SIGNED_URL_SECONDS = 10 * 60;
@@ -15665,11 +15765,11 @@ async function signFileUrl(env, id, exp) {
 }
 async function fileUrlSignatureValid(env, id, exp, sig, nowSeconds = Math.floor(Date.now() / 1e3)) {
   if (!FILE_ID.test(id) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return false;
-  const at = Number(exp);
-  if (at <= nowSeconds || at > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
+  const at2 = Number(exp);
+  if (at2 <= nowSeconds || at2 > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
   const bytes = unb64url(sig);
   if (!bytes || b64url2(bytes) !== sig) return false;
-  return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at));
+  return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at2));
 }
 var PREVIEW_REF = /\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w?/-])/g;
 async function signViewImages(env, html, nowSeconds = Math.floor(Date.now() / 1e3)) {
@@ -15701,8 +15801,8 @@ async function openPublicFile(env, id, version, name) {
   const db = await database(env);
   const v = await db.prepare("SELECT v.name, v.content_type, v.size, v.object_key FROM file_versions v JOIN public_files p ON p.file_id = v.file_id AND p.version = v.version WHERE v.file_id = ? AND v.version = ?").bind(id, version).first();
   if (!v || v.name !== name || !env.FILES) return null;
-  const obj3 = await env.FILES.get(v.object_key);
-  return obj3 ? { file: { name: v.name, contentType: v.content_type, size: v.size }, body: obj3.body } : null;
+  const obj4 = await env.FILES.get(v.object_key);
+  return obj4 ? { file: { name: v.name, contentType: v.content_type, size: v.size }, body: obj4.body } : null;
 }
 async function filesUsed(env, texts) {
   const ids = [...new Set(texts.filter((t4) => typeof t4 === "string").flatMap((t4) => [...t4.matchAll(FILE_REF)].map((m) => m[1])))].slice(0, 100);
@@ -15752,8 +15852,8 @@ async function publishFiles(env, files) {
   const pins = (files ?? []).filter((f3) => FILE_ID.test(f3.id)).map((f3) => [f3.id, f3.version ?? 1]);
   if (pins.length === 0) return 0;
   const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, version, published_at) SELECT v.file_id, v.version, ? FROM file_versions v JOIN json_each(?) j ON v.file_id = json_extract(j.value, '$[0]') AND v.version = json_extract(j.value, '$[1]')").bind(at, JSON.stringify(pins)).run();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
+  const r3 = await db.prepare("INSERT OR IGNORE INTO public_files (file_id, version, published_at) SELECT v.file_id, v.version, ? FROM file_versions v JOIN json_each(?) j ON v.file_id = json_extract(j.value, '$[0]') AND v.version = json_extract(j.value, '$[1]')").bind(at2, JSON.stringify(pins)).run();
   return r3.meta.changes ?? 0;
 }
 
@@ -15791,8 +15891,8 @@ function pageDocument(title, html, css) {
   const style = css ? `<style>${css}</style>` : "";
   if (/^\s*(<!doctype html|<html)/i.test(html)) {
     if (!style) return html;
-    const at = html.toLowerCase().indexOf("</head>");
-    return at === -1 ? html.replace(/(<html[^>]*>)/i, `$1<head>${style}</head>`) : html.slice(0, at) + style + html.slice(at);
+    const at2 = html.toLowerCase().indexOf("</head>");
+    return at2 === -1 ? html.replace(/(<html[^>]*>)/i, `$1<head>${style}</head>`) : html.slice(0, at2) + style + html.slice(at2);
   }
   return `<!DOCTYPE html>
 <html>
@@ -15823,13 +15923,13 @@ function checkPublish(input2) {
   const keep = f3.keep ?? [];
   if (!Array.isArray(keep) || keep.length > 20) bad5("form.keep must be a list of at most 20 rules");
   keep.forEach((r3, i4) => {
-    const at = `form.keep[${i4}]`;
-    if (typeof r3 !== "object" || r3 === null || Array.isArray(r3)) bad5(`${at} must be an object`);
-    for (const k2 of Object.keys(r3)) if (!["input", "param", "field", "keep"].includes(k2)) bad5(`unknown field ${at}.${k2}`);
+    const at2 = `form.keep[${i4}]`;
+    if (typeof r3 !== "object" || r3 === null || Array.isArray(r3)) bad5(`${at2} must be an object`);
+    for (const k2 of Object.keys(r3)) if (!["input", "param", "field", "keep"].includes(k2)) bad5(`unknown field ${at2}.${k2}`);
     const from = r3.input ?? r3.param;
-    if (r3.input === void 0 === (r3.param === void 0) || typeof from !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(from)) bad5(`${at} names one input or one param, of 1 to 64 letters, digits, dots, underscores or hyphens`);
-    if (typeof r3.field !== "string" || r3.field === "") bad5(`${at}.field must name one of this plugin's contact fields`);
-    if (r3.keep !== "first" && r3.keep !== "latest") bad5(`${at}.keep must be first or latest`);
+    if (r3.input === void 0 === (r3.param === void 0) || typeof from !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(from)) bad5(`${at2} names one input or one param, of 1 to 64 letters, digits, dots, underscores or hyphens`);
+    if (typeof r3.field !== "string" || r3.field === "") bad5(`${at2}.field must name one of this plugin's contact fields`);
+    if (r3.keep !== "first" && r3.keep !== "latest") bad5(`${at2}.keep must be first or latest`);
   });
   if (f3.consentText !== void 0 && (typeof f3.consentText !== "string" || f3.consentText.trim() === "" || f3.consentText.length > 1e3)) bad5("form.consentText must be 1 to 1000 characters");
   if (f3.tags !== void 0 && (!Array.isArray(f3.tags) || f3.tags.length > 10 || f3.tags.some((t4) => typeof t4 !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(t4)))) bad5("form.tags must be at most 10 tags of lowercase letters, digits and hyphens");
@@ -15882,12 +15982,12 @@ async function performPublish(env, a2) {
   const gone = await missingFiles(env, page.files);
   if (gone.length) return failed(missingFilesMessage(gone, "nothing was published"));
   const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
   const r3 = await db.prepare(
     `INSERT INTO published_pages (path, plugin, title, document, form, approval_id, published_at) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (path) DO UPDATE SET title = excluded.title, document = excluded.document, form = excluded.form, approval_id = excluded.approval_id, published_at = excluded.published_at
        WHERE published_pages.plugin = excluded.plugin`
-  ).bind(page.path, a2.plugin, page.title, page.document, JSON.stringify(page.form), a2.approvalId, at).run();
+  ).bind(page.path, a2.plugin, page.title, page.document, JSON.stringify(page.form), a2.approvalId, at2).run();
   if ((r3.meta.changes ?? 0) === 0) return failed(`The path ${page.path} now holds another plugin's page, so nothing was published.`);
   const lost = await missingFiles(env, page.files);
   if (lost.length) {
@@ -15938,15 +16038,15 @@ function waitMs(text2) {
   return ms <= WAIT_MAX_DAYS * 864e5 ? ms : null;
 }
 var TEMPLATE_ID = /^[A-Za-z0-9_-]{1,100}$/;
-function emailProblems(e3, at) {
+function emailProblems(e3, at2) {
   const out = [];
   const bad15 = (path, message4) => out.push({ path, message: message4 });
-  if (typeof e3.subject !== "string" || e3.subject.trim() === "" || e3.subject.length > SUBJECT_MAX || /[\r\n]/.test(e3.subject)) bad15(`${at}/subject`, `the subject is one line of 1 to ${SUBJECT_MAX} characters`);
-  if (typeof e3.html !== "string" || e3.html.trim() === "" || e3.html.length > HTML_MAX) bad15(`${at}/html`, `the html is 1 to ${HTML_MAX} characters`);
-  if (typeof e3.text !== "string" || e3.text.trim() === "" || e3.text.length > TEXT_MAX) bad15(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
+  if (typeof e3.subject !== "string" || e3.subject.trim() === "" || e3.subject.length > SUBJECT_MAX || /[\r\n]/.test(e3.subject)) bad15(`${at2}/subject`, `the subject is one line of 1 to ${SUBJECT_MAX} characters`);
+  if (typeof e3.html !== "string" || e3.html.trim() === "" || e3.html.length > HTML_MAX) bad15(`${at2}/html`, `the html is 1 to ${HTML_MAX} characters`);
+  if (typeof e3.text !== "string" || e3.text.trim() === "" || e3.text.length > TEXT_MAX) bad15(`${at2}/text`, `the text is 1 to ${TEXT_MAX} characters`);
   for (const k2 of ["subject", "html", "text"]) {
     const t4 = e3[k2];
-    if (typeof t4 === "string" && t4.replace(PLACEHOLDER, "").includes("{{")) bad15(`${at}/${k2}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
+    if (typeof t4 === "string" && t4.replace(PLACEHOLDER, "").includes("{{")) bad15(`${at2}/${k2}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
   }
   return out;
 }
@@ -15980,53 +16080,53 @@ function flowProblems(v, o3 = {}) {
   steps.forEach((s3, i4) => {
     const kinds = KINDS.filter((k2) => k2 in s3);
     if (kinds.length !== 1) return bad15(`/steps/${i4}`, "each step is exactly one of send, wait, tag, if, loop or end");
-    const at = `/steps/${i4}`;
+    const at2 = `/steps/${i4}`;
     switch (kinds[0]) {
       case "send": {
         sends++;
         allowed(s3, i4, ["id", "send", "next"]);
         const e3 = s3.send;
         const keys = o3.frozen ? ["template", "subject", "html", "text"] : ["template"];
-        if (!obj(e3)) bad15(`${at}/send`, o3.frozen ? "a frozen send is { template, subject, html, text }" : `send names a template: { template: "<the id of one of the plugin's own items>" }`);
+        if (!obj(e3)) bad15(`${at2}/send`, o3.frozen ? "a frozen send is { template, subject, html, text }" : `send names a template: { template: "<the id of one of the plugin's own items>" }`);
         else {
-          for (const k2 of Object.keys(e3)) if (!keys.includes(k2)) bad15(`${at}/send/${k2}`, o3.frozen ? "a frozen send has only template, subject, html and text" : `send has only template: { template: "<item id>" }; the email is that item's subject, html and text`);
-          if (typeof e3.template !== "string" || !TEMPLATE_ID.test(e3.template)) bad15(`${at}/send/template`, "template is the id of one of the plugin's own items");
-          if (o3.frozen) emailProblems(e3, `${at}/send`).forEach((p) => out.push(p));
+          for (const k2 of Object.keys(e3)) if (!keys.includes(k2)) bad15(`${at2}/send/${k2}`, o3.frozen ? "a frozen send has only template, subject, html and text" : `send has only template: { template: "<item id>" }; the email is that item's subject, html and text`);
+          if (typeof e3.template !== "string" || !TEMPLATE_ID.test(e3.template)) bad15(`${at2}/send/template`, "template is the id of one of the plugin's own items");
+          if (o3.frozen) emailProblems(e3, `${at2}/send`).forEach((p) => out.push(p));
         }
         later(i4, "next", s3.next);
         break;
       }
       case "wait":
         allowed(s3, i4, ["id", "wait", "next"]);
-        if (waitMs(s3.wait) === null) bad15(`${at}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
+        if (waitMs(s3.wait) === null) bad15(`${at2}/wait`, `wait is a duration such as "2 days" (minutes, hours, days or weeks, at most ${WAIT_MAX_DAYS} days)`);
         later(i4, "next", s3.next);
         break;
       case "tag": {
         allowed(s3, i4, ["id", "tag", "next"]);
         const tg = s3.tag;
-        if (!obj(tg)) bad15(`${at}/tag`, 'tag is { add?: ["..."], remove?: ["..."] }');
+        if (!obj(tg)) bad15(`${at2}/tag`, 'tag is { add?: ["..."], remove?: ["..."] }');
         else {
-          for (const k2 of Object.keys(tg)) if (k2 !== "add" && k2 !== "remove") bad15(`${at}/tag/${k2}`, "tag has only add and remove");
+          for (const k2 of Object.keys(tg)) if (k2 !== "add" && k2 !== "remove") bad15(`${at2}/tag/${k2}`, "tag has only add and remove");
           const checkTags2 = (key) => {
             const arr = tg[key];
             if (arr === void 0) return;
             if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10 || arr.some((x2) => typeof x2 !== "string" || x2.trim() === "" || x2.length > 40)) {
-              bad15(`${at}/tag/${key}`, `${key} is a list of 1 to 10 tags (1 to 40 characters each)`);
+              bad15(`${at2}/tag/${key}`, `${key} is a list of 1 to 10 tags (1 to 40 characters each)`);
             }
           };
           checkTags2("add");
           checkTags2("remove");
-          if (tg.add === void 0 && tg.remove === void 0) bad15(`${at}/tag`, "tag needs add, remove, or both");
+          if (tg.add === void 0 && tg.remove === void 0) bad15(`${at2}/tag`, "tag needs add, remove, or both");
         }
         later(i4, "next", s3.next);
         break;
       }
       case "if": {
         allowed(s3, i4, ["id", "if", "then", "else"]);
-        const problems = conditionProblems(s3.if, `${at}/if`, i4, index, own, fields2);
+        const problems = conditionProblems(s3.if, `${at2}/if`, i4, index, own, fields2);
         problems.forEach((p) => out.push(p));
         const n3 = problems.length ? 0 : conditionLeaves(s3.if);
-        if (n3 > FLOW_CONDITION_LEAVES_MAX) bad15(`${at}/if`, `this condition checks ${n3} things; at most ${FLOW_CONDITION_LEAVES_MAX}, so a person can read it on the card`);
+        if (n3 > FLOW_CONDITION_LEAVES_MAX) bad15(`${at2}/if`, `this condition checks ${n3} things; at most ${FLOW_CONDITION_LEAVES_MAX}, so a person can read it on the card`);
         later(i4, "then", s3.then);
         later(i4, "else", s3.else);
         break;
@@ -16034,16 +16134,16 @@ function flowProblems(v, o3 = {}) {
       case "loop": {
         allowed(s3, i4, ["id", "loop", "max", "next"]);
         const j = typeof s3.loop === "string" ? index.get(s3.loop) : void 0;
-        if (j === void 0) bad15(`${at}/loop`, "loop must name a step of this flow");
-        else if (j >= i4) bad15(`${at}/loop`, "a loop goes back to an earlier step");
-        if (s3.max === void 0) bad15(`${at}/max`, `every loop needs max: how many times at most it goes back, 1 to ${FLOW_LOOP_MAX}`);
-        else if (!Number.isInteger(s3.max) || s3.max < 1 || s3.max > FLOW_LOOP_MAX) bad15(`${at}/max`, `max is a whole number from 1 to ${FLOW_LOOP_MAX}`);
+        if (j === void 0) bad15(`${at2}/loop`, "loop must name a step of this flow");
+        else if (j >= i4) bad15(`${at2}/loop`, "a loop goes back to an earlier step");
+        if (s3.max === void 0) bad15(`${at2}/max`, `every loop needs max: how many times at most it goes back, 1 to ${FLOW_LOOP_MAX}`);
+        else if (!Number.isInteger(s3.max) || s3.max < 1 || s3.max > FLOW_LOOP_MAX) bad15(`${at2}/max`, `max is a whole number from 1 to ${FLOW_LOOP_MAX}`);
         later(i4, "next", s3.next);
         break;
       }
       case "end":
         allowed(s3, i4, ["id", "end"]);
-        if (s3.end !== true) bad15(`${at}/end`, "end is true");
+        if (s3.end !== true) bad15(`${at2}/end`, "end is true");
         break;
     }
   });
@@ -16074,61 +16174,61 @@ function flowProblems(v, o3 = {}) {
   else if (limits.maxSteps > FLOW_RUN_STEPS_MAX) bad15("/steps", `one person's run could take ${limits.maxSteps} steps; the limit is ${FLOW_RUN_STEPS_MAX}`);
   return out;
 }
-function conditionProblems(c2, at, i4, index, own, fields2, depth = 0) {
+function conditionProblems(c2, at2, i4, index, own, fields2, depth = 0) {
   const shape = "a condition is { event, since?, thisFlow? }, { tag }, { field, is? | in? | gt? | gte? | lt? | lte? }, { not }, { all } or { any }; nothing else";
-  if (depth > 4) return [{ path: at, message: "conditions may be nested at most 4 levels deep" }];
-  if (!obj(c2)) return [{ path: at, message: shape }];
+  if (depth > 4) return [{ path: at2, message: "conditions may be nested at most 4 levels deep" }];
+  if (!obj(c2)) return [{ path: at2, message: shape }];
   const keys = Object.keys(c2);
   if ("not" in c2) {
-    if (keys.length !== 1) return [{ path: at, message: shape }];
-    return conditionProblems(c2.not, `${at}/not`, i4, index, own, fields2, depth + 1);
+    if (keys.length !== 1) return [{ path: at2, message: shape }];
+    return conditionProblems(c2.not, `${at2}/not`, i4, index, own, fields2, depth + 1);
   }
   if ("all" in c2 || "any" in c2) {
     const key = "all" in c2 ? "all" : "any";
-    if (keys.length !== 1) return [{ path: at, message: shape }];
+    if (keys.length !== 1) return [{ path: at2, message: shape }];
     const arr = c2[key];
-    if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10) return [{ path: `${at}/${key}`, message: `${key} is a list of 1 to 10 conditions` }];
-    return arr.flatMap((sub, j) => conditionProblems(sub, `${at}/${key}/${j}`, i4, index, own, fields2, depth + 1));
+    if (!Array.isArray(arr) || arr.length < 1 || arr.length > 10) return [{ path: `${at2}/${key}`, message: `${key} is a list of 1 to 10 conditions` }];
+    return arr.flatMap((sub, j) => conditionProblems(sub, `${at2}/${key}/${j}`, i4, index, own, fields2, depth + 1));
   }
   if ("event" in c2) {
-    if (keys.some((k2) => !["event", "since", "thisFlow"].includes(k2))) return [{ path: at, message: shape }];
-    if (typeof c2.event !== "string" || !EVENT_TYPE2.test(c2.event) || c2.event.length > 100) return [{ path: `${at}/event`, message: "event is a dotted event name such as email.clicked" }];
-    if (c2.thisFlow !== void 0 && typeof c2.thisFlow !== "boolean") return [{ path: `${at}/thisFlow`, message: "thisFlow is true or false" }];
+    if (keys.some((k2) => !["event", "since", "thisFlow"].includes(k2))) return [{ path: at2, message: shape }];
+    if (typeof c2.event !== "string" || !EVENT_TYPE2.test(c2.event) || c2.event.length > 100) return [{ path: `${at2}/event`, message: "event is a dotted event name such as email.clicked" }];
+    if (c2.thisFlow !== void 0 && typeof c2.thisFlow !== "boolean") return [{ path: `${at2}/thisFlow`, message: "thisFlow is true or false" }];
     if (c2.since !== void 0) {
       const j = typeof c2.since === "string" ? index.get(c2.since) : void 0;
-      if (j === void 0 || j >= i4) return [{ path: `${at}/since`, message: "since names an earlier step of this flow (or leave it out: since the run started)" }];
+      if (j === void 0 || j >= i4) return [{ path: `${at2}/since`, message: "since names an earlier step of this flow (or leave it out: since the run started)" }];
     }
     return [];
   }
   if ("tag" in c2) {
-    if (keys.length !== 1 || typeof c2.tag !== "string" || c2.tag.trim() === "" || c2.tag.length > 40) return [{ path: at, message: "a tag condition is { tag }, a tag of 1 to 40 characters" }];
+    if (keys.length !== 1 || typeof c2.tag !== "string" || c2.tag.trim() === "" || c2.tag.length > 40) return [{ path: at2, message: "a tag condition is { tag }, a tag of 1 to 40 characters" }];
     return [];
   }
   if ("field" in c2) {
     const ops = ["is", "in", "gt", "gte", "lt", "lte"];
-    if (keys.some((k2) => k2 !== "field" && !ops.includes(k2))) return [{ path: at, message: shape }];
-    if ("is" in c2 && ("in" in c2 || "gt" in c2 || "gte" in c2 || "lt" in c2 || "lte" in c2)) return [{ path: at, message: shape }];
-    if ("in" in c2 && ("gt" in c2 || "gte" in c2 || "lt" in c2 || "lte" in c2)) return [{ path: at, message: shape }];
+    if (keys.some((k2) => k2 !== "field" && !ops.includes(k2))) return [{ path: at2, message: shape }];
+    if ("is" in c2 && ("in" in c2 || "gt" in c2 || "gte" in c2 || "lt" in c2 || "lte" in c2)) return [{ path: at2, message: shape }];
+    if ("in" in c2 && ("gt" in c2 || "gte" in c2 || "lt" in c2 || "lte" in c2)) return [{ path: at2, message: shape }];
     if (typeof c2.field !== "string" || !CORE_FIELDS.has(c2.field) && !FIELD.test(c2.field)) {
-      return [{ path: `${at}/field`, message: "field is name, email, phone, notes, or <plugin>.<name>" }];
+      return [{ path: `${at2}/field`, message: "field is name, email, phone, notes, or <plugin>.<name>" }];
     }
     if (!CORE_FIELDS.has(c2.field)) {
       if (fields2) {
-        if (!fields2.has(c2.field)) return [{ path: `${at}/field`, message: `field ${c2.field} is not a declared contact field this plugin can read` }];
+        if (!fields2.has(c2.field)) return [{ path: `${at2}/field`, message: `field ${c2.field} is not a declared contact field this plugin can read` }];
       } else if (own && (!c2.field.startsWith(`${own.plugin}.`) || !own.fields.includes(c2.field.slice(own.plugin.length + 1)))) {
-        return [{ path: `${at}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
+        return [{ path: `${at2}/field`, message: `field must be one of plugin ${own.plugin}'s own contact fields (manifest contactFields)` }];
       }
     }
-    if ("is" in c2 && !scalar(c2.is)) return [{ path: `${at}/is`, message: "is is a text, number or true or false" }];
-    if ("in" in c2 && (!Array.isArray(c2.in) || c2.in.length < 1 || c2.in.length > 20 || !c2.in.every(scalar))) return [{ path: `${at}/in`, message: "in is a list of 1 to 20 texts, numbers or true or false" }];
+    if ("is" in c2 && !scalar(c2.is)) return [{ path: `${at2}/is`, message: "is is a text, number or true or false" }];
+    if ("in" in c2 && (!Array.isArray(c2.in) || c2.in.length < 1 || c2.in.length > 20 || !c2.in.every(scalar))) return [{ path: `${at2}/in`, message: "in is a list of 1 to 20 texts, numbers or true or false" }];
     for (const op of ["gt", "gte", "lt", "lte"]) {
       if (op in c2 && typeof c2[op] !== "string" && !(typeof c2[op] === "number" && Number.isFinite(c2[op]))) {
-        return [{ path: `${at}/${op}`, message: `${op} is a number or text (such as a YYYY-MM-DD date)` }];
+        return [{ path: `${at2}/${op}`, message: `${op} is a number or text (such as a YYYY-MM-DD date)` }];
       }
     }
     return [];
   }
-  return [{ path: at, message: shape }];
+  return [{ path: at2, message: shape }];
 }
 var conditionLeaves = (c2) => "not" in c2 ? conditionLeaves(c2.not) : "all" in c2 ? c2.all.reduce((n3, x2) => n3 + conditionLeaves(x2), 0) : "any" in c2 ? c2.any.reduce((n3, x2) => n3 + conditionLeaves(x2), 0) : 1;
 var successors = (s3) => "send" in s3 || "wait" in s3 || "tag" in s3 ? [s3.next] : "if" in s3 ? [s3.then, s3.else] : "loop" in s3 ? [s3.loop, s3.next] : [];
@@ -16261,15 +16361,15 @@ async function freezeTrigger(env, owner, m, on, value) {
     const any = triggerAny(on);
     const shape = `must be { "event": "<${any ? "an event of the trigger catalogue" : `one of ${triggerEvents(on).join(", ")}`}>", "filter": ... }`;
     if (!value || typeof value !== "object" || Array.isArray(value)) return bad6(shape);
-    const obj3 = value;
-    const unknown = Object.keys(obj3).filter((k2) => k2 !== "event" && k2 !== "filter");
+    const obj4 = value;
+    const unknown = Object.keys(obj4).filter((k2) => k2 !== "event" && k2 !== "filter");
     if (unknown.length) return bad6(`${shape}; unexpected ${unknown.map((k2) => JSON.stringify(k2.slice(0, 64))).join(", ")}`);
-    const ev = Object.hasOwn(obj3, "event") ? obj3.event : void 0;
+    const ev = Object.hasOwn(obj4, "event") ? obj4.event : void 0;
     if (typeof ev !== "string" || !ev) return bad6(shape);
     if (!triggerAllows(on, ev)) return bad6(`${JSON.stringify(ev.slice(0, 64))} is not one of the trigger events this kind declares (${triggerEvents(on).join(", ")}). Nothing was queued.`);
-    if (!Object.hasOwn(obj3, "filter") || obj3.filter === void 0) return bad6(`${shape}: filter is missing`);
+    if (!Object.hasOwn(obj4, "filter") || obj4.filter === void 0) return bad6(`${shape}: filter is missing`);
     event = ev;
-    filterValue = obj3.filter;
+    filterValue = obj4.filter;
   } else {
     event = on.event;
     filterValue = value;
@@ -16288,19 +16388,19 @@ async function eventFilter(env, entry, value) {
   const names = entry.fields.map((f3) => f3.name);
   const shape = names.length ? `the trigger's filter must be "*", a value or list of values of ${names[0]}, or an object naming ${names.join(", ")}` : `${entry.type} has no filter fields: its trigger's filter must be "*"`;
   const isValue = (v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
-  let obj3;
+  let obj4;
   if (isValue(value) || Array.isArray(value)) {
     if (!names.length) return bad6(shape);
-    obj3 = { [names[0]]: value };
-  } else if (value && typeof value === "object") obj3 = value;
+    obj4 = { [names[0]]: value };
+  } else if (value && typeof value === "object") obj4 = value;
   else return bad6(shape);
-  const keys = Object.keys(obj3);
+  const keys = Object.keys(obj4);
   if (keys.length === 0) bad6(shape);
   const out = {};
   for (const k2 of keys) {
     const f3 = entry.fields.find((x2) => x2.name === k2);
     if (!f3) bad6(`${entry.type} cannot be filtered by ${JSON.stringify(k2.slice(0, 64))}; ${names.length ? `its filter fields are ${names.join(", ")}` : "it has no filter fields"}`);
-    const raw = Array.isArray(obj3[k2]) ? obj3[k2] : [obj3[k2]];
+    const raw = Array.isArray(obj4[k2]) ? obj4[k2] : [obj4[k2]];
     if (raw.length === 0 || raw.length > TRIGGER_VALUES_MAX) bad6(`the filter ${k2} must list 1 to ${TRIGGER_VALUES_MAX} values`);
     for (const v of raw) {
       if (f3.type === "string" ? typeof v !== "string" || v === "" || v.length > VALUE_MAX || hasHidden(v) : f3.type === "number" ? typeof v !== "number" || !Number.isFinite(v) : typeof v !== "boolean") {
@@ -16649,9 +16749,9 @@ function mergeData(kind, before2, patch) {
 }
 function actionInputProblems(fields2, input2) {
   const out = [];
-  const obj3 = input2 && typeof input2 === "object" && !Array.isArray(input2) ? input2 : {};
+  const obj4 = input2 && typeof input2 === "object" && !Array.isArray(input2) ? input2 : {};
   for (const f3 of fields2) {
-    const v = obj3[f3.name];
+    const v = obj4[f3.name];
     if (v === void 0 || v === null || v === "") {
       if (f3.required) out.push({ path: `/${f3.name}`, message: `${f3.name} is required` });
       continue;
@@ -16805,8 +16905,8 @@ function emailHtml(html, footer) {
   const b3 = footer.business;
   const stop = footer.unsubscribeUrl === "standin" ? `To stop, <a>unsubscribe</a> ${esc(FOOTER_LINK_STANDIN)}.` : footer.unsubscribeUrl ? `To stop, <a href="${esc(footer.unsubscribeUrl)}">unsubscribe</a>.` : "To stop, reply to this email and ask to unsubscribe.";
   const block = `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>${esc(b3.name)}<br>${esc(b3.address)}</p>` + (footer.marketing ? `<p>You are getting this email because you agreed to hear from ${esc(b3.name)}. ${stop}</p>` : "") + "</div>";
-  const at = html.toLowerCase().lastIndexOf("</body>");
-  return at === -1 ? html + block : html.slice(0, at) + block + html.slice(at);
+  const at2 = html.toLowerCase().lastIndexOf("</body>");
+  return at2 === -1 ? html + block : html.slice(0, at2) + block + html.slice(at2);
 }
 var NOT_SENT = "Nothing was sent.";
 var SENDER_DOMAIN = `The sender address is not on a domain set up for Cloudflare Email Sending. Onboard its domain in Cloudflare's Email Service, or use another sender, then ask again. ${NOT_SENT}`;
@@ -16924,7 +17024,7 @@ function guarded(env, inner) {
     ...inner.fromEmailSender ? { fromEmailSender: true } : {},
     ...inner.eventsFrom ? { eventsFrom: inner.eventsFrom } : {},
     async send(to, message4, ref) {
-      const reason = await activeSuppression(env, "email", to, ref.purpose);
+      const reason = await activeSuppression(env, "email", to, ref.purpose === "marketing" ? "marketing" : "transactional");
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, "email")} Nothing was sent.`, suppressed: true };
       return inner.send(to, message4, ref);
     }
@@ -16948,7 +17048,7 @@ var DEFAULT_SENDING_SETTINGS = { sendRecipients: 2e3, dailyMessages: 1e3, pendin
 var SETTING_MAX = { sendRecipients: 1e6, dailyMessages: 1e6, pendingPerPlugin: 1e4, perPersonDaily: 1e3 };
 var SETTING_MIN = { sendRecipients: 1, dailyMessages: 1, pendingPerPlugin: 1, perPersonDaily: 0 };
 var ceilingText = (n3) => `This person was already sent ${n3.toLocaleString("en-US")} email${n3 === 1 ? "" : "s"} in the last 24 hours, the most the Owner allows for one person (Settings, Sending limits).`;
-var SEND_SCOPES = ["gate.send", "gate.share", "http.write"];
+var SEND_SCOPES = ["gate.send", "gate.share", "gate.internal", "http.write"];
 var SendingInputError = class extends Error {
 };
 var bad8 = (m) => {
@@ -17153,9 +17253,9 @@ async function listThings(env, kind, o3 = {}) {
   if (o3.order === "updated") {
     order = "updated_at DESC, id DESC";
     if (o3.after) {
-      const [at, id] = o3.after.split("|");
+      const [at2, id] = o3.after.split("|");
       where.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
-      binds.push(at, at, id ?? "");
+      binds.push(at2, at2, id ?? "");
     }
   } else if (o3.after) {
     where.push("id > ?");
@@ -17262,9 +17362,91 @@ async function serveShare(env, token) {
     "SELECT v.name, v.content_type, v.size, v.object_key FROM approval_shares s JOIN item_approvals a ON a.id = s.approval_id AND a.state = 'active' JOIN file_versions v ON v.file_id = s.file_id AND v.version = s.version WHERE s.approval_id = ? AND s.file_id = ? AND s.version = ?"
   ).bind(t4.approvalId, t4.fileId, t4.version).first();
   if (!v) return NOT_FOUND();
-  const obj3 = await env.FILES.get(v.object_key);
-  if (!obj3) return NOT_FOUND();
-  return new Response(obj3.body, { headers: { ...fileHeaders({ name: v.name, contentType: v.content_type, size: v.size }), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  const obj4 = await env.FILES.get(v.object_key);
+  if (!obj4) return NOT_FOUND();
+  return new Response(obj4.body, { headers: { ...fileHeaders({ name: v.name, contentType: v.content_type, size: v.size }), "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
+// contract/v0/internal.ts
+var TEAM_ROLES = ["owner", "marketer", "staff"];
+var TEAM_ADDRESSES_MAX = 20;
+var TEAM_RECIPIENTS_MAX = 50;
+var INTERNAL_PER_ITEM_DAILY = 100;
+var INTERNAL_EMAILS_PER_ITEM_DAILY = 200;
+var VISITOR_LINE = "Parts of this message were typed by a website visitor.";
+function eventMayCarryVisitorText(type) {
+  return !/^(crm\.contact|email)\./.test(type);
+}
+function usesEventFields(t4) {
+  return [t4.subject, t4.text].some((s3) => [...s3.matchAll(INTERNAL_PLACEHOLDER)].some((m) => m[1].startsWith("event.")));
+}
+var INTERNAL_SUBJECT_MAX = 200;
+var INTERNAL_TEXT_MAX = 1e4;
+var VALUE_MAX2 = 1e3;
+var ADDRESS2 = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+var INTERNAL_PLACEHOLDER = /\{\{\s*(event(?:\.[A-Za-z_][A-Za-z0-9_-]{0,63}){1,3}|contact\.(?:name|email|phone))\s*(?:\|([^{}|\r\n]{0,40}))?\}\}/g;
+var obj2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+function teamOf(v) {
+  const shape = 'the team must be { "addresses": [email addresses], "roles": ["owner", "marketer", "staff"] }, with at least one address or role';
+  if (!obj2(v)) return shape;
+  const extra = Object.keys(v).filter((k2) => k2 !== "addresses" && k2 !== "roles");
+  if (extra.length) return `${shape}; unexpected ${extra.map((k2) => JSON.stringify(k2.slice(0, 40))).join(", ")}`;
+  const rawA = v.addresses ?? [];
+  const rawR = v.roles ?? [];
+  if (!Array.isArray(rawA) || !Array.isArray(rawR)) return shape;
+  if (rawA.length > TEAM_ADDRESSES_MAX) return `the team names ${rawA.length} addresses; the most is ${TEAM_ADDRESSES_MAX}`;
+  const addresses = [];
+  for (const a2 of rawA) {
+    if (typeof a2 !== "string" || hasHidden(a2) || !ADDRESS2.test(a2.trim())) return `${JSON.stringify(String(a2).slice(0, 80))} is not a plain email address, such as team@example.com`;
+    const n3 = a2.trim().toLowerCase();
+    if (!addresses.includes(n3)) addresses.push(n3);
+  }
+  const roles = [];
+  for (const r3 of rawR) {
+    if (!TEAM_ROLES.includes(r3)) return `${JSON.stringify(String(r3).slice(0, 40))} is not a role; the roles are owner, marketer and staff`;
+    if (!roles.includes(r3)) roles.push(r3);
+  }
+  if (addresses.length === 0 && roles.length === 0) return shape;
+  return { addresses, roles };
+}
+function templateProblem(subject, text2) {
+  if (typeof subject !== "string" || subject.trim() === "" || subject.length > INTERNAL_SUBJECT_MAX) return `the subject must be 1 to ${INTERNAL_SUBJECT_MAX} characters`;
+  if (hasHidden(subject)) return "the subject must be one line with no hidden or control characters";
+  if (typeof text2 !== "string" || text2.trim() === "" || text2.length > INTERNAL_TEXT_MAX) return `the text must be 1 to ${INTERNAL_TEXT_MAX.toLocaleString("en-US")} characters`;
+  if (hasHidden(text2.replace(/\r?\n/g, ""))) return "the text may hold line breaks but no other hidden or control characters";
+  for (const [part, t4] of [["subject", subject], ["text", text2]]) {
+    if (t4.replace(INTERNAL_PLACEHOLDER, "").includes("{{")) return `the ${part} has a placeholder opensignoff does not know: use {{event.<name>}} (up to three names, such as {{event.answers.message}}), {{contact.name}}, {{contact.email}} or {{contact.phone}}, each with an optional fallback such as {{contact.name|someone}}`;
+  }
+  return null;
+}
+function asText(v, oneLine) {
+  const scalar2 = (x2) => typeof x2 === "string" || typeof x2 === "boolean" || typeof x2 === "number" && Number.isFinite(x2);
+  const raw = scalar2(v) ? String(v) : Array.isArray(v) && v.every(scalar2) ? v.map(String).join(", ") : "";
+  const hidden = new RegExp(HIDDEN_CLASS, "gu");
+  const s3 = raw.replace(/\r\n?/g, "\n").replace(hidden, (ch) => ch === "\n" ? oneLine ? " " : "\n" : ch === "	" ? " " : "").slice(0, VALUE_MAX2);
+  return oneLine ? s3.replace(/\s+/g, " ").trim() : s3.trim();
+}
+function at(payload, path) {
+  let v = payload;
+  for (const p of path) {
+    if (!obj2(v) || !Object.hasOwn(v, p)) return void 0;
+    v = v[p];
+  }
+  return v;
+}
+function renderInternal(t4, payload, contact2, visitor = false) {
+  const fill = (s3, oneLine) => s3.replace(INTERNAL_PLACEHOLDER, (_m, which, fallback) => {
+    const v = which.startsWith("contact.") ? contact2 ? contact2[which.slice(8)] : null : at(payload, which.split(".").slice(1));
+    return asText(v, oneLine) || asText(fallback ?? "", oneLine);
+  });
+  const subject = fill(t4.subject, true).replace(/\s+/g, " ").trim().slice(0, INTERNAL_SUBJECT_MAX).trim();
+  const text2 = fill(t4.text, false).slice(0, INTERNAL_TEXT_MAX);
+  return { subject: subject || "A notice from your workspace", text: visitor ? `${text2.trimEnd()}
+
+${VISITOR_LINE}` : text2 };
+}
+function internalCardText(perDay = INTERNAL_PER_ITEM_DAILY) {
+  return `This email goes only to your own team: the addresses and roles shown here, never to contacts and never to an address that an event or the plugin gives. It is not marketing, so it needs no consent and carries no unsubscribe link. Each time the trigger fires, opensignoff fills in the subject and text from the event as plain text and sends it, at most ${perDay} times a day for this item; a role means each active user who has it when the email goes. Any change to the item ends this approval.`;
 }
 
 // worker/kernel/mcp-shared.ts
@@ -17579,7 +17761,8 @@ async function requestSender(env, input2, userId) {
 // worker/kernel/sends.ts
 var SEND_SCOPE = "gate.send";
 var SHARE_SCOPE = "gate.share";
-var ITEM_SCOPES = [SEND_SCOPE, SHARE_SCOPE];
+var INTERNAL_SCOPE = "gate.internal";
+var ITEM_SCOPES = [SEND_SCOPE, SHARE_SCOPE, INTERNAL_SCOPE];
 var isItemScope = (scope) => ITEM_SCOPES.includes(scope);
 var SUBJECT_MAX2 = 200;
 var HTML_MAX2 = 5e5;
@@ -17675,6 +17858,7 @@ async function askItem(env, plugin, input2, runBy) {
   const ap = kind.approval;
   if (ap.share !== void 0) return askShare(env, item, kind, m, runBy);
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) bad10(`plugin ${owner} does not hold gate.send`);
+  if (ap.purpose === "internal") return askInternal(env, item, kind, m, runBy);
   let sender = null;
   try {
     sender = await senderForAsk(env, ap.sender, ap.sender !== void 0 ? item.data[ap.sender] : void 0, item);
@@ -17813,6 +17997,55 @@ async function askShare(env, item, kind, m, runBy) {
   ]);
   return ticket;
 }
+async function roleHolders(env, roles) {
+  if (roles.length === 0) return [];
+  const db = await database(env);
+  return (await db.prepare("SELECT id, role, name, email FROM users WHERE role IN (SELECT value FROM json_each(?)) AND pw_hash IS NOT NULL AND disabled_at IS NULL ORDER BY role, created_at, id").bind(JSON.stringify(roles)).all()).results;
+}
+async function askInternal(env, item, kind, m, runBy) {
+  const owner = kind.owner;
+  const ap = kind.approval;
+  if (!ap.on || ap.team === void 0) bad10(`${kind.name} is internal but names no trigger or team field`);
+  const team = teamOf(item.data[ap.team]);
+  if (typeof team === "string") bad10(`the team field ${ap.team}: ${team}. Nothing was queued.`);
+  const template = { subject: item.data.subject, text: item.data.text };
+  const wrong = templateProblem(template.subject, template.text);
+  if (wrong) bad10(`${wrong}. Nothing was queued.`);
+  let sender = null;
+  try {
+    sender = await senderForAsk(env, ap.sender, ap.sender !== void 0 ? item.data[ap.sender] : void 0, item);
+  } catch (err2) {
+    if (err2 instanceof SenderInputError) bad10(err2.message);
+    throw err2;
+  }
+  const problem = await emailProblem(env, sender);
+  if (problem) bad10(`${problem} Nothing was queued.`);
+  const on = await frozenOn(env, owner, m, ap.on, item.data[triggerField(ap.on)]);
+  const t4 = team;
+  const members = (await roleHolders(env, t4.roles)).map((u2) => ({ role: u2.role, name: u2.name, email: u2.email }));
+  const frozen = { team: t4, template };
+  const request = {
+    kind: "internal",
+    item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
+    digest: await itemDigest(item),
+    purpose: "internal",
+    on,
+    fields: ap.card.fields.map((n3) => kind.fields.find((f3) => f3.name === n3)).filter((f3) => !!f3).map((f3) => ({ name: f3.name, title: f3.title, type: f3.type, value: item.data[f3.name] ?? null })),
+    team: t4,
+    members,
+    template: frozen.template,
+    perDay: INTERNAL_PER_ITEM_DAILY,
+    business: await businessNow(env),
+    sender,
+    files: []
+  };
+  const who = [...t4.addresses, ...t4.roles.map((r3) => `every ${r3}`)];
+  const title = `${kind.title} "${item.name}": an email to your team (${who.slice(0, 3).join(", ")}${who.length > 3 ? ` and ${who.length - 3} more` : ""}) each time ${triggerText(on)}`;
+  const ticket = await queueSend(env, { plugin: owner, scope: INTERNAL_SCOPE, title: title.slice(0, 200), request, runBy });
+  const db = await database(env);
+  await db.prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, on_trigger, business, sender, recipients, team, state, created_at) VALUES (?, ?, ?, ?, ?, 'internal', ?, ?, ?, ?, ?, 'pending', ?)").bind(ticket.approvalId, item.id, kind.name, owner, request.digest, JSON.stringify(on), JSON.stringify(request.business), JSON.stringify(sender), t4.addresses.length, JSON.stringify(frozen), (/* @__PURE__ */ new Date()).toISOString()).run();
+  return ticket;
+}
 var isShareKind = (m, kind) => !!(m?.store?.kinds ?? []).find((k2) => `${m.name}.${k2.name}` === kind)?.approval?.share;
 async function shareLinkFor(env, plugin, itemId, fileId, nowMs = Date.now()) {
   if (typeof fileId !== "string" || fileId === "") bad10("give the id of one of the item's files: GATE.shareLink(item, fileId)");
@@ -17888,9 +18121,10 @@ async function performItemApproval(env, a2) {
   const req = a2.request;
   const row = await approvalRow(env, a2.approvalId);
   if (!row || row.state !== "pending") return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
-  if (!await stillGranted(env, a2.plugin, a2.scope)) {
-    await endApprovals(env, { id: a2.approvalId }, "withdrawn", `Plugin ${a2.plugin} no longer holds ${a2.scope}.`);
-    return failed2(`Plugin ${a2.plugin} no longer holds ${a2.scope}, so ${share ? "no file will be shared" : "nothing will be sent"}.`);
+  const held = a2.scope === INTERNAL_SCOPE ? SEND_SCOPE : a2.scope;
+  if (!await stillGranted(env, a2.plugin, held)) {
+    await endApprovals(env, { id: a2.approvalId }, "withdrawn", `Plugin ${a2.plugin} no longer holds ${held}.`);
+    return failed2(`Plugin ${a2.plugin} no longer holds ${held}, so ${share ? "no file will be shared" : "nothing will be sent"}.`);
   }
   const item = await getThing(env, req.item.id);
   if (!item || await itemDigest(item) !== row.digest) {
@@ -17914,10 +18148,10 @@ async function performItemApproval(env, a2) {
     return failed2(why);
   }
   const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
   const [, r3] = await db.batch([
-    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at, row.item_id, row.id),
-    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id)
+    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at2, row.item_id, row.id),
+    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at2, row.id)
   ]);
   if ((r3.meta.changes ?? 0) === 0) return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
   const lost = await missingFiles(env, req.files);
@@ -17927,6 +18161,7 @@ async function performItemApproval(env, a2) {
     return failed2(why);
   }
   await publishFiles(env, req.files);
+  if (row.purpose === "internal") return { ok: true, item: row.item_id, on: frozenTrigger(row), note: "Approved. opensignoff now emails the team on the card each time the trigger fires." };
   return { ok: true, item: row.item_id, recipients: row.recipients, ...row.on_trigger ? { on: frozenTrigger(row) } : {}, note: "Approved. The plugin now sends under it; each email is checked for each person when it goes." };
 }
 async function activateShare(env, row, files) {
@@ -17937,10 +18172,10 @@ async function activateShare(env, row, files) {
     return failed2(why);
   }
   const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
   const [, r3] = await db.batch([
-    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at, row.item_id, row.id),
-    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at, row.id)
+    db.prepare("UPDATE item_approvals SET state = 'replaced', reason = 'A newer approval of the same item took over.', ended_at = ? WHERE item_id = ? AND state = 'active' AND id <> ?").bind(at2, row.item_id, row.id),
+    db.prepare("UPDATE item_approvals SET state = 'active', approved_at = ? WHERE id = ? AND state = 'pending'").bind(at2, row.id)
   ]);
   if ((r3.meta.changes ?? 0) === 0) return failed2("This approval is no longer waiting for sign-off, so it was not made active.");
   const lost = await missingFiles(env, files);
@@ -17971,7 +18206,7 @@ async function activeApprovalsOf(env, plugin) {
 async function endApprovalsOf(env, plugin) {
   await endApprovals(env, { plugin }, "withdrawn", `Plugin ${plugin} was uninstalled. Nothing more is sent.`);
 }
-var OPEN_COLUMNS = "kind, on_trigger, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = item_approvals.id) AS share";
+var OPEN_COLUMNS = "kind, on_trigger, purpose, EXISTS (SELECT 1 FROM approval_shares s WHERE s.approval_id = item_approvals.id) AS share";
 function approvalEndReason(plugin, m, row) {
   if (row.share) {
     if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) return `Plugin ${plugin} no longer holds gate.share, so no more links are given under it.`;
@@ -17981,6 +18216,7 @@ function approvalEndReason(plugin, m, row) {
   if (!m || !effectiveScopes(m.scopes).includes(SEND_SCOPE)) return `Plugin ${plugin} no longer holds gate.send, so nothing more is sent under it.`;
   const k2 = (m.store?.kinds ?? []).find((x2) => `${plugin}.${x2.name}` === row.kind && x2.approval && !x2.approval.share);
   if (!k2) return `Plugin ${plugin} no longer declares ${row.kind} with approval, so nothing more is sent under it.`;
+  if (row.purpose === "internal" !== (k2.approval.purpose === "internal")) return `Plugin ${plugin} changed whether ${row.kind} tells your team or emails contacts, so nothing more is sent under it.`;
   if (row.on_trigger) {
     const ev = JSON.parse(row.on_trigger).event;
     if (!k2.approval.on || !triggerAllows(k2.approval.on, ev)) return `Plugin ${plugin} no longer declares ${ev} as a trigger for ${row.kind}, so nothing more is sent under it.`;
@@ -18008,7 +18244,7 @@ async function standingOf(env, approvalId) {
   const row = await approvalRow(env, approvalId);
   if (!row) return null;
   const db = await database(env);
-  const n3 = await db.prepare("SELECT (SELECT COUNT(*) FROM sends WHERE approval_id = ? AND status = 'sent') AS n, (SELECT COALESCE(SUM(links), 0) FROM approval_shares WHERE approval_id = ?) AS links").bind(approvalId, approvalId).first();
+  const n3 = await db.prepare("SELECT (SELECT COUNT(*) FROM sends WHERE approval_id = ? AND status = 'sent') + (SELECT COUNT(*) FROM team_sends WHERE approval_id = ? AND status = 'sent') AS n, (SELECT COALESCE(SUM(links), 0) FROM approval_shares WHERE approval_id = ?) AS links").bind(approvalId, approvalId, approvalId).first();
   return { state: row.state, reason: row.reason, sent: n3?.n ?? 0, links: n3?.links ?? 0 };
 }
 async function standingsOf(env, approvalIds) {
@@ -18018,7 +18254,7 @@ async function standingsOf(env, approvalIds) {
   const ids = JSON.stringify([...new Set(approvalIds)]);
   const [rows, sent] = await Promise.all([
     db.prepare("SELECT id, state, reason FROM item_approvals WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all(),
-    db.prepare("SELECT approval_id, COUNT(*) AS n FROM sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent' GROUP BY approval_id").bind(ids).all()
+    db.prepare("SELECT approval_id, COUNT(*) AS n FROM (SELECT approval_id FROM sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent' UNION ALL SELECT approval_id FROM team_sends WHERE approval_id IN (SELECT value FROM json_each(?)) AND status = 'sent') GROUP BY approval_id").bind(ids, ids).all()
   ]);
   const counts3 = new Map(sent.results.map((r3) => [r3.approval_id, r3.n]));
   for (const r3 of rows.results) out.set(r3.id, { state: r3.state, reason: r3.reason, sent: counts3.get(r3.id) ?? 0 });
@@ -18031,7 +18267,7 @@ async function itemStatus(env, plugin, itemId) {
   if (!row) return null;
   if (await db.prepare("SELECT 1 FROM approval_shares WHERE approval_id = ? LIMIT 1").bind(row.id).first()) return shareStatus(env, row);
   const unsent = row.on_trigger ? [] : (await db.prepare(`SELECT a.contact_id AS id FROM item_audience a WHERE a.approval_id = ? AND NOT EXISTS (SELECT 1 FROM sends s WHERE s.once_key = ? || '|' || a.contact_id AND s.status IN (${ONCE_STATUSES})) ORDER BY a.contact_id`).bind(row.id, itemId).all()).results.map((r3) => r3.id);
-  const sent = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE item_id = ? AND status = 'sent'").bind(itemId).first();
+  const sent = await db.prepare(`SELECT COUNT(*) AS n FROM ${row.purpose === "internal" ? "team_sends" : "sends"} WHERE item_id = ? AND status = 'sent'`).bind(itemId).first();
   return { approvalId: row.id, state: row.state, purpose: row.purpose, on: frozenTrigger(row), recipients: row.recipients, unsent, sent: sent?.n ?? 0, from: frozenSender(row)?.address ?? null };
 }
 async function sendUnder(env, plugin, input2, cause) {
@@ -18060,6 +18296,7 @@ async function sendUnder(env, plugin, input2, cause) {
   }
   if (!await stillGranted(env, plugin)) bad10(`plugin ${plugin} no longer holds gate.send`);
   if (row.flow) bad10("this item is a flow: the kernel sends each of its emails at its step, exactly as the card showed them, and the plugin sends nothing under it");
+  if (row.purpose === "internal") bad10("this item tells your team: the kernel emails the team its card shows each time its trigger fires, and the plugin sends nothing under it");
   if (purpose !== void 0 && purpose !== row.purpose) bad10(`this item was approved as ${row.purpose} email; purpose must be ${row.purpose} or left out`);
   const sender = frozenSender(row);
   if (from !== void 0 && (typeof from !== "string" || !sender || from.trim().toLowerCase() !== sender.address.toLowerCase())) {
@@ -18506,24 +18743,24 @@ var PartWriter = class {
   }
   bytes() {
     const out = new Uint8Array(this.size);
-    let at = 0;
-    for (const c2 of this.#chunks) out.set(c2, at), at += c2.length;
+    let at2 = 0;
+    for (const c2 of this.#chunks) out.set(c2, at2), at2 += c2.length;
     return out;
   }
 };
 function* readRecords(plain2) {
   const view = new DataView(plain2.buffer, plain2.byteOffset, plain2.byteLength);
-  let at = 0;
-  while (at < plain2.length) {
-    if (at + 4 > plain2.length) throw new Error("a part ends inside a record");
-    const hl = view.getUint32(at);
-    const header = JSON.parse(dec.decode(plain2.subarray(at + 4, at + 4 + hl)));
-    at += 4 + hl;
-    if (at + 4 > plain2.length) throw new Error("a part ends inside a record");
-    const bl = view.getUint32(at);
-    const body = plain2.subarray(at + 4, at + 4 + bl);
+  let at2 = 0;
+  while (at2 < plain2.length) {
+    if (at2 + 4 > plain2.length) throw new Error("a part ends inside a record");
+    const hl = view.getUint32(at2);
+    const header = JSON.parse(dec.decode(plain2.subarray(at2 + 4, at2 + 4 + hl)));
+    at2 += 4 + hl;
+    if (at2 + 4 > plain2.length) throw new Error("a part ends inside a record");
+    const bl = view.getUint32(at2);
+    const body = plain2.subarray(at2 + 4, at2 + 4 + bl);
     if (body.length !== bl) throw new Error("a part ends inside a record");
-    at += 4 + bl;
+    at2 += 4 + bl;
     yield { header, body };
   }
 }
@@ -18548,9 +18785,9 @@ function scheduleProblem(s3) {
   }
   return null;
 }
-function zoned(at, timeZone) {
+function zoned(at2, timeZone) {
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short" }).formatToParts(new Date(at)).map((p) => [p.type, p.value])
+    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", weekday: "short" }).formatToParts(new Date(at2)).map((p) => [p.type, p.value])
   );
   const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
   return { y: +parts.year, m: +parts.month, d: +parts.day, hh: +parts.hour % 24, mm: +parts.minute, wd };
@@ -18571,8 +18808,8 @@ function lastDue(s3, now) {
     const z = zoned(now - back * 864e5, s3.timeZone);
     if (s3.frequency === "weekly" && z.wd !== s3.day) continue;
     if (s3.frequency === "monthly" && z.d !== s3.day) continue;
-    const at = instant(z.y, z.m, z.d, hh, mm, s3.timeZone);
-    if (at <= now) return at;
+    const at2 = instant(z.y, z.m, z.d, hh, mm, s3.timeZone);
+    if (at2 <= now) return at2;
   }
   return 0;
 }
@@ -18636,6 +18873,7 @@ var BACKED_UP_TABLES = [
   "item_approvals",
   "item_audience",
   "sends",
+  "team_sends",
   "email_sender",
   "sender_identities",
   "sending_settings",
@@ -19350,17 +19588,17 @@ async function nextRecords(env, c2, tallies, writer) {
       return void Object.assign(c2, { lastFile: c2.file, file: null, offset: 0 });
     }
     const section = `file:${f3.file_id}:${f3.version}`;
-    const obj3 = env.FILES ? await env.FILES.get(f3.object_key, { range: { offset: c2.offset ?? 0, length: FILE_SLICE } }) : null;
-    const total = obj3?.size ?? 0;
-    const bytes = obj3 ? new Uint8Array(await obj3.arrayBuffer()) : new Uint8Array(0);
-    if (obj3 && (bytes.length > 0 || total === 0)) {
+    const obj4 = env.FILES ? await env.FILES.get(f3.object_key, { range: { offset: c2.offset ?? 0, length: FILE_SLICE } }) : null;
+    const total = obj4?.size ?? 0;
+    const bytes = obj4 ? new Uint8Array(await obj4.arrayBuffer()) : new Uint8Array(0);
+    if (obj4 && (bytes.length > 0 || total === 0)) {
       writer.add({ t: "file", s: section, fileId: f3.file_id, version: f3.version, key: f3.object_key, offset: c2.offset ?? 0, total }, bytes);
       tallies[section] = addTally(tallies[section], [sliceHash(c2.offset ?? 0, bytes)], bytes.length);
     } else {
       tallies[section] = { rows: 0, sum: "0", bytes: 0, missing: true };
     }
     const next2 = (c2.offset ?? 0) + bytes.length;
-    if (!obj3 || next2 >= total) Object.assign(c2, { lastFile: c2.file, file: null, offset: 0 });
+    if (!obj4 || next2 >= total) Object.assign(c2, { lastFile: c2.file, file: null, offset: 0 });
     else c2.offset = next2;
     return;
   }
@@ -19496,9 +19734,9 @@ async function verifyStep(w, selfCheck) {
 async function dryRunStep(w) {
   await verifyStep(w, false);
 }
-async function applyRetention(env, at) {
+async function applyRetention(env, at2) {
   const s3 = await settingsRow(env);
-  const place = at ?? await approvedPlace(env);
+  const place = at2 ?? await approvedPlace(env);
   const db = await database(env);
   const kept = (await db.prepare("SELECT id, created_at, verified FROM backups WHERE state = 'kept' AND destination = ?").bind(placeIdentity(place)).all()).results;
   const newestGood = kept.filter((b3) => b3.verified === 1).sort((a2, b3) => a2.created_at < b3.created_at ? 1 : -1)[0]?.id;
@@ -19509,24 +19747,24 @@ async function applyRetention(env, at) {
   return gone;
 }
 function settle(table, cols, row) {
-  const at = (c2) => cols.indexOf(c2);
+  const at2 = (c2) => cols.indexOf(c2);
   const r3 = [...row];
-  if (table === "sends" && ["queued", "sending"].includes(r3[at("status")])) {
-    r3[at("status")] = "cancelled";
-    r3[at("reason")] = RESTORED;
-    r3[at("lease")] = null;
-  } else if (table === "flow_runs" && ["running", "waiting"].includes(r3[at("state")])) {
-    r3[at("state")] = "exited";
-    r3[at("reason")] = RESTORED;
-  } else if (table === "item_approvals" && r3[at("state")] === "pending") {
-    r3[at("state")] = "withdrawn";
-    r3[at("reason")] = RESTORED;
-  } else if (table === "approvals" && r3[at("state")] === "pending") {
-    r3[at("state")] = "withdrawn";
-    r3[at("withdrawn_reason")] = RESTORED;
-  } else if (table === "activity" && ["queued", "running"].includes(r3[at("state")])) {
-    r3[at("state")] = "failed";
-    r3[at("message")] = RESTORED;
+  if (table === "sends" && ["queued", "sending"].includes(r3[at2("status")])) {
+    r3[at2("status")] = "cancelled";
+    r3[at2("reason")] = RESTORED;
+    r3[at2("lease")] = null;
+  } else if (table === "flow_runs" && ["running", "waiting"].includes(r3[at2("state")])) {
+    r3[at2("state")] = "exited";
+    r3[at2("reason")] = RESTORED;
+  } else if (table === "item_approvals" && r3[at2("state")] === "pending") {
+    r3[at2("state")] = "withdrawn";
+    r3[at2("reason")] = RESTORED;
+  } else if (table === "approvals" && r3[at2("state")] === "pending") {
+    r3[at2("state")] = "withdrawn";
+    r3[at2("withdrawn_reason")] = RESTORED;
+  } else if (table === "activity" && ["queued", "running"].includes(r3[at2("state")])) {
+    r3[at2("state")] = "failed";
+    r3[at2("message")] = RESTORED;
   }
   return r3;
 }
@@ -19594,12 +19832,12 @@ function stripUser(cols, row) {
 async function keepLogin(w, db, cols, rows) {
   const k2 = w.cursor.keep;
   if (!k2) return [];
-  const at = rows.findIndex((r3) => String(r3[cols.indexOf("email")] ?? "").toLowerCase() === k2.email.toLowerCase());
-  if (at < 0) return [];
+  const at2 = rows.findIndex((r3) => String(r3[cols.indexOf("email")] ?? "").toLowerCase() === k2.email.toLowerCase());
+  if (at2 < 0) return [];
   const kept = await db.prepare("SELECT * FROM users WHERE id = ?").bind(k2.id).first();
   if (!kept) return [];
-  if (rows[at][cols.indexOf("id")] === k2.id) return [];
-  rows[at] = rows[at].map((c2, i4) => {
+  if (rows[at2][cols.indexOf("id")] === k2.id) return [];
+  rows[at2] = rows[at2].map((c2, i4) => {
     const name = cols[i4];
     if (USER_SECRETS.includes(name)) return cellOf(kept[name]);
     if (name === "role") return "owner";
@@ -19698,8 +19936,8 @@ async function loadPart(w, plain2, skip, part, absent = () => false) {
       if (table === "users") statements.push(...await keepLogin(w, db, header.cols, rows));
       if (table === "file_versions") {
         const [fi, vi, mi] = ["file_id", "version", "missing_since"].map((c2) => header.cols.indexOf(c2));
-        const at = (/* @__PURE__ */ new Date()).toISOString();
-        if (mi >= 0) rows = rows.map((r3) => absent(r3[fi], r3[vi]) && r3[mi] === null ? r3.map((c2, i4) => i4 === mi ? at : c2) : r3);
+        const at2 = (/* @__PURE__ */ new Date()).toISOString();
+        if (mi >= 0) rows = rows.map((r3) => absent(r3[fi], r3[vi]) && r3[mi] === null ? r3.map((c2, i4) => i4 === mi ? at2 : c2) : r3);
       }
       if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r3) => !skip.has(r3[header.cols.indexOf("name")]));
       expect2(header.s, table === "users" ? rows.map((r3) => stripUser(header.cols, r3)) : rows);
@@ -19850,11 +20088,11 @@ function sleepFromMs(raw, now = Date.now()) {
   if (d !== null) return Math.min(MAX_WAIT_MS, d);
   const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw);
   if (!m) return null;
-  const at = Date.parse(raw);
-  if (!Number.isFinite(at)) return null;
+  const at2 = Date.parse(raw);
+  if (!Number.isFinite(at2)) return null;
   const offsetMs = m[4] === "Z" ? 0 : (m[5] === "-" ? -1 : 1) * (Number(m[6]) * 60 + Number(m[7])) * 6e4;
-  if (new Date(at + offsetMs).toISOString().slice(0, 16) !== m[1]) return null;
-  return Math.max(1e3, Math.min(MAX_WAIT_MS, at - now));
+  if (new Date(at2 + offsetMs).toISOString().slice(0, 16) !== m[1]) return null;
+  return Math.max(1e3, Math.min(MAX_WAIT_MS, at2 - now));
 }
 function sleepFromProblem(steps, input2) {
   for (let i4 = 0; i4 < steps.length; i4++) {
@@ -19893,7 +20131,7 @@ function parseField(text2, f3) {
   }
   return out;
 }
-function cronMatches(schedule, at) {
+function cronMatches(schedule, at2) {
   const parts = schedule.trim().split(/\s+/);
   if (parts.length !== 5) return false;
   const sets = parts.map((p, i4) => parseField(p, FIELDS[i4]));
@@ -19902,8 +20140,8 @@ function cronMatches(schedule, at) {
   if (dow.has(7)) dow.add(0);
   const domStar = parts[2] === "*";
   const dowStar = parts[4] === "*";
-  const dayOk = domStar && dowStar ? true : domStar ? dow.has(at.getUTCDay()) : dowStar ? dom.has(at.getUTCDate()) : dom.has(at.getUTCDate()) || dow.has(at.getUTCDay());
-  return min.has(at.getUTCMinutes()) && hour.has(at.getUTCHours()) && mon.has(at.getUTCMonth() + 1) && dayOk;
+  const dayOk = domStar && dowStar ? true : domStar ? dow.has(at2.getUTCDay()) : dowStar ? dom.has(at2.getUTCDate()) : dom.has(at2.getUTCDate()) || dow.has(at2.getUTCDay());
+  return min.has(at2.getUTCMinutes()) && hour.has(at2.getUTCHours()) && mon.has(at2.getUTCMonth() + 1) && dayOk;
 }
 function isWaitTimeout(err2) {
   const e3 = err2;
@@ -20158,6 +20396,8 @@ var INBOUND_TIMEOUT_MS = 1e4;
 var MAX_KEYS = 20;
 var MAX_ORIGINS = 10;
 var LABEL_MAX_CHARS = 60;
+var CALL_TOKEN_MAX_AGE_MS = 2 * 36e5;
+var TOKEN_PATH = "/_os/h/_token/";
 var TARGET2 = new RegExp(`^/_os/h/([a-z][a-z0-9-]{1,39})(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,${PATH_MAX_CHARS}})?$`);
 function inboundTarget(rawPath) {
   const m = TARGET2.exec(rawPath);
@@ -20175,7 +20415,14 @@ var REFUSALS2 = {
   in_progress: 409,
   bad_gateway: 502,
   gateway_timeout: 504,
-  unavailable: 503
+  unavailable: 503,
+  // Issue #368: a public call's token and honeypot.
+  "token.missing": 400,
+  "token.invalid": 400,
+  "token.expired": 400,
+  "token.too_fast": 400,
+  "token.honeypot": 400,
+  "token.used": 409
 };
 function refuse3(code, headers = {}) {
   return new Response(JSON.stringify({ error: code }), { status: REFUSALS2[code], headers: { ...JSON_HEADERS, ...headers } });
@@ -20197,7 +20444,12 @@ var INBOUND_LIMITS = {
   sameDeployMinute: { lim: 300, windowSec: 60 },
   sameDeployDay: { lim: 2e4, windowSec: 86400 },
   sameDeployVisitorMinute: { lim: 10, windowSec: 60 },
-  deployDay: { lim: 2e4, windowSec: 86400 }
+  deployDay: { lim: 2e4, windowSec: 86400 },
+  // Issue #368: tokens for public calls (GET /_os/h/_token/...), per
+  // client (or the no-IP bucket) and per plugin.
+  tokenClientMinute: { lim: 30, windowSec: 60 },
+  tokenNoIpMinute: { lim: 30, windowSec: 60 },
+  tokenDay: { lim: 5e3, windowSec: 86400 }
 };
 var INBOUND_DEPLOY_KEY = "hdd:all";
 function inboundLimits(env) {
@@ -20273,9 +20525,9 @@ async function createKey2(env, plugin, label, by) {
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((b3) => b3.toString(16).padStart(2, "0")).join("");
   const secret = b64url2(crypto.getRandomValues(new Uint8Array(32)));
   await putSecret(env, VAULT_OWNER2, vaultName2(plugin, id), secret, by);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO inbound_keys (id, plugin, label, created_at, created_by, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(id, plugin, label, at, by.userId).run();
-  return { key: { id, label, createdAt: at, createdBy: by.userId, lastUsedAt: null }, secret: `osk_${id}_${secret}` };
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
+  await db.prepare("INSERT INTO inbound_keys (id, plugin, label, created_at, created_by, last_used_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(id, plugin, label, at2, by.userId).run();
+  return { key: { id, label, createdAt: at2, createdBy: by.userId, lastUsedAt: null }, secret: `osk_${id}_${secret}` };
 }
 async function revokeKey(env, plugin, id) {
   const db = await database(env);
@@ -20325,9 +20577,9 @@ async function setPublic(env, plugin, enabled, origins, by) {
   const list = [...new Set(origins)];
   if (enabled && list.length === 0) throw new InboundInputError("List at least one origin whose pages may call this plugin without a key.");
   const db = await database(env);
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  await db.prepare("INSERT INTO inbound_public (plugin, enabled, origins, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (plugin) DO UPDATE SET enabled = excluded.enabled, origins = excluded.origins, updated_at = excluded.updated_at, updated_by = excluded.updated_by").bind(plugin, enabled ? 1 : 0, JSON.stringify(list), at, by.userId).run();
-  return { enabled, origins: list, updatedAt: at, updatedBy: by.userId };
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
+  await db.prepare("INSERT INTO inbound_public (plugin, enabled, origins, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (plugin) DO UPDATE SET enabled = excluded.enabled, origins = excluded.origins, updated_at = excluded.updated_at, updated_by = excluded.updated_by").bind(plugin, enabled ? 1 : 0, JSON.stringify(list), at2, by.userId).run();
+  return { enabled, origins: list, updatedAt: at2, updatedBy: by.userId };
 }
 async function forgetInbound(env, plugin) {
   const db = await database(env);
@@ -20403,6 +20655,7 @@ var corsFor = (origin) => ({ "access-control-allow-origin": origin, vary: "Origi
 async function handleInbound(request, env, authorization, opts = {}) {
   const now = opts.now ?? Date.now;
   const url = new URL(request.url);
+  if (url.pathname.startsWith(TOKEN_PATH)) return await tokenEndpoint(request, env, url, now);
   const target = inboundTarget(url.pathname);
   if (!target) return refuse3("not_found");
   const { plugin, path } = target;
@@ -20441,6 +20694,16 @@ async function admitted(request, env, plugin, path, who, cors, now) {
   const method = request.method;
   {
     const db = await database(env);
+    let early = null;
+    if (who.kind === "public") {
+      const query2 = parseQuery(url.search);
+      if (!query2) return refuse3("bad_request", cors);
+      const parsed2 = await parseBody(request);
+      if (!parsed2.ok) return refuse3(parsed2.code, cors);
+      const refused2 = await spendToken(env, db, plugin, path, query2, parsed2, now());
+      if (refused2) return refuse3(refused2, cors);
+      early = { query: query2, parsed: parsed2 };
+    }
     const t4 = now();
     const { limits, timeoutMs, unreachable } = inboundLimits(env);
     const keys = inboundCounterKeys(limits, plugin, who, t4);
@@ -20450,9 +20713,9 @@ async function admitted(request, env, plugin, path, who, cors, now) {
       return new Response(r3.body, { status: r3.status, headers: { ...Object.fromEntries(r3.headers), ...cors } });
     }
     if (who.kind === "key") await db.prepare("UPDATE inbound_keys SET last_used_at = ? WHERE id = ?").bind(new Date(t4).toISOString(), who.keyId).run();
-    const query = parseQuery(url.search);
+    const query = early ? early.query : parseQuery(url.search);
     if (!query) return refuse3("bad_request", cors);
-    const parsed = await parseBody(request);
+    const parsed = early ? early.parsed : await parseBody(request);
     if (!parsed.ok) return refuse3(parsed.code, cors);
     const idem = request.headers.get("idempotency-key");
     if (idem !== null && (who.kind === "public" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse3("bad_request", cors);
@@ -20507,6 +20770,81 @@ async function admitted(request, env, plugin, path, who, cors, now) {
     return refuse3(refusal, cors);
   }
 }
+function takeBotFields(query, body) {
+  const fields2 = body !== null && typeof body === "object" && !Array.isArray(body) ? body : null;
+  const take = (name) => {
+    let v;
+    if (fields2 && Object.hasOwn(fields2, name)) v = fields2[name], delete fields2[name];
+    if (Object.hasOwn(query, name)) v = v ?? query[name], delete query[name];
+    return v;
+  };
+  return { token: take(TOKEN_FIELD), honeypot: take(HONEYPOT_FIELD) };
+}
+async function spendToken(env, db, plugin, path, query, parsed, now) {
+  const { token, honeypot } = takeBotFields(query, parsed.body);
+  if (token === void 0 || token === "" || token === null) return "token.missing";
+  const signed = typeof token === "string" ? await verifyCallToken(env, plugin, path, token) : null;
+  if (!signed) return "token.invalid";
+  const age = now - signed.at;
+  if (age < -6e4) return "token.invalid";
+  if (age > CALL_TOKEN_MAX_AGE_MS) return "token.expired";
+  if (age < MIN_AGE_MS) return "token.too_fast";
+  if (honeypot !== void 0 && honeypot !== null && honeypot !== "" && honeypot !== false) return "token.honeypot";
+  const spent = await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, 0, 1, 1, ?)").bind(`htu:${signed.nonce}`, signed.at + CALL_TOKEN_MAX_AGE_MS + 6e4).run();
+  return spent.meta.changes > 0 ? null : "token.used";
+}
+async function inboundFormToken(env, plugin, path, at2 = Date.now()) {
+  const target = typeof plugin === "string" && typeof path === "string" ? addressOf2(plugin, path) : null;
+  if (!target) throw new Error(`inboundFormToken: "${String(plugin)}" and "${String(path)}" are not a plugin's inbound address`);
+  return signCallToken(env, target.plugin, target.path, at2);
+}
+function addressOf2(plugin, path) {
+  let url;
+  try {
+    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
+  } catch {
+    return null;
+  }
+  const target = inboundTarget(url.pathname);
+  return target && target.plugin === plugin ? { ...target, url } : null;
+}
+async function tokenEndpoint(request, env, url, now) {
+  const target = inboundTarget(`${INBOUND_PATH}${url.pathname.slice(TOKEN_PATH.length)}`);
+  if (!target) return refuse3("not_found");
+  const { plugin, path } = target;
+  try {
+    if (request.method !== "GET" && request.method !== "OPTIONS") return refuse3("method_not_allowed", { allow: "GET, OPTIONS" });
+    const client = await clientOf(env, request);
+    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|token|${client ?? "n"}` })).success) return refuse3("rate_limited", { "retry-after": "60" });
+    if (request.method === "OPTIONS") return await preflight(env, plugin, request);
+    let origin = request.headers.get("origin");
+    if (origin === null) {
+      try {
+        const ref = request.headers.get("referer");
+        origin = ref ? new URL(ref).origin : null;
+      } catch {
+      }
+    }
+    const setting = origin === null ? null : await publicSetting(env, plugin);
+    if (origin === null || !setting?.enabled || !setting.origins.includes(origin)) return refuse3("unauthorized");
+    const cors = corsFor(origin);
+    const db = await database(env);
+    const t4 = now();
+    const { limits } = inboundLimits(env);
+    const k2 = (name, key) => ({ key, lim: limits[name].lim, ...windowOf2(t4, limits[name].windowSec) });
+    const keys = [client === null ? k2("tokenNoIpMinute", `htn:${plugin}`) : k2("tokenClientMinute", `htc:${plugin}:${client}`), k2("tokenDay", `htd:${plugin}`)];
+    const [, counted] = await db.batch(counterStatements(db, keys));
+    if (counted.results.length !== keys.length) {
+      const hit = (await counterRows(db, keys)).filter((r3) => r3.n >= r3.lim);
+      return refuse3("rate_limited", { "retry-after": String(Math.max(1, ...hit.map((r3) => Math.ceil((r3.ends_at - t4) / 1e3)))), ...cors });
+    }
+    const token = await signCallToken(env, plugin, path, t4);
+    return new Response(JSON.stringify({ token, field: TOKEN_FIELD, honeypot: HONEYPOT_FIELD }), { status: 200, headers: { ...JSON_HEADERS, ...cors } });
+  } catch (err2) {
+    console.error(`inbound: ${errorMessage(err2)}`);
+    return refuse3("unavailable");
+  }
+}
 async function callInbound(env, plugin, path, body, options = {}) {
   const res = await sameDeploy(env, plugin, path, body, options);
   const text2 = await res.text();
@@ -20523,14 +20861,9 @@ async function sameDeploy(env, plugin, path, body, options) {
   if (typeof plugin !== "string" || typeof path !== "string") return refuse3("not_found");
   const idem = options.idempotencyKey;
   if (idem !== void 0 && (typeof idem !== "string" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse3("bad_request");
-  let url;
-  try {
-    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
-  } catch {
-    return refuse3("not_found");
-  }
-  const target = inboundTarget(url.pathname);
-  if (!target || target.plugin !== plugin) return refuse3("not_found");
+  const target = addressOf2(plugin, path);
+  if (!target) return refuse3("not_found");
+  const url = target.url;
   const headers = {};
   if (idem !== void 0) headers["idempotency-key"] = idem;
   const hasBody = method === "POST" && body !== void 0 && body !== null;
@@ -20688,15 +21021,7 @@ async function startFlowsFor(env, ev) {
     try {
       const trigger = JSON.parse(r3.on_trigger);
       if (trigger.event !== ev.event.type || ev.event.occurredAt < r3.approved_at) continue;
-      const m = await plugins(env, r3.plugin).manifest();
-      const scopes = m ? effectiveScopes(m.scopes) : [];
-      if (!scopes.includes("gate.send")) continue;
-      if (ev.event.type === "form.sent") {
-        if (ev.causedBy !== r3.plugin && !(scopes.includes("forms.read") && scopes.includes("crm.contacts.read"))) continue;
-      } else {
-        const ownAllowed = ev.causedBy === r3.plugin && holdsOwnScope(scopes, ev.event.type);
-        if (!ownAllowed && !eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s3) => scopes.includes(s3))) continue;
-      }
+      if (!await itemMayFire(env, r3.plugin, ev, installed)) continue;
       contactId = await triggerContact(env, trigger, payload, ev.causedBy);
       if (!contactId) continue;
       const refused2 = lineageRefusal(ev.lineage, r3.item_id, contactId);
@@ -20713,6 +21038,14 @@ async function startFlowsFor(env, ev) {
     }
   }
   return started;
+}
+async function itemMayFire(env, plugin, ev, installed) {
+  const m = await plugins(env, plugin).manifest();
+  const scopes = m ? effectiveScopes(m.scopes) : [];
+  if (!scopes.includes("gate.send")) return false;
+  if (ev.event.type === "form.sent") return ev.causedBy === plugin || scopes.includes("forms.read") && scopes.includes("crm.contacts.read");
+  const ownAllowed = ev.causedBy === plugin && holdsOwnScope(scopes, ev.event.type);
+  return ownAllowed || eventReadScopes(ev.event.type, installed.map((p) => p.manifest)).every((s3) => scopes.includes(s3));
 }
 async function logRefusedStart(env, why, plugin, item, contactId, eventId, type) {
   const message4 = why === "cycle" ? `A flow did not start for a contact: the ${type} event that would start it was caused by this flow's own earlier run or email for the same person, so starting it again would be a loop.` : `A flow did not start for a contact: the ${type} event that would start it comes after ${LINEAGE_MAX} automated runs and emails for the same person in one chain, so it was stopped as a runaway.`;
@@ -20874,6 +21207,123 @@ async function runFlowSteps(env, id, step) {
   return out;
 }
 
+// worker/kernel/internal.ts
+async function log2(env, plugin, kind, message4, data) {
+  try {
+    await pluginLog(env, plugin, kind, message4, data);
+  } catch (err2) {
+    console.error(`could not write the ${kind} log line of ${plugin}: ${errorMessage(err2)}`);
+  }
+}
+async function teamNow(env, frozen) {
+  const all = frozen.team.addresses.map((address) => ({ address, userId: null }));
+  for (const u2 of await roleHolders(env, frozen.team.roles)) {
+    const address = u2.email.trim().toLowerCase();
+    if (!all.some((x2) => x2.address === address)) all.push({ address, userId: u2.id });
+  }
+  return { to: all.slice(0, TEAM_RECIPIENTS_MAX), leftOut: Math.max(0, all.length - TEAM_RECIPIENTS_MAX) };
+}
+async function notifyTeamFor(env, ev) {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT id, item_id, plugin, on_trigger, team, approved_at FROM item_approvals WHERE state = 'active' AND purpose = 'internal' AND team IS NOT NULL AND json_extract(on_trigger, '$.event') = ?").bind(ev.event.type).all()).results;
+  if (rows.length === 0) return 0;
+  const payload = ev.event.payload.value;
+  const installed = await installedPlugins(env);
+  let sent = 0;
+  for (const r3 of rows) {
+    try {
+      const trigger = JSON.parse(r3.on_trigger);
+      if (ev.event.occurredAt < r3.approved_at) continue;
+      if (!await itemMayFire(env, r3.plugin, ev, installed)) continue;
+      const contactId = await triggerContact(env, trigger, payload, ev.causedBy);
+      if (!contactId) continue;
+      sent += await tellTeam(env, r3, trigger, ev, payload, contactId);
+    } catch (err2) {
+      console.error(`could not tell the team under approval ${r3.id}: ${errorMessage(err2)}`);
+      await log2(env, r3.plugin, "internal.failed", "An email to your team could not be sent for an event. The error is in the details.", { item: r3.item_id, approvalId: r3.id, eventId: ev.event.eventId, error: errorMessage(err2).slice(0, 500) });
+    }
+  }
+  return sent;
+}
+async function tellTeam(env, r3, trigger, ev, payload, contactId) {
+  const holds = await approvalHolds(env, r3.id);
+  if ("stop" in holds) {
+    await logOnce(env, r3.plugin, "internal.skipped", `An email to your team was not sent: ${holds.stop}`, { item: r3.item_id, approvalId: r3.id, eventId: ev.event.eventId });
+    return 0;
+  }
+  const frozen = JSON.parse(r3.team);
+  const { to, leftOut } = await teamNow(env, frozen);
+  if (to.length === 0) {
+    await logOnce(env, r3.plugin, "internal.skipped", "An email to your team was not sent: no one holds the roles it names now, and it names no fixed address.", { item: r3.item_id, approvalId: r3.id, eventId: ev.event.eventId });
+    return 0;
+  }
+  const db = await database(env);
+  const now = Date.now();
+  const at2 = new Date(now).toISOString();
+  const day = new Date(utcDay(now)).toISOString();
+  const claims = to.map((x2) => [crypto.randomUUID(), x2.address, x2.userId]);
+  const claimed = (await db.prepare(
+    `INSERT OR IGNORE INTO team_sends (id, approval_id, item_id, plugin, event_id, address, user_id, status, created_at)
+       SELECT json_extract(value, '$[0]'), ?, ?, ?, ?, json_extract(value, '$[1]'), json_extract(value, '$[2]'), 'sending', ? FROM json_each(?)
+       WHERE (SELECT COUNT(DISTINCT event_id) FROM team_sends WHERE item_id = ? AND created_at >= ? AND event_id <> ?) < ?
+         AND (SELECT COUNT(*) FROM team_sends WHERE item_id = ? AND created_at >= ?) + ? <= ?
+       RETURNING id, address`
+  ).bind(r3.id, r3.item_id, r3.plugin, ev.event.eventId, at2, JSON.stringify(claims), r3.item_id, day, ev.event.eventId, INTERNAL_PER_ITEM_DAILY, r3.item_id, day, claims.length, INTERNAL_EMAILS_PER_ITEM_DAILY).all()).results;
+  if (claimed.length === 0) {
+    const seen = await db.prepare("SELECT 1 AS x FROM team_sends WHERE approval_id = ? AND event_id = ? LIMIT 1").bind(r3.id, ev.event.eventId).first();
+    if (!seen) {
+      await logOnce(env, r3.plugin, "internal.limit", `Emails to your team about ${triggerText(trigger)} were not sent for the rest of the day (UTC): this item already told the team about ${INTERNAL_PER_ITEM_DAILY} events or sent ${INTERNAL_EMAILS_PER_ITEM_DAILY} emails today, the most one item may.`, { item: r3.item_id, approvalId: r3.id, day });
+    }
+    return 0;
+  }
+  const settle2 = (id, status2, reason, ref = null) => db.prepare("UPDATE team_sends SET status = ?, reason = ?, provider_ref = ?, at = ? WHERE id = ? AND status = 'sending'").bind(status2, reason, ref, (/* @__PURE__ */ new Date()).toISOString(), id).run();
+  let sent = 0;
+  try {
+    sent = await sendClaimed(env, r3, ev, payload, contactId, frozen, holds.sender, claimed, settle2);
+  } finally {
+    await db.prepare("UPDATE team_sends SET status = 'unknown', reason = ?, at = ? WHERE id IN (SELECT value FROM json_each(?)) AND status = 'sending'").bind("Something broke off before the kernel knew how this email ended, so it may not have been sent. It is not sent again.", (/* @__PURE__ */ new Date()).toISOString(), JSON.stringify(claimed.map((c2) => c2.id))).run().catch((err2) => console.error(`could not settle the team sends of event ${ev.event.eventId}: ${errorMessage(err2)}`));
+  }
+  await log2(env, r3.plugin, "internal.sent", `Told your team (${sent} of ${claimed.length} email${claimed.length === 1 ? "" : "s"} sent) because ${triggerText(trigger)}.${leftOut ? ` ${leftOut} more people were left out: one notice goes to at most ${TEAM_RECIPIENTS_MAX}.` : ""}`, { item: r3.item_id, approvalId: r3.id, eventId: ev.event.eventId, sent, claimed: claimed.length, leftOut });
+  return sent;
+}
+async function sendClaimed(env, r3, ev, payload, contactId, frozen, sender, claimed, settle2) {
+  const contact2 = await getContact(env, contactId);
+  const visitor = usesEventFields(frozen.template) && eventMayCarryVisitorText(ev.event.type);
+  const email = renderInternal(frozen.template, payload, contact2 ? { name: contact2.name?.text ?? null, email: contact2.email, phone: contact2.phone } : null, visitor);
+  const ch = await resolveChannel(env);
+  let sent = 0;
+  for (const c2 of claimed) {
+    if (!ch.ok) {
+      await settle2(c2.id, "skipped", ch.reason);
+      continue;
+    }
+    let slot;
+    try {
+      slot = await takeSendSlot(env, ch.channel);
+    } catch (err2) {
+      if (!(err2 instanceof SendDeferred)) throw err2;
+      await settle2(c2.id, "skipped", `The daily sending limit of ${err2.limit} messages is reached, so this email to your team was not sent.`);
+      continue;
+    }
+    let res;
+    try {
+      res = await ch.channel.send(c2.address, { contactId: "", subject: email.subject, body: email.text }, { approvalId: r3.id, plugin: r3.plugin, purpose: "internal", ...sender ? { sender: { address: sender.address, name: sender.name, replyTo: sender.replyTo } } : {} });
+    } catch (err2) {
+      console.error(`team send ${c2.id}: the channel threw: ${errorMessage(err2)}`);
+      await settle2(c2.id, "unknown", "The send broke off before the kernel knew how it ended, so it may have been sent. It is not sent again.");
+      continue;
+    }
+    if (!res.ok) {
+      await slot.release();
+      await settle2(c2.id, res.suppressed ? "skipped" : "failed", res.reason ?? "The channel did not send it.");
+      continue;
+    }
+    await settle2(c2.id, "sent", null, res.providerRef);
+    sent++;
+  }
+  return sent;
+}
+
 // worker/kernel/workflows.ts
 var ONCE2 = { retries: { limit: 0, delay: 1e3 } };
 var waitMs2 = (until) => Math.max(1e3, Math.min(MAX_WAIT_MS, Date.parse(until) - Date.now()));
@@ -20959,8 +21409,8 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
     const id = event.instanceId;
     const n3 = steps.length;
     const where = (i4) => `Workflow ${workflow}, step ${i4 + 1} of ${n3}`;
-    const log2 = (name, kind, message4, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message4, { instanceId: id, workflow, ...data }));
-    await log2("log start", "workflow.started", `Workflow ${workflow} started with ${n3} steps.`);
+    const log3 = (name, kind, message4, data = {}) => step.do(name, async () => runLog(this.env, plugin, kind, message4, { instanceId: id, workflow, ...data }));
+    await log3("log start", "workflow.started", `Workflow ${workflow} started with ${n3} steps.`);
     let prev = void 0;
     let prevTooLarge = 0;
     for (let i4 = 0; i4 < steps.length; i4++) {
@@ -20969,12 +21419,12 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
       if (blocked !== null) {
         const out = { outcome: "stopped", step: i4, reason: blocked };
         await step.do(`phase ${i4} stopped`, async () => setPhase(this.env, id, "done", out));
-        await log2(`log ${i4} stopped`, "workflow.stopped", `${where(i4)}: stopped, because ${blocked}.`, { step: i4 + 1 });
+        await log3(`log ${i4} stopped`, "workflow.stopped", `${where(i4)}: stopped, because ${blocked}.`, { step: i4 + 1 });
         return out;
       }
       if ("sleep" in s3) {
         await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-        await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${s3.sleep}.`, { step: i4 + 1 });
+        await log3(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${s3.sleep}.`, { step: i4 + 1 });
         await step.sleep(`sleep ${i4}`, testSleepMs(Math.min(MAX_WAIT_MS, parseDuration(s3.sleep) ?? 1e3), this.env));
         continue;
       }
@@ -20982,7 +21432,7 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
         const raw = input2[s3.sleepFrom];
         const ms = await step.do(`wait ${i4}`, async () => sleepFromMs(raw) ?? 1e3);
         await step.do(`phase ${i4} sleeping`, async () => setPhase(this.env, id, "sleeping"));
-        await log2(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${parseDuration(raw) !== null ? String(raw) : `until ${String(raw)}`}${ms === MAX_WAIT_MS ? " (365 days at most)" : ""}.`, { step: i4 + 1 });
+        await log3(`log ${i4} sleep`, "workflow.waiting", `${where(i4)}: waiting ${parseDuration(raw) !== null ? String(raw) : `until ${String(raw)}`}${ms === MAX_WAIT_MS ? " (365 days at most)" : ""}.`, { step: i4 + 1 });
         await step.sleep(`sleep ${i4}`, testSleepMs(ms, this.env));
         continue;
       }
@@ -21009,21 +21459,21 @@ var PluginWorkflow = class extends WorkflowEntrypoint {
         const error = `the step before returned ${tooLarge2} characters as JSON, more than the ${PREV_MAX_CHARS} a workflow passes on as _prev`;
         const out = { outcome: "failed", step: i4, error };
         await step.do(`phase ${i4} failed`, async () => setPhase(this.env, id, "done", out));
-        await log2(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} did not run, so the workflow ended: ${error}.`, { step: i4 + 1 });
+        await log3(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} did not run, so the workflow ended: ${error}.`, { step: i4 + 1 });
         return out;
       }
       if (r3.failed !== void 0) {
         const out = { outcome: "failed", step: i4, error: r3.failed };
         await step.do(`phase ${i4} failed`, async () => setPhase(this.env, id, "done", out));
-        await log2(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} failed, so the workflow ended. The error is in the details.`, { step: i4 + 1, error: pluginText(r3.failed) });
+        await log3(`log ${i4} failed`, "workflow.failed", `${where(i4)}: action ${s3.call} failed, so the workflow ended. The error is in the details.`, { step: i4 + 1, error: pluginText(r3.failed) });
         return out;
       }
       prev = r3.resultJson !== void 0 ? JSON.parse(r3.resultJson) : void 0;
       prevTooLarge = r3.resultTooLarge ?? 0;
-      await log2(`log ${i4} call`, "workflow.ran", `${where(i4)}: ran action ${s3.call}.`, { step: i4 + 1, action: s3.call });
+      await log3(`log ${i4} call`, "workflow.ran", `${where(i4)}: ran action ${s3.call}.`, { step: i4 + 1, action: s3.call });
     }
     await step.do("phase done", async () => setPhase(this.env, id, "done", { outcome: "complete" }));
-    await log2("log done", "workflow.finished", `Workflow ${workflow} finished.`);
+    await log3("log done", "workflow.finished", `Workflow ${workflow} finished.`);
     return { outcome: "complete" };
   }
 };
@@ -21101,6 +21551,14 @@ var EventWorkflow = class extends WorkflowEntrypoint {
     const ev = JSON.parse(text2);
     if (!ev) return { delivered: [], failed: [] };
     await step.do("start flows", async () => (await startFlowsFor(this.env, ev)).length);
+    await step.do("tell the team", { retries: { limit: 0, delay: 1e3 } }, async () => {
+      try {
+        return await notifyTeamFor(this.env, ev);
+      } catch (err2) {
+        console.error(`could not tell the team about event ${ev.event.eventId}: ${errorMessage(err2)}`);
+        return 0;
+      }
+    });
     const subs = await step.do("find subscribers", async () => {
       const all = await subscribersOf(this.env, ev.event.type, [], ev.causedBy);
       await noticeWithheld(this.env, ev.event.type);
@@ -21131,11 +21589,11 @@ var EventWorkflow = class extends WorkflowEntrypoint {
     return { delivered, failed: failed3 };
   }
 };
-async function runCrons(env, at) {
+async function runCrons(env, at2) {
   const out = [];
   for (const p of await installedPlugins(env)) {
     for (const c2 of p.manifest.crons ?? []) {
-      if (!cronMatches(c2.schedule, at)) continue;
+      if (!cronMatches(c2.schedule, at2)) continue;
       try {
         await plugins(env, p.name).runCron(c2.name);
         out.push({ plugin: p.name, cron: c2.name, ok: true });
@@ -21195,14 +21653,14 @@ async function startActivity(env, plugin, work, startedBy) {
   }
   const id = crypto.randomUUID();
   const now = /* @__PURE__ */ new Date();
-  const at = now.toISOString();
-  const day = at.slice(0, 10) + "T00:00:00.000Z";
+  const at2 = now.toISOString();
+  const day = at2.slice(0, 10) + "T00:00:00.000Z";
   const r3 = await db.prepare(
     `INSERT INTO activity (id, plugin, title, item, state, done, total, message, started_by, started_at, updated_at)
        SELECT ?1, ?2, ?3, ?4, 'running', NULL, ?5, NULL, ?6, ?7, ?7
        WHERE (SELECT COUNT(*) FROM activity WHERE plugin = ?2 AND state = 'running') < ${OPEN_PER_PLUGIN}
          AND (SELECT COUNT(*) FROM activity WHERE plugin = ?2 AND started_at >= ?8) < ${STARTS_PER_DAY}`
-  ).bind(id, plugin, title, item, total, startedBy, at, day).run();
+  ).bind(id, plugin, title, item, total, startedBy, at2, day).run();
   if (r3.meta.changes === 0) {
     const open2 = await db.prepare("SELECT COUNT(*) AS n FROM activity WHERE plugin = ? AND state = 'running'").bind(plugin).first();
     if ((open2?.n ?? 0) >= OPEN_PER_PLUGIN) bad11(`this plugin already has ${OPEN_PER_PLUGIN} pieces of work running; finish some first`);
@@ -21243,16 +21701,16 @@ async function tell(env, row) {
 async function tidyActivity(env, now = Date.now()) {
   const db = await database(env);
   const stale = new Date(now - STALE_MS2).toISOString();
-  const at = new Date(now).toISOString();
+  const at2 = new Date(now).toISOString();
   const message4 = "It reported nothing for a day, so it was marked failed.";
-  const rows = (await db.prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE state = 'running' AND updated_at < ? RETURNING *").bind(message4, at, at, stale).all()).results;
+  const rows = (await db.prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE state = 'running' AND updated_at < ? RETURNING *").bind(message4, at2, at2, stale).all()).results;
   for (const r3 of rows) await tell(env, r3);
   await db.prepare("DELETE FROM activity WHERE state != 'running' AND finished_at < ?").bind(new Date(now - KEEP_MS).toISOString()).run();
   return rows.length;
 }
 async function endActivityOf(env, plugin) {
-  const at = (/* @__PURE__ */ new Date()).toISOString();
-  const rows = (await (await database(env)).prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE plugin = ? AND state = 'running' RETURNING *").bind(`The plugin ${plugin} was uninstalled.`, at, at, plugin).all()).results;
+  const at2 = (/* @__PURE__ */ new Date()).toISOString();
+  const rows = (await (await database(env)).prepare("UPDATE activity SET state = 'failed', message = ?, updated_at = ?, finished_at = ? WHERE plugin = ? AND state = 'running' RETURNING *").bind(`The plugin ${plugin} was uninstalled.`, at2, at2, plugin).all()).results;
   for (const r3 of rows) await tell(env, r3);
   return rows.length;
 }
@@ -21358,7 +21816,7 @@ function runEntry(r3, owner) {
   };
 }
 function approvalEntry(a2) {
-  const item = (a2.line.kind === "email_item" || a2.line.kind === "share_item") && typeof a2.line.item?.id === "string" ? a2.line.item.id : null;
+  const item = (a2.line.kind === "email_item" || a2.line.kind === "share_item" || a2.line.kind === "internal_item") && typeof a2.line.item?.id === "string" ? a2.line.item.id : null;
   return {
     id: `approval:${a2.approvalId}`,
     kind: "approval",
@@ -21441,7 +21899,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
   "contractVersion": "0.7",
   "name": "automations",
   "displayName": "Automations",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
   "author": {
     "name": "opensignoff catalog",
@@ -21605,6 +22063,77 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
             "type": "longtext"
           }
         ]
+      },
+      {
+        "name": "notice",
+        "title": "Tell the team",
+        "plural": "Team notices",
+        "description": "An email to your own team (fixed addresses and roles) each time an event happens, such as a website form or hook call. An Owner approves who is told and the email; opensignoff sends it.",
+        "menu": {
+          "section": "Marketing",
+          "order": 25
+        },
+        "approval": {
+          "purpose": "internal",
+          "card": {
+            "fields": [
+              "notes"
+            ]
+          },
+          "on": {
+            "events": "*",
+            "field": "trigger"
+          },
+          "team": "team"
+        },
+        "list": {
+          "columns": [
+            "subject"
+          ],
+          "actions": [
+            "askNotice"
+          ]
+        },
+        "detail": {
+          "summary": [
+            "subject"
+          ],
+          "actions": [
+            "askNotice"
+          ]
+        },
+        "fields": [
+          {
+            "name": "trigger",
+            "title": "When",
+            "type": "json",
+            "description": "The event that sends it, such as {\\"event\\": \\"site-hooks.received\\", \\"filter\\": {\\"hook\\": \\"Contact form\\"}}."
+          },
+          {
+            "name": "team",
+            "title": "Who is told",
+            "type": "json",
+            "description": "{\\"addresses\\": [\\"sales@example.com\\"], \\"roles\\": [\\"owner\\"]}: fixed addresses, and roles (owner, marketer, staff) meaning each active user who has one."
+          },
+          {
+            "name": "subject",
+            "title": "Subject",
+            "type": "text",
+            "max": 200,
+            "description": "One line. {{event.<name>}} and {{contact.name}}, {{contact.email}}, {{contact.phone}} are filled in, with an optional fallback such as {{contact.name|someone}}."
+          },
+          {
+            "name": "text",
+            "title": "Text",
+            "type": "longtext",
+            "description": "The email as plain text, with the same placeholders as the subject."
+          },
+          {
+            "name": "notes",
+            "title": "Notes",
+            "type": "longtext"
+          }
+        ]
       }
     ]
   },
@@ -21719,6 +22248,30 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
           }
         }
       }
+    },
+    {
+      "name": "askNotice",
+      "kind": "command",
+      "title": "Ask to turn on",
+      "description": "Ask an Owner to approve this team notice: who is told, the email and when.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
     }
   ],
   "uses": [
@@ -21749,7 +22302,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
     }
   ]
 }
-`, "migrations/0001_followups.sql": "-- Delayed emails waiting in a workflow, so a deleted contact's can be cancelled.\nCREATE TABLE followups (\n  instance TEXT PRIMARY KEY,\n  contact TEXT NOT NULL,\n  automation TEXT NOT NULL,\n  handle TEXT,\n  due TEXT NOT NULL\n);\nCREATE INDEX followups_contact ON followups (contact);\nCREATE INDEX followups_automation ON followups (automation);\n", "migrations/0002_engagement.sql": "-- Email engagement events reported by the kernel (delivered, clicked, bounced, opened).\nCREATE TABLE engagement (\n  item TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  detail TEXT NOT NULL DEFAULT '',\n  at TEXT NOT NULL,\n  PRIMARY KEY (item, contact, kind, detail)\n);\nCREATE INDEX engagement_item ON engagement (item);\nCREATE INDEX engagement_contact ON engagement (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-on",\n          "label": "Automations on",\n          "source": "automationStats",\n          "field": "on",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-sent",\n          "label": "Automation emails sent",\n          "source": "automationStats",\n          "field": "sent",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-clicked",\n          "label": "Automation links clicked",\n          "source": "automationStats",\n          "field": "clicks",\n          "format": "number"\n        },\n        {\n          "type": "View",\n          "id": "flow-empty",\n          "title": "Getting started",\n          "source": "flowEmpty",\n          "height": 220\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Automations 2.7: any event of the trigger catalogue can start an\n// automation (approval.on.events "*"); a trigger the plugin has no words of\n// its own for is shown with the kernel\'s (GATE.triggers).\n// Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):\n// was 2.3: single unified store kind (automations.flow) supporting\n// any trigger via approval.on { events, field }, any branch, direct\n// templates.template references (frozen at GATE.ask by the engine), and\n// a draggable SVG node-graph canvas via the flowcanvas experience.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEntry } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";\ntype Ctx = PluginContext<Scopes>;\nconst FLOW_KIND = "automations.flow";\n\ntype FlowStep = {\n  id: string;\n  send?: { template?: string };\n  wait?: string;\n  if?: { event?: string; since?: string; tag?: string; field?: string; is?: unknown; in?: unknown[]; thisFlow?: boolean };\n  then?: string;\n  else?: string;\n  loop?: string;\n  max?: number;\n  next?: string;\n  end?: boolean;\n};\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\nfunction onWords(state: string | null): string {\n  if (!state) return "Off: not asked yet";\n  if (state === "active") return "On";\n  if (state === "pending") return "Waiting for approval";\n  if (state === "changed") return "Off: changed since approval, ask again";\n  return "Off";\n}\nconst laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");\n\nconst EMPTY_CSS = `<style>\nbody{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}\n.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}\nh2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}\np{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}\n</style>`;\nconst emptyView = (title: string, body: string) => ({ html: `${EMPTY_CSS}<div class="box"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });\n\nfunction cardHtml(kicker: string, headline: string, pre: string, lines: { label: string; value: string }[]): string {\n  const css = `<style>\n.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:124px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;color:var(--os-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const kept = lines.filter((l) => l.value);\n  return css +\n    `<div class="m"><p class="k">${esc(kicker)}</p><p class="h">${esc(headline)}</p>${pre ? `<p class="p">${esc(pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "");\n}\n\nasync function emailInfo(ctx: Ctx, id: string): Promise<{ label: string; target?: { kind: string; id: string } }> {\n  if (!id) return { label: "Untitled email" };\n  const tpl = await ctx.env.STORE.get("templates.template", id).catch(() => null);\n  if (tpl) return { label: str(tpl.name) || str(tpl.data.subject) || id, target: { kind: "templates.template", id: tpl.id } };\n  return { label: "A template that no longer exists" };\n}\n\nasync function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: string; id: string; hint: string } | null> {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return null;\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";\n  if (!firstVal || firstVal === "*") return null;\n\n  if (ev === "form.sent") {\n    const pages = await ctx.env.STORE.list("landing-pages.page", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = pages.things.find((p) => str(p.data.path) === firstVal);\n    if (hit) return { kind: "landing-pages.page", id: hit.id, hint: `Open ${firstVal}` };\n  }\n  if (ev === "crm.contact.tagged" || ev === "crm.contact.untagged") {\n    const segs = await ctx.env.STORE.list("segments.segment", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = segs.things.find((s) => str(s.data.tags).split(",").map((x) => x.trim()).includes(firstVal));\n    if (hit) return { kind: "segments.segment", id: hit.id, hint: "Open segment" };\n  }\n  if (ev === "email.clicked" || ev === "email.delivered" || ev === "email.bounced") {\n    for (const k of ["campaigns.campaign", FLOW_KIND]) {\n      const hit = await ctx.env.STORE.get(k, firstVal).catch(() => null);\n      if (hit) return { kind: k, id: hit.id, hint: "Open item" };\n    }\n  }\n  return null;\n}\n\n// The trigger catalogue by event, read once per action. Empty when it cannot\n// be read: each trigger then falls back to plain words of its own.\ntype Catalogue = Map<string, TriggerCatalogueEntry>;\nasync function catalogue(ctx: Ctx): Promise<Catalogue> {\n  const list = await ctx.env.GATE.triggers().catch(() => [] as TriggerCatalogueEntry[]);\n  return new Map(list.map((e) => [e.event, e]));\n}\n// A filter in words: "*" any; a value or list of the first filter field;\n// an object of fields to a value or list.\nfunction filterWords(flt: unknown, entry: TriggerCatalogueEntry): string {\n  if (flt === "*" || flt === undefined || flt === null) return "Any";\n  const vals = (v: unknown) => (Array.isArray(v) ? v : [v]).map((x) => JSON.stringify(x)).join(" or ");\n  if (typeof flt !== "object" || Array.isArray(flt)) return `${entry.fields[0]?.name ?? "value"} is ${vals(flt)}`;\n  return Object.entries(flt as Record<string, unknown>).map(([k, v]) => `${k} is ${vals(v)}`).join(", and ");\n}\n\nfunction formatTrigger(raw: unknown, cat: Catalogue = new Map()): { headline: string; sub: string; short: string } {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return { headline: "Trigger not set", sub: "Choose what starts this automation under Code", short: "trigger not set" };\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const fltStr = flt === "*" ? "any" : Array.isArray(flt) ? flt.join(", ") : typeof flt === "string" && flt ? flt : "*";\n  if (ev === "form.sent") {\n    const target = fltStr === "any" || fltStr === "*" ? "any landing page" : fltStr;\n    return { headline: `On ${target} sign-up`, sub: "Runs whenever someone submits the form", short: `on ${target} sign-up` };\n  }\n  if (ev === "crm.contact.created") return { headline: "When a new contact is added", sub: "Runs whenever a contact is created anywhere in the CRM", short: "on new contact" };\n  if (ev === "crm.contact.tagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When tagged ${target}`, sub: "Runs whenever a contact receives this tag", short: `when tagged ${target}` };\n  }\n  if (ev === "crm.contact.untagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When untagged ${target}`, sub: "Runs whenever this tag is removed from a contact", short: `when untagged ${target}` };\n  }\n  if (ev === "crm.contact.field_changed") {\n    const target = fltStr === "any" || fltStr === "*" ? "any field" : fltStr;\n    return { headline: `When ${target} changes`, sub: "Runs whenever this contact field is updated", short: `when ${target} changes` };\n  }\n  if (ev === "email.clicked") return { headline: "When a link is clicked", sub: fltStr === "any" || fltStr === "*" ? "In any tracked email" : "In one specific email", short: "on link click" };\n  if (ev === "email.delivered") return { headline: "When an email is delivered", sub: fltStr === "any" || fltStr === "*" ? "Any delivered email" : "One specific email", short: "on email delivered" };\n  if (ev === "email.bounced") return { headline: "When an email bounces", sub: fltStr === "any" || fltStr === "*" ? "Any bounced email" : "One specific email", short: "on email bounce" };\n  // Any other event of the catalogue (another plugin\'s): the kernel\'s words.\n  const entry = cat.get(ev);\n  if (entry) {\n    const words = filterWords(flt, entry);\n    return { headline: `When ${entry.label}`, sub: words === "Any" ? "Runs each time it happens" : `Only when ${words}`, short: `on ${ev}` };\n  }\n  return { headline: "On another activity", sub: `${ev} is not an event that can start an automation now: its plugin may have been removed`, short: "on activity" };\n}\n\nfunction condWords(cond: FlowStep["if"], namesByStep: Map<string, string>): string {\n  if (!cond) return "Condition";\n  if (cond.event === "email.clicked") {\n    const target = cond.since ? namesByStep.get(cond.since) : "";\n    return target ? `Clicked link in "${target}"` : "Clicked a link in the email";\n  }\n  if (cond.event) return ({ "email.opened": "Opened the email", "email.delivered": "Got the email", "email.bounced": "Email bounced", "form.sent": "Sent a form", "crm.contact.tagged": "Got a tag", "crm.contact.untagged": "Lost a tag", "crm.contact.created": "Was added as a contact", "crm.contact.field_changed": "Had a field change" } as Record<string, string>)[cond.event] ?? "Did something else";\n  if (cond.tag) return `Has tag "${cond.tag}"`;\n  if (cond.field) {\n    const fname = cond.field.split(".").pop() || "field";\n    if (cond.is !== undefined) return `${fname} is "${String(cond.is)}"`;\n    if (Array.isArray(cond.in)) return `${fname} is one of ${cond.in.map(String).join(", ")}`;\n    return `${fname} is filled in`;\n  }\n  return "Condition";\n}\n\nfunction engSummary(ctx: Ctx, itemId: string): string {\n  const rows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", itemId).toArray();\n  const counts: Record<string, number> = {};\n  for (const r of rows) counts[r.kind as string] = (r.n as number) ?? 0;\n  return [\n    counts.delivered ? `${counts.delivered} delivered` : "",\n    counts.clicked ? `${counts.clicked} clicked` : "",\n    counts.bounced ? `${counts.bounced} bounced` : "",\n  ].filter(Boolean).join(" \xB7 ");\n}\n\nexport default {\n  actions: {\n    async automationStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      let on = 0, sent = 0;\n      const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n      for (const f of flows) {\n        const s = await ctx.env.GATE.status(f.id);\n        if (s?.state === "active") on++;\n        sent += s?.sent ?? 0;\n      }\n      const clicks = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM engagement WHERE kind = \'clicked\'").one().n as number) ?? 0;\n      return { on, sent, clicks };\n    },\n    async automationEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const raw = ctx.sql.exec<{ contact: string; kind: string; detail: string; at: string }>(\n        "SELECT contact, kind, detail, at FROM engagement WHERE item = ? ORDER BY at DESC LIMIT 200",\n        input.id,\n      ).toArray();\n      const labels: Record<string, string> = { delivered: "Delivered", clicked: "Clicked", bounced: "Bounced", opened: "Opened" };\n      const rows: JsonObject[] = [];\n      for (const r of raw) {\n        const contactId = r.contact as string;\n        const c = await ctx.env.CRM.getContact(contactId);\n        rows.push({\n          contactId,\n          name: c?.name ? c.name.text : "(deleted contact)",\n          email: c?.email ?? "",\n          event: labels[r.kind as string] ?? (r.kind as string),\n          detail: (r.detail as string) || "",\n          at: r.at as string,\n        });\n      }\n      return { rows };\n    },\n    async askFlow(input: { id: string }, ctx: Ctx) {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const rawFlow = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      if (!rawFlow || typeof rawFlow !== "object" || !Array.isArray(rawFlow.steps) || rawFlow.steps.length === 0) {\n        throw new Error("Add at least one step to the flow before asking for approval.");\n      }\n      if (str(f.data.status) !== "asked") {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: "asked" } });\n      }\n      const ticket = await ctx.env.GATE.ask({ item: f.id });\n      return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };\n    },\n    async flowCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const cat = await catalogue(ctx);\n      for (const id of input.ids) {\n        const f = await ctx.env.STORE.get(FLOW_KIND, id);\n        if (!f) continue;\n        const s = await ctx.env.GATE.status(f.id);\n        const trig = formatTrigger(f.data.trigger, cat);\n        const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n        const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n        const firstSend = steps.find((st) => st.send?.template);\n        const firstLabel = firstSend?.send?.template ? (await emailInfo(ctx, firstSend.send.template)).label : "";\n        const hasBranch = steps.some((st) => Boolean(st.if));\n        const sendCount = steps.filter((st) => Boolean(st.send)).length;\n        const summaryPath = [trig.short, firstLabel, hasBranch ? "branched" : ""].filter(Boolean).join(" \u2192 ");\n        cards[id] = {\n          html: cardHtml("AUTOMATION", str(f.name) || "Automation", summaryPath || `${steps.length} steps`, [\n            { label: "Trigger", value: trig.headline },\n            { label: "Emails", value: `${sendCount} email${sendCount === 1 ? "" : "s"}${hasBranch ? " \xB7 branched" : ""}` },\n            { label: "State", value: onWords(s ? s.state : null) + (s && s.sent ? ` \xB7 ${s.sent} sent` : "") },\n            { label: "Engagement", value: engSummary(ctx, f.id) },\n          ]),\n        };\n      }\n      return { cards };\n    },\n    async flowGraph(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const s = await ctx.env.GATE.status(f.id);\n      const trig = formatTrigger(f.data.trigger, await catalogue(ctx));\n      const trigTarget = await resolveTriggerTarget(ctx, f.data.trigger);\n      const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n\n      const namesByStep = new Map<string, string>();\n      const infoByStep = new Map<string, { label: string; target?: { kind: string; id: string } }>();\n      for (const st of steps) {\n        if (st.send?.template) {\n          const info = await emailInfo(ctx, st.send.template);\n          namesByStep.set(st.id, info.label);\n          infoByStep.set(st.id, info);\n        }\n      }\n\n      const outSteps: JsonObject[] = steps.map((st) => {\n        if (st.end) return { id: st.id, type: "end" };\n        if (st.send) {\n          const info = infoByStep.get(st.id) ?? { label: "Send email" };\n          const o: JsonObject = {\n            id: st.id,\n            type: "send",\n            title: info.label,\n            sub: `From ${str(f.data.sender) || "default sender"}`,\n            next: st.next ?? null,\n          };\n          if (info.target) o.target = { kind: info.target.kind, id: info.target.id, hint: "Template" };\n          return o;\n        }\n        if (st.wait) return { id: st.id, type: "wait", title: st.wait, sub: "Pauses before checking the next step", next: st.next ?? null };\n        if (st.if) {\n          return {\n            id: st.id,\n            type: "if",\n            title: condWords(st.if, namesByStep),\n            sub: "Splits contacts based on their action",\n            then: st.then ?? null,\n            else: st.else ?? null,\n          };\n        }\n        if (st.loop) return { id: st.id, type: "loop", title: `Go back to "${namesByStep.get(st.loop) ?? "an earlier step"}"`, sub: `Up to ${st.max ?? 1} more time${(st.max ?? 1) === 1 ? "" : "s"}`, next: st.next ?? null };\n        return { id: st.id, type: "other", next: st.next ?? null };\n      });\n\n      const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", f.id).toArray();\n      const eng: Record<string, number> = {};\n      for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n\n      return {\n        name: str(f.name) || "Automation",\n        state: s ? s.state : null,\n        stateLabel: onWords(s ? s.state : null),\n        stats: { sent: s ? s.sent : 0, delivered: eng.delivered ?? 0, clicked: eng.clicked ?? 0, bounced: eng.bounced ?? 0 },\n        trigger: {\n          title: trig.headline,\n          sub: trig.sub,\n          target: trigTarget ? { kind: trigTarget.kind, id: trigTarget.id, hint: trigTarget.hint } : null,\n        },\n        steps: outSteps,\n      };\n    },\n    async flowEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return emptyView(\n        "No automations yet",\n        "Create an automation with any trigger, any Email Template, and any wait or branch \u2014 approve once and it runs automatically.",\n      );\n    },\n  },\n  events: {\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") {\n        ctx.sql.exec("DELETE FROM followups WHERE contact = ?", p.contactId);\n        ctx.sql.exec("DELETE FROM engagement WHERE contact = ?", p.contactId);\n      }\n    },\n    async "email.delivered"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'delivered\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.clicked"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; link?: { url?: unknown } } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const url = typeof p.link?.url === "string" ? p.link.url.slice(0, 300) : "";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'clicked\', ?, ?)", p.item, p.contactId, url, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.bounced"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; bounce?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const bounce = typeof p.bounce === "string" ? p.bounce : "bounce";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'bounced\', ?, ?)", p.item, p.contactId, bounce, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.opened"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'opened\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending" || decision.state === "approved") return;\n    const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n    for (const f of flows) {\n      const st = await ctx.env.GATE.status(f.id);\n      if (st && st.approvalId === decision.approvalId) {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: laneFor(decision.state) } });\n        return;\n      }\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Automations\n\nEmail automations that open straight on their flowchart. Each automation has a trigger (a form sign-up, a new contact, a tag added or removed, a contact field change, an email delivered, clicked or bounced, or any event another installed plugin reports about a contact, such as a website form it received) and a flow of steps: send an email template, wait, branch on what the contact did, loop back, end. An Owner or Marketer approves the automation as a whole, and the kernel then runs it for every contact it covers. The plugin also records deliveries, clicks, bounces and opens for each automation and shows them on its card and detail page.\n\n## Permissions\n- `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.\n- `gate.send`: asks for approval of an automation, reads its send status and count, and reads the list of events that can start an automation (the trigger catalogue) to show each trigger in plain words.\n- `crm.contacts.read`: shows the name and email of each contact on the Engagement table.\n- `events.subscribe`: listens for email delivered, clicked, bounced and opened events to record engagement, and for deleted contacts to remove their rows.\n- `forms.read`: lets a form sign-up (`form.sent`) start an automation.\n\n## What it sends or publishes\nEmails, built from Email Templates, to the contacts an automation covers. Nothing is sent until an Owner or Marketer approves the automation (\"Ask to turn on\"); a change to an approved automation turns it off until it is approved again. Sends are marketing email and follow the kernel's consent, unsubscribe and sending limits.\n\n## Settings\nNone. The sender is a field on each automation; empty means the workspace's default sender.\n" }, { "name": "backup-google-drive", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0f766e"/><path d="M14 31a7 7 0 0 1 1-13.9A9 9 0 0 1 32.4 15 7.5 7.5 0 0 1 34 31z" fill="#ffffff"/><path d="M24 21v9m-4-4 4 4 4-4" stroke="#0f766e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 24 25.5)"/></svg>\n', "manifest.json": `{
+`, "migrations/0001_followups.sql": "-- Delayed emails waiting in a workflow, so a deleted contact's can be cancelled.\nCREATE TABLE followups (\n  instance TEXT PRIMARY KEY,\n  contact TEXT NOT NULL,\n  automation TEXT NOT NULL,\n  handle TEXT,\n  due TEXT NOT NULL\n);\nCREATE INDEX followups_contact ON followups (contact);\nCREATE INDEX followups_automation ON followups (automation);\n", "migrations/0002_engagement.sql": "-- Email engagement events reported by the kernel (delivered, clicked, bounced, opened).\nCREATE TABLE engagement (\n  item TEXT NOT NULL,\n  contact TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  detail TEXT NOT NULL DEFAULT '',\n  at TEXT NOT NULL,\n  PRIMARY KEY (item, contact, kind, detail)\n);\nCREATE INDEX engagement_item ON engagement (item);\nCREATE INDEX engagement_contact ON engagement (contact);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-on",\n          "label": "Automations on",\n          "source": "automationStats",\n          "field": "on",\n          "format": "number"\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-sent",\n          "label": "Automation emails sent",\n          "source": "automationStats",\n          "field": "sent",\n          "format": "number",\n          "home": true\n        },\n        {\n          "type": "StatCard",\n          "id": "stat-clicked",\n          "label": "Automation links clicked",\n          "source": "automationStats",\n          "field": "clicks",\n          "format": "number"\n        },\n        {\n          "type": "View",\n          "id": "flow-empty",\n          "title": "Getting started",\n          "source": "flowEmpty",\n          "height": 220\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Automations 2.7: any event of the trigger catalogue can start an\n// automation (approval.on.events "*"); a trigger the plugin has no words of\n// its own for is shown with the kernel\'s (GATE.triggers).\n// Automations 2.5 (plain-English labels; opens on the flowchart via detail.panel):\n// was 2.3: single unified store kind (automations.flow) supporting\n// any trigger via approval.on { events, field }, any branch, direct\n// templates.template references (frozen at GATE.ask by the engine), and\n// a draggable SVG node-graph canvas via the flowcanvas experience.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, TriggerCatalogueEntry } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "events.subscribe" | "forms.read";\ntype Ctx = PluginContext<Scopes>;\nconst FLOW_KIND = "automations.flow";\nconst NOTICE_KIND = "automations.notice";\n\ntype FlowStep = {\n  id: string;\n  send?: { template?: string };\n  wait?: string;\n  if?: { event?: string; since?: string; tag?: string; field?: string; is?: unknown; in?: unknown[]; thisFlow?: boolean };\n  then?: string;\n  else?: string;\n  loop?: string;\n  max?: number;\n  next?: string;\n  end?: boolean;\n};\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nfunction str(v: unknown): string {\n  const p = plain(v);\n  return typeof p === "string" ? p : "";\n}\nconst esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;" })[c]!);\n\nfunction onWords(state: string | null): string {\n  if (!state) return "Off: not asked yet";\n  if (state === "active") return "On";\n  if (state === "pending") return "Waiting for approval";\n  if (state === "changed") return "Off: changed since approval, ask again";\n  return "Off";\n}\nconst laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");\n\nconst EMPTY_CSS = `<style>\nbody{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}\n.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}\nh2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}\np{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}\n</style>`;\nconst emptyView = (title: string, body: string) => ({ html: `${EMPTY_CSS}<div class="box"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });\n\nfunction cardHtml(kicker: string, headline: string, pre: string, lines: { label: string; value: string }[]): string {\n  const css = `<style>\n.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:124px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}\n.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}\n.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}\n.p{margin:0;font-size:12px;line-height:1.4;color:var(--os-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}\n.d dt{color:var(--os-muted)}\n.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n</style>`;\n  const kept = lines.filter((l) => l.value);\n  return css +\n    `<div class="m"><p class="k">${esc(kicker)}</p><p class="h">${esc(headline)}</p>${pre ? `<p class="p">${esc(pre)}</p>` : ""}</div>` +\n    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "");\n}\n\nasync function emailInfo(ctx: Ctx, id: string): Promise<{ label: string; target?: { kind: string; id: string } }> {\n  if (!id) return { label: "Untitled email" };\n  const tpl = await ctx.env.STORE.get("templates.template", id).catch(() => null);\n  if (tpl) return { label: str(tpl.name) || str(tpl.data.subject) || id, target: { kind: "templates.template", id: tpl.id } };\n  return { label: "A template that no longer exists" };\n}\n\nasync function resolveTriggerTarget(ctx: Ctx, raw: unknown): Promise<{ kind: string; id: string; hint: string } | null> {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return null;\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const firstVal = Array.isArray(flt) ? (typeof flt[0] === "string" ? flt[0] : "") : typeof flt === "string" ? flt : "";\n  if (!firstVal || firstVal === "*") return null;\n\n  if (ev === "form.sent") {\n    const pages = await ctx.env.STORE.list("landing-pages.page", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = pages.things.find((p) => str(p.data.path) === firstVal);\n    if (hit) return { kind: "landing-pages.page", id: hit.id, hint: `Open ${firstVal}` };\n  }\n  if (ev === "crm.contact.tagged" || ev === "crm.contact.untagged") {\n    const segs = await ctx.env.STORE.list("segments.segment", { limit: 100 }).catch(() => ({ things: [] as StoredThing[] }));\n    const hit = segs.things.find((s) => str(s.data.tags).split(",").map((x) => x.trim()).includes(firstVal));\n    if (hit) return { kind: "segments.segment", id: hit.id, hint: "Open segment" };\n  }\n  if (ev === "email.clicked" || ev === "email.delivered" || ev === "email.bounced") {\n    for (const k of ["campaigns.campaign", FLOW_KIND]) {\n      const hit = await ctx.env.STORE.get(k, firstVal).catch(() => null);\n      if (hit) return { kind: k, id: hit.id, hint: "Open item" };\n    }\n  }\n  return null;\n}\n\n// The trigger catalogue by event, read once per action. Empty when it cannot\n// be read: each trigger then falls back to plain words of its own.\ntype Catalogue = Map<string, TriggerCatalogueEntry>;\nasync function catalogue(ctx: Ctx): Promise<Catalogue> {\n  const list = await ctx.env.GATE.triggers().catch(() => [] as TriggerCatalogueEntry[]);\n  return new Map(list.map((e) => [e.event, e]));\n}\n// A filter in words: "*" any; a value or list of the first filter field;\n// an object of fields to a value or list.\nfunction filterWords(flt: unknown, entry: TriggerCatalogueEntry): string {\n  if (flt === "*" || flt === undefined || flt === null) return "Any";\n  const vals = (v: unknown) => (Array.isArray(v) ? v : [v]).map((x) => JSON.stringify(x)).join(" or ");\n  if (typeof flt !== "object" || Array.isArray(flt)) return `${entry.fields[0]?.name ?? "value"} is ${vals(flt)}`;\n  return Object.entries(flt as Record<string, unknown>).map(([k, v]) => `${k} is ${vals(v)}`).join(", and ");\n}\n\nfunction formatTrigger(raw: unknown, cat: Catalogue = new Map()): { headline: string; sub: string; short: string } {\n  const obj = plain(raw) as { event?: unknown; filter?: unknown } | string | string[] | null;\n  if (!obj) return { headline: "Trigger not set", sub: "Choose what starts this automation under Code", short: "trigger not set" };\n  const ev = typeof obj === "object" && !Array.isArray(obj) && typeof obj.event === "string" ? obj.event : "form.sent";\n  const flt = typeof obj === "object" && !Array.isArray(obj) && "filter" in obj ? obj.filter : obj;\n  const fltStr = flt === "*" ? "any" : Array.isArray(flt) ? flt.join(", ") : typeof flt === "string" && flt ? flt : "*";\n  if (ev === "form.sent") {\n    const target = fltStr === "any" || fltStr === "*" ? "any landing page" : fltStr;\n    return { headline: `On ${target} sign-up`, sub: "Runs whenever someone submits the form", short: `on ${target} sign-up` };\n  }\n  if (ev === "crm.contact.created") return { headline: "When a new contact is added", sub: "Runs whenever a contact is created anywhere in the CRM", short: "on new contact" };\n  if (ev === "crm.contact.tagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When tagged ${target}`, sub: "Runs whenever a contact receives this tag", short: `when tagged ${target}` };\n  }\n  if (ev === "crm.contact.untagged") {\n    const target = fltStr === "any" || fltStr === "*" ? "any tag" : `"${fltStr}"`;\n    return { headline: `When untagged ${target}`, sub: "Runs whenever this tag is removed from a contact", short: `when untagged ${target}` };\n  }\n  if (ev === "crm.contact.field_changed") {\n    const target = fltStr === "any" || fltStr === "*" ? "any field" : fltStr;\n    return { headline: `When ${target} changes`, sub: "Runs whenever this contact field is updated", short: `when ${target} changes` };\n  }\n  if (ev === "email.clicked") return { headline: "When a link is clicked", sub: fltStr === "any" || fltStr === "*" ? "In any tracked email" : "In one specific email", short: "on link click" };\n  if (ev === "email.delivered") return { headline: "When an email is delivered", sub: fltStr === "any" || fltStr === "*" ? "Any delivered email" : "One specific email", short: "on email delivered" };\n  if (ev === "email.bounced") return { headline: "When an email bounces", sub: fltStr === "any" || fltStr === "*" ? "Any bounced email" : "One specific email", short: "on email bounce" };\n  // Any other event of the catalogue (another plugin\'s): the kernel\'s words.\n  const entry = cat.get(ev);\n  if (entry) {\n    const words = filterWords(flt, entry);\n    return { headline: `When ${entry.label}`, sub: words === "Any" ? "Runs each time it happens" : `Only when ${words}`, short: `on ${ev}` };\n  }\n  return { headline: "On another activity", sub: `${ev} is not an event that can start an automation now: its plugin may have been removed`, short: "on activity" };\n}\n\nfunction condWords(cond: FlowStep["if"], namesByStep: Map<string, string>): string {\n  if (!cond) return "Condition";\n  if (cond.event === "email.clicked") {\n    const target = cond.since ? namesByStep.get(cond.since) : "";\n    return target ? `Clicked link in "${target}"` : "Clicked a link in the email";\n  }\n  if (cond.event) return ({ "email.opened": "Opened the email", "email.delivered": "Got the email", "email.bounced": "Email bounced", "form.sent": "Sent a form", "crm.contact.tagged": "Got a tag", "crm.contact.untagged": "Lost a tag", "crm.contact.created": "Was added as a contact", "crm.contact.field_changed": "Had a field change" } as Record<string, string>)[cond.event] ?? "Did something else";\n  if (cond.tag) return `Has tag "${cond.tag}"`;\n  if (cond.field) {\n    const fname = cond.field.split(".").pop() || "field";\n    if (cond.is !== undefined) return `${fname} is "${String(cond.is)}"`;\n    if (Array.isArray(cond.in)) return `${fname} is one of ${cond.in.map(String).join(", ")}`;\n    return `${fname} is filled in`;\n  }\n  return "Condition";\n}\n\nfunction engSummary(ctx: Ctx, itemId: string): string {\n  const rows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", itemId).toArray();\n  const counts: Record<string, number> = {};\n  for (const r of rows) counts[r.kind as string] = (r.n as number) ?? 0;\n  return [\n    counts.delivered ? `${counts.delivered} delivered` : "",\n    counts.clicked ? `${counts.clicked} clicked` : "",\n    counts.bounced ? `${counts.bounced} bounced` : "",\n  ].filter(Boolean).join(" \xB7 ");\n}\n\nexport default {\n  actions: {\n    async automationStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      let on = 0, sent = 0;\n      const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n      for (const f of flows) {\n        const s = await ctx.env.GATE.status(f.id);\n        if (s?.state === "active") on++;\n        sent += s?.sent ?? 0;\n      }\n      const clicks = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM engagement WHERE kind = \'clicked\'").one().n as number) ?? 0;\n      return { on, sent, clicks };\n    },\n    async automationEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const raw = ctx.sql.exec<{ contact: string; kind: string; detail: string; at: string }>(\n        "SELECT contact, kind, detail, at FROM engagement WHERE item = ? ORDER BY at DESC LIMIT 200",\n        input.id,\n      ).toArray();\n      const labels: Record<string, string> = { delivered: "Delivered", clicked: "Clicked", bounced: "Bounced", opened: "Opened" };\n      const rows: JsonObject[] = [];\n      for (const r of raw) {\n        const contactId = r.contact as string;\n        const c = await ctx.env.CRM.getContact(contactId);\n        rows.push({\n          contactId,\n          name: c?.name ? c.name.text : "(deleted contact)",\n          email: c?.email ?? "",\n          event: labels[r.kind as string] ?? (r.kind as string),\n          detail: (r.detail as string) || "",\n          at: r.at as string,\n        });\n      }\n      return { rows };\n    },\n    async askFlow(input: { id: string }, ctx: Ctx) {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const rawFlow = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      if (!rawFlow || typeof rawFlow !== "object" || !Array.isArray(rawFlow.steps) || rawFlow.steps.length === 0) {\n        throw new Error("Add at least one step to the flow before asking for approval.");\n      }\n      if (str(f.data.status) !== "asked") {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: "asked" } });\n      }\n      const ticket = await ctx.env.GATE.ask({ item: f.id });\n      return { message: "Asked to turn this automation on. It waits in Approvals.", approvalId: ticket.approvalId };\n    },\n    // Tell the team (issue #367): the kernel checks who is told and the\n    // email when it is asked, and sends it once an Owner approves it.\n    async askNotice(input: { id: string }, ctx: Ctx) {\n      const n = await ctx.env.STORE.get(NOTICE_KIND, input.id);\n      if (!n) throw new Error("Team notice not found.");\n      const ticket = await ctx.env.GATE.ask({ item: n.id });\n      return { message: "Asked an Owner to turn this team notice on. It waits in Approvals.", approvalId: ticket.approvalId };\n    },\n    async flowCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      const cat = await catalogue(ctx);\n      for (const id of input.ids) {\n        const f = await ctx.env.STORE.get(FLOW_KIND, id);\n        if (!f) continue;\n        const s = await ctx.env.GATE.status(f.id);\n        const trig = formatTrigger(f.data.trigger, cat);\n        const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n        const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n        const firstSend = steps.find((st) => st.send?.template);\n        const firstLabel = firstSend?.send?.template ? (await emailInfo(ctx, firstSend.send.template)).label : "";\n        const hasBranch = steps.some((st) => Boolean(st.if));\n        const sendCount = steps.filter((st) => Boolean(st.send)).length;\n        const summaryPath = [trig.short, firstLabel, hasBranch ? "branched" : ""].filter(Boolean).join(" \u2192 ");\n        cards[id] = {\n          html: cardHtml("AUTOMATION", str(f.name) || "Automation", summaryPath || `${steps.length} steps`, [\n            { label: "Trigger", value: trig.headline },\n            { label: "Emails", value: `${sendCount} email${sendCount === 1 ? "" : "s"}${hasBranch ? " \xB7 branched" : ""}` },\n            { label: "State", value: onWords(s ? s.state : null) + (s && s.sent ? ` \xB7 ${s.sent} sent` : "") },\n            { label: "Engagement", value: engSummary(ctx, f.id) },\n          ]),\n        };\n      }\n      return { cards };\n    },\n    async flowGraph(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const f = await ctx.env.STORE.get(FLOW_KIND, input.id);\n      if (!f) throw new Error("Automation not found.");\n      const s = await ctx.env.GATE.status(f.id);\n      const trig = formatTrigger(f.data.trigger, await catalogue(ctx));\n      const trigTarget = await resolveTriggerTarget(ctx, f.data.trigger);\n      const flowObj = plain(f.data.flow) as { steps?: FlowStep[] } | null;\n      const steps = Array.isArray(flowObj?.steps) ? flowObj.steps : [];\n\n      const namesByStep = new Map<string, string>();\n      const infoByStep = new Map<string, { label: string; target?: { kind: string; id: string } }>();\n      for (const st of steps) {\n        if (st.send?.template) {\n          const info = await emailInfo(ctx, st.send.template);\n          namesByStep.set(st.id, info.label);\n          infoByStep.set(st.id, info);\n        }\n      }\n\n      const outSteps: JsonObject[] = steps.map((st) => {\n        if (st.end) return { id: st.id, type: "end" };\n        if (st.send) {\n          const info = infoByStep.get(st.id) ?? { label: "Send email" };\n          const o: JsonObject = {\n            id: st.id,\n            type: "send",\n            title: info.label,\n            sub: `From ${str(f.data.sender) || "default sender"}`,\n            next: st.next ?? null,\n          };\n          if (info.target) o.target = { kind: info.target.kind, id: info.target.id, hint: "Template" };\n          return o;\n        }\n        if (st.wait) return { id: st.id, type: "wait", title: st.wait, sub: "Pauses before checking the next step", next: st.next ?? null };\n        if (st.if) {\n          return {\n            id: st.id,\n            type: "if",\n            title: condWords(st.if, namesByStep),\n            sub: "Splits contacts based on their action",\n            then: st.then ?? null,\n            else: st.else ?? null,\n          };\n        }\n        if (st.loop) return { id: st.id, type: "loop", title: `Go back to "${namesByStep.get(st.loop) ?? "an earlier step"}"`, sub: `Up to ${st.max ?? 1} more time${(st.max ?? 1) === 1 ? "" : "s"}`, next: st.next ?? null };\n        return { id: st.id, type: "other", next: st.next ?? null };\n      });\n\n      const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement WHERE item = ? GROUP BY kind", f.id).toArray();\n      const eng: Record<string, number> = {};\n      for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;\n\n      return {\n        name: str(f.name) || "Automation",\n        state: s ? s.state : null,\n        stateLabel: onWords(s ? s.state : null),\n        stats: { sent: s ? s.sent : 0, delivered: eng.delivered ?? 0, clicked: eng.clicked ?? 0, bounced: eng.bounced ?? 0 },\n        trigger: {\n          title: trig.headline,\n          sub: trig.sub,\n          target: trigTarget ? { kind: trigTarget.kind, id: trigTarget.id, hint: trigTarget.hint } : null,\n        },\n        steps: outSteps,\n      };\n    },\n    async flowEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return emptyView(\n        "No automations yet",\n        "Create an automation with any trigger, any Email Template, and any wait or branch \u2014 approve once and it runs automatically.",\n      );\n    },\n  },\n  events: {\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      if (p && typeof p.contactId === "string") {\n        ctx.sql.exec("DELETE FROM followups WHERE contact = ?", p.contactId);\n        ctx.sql.exec("DELETE FROM engagement WHERE contact = ?", p.contactId);\n      }\n    },\n    async "email.delivered"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'delivered\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.clicked"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; link?: { url?: unknown } } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const url = typeof p.link?.url === "string" ? p.link.url.slice(0, 300) : "";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'clicked\', ?, ?)", p.item, p.contactId, url, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.bounced"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown; bounce?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        const bounce = typeof p.bounce === "string" ? p.bounce : "bounce";\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'bounced\', ?, ?)", p.item, p.contactId, bounce, event.occurredAt || new Date().toISOString());\n      }\n    },\n    async "email.opened"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { item?: unknown; contactId?: unknown } | null;\n      if (p && typeof p.item === "string" && typeof p.contactId === "string") {\n        ctx.sql.exec("INSERT OR IGNORE INTO engagement (item, contact, kind, detail, at) VALUES (?, ?, \'opened\', \'\', ?)", p.item, p.contactId, event.occurredAt || new Date().toISOString());\n      }\n    },\n  },\n  async approvalDecided(decision, ctx: Ctx) {\n    if (decision.state === "pending" || decision.state === "approved") return;\n    const flows = (await ctx.env.STORE.list(FLOW_KIND, { limit: 100 })).things;\n    for (const f of flows) {\n      const st = await ctx.env.GATE.status(f.id);\n      if (st && st.approvalId === decision.approvalId) {\n        await ctx.env.STORE.save(FLOW_KIND, { id: f.id, data: { status: laneFor(decision.state) } });\n        return;\n      }\n    }\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": '# Automations\n\nEmail automations that open straight on their flowchart. Each automation has a trigger (a form sign-up, a new contact, a tag added or removed, a contact field change, an email delivered, clicked or bounced, or any event another installed plugin reports about a contact, such as a website form it received) and a flow of steps: send an email template, wait, branch on what the contact did, loop back, end. An Owner or Marketer approves the automation as a whole, and the kernel then runs it for every contact it covers. The plugin also records deliveries, clicks, bounces and opens for each automation and shows them on its card and detail page.\n\n**Tell the team** (a second kind): an email to your own people (fixed addresses, or everyone with a role) each time an event happens, such as a website hook call. An Owner approves who is told, the subject and the text ("Ask to turn on"); opensignoff then sends it itself, as plain text, at most 100 times and 200 emails a day per notice. When it fills in what a visitor sent, it ends with a line saying so. It goes only to your team, so it needs no consent and has no unsubscribe link.\n\n## Permissions\n- `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.\n- `gate.send`: asks for approval of an automation, reads its send status and count, and reads the list of events that can start an automation (the trigger catalogue) to show each trigger in plain words.\n- `crm.contacts.read`: shows the name and email of each contact on the Engagement table.\n- `events.subscribe`: listens for email delivered, clicked, bounced and opened events to record engagement, and for deleted contacts to remove their rows.\n- `forms.read`: lets a form sign-up (`form.sent`) start an automation.\n\n## What it sends or publishes\nEmails, built from Email Templates, to the contacts an automation covers. Nothing is sent until an Owner or Marketer approves the automation ("Ask to turn on"); a change to an approved automation turns it off until it is approved again. Sends are marketing email and follow the kernel\'s consent, unsubscribe and sending limits. A team notice is sent by opensignoff, not the plugin, only to the addresses and roles an Owner approved; a change to it turns it off until it is approved again.\n\n## Settings\nNone. The sender is a field on each automation; empty means the workspace\'s default sender.\n' }, { "name": "backup-google-drive", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0f766e"/><path d="M14 31a7 7 0 0 1 1-13.9A9 9 0 0 1 32.4 15 7.5 7.5 0 0 1 34 31z" fill="#ffffff"/><path d="M24 21v9m-4-4 4 4 4-4" stroke="#0f766e" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 24 25.5)"/></svg>\n', "manifest.json": `{
   "contractVersion": "0.7",
   "name": "backup-google-drive",
   "displayName": "Backup to Google Drive",
@@ -23720,7 +24273,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
@@ -24108,7 +24661,7 @@ var CATALOG = [{ "name": "automations", "bundle": { "experiences/flowcanvas.js":
     }
   ]
 }
-`, "migrations/0001_calls.sql": "-- One row per call a hook accepted: its receipt. Counts only (a new contact,\n-- consent), never what the person typed: the answers go on the contact's\n-- timeline. contact_id is cleared when the contact is deleted on request.\nCREATE TABLE calls (\n  id TEXT PRIMARY KEY,\n  hook_id TEXT NOT NULL,\n  at TEXT NOT NULL,\n  keyed INTEGER NOT NULL,\n  contact_id TEXT,\n  new_contact INTEGER NOT NULL,\n  consent TEXT NOT NULL,\n  event_id TEXT\n);\nCREATE INDEX calls_hook_at ON calls (hook_id, at);\nCREATE INDEX calls_at ON calls (at);\nCREATE INDEX calls_contact ON calls (contact_id);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-week",\n          "label": "Site hooks, last 7 days",\n          "source": "hookStats",\n          "field": "week",\n          "format": "text",\n          "home": true\n        },\n        {\n          "type": "View",\n          "id": "hook-view",\n          "title": "Hook",\n          "source": "hookView",\n          "height": 720\n        },\n        {\n          "type": "View",\n          "id": "hook-empty",\n          "title": "Getting started",\n          "source": "hookEmpty",\n          "height": 320\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Site hooks 1.0: a website\'s own forms keep doing what they do, and also\n// send opensignoff what it needs.\n// - A hook is a store kind: one place the site sends to (a contact form, a\n//   download request). It says which incoming names are the email, name,\n//   phone and consent box, the consent wording, tags to add and the name\n//   automations listen for. An AI client sets it up over MCP; the screens are\n//   for reading.\n// - Each call reaches the inbound action at /_os/h/site-hooks/<address>. The\n//   kernel has already checked the key, or the website for a call without a\n//   key, the limits and the size. The hook then: is it live, and does it take\n//   this kind of call; save or update the contact with its tags; record\n//   consent only when the box was ticked; keep the other answers on the\n//   contact\'s timeline; emit site-hooks.received for approved automations.\n// - A call with a key gets a receipt (receiptId, contactId, consent); a call\n//   without a key only { ok } or an error code, never whether the person was\n//   already known. GET /receipts/<id>, with a key, gives a receipt\'s status.\n// - 1.2 (issue #361): the site\'s own server code in the same deploy calls\n//   the hook in-process with callInbound, without a key. The kernel hands it\n//   in as a key call (auth.kind "key"), so it gets the receipt; the hook\n//   needs no change, only its screen and README name the three callers.\n// - The plugin sends nothing itself. Its own table keeps one row per call,\n//   counts only: what the person typed goes on the timeline.\n// - 1.1 (issue #350): a hook can answer the visitor at once: a message, a\n//   page to go to (a path, or an address on one of the hook\'s websites), and\n//   a file to download. The file goes out only as a core-signed link\n//   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer\n//   approved for this hook (Ask for approval); until then, or after any\n//   change to the hook, a call to it is refused with download_not_approved.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "site-hooks.hook";\nconst EVENT = "site-hooks.received";\nconst BASE = "/_os/h/site-hooks/";\nconst SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;\nconst RESERVED = new Set(["receipts"]);\nconst WEEK = 7 * 86400e3;\nconst ACCESS_PUBLIC = "Without a key, from the browser";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nconst str = (v: unknown): string => {\n  const p = plain(v);\n  return typeof p === "string" ? p.trim() : typeof p === "number" && Number.isFinite(p) ? String(p) : "";\n};\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst list = (s: string, max: number) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, max);\n// One line, no control or hidden characters, at most n characters.\nconst HIDDEN = /[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]/g;\nconst oneLine = (s: string, n: number) => s.replace(HIDDEN, " ").replace(/\\s+/g, " ").trim().slice(0, n);\n\n// --- a hook, read -----------------------------------------------------------\ntype Hook = {\n  id: string;\n  name: string;\n  purpose: string;\n  live: boolean;\n  slug: string;\n  publicCalls: boolean;\n  origins: string[];\n  map: { email: string; name: string; phone: string; consent: string };\n  consentText: string;\n  tags: string[];\n  trigger: string;\n  // What the visitor gets back (1.1): each optional.\n  message: string;\n  redirect: string;\n  download: string;\n};\n// A page on the business\'s own site: a path, or an https address on one of\n// the hook\'s websites.\nconst PATH = /^\\/(?!\\/)[A-Za-z0-9._~!$&\'()*+,;=:@%\\/?#-]*$/;\nfunction redirectOk(r: string, origins: string[]): boolean {\n  if (PATH.test(r)) return true;\n  try {\n    const u = new URL(r);\n    return u.protocol === "https:" && !u.username && !u.password && origins.includes(u.origin.toLowerCase());\n  } catch {\n    return false;\n  }\n}\nfunction hookOf(t: StoredThing): Hook {\n  const d = t.data;\n  const name = oneLine(str(t.name), 120) || "Untitled hook";\n  return {\n    id: t.id,\n    name,\n    purpose: str(d.purpose),\n    live: str(d.status) === "Live",\n    slug: str(d.slug),\n    publicCalls: str(d.access) === ACCESS_PUBLIC,\n    origins: list(str(d.origins), 20).map((o) => o.replace(/\\/+$/, "").toLowerCase()),\n    map: { email: str(d.emailField) || "email", name: str(d.nameField) || "name", phone: str(d.phoneField) || "phone", consent: str(d.consentField) || "consent" },\n    consentText: str(d.consentText),\n    tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),\n    trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),\n    message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),\n    redirect: str(d.answerRedirect),\n    download: str(d.download),\n  };\n}\n\n// What needs fixing before the hook can take calls; nothing about wording.\n// `others`: the other live hooks, so two hooks never share a trigger name or a\n// name (one automation would start for both).\nfunction problems(h: Hook, others: Hook[] = []): string[] {\n  const p: string[] = [];\n  const sameTrigger = others.find((o) => o.id !== h.id && o.trigger.toLowerCase() === h.trigger.toLowerCase());\n  if (sameTrigger) p.push(`The hook ${sameTrigger.name} has the same trigger name, ${h.trigger}, so an automation would start for both. Give one of them another trigger name.`);\n  const sameName = others.find((o) => o.id !== h.id && o.name.toLowerCase() === h.name.toLowerCase());\n  if (sameName && sameName !== sameTrigger) p.push(`Another hook is also named ${h.name}. Give one of them another name.`);\n  if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");\n  const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];\n  if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");\n  for (const o of h.origins) if (!/^https?:\\/\\/[a-z0-9.-]+(:\\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);\n  if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook\'s websites.");\n  return p;\n}\n\nconst liveHooks = async (ctx: Ctx): Promise<Hook[]> => (await allHooks(ctx)).map(hookOf).filter((h) => h.live);\nasync function allHooks(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 1000) break;\n    after = page.next;\n  }\n  return out;\n}\n\n// --- counts (own table) -------------------------------------------------------\nconst since = () => new Date(Date.now() - WEEK).toISOString();\ntype Week = { calls: number; newContacts: number; consents: number; last: string };\nfunction weekOf(ctx: Ctx, hookId?: string): Week {\n  const where = hookId ? "hook_id = ? AND at >= ?" : "at >= ?";\n  const args = hookId ? [hookId, since()] : [since()];\n  const r = ctx.sql.exec<{ calls: number; fresh: number | null; consents: number | null }>(`SELECT COUNT(*) AS calls, SUM(new_contact) AS fresh, SUM(consent = \'recorded\') AS consents FROM calls WHERE ${where}`, ...args).toArray()[0];\n  const last = hookId ? ((ctx.sql.exec<{ at: string | null }>("SELECT MAX(at) AS at FROM calls WHERE hook_id = ?", hookId).toArray()[0]?.at as string | null) ?? "") : "";\n  return { calls: (r?.calls as number) ?? 0, newContacts: (r?.fresh as number) ?? 0, consents: (r?.consents as number) ?? 0, last };\n}\nconst plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;\nconst when = (iso: string) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : "never");\n\n// --- the call ------------------------------------------------------------------\nconst answer = (status: number, body: JsonValue): InboundAnswer => ({ status, body });\nconst refuse = (status: number, error: string) => answer(status, { error });\nconst TICKED = new Set(["true", "on", "yes", "1"]);\nconst EMAIL = /^[a-z0-9.!#$%&\'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;\n// A phone as people type it: digits with spaces, dots, dashes, brackets and\n// an optional leading +, 7 to 15 digits.\nconst phoneShape = (p: string) => /^\\+?[0-9 ().-]{7,24}$/.test(p) && (p.match(/[0-9]/g) ?? []).length >= 7 && (p.match(/[0-9]/g) ?? []).length <= 15;\nconst ticked =(v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));\nconst newId = () => "rcpt_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");\n\nasync function receipt(req: InboundRequest, ctx: Ctx, id: string): Promise<InboundAnswer> {\n  if (req.auth.kind !== "key") return refuse(401, "key_required");\n  if (req.method !== "GET") return refuse(405, "method_not_allowed");\n  const r = ctx.sql.exec<{ id: string; hook_id: string; at: string; contact_id: string | null; consent: string; event_id: string | null }>("SELECT id, hook_id, at, contact_id, consent, event_id FROM calls WHERE id = ? AND keyed = 1", id).toArray()[0];\n  if (!r) return refuse(404, "not_found");\n  const t = await ctx.env.STORE.get(KIND, r.hook_id as string);\n  return answer(200, {\n    ok: true,\n    receiptId: r.id as string,\n    status: "done",\n    at: r.at as string,\n    hook: t ? hookOf(t).name : null,\n    contactId: (r.contact_id as string | null) ?? null,\n    consent: r.consent as string,\n    eventSent: !!r.event_id,\n  });\n}\n\nasync function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {\n  const path = req.path.replace(/\\/+$/, "");\n  const rm = path.match(/^\\/receipts\\/(rcpt_[0-9a-f]{24})$/);\n  if (rm) return receipt(req, ctx, rm[1]);\n  const slug = path.slice(1);\n  if (!SLUG.test(slug) || RESERVED.has(slug)) return refuse(404, "not_found");\n  const found = (await ctx.env.STORE.list(KIND, { where: { slug }, limit: 10 })).things.map(hookOf);\n  if (!found.length) return refuse(404, "not_found");\n  const live = found.filter((h) => h.live);\n  if (!live.length) return refuse(403, "hook_off");\n  if (live.length > 1) return refuse(409, "hook_ambiguous");\n  const h = live[0];\n  if (req.method !== "POST") return refuse(405, "method_not_allowed");\n  if (problems(h, await liveHooks(ctx)).length) return refuse(409, "hook_not_ready");\n\n  // Who may call: a key always; without a key only a hook that says so, and\n  // only from its own websites when it lists any.\n  const keyed = req.auth.kind === "key";\n  if (req.auth.kind === "public") {\n    if (!h.publicCalls) return refuse(401, "key_required");\n    if (h.origins.length && !h.origins.includes(req.auth.origin.toLowerCase())) return refuse(403, "origin_not_allowed");\n  }\n  // A file answer only once the hook is approved as it is now: refused\n  // before anything is saved, so the visitor can try again later.\n  if (h.download) {\n    const s = await ctx.env.GATE.status(h.id);\n    if (!s || s.state !== "active") return refuse(409, "download_not_approved");\n  }\n\n  const body = req.body;\n  if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "invalid_body");\n  const b = body as JsonObject;\n  const email = str(b[h.map.email]).toLowerCase();\n  const name = oneLine(str(b[h.map.name]), 200);\n  const phone = str(b[h.map.phone]);\n  // Shapes first, before any lookup, so the answer is the same whether or\n  // not the person is known.\n  if (!email && !phone) return refuse(400, "email_or_phone_required");\n  if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");\n  if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");\n  const emailTyped = email !== "";\n\n  // Save or update the contact. A call from a website never changes a stored\n  // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A\n  // phone that already belongs to another person is left out, so a typed\n  // email never takes over someone else\'s contact through their phone.\n  // Tags only for a typed email (the contact found or made by it): a tag\n  // can start an automation that emails, and a phone-only call must not.\n  const tags = emailTyped ? h.tags : [];\n  let contactId: string;\n  let created = false;\n  try {\n    const byEmail = email ? (await ctx.env.CRM.findContacts({ email, limit: 1 }))[0] : undefined;\n    const byPhone = phone ? (await ctx.env.CRM.findContacts({ phone, limit: 1 }))[0] : undefined;\n    const known = email ? byEmail : byPhone;\n    const phoneFree = !!phone && (!byPhone || (known !== undefined && byPhone.id === known.id));\n    const save = async (withPhone: boolean) => {\n      if (known) {\n        // Found by phone only: nothing about the stored contact changes (no\n        // tag, no name, no detail), as for tags.\n        if (!emailTyped) return { contact: known, created: false };\n        const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };\n        if (tags.length) up.tags = tags;\n        if (name && !known.name) up.name = name;\n        if (withPhone && !known.phone) up.phone = phone;\n        return ctx.env.CRM.upsertContact(up);\n      }\n      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });\n    };\n    let r;\n    try {\n      r = await save(phoneFree);\n    } catch (e) {\n      // A phone the core does not take: keep the person without it.\n      if (!email || !phoneFree) throw e;\n      r = await save(false);\n    }\n    contactId = r.contact.id;\n    created = r.created;\n  } catch {\n    return refuse(400, "invalid_contact");\n  }\n\n  // Consent, only for a ticked box, with the hook\'s wording, and only for an\n  // email address the person typed (the contact was found or made by it).\n  let consent: "recorded" | "not-given" | "not-recorded" = "not-given";\n  if (ticked(plain(b[h.map.consent]))) {\n    consent = "not-recorded";\n    if (h.consentText && emailTyped) {\n      try {\n        const r = await ctx.env.CRM.recordConsent({ contactId, channel: "email", purpose: "marketing", text: h.consentText, source: oneLine(h.name, 60) });\n        if (r.state === "recorded") consent = "recorded";\n      } catch {\n        consent = "not-recorded";\n      }\n    }\n  }\n\n  // The rest of what the site sent, on the timeline as the person\'s answers.\n  const mapped = new Set([h.map.email, h.map.name, h.map.phone, h.map.consent]);\n  const answers: JsonObject = {};\n  for (const [k, v] of Object.entries(b)) if (!mapped.has(k)) answers[k] = v;\n  const id = newId();\n  await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });\n\n  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });\n  ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);\n\n  // What the visitor gets back. A call without a key learns nothing about\n  // the person: only the hook\'s own answer.\n  const back: JsonObject = { ok: true };\n  if (h.message) back.message = h.message;\n  if (h.redirect) back.redirect = h.redirect;\n  if (h.download) {\n    try {\n      const link = await ctx.env.GATE.shareLink(h.id, h.download);\n      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };\n    } catch {\n      // The approval ended between the check above and now.\n      back.downloadError = "download_not_approved";\n    }\n  }\n  if (!keyed) return answer(200, back);\n  return answer(200, { ...back, receiptId: id, contactId, consent });\n}\n\n// The answer in plain words, for the hook\'s screen.\nfunction answerWords(h: Hook, file: string): string {\n  const parts: string[] = [];\n  if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);\n  if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);\n  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);\n  if (!parts.length) return "Then your site answers the visitor as it always has.";\n  const last = parts.pop()!;\n  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;\n}\n// Where the file answer stands, in plain words; "" when there is none.\nasync function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {\n  if (!h.download) return { file: "", words: "", ok: true, links: 0 };\n  const s = await ctx.env.GATE.status(h.id);\n  const f = s && "share" in s ? s.files.find((x) => x.id === h.download) : undefined;\n  const file = f?.name ?? "";\n  const links = s && "share" in s ? s.files.reduce((n, x) => n + x.links, 0) : 0;\n  if (s?.state === "active") return { file, ok: true, links, words: `The file is approved: each visitor gets their own link to exactly the version approved. ${plural(links, "link", "links")} given out so far.` };\n  if (s?.state === "pending") return { file, ok: false, links, words: "The file waits for approval in Approvals. Until an Owner or a Marketer approves it, calls to this hook are refused." };\n  return { file, ok: false, links, words: "The file needs approval before the hook hands it out: press Ask for approval. Until then calls to this hook are refused. Any change to the hook needs a new approval." };\n}\n\n// --- screens ---------------------------------------------------------------------\nfunction sentence(h: Hook): string {\n  const parts = ["saves the person as a contact"];\n  if (h.consentText) parts.push("records their consent to marketing email when they type their email and tick the box");\n  if (h.tags.length) parts.push(`tags them ${h.tags.map((t) => `<em>${esc(t)}</em>`).join(", ")}`);\n  const last = parts.pop()!;\n  const s = parts.length ? `${parts.join(", ")} and ${last}` : last;\n  return s.charAt(0).toUpperCase() + s.slice(1) + ".";\n}\n\n// Who can send to this hook, in plain words: three kinds of caller.\nfunction callers(h: Hook): string {\n  const browsers = h.publicCalls\n    ? h.origins.length\n      ? "visitors\' browsers, without a key, only on the websites listed for this hook"\n      : "visitors\' browsers, without a key, only on the websites an Owner listed for Site hooks"\n    : null;\n  return (\n    "Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes" +\n    (browsers ? `; and ${browsers}.` : ". Visitors\' browsers cannot: this hook takes calls from servers only.")\n  );\n}\n\n// How an automation starts from this hook, in plain words.\nfunction automations(h: Hook): string {\n  const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");\n  const each = `Automations in the Automations plugin can start each time someone sends <em>${esc(h.trigger)}</em>.`;\n  return h.tags.length ? `${each} Or start them when the tag ${tags} is added, only the first time.` : each;\n}\n\nfunction exampleCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  sample.message = "Hello";\n  const url = `https://example.com${BASE}${h.slug || "your-address"}`;\n  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");\n  if (h.publicCalls) {\n    return `fetch("${url}", {\\n  method: "POST",\\n  headers: { "Content-Type": "application/json" },\\n  body: JSON.stringify(${JSON.stringify(sample)})\\n})\\n// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status.${h.message ? "\\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;\n  }\n  return `curl -X POST ${url} \\\\\\n  -H "Authorization: Bearer YOUR_KEY" \\\\\\n  -H "Content-Type: application/json" \\\\\\n  -H "Idempotency-Key: post-1" \\\\\\n  -d \'${JSON.stringify(sample)}\'\\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\\n# Show message as text, never as HTML." : ""}\\n# consent is recorded, not-given or not-recorded.\\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;\n}\n\n// Issue #361: the site\'s own server code in the same deploy calls the hook\n// in-process, without a key.\nfunction sameSiteCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  return `// env: the Worker\'s own env, which an Astro page or endpoint imports\\n// from the cloudflare:workers module.\\nimport { callInbound } from "opensignoff/worker";\\n\\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\\n// request: the visitor\'s request your code is answering, so each visitor has their own limit.\\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;\n}\n\nconst VIEW_CSS = `<style>\n*{box-sizing:border-box}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}\nh2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}\n.does{margin:0;font-size:var(--os-size-base)}\n.does em{font-style:normal;font-weight:600}\n.state{display:inline-flex;align-items:center;gap:6px;font-weight:600}\n.state i{width:8px;height:8px;border-radius:50%;background:var(--os-muted)}\n.state.live i{background:var(--os-success)}\n.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}\n.week{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--os-space-sm)}\n.week div{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}\n.week b{display:block;font-size:var(--os-size-xl);font-family:var(--os-font-heading)}\n.week span{color:var(--os-muted);font-size:var(--os-size-xs)}\n.muted{color:var(--os-muted);margin:0}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}\n.in p{margin:0 0 var(--os-space-xs);color:var(--os-muted)}\ndl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}\ndt{color:var(--os-muted)}dd{margin:0}\ncode,pre{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}\npre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small, 4px);padding:var(--os-space-sm)}\n</style>`;\n\nconst fold = (title: string, inner: string) => `<details><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;\nconst pairs = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;\nconst emptyView = (title: string, body: string) => ({ html: `${VIEW_CSS}<div class="wrap"><h2>${esc(title)}</h2><p class="muted">${esc(body)}</p></div>` });\n\nexport default {\n  actions: {\n    // The kernel calls it with an InboundRequest (contract section 7b).\n    async receive(input: JsonObject, ctx: Ctx): Promise<JsonObject> {\n      return (await receive(input as unknown as InboundRequest, ctx)) as JsonObject;\n    },\n\n    // Issue #350: the sign-off for the file a hook hands out.\n    async askDownload(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) throw new Error("This hook was deleted.");\n      const h = hookOf(t);\n      if (!h.download) throw new Error("This hook gives no file: choose one under Answer first.");\n      const s = await ctx.env.GATE.status(h.id);\n      if (s?.state === "active") return { message: "The file is already approved for this hook." };\n      if (s?.state === "pending") return { message: "Already waiting for approval in Approvals.", approvalId: s.approvalId };\n      const ticket = await ctx.env.GATE.ask({ item: h.id });\n      return { message: "Asked for approval of the file. It waits in Approvals; no link is given until an Owner or a Marketer approves it.", approvalId: ticket.approvalId };\n    },\n\n    async hookView(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) return emptyView("Nothing to show", "This hook was deleted.");\n      const h = hookOf(t);\n      const w = weekOf(ctx, h.id);\n      const bad = problems(h, await liveHooks(ctx));\n      const address = `${BASE}${h.slug || "your-address"}`;\n      const dl = await downloadState(h, ctx);\n\n      const head =\n        `<h2>${esc(h.name)}</h2>` +\n        (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +\n        `<p class="does">${sentence(h)}</p>` +\n        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +\n        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +\n        `<p class="muted" id="callers">${esc(callers(h))}</p>` +\n        `<p class="muted">${automations(h)}</p>` +\n        `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">\xB7 last call ${esc(when(w.last))}</span></p>` +\n        (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");\n      const week =\n        `<p class="muted">Last 7 days</p><div class="week">` +\n        `<div><b>${w.calls}</b><span>${w.calls === 1 ? "call" : "calls"}</span></div>` +\n        `<div><b>${w.newContacts}</b><span>new ${w.newContacts === 1 ? "contact" : "contacts"}</span></div>` +\n        `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;\n\n      const technical = [\n        fold("Endpoint address", `<p>Your business site\'s address followed by this path. Plugins, Site hooks, Calls from outside shows the full address.</p><pre>${esc(address)}</pre>`),\n        fold(\n          "Field mapping",\n          `<p>What your site sends under each name. Everything else is kept on the contact\'s timeline as their answers.</p>` +\n            pairs([\n              ["Email", `<code>${esc(h.map.email)}</code>`],\n              ["Name", `<code>${esc(h.map.name)}</code>`],\n              ["Phone", `<code>${esc(h.map.phone)}</code>`],\n              ["Consent box", `<code>${esc(h.map.consent)}</code>`],\n              ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],\n            ]),\n        ),\n        fold(\n          "Keys and allowed websites",\n          pairs([\n            ["Same site", "Your site\'s own server code, when opensignoff is installed in the same site (embedded mode), calls <code>callInbound</code> from <code>opensignoff/worker</code>. No key: it never leaves the site, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],\n            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],\n            ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],\n            ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],\n          ]),\n        ),\n        fold(\n          "Event for automations",\n          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation\'s other steps still run. Such a call adds none of the hook\'s tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +\n            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),\n        ),\n        fold(\n          "Answer to the call",\n          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +\n            pairs([\n              ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],\n              ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],\n              ["download", h.download ? `<code>{ url, expiresAt, name }</code>${dl.file ? ` for ${esc(dl.file)}` : ""}` : "None"],\n              ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],\n            ]),\n        ),\n        fold(\n          "Example call",\n          `<p>For a site developer. Replace https://example.com with your business site\'s address.</p><pre>${esc(exampleCall(h))}</pre>` +\n            `<p>From your site\'s own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>`,\n        ),\n      ].join("");\n\n      return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };\n    },\n\n    async hookCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const t = await ctx.env.STORE.get(KIND, id);\n        if (!t) continue;\n        const h = hookOf(t);\n        const w = weekOf(ctx, h.id);\n        const dot = h.live ? "var(--os-success)" : "var(--os-muted)";\n        cards[id] = {\n          html:\n            `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text)}</style>` +\n            `<p class="h">${esc(h.name)}</p><p class="s"><i></i>${h.live ? "Live" : "Off"}</p>` +\n            `<dl class="d"><dt>Last call</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "call", "calls"))}</dd></dl>`,\n        };\n      }\n      return { cards };\n    },\n\n    async hookStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const w = weekOf(ctx);\n      return { week: `${plural(w.calls, "call", "calls")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };\n    },\n\n    async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. When opensignoff is installed in your site, its own code needs no key; another server needs a key an Owner makes under Plugins, Site hooks, Calls from outside.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A contact deleted on request: forget which calls were theirs.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      const id = p && typeof p.contactId === "string" ? p.contactId : "";\n      if (id) ctx.sql.exec("UPDATE calls SET contact_id = NULL WHERE contact_id = ?", id);\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": "# Site hooks\n\nYour website's own forms keep doing what they do (a thank-you, a download, a longer process) and also send opensignoff what it needs. Each hook is one place your site sends to, such as a contact form or a download request, called at `/_os/h/site-hooks/<address>` on your site. On each call a live hook saves the person as a contact with the hook's tags, records their consent to marketing email only when they typed their email address and ticked the box, keeps the rest of what they sent on the contact's timeline, and emits `site-hooks.received`. A call never changes a contact's stored email or name, and a phone that already belongs to another contact is not added. A call from your site's own code in the same deploy (no key) or from a server with a key gets a receipt (`receiptId`, `contactId`, and `consent`: `recorded`, `not-given` or `not-recorded`), and `GET /_os/h/site-hooks/receipts/<id>` with the key gives its status. A call from a visitor's browser without a key gets only `{ \"ok\": true }` or an error code, the same whether or not the person was already known. An AI client sets hooks up; each hook's screen says in plain words what it does, with its last 7 days, and folds the technical details.\n\n## Who can call a hook (1.2)\nThree kinds of caller:\n- **Your site itself.** When opensignoff is installed inside your site (one deploy), your site's own server code calls the hook directly, with no key. The call never leaves your site, so a key would protect nothing. It gets the same answer as a call with a key, receipt included.\n- **Another server, with a key.** A separate backend, a booking tool or a payment tool sends a key an Owner made under Plugins, Site hooks, Calls from outside.\n- **Visitors' browsers, without a key.** Only for a hook that says so, and only from the websites an Owner listed. The answer is `{ ok }` or an error code, never a receipt.\n\nEvery other check applies to all three: the hook's own checks, consent only when the box was ticked, the limits, the size, the log, and no email to a stored address for a call that gave a phone only. The plugin needs no extra permission for the first kind: the kernel decides which path a call took.\n\n<details>\n<summary>For a site developer: calling a hook from your site's own code</summary>\n\n`callInbound` from `opensignoff/worker` (embedded mode, docs/embed.md section 5.4) runs the hook in-process, with the Worker's own `env`:\n\n```ts\nimport { env } from \"cloudflare:workers\";\nimport { callInbound } from \"opensignoff/worker\";\n\nconst r = await callInbound(env, \"site-hooks\", \"/contact-form\", { email: \"person@example.com\", name: \"Sam Example\", consent: true }, { idempotencyKey: \"post-1\", request }); // request: the visitor's request your code is answering\n// r.status 200, r.body { ok: true, receiptId, contactId, consent }\nconst s = await callInbound(env, \"site-hooks\", `/receipts/${r.body.receiptId}`, undefined, { method: \"GET\" });\n```\n\nThe hook sees it as a key call (`auth: { kind: \"key\", label: \"same-deploy\" }`); the plugin log marks it `via: \"same-deploy\"`. It counts against its own limits (300 a minute and 20,000 a day), not a key's. Pass the visitor's request as `request` (`{ idempotencyKey, request }`): each visitor is then held to 10 a minute, so one visitor sending in a loop cannot use up the limit for everyone, and the hook gets `client`. Nothing a request sends (a header, Origin, Host, a cookie) can make an outside call take this path: an outside call without a key or an allowed website is refused.\n</details>\n\n## Answering the visitor (1.1)\nA hook can answer the call at once, for your site to show or follow: a message (`message`), a page to send the visitor to (`redirect`: a path such as `/thanks`, or a full https address on one of the hook's websites), and a file to download (`download`: `{ url, expiresAt, name }`). The answer is `{ ok, message?, redirect?, download?, downloadError? }`, plus the receipt for a call with a key; `downloadError` (`download_not_approved`) comes instead of `download` only when the approval ended during the call itself. Show `message` as text (for example with `textContent`), never as HTML. A file is handed out only after an Owner or a Marketer approves the hook (the hook's Ask for approval button); the approval card shows the file. Each call then gets its own download link, made and signed by opensignoff on your business site, which works for 15 minutes and gives exactly the approved version of the file; the file itself never becomes public. Until the hook is approved, and again after any change to it, a call is refused with `download_not_approved` (409) and nothing is saved, and links already given out stop working.\n\n## Starting automations\n- **Each time a hook is sent, through the Automations plugin.** An automation whose trigger is a website hook (`site-hooks.received`, filtered by the hook's trigger name) starts on every submission, under the automation's own rules for running again. A call with a phone number only starts it too, and the kernel sends no email because of it (the event says `emailTyped: false`); the automation's other steps still run.\n- **Through the hook's tags, as an alternative.** An approved automation whose trigger is a tag being added (`crm.contact.tagged`) starts when a hook adds that tag. It fires only when the tag is new to the person: someone who already has the tag does not start it again. Tags are added only when the person typed an email address: a call with a phone number only (or matched by phone) adds no tags, so no tag starts an automation, and changes nothing on a contact it matches by phone, not even an empty name; it still saves a new contact by phone, puts the answers on the timeline and emits `site-hooks.received` with `emailTyped: false`.\n- **In any other plugin.** A plugin that listens for `site-hooks.received` gets the contact, the trigger name (`trigger`), the hook's name (`hook`) and `emailTyped`. `emailTyped` is false when the person gave only a phone number, and the kernel then sends no email because of the event.\n\n## Permissions\n- `store.write`: keeps the hooks themselves (a `hook` kind under Marketing): address, field mapping, consent wording, tags and the trigger name.\n- `gate.share`: asks for approval of a hook that gives a file, and once it is approved, gives each visitor a 15-minute download link to the approved version of that file.\n- `inbound.receive`: answers your website's calls at `/_os/h/site-hooks/...`, and calls from your site's own code in the same deploy. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Site hooks, Calls from outside.\n- `crm.consent.write`: records the consent a person gave by ticking the box, with the hook's exact wording and its name as the source. It works only while answering a call, and it includes finding, saving and updating contacts with their tags.\n- `crm.timeline.write`: keeps what the person sent, besides their email, name, phone and consent box, on their timeline.\n- `events.emit`: emits `site-hooks.received` with the contact, the hook's name, its trigger name and `emailTyped`, for plugins that listen for it.\n- `events.subscribe`: hears `crm.contact.deleted`, so a contact deleted on request is taken off the hook's call records.\n\n## What it sends or publishes\nNo email or page. It saves contacts, consent and timeline entries, adds tags and emits an event. A hook that gives a file hands out short-lived download links to it, only after its own sign-off. An automation that emails people when a hook adds a tag or emits its event sends only after its own sign-off.\n" }, { "name": "templates", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0e7490"/><rect x="9" y="14" width="30" height="21" rx="3" fill="#ffffff"/><path d="M10 16 24 27 38 16" fill="none" stroke="#0e7490" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>', "manifest.json": `{
+`, "migrations/0001_calls.sql": "-- One row per call a hook accepted: its receipt. Counts only (a new contact,\n-- consent), never what the person typed: the answers go on the contact's\n-- timeline. contact_id is cleared when the contact is deleted on request.\nCREATE TABLE calls (\n  id TEXT PRIMARY KEY,\n  hook_id TEXT NOT NULL,\n  at TEXT NOT NULL,\n  keyed INTEGER NOT NULL,\n  contact_id TEXT,\n  new_contact INTEGER NOT NULL,\n  consent TEXT NOT NULL,\n  event_id TEXT\n);\nCREATE INDEX calls_hook_at ON calls (hook_id, at);\nCREATE INDEX calls_at ON calls (at);\nCREATE INDEX calls_contact ON calls (contact_id);\n", "ui.json": '{\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "overview",\n      "title": "Overview",\n      "components": [\n        {\n          "type": "StatCard",\n          "id": "stat-week",\n          "label": "Site hooks, last 7 days",\n          "source": "hookStats",\n          "field": "week",\n          "format": "text",\n          "home": true\n        },\n        {\n          "type": "View",\n          "id": "hook-view",\n          "title": "Hook",\n          "source": "hookView",\n          "height": 720\n        },\n        {\n          "type": "View",\n          "id": "hook-empty",\n          "title": "Getting started",\n          "source": "hookEmpty",\n          "height": 320\n        }\n      ]\n    }\n  ]\n}\n', "worker.ts": '// Site hooks 1.0: a website\'s own forms keep doing what they do, and also\n// send opensignoff what it needs.\n// - A hook is a store kind: one place the site sends to (a contact form, a\n//   download request). It says which incoming names are the email, name,\n//   phone and consent box, the consent wording, tags to add and the name\n//   automations listen for. An AI client sets it up over MCP; the screens are\n//   for reading.\n// - Each call reaches the inbound action at /_os/h/site-hooks/<address>. The\n//   kernel has already checked the key, or the website for a call without a\n//   key, the limits and the size. The hook then: is it live, and does it take\n//   this kind of call; save or update the contact with its tags; record\n//   consent only when the box was ticked; keep the other answers on the\n//   contact\'s timeline; emit site-hooks.received for approved automations.\n// - A call with a key gets a receipt (receiptId, contactId, consent); a call\n//   without a key only { ok } or an error code, never whether the person was\n//   already known. GET /receipts/<id>, with a key, gives a receipt\'s status.\n// - 1.2 (issue #361): the site\'s own server code in the same deploy calls\n//   the hook in-process with callInbound, without a key. The kernel hands it\n//   in as a key call (auth.kind "key"), so it gets the receipt; the hook\n//   needs no change, only its screen and README name the three callers.\n// - 1.3 (issue #368): a call from a browser, without a key, reaches the hook\n//   only with the core\'s one-time token and an empty honeypot; the kernel\n//   checks both and takes them out first. Only the screen and the README\n//   change: they say what the site\'s form must carry.\n// - The plugin sends nothing itself. Its own table keeps one row per call,\n//   counts only: what the person typed goes on the timeline.\n// - 1.1 (issue #350): a hook can answer the visitor at once: a message, a\n//   page to go to (a path, or an address on one of the hook\'s websites), and\n//   a file to download. The file goes out only as a core-signed link\n//   (GATE.shareLink, 15 minutes) to the version an Owner or a Marketer\n//   approved for this hook (Ask for approval); until then, or after any\n//   change to the hook, a call to it is refused with download_not_approved.\nimport type { Plugin, PluginContext, StoredThing, JsonObject, JsonValue, InboundRequest, InboundAnswer } from "@opensignoff/contract/v0";\n\ntype Scopes = "store.write" | "gate.share" | "inbound.receive" | "crm.consent.write" | "crm.timeline.write" | "events.emit" | "events.subscribe";\ntype Ctx = PluginContext<Scopes>;\nconst KIND = "site-hooks.hook";\nconst EVENT = "site-hooks.received";\nconst BASE = "/_os/h/site-hooks/";\nconst SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;\nconst RESERVED = new Set(["receipts"]);\nconst WEEK = 7 * 86400e3;\nconst ACCESS_PUBLIC = "Without a key, from the browser";\n\nfunction plain(v: unknown): unknown {\n  if (v && typeof v === "object" && !Array.isArray(v)) {\n    const o = v as { kind?: string; text?: unknown; value?: unknown };\n    if (o.kind === "untrusted_text") return o.text;\n    if (o.kind === "untrusted_data") return o.value;\n  }\n  return v;\n}\nconst str = (v: unknown): string => {\n  const p = plain(v);\n  return typeof p === "string" ? p.trim() : typeof p === "number" && Number.isFinite(p) ? String(p) : "";\n};\nconst esc = (s: string) => s.replace(/[&<>"\']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", \'"\': "&quot;", "\'": "&#39;" })[c]!);\nconst list = (s: string, max: number) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, max);\n// One line, no control or hidden characters, at most n characters.\nconst HIDDEN = /[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]/g;\nconst oneLine = (s: string, n: number) => s.replace(HIDDEN, " ").replace(/\\s+/g, " ").trim().slice(0, n);\n\n// --- a hook, read -----------------------------------------------------------\ntype Hook = {\n  id: string;\n  name: string;\n  purpose: string;\n  live: boolean;\n  slug: string;\n  publicCalls: boolean;\n  origins: string[];\n  map: { email: string; name: string; phone: string; consent: string };\n  consentText: string;\n  tags: string[];\n  trigger: string;\n  // What the visitor gets back (1.1): each optional.\n  message: string;\n  redirect: string;\n  download: string;\n};\n// A page on the business\'s own site: a path, or an https address on one of\n// the hook\'s websites.\nconst PATH = /^\\/(?!\\/)[A-Za-z0-9._~!$&\'()*+,;=:@%\\/?#-]*$/;\nfunction redirectOk(r: string, origins: string[]): boolean {\n  if (PATH.test(r)) return true;\n  try {\n    const u = new URL(r);\n    return u.protocol === "https:" && !u.username && !u.password && origins.includes(u.origin.toLowerCase());\n  } catch {\n    return false;\n  }\n}\nfunction hookOf(t: StoredThing): Hook {\n  const d = t.data;\n  const name = oneLine(str(t.name), 120) || "Untitled hook";\n  return {\n    id: t.id,\n    name,\n    purpose: str(d.purpose),\n    live: str(d.status) === "Live",\n    slug: str(d.slug),\n    publicCalls: str(d.access) === ACCESS_PUBLIC,\n    origins: list(str(d.origins), 20).map((o) => o.replace(/\\/+$/, "").toLowerCase()),\n    map: { email: str(d.emailField) || "email", name: str(d.nameField) || "name", phone: str(d.phoneField) || "phone", consent: str(d.consentField) || "consent" },\n    consentText: str(d.consentText),\n    tags: list(str(d.tags), 10).map((x) => x.toLowerCase().slice(0, 40)),\n    trigger: oneLine(str(d.trigger), 60) || name.slice(0, 60),\n    message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),\n    redirect: str(d.answerRedirect),\n    download: str(d.download),\n  };\n}\n\n// What needs fixing before the hook can take calls; nothing about wording.\n// `others`: the other live hooks, so two hooks never share a trigger name or a\n// name (one automation would start for both).\nfunction problems(h: Hook, others: Hook[] = []): string[] {\n  const p: string[] = [];\n  const sameTrigger = others.find((o) => o.id !== h.id && o.trigger.toLowerCase() === h.trigger.toLowerCase());\n  if (sameTrigger) p.push(`The hook ${sameTrigger.name} has the same trigger name, ${h.trigger}, so an automation would start for both. Give one of them another trigger name.`);\n  const sameName = others.find((o) => o.id !== h.id && o.name.toLowerCase() === h.name.toLowerCase());\n  if (sameName && sameName !== sameTrigger) p.push(`Another hook is also named ${h.name}. Give one of them another name.`);\n  if (!SLUG.test(h.slug) || RESERVED.has(h.slug)) p.push("The address may use only lowercase letters, digits and dashes, for example download-request (receipts is kept for receipts).");\n  const names = [h.map.email, h.map.name, h.map.phone, h.map.consent];\n  if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");\n  for (const o of h.origins) if (!/^https?:\\/\\/[a-z0-9.-]+(:\\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);\n  if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook\'s websites.");\n  return p;\n}\n\nconst liveHooks = async (ctx: Ctx): Promise<Hook[]> => (await allHooks(ctx)).map(hookOf).filter((h) => h.live);\nasync function allHooks(ctx: Ctx): Promise<StoredThing[]> {\n  const out: StoredThing[] = [];\n  let after: string | undefined = undefined;\n  for (;;) {\n    const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });\n    out.push(...page.things);\n    if (!page.next || out.length >= 1000) break;\n    after = page.next;\n  }\n  return out;\n}\n\n// --- counts (own table) -------------------------------------------------------\nconst since = () => new Date(Date.now() - WEEK).toISOString();\ntype Week = { calls: number; newContacts: number; consents: number; last: string };\nfunction weekOf(ctx: Ctx, hookId?: string): Week {\n  const where = hookId ? "hook_id = ? AND at >= ?" : "at >= ?";\n  const args = hookId ? [hookId, since()] : [since()];\n  const r = ctx.sql.exec<{ calls: number; fresh: number | null; consents: number | null }>(`SELECT COUNT(*) AS calls, SUM(new_contact) AS fresh, SUM(consent = \'recorded\') AS consents FROM calls WHERE ${where}`, ...args).toArray()[0];\n  const last = hookId ? ((ctx.sql.exec<{ at: string | null }>("SELECT MAX(at) AS at FROM calls WHERE hook_id = ?", hookId).toArray()[0]?.at as string | null) ?? "") : "";\n  return { calls: (r?.calls as number) ?? 0, newContacts: (r?.fresh as number) ?? 0, consents: (r?.consents as number) ?? 0, last };\n}\nconst plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;\nconst when = (iso: string) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : "never");\n\n// --- the call ------------------------------------------------------------------\nconst answer = (status: number, body: JsonValue): InboundAnswer => ({ status, body });\nconst refuse = (status: number, error: string) => answer(status, { error });\nconst TICKED = new Set(["true", "on", "yes", "1"]);\nconst EMAIL = /^[a-z0-9.!#$%&\'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;\n// A phone as people type it: digits with spaces, dots, dashes, brackets and\n// an optional leading +, 7 to 15 digits.\nconst phoneShape = (p: string) => /^\\+?[0-9 ().-]{7,24}$/.test(p) && (p.match(/[0-9]/g) ?? []).length >= 7 && (p.match(/[0-9]/g) ?? []).length <= 15;\nconst ticked =(v: unknown) => v === true || v === 1 || (typeof v === "string" && TICKED.has(v.trim().toLowerCase()));\nconst newId = () => "rcpt_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");\n\nasync function receipt(req: InboundRequest, ctx: Ctx, id: string): Promise<InboundAnswer> {\n  if (req.auth.kind !== "key") return refuse(401, "key_required");\n  if (req.method !== "GET") return refuse(405, "method_not_allowed");\n  const r = ctx.sql.exec<{ id: string; hook_id: string; at: string; contact_id: string | null; consent: string; event_id: string | null }>("SELECT id, hook_id, at, contact_id, consent, event_id FROM calls WHERE id = ? AND keyed = 1", id).toArray()[0];\n  if (!r) return refuse(404, "not_found");\n  const t = await ctx.env.STORE.get(KIND, r.hook_id as string);\n  return answer(200, {\n    ok: true,\n    receiptId: r.id as string,\n    status: "done",\n    at: r.at as string,\n    hook: t ? hookOf(t).name : null,\n    contactId: (r.contact_id as string | null) ?? null,\n    consent: r.consent as string,\n    eventSent: !!r.event_id,\n  });\n}\n\nasync function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {\n  const path = req.path.replace(/\\/+$/, "");\n  const rm = path.match(/^\\/receipts\\/(rcpt_[0-9a-f]{24})$/);\n  if (rm) return receipt(req, ctx, rm[1]);\n  const slug = path.slice(1);\n  if (!SLUG.test(slug) || RESERVED.has(slug)) return refuse(404, "not_found");\n  const found = (await ctx.env.STORE.list(KIND, { where: { slug }, limit: 10 })).things.map(hookOf);\n  if (!found.length) return refuse(404, "not_found");\n  const live = found.filter((h) => h.live);\n  if (!live.length) return refuse(403, "hook_off");\n  if (live.length > 1) return refuse(409, "hook_ambiguous");\n  const h = live[0];\n  if (req.method !== "POST") return refuse(405, "method_not_allowed");\n  if (problems(h, await liveHooks(ctx)).length) return refuse(409, "hook_not_ready");\n\n  // Who may call: a key always; without a key only a hook that says so, and\n  // only from its own websites when it lists any.\n  const keyed = req.auth.kind === "key";\n  if (req.auth.kind === "public") {\n    if (!h.publicCalls) return refuse(401, "key_required");\n    if (h.origins.length && !h.origins.includes(req.auth.origin.toLowerCase())) return refuse(403, "origin_not_allowed");\n  }\n  // A file answer only once the hook is approved as it is now: refused\n  // before anything is saved, so the visitor can try again later.\n  if (h.download) {\n    const s = await ctx.env.GATE.status(h.id);\n    if (!s || s.state !== "active") return refuse(409, "download_not_approved");\n  }\n\n  const body = req.body;\n  if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "invalid_body");\n  const b = body as JsonObject;\n  const email = str(b[h.map.email]).toLowerCase();\n  const name = oneLine(str(b[h.map.name]), 200);\n  const phone = str(b[h.map.phone]);\n  // Shapes first, before any lookup, so the answer is the same whether or\n  // not the person is known.\n  if (!email && !phone) return refuse(400, "email_or_phone_required");\n  if (email && (email.length > 254 || !EMAIL.test(email))) return refuse(400, "invalid_email");\n  if (phone && !phoneShape(phone)) return refuse(400, "invalid_phone");\n  const emailTyped = email !== "";\n\n  // Save or update the contact. A call from a website never changes a stored\n  // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A\n  // phone that already belongs to another person is left out, so a typed\n  // email never takes over someone else\'s contact through their phone.\n  // Tags only for a typed email (the contact found or made by it): a tag\n  // can start an automation that emails, and a phone-only call must not.\n  const tags = emailTyped ? h.tags : [];\n  let contactId: string;\n  let created = false;\n  try {\n    const byEmail = email ? (await ctx.env.CRM.findContacts({ email, limit: 1 }))[0] : undefined;\n    const byPhone = phone ? (await ctx.env.CRM.findContacts({ phone, limit: 1 }))[0] : undefined;\n    const known = email ? byEmail : byPhone;\n    const phoneFree = !!phone && (!byPhone || (known !== undefined && byPhone.id === known.id));\n    const save = async (withPhone: boolean) => {\n      if (known) {\n        // Found by phone only: nothing about the stored contact changes (no\n        // tag, no name, no detail), as for tags.\n        if (!emailTyped) return { contact: known, created: false };\n        const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };\n        if (tags.length) up.tags = tags;\n        if (name && !known.name) up.name = name;\n        if (withPhone && !known.phone) up.phone = phone;\n        return ctx.env.CRM.upsertContact(up);\n      }\n      return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });\n    };\n    let r;\n    try {\n      r = await save(phoneFree);\n    } catch (e) {\n      // A phone the core does not take: keep the person without it.\n      if (!email || !phoneFree) throw e;\n      r = await save(false);\n    }\n    contactId = r.contact.id;\n    created = r.created;\n  } catch {\n    return refuse(400, "invalid_contact");\n  }\n\n  // Consent, only for a ticked box, with the hook\'s wording, and only for an\n  // email address the person typed (the contact was found or made by it).\n  let consent: "recorded" | "not-given" | "not-recorded" = "not-given";\n  if (ticked(plain(b[h.map.consent]))) {\n    consent = "not-recorded";\n    if (h.consentText && emailTyped) {\n      try {\n        const r = await ctx.env.CRM.recordConsent({ contactId, channel: "email", purpose: "marketing", text: h.consentText, source: oneLine(h.name, 60) });\n        if (r.state === "recorded") consent = "recorded";\n      } catch {\n        consent = "not-recorded";\n      }\n    }\n  }\n\n  // The rest of what the site sent, on the timeline as the person\'s answers.\n  const mapped = new Set([h.map.email, h.map.name, h.map.phone, h.map.consent]);\n  const answers: JsonObject = {};\n  for (const [k, v] of Object.entries(b)) if (!mapped.has(k)) answers[k] = v;\n  const id = newId();\n  await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });\n\n  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id });\n  ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);\n\n  // What the visitor gets back. A call without a key learns nothing about\n  // the person: only the hook\'s own answer.\n  const back: JsonObject = { ok: true };\n  if (h.message) back.message = h.message;\n  if (h.redirect) back.redirect = h.redirect;\n  if (h.download) {\n    try {\n      const link = await ctx.env.GATE.shareLink(h.id, h.download);\n      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };\n    } catch {\n      // The approval ended between the check above and now.\n      back.downloadError = "download_not_approved";\n    }\n  }\n  if (!keyed) return answer(200, back);\n  return answer(200, { ...back, receiptId: id, contactId, consent });\n}\n\n// The answer in plain words, for the hook\'s screen.\nfunction answerWords(h: Hook, file: string): string {\n  const parts: string[] = [];\n  if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);\n  if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);\n  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);\n  if (!parts.length) return "Then your site answers the visitor as it always has.";\n  const last = parts.pop()!;\n  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;\n}\n// Where the file answer stands, in plain words; "" when there is none.\nasync function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {\n  if (!h.download) return { file: "", words: "", ok: true, links: 0 };\n  const s = await ctx.env.GATE.status(h.id);\n  const f = s && "share" in s ? s.files.find((x) => x.id === h.download) : undefined;\n  const file = f?.name ?? "";\n  const links = s && "share" in s ? s.files.reduce((n, x) => n + x.links, 0) : 0;\n  if (s?.state === "active") return { file, ok: true, links, words: `The file is approved: each visitor gets their own link to exactly the version approved. ${plural(links, "link", "links")} given out so far.` };\n  if (s?.state === "pending") return { file, ok: false, links, words: "The file waits for approval in Approvals. Until an Owner or a Marketer approves it, calls to this hook are refused." };\n  return { file, ok: false, links, words: "The file needs approval before the hook hands it out: press Ask for approval. Until then calls to this hook are refused. Any change to the hook needs a new approval." };\n}\n\n// --- screens ---------------------------------------------------------------------\nfunction sentence(h: Hook): string {\n  const parts = ["saves the person as a contact"];\n  if (h.consentText) parts.push("records their consent to marketing email when they type their email and tick the box");\n  if (h.tags.length) parts.push(`tags them ${h.tags.map((t) => `<em>${esc(t)}</em>`).join(", ")}`);\n  const last = parts.pop()!;\n  const s = parts.length ? `${parts.join(", ")} and ${last}` : last;\n  return s.charAt(0).toUpperCase() + s.slice(1) + ".";\n}\n\n// Who can send to this hook, in plain words: three kinds of caller.\nfunction callers(h: Hook): string {\n  const browsers = h.publicCalls\n    ? h.origins.length\n      ? "visitors\' browsers, without a key, only on the websites listed for this hook"\n      : "visitors\' browsers, without a key, only on the websites an Owner listed for Site hooks"\n    : null;\n  return (\n    "Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes" +\n    (browsers\n      ? `; and ${browsers}. Each form on your site must carry a one-time pass that opensignoff gives the page, and a hidden field left empty, so automated sign-ups are turned away before the hook runs.`\n      : ". Visitors\' browsers cannot: this hook takes calls from servers only.")\n  );\n}\n\n// Issue #368: what a page\'s form must carry for a call without a key: the\n// core\'s one-time token (_os_t) and the empty honeypot (_os_hp). A page\n// served by the site\'s own code gets the token from inboundFormToken; a\n// static page fetches it from the core when it loads.\nfunction browserCall(h: Hook, extra: string): string {\n  const path = `/${h.slug || "your-address"}`;\n  const url = `https://example.com${BASE}${h.slug || "your-address"}`;\n  const answer = `// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status:\\n// token.missing, token.too_fast (sent within 3 seconds), token.used (send again\\n// with a new token), token.expired (after 2 hours), token.honeypot.${h.message ? "\\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;\n  return (\n    `// Every call from a browser carries a one-time token from opensignoff in the\\n// field _os_t, and the hidden field _os_hp left empty (bots fill it in).\\n\\n` +\n    `// 1. A page your site\'s own server code renders (opensignoff in the same site):\\nimport { inboundFormToken } from "opensignoff/worker";\\nconst token = await inboundFormToken(env, "site-hooks", "${path}");\\n// In the form:\\n// <input type="hidden" name="_os_t" value="{token}">\\n// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\\n\\n` +\n    `// 2. A static page: get a token when the visitor first focuses the form,\\n// not on every page load.\\nlet token;\\nform.addEventListener("focusin", () => {\\n  token = fetch("https://example.com/_os/h/_token/site-hooks${path}").then((r) => r.json()).then((j) => j.token);\\n}, { once: true });\\n\\n` +\n    `// Then, when the visitor sends the form:\\nconst body = new FormData(form); // holds _os_hp, and _os_t on a page of type 1\\nbody.set("_os_t", await token); // on a page of type 2\\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\\n${answer}`\n  );\n}\n\n// How an automation starts from this hook, in plain words.\nfunction automations(h: Hook): string {\n  const tags = h.tags.map((t) => `<em>${esc(t)}</em>`).join(" or ");\n  const each = `Automations in the Automations plugin can start each time someone sends <em>${esc(h.trigger)}</em>.`;\n  return h.tags.length ? `${each} Or start them when the tag ${tags} is added, only the first time.` : each;\n}\n\nfunction exampleCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  sample.message = "Hello";\n  const url = `https://example.com${BASE}${h.slug || "your-address"}`;\n  const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"https://example.com/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");\n  if (h.publicCalls) return browserCall(h, extra);\n  return `curl -X POST ${url} \\\\\\n  -H "Authorization: Bearer YOUR_KEY" \\\\\\n  -H "Content-Type: application/json" \\\\\\n  -H "Idempotency-Key: post-1" \\\\\\n  -d \'${JSON.stringify(sample)}\'\\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\\n# Show message as text, never as HTML." : ""}\\n# consent is recorded, not-given or not-recorded.\\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;\n}\n\n// Issue #361: the site\'s own server code in the same deploy calls the hook\n// in-process, without a key.\nfunction sameSiteCall(h: Hook): string {\n  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };\n  if (h.consentText) sample[h.map.consent] = true;\n  return `// env: the Worker\'s own env, which an Astro page or endpoint imports\\n// from the cloudflare:workers module.\\nimport { callInbound } from "opensignoff/worker";\\n\\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\\n// request: the visitor\'s request your code is answering, so each visitor has their own limit.\\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;\n}\n\nconst VIEW_CSS = `<style>\n*{box-sizing:border-box}\nbody{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}\n.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}\nh2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}\n.does{margin:0;font-size:var(--os-size-base)}\n.does em{font-style:normal;font-weight:600}\n.state{display:inline-flex;align-items:center;gap:6px;font-weight:600}\n.state i{width:8px;height:8px;border-radius:50%;background:var(--os-muted)}\n.state.live i{background:var(--os-success)}\n.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}\n.week{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--os-space-sm)}\n.week div{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}\n.week b{display:block;font-size:var(--os-size-xl);font-family:var(--os-font-heading)}\n.week span{color:var(--os-muted);font-size:var(--os-size-xs)}\n.muted{color:var(--os-muted);margin:0}\ndetails{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}\nsummary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}\n.in{padding:0 var(--os-space-md) var(--os-space-md)}\n.in p{margin:0 0 var(--os-space-xs);color:var(--os-muted)}\ndl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}\ndt{color:var(--os-muted)}dd{margin:0}\ncode,pre{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}\npre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small, 4px);padding:var(--os-space-sm)}\n</style>`;\n\nconst fold = (title: string, inner: string) => `<details><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;\nconst pairs = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;\nconst emptyView = (title: string, body: string) => ({ html: `${VIEW_CSS}<div class="wrap"><h2>${esc(title)}</h2><p class="muted">${esc(body)}</p></div>` });\n\nexport default {\n  actions: {\n    // The kernel calls it with an InboundRequest (contract section 7b).\n    async receive(input: JsonObject, ctx: Ctx): Promise<JsonObject> {\n      return (await receive(input as unknown as InboundRequest, ctx)) as JsonObject;\n    },\n\n    // Issue #350: the sign-off for the file a hook hands out.\n    async askDownload(input: { id: string }, ctx: Ctx): Promise<JsonObject> {\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) throw new Error("This hook was deleted.");\n      const h = hookOf(t);\n      if (!h.download) throw new Error("This hook gives no file: choose one under Answer first.");\n      const s = await ctx.env.GATE.status(h.id);\n      if (s?.state === "active") return { message: "The file is already approved for this hook." };\n      if (s?.state === "pending") return { message: "Already waiting for approval in Approvals.", approvalId: s.approvalId };\n      const ticket = await ctx.env.GATE.ask({ item: h.id });\n      return { message: "Asked for approval of the file. It waits in Approvals; no link is given until an Owner or a Marketer approves it.", approvalId: ticket.approvalId };\n    },\n\n    async hookView(input: { id?: string }, ctx: Ctx) {\n      if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");\n      const t = await ctx.env.STORE.get(KIND, input.id);\n      if (!t) return emptyView("Nothing to show", "This hook was deleted.");\n      const h = hookOf(t);\n      const w = weekOf(ctx, h.id);\n      const bad = problems(h, await liveHooks(ctx));\n      const address = `${BASE}${h.slug || "your-address"}`;\n      const dl = await downloadState(h, ctx);\n\n      const head =\n        `<h2>${esc(h.name)}</h2>` +\n        (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +\n        `<p class="does">${sentence(h)}</p>` +\n        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +\n        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +\n        `<p class="muted" id="callers">${esc(callers(h))}</p>` +\n        `<p class="muted">${automations(h)}</p>` +\n        `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">\xB7 last call ${esc(when(w.last))}</span></p>` +\n        (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");\n      const week =\n        `<p class="muted">Last 7 days</p><div class="week">` +\n        `<div><b>${w.calls}</b><span>${w.calls === 1 ? "call" : "calls"}</span></div>` +\n        `<div><b>${w.newContacts}</b><span>new ${w.newContacts === 1 ? "contact" : "contacts"}</span></div>` +\n        `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;\n\n      const technical = [\n        fold("Endpoint address", `<p>Your business site\'s address followed by this path. Plugins, Site hooks, Calls from outside shows the full address.</p><pre>${esc(address)}</pre>`),\n        fold(\n          "Field mapping",\n          `<p>What your site sends under each name. Everything else is kept on the contact\'s timeline as their answers.</p>` +\n            pairs([\n              ["Email", `<code>${esc(h.map.email)}</code>`],\n              ["Name", `<code>${esc(h.map.name)}</code>`],\n              ["Phone", `<code>${esc(h.map.phone)}</code>`],\n              ["Consent box", `<code>${esc(h.map.consent)}</code>`],\n              ["Consent wording", h.consentText ? esc(h.consentText) : "None set: consent is not recorded"],\n            ]),\n        ),\n        fold(\n          "Keys and allowed websites",\n          pairs([\n            ["Same site", "Your site\'s own server code, when opensignoff is installed in the same site (embedded mode), calls <code>callInbound</code> from <code>opensignoff/worker</code>. No key: it never leaves the site, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],\n            ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],\n            ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],\n            ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],\n            ...(h.publicCalls\n              ? ([["Bot check", "Before the hook runs, opensignoff checks every call from a browser as it checks its own forms: a one-time token it gave the page (<code>_os_t</code>), sent at least 3 seconds and at most 2 hours after, and the hidden field <code>_os_hp</code> left empty. The token is for this hook\'s address only. Example call shows both ways to get one."]] as [string, string][])\n              : []),\n          ]),\n        ),\n        fold(\n          "Event for automations",\n          `<p>Each call emits this event. The Automations plugin starts on it by trigger name or by hook name. When the person gave only a phone number, emailTyped is false and the kernel sends no email because of it; the automation\'s other steps still run. Such a call adds none of the hook\'s tags, so no tag starts an automation either, and changes nothing on a contact it matches by phone (not even an empty name): it still saves a new contact by phone, puts the answers on the timeline and emits this event. Any other plugin that listens for it can tell hooks apart by trigger.</p>` +\n            pairs([["Event", `<code>${EVENT}</code>`], ["trigger", `<code>${esc(h.trigger)}</code>`], ["hook", `<code>${esc(h.name)}</code>`], ["emailTyped", "true when the person typed an email address, false for a phone only"]]),\n        ),\n        fold(\n          "Answer to the call",\n          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +\n            pairs([\n              ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],\n              ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],\n              ["download", h.download ? `<code>{ url, expiresAt, name }</code>${dl.file ? ` for ${esc(dl.file)}` : ""}` : "None"],\n              ["Refused", h.download ? "<code>download_not_approved</code> (409) while the file is not approved; nothing is saved" : "Never for the answer"],\n            ]),\n        ),\n        fold(\n          "Example call",\n          `<p>For a site developer. Replace https://example.com with your business site\'s address.</p><pre>${esc(exampleCall(h))}</pre>` +\n            `<p>From your site\'s own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>`,\n        ),\n      ].join("");\n\n      return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };\n    },\n\n    async hookCards(input: { ids: string[] }, ctx: Ctx) {\n      const cards: Record<string, { html: string }> = {};\n      for (const id of input.ids) {\n        const t = await ctx.env.STORE.get(KIND, id);\n        if (!t) continue;\n        const h = hookOf(t);\n        const w = weekOf(ctx, h.id);\n        const dot = h.live ? "var(--os-success)" : "var(--os-muted)";\n        cards[id] = {\n          html:\n            `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text)}</style>` +\n            `<p class="h">${esc(h.name)}</p><p class="s"><i></i>${h.live ? "Live" : "Off"}</p>` +\n            `<dl class="d"><dt>Last call</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "call", "calls"))}</dd></dl>`,\n        };\n      }\n      return { cards };\n    },\n\n    async hookStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {\n      const w = weekOf(ctx);\n      return { week: `${plural(w.calls, "call", "calls")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };\n    },\n\n    async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {\n      return {\n        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. When opensignoff is installed in your site, its own code needs no key; another server needs a key an Owner makes under Plugins, Site hooks, Calls from outside.</p></div>`,\n      };\n    },\n  },\n  events: {\n    // A contact deleted on request: forget which calls were theirs.\n    async "crm.contact.deleted"(event, ctx: Ctx) {\n      const p = plain(event.payload) as { contactId?: unknown } | null;\n      const id = p && typeof p.contactId === "string" ? p.contactId : "";\n      if (id) ctx.sql.exec("UPDATE calls SET contact_id = NULL WHERE contact_id = ?", id);\n    },\n  },\n} satisfies Plugin<Scopes>;\n' }, "readme": '# Site hooks\n\nYour website\'s own forms keep doing what they do (a thank-you, a download, a longer process) and also send opensignoff what it needs. Each hook is one place your site sends to, such as a contact form or a download request, called at `/_os/h/site-hooks/<address>` on your site. On each call a live hook saves the person as a contact with the hook\'s tags, records their consent to marketing email only when they typed their email address and ticked the box, keeps the rest of what they sent on the contact\'s timeline, and emits `site-hooks.received`. A call never changes a contact\'s stored email or name, and a phone that already belongs to another contact is not added. A call from your site\'s own code in the same deploy (no key) or from a server with a key gets a receipt (`receiptId`, `contactId`, and `consent`: `recorded`, `not-given` or `not-recorded`), and `GET /_os/h/site-hooks/receipts/<id>` with the key gives its status. A call from a visitor\'s browser without a key gets only `{ "ok": true }` or an error code, the same whether or not the person was already known. An AI client sets hooks up; each hook\'s screen says in plain words what it does, with its last 7 days, and folds the technical details.\n\n## Who can call a hook (1.2)\nThree kinds of caller:\n- **Your site itself.** When opensignoff is installed inside your site (one deploy), your site\'s own server code calls the hook directly, with no key. The call never leaves your site, so a key would protect nothing. It gets the same answer as a call with a key, receipt included.\n- **Another server, with a key.** A separate backend, a booking tool or a payment tool sends a key an Owner made under Plugins, Site hooks, Calls from outside.\n- **Visitors\' browsers, without a key.** Only for a hook that says so, and only from the websites an Owner listed. The answer is `{ ok }` or an error code, never a receipt. Each call must also pass opensignoff\'s bot check (below).\n\nEvery other check applies to all three: the hook\'s own checks, consent only when the box was ticked, the limits, the size, the log, and no email to a stored address for a call that gave a phone only. The plugin needs no extra permission for the first kind: the kernel decides which path a call took.\n\n## The bot check for browsers (1.3)\nAnyone can send to an address on the web, so a call from a browser without a key gets the same check as opensignoff\'s own forms before the hook runs. Your site\'s form must carry two things:\n- **A one-time pass from opensignoff.** The page gets it when it is shown, and the form sends it back. It works once, only for that hook, and only from 3 seconds to 2 hours after the page got it, so a script that sends at once, sends the same pass again, or makes one up is turned away.\n- **A hidden field left empty.** People never see it, so they leave it empty; bots that fill in every field give themselves away.\n\nA call that fails the check never reaches the hook: nobody is saved and nothing is sent. Calls from your site\'s own server code and calls with a key need neither.\n\n<details>\n<summary>For a site developer: the token and the honeypot</summary>\n\nThe token goes in the field `_os_t`, the honeypot is the field `_os_hp`; the kernel checks both and takes them out, so the hook never sees them. A refusal is `{ "error": "token.missing" }` (or `token.invalid`, `token.expired`, `token.too_fast`, `token.honeypot`; all 400) or `token.used` (409). Each token is spent by the call that uses it, also when that call is then refused for its limits, so get a new one before sending again.\n\nA page your site\'s own server code renders (embedded mode, docs/embed.md section 5.4):\n\n```ts\nimport { env } from "cloudflare:workers";\nimport { inboundFormToken } from "opensignoff/worker";\n\nconst token = await inboundFormToken(env, "site-hooks", "/contact-form");\n```\n\n```html\n<form id="contact">\n  <input type="hidden" name="_os_t" value="{token}">\n  <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\n  <input name="email" type="email" required>\n  <button>Send</button>\n</form>\n```\n\nA static page gets a token from opensignoff when the visitor first clicks or tabs into the form (not on every page load, so visitors who never use the form cost nothing), on one of the websites an Owner listed for Site hooks under Calls from outside:\n\n```js\nlet token; // a promise, fetched once, on the form\'s first focus\nform.addEventListener("focusin", () => {\n  token = fetch("https://example.com/_os/h/_token/site-hooks/contact-form").then((r) => r.json()).then((j) => j.token);\n}, { once: true });\n// When the visitor sends the form:\nconst body = new FormData(form);\nbody.set("_os_t", await token);\nconst answer = await (await fetch("https://example.com/_os/h/site-hooks/contact-form", { method: "POST", body })).json();\n```\n\nThe token address answers only those websites (`Origin`, or for a page on the same website the `Referer`\'s origin), 30 tokens a minute per visitor and 5,000 a day.\n</details>\n\n<details>\n<summary>For a site developer: calling a hook from your site\'s own code</summary>\n\n`callInbound` from `opensignoff/worker` (embedded mode, docs/embed.md section 5.4) runs the hook in-process, with the Worker\'s own `env`:\n\n```ts\nimport { env } from "cloudflare:workers";\nimport { callInbound } from "opensignoff/worker";\n\nconst r = await callInbound(env, "site-hooks", "/contact-form", { email: "person@example.com", name: "Sam Example", consent: true }, { idempotencyKey: "post-1", request }); // request: the visitor\'s request your code is answering\n// r.status 200, r.body { ok: true, receiptId, contactId, consent }\nconst s = await callInbound(env, "site-hooks", `/receipts/${r.body.receiptId}`, undefined, { method: "GET" });\n```\n\nThe hook sees it as a key call (`auth: { kind: "key", label: "same-deploy" }`); the plugin log marks it `via: "same-deploy"`. It counts against its own limits (300 a minute and 20,000 a day), not a key\'s. Pass the visitor\'s request as `request` (`{ idempotencyKey, request }`): each visitor is then held to 10 a minute, so one visitor sending in a loop cannot use up the limit for everyone, and the hook gets `client`. Nothing a request sends (a header, Origin, Host, a cookie) can make an outside call take this path: an outside call without a key or an allowed website is refused.\n</details>\n\n## Answering the visitor (1.1)\nA hook can answer the call at once, for your site to show or follow: a message (`message`), a page to send the visitor to (`redirect`: a path such as `/thanks`, or a full https address on one of the hook\'s websites), and a file to download (`download`: `{ url, expiresAt, name }`). The answer is `{ ok, message?, redirect?, download?, downloadError? }`, plus the receipt for a call with a key; `downloadError` (`download_not_approved`) comes instead of `download` only when the approval ended during the call itself. Show `message` as text (for example with `textContent`), never as HTML. A file is handed out only after an Owner or a Marketer approves the hook (the hook\'s Ask for approval button); the approval card shows the file. Each call then gets its own download link, made and signed by opensignoff on your business site, which works for 15 minutes and gives exactly the approved version of the file; the file itself never becomes public. Until the hook is approved, and again after any change to it, a call is refused with `download_not_approved` (409) and nothing is saved, and links already given out stop working.\n\n## Starting automations\n- **Each time a hook is sent, through the Automations plugin.** An automation whose trigger is a website hook (`site-hooks.received`, filtered by the hook\'s trigger name) starts on every submission, under the automation\'s own rules for running again. A call with a phone number only starts it too, and the kernel sends no email because of it (the event says `emailTyped: false`); the automation\'s other steps still run.\n- **Through the hook\'s tags, as an alternative.** An approved automation whose trigger is a tag being added (`crm.contact.tagged`) starts when a hook adds that tag. It fires only when the tag is new to the person: someone who already has the tag does not start it again. Tags are added only when the person typed an email address: a call with a phone number only (or matched by phone) adds no tags, so no tag starts an automation, and changes nothing on a contact it matches by phone, not even an empty name; it still saves a new contact by phone, puts the answers on the timeline and emits `site-hooks.received` with `emailTyped: false`.\n- **In any other plugin.** A plugin that listens for `site-hooks.received` gets the contact, the trigger name (`trigger`), the hook\'s name (`hook`) and `emailTyped`. `emailTyped` is false when the person gave only a phone number, and the kernel then sends no email because of the event.\n\n## Permissions\n- `store.write`: keeps the hooks themselves (a `hook` kind under Marketing): address, field mapping, consent wording, tags and the trigger name.\n- `gate.share`: asks for approval of a hook that gives a file, and once it is approved, gives each visitor a 15-minute download link to the approved version of that file.\n- `inbound.receive`: answers your website\'s calls at `/_os/h/site-hooks/...`, and calls from your site\'s own code in the same deploy. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Site hooks, Calls from outside.\n- `crm.consent.write`: records the consent a person gave by ticking the box, with the hook\'s exact wording and its name as the source. It works only while answering a call, and it includes finding, saving and updating contacts with their tags.\n- `crm.timeline.write`: keeps what the person sent, besides their email, name, phone and consent box, on their timeline.\n- `events.emit`: emits `site-hooks.received` with the contact, the hook\'s name, its trigger name and `emailTyped`, for plugins that listen for it.\n- `events.subscribe`: hears `crm.contact.deleted`, so a contact deleted on request is taken off the hook\'s call records.\n\n## What it sends or publishes\nNo email or page. It saves contacts, consent and timeline entries, adds tags and emits an event. A hook that gives a file hands out short-lived download links to it, only after its own sign-off. An automation that emails people when a hook adds a tag or emits its event sends only after its own sign-off.\n' }, { "name": "templates", "bundle": { "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0e7490"/><rect x="9" y="14" width="30" height="21" rx="3" fill="#ffffff"/><path d="M10 16 24 27 38 16" fill="none" stroke="#0e7490" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>', "manifest.json": `{
   "contractVersion": "0.7",
   "name": "templates",
   "displayName": "Email Templates",
@@ -28793,8 +29346,8 @@ var TokenType;
   TokenType2[TokenType2["backQuote"] = backQuote] = "backQuote";
   const dollarBraceL = 27136;
   TokenType2[TokenType2["dollarBraceL"] = dollarBraceL] = "dollarBraceL";
-  const at = 27648;
-  TokenType2[TokenType2["at"] = at] = "at";
+  const at2 = 27648;
+  TokenType2[TokenType2["at"] = at2] = "at";
   const hash = 29184;
   TokenType2[TokenType2["hash"] = hash] = "hash";
   const eq = 29728;
@@ -49566,8 +50119,8 @@ var InMemoryFileSystem = class {
     return Promise.resolve();
   }
 };
-function isFileSystem(obj3) {
-  return "read" in obj3 && typeof obj3.read === "function" && "delete" in obj3 && typeof obj3.delete === "function";
+function isFileSystem(obj4) {
+  return "read" in obj4 && typeof obj4.read === "function" && "delete" in obj4 && typeof obj4.delete === "function";
 }
 async function createWorker(options) {
   showExperimentalWarning("createWorker");
@@ -50517,6 +51070,13 @@ async function shellPayload(env, a2) {
       const r3 = req;
       return { kind: "share_item", item: r3.item, fields: r3.fields, share: r3.share };
     }
+    // Issue #367: an item that tells the team: who is told (every address
+    // and role, and who holds each role as asked), the email as written, the
+    // trigger and the daily limit. The digest covers all of it.
+    case INTERNAL_SCOPE: {
+      const r3 = req;
+      return { kind: "internal_item", item: r3.item, purpose: "internal", on: r3.on, fields: r3.fields, team: r3.team, members: r3.members, template: r3.template, perDay: r3.perDay, business: r3.business, sender: r3.sender ?? null };
+    }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:
       return senderPayload(env, req);
@@ -50626,6 +51186,8 @@ var PERFORMERS = {
   [SEND_SCOPE]: async (env, a2) => performItemApproval(env, a2),
   // Issue #350: makes a share item's approval active (sends.ts).
   [SHARE_SCOPE]: async (env, a2) => performItemApproval(env, a2),
+  // Issue #367: makes an internal item's approval active (sends.ts).
+  [INTERNAL_SCOPE]: async (env, a2) => performItemApproval(env, a2),
   // Sends exactly the stored (already normalized) request, after checking it
   // against the plugin's current manifest: scope, host and credential.
   "http.write": async (env, a2) => {
@@ -50782,35 +51344,35 @@ function only2(o3, keys, where) {
   for (const k2 of Object.keys(o3)) if (!keys.includes(k2)) bad12(`${where}: unknown field ${k2}`);
 }
 function shapeItem(item, i4) {
-  const at = `items[${i4}]`;
-  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad12(`${at} must be an object`);
+  const at2 = `items[${i4}]`;
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return bad12(`${at2} must be an object`);
   const it = item;
-  const label = str2(it.label, `${at}.label`, 1, 120);
+  const label = str2(it.label, `${at2}.label`, 1, 120);
   switch (it.kind) {
     case "text":
-      only2(it, ["kind", "label", "text"], at);
-      return { kind: "text", label, text: str2(it.text, `${at}.text`, 1, 2e4) };
+      only2(it, ["kind", "label", "text"], at2);
+      return { kind: "text", label, text: str2(it.text, `${at2}.text`, 1, 2e4) };
     case "link": {
-      only2(it, ["kind", "label", "url"], at);
-      const url = str2(it.url, `${at}.url`, 1, 2e3);
+      only2(it, ["kind", "label", "url"], at2);
+      const url = str2(it.url, `${at2}.url`, 1, 2e3);
       let u2;
       try {
         u2 = new URL(url);
       } catch {
-        return bad12(`${at}.url is not a valid URL`);
+        return bad12(`${at2}.url is not a valid URL`);
       }
-      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad12(`${at}.url must be an http or https URL`);
+      if (u2.protocol !== "https:" && u2.protocol !== "http:") bad12(`${at2}.url must be an http or https URL`);
       return { kind: "link", label, url };
     }
     case "diff":
-      only2(it, ["kind", "label", "before", "after"], at);
-      return { kind: "diff", label, before: str2(it.before, `${at}.before`, 0, 1e5), after: str2(it.after, `${at}.after`, 0, 1e5) };
+      only2(it, ["kind", "label", "before", "after"], at2);
+      return { kind: "diff", label, before: str2(it.before, `${at2}.before`, 0, 1e5), after: str2(it.after, `${at2}.after`, 0, 1e5) };
     case "asset":
-      only2(it, ["kind", "label", "assetId"], at);
-      if (typeof it.assetId !== "string" || !UUID4.test(it.assetId)) return bad12(`${at}.assetId is not an asset id`);
+      only2(it, ["kind", "label", "assetId"], at2);
+      if (typeof it.assetId !== "string" || !UUID4.test(it.assetId)) return bad12(`${at2}.assetId is not an asset id`);
       return { kind: "asset", label, assetId: it.assetId };
     default:
-      return bad12(`${at}.kind must be text, link, diff or asset`);
+      return bad12(`${at2}.kind must be text, link, diff or asset`);
   }
 }
 function checkApprovalShape(request) {
@@ -51449,7 +52011,7 @@ var history = (r3) => ({
   data: r3.data === null ? null : { kind: "untrusted_data", value: JSON.parse(r3.data), source: "plugin" },
   at: r3.at
 });
-var obj2 = (v, what) => {
+var obj3 = (v, what) => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what} must be an object`);
   return v;
 };
@@ -51471,7 +52033,7 @@ function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = []
         return r3 ? contact(r3) : null;
       }
       case "CRM.findContacts": {
-        const q = obj2(args[0] ?? {}, "query");
+        const q = obj3(args[0] ?? {}, "query");
         const rows = sql.exec("SELECT * FROM _os_pv_contacts ORDER BY updated_at DESC").toArray();
         const email = q.email !== void 0 ? normalizeEmail(q.email) : void 0;
         const phone = q.phone !== void 0 ? normalizePhone(q.phone) : void 0;
@@ -51482,7 +52044,7 @@ function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = []
       // own contacts), else by email, then phone; null clears name, notes
       // or phone.
       case "CRM.upsertContact": {
-        const input2 = obj2(args[0], "input");
+        const input2 = obj3(args[0], "input");
         for (const k2 of Object.keys(input2)) if (!["id", "email", "phone", "name", "notes", "tags", "removeTags"].includes(k2)) throw new Error(`unknown field ${k2}`);
         const id = input2.id === void 0 ? void 0 : typeof input2.id === "string" && input2.id.trim() !== "" && input2.id.length <= 100 ? input2.id.trim() : bad14("id must be a contact id");
         const email = input2.email !== void 0 && input2.email !== "" ? normalizeEmail(input2.email) : null;
@@ -51516,7 +52078,7 @@ function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = []
       }
       case "CRM.appendHistory": {
         const contactId = String(args[0]);
-        const entry = obj2(args[1], "entry");
+        const entry = obj3(args[1], "entry");
         if (sql.exec("SELECT 1 FROM _os_pv_contacts WHERE id = ?", contactId).toArray().length === 0) throw new Error(`contact ${contactId} does not exist`);
         if (typeof entry.kind !== "string" || typeof entry.summary !== "string" || entry.summary === "") throw new Error("an entry needs kind and summary");
         const id = crypto.randomUUID();
@@ -51553,7 +52115,7 @@ function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = []
       }
       case "CRM.setContactFields": {
         const id = String(args[0]);
-        const values = obj2(args[1], "values");
+        const values = obj3(args[1], "values");
         if (Object.keys(values).length === 0) throw new Error("values names no field");
         for (const [name, v] of Object.entries(values)) {
           const decl = fields2.find((f3) => f3.name === name);
@@ -51652,7 +52214,7 @@ function previewOp(sql, plugin, binding, method, args, fields2 = [], scopes = []
       case "MEDIA.getFileFields":
         return {};
       case "MEDIA.setFileFields": {
-        const values = obj2(args[1], "values");
+        const values = obj3(args[1], "values");
         if (Object.keys(values).length === 0) throw new Error("values names no field");
         const out = {};
         for (const [name, v] of Object.entries(values)) {
@@ -52458,6 +53020,9 @@ export {
   thingsHolding,
   deletePluginThings,
   serveShare,
+  teamOf,
+  templateProblem,
+  internalCardText,
   untrustedText,
   untrustedData,
   UNTRUSTED_NOTE,
@@ -52540,6 +53105,8 @@ export {
   jsonWithin,
   parseQuery,
   handleInbound,
+  takeBotFields,
+  inboundFormToken,
   callInbound,
   TicketWorkflow,
   PluginWorkflow,

@@ -79,7 +79,7 @@ import {
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-6VQKTEC3.js";
+} from "./shared-RQ4S5J3S.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
