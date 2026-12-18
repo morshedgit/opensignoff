@@ -314,7 +314,7 @@ describe("transactional-email: values from the event, through a website hook", (
     const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
     assert.equal(k.status, 201, JSON.stringify(k.body));
     key = k.body.secret;
-    const h = await t.A.post("/store/site-hooks.hook", { name: HOOK, data: { status: "Live", slug: "link-ready", access: "With a key, from your site's server", linkField: "download_url", codeField: "order" } }, t.owner);
+    const h = await t.A.post("/store/site-hooks.hook", { name: HOOK, data: { status: "Live", slug: "link-ready", access: "With a key, from your site's server", linkField: "download_url", codeField: "order", detailsField: "when" } }, t.owner);
     assert.equal(h.status, 201, JSON.stringify(h.body));
     item = await save("transactional-email.message", "Your download", {
       trigger: { event: "site-hooks.received", filter: { hook: HOOK } },
@@ -329,6 +329,13 @@ describe("transactional-email: values from the event, through a website hook", (
     refused(await t.tryAct("askMessage", { id: typo }, t.owner), /\{\{event\.coupon\}\} is not a value the event site-hooks\.received carries\. It carries \{\{event\.link\}\} \(a web address\)/);
     const textLink = await save("transactional-email.message", "Text link", { trigger: { event: "site-hooks.received", filter: { hook: HOOK } }, subject: "Hi", text: "Code {{event.code}}", html: '<a href="{{event.code}}">open</a>' });
     refused(await t.tryAct("askMessage", { id: textLink }, t.owner), /\{\{event\.code\}\} is text, so it cannot be a link's or an image's address/);
+    // Review of #418: text may not choose a link's host, nor sit elsewhere in a tag.
+    const hostOf = await save("transactional-email.message", "Text host", { trigger: { event: "site-hooks.received", filter: { hook: HOOK } }, subject: "Hi", text: "Code {{event.code}}", html: '<a href="https://{{event.code}}/x">open</a>' });
+    refused(await t.tryAct("askMessage", { id: hostOf }, t.owner), /\{\{event\.code\}\} is text, so it cannot be a link's or an image's address, or choose its host/);
+    for (const html of ['<a href=https://example.com/?q={{event.code}}>open</a>', '<p style="background:url({{event.link}})">x</p>', '<img srcset="{{event.link}} 2x">', '<meta http-equiv="refresh" content="0;url={{event.link}}">', "<style>p{background:url({{event.link}})}</style>"]) {
+      const inTag = await save("transactional-email.message", "In a tag", { trigger: { event: "site-hooks.received", filter: { hook: HOOK } }, subject: "Hi", text: "Hello", html });
+      refused(await t.tryAct("askMessage", { id: inTag }, t.owner), /is inside an HTML tag other than a quoted href or src/);
+    }
     const tagged = await save("transactional-email.message", "Tag value", { trigger: { event: "crm.contact.tagged", filter: TAG }, subject: "Hi", text: "{{event.link}}" });
     refused(await t.tryAct("askMessage", { id: tagged }, t.owner), /the event crm\.contact\.tagged carries no values/);
     const list = await save("transactional-email.listMessage", "List value", { audience: [ids.ann], subject: "Hi", text: "{{event.link}}" });
@@ -374,6 +381,40 @@ describe("transactional-email: values from the event, through a website hook", (
     assert.equal((await hookCall({ email: rae, download_url: link })).status, 200);
     const [m] = await t.until("Rae's email", async () => { const x = await mailTo(rae); return x.length ? x : null; });
     assert.ok(m.text.includes(link), m.text);
+  });
+
+  // The owner's path: the site's own Worker calls the hook through the Hooks binding.
+  test("through the Hooks binding, the person gets their own link; a text value after a link never joins its address", async () => {
+    const pages = await save("transactional-email.message", "Your pages", {
+      trigger: { event: "site-hooks.received", filter: { hook: HOOK } },
+      subject: "Your pages",
+      text: "Your page: https://{{event.code}} and https://example.com/p/{{event.code}}",
+    });
+    await approveItem("askMessage", pages);
+    const sam = `sam${n}@example.com`;
+    const link = `https://example.com/redesign/sam-${n}`;
+    const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path: "/link-ready", body: { email: sam, name: "Sam Example", download_url: link, order: "evil.com/login x" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.status, 200, JSON.stringify(r.body));
+    const mails = await t.until("Sam's two emails", async () => { const x = await mailTo(sam); return x.length === 2 ? x : null; });
+    const own = mails.find((m) => m.message.subject === "Your download, Sam");
+    assert.ok(own && own.text.includes(`Your download: ${link}`), JSON.stringify(mails.map((m) => m.text)));
+    assert.ok(own.html.includes(`href="${link}"`), own.html);
+    const p = mails.find((m) => m.message.subject === "Your pages");
+    assert.ok(p.text.includes("Your page: https://evil.com/login x and https://example.com/p/evil.com/login x"), p.text);
+    assert.ok(!p.html.includes('href="https://evil.com'), p.html);
+    assert.ok(p.html.includes('href="https://example.com/p/"') && !p.html.includes("href=\"https://example.com/p/evil"), p.html);
+  });
+
+  test("negative: a subject too long with the event's values is held for that person; the event's other emails still go", async () => {
+    const long = await save("transactional-email.message", "Long subject", { trigger: { event: "site-hooks.received", filter: { hook: HOOK } }, subject: "About {{event.details}}", text: "Details: {{event.details}}" });
+    await approveItem("askMessage", long);
+    const una = `una${n}@example.com`;
+    const r = await hookCall({ email: una, download_url: `https://example.com/files/una-${n}`, order: "U-1", when: "x".repeat(300) });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const row = await rowFor(long, una, "Held");
+    assert.match(row.why, /the subject is longer than 200 characters/);
+    await t.until("Una's download email", async () => (await mailTo(una)).some((m) => m.message.subject === "Your download, there"));
   });
 });
 

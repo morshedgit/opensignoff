@@ -26,6 +26,8 @@ type Ctx = PluginContext<Scopes>;
 const TRIGGERED = "transactional-email.message";
 const LISTED = "transactional-email.listMessage";
 const BATCH = 50;
+// The kernel's longest subject.
+const SUBJECT_MAX = 200;
 // The statuses that mean the person has the email, or it is on its way.
 const HAS = new Set(["sent", "queued", "sending", "unknown"]);
 const MERGE = /\{\{\s*((?:event\.)?[A-Za-z_][A-Za-z0-9_-]*)\s*(?:\|([^}]*))?\}\}/g;
@@ -57,26 +59,44 @@ type EventValues = { values: Record<string, string>; types: Record<string, Event
 const NO_EVENT: EventValues = { values: {}, types: null };
 const typeOf = (ev: EventValues, name: string): EventValueType | undefined => ev.types?.[name] ?? ev.types?.["*"];
 const isWebAddress = (v: string) => /^https?:\/\/[^\s<>"'`\\]+$/i.test(v);
-// Where a placeholder sits in an HTML template: at the start of a link's or
-// an image's address, inside one after some fixed text, or elsewhere.
-function attrPlace(before: string): "start" | "inside" | null {
-  if (/\b(?:href|src)\s*=\s*["']?\s*$/i.test(before)) return "start";
-  if (/\b(?:href|src)\s*=\s*(["'])[^"']*$/i.test(before)) return "inside";
+// Where a placeholder sits in an HTML template:
+// - "start": in a quoted href or src, where it can still choose the address's
+//   scheme or host (no fixed scheme://host/ before it): only a web address;
+// - "inside": in a quoted href or src after a fixed scheme://host and a /, ?
+//   or #: any value, URL-encoded;
+// - "tag": anywhere else inside a tag (another attribute, an unquoted one,
+//   style, srcset, a meta refresh) or inside a style or script element,
+//   where a value could change what the tag does: never;
+// - null: the text, escaped.
+function attrPlace(before: string): "start" | "inside" | "tag" | null {
+  const lt = before.lastIndexOf("<");
+  if (lt > before.lastIndexOf(">")) {
+    const m = /\b(?:href|src)\s*=\s*(["'])([^"']*)$/i.exec(before.slice(lt));
+    if (!m) return "tag";
+    return /^\s*[a-z][a-z0-9+.-]*:\/\/[^\/?#\s"']+[\/?#]/i.test(m[2]) ? "inside" : "start";
+  }
+  const low = before.toLowerCase();
+  if (low.lastIndexOf("<style") > low.lastIndexOf("</style") || low.lastIndexOf("<script") > low.lastIndexOf("</script")) return "tag";
   return null;
 }
+type Place = ReturnType<typeof attrPlace>;
 // The event values an email uses, each with whether it is a link's or an
 // image's address in the HTML.
-function eventNames(e: Email): { name: string; address: boolean }[] {
-  const out = new Map<string, boolean>();
-  for (const s of [e.subject, e.text, e.html]) {
+function eventNames(e: Email): { name: string; address: boolean; tag: boolean }[] {
+  const out = new Map<string, { address: boolean; tag: boolean }>();
+  const look = (s: string, html: boolean) => {
     for (const m of s.matchAll(MERGE)) {
       if (!m[1].startsWith(EVENT_PREFIX)) continue;
       const name = m[1].slice(EVENT_PREFIX.length);
-      const address = s === e.html && attrPlace(s.slice(0, m.index)) === "start";
-      out.set(name, (out.get(name) ?? false) || address);
+      const place: Place = html ? attrPlace(s.slice(0, m.index)) : null;
+      const was = out.get(name) ?? { address: false, tag: false };
+      out.set(name, { address: was.address || place === "start", tag: was.tag || place === "tag" });
     }
-  }
-  return [...out].map(([name, address]) => ({ name, address }));
+  };
+  look(e.subject, false);
+  look(e.text, false);
+  look(e.html, true);
+  return [...out].map(([name, w]) => ({ name, ...w }));
 }
 
 // --- merge fields ------------------------------------------------------------
@@ -104,7 +124,8 @@ function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Se
       const name = k.slice(EVENT_PREFIX.length);
       let val = (ev.values[name] ?? "").trim() || fallback;
       const place = html ? attrPlace(s.slice(0, at)) : null;
-      if (val && place === "start" && !isWebAddress(val)) val = "";
+      const ty = typeOf(ev, name);
+      if (place === "tag" || (place === "start" && (!isWebAddress(val) || (ty !== undefined && ty !== "url")))) val = "";
       if (!val) {
         missing.add(k);
         return "";
@@ -128,7 +149,9 @@ function htmlFromText(text: string): string {
     const raw = para.trim();
     let body = "";
     let last = 0;
-    for (const m of raw.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    // A link ends before a held value (\uE000n\uE001), so a value typed by
+    // whoever caused the event never becomes part of a link's address.
+    for (const m of raw.matchAll(/https?:\/\/[^\s<>"'\uE000\uE001]+/g)) {
       const tail = (m[0].match(/[.,;:!?)]+$/) ?? [""])[0];
       const href = m[0].slice(0, m[0].length - tail.length);
       body += esc(raw.slice(last, m.index)) + `<a href="${esc(href)}">${esc(href)}</a>`;
@@ -207,7 +230,8 @@ function checkEventValues(e: Email, event: string, declared: Record<string, Even
   for (const u of used) {
     const ty = declared[u.name] ?? declared["*"];
     if (!ty) throw new Error(`{{event.${u.name}}} is not a value the event ${event} carries.${offered.length ? ` It carries ${offered.join(", ")}.` : ""}`);
-    if (u.address && ty !== "url") throw new Error(`{{event.${u.name}}} is ${typeWords[ty]}, so it cannot be a link's or an image's address: only a web address value can.`);
+    if (u.tag) throw new Error(`{{event.${u.name}}} is inside an HTML tag other than a quoted href or src, or inside a style or script, where a value could change what the tag does. Put it in the text, or in a quoted href or src.`);
+    if (u.address && ty !== "url") throw new Error(`{{event.${u.name}}} is ${typeWords[ty]}, so it cannot be a link's or an image's address, or choose its host: only a web address value can. After a fixed address such as https://example.com/ it may follow.`);
   }
 }
 function stateWords(state: string): string {
@@ -234,6 +258,10 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean,
   const p = await person(ctx, to);
   if (!p) return "gone";
   const { email, missing } = render(emailOf(t), p, ev);
+  if (!missing.length && email.subject.length > SUBJECT_MAX) {
+    record(ctx, t.id, to, "held", `the subject is longer than ${SUBJECT_MAX} characters with this person's values`);
+    return "held";
+  }
   if (missing.length) {
     const own = missing.filter((f) => !f.startsWith(EVENT_PREFIX));
     const fromEvent = missing.filter((f) => f.startsWith(EVENT_PREFIX));
