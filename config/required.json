@@ -152,7 +152,7 @@
     "TicketWorkflow",
     "WorkflowsStub"
   ],
-  "contract_digest": "e806c5ee02230445fe75f7c37864234bd647fc76080b43bb4a2e2088e1123838",
+  "contract_digest": "73f9f0a9814f78a0eaa1025bc546a85aca09c941392255cda2e5a56e339b8cae",
   "test_only_names": [
     "SPIKE_ROUTES",
     "FAKE_CORE_ON",

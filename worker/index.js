@@ -301,7 +301,7 @@ import {
   withdrawItemApproval,
   worksWith,
   wrapFieldView
-} from "./shared-SAIGHCP7.js";
+} from "./shared-6VQKTEC3.js";
 
 // ../agent-a41bb39334841af41/node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2174,7 +2174,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "e806c5ee02230445fe75f7c37864234bd647fc76080b43bb4a2e2088e1123838";
+var CONTRACT_DIGEST = "73f9f0a9814f78a0eaa1025bc546a85aca09c941392255cda2e5a56e339b8cae";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/query-count.ts
