@@ -56,6 +56,16 @@ app.post("/plugins/:name/calls/open", async (c) => c.json({ call: await plugins(
 app.get("/plugins/:name/calls/:call", async (c) => c.json({ state: await plugins(c.env, c.req.param("name")).callState(c.req.param("call")) }));
 // Issue #266: the plugin's next call starts cold; how many times its
 // supervisor compiled code.
+// Issue #394: a supervisor's tables in an older shape, then a restart; its
+// schema version and _os_versions columns after.
+app.post("/plugins/:name/old-shape", async (c) => {
+  try {
+    await plugins(c.env, c.req.param("name")).oldShapeForTest();
+  } catch {
+    // ctx.abort() ends the call with an error; the next call starts fresh.
+  }
+  return c.json(await plugins(c.env, c.req.param("name")).durableSchemaForTest());
+});
 app.get("/plugins/:name/compiles", async (c) => c.json({ compiles: await plugins(c.env, c.req.param("name")).compilesForTest() }));
 app.post("/plugins/:name/drop-code", async (c) => {
   await plugins(c.env, c.req.param("name")).dropCodeForTest();

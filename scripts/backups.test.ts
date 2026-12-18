@@ -478,6 +478,14 @@ describe("backups", () => {
     assert.equal(migrated.version, 1);
     assert.ok(!migrated.cols.includes("deferred_until") && !migrated.cols.includes("deferred_lease") && migrated.cols.includes("withdrawn_reason"), JSON.stringify(migrated));
     assert.equal((await src.get("/test/backups/approvals")).body.page.rows.length, before.rows.length);
+    // So does a plugin supervisor with an install and data in it (issue
+    // #394): its records kept, its plugin still runs.
+    const versionsBefore = (await src.get(`/test/plugins/${NOTES}/versions`)).body.versions;
+    const sup = (await src.post(`/test/plugins/${NOTES}/old-shape`, {})).body;
+    assert.equal(sup.version, 1, JSON.stringify(sup));
+    assert.ok(sup.versionsCols.includes("code_migrations"), JSON.stringify(sup));
+    assert.deepEqual((await src.get(`/test/plugins/${NOTES}/versions`)).body.versions, versionsBefore);
+    assert.deepEqual(await sql(src, NOTES, "SELECT body FROM notes ORDER BY id"), [{ body: NOTE }, { body: "second" }]);
   });
 
   test("the Owner doing a restore stays signed in all through it, as themselves when the backup lacks their email", async () => {
@@ -811,7 +819,7 @@ describe("backups", () => {
 
   // Issue #353: the connection check runs before the place is approved, so
   // the plugin's transfer may only read during it.
-  test("a dry run of a backup whose approvals are newer than this version fails, as the restore would", async () => {
+  test("a dry run of a backup the restore would refuse fails: approvals newer than this version, or columns it does not know", async () => {
     const k = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES } });
     try {
       const A = api(k);
@@ -827,6 +835,18 @@ describe("backups", () => {
       const check = dry.report.checks.find((c: { name: string }) => c.name === "approvals");
       assert.equal(check.ok, false);
       assert.match(check.detail, /newer than this version/);
+      // Rows the migrations cannot bring to this shape are refused by the dry
+      // run the way the restore refuses them: tickets with #164's columns in
+      // a backup that says it is at version 1.
+      assert.equal((await k.post("/test/approvals/leftover", { plugin: "core" })).status, 200);
+      await k.post("/test/approvals/old-shape", {});
+      await k.post("/test/backups/durable-versions", { versions: { approvals: 1, supervisor: 1 } });
+      const drift = await startAndDrive(k, A, who, "/backups/run", {});
+      assert.equal(drift.state, "done", JSON.stringify(drift));
+      await k.get("/test/backups/approvals/schema?restart=1");
+      const refused = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: drift.backupId, key });
+      assert.equal(refused.report.ok, false, JSON.stringify(refused.report));
+      assert.match(refused.report.checks.find((c: { name: string }) => c.name === "approvals").detail, /does not know: deferred_until/);
     } finally {
       await k.stop();
     }

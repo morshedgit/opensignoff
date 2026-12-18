@@ -30,7 +30,7 @@ import { answerOf, type InboundOutcome } from "./inbound-answer.ts";
 import type { InboundRequest } from "../../contract/v0/types.ts";
 import { callLimitMs, consentCallerOf, refusedCallError, STUB_CLASSES, type CallState, type ConsentCaller, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
-import { migrateDurable, rebuildTable, type DurableMigration } from "./durable-schema.ts";
+import { migrateDurable, rebuildTable, tableColumns, type DurableMigration } from "./durable-schema.ts";
 import { PREVIEW_MADE_ID, PREVIEW_STUB_CLASSES, previewContactExists, previewFileExists, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type DumpPage, type FacetApi, type PluginShape, type SchemaRow } from "./wrapper.ts";
 
@@ -72,7 +72,6 @@ const SUPERVISOR_TABLES: [string, string][] = [
 const SUPERVISOR_MIGRATIONS: readonly DurableMigration[] = [
   (sql) => {
     for (const [table, columns] of SUPERVISOR_TABLES) rebuildTable(sql, table, columns);
-    sql.exec("INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) SELECT hash, version, bundle, installed_at FROM _os_install");
   },
 ];
 export const SUPERVISOR_SCHEMA_VERSION = SUPERVISOR_MIGRATIONS.length;
@@ -216,6 +215,21 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   #schema(): void {
     migrateDurable(this.ctx.storage, SUPERVISOR_MIGRATIONS);
+    // Issue #7: the current install among the versions, on every start.
+    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) SELECT hash, version, bundle, installed_at FROM _os_install");
+  }
+
+  // Test-only (issue #394): the tables as a supervisor before #394 may have
+  // them (no schema version, _os_versions without #27's code_migrations),
+  // then a restart, so the constructor migrates them with the data in them.
+  oldShapeForTest(): void {
+    this.ctx.storage.sql.exec("DROP TABLE _os_schema");
+    this.ctx.storage.sql.exec("ALTER TABLE _os_versions DROP COLUMN code_migrations");
+    this.ctx.abort("restart for test");
+  }
+  durableSchemaForTest(): { version: number; versionsCols: string[] } {
+    const sql = this.ctx.storage.sql;
+    return { version: sql.exec<{ version: number }>("SELECT version FROM _os_schema WHERE id = 1").one().version, versionsCols: tableColumns(sql, "_os_versions") };
   }
 
   // The installed version's parsed manifest and the parts of every stub's
