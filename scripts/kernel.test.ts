@@ -477,8 +477,17 @@ describe("roles: every route declares who may call it", () => {
     }
   });
 
-  test("only setup, login, accepting an invite and the theme's stylesheet (issue #259) are public", () => {
-    assert.deepEqual(routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(), ["GET /theme.css", "POST /invites/accept", "POST /login", "POST /setup"]);
+  test("only setup, login, accepting an invite, the theme's stylesheet (issue #259) and sign-in through a provider (issue #375) are public", () => {
+    assert.deepEqual(routes.filter((r) => r.access === "public").map((r) => `${r.method} ${r.path}`).sort(), [
+      "GET /signin/:id/callback",
+      "GET /signin/providers",
+      "GET /theme.css",
+      "POST /invites/accept",
+      "POST /login",
+      "POST /setup",
+      "POST /signin/:id/start",
+      "POST /signin/recover",
+    ]);
   });
 
   test("negative: every other route answers 401 without a session", async () => {
@@ -495,6 +504,7 @@ describe("roles: every route declares who may call it", () => {
       "DELETE /plugins/:name/credentials/:credential",
       "DELETE /plugins/:name/inbound/keys/:id",
       "DELETE /settings/provider-events/:name/secret",
+      "DELETE /settings/signin/providers/:id",
       "DELETE /suppressions/:id",
       "GET /backups",
       "GET /backups/available",
@@ -507,6 +517,7 @@ describe("roles: every route declares who may call it", () => {
       "GET /plugins/:name/inbound",
       "GET /plugins/:name/log",
       "GET /settings/provider-events",
+      "GET /settings/signin",
       "GET /suppressions",
       "GET /users",
       "POST /appearance",
@@ -534,6 +545,9 @@ describe("roles: every route declares who may call it", () => {
       "POST /settings/files",
       "POST /settings/provider-events/:name/secret",
       "POST /settings/sending",
+      "POST /settings/signin/passwords",
+      "POST /settings/signin/providers",
+      "POST /settings/signin/providers/:id",
       "POST /users",
       "POST /users/:id/disable",
       "POST /users/:id/enable",
