@@ -1024,7 +1024,10 @@ async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupMan
   if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version or a newer one to restore it.`, 409, "backup.schema");
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
-  if (!dry || (JSON.parse(dry.report) as { ok?: boolean }).ok !== true) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
+  // A dry run made by another version (before an upgrade) did not bring the
+  // backup through this version's migrations: it does not count.
+  const report = dry ? (JSON.parse(dry.report) as { ok?: boolean; schema?: string[] }) : null;
+  if (!report || report.ok !== true || JSON.stringify(report.schema) !== JSON.stringify(schemaNow())) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
   if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
 }
 
@@ -1201,7 +1204,6 @@ export async function saveForTest(env: KernelEnv, runId: string, lease: string):
 }
 
 async function finish(w: Work, report: unknown): Promise<void> {
-  await stagingWipe(w.env, w.row.kind);
   w.cursor.stage = "done";
   // Issue #400: the data keys a safety backup and a restore over carry go
   // with the run, as its own key does.
@@ -1213,6 +1215,9 @@ async function finish(w: Work, report: unknown): Promise<void> {
     .bind(JSON.stringify(w.cursor), JSON.stringify(w.tallies), JSON.stringify(w.parts), JSON.stringify(report), new Date().toISOString(), new Date().toISOString(), w.row.id, w.lease)
     .run();
   if (!r.meta.changes) throw new LeaseLost();
+  // Only the step that held the run: one that lost it leaves the scratch
+  // database to the step that took over.
+  await stagingWipe(w.env, w.row.kind);
 }
 
 const RUN_WORDS: Record<Kind, string> = { backup: "A backup", dryrun: "A backup dry run", restore: "A restore from a backup" };
@@ -1763,6 +1768,9 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     ...(over ? { replaces: over.replaces, keeps: over.keeps } : {}),
     backupId: m.backupId,
     createdAt: m.createdAt,
+    // Issue #403: the migrations this dry run checked against; a restore
+    // needs a dry run made at its own.
+    schema: schemaNow(),
     counts: summary(m),
     checks,
     plugins: m.plugins,

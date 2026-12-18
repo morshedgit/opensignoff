@@ -881,6 +881,8 @@ describe("backups", () => {
       const { manifest } = await openArchive(k, "main", old.backupId, key);
       assert.ok(!manifest.schema.includes("9000_test_contact_note"));
 
+      const before = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: old.backupId, key });
+      assert.equal(before.report.ok, true, JSON.stringify(before.report.checks));
       // This deploy upgrades: one migration more, which adds a column and
       // writes it on every contact. A contact made after the backup.
       const upgraded = (await k.post("/test/kernel/test-migration", {})).body.migrations as string[];
@@ -888,6 +890,9 @@ describe("backups", () => {
       const later = await A.post("/contacts", { name: "Only Later", email: "only.later@example.com" }, who);
       assert.equal(later.status, 201, JSON.stringify(later.body));
 
+      // A dry run made before the upgrade does not count for a restore after it.
+      const stale = await A.post("/backups/restore", { backupId: old.backupId, key, over: true }, who);
+      assert.equal(stale.body.error?.code, "backup.dry_run_first", JSON.stringify(stale.body));
       const dry = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: old.backupId, key });
       assert.equal(dry.state, "done", JSON.stringify(dry));
       assert.equal(dry.report.ok, true, JSON.stringify(dry.report.checks));
@@ -898,7 +903,8 @@ describe("backups", () => {
 
       const started = await A.post("/backups/restore", { backupId: old.backupId, key, over: true }, who);
       assert.equal(started.status, 200, JSON.stringify(started.body));
-      const runs = (await drive(k)).runs;
+      // Every part is read twice (an interruption after each): staged once.
+      const runs = (await drive(k, { interruptEachPart: true })).runs;
       const restore = runs.find((r) => r.kind === "restore");
       assert.ok(restore, JSON.stringify(runs));
       const done = await runOf(A, who, restore.id);
