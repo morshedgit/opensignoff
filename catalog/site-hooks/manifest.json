@@ -176,7 +176,7 @@
               "With a key, from your site's server",
               "Without a key, from the browser"
             ],
-            "description": "With a key: another server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Your site's own server code, when opensignoff is installed in the same site, needs no key either way. Without a key: a visitor's browser calls it from a website an Owner listed there."
+            "description": "With a key: another server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Your site's own Worker, through the Hooks binding, needs no key either way. Without a key: a visitor's browser calls it from a website an Owner listed there."
           },
           {
             "name": "origins",

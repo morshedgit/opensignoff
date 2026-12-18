@@ -253,8 +253,8 @@ export class InboundInputError extends Error {}
 export function labelProblem(label: unknown): string | null {
   if (typeof label !== "string" || label.trim() === "" || label.length > LABEL_MAX_CHARS || label.trim() !== label) return `A label is 1 to ${LABEL_MAX_CHARS} characters, with no spaces at either end.`;
   if (hasHidden(label)) return "A label cannot hold line breaks or hidden characters.";
-  // Issue #361: the label a call from the site's own code carries.
-  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code in the same deploy. Choose another label.`;
+  // Issue #361: the label an in-process call (the Hooks binding) carries.
+  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code through the Hooks binding. Choose another label.`;
   return null;
 }
 
