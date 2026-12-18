@@ -7,7 +7,7 @@
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
@@ -265,7 +265,8 @@ export class PluginView {
           { class: "form", id: `form-key-${name}-${c.name}` },
           { submit: (v) => this.connectKey(c, v) },
           h("h4", {}, h("code", {}, c.name), " ", h("small", { class: "muted", id: `key-state-${c.name}` }, c.connected ? `connected ${c.updatedAt ? formatValue(c.updatedAt, "datetime", this.#opts.format) : ""}` : "not connected")),
-          h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), ` Sent to ${c.hosts.join(", ")}.`),
+          h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), c.hosts.length > FOLD_HOSTS_OVER ? " Sent to these websites:" : ` Sent to ${c.hosts.join(", ")}.`),
+          c.hosts.length > FOLD_HOSTS_OVER ? hostList(c.hosts) : null,
           c.oauth2 ? h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), ".") : null,
           c.fields.map((f) => field(c.name, f)),
           h("button", { type: "submit", id: `key-connect-${c.name}` }, c.connected ? "Replace" : "Connect"),
