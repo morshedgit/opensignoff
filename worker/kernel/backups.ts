@@ -1420,7 +1420,9 @@ async function finishBackup(w: Work): Promise<void> {
   const db = await database(w.env);
   const now = new Date().toISOString();
   const cursor: Cursor = { stage: "empty", i: 0, after: 0, safety: w.row.backup_id };
-  const [ended] = await db.batch([
+  // The guard first: a run stopped (or taken over) meanwhile starts nothing.
+  const [, ended] = await db.batch([
+    leaseGuard(db, w),
     db
       .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
       .bind(JSON.stringify({ stage: "done", i: 0, after: 0 }), JSON.stringify(w.tallies), JSON.stringify(w.parts), JSON.stringify({ ...report, restore: then.restoreId }), now, now, w.row.id, w.lease),

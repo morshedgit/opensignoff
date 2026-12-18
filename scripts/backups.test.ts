@@ -936,6 +936,20 @@ describe("backups", () => {
     // A plain restore stays refused: over this workspace is an explicit choice.
     assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, me)).body.error.code, "backup.not_empty");
 
+    // A safety backup that does not finish starts no restore and removes nothing.
+    assert.equal((await dst.post("/test/backups/fail-next", { message: "the storage went away" })).status, 200);
+    const failing = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(failing.status, 200, JSON.stringify(failing.body));
+    await drive(dst);
+    await dst.post("/test/backups/fail-next", { message: null });
+    const failed = await runOf(D, me, failing.body.runId);
+    assert.equal(failed.state, "failed", JSON.stringify(failed));
+    assert.match(failed.error, /the storage went away/);
+    assert.ok(!(await drive(dst, { steps: 0 })).runs.some((r) => r.kind === "restore" && r.state !== "done"), "no restore started");
+    assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "nothing removed");
+    const warned = (await D.get("/notifications", me)).body.notifications as { body: string }[];
+    assert.ok(warned.some((n) => n.body.includes("The restore over this workspace did not start, and nothing was removed")), JSON.stringify(warned));
+
     // The run started is the safety backup, sealed for the key typed (this
     // deploy has no backup key of its own).
     const started = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);

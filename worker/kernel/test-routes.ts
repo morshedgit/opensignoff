@@ -667,6 +667,12 @@ app.post("/backups/drive", async (c) => {
   }
   return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
 });
+// Issue #400: the next step of whatever run is going fails with this message.
+app.post("/backups/fail-next", async (c) => {
+  const { message } = await c.req.json<{ message: string | null }>();
+  failNextStepForTest(message);
+  return c.json({ ok: true });
+});
 // The lease of the running run: a claim, a save in the middle of a step,
 // a second claim (refused while the first step holds it), and a release.
 app.post("/backups/lease", async (c) => {
