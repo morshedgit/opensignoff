@@ -8,9 +8,11 @@
 // Each email is filled in from the person's own contact: name, email, phone,
 // and the details this plugin keeps on contacts (link, code, details). A
 // person whose email needs a detail they lack, with no fallback, is held,
-// not sent a blank. Once per person per item: the kernel guarantees it for a
-// list; for a trigger it guarantees once per event, so the plugin's own
-// `deliveries` table keeps it to once per person.
+// not sent a blank. A list: once per person per item, as the kernel keeps it.
+// A trigger (1.1, issue 416): once per triggering event, as the kernel keeps
+// it (a retried delivery of the same event sends nothing again), so each hook
+// call, form post or tag added sends its own email. The plugin's own
+// `deliveries` table keeps the last result per person, for the People list.
 // Nothing is saved on an item after it is asked for: a save ends its approval.
 // 1.1 (issue 416): a triggered email may also use the values its triggering
 // event carries (the event's `data`, declared by its emitter with a type
@@ -248,13 +250,13 @@ function record(ctx: Ctx, item: string, contact: string, status: string, why = "
   ctx.sql.exec("INSERT OR REPLACE INTO deliveries (item, contact, status, why, send_id, at) VALUES (?, ?, ?, ?, ?, ?)", item, contact, status, why.slice(0, 300), sendId, new Date().toISOString());
 }
 
-// Sends item `t` to contact `to` once. Returns what happened, in one word.
-// For a trigger the kernel keeps one email per event, so the plugin's row
-// keeps it to one per person. For a list the kernel keeps one per person and
+// Sends item `t` to contact `to`. Returns what happened, in one word.
+// For a trigger the kernel keeps one email per event: a second delivery of
+// the same event is refused and changes nothing here. For a list the kernel
+// keeps one per person and
 // its `unsent` is the truth (a queued email it later skipped or cancelled
 // is unsent again), so the plugin's row is only a record there.
 async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean, ev: EventValues = NO_EVENT): Promise<string> {
-  if (triggered && HAS.has(rowOf(ctx, t.id, to)?.status ?? "")) return "already";
   const p = await person(ctx, to);
   if (!p) return "gone";
   const { email, missing } = render(emailOf(t), p, ev);
@@ -272,10 +274,7 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean,
     record(ctx, t.id, to, "held", why);
     return "held";
   }
-  // Read again after the awaits, then claim: no await between the two, so
-  // two events for one person cannot both send.
   const before = rowOf(ctx, t.id, to);
-  if (triggered && HAS.has(before?.status ?? "")) return "already";
   record(ctx, t.id, to, "sending");
   try {
     const r = await ctx.env.GATE.send({ under: t.id, to, purpose: "transactional", ...email });
@@ -284,7 +283,8 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean,
   } catch (err) {
     const msg = errText(err);
     // A trigger event this item's filter does not take (another tag, another
-    // page) is not an attempt: put back what was there.
+    // page), or the same event delivered again, is not an attempt: put back
+    // what was there.
     if (triggered && /does not match the item's trigger|already sent for this/.test(msg)) {
       if (before) ctx.sql.exec("UPDATE deliveries SET status = ?, why = ?, at = ? WHERE item = ? AND contact = ?", before.status, before.why, before.at, t.id, to);
       else ctx.sql.exec("DELETE FROM deliveries WHERE item = ? AND contact = ?", t.id, to);
@@ -363,7 +363,7 @@ const CHROME = `<style>
 .tx-held{color:var(--os-danger);margin:var(--os-space-xs) 0 0}
 </style>`;
 const NOTE =
-  "Transactional email: each person gets their own message about their own matter (a booking, a link, an account), once. It is sent without checking marketing consent, so it must not carry promotions. An address that hard-bounced is still never emailed, and the per-person daily limit still applies.";
+  "Transactional email: each person gets their own message about their own matter (a booking, a link, an account): a triggered email once each time its trigger fires for them, an email to a list once. It is sent without checking marketing consent, so it must not carry promotions. An address that hard-bounced is still never emailed, and the per-person daily limit still applies.";
 // Shown for the values an event carries: the card cannot know them ahead.
 const exampleValue = (name: string, ty: EventValueType | undefined) => (ty === "url" ? `https://example.com/${encodeURIComponent(name)}` : ty === "number" ? "42" : `(${name} from the event)`);
 const EXAMPLE: Person = { first_name: "Ann", name: "Ann Lee", email: "ann@example.com", phone: "", link: "https://example.com/your-booking", code: "A1B2C3", details: "Tuesday at 10:00" };
@@ -434,7 +434,7 @@ export default {
         if (declared !== undefined) checkEventValues(emailOf(t), trig.event, declared);
       }
       const ticket = await ctx.env.GATE.ask({ item: t.id });
-      return { message: "Asked for approval. Once an Owner or a Marketer approves it, each person it fires for gets it once.", approvalId: ticket.approvalId };
+      return { message: "Asked for approval. Once an Owner or a Marketer approves it, each person it fires for gets it, once each time it fires.", approvalId: ticket.approvalId };
     },
     async askList(input: { id: string }, ctx: Ctx) {
       const t = await ctx.env.STORE.get(LISTED, input.id);

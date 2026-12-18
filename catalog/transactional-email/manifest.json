@@ -3,7 +3,7 @@
   "name": "transactional-email",
   "displayName": "Transactional Email",
   "version": "1.1.0",
-  "description": "Email each person their own message (a link, a code or details from their contact) when a trigger fires or to a list you choose, once per person, after one approval. Transactional: no marketing consent needed, so no promotions.",
+  "description": "Email each person their own message (a link, a code or details from their contact or the event) each time a trigger fires, or once to a list you choose, after one approval. Transactional: no marketing consent, so no promotions.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -65,7 +65,7 @@
         "name": "message",
         "title": "Triggered email",
         "plural": "Triggered emails",
-        "description": "A transactional email that goes to a person when something happens to them: a tag is added, they send a form, another plugin reports them. Each person gets it once, filled in with their own details. No marketing consent is needed, so it must not carry promotions.",
+        "description": "A transactional email that goes to a person when something happens to them: a tag is added, they send a form, another plugin reports them. It goes each time it fires for them, filled in with their own details. No marketing consent is needed, so it must not carry promotions.",
         "menu": {
           "section": "Operations",
           "order": 20
@@ -400,7 +400,7 @@
       "name": "askMessage",
       "kind": "command",
       "title": "Ask for approval",
-      "description": "Ask an Owner or a Marketer to approve this triggered email. Nothing is sent until they do; then each person it fires for gets it once.",
+      "description": "Ask an Owner or a Marketer to approve this triggered email. Nothing is sent until they do; then each person it fires for gets it, once each time it fires.",
       "roles": [
         "owner",
         "marketer"

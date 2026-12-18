@@ -140,17 +140,21 @@ describe("transactional-email: a triggered email, each person their own link", (
     await rowFor(ids.item, ann, "Sent");
   });
 
-  test("a person gets it once, however often the trigger fires", async () => {
+  // Issue #416, the owner's decision: once per triggering event, not once per person.
+  test("a person gets it each time the trigger fires, and the same event delivered twice sends one", async () => {
     const ann = `ann${n}@example.com`;
     const c = await t.mcp();
     const off = await t.tool(c, "save_contact", { email: ann, removeTags: [TAG] });
     assert.equal(off.isError, false, JSON.stringify(off.value));
     await t.saveContact({ email: ann, tags: [TAG] });
+    await t.until("Ann's second email", async () => (await mailTo(ann)).length === 2);
+    const again = await t.k.post("/test/events/redeliver", { type: "crm.contact.tagged", contactId: ids.ann, plugin: "transactional-email" });
+    assert.equal(again.body.delivered, true, JSON.stringify(again.body));
     // A later positive, so the negative cannot pass only because delivery lagged.
     const carl = await person("carl", { tag: true });
     await t.until("Carl's email", async () => (await mailTo(carl)).length === 1);
-    assert.equal((await mailTo(ann)).length, 1, "Ann still has one email");
-    assert.equal((await people(ids.item)).filter((r) => r.email === ann).length, 1);
+    assert.equal((await mailTo(ann)).length, 2, "the event delivered again sends nothing more");
+    assert.equal((await people(ids.item)).find((r) => r.email === ann)?.result, "Sent", "the row keeps the last send");
   });
 
   test("an event the item's filter does not take leaves no row, even for a contact missing the link", async () => {
@@ -381,6 +385,25 @@ describe("transactional-email: values from the event, through a website hook", (
     assert.equal((await hookCall({ email: rae, download_url: link })).status, 200);
     const [m] = await t.until("Rae's email", async () => { const x = await mailTo(rae); return x.length ? x : null; });
     assert.ok(m.text.includes(link), m.text);
+  });
+
+  test("a second call with a new link sends that person a second email; the same call delivered twice sends one", async () => {
+    const vic = `vic${n}@example.com`;
+    const first = `https://example.com/files/vic-1-${n}`;
+    const second = `https://example.com/files/vic-2-${n}`;
+    const r = await hookCall({ email: vic, download_url: first });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    await t.until("Vic's first email", async () => (await mailTo(vic)).length === 1);
+    assert.equal((await hookCall({ email: vic, download_url: second })).status, 200);
+    const mails = await t.until("Vic's second email", async () => { const x = await mailTo(vic); return x.length === 2 ? x : null; });
+    assert.ok(mails.some((m) => m.text.includes(first)) && mails.some((m) => m.text.includes(second)), JSON.stringify(mails.map((m) => m.text)));
+    const again = await t.k.post("/test/events/redeliver", { type: "site-hooks.received", contactId: r.json.contactId, plugin: "transactional-email" });
+    assert.equal(again.body.delivered, true, JSON.stringify(again.body));
+    // A later positive, so the negative cannot pass only because delivery lagged.
+    const wes = `wes${n}@example.com`;
+    assert.equal((await hookCall({ email: wes, download_url: `https://example.com/files/wes-${n}` })).status, 200);
+    await t.until("Wes's email", async () => (await mailTo(wes)).length === 1);
+    assert.equal((await mailTo(vic)).length, 2, "the call delivered again sends nothing more");
   });
 
   // The owner's path: the site's own Worker calls the hook through the Hooks binding.
