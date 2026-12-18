@@ -229,6 +229,9 @@ describe("pre-deploy checks", () => {
     assert.match(configProblems({ ...raw, workers_dev: false }, { workersDev: true }).join("\n"), /workers_dev must be true/);
     assert.match(configProblems({ ...raw, secrets: { required: ["VAULT_KEY"] } }).join("\n"), /must list SETUP_TOKEN/);
     assert.match(configProblems({ ...raw, assets: { directory: "./public" } }).join("\n"), /assets.directory/);
+    // Issue #374: files served before the Worker would reach the public host.
+    assert.match(configProblems({ ...raw, assets: { directory: "./dist" } }).join("\n"), /run_worker_first/);
+    assert.match(configProblems({ ...raw, assets: { directory: "./dist", binding: "ASSETS", run_worker_first: false } }).join("\n"), /run_worker_first/);
   });
 
   test("deployConfig turns workers_dev on only when asked and never preview_urls", async () => {
@@ -251,11 +254,11 @@ describe("pre-deploy checks", () => {
     try {
       cpSync(join(ROOT, "contract"), join(repo, "contract"), { recursive: true });
       assert.match(digestProblems(repo).join("\n"), /dist\/ has no built shell/);
-      mkdirSync(join(repo, "dist", "_astro"), { recursive: true });
-      writeFileSync(join(repo, "dist", "index.html"), "<!doctype html>");
-      writeFileSync(join(repo, "dist", "_astro", "app.js"), `const d="${OTHER}";`);
+      mkdirSync(join(repo, "dist", "_os", "app", "_astro"), { recursive: true });
+      writeFileSync(join(repo, "dist", "_os", "app", "index.html"), "<!doctype html>");
+      writeFileSync(join(repo, "dist", "_os", "app", "_astro", "app.js"), `const d="${OTHER}";`);
       assert.match(digestProblems(repo).join("\n"), /stale shell/);
-      writeFileSync(join(repo, "dist", "_astro", "app.js"), `const d="${CONTRACT_DIGEST}";`);
+      writeFileSync(join(repo, "dist", "_os", "app", "_astro", "app.js"), `const d="${CONTRACT_DIGEST}";`);
       assert.deepEqual(digestProblems(repo), []);
       // The contract changes but nobody rebuilt: both the digest file and
       // dist/ are out of date.

@@ -7,11 +7,14 @@ import { DurableObject, WorkerEntrypoint, WorkflowEntrypoint } from "cloudflare:
 import type { WorkflowEvent, WorkflowStep, WorkflowTimeoutDuration } from "cloudflare:workers";
 import { compilePlugin, type Compiled } from "./kernel/compile.ts";
 import { Hono } from "hono";
-import type { KernelEnv } from "./kernel/env.ts";
+import { testMode, type KernelEnv } from "./kernel/env.ts";
 import testRoutes from "./kernel/test-routes.ts";
 import kernelApi from "./kernel/api.ts";
 import { serveMcp } from "./kernel/mcp.ts";
 import { servePublic } from "./kernel/public-site.ts";
+import { bareHost, createDispatcher, hostsOf } from "./kernel/host-dispatch.ts";
+import { callInbound, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
+import type { JsonValue } from "../contract/v0/types.ts";
 
 // Kernel classes for issue #3. They must be exported from the main module so
 // that bindings and `ctx.exports` can reach them.
@@ -27,6 +30,9 @@ export { PreviewActivityStub, PreviewApprovalsStub, PreviewCrmStub, PreviewEvent
 export interface Env extends KernelEnv {
   PLUGIN_HOST: DurableObjectNamespace<PluginHost>;
   APPROVAL: Workflow<ApprovalParams>;
+  // The built shell (wrangler.jsonc assets, run_worker_first), served by the
+  // dispatcher on the app host only.
+  ASSETS?: Fetcher;
 }
 
 type CoreProps = { plugin: string };
@@ -73,16 +79,22 @@ export class DenyAllGateway extends WorkerEntrypoint<Env> {
 }
 
 // ---------------------------------------------------------------------------
-// Issue #77: the public site. The business site's Worker binds to this named
-// entrypoint ({ "service": "<this Worker>", "entrypoint": "PublicSite" }) and
-// forwards published page paths and /_os/* to it (docs/public.md section 3).
-// It serves only the public router (kernel/public-site.ts): no /api, no /mcp,
-// no shell, no test routes. It has no method but fetch, so the binding offers
-// nothing else over RPC.
+// Issue #374: calls to a plugin's inbound action from a site that has its
+// own Worker in the same Cloudflare account, through a service binding,
+// without a key. Only the caller declares the binding; this Worker registers
+// nothing:
+//
+//   "services": [{ "binding": "HOOKS", "service": "opensignoff", "entrypoint": "Hooks" }]
+//   const r = await env.HOOKS.call("site-hooks", "/contact-form", { email }, { request, idempotencyKey });
+//
+// A thin wrapper over callInbound (issue #361): the same admission, the
+// same per-visitor limits (from options.request) and the same answers.
+// Trust comes only from holding the binding, which only a Worker in this
+// account can declare. It has no method but `call`.
 // ---------------------------------------------------------------------------
-export class PublicSite extends WorkerEntrypoint<Env> {
-  async fetch(request: Request): Promise<Response> {
-    return servePublic(request, this.env, this.ctx);
+export class Hooks extends WorkerEntrypoint<Env> {
+  call(plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer> {
+    return callInbound(this.env, plugin, path, body, options);
   }
 }
 
@@ -189,8 +201,6 @@ export class ApprovalWorkflow extends WorkflowEntrypoint<Env, ApprovalParams> {
 // ---------------------------------------------------------------------------
 const app = new Hono<{ Bindings: Env }>();
 
-app.get("/", (c) => c.text("opensignoff spike"));
-
 // The spike routes compile and run caller-supplied code. Mount them only when
 // the test harness asks for them.
 const testGate = async (c: { env: Env; notFound(): Response | Promise<Response> }, next: () => Promise<void>) => {
@@ -201,10 +211,6 @@ app.use("/spike/*", testGate);
 // Loader test routes (issue #3): same gate. See kernel/test-routes.ts.
 app.use("/test/*", testGate);
 app.route("/test", testRoutes);
-// The kernel API (issue #4): sign-in, the shell's routes, vault. See
-// kernel/api.ts and docs/kernel.md.
-app.route("/api", kernelApi);
-app.all("/mcp", (c) => serveMcp(c.env, c.req.raw));
 
 app.post("/spike/compile", async (c) => {
   const { source } = await c.req.json<{ source: string }>();
@@ -304,10 +310,34 @@ app.post("/spike/workflow/:id/sign-off", async (c) => {
 
 app.onError((err, c) => c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500));
 
+// Issue #374: the standalone Worker serves two hosts through the host map
+// (kernel/host-dispatch.ts), the same dispatcher embedded mode uses, with no
+// site: the app host (APP_HOST) serves the shell, the API and MCP; the
+// public host (PUBLIC_ORIGIN) serves pages, forms, hooks, files and email
+// links; any other host, and the other family on each host, is 404.
+const apiApp = new Hono<{ Bindings: KernelEnv }>().route("/api", kernelApi);
+export const standalone = createDispatcher<Env, KernelEnv>({
+  hosts: (env) => hostsOf({ appHost: env.APP_HOST, publicOrigin: env.PUBLIC_ORIGIN }),
+  kernelEnv: (env) => env,
+  kernel: {
+    api: (request, env, ctx) => apiApp.fetch(request, env, ctx),
+    mcp: (request, env) => serveMcp(env, request),
+    public: servePublic,
+    cron: runKernelCron,
+  },
+});
+
+// The test-gated /spike and /test routes, on the app host only.
+const TEST_PATH = /^\/(?:spike|test)(?:\/|$)/;
+
 // Cron Triggers (wrangler.jsonc) call this every minute; the kernel's work is
 // in kernel/cron.ts (shared with the embedded entry, worker/embed.ts).
 export default {
-  fetch: app.fetch,
+  fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> {
+    const url = new URL(request.url);
+    if (testMode(env) && TEST_PATH.test(url.pathname) && url.hostname === bareHost(env.APP_HOST)) return app.fetch(request, env, ctx);
+    return standalone.fetch(request, env, ctx);
+  },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     runKernelCron(controller, env, ctx);
   },

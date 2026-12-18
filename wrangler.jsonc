@@ -9,10 +9,11 @@
   // here).
   "workers_dev": false,
   "preview_urls": false,
-  // The admin shell, built by Astro (npm run build). Files are served before
-  // the Worker runs; paths that are not files (/spike, /test, later /api)
-  // reach it.
-  "assets": { "directory": "./dist" },
+  // The admin shell, built by Astro (npm run build) into dist/_os/app/.
+  // Issue #374: the Worker runs first for every request, so the host map
+  // (worker/kernel/host-dispatch.ts) decides: the shell is served through
+  // ASSETS on the app host only, never on the public host.
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "worker_loaders": [{ "binding": "LOADER" }],
   // Issue #4: identity, vault, business graph and plugin registry. The kernel
   // applies its own schema (worker/kernel/schema.ts). No database_id is

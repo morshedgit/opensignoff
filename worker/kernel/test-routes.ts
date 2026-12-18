@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
 import { approvalQueue, decideApproval } from "./approvals.ts";
-import { EMBED_PREFIX, errorMessage, KERNEL_ENV_NAMES, plugins, type KernelEnv } from "./env.ts";
+import { EMBED_PREFIX, errorMessage, KERNEL_ENV_NAMES, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
@@ -510,18 +510,20 @@ app.get("/pages/live", async (c) => c.json({ page: await livePage(c.env, c.req.q
 
 // Issue #77: the public router's declared route table and what Hono
 // registered, for the route-table test. Served here, on the test-gated
-// default entrypoint, never by PublicSite itself.
+// app host only, never on the public host.
 app.get("/public-routes", (c) => c.json({ routes: PUBLIC_ROUTES, registered: publicApp.routes.map((r) => ({ method: r.method, path: r.path })) }));
 
-// Issue #77: one request to the PublicSite entrypoint in-process, through the
-// ctx.exports loopback (no dev registry hop), with the raw path given here.
-// Answers what came back, read inside workerd.
+// Issue #374: one request through the standalone Worker's own dispatcher
+// (worker/index.ts, the host map), in-process, on the public host
+// (PUBLIC_ORIGIN) or on the `origin` given, with the raw path given here.
+// The test server listens on one host (the app host), so this is how a test
+// reaches the public host. Answers what came back, read inside workerd.
 app.post("/public-loopback", async (c) => {
-  const { path, method = "GET", headers = {}, body: sent } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string>; body?: string }>();
-  const site = (c.executionCtx as unknown as { exports: { PublicSite: Fetcher } }).exports.PublicSite;
-  // As the site snippet forwards it: a redirect comes back, not followed.
-  const req = new Request(`https://example.com${path}`, { method, headers, body: sent, redirect: "manual" });
-  const res = await site.fetch(req);
+  const { path, method = "GET", headers = {}, body: sent, origin } = await c.req.json<{ path: string; method?: string; headers?: Record<string, string>; body?: string; origin?: string }>();
+  const { standalone } = await import("../index.ts");
+  // A redirect comes back, not followed.
+  const req = new Request(`${origin ?? publicOrigin(c.env) ?? "https://example.com"}${path}`, { method, headers, body: sent, redirect: "manual" });
+  const res = await standalone.fetch(req, c.env as never, c.executionCtx as unknown as ExecutionContext);
   const bytes = new Uint8Array(await res.arrayBuffer());
   let body = "";
   for (let i = 0; i < bytes.length; i += 0x8000) body += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

@@ -5,7 +5,7 @@
 // kernel failure never reaches a site route. scripts/embed.test.ts runs the
 // same dispatcher with the real kernel in workerd.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
   ADMIN_HOST_ROUTES,
@@ -324,19 +324,11 @@ describe("the shell on the app host", () => {
     assert.deepEqual(r.calls, []);
   });
 
-  test("SHELL_HEADERS are exactly public/_headers", () => {
-    const lines = readFileSync(new URL("../public/_headers", import.meta.url), "utf8").split(/\r?\n/);
-    assert.equal(lines[0].trim(), "/*");
-    const fromFile = Object.fromEntries(
-      lines
-        .slice(1)
-        .filter((l) => l.trim())
-        .map((l) => {
-          const i = l.indexOf(":");
-          return [l.slice(0, i).trim().toLowerCase(), l.slice(i + 1).trim()];
-        }),
-    );
-    assert.deepEqual(fromFile, SHELL_HEADERS);
+  test("the shell's headers are set in code only: no _headers file is built into the shell (issue #374)", () => {
+    // A _headers file under the shell's base would be served as a file.
+    assert.equal(existsSync(new URL("../public/_headers", import.meta.url)), false);
+    assert.equal(SHELL_HEADERS["x-frame-options"], "DENY");
+    assert.match(SHELL_HEADERS["content-security-policy"], /frame-ancestors 'none'/);
   });
 });
 
@@ -571,7 +563,7 @@ describe("the OS_ env mapping", () => {
     const site: Record<string, unknown> = {};
     for (const n of KERNEL_ENV_NAMES) site[EMBED_PREFIX + n] = { kernel: n };
     // The site's own names, test switches under both spellings, and other vars.
-    Object.assign(site, { DB: "site db", SETUP_TOKEN: "site token", PUBLIC_ORIGIN: "https://decoy.example.net", ASSETS: "assets", OS_APP_HOST: APP, SPIKE_ROUTES: "1", OS_SPIKE_ROUTES: "1", OS_FAKE_CORE_ON: "1", OS_TEST_TIME_SCALE: "86400" });
+    Object.assign(site, { DB: "site db", SETUP_TOKEN: "site token", PUBLIC_ORIGIN: "https://decoy.example.net", ASSETS: "assets", APP_HOST: "decoy.example.net", SPIKE_ROUTES: "1", OS_SPIKE_ROUTES: "1", OS_FAKE_CORE_ON: "1", OS_TEST_TIME_SCALE: "86400" });
     const env = embeddedKernelEnv(site) as unknown as Record<string, unknown>;
     assert.deepEqual(Object.keys(env).sort(), [...KERNEL_ENV_NAMES].sort());
     for (const n of KERNEL_ENV_NAMES) assert.deepEqual(env[n], { kernel: n }, n);

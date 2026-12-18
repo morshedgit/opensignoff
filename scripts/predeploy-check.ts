@@ -232,8 +232,11 @@ export function configProblems(config: Record<string, unknown>, opts: CheckOptio
   for (const name of REQUIRED_SECRETS) {
     if (!Array.isArray(required) || !required.includes(name)) out.push(`secrets.required must list ${name}.`);
   }
-  const assets = (config.assets as { directory?: unknown } | undefined)?.directory;
-  if (assets !== "./dist" && assets !== "dist") out.push('assets.directory must be "./dist" (the built shell).');
+  const assets = config.assets as { directory?: unknown; binding?: unknown; run_worker_first?: unknown } | undefined;
+  if (assets?.directory !== "./dist" && assets?.directory !== "dist") out.push('assets.directory must be "./dist" (the built shell).');
+  // Issue #374: the host map decides who serves the shell; files served
+  // before the Worker would reach the public host too.
+  if (assets?.binding !== "ASSETS" || assets?.run_worker_first !== true) out.push('assets must have "binding": "ASSETS" and "run_worker_first": true, so the shell is served on the app host only.');
   return out;
 }
 
@@ -256,7 +259,7 @@ export function digestProblems(root: string = ROOT): string[] {
   const current = contractDigest(join(root, "contract", "v0"));
   if (committedDigest(root) !== current) out.push("contract/digest.ts is out of date with contract/v0. Run npm run build and commit contract/digest.ts.");
   const dist = join(root, "dist");
-  if (!existsSync(join(dist, "index.html"))) {
+  if (!existsSync(join(dist, "_os", "app", "index.html"))) {
     out.push("dist/ has no built shell. Run npm run build.");
     return out;
   }
