@@ -231,16 +231,16 @@ describe("the route table", () => {
     ]) {
       assert.equal(publicTarget(p), null, JSON.stringify(p.length > 60 ? `${p.slice(0, 60)}... (${p.length})` : p));
     }
-    // Paths such as /api/me or /mcp are valid page paths on the business's
-    // own domain: the router looks them up as pages and finds none (the
-    // binding test below shows the kernel API is never behind them).
+    // Paths such as /api/me or /mcp are valid page paths on the public host:
+    // the router looks them up as pages and finds none (the host tests below
+    // show the kernel API is never behind them there).
     assert.deepEqual(publicTarget("/api/me"), { kind: "page", path: "/api/me" });
     assert.deepEqual(publicTarget(`/${"a".repeat(99)}`), { kind: "page", path: `/${"a".repeat(99)}` }, "100 characters is the longest page path");
   });
 });
 
 // ---------------------------------------------------------------------------
-// Nothing but the public routes through the binding (docs/public.md 2, 12.1)
+// Nothing but the public routes on the public host (docs/public.md 2, 12)
 // ---------------------------------------------------------------------------
 
 describe("the public host serves only the public router (issue #374)", () => {

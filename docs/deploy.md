@@ -46,7 +46,7 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 - `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`; `assets` without `"binding": "ASSETS"` and `"run_worker_first": true` (files served before the Worker would reach the public host, issue #374).
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
 - In `wrangler.jsonc`: `routes`, `route`, `APP_HOST`, `PUBLIC_ORIGIN` or `SITE_ORIGINS` anywhere, any var at all (the allowlist `COMMITTED_VARS` is empty; a new var is added there in a reviewed change), a D1 `database_id`, or a `name`, D1 `database_name`, Workflow name or rate-limit `namespace_id` other than the default instance's (`opensignoff`, `opensignoff`, `approval-workflow`, `approval-ticket`, `plugin-workflow`, `event-delivery`, `7801`, `7802`; pinned as `DEFAULT_NAMES` in `scripts/predeploy-check.ts`).
-- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; the old `workerName` key (replaced by `instance`); a malformed `instance`; the old `publicOrigin` key (replaced by `publicDomain`, issue #374); an `appDomain` without a `publicDomain` or the reverse, or the two the same; a bad `appDomain` or `publicDomain`; a `siteOrigins` entry that is not an `https:` origin; `--workers-dev` together with a custom `appDomain`, a `*.workers.dev` `appDomain` without it, or `--workers-dev` with no `appDomain`; an `instance` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
+- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; the old `workerName` key (replaced by `instance`); a malformed `instance`; the old `publicOrigin` key (replaced by `publicDomain`, issue #374); an `appDomain` without a `publicDomain` or the reverse, or the two the same; a bad `appDomain` or `publicDomain`; either one a bare two-label domain (`example.com`), a `www.` host, or a host of the main site's origins (`siteOrigins`, given or detected), since the two hosts are never the main site; a `siteOrigins` entry that is not `https://` and a bare host; `--workers-dev` together with a custom `appDomain`, a `*.workers.dev` `appDomain` without it, or `--workers-dev` with no `appDomain`; an `instance` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
 - With `--account`, and in every real deploy of an instance other than `opensignoff` (issue #124): a Workflow name of the instance that the account has under another Worker; the instance's database (`<instance>-db`) existing while no Workflow of the instance does, that is, before the instance was ever deployed. D1 does not say which Worker uses a database, so a database that is there before the first deploy may be another project's and is refused; a redeploy passes because the instance's own Workflows show the database is its own. Tests decide these refusals from injected data (`accountClashProblems`) and never call Cloudflare.
 - `contract/digest.ts` out of date with `contract/v0`; `dist/` missing; `dist/` without the current digest (a stale shell).
 
@@ -282,7 +282,7 @@ A standalone opensignoff Worker serves two subdomains of the business's domain a
 1. Pick two subdomains of the business's domain, for example `crm.example.com` and `go.example.com`. The domain's zone must be in the same Cloudflare account.
 2. Put them in `deploy.local.json` (section 4): `{ "appDomain": "crm.example.com", "publicDomain": "go.example.com" }`.
 3. `npm run deploy`. It adds exactly these two as the Worker's custom domains (Cloudflare creates the DNS records and certificates) and writes `APP_HOST=crm.example.com`, `PUBLIC_ORIGIN=https://go.example.com` and `SITE_ORIGINS`. A deploy makes the Worker's custom domains exactly the listed ones, so the main site is never one of them and is never changed: no Worker, no route and no forward on `example.com`, and its static page views stay free.
-4. `SITE_ORIGINS` lists the main site's origins, which may frame the public host's pages (a form embedded on `example.com`). The deploy detects them from the public host (`go.example.com` gives `https://example.com` and `https://www.example.com`); set `"siteOrigins": ["https://shop.example.com"]` in `deploy.local.json` to name them yourself, or `[]` for none.
+4. `SITE_ORIGINS` lists the main site's origins, which may frame the public host's pages (a form embedded on `example.com`). The deploy detects them from the public host (`go.example.com` gives `https://example.com` and `https://www.example.com`) and prints them; set `"siteOrigins": ["https://shop.example.com"]` in `deploy.local.json` to name them yourself, or `[]` for none. Each is `https://` and a bare host (no port, path or wildcard).
 5. Link to the public host from the main site: a page is at `https://go.example.com/<page path>`, a form's embed snippet (the Forms plugin) frames `https://go.example.com/forms/<slug>`, and a static page posts to Site hooks at `https://go.example.com/_os/h/site-hooks/<address>`.
 
 Post-deploy checks for the two hosts: `https://crm.example.com/` serves the shell and `https://crm.example.com/<page path>` is `404`; `https://go.example.com/` and `https://go.example.com/api/me` are `404`, `https://go.example.com/_os/app/index.html` is `404`, and a published page at `https://go.example.com/<page path>` carries exactly the headers of docs/public.md section 8.
@@ -294,12 +294,12 @@ A site that runs its own Worker in the same Cloudflare account calls a plugin's 
 ```jsonc
 {
   "services": [
-    { "binding": "HOOKS", "service": "opensignoff", "entrypoint": "Hooks" }
+    { "binding": "HOOKS", "service": "<opensignoff Worker>", "entrypoint": "Hooks" }
   ]
 }
 ```
 
-`service` is the instance opensignoff was deployed as (`opensignoff` unless `deploy.local.json` names another `instance`). In the site's code:
+`<opensignoff Worker>` is the name the workspace was deployed as: `opensignoff`, unless `deploy.local.json` names another `instance` (the deploy prints it as `instance <name>`). With several instances in one account, another name binds the site to another workspace, so check it. Site hooks shows the same snippet with this placeholder. In the site's code:
 
 ```ts
 const r = await env.HOOKS.call("site-hooks", "/contact-form", { email: "person@example.com" }, { idempotencyKey: "post-1", request });
@@ -307,7 +307,7 @@ const r = await env.HOOKS.call("site-hooks", "/contact-form", { email: "person@e
 // r is { status, body, headers }: the answer a call with a key gets, receipt included.
 ```
 
-`Hooks.call(plugin, path, body?, { method?, idempotencyKey?, request? })` is a thin wrapper over `callInbound` (issue #361, docs/kernel.md section 32): the same admission, the same per-visitor limits and the same answers. It has no `fetch` and no other method. Trust comes from holding the binding, which only a Worker in the same account can declare.
+`Hooks.call(plugin, path, body?, { method?, idempotencyKey?, request? })` is a thin wrapper over `callInbound` (issue #361, docs/kernel.md section 32): the same admission, the same per-visitor limits and the same answers. It has no `fetch` and no other method. The plugin log marks these calls `via site-worker`, so an Owner can tell them from calls by code in the same deploy. Trust comes from holding the binding, which only a Worker in the same account can declare.
 
 A site on another account or another host calls the public host over HTTPS instead: with a key (`Authorization: Bearer <key>`) from a server, or without one from a visitor's browser when an Owner allowed that site under Calls from outside, with the bot-check token from `https://go.example.com/_os/h/_token/<plugin>/<path>`.
 

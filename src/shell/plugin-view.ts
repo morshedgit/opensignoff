@@ -298,7 +298,7 @@ export class PluginView {
       { id: "plugin-inbound" },
       h("h3", {}, "Calls from outside"),
       h("p", {}, "Other systems, such as your website or a booking or payment service, can call this plugin. The plugin decides what a call means, with only the permissions above."),
-      info.endpoint ? h("dl", { class: "meta" }, h("dt", {}, "Address"), h("dd", {}, h("code", { id: "inbound-endpoint" }, info.endpoint))) : h("p", { class: "muted", id: "inbound-endpoint" }, "The address appears once the business site's address is set for this workspace."),
+      info.endpoint ? h("dl", { class: "meta" }, h("dt", {}, "Address"), h("dd", {}, h("code", { id: "inbound-endpoint" }, info.endpoint))) : h("p", { class: "muted", id: "inbound-endpoint" }, "The address appears once this workspace's public host (PUBLIC_ORIGIN) is set."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "inbound-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
       shown
         ? h(
