@@ -727,12 +727,12 @@ describe("backups", () => {
     assert.equal(up.status, 202, JSON.stringify(up.body));
     await approveOn(src, up.body.ticket.approvalId, owner.user.id);
     // Ended by the upgrade itself, before any backup tries it.
-    assert.equal((await S.get("/backups", owner)).body.destination.state, "pending");
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "ended");
     const ended = (await S.get("/notifications", owner)).body.notifications as { title: string }[];
     assert.ok(ended.some((n) => n.title === "Backups have no destination"), JSON.stringify(ended));
     await drive(src, { cron: true, now: Date.now() + 2 * 86_400_000 + 3_600_000 });
     const view = (await S.get("/backups", owner)).body;
-    assert.equal(view.destination.state, "pending");
+    assert.equal(view.destination.state, "ended");
     assert.ok(view.missedAt, "the missed run is shown");
     const after = (await S.get("/notifications", owner)).body.notifications as { title: string }[];
     assert.ok(after.some((n) => n.title === "A scheduled backup did not start"), JSON.stringify(after));
@@ -745,7 +745,7 @@ describe("backups", () => {
     const un = await S.post(`/plugins/${STORE_PLUGIN}/uninstall`, { deleteData: true }, owner);
     assert.equal(un.status, 202, JSON.stringify(un.body));
     await approveOn(src, un.body.ticket.approvalId, owner.user.id);
-    assert.equal((await S.get("/backups", owner)).body.destination.state, "pending");
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "ended");
 
     // Installed again and approved, then upgraded to a version without
     // backup.destination: that ends the approval too.
@@ -758,7 +758,7 @@ describe("backups", () => {
     });
     assert.equal(dropped.status, 202, JSON.stringify(dropped.body));
     await approveOn(src, dropped.body.ticket.approvalId, owner.user.id);
-    assert.equal((await S.get("/backups", owner)).body.destination.state, "pending");
+    assert.equal((await S.get("/backups", owner)).body.destination.state, "ended");
   });
 
   test("a destination plugin installed from the catalog leaves the workspace empty for a restore; another catalog record does not", async () => {

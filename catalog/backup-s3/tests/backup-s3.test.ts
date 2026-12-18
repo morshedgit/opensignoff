@@ -417,9 +417,14 @@ describe("backup-s3", () => {
   test("another bucket or address needs a new approval", async () => {
     const asked = await t.A.post("/backups/destination", { kind: "plugin", plugin: "backup-s3", target: `${B2_HOST}/other-bucket` }, t.owner);
     assert.equal(asked.status, 200, JSON.stringify(asked.body));
-    assert.equal((await t.A.get("/backups", t.owner)).body.destination.state, "pending");
-    const refused = await t.A.post("/backups/run", {}, t.owner);
-    assert.notEqual(refused.status, 200, "no backup goes anywhere until it is approved");
+    // Until it is approved, backups keep going to the place approved before
+    // (issue #366); nothing goes to the new bucket.
+    const waiting = (await t.A.get("/backups", t.owner)).body;
+    assert.equal(waiting.destination.state, "active");
+    assert.equal(waiting.destination.target, PLACE);
+    assert.equal(waiting.next.state, "pending");
+    assert.equal(waiting.next.target, `${B2_HOST}/other-bucket`);
+    assert.deepEqual(inBucket("other-bucket/"), []);
     assert.equal((await t.decide(asked.body.approvalId, "approve")).status, 200);
     const run = await startAndDrive(t.k, t.A, t.owner, "/backups/run", {});
     assert.equal(run.state, "done", JSON.stringify(run));
