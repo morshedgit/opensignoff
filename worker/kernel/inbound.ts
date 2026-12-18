@@ -14,8 +14,8 @@
 //      is a public call, allowed only when an Owner turned public calls on
 //      for the plugin and its Origin is one they listed (and the manifest
 //      says `public: true`, checked by the supervisor);
-//   3. the limits (fixed-window counters in form_counters, every key or
-//      none): a key 60 a minute and 5,000 a day; public calls 10 a minute per
+//   3. for a public call, the token (issue #368, below), then the limits
+//      (fixed-window counters in form_counters, every key or none): a key 60 a minute and 5,000 a day; public calls 10 a minute per
 //      client and 1,000 a day per plugin; every call 20,000 a day over the
 //      deploy. A refused call is 429 with Retry-After; Owners get one notice
 //      a day per plugin, and one for the deploy;
@@ -30,6 +30,21 @@
 // log has the detail of each call that got in (method, path, status, time and
 // key label, never the body). Calls refused at step 2 or 3 are not logged, so
 // nobody outside can fill the log.
+//
+// Issue #368: bot protection for public calls, the built-in forms' check.
+// Every call without a key carries a token the core issued (`_os_t`, in the
+// body's fields or the query) and an empty honeypot (`_os_hp`). The token is
+// bound to the plugin and the path, at least 3 seconds and at most 2 hours
+// old, and spent once (a marker row in form_counters, kept until it expires).
+// It is checked after the origin and before the limits are counted or the
+// plugin runs: the signature, its age and the honeypot with no I/O, then the
+// spend. Both fields are taken out before the plugin sees the request. A
+// refusal is a plain code: token.missing, token.invalid, token.expired,
+// token.too_fast, token.honeypot (400) or token.used (409). Getting one:
+// a page in the same deploy calls inboundFormToken (exported next to
+// callInbound); a static page fetches GET /_os/h/_token/<plugin>/<path> (no
+// plugin is named "_token"), which answers only the plugin's listed origins,
+// with limits of its own. Key and same-deploy calls need no token.
 //
 // Issue #361: a call from code in the same deploy (callInbound below, which
 // embedded mode exports as `callInbound` from opensignoff/worker). The site's
@@ -49,7 +64,7 @@
 import type { InboundRequest, JsonValue } from "../../contract/v0/types.ts";
 import { hasHidden } from "../../contract/v0/hidden.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
-import { b64url, clientAddress, counterRows, counterStatements, derivedKey, readCapped, type CounterKey } from "./forms.ts";
+import { b64url, clientAddress, counterRows, counterStatements, derivedKey, HONEYPOT_FIELD, MIN_AGE_MS, readCapped, signCallToken, TOKEN_FIELD, verifyCallToken, type CounterKey } from "./forms.ts";
 import { pluginLog } from "./events.ts";
 import type { InboundOutcome } from "./inbound-answer.ts";
 import { database } from "./schema.ts";
@@ -69,6 +84,10 @@ export const INBOUND_TIMEOUT_MS = 10_000;
 export const MAX_KEYS = 20;
 export const MAX_ORIGINS = 10;
 export const LABEL_MAX_CHARS = 60;
+// Issue #368: a public call's token, at least MIN_AGE_MS (3 s, as a page's
+// form) and at most this old.
+export const CALL_TOKEN_MAX_AGE_MS = 2 * 3600_000;
+export const TOKEN_PATH = "/_os/h/_token/";
 
 // The plugin name, then the rest of the address as sent, on the raw path.
 const TARGET = new RegExp(`^/_os/h/([a-z][a-z0-9-]{1,39})(/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,${PATH_MAX_CHARS}})?$`);
@@ -95,6 +114,13 @@ export const REFUSALS = {
   bad_gateway: 502,
   gateway_timeout: 504,
   unavailable: 503,
+  // Issue #368: a public call's token and honeypot.
+  "token.missing": 400,
+  "token.invalid": 400,
+  "token.expired": 400,
+  "token.too_fast": 400,
+  "token.honeypot": 400,
+  "token.used": 409,
 } as const;
 export type InboundRefusal = keyof typeof REFUSALS;
 
@@ -126,6 +152,11 @@ export const INBOUND_LIMITS = {
   sameDeployDay: { lim: 20000, windowSec: 86400 },
   sameDeployVisitorMinute: { lim: 10, windowSec: 60 },
   deployDay: { lim: 20000, windowSec: 86400 },
+  // Issue #368: tokens for public calls (GET /_os/h/_token/...), per
+  // client (or the no-IP bucket) and per plugin.
+  tokenClientMinute: { lim: 30, windowSec: 60 },
+  tokenNoIpMinute: { lim: 30, windowSec: 60 },
+  tokenDay: { lim: 5000, windowSec: 86400 },
 } as const;
 export type InboundLimitName = keyof typeof INBOUND_LIMITS;
 export const INBOUND_DEPLOY_KEY = "hdd:all";
@@ -425,6 +456,8 @@ const corsFor = (origin: string) => ({ "access-control-allow-origin": origin, va
 export async function handleInbound(request: Request, env: KernelEnv, authorization: string | null, opts: { now?: () => number } = {}): Promise<Response> {
   const now = opts.now ?? Date.now;
   const url = new URL(request.url);
+  // Issue #368: a token for a call without a key.
+  if (url.pathname.startsWith(TOKEN_PATH)) return await tokenEndpoint(request, env, url, now);
   const target = inboundTarget(url.pathname);
   if (!target) return refuse("not_found");
   const { plugin, path } = target;
@@ -471,8 +504,22 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
   const url = new URL(request.url);
   const method = request.method;
   {
-    // 3. The limits.
     const db = await database(env);
+    // Issue #368: a public call's token and honeypot, before it is counted
+    // and before the plugin runs. Its request is read first, as the token is
+    // in it; a key or same-deploy call reads it after the limits, as before.
+    let early: { query: Record<string, string>; parsed: Parsed & { ok: true } } | null = null;
+    if (who.kind === "public") {
+      const query = parseQuery(url.search);
+      if (!query) return refuse("bad_request", cors);
+      const parsed = await parseBody(request);
+      if (!parsed.ok) return refuse(parsed.code, cors);
+      const refused = await spendToken(env, db, plugin, path, query, parsed, now());
+      if (refused) return refuse(refused, cors);
+      early = { query, parsed };
+    }
+
+    // 3. The limits.
     const t = now();
     const { limits, timeoutMs, unreachable } = inboundLimits(env);
     const keys = inboundCounterKeys(limits, plugin, who, t);
@@ -484,9 +531,9 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
     if (who.kind === "key") await db.prepare("UPDATE inbound_keys SET last_used_at = ? WHERE id = ?").bind(new Date(t).toISOString(), who.keyId).run();
 
     // 4. The request, bounded.
-    const query = parseQuery(url.search);
+    const query = early ? early.query : parseQuery(url.search);
     if (!query) return refuse("bad_request", cors);
-    const parsed = await parseBody(request);
+    const parsed = early ? early.parsed : await parseBody(request);
     if (!parsed.ok) return refuse(parsed.code, cors);
     const idem = request.headers.get("idempotency-key");
     if (idem !== null && (who.kind === "public" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse("bad_request", cors);
@@ -554,6 +601,106 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
 }
 
 // ---------------------------------------------------------------------------
+// Tokens for calls without a key (issue #368)
+// ---------------------------------------------------------------------------
+
+// The token and the honeypot of a public call, taken out of its fields (a
+// JSON object's or form fields, then the query, which lose them). Also used
+// by preview_call_action, so a simulated public call looks like a real one.
+export function takeBotFields(query: Record<string, string>, body: JsonValue): { token: JsonValue | undefined; honeypot: JsonValue | undefined } {
+  const fields = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, JsonValue>) : null;
+  const take = (name: string): JsonValue | undefined => {
+    let v: JsonValue | undefined;
+    if (fields && Object.hasOwn(fields, name)) (v = fields[name]), delete fields[name];
+    if (Object.hasOwn(query, name)) (v = v ?? query[name]), delete query[name];
+    return v;
+  };
+  return { token: take(TOKEN_FIELD), honeypot: take(HONEYPOT_FIELD) };
+}
+
+// A public call's token and honeypot, taken out, then checked: its
+// signature for this plugin and path, its age, the honeypot, and last its
+// spend, one row per token in form_counters until it expires. Null when it
+// passes; `query` and the body no longer hold either field.
+async function spendToken(env: KernelEnv, db: D1Database, plugin: string, path: string, query: Record<string, string>, parsed: Parsed & { ok: true }, now: number): Promise<InboundRefusal | null> {
+  const { token, honeypot } = takeBotFields(query, parsed.body);
+  if (token === undefined || token === "" || token === null) return "token.missing";
+  const signed = typeof token === "string" ? await verifyCallToken(env, plugin, path, token) : null;
+  if (!signed) return "token.invalid";
+  const age = now - signed.at;
+  if (age < -60_000) return "token.invalid";
+  if (age > CALL_TOKEN_MAX_AGE_MS) return "token.expired";
+  if (age < MIN_AGE_MS) return "token.too_fast";
+  if (honeypot !== undefined && honeypot !== null && honeypot !== "" && honeypot !== false) return "token.honeypot";
+  const spent = await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, 0, 1, 1, ?)").bind(`htu:${signed.nonce}`, signed.at + CALL_TOKEN_MAX_AGE_MS + 60_000).run();
+  return spent.meta.changes > 0 ? null : "token.used";
+}
+
+// Issue #368: a token for a page in the same deploy to put in its form as
+// the hidden field _os_t (embedded mode exports it from opensignoff/worker).
+// `path` as for callInbound, such as "/contact-form"; a query is ignored.
+// No I/O: the token is spent when the call comes.
+export async function inboundFormToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, path: string, at = Date.now()): Promise<string> {
+  const target = typeof plugin === "string" && typeof path === "string" ? addressOf(plugin, path) : null;
+  if (!target) throw new Error(`inboundFormToken: "${String(plugin)}" and "${String(path)}" are not a plugin's inbound address`);
+  return signCallToken(env, target.plugin, target.path, at);
+}
+
+// The plugin and path a same-deploy caller names, checked as an address
+// over HTTP is. "contact-form" and "/contact-form" are the same.
+function addressOf(plugin: string, path: string): { plugin: string; path: string; url: URL } | null {
+  let url: URL;
+  try {
+    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
+  } catch {
+    return null;
+  }
+  const target = inboundTarget(url.pathname);
+  return target && target.plugin === plugin ? { ...target, url } : null;
+}
+
+// GET /_os/h/_token/<plugin>/<path>: a token for a static page's script,
+// only for a plugin with public calls on and from an origin it lists. A
+// same-origin GET carries no Origin header, so then the Referer's origin
+// counts. Its own limits; nothing is logged. OPTIONS is the preflight.
+async function tokenEndpoint(request: Request, env: KernelEnv, url: URL, now: () => number): Promise<Response> {
+  const target = inboundTarget(`${INBOUND_PATH}${url.pathname.slice(TOKEN_PATH.length)}`);
+  if (!target) return refuse("not_found");
+  const { plugin, path } = target;
+  try {
+    if (request.method !== "GET" && request.method !== "OPTIONS") return refuse("method_not_allowed", { allow: "GET, OPTIONS" });
+    const client = await clientOf(env, request);
+    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|token|${client ?? "n"}` })).success) return refuse("rate_limited", { "retry-after": "60" });
+    if (request.method === "OPTIONS") return await preflight(env, plugin, request);
+    let origin = request.headers.get("origin");
+    if (origin === null) {
+      try {
+        const ref = request.headers.get("referer");
+        origin = ref ? new URL(ref).origin : null;
+      } catch {}
+    }
+    const setting = origin === null ? null : await publicSetting(env, plugin);
+    if (origin === null || !setting?.enabled || !setting.origins.includes(origin)) return refuse("unauthorized");
+    const cors = corsFor(origin);
+    const db = await database(env);
+    const t = now();
+    const { limits } = inboundLimits(env);
+    const k = (name: InboundLimitName, key: string): CounterKey => ({ key, lim: limits[name].lim, ...windowOf(t, limits[name].windowSec) });
+    const keys = [client === null ? k("tokenNoIpMinute", `htn:${plugin}`) : k("tokenClientMinute", `htc:${plugin}:${client}`), k("tokenDay", `htd:${plugin}`)];
+    const [, counted] = await db.batch(counterStatements(db, keys));
+    if ((counted.results as { key: string }[]).length !== keys.length) {
+      const hit = (await counterRows(db, keys)).filter((r) => r.n >= r.lim);
+      return refuse("rate_limited", { "retry-after": String(Math.max(1, ...hit.map((r) => Math.ceil((r.ends_at - t) / 1000)))), ...cors });
+    }
+    const token = await signCallToken(env, plugin, path, t);
+    return new Response(JSON.stringify({ token, field: TOKEN_FIELD, honeypot: HONEYPOT_FIELD }), { status: 200, headers: { ...JSON_HEADERS, ...cors } });
+  } catch (err) {
+    console.error(`inbound: ${errorMessage(err)}`);
+    return refuse("unavailable");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Calls from code in the same deploy (issue #361)
 // ---------------------------------------------------------------------------
 
@@ -599,15 +746,10 @@ async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: Js
   const idem = options.idempotencyKey;
   if (idem !== undefined && (typeof idem !== "string" || idem.length === 0 || idem.length > IDEMPOTENCY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(idem))) return refuse("bad_request");
   // The same address check as a call over HTTP, on a request made here from
-  // only what the caller gave. "contact-form" and "/contact-form" are the same.
-  let url: URL;
-  try {
-    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
-  } catch {
-    return refuse("not_found");
-  }
-  const target = inboundTarget(url.pathname);
-  if (!target || target.plugin !== plugin) return refuse("not_found");
+  // only what the caller gave.
+  const target = addressOf(plugin, path);
+  if (!target) return refuse("not_found");
+  const url = target.url;
   const headers: Record<string, string> = {};
   if (idem !== undefined) headers["idempotency-key"] = idem;
   const hasBody = method === "POST" && body !== undefined && body !== null;

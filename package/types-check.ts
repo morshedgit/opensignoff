@@ -24,6 +24,8 @@ export const sameOptionTypes: { [K in keyof D & keyof R]-?: Same<D[K], R[K]> } =
 // Issue #361: callInbound and its types, each way round.
 export const sameCallInbound: Same<typeof Declared.callInbound<Env>, typeof Real.callInbound<Env>> = true;
 export const sameCallOptions: Same<Declared.CallInboundOptions, Real.CallInboundOptions> = true;
+// Issue #368: the token for a form on the site's own page.
+export const sameFormToken: Same<typeof Declared.inboundFormToken<Env>, typeof Real.inboundFormToken<Env>> = true;
 export const sameCallAnswer: Same<Declared.CallInboundAnswer, Real.CallInboundAnswer> = true;
 export const sameJson: Same<Declared.JsonValue, import("../contract/v0/types.ts").JsonValue> = true;
 export const sameVars: Same<Declared.EmbedVars, import("../worker/kernel/host-dispatch.ts").EmbedVars> = true;

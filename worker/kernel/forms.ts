@@ -42,7 +42,11 @@ export const VALUE_MAX_CHARS = 5000;
 export const MIN_AGE_MS = 3000;
 export const MAX_AGE_MS = 24 * 3600_000;
 export const FORM_SENT_EVENT = "form.sent";
-const KERNEL_NAMES = new Set(["_os_t", "_os_hp", "_os_u", "_os_r"]);
+// The token field and the honeypot, the same names on a page's form and on
+// a call without a key to a plugin (inbound.ts).
+export const TOKEN_FIELD = "_os_t";
+export const HONEYPOT_FIELD = "_os_hp";
+const KERNEL_NAMES = new Set([TOKEN_FIELD, HONEYPOT_FIELD, "_os_u", "_os_r"]);
 // The query parameter the kernel adds to links to the business site in the
 // marketing email it sends, naming the send (markHtml and markText below).
 export const SEND_MARKER = "os_s";
@@ -103,6 +107,25 @@ export async function verifyToken(env: Pick<KernelEnv, "VAULT_KEY">, path: strin
   if (!sig) return null;
   const at = Number(m[1]);
   return (await crypto.subtle.verify("HMAC", await derivedKey(env, TOKEN_LABEL), sig, tokenMessage(path, at))) ? at : null;
+}
+
+// Issue #368: the token for a call without a key to a plugin's inbound
+// endpoint (inbound.ts). The same key and signing as the render token, over a
+// scope no page path can equal (a page path starts with "/"): the plugin, the
+// path after /_os/h/<plugin> and a random nonce, so every token is its own
+// and can be spent once. <nonce>.v1.<issued at, ms>.<HMAC>.
+const callScope = (plugin: string, path: string, nonce: string) => `h\n${plugin}\n${path}\n${nonce}`;
+
+export async function signCallToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, path: string, at: number): Promise<string> {
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  return `${nonce}.${await signToken(env, callScope(plugin, path, nonce), at)}`;
+}
+
+export async function verifyCallToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, path: string, token: string): Promise<{ nonce: string; at: number } | null> {
+  const m = /^([A-Za-z0-9_-]{22})\.(v1\..+)$/.exec(token);
+  if (!m) return null;
+  const at = await verifyToken(env, callScope(plugin, path, m[1]), m[2]);
+  return at === null ? null : { nonce: m[1], at };
 }
 
 // The served page: the approved document with the render token added as a

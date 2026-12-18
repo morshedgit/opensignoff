@@ -32,7 +32,11 @@ async function call(path: string, o: { method?: string; headers?: Record<string,
   return { status: r.status, text, json };
 }
 const keyed = (path: string, body?: unknown, method?: string) => call(path, { body, method, headers: { authorization: `Bearer ${key}` } });
-const browser = (path: string, body: unknown, origin = SITE) => call(path, { body, headers: { origin } });
+// Issue #368: a browser's call carries a token the core made for the hook's
+// address, back-dated a minute (past the 3-second minimum, and any lag of the
+// kernel's clock under load) rather than waited for.
+const tokenFor = async (path: string): Promise<string> => (await t.k.post("/test/inbound/token", { plugin: "site-hooks", path: path.split("?")[0], at: Date.now() - 60_000 })).body.token;
+const browser = async (path: string, body: unknown, origin = SITE) => call(path, { body: { ...(body as object), _os_t: await tokenFor(path), _os_hp: "" }, headers: { origin } });
 
 async function saveHook(name: string, data: Record<string, unknown>): Promise<string> {
   const r = await t.A.post(`/store/${KIND}`, { name, data }, t.owner);
@@ -247,7 +251,7 @@ describe("site-hooks: a call with a key", () => {
     assert.equal(r.status, 200, r.text);
     assert.deepEqual({ ...r.json, at: undefined }, { ok: true, receiptId, status: "done", at: undefined, hook: "Download request", contactId, consent: "recorded", eventSent: true });
     assert.equal((await keyed("/receipts/rcpt_000000000000000000000000")).status, 404);
-    const pub = await call(`/receipts/${receiptId}`, { headers: { origin: SITE } });
+    const pub = await call(`/receipts/${receiptId}?_os_t=${encodeURIComponent(await tokenFor(`/receipts/${receiptId}`))}`, { headers: { origin: SITE } });
     assert.equal(pub.status, 401, "a browser cannot read a receipt");
   });
 
@@ -284,6 +288,20 @@ describe("site-hooks: a call without a key", () => {
     assert.equal(again.text, first.text);
     const [c] = await contactByEmail("visitor@example.com");
     assert.equal((await consentOf(c.id)).valid, true);
+  });
+
+  test("negative: without the core's token, with the honeypot filled, or a token used before, the hook never runs (issue #368)", async () => {
+    const calls = await runs();
+    const none = await call("/tool-signup", { body: { email: "notoken@example.com" }, headers: { origin: SITE } });
+    assert.deepEqual([none.status, none.json], [400, { error: "token.missing" }]);
+    const filled = await call("/tool-signup", { body: { email: "notoken@example.com", _os_t: await tokenFor("/tool-signup"), _os_hp: "x" }, headers: { origin: SITE } });
+    assert.deepEqual([filled.status, filled.json], [400, { error: "token.honeypot" }]);
+    const token = await tokenFor("/tool-signup");
+    assert.equal((await call("/tool-signup", { body: { email: "once@example.com", _os_t: token }, headers: { origin: SITE } })).status, 200);
+    const replay = await call("/tool-signup", { body: { email: "notoken@example.com", _os_t: token }, headers: { origin: SITE } });
+    assert.deepEqual([replay.status, replay.json], [409, { error: "token.used" }]);
+    assert.equal((await contactByEmail("notoken@example.com")).length, 0, "nobody was saved");
+    assert.equal(await runs(), calls + 1, "only the call with a fresh token reached the hook");
   });
 
   test("negative: a hook that takes keys only refuses it, and so does a website the hook does not list", async () => {
@@ -360,7 +378,14 @@ describe("site-hooks: the screens", () => {
     // Issue #361: the three kinds of caller, in plain words.
     assert.match(html, /Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes\. Visitors&#39; browsers cannot: this hook takes calls from servers only\./);
     const signup = (await t.act("hookView", { id: ids.signup })).html as string;
-    assert.match(signup, /with a key an Owner makes; and visitors&#39; browsers, without a key, only on the websites listed for this hook\./);
+    assert.match(signup, /with a key an Owner makes; and visitors&#39; browsers, without a key, only on the websites listed for this hook\. Each form on your site must carry a one-time pass that opensignoff gives the page, and a hidden field left empty/);
+    // Issue #368: the bot check, folded, with both ways to get a token.
+    assert.match(panelOf(signup, "Keys and allowed websites"), /Bot check/);
+    assert.match(panelOf(signup, "Example call"), /inboundFormToken\(env, &quot;site-hooks&quot;, &quot;\/tool-signup&quot;\)/);
+    assert.match(panelOf(signup, "Example call"), /\/_os\/h\/_token\/site-hooks\/tool-signup/);
+    assert.match(panelOf(signup, "Example call"), /name=&quot;_os_hp&quot;/);
+    assert.doesNotMatch(panelOf(html, "Keys and allowed websites"), /Bot check/);
+    for (const word of ["_os_t", "inboundFormToken"]) assert.ok(!signup.slice(0, signup.indexOf("<details")).includes(word), word);
     assert.match(panelOf(html, "Keys and allowed websites"), /Same site/);
     assert.match(panelOf(html, "Example call"), /callInbound\(env, &quot;site-hooks&quot;, &quot;\/download-request&quot;/);
     assert.doesNotMatch(html, /listening for/);
