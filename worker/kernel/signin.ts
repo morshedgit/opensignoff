@@ -266,6 +266,18 @@ export async function addProvider(env: KernelEnv, by: User, input: Record<string
   const secret = checkClientSecret(input.clientSecret);
   const enabled = input.enabled === undefined ? true : input.enabled === true;
   const db = await database(env);
+  // A short name the Owner chose is the id as it is (it is in the callback
+  // address they give the provider); without one it comes from the name.
+  if (input.id !== undefined && input.id !== "") {
+    if (typeof input.id !== "string" || !PROVIDER_ID.test(input.id)) throw new SigninInputError("The short name must be 2 to 40 lowercase letters, digits and dashes, starting with a letter.");
+    const r = await db
+      .prepare("INSERT INTO signin_providers (id, label, config, client_id, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
+      .bind(input.id, label, JSON.stringify(config), clientId, enabled ? 1 : 0, new Date().toISOString(), by.id)
+      .run();
+    if (r.meta.changes !== 1) throw new SigninInputError("Another provider has this short name.", 409, "signin.exists");
+    await putSecret(env, VAULT_OWNER, vaultName(input.id), secret, { userId: by.id });
+    return toProvider((await providerRow(env, input.id))!);
+  }
   const base = slug(label);
   for (let n = 1; n < 50; n++) {
     const id = n === 1 ? base : `${base}-${n}`;

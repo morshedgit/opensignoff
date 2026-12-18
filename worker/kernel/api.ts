@@ -376,7 +376,7 @@ route("GET", "/settings/signin", OWNER, async (c) =>
     providers: (await listProviders(c.env)).map((p) => ({ ...p, callbackUrl: callbackUrl(appOrigin(c), p.id) })),
     presets: PRESETS,
     fields: CONFIG_FIELDS,
-    callbackBase: callbackUrl(appOrigin(c), ""),
+    callbackPattern: callbackUrl(appOrigin(c), "{id}"),
   }),
 );
 route("POST", "/settings/signin/passwords", OWNER, async (c) => {

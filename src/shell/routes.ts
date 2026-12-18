@@ -23,11 +23,14 @@
 //   #/settings/plugin/<name>/<page>  a plugin's page with settings: true (Owner, Marketer; issue #287)
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
-//   #/sign-in                   sign in
+//   #/settings/signin           sign-in providers and the password switch (Owner, issue #375)
+//   #/profile[/<note>]          your own sign-in: link and unlink providers (issue #375)
+//   #/sign-in[/<reason>]        sign in (a reason: how a provider sign-in came back)
 //   #/setup                     create the first Owner with the setup token
-//   #/invite                    an invited user sets a password
+//   #/invite                    an invited user joins with a password or a provider
+//   #/recover                   an Owner's sign-in reset with the setup token (issue #375)
 //
-// Every route but the last three needs a session: the shell asks the kernel
+// Every route but the last four needs a session: the shell asks the kernel
 // who is signed in (GET /api/me, kept a short while in the client cache) on
 // each render and shows the sign-in form in place of the page when nobody is.
 //
@@ -38,6 +41,7 @@
 import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { ActivityPoller, ActivityView, noticesRegion, type Timer } from "./activity-view.ts";
 import { AccountViews } from "./account.ts";
+import { PROFILE_NOTES, SIGNIN_NOTES, SigninViews } from "./signin-view.ts";
 import { ApprovalInbox } from "./approvals.ts";
 import { BusinessView } from "./business-view.ts";
 import type { Copy } from "./clipboard.ts";
@@ -83,12 +87,17 @@ export type Route =
   | { kind: "sending" }
   | { kind: "backups" }
   | { kind: "appearance" }
-  | { kind: "sign-in" }
+  | { kind: "signin-settings" }
+  | { kind: "profile"; note?: string }
+  | { kind: "sign-in"; reason?: string }
   | { kind: "setup" }
   | { kind: "invite" }
+  | { kind: "recover" }
   | { kind: "not-found"; hash: string };
 
-const SIMPLE = ["plugins", "catalog", "activity", "team", "tokens", "sign-in", "setup", "invite"] as const;
+const SIMPLE = ["plugins", "catalog", "activity", "team", "tokens", "profile", "sign-in", "setup", "invite", "recover"] as const;
+// The pages anyone may open without a session.
+type PublicRoute = "sign-in" | "setup" | "invite" | "recover";
 // A contact's id as the kernel writes it into an unsubscribe link: letters,
 // digits and dashes.
 const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -117,6 +126,9 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "settings" && parts[1] === "backups" && parts.length === 2) return { kind: "backups" };
   if (parts[0] === "settings" && parts[1] === "appearance" && parts.length === 2) return { kind: "appearance" };
+  if (parts[0] === "settings" && parts[1] === "signin" && parts.length === 2) return { kind: "signin-settings" };
+  if (parts[0] === "sign-in" && parts.length === 2 && Object.hasOwn(SIGNIN_NOTES, parts[1])) return { kind: "sign-in", reason: parts[1] };
+  if (parts[0] === "profile" && parts.length === 2 && Object.hasOwn(PROFILE_NOTES, parts[1])) return { kind: "profile", note: parts[1] };
   if (parts[0] === "settings" && parts[1] === "plugin" && NAME.test(parts[2] ?? "") && PAGE.test(parts[3] ?? "") && parts.length === 4) return { kind: "plugin-settings", plugin: parts[2], page: parts[3] };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
   // A tab's own address first: no contact has one of these words as its id.
@@ -150,6 +162,12 @@ function hashOf(route: Route): string {
       return "#/settings/backups";
     case "appearance":
       return "#/settings/appearance";
+    case "signin-settings":
+      return "#/settings/signin";
+    case "profile":
+      return "#/profile";
+    case "sign-in":
+      return "#/sign-in";
     case "plugin-settings":
       return settingsPageHref(route.plugin, route.page);
     // A plugin's pages and the catalog are marked under Plugins.
@@ -220,6 +238,7 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     case "sending":
     case "backups":
     case "appearance":
+    case "signin-settings":
     case "plugin-settings": {
       const at = tabs.find((t) => t.href === hashOf(route));
       return [{ label: "Settings", href: tabs[0]?.href }, { label: at?.label ?? "Settings" }];
@@ -240,6 +259,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
       const list: Crumb = { label: k ? one(k.plural) : "List", href: route.id ? storeHref(route.thingKind) : undefined };
       return [...(area ? [{ label: one(area.label) }] : []), list, ...(route.id ? tail([{ label: heading() }]) : [])];
     }
+    case "profile":
+      return [{ label: "Profile" }];
     default:
       return [{ label: "Page not found" }];
   }
@@ -257,6 +278,9 @@ export type ShellOptions = {
   // Opens a route (sets location.hash in the browser). Without it the shell
   // only re-renders.
   navigate?: (hash: string) => void;
+  // Opens a sign-in provider's page (location.assign in the browser, issue
+  // #375). Without it nothing opens.
+  leave?: (url: string) => void;
   // location.origin, for the addresses shown with an invite code or an MCP
   // token.
   origin?: string;
@@ -336,6 +360,7 @@ export class Shell {
   #themeKey: string | undefined;
   #appearance!: AppearanceView;
   readonly #account: AccountViews;
+  readonly #signin: SigninViews;
   #business!: BusinessView;
   #contacts!: ContactsView;
   #contact!: ContactView;
@@ -411,6 +436,17 @@ export class Shell {
         this.#navigate("#/sign-in");
       },
     });
+    this.#signin = new SigninViews({
+      client: this.#client,
+      onChange: rerender,
+      format,
+      leave: opts.leave ?? (() => {}),
+      onSignedIn: (user, go) => {
+        this.#forget(user.id);
+        if (go) this.#navigate(go);
+        else rerender();
+      },
+    });
   }
 
   // Every cached view, made fresh.
@@ -483,6 +519,13 @@ export class Shell {
     if (before !== null) this.#cache.clear();
     this.#poller.stop();
     this.#account.reset();
+    this.#signin?.reset();
+  }
+
+  // The sign-in form with a button per sign-in provider (issue #375).
+  async #signInPage(note?: string, go?: string, reason?: string): Promise<VNode> {
+    const options = await this.#signin.options();
+    return this.#account.signIn(note, go, { providers: this.#signin.buttons(options), passwords: options?.passwords, problem: reason ? SIGNIN_NOTES[reason] : undefined });
   }
 
   // A signed-in page is the frame. Any other page (sign in, setup, an invite,
@@ -496,6 +539,7 @@ export class Shell {
   async #render(route: Route): Promise<VNode> {
     this.#route = route.kind;
     this.#account.leave(route.kind);
+    this.#signin.leave(route.kind);
     this.#business.leave(route.kind);
     this.#contacts.leave(route.kind);
     this.#contact.leave(route.kind);
@@ -506,7 +550,7 @@ export class Shell {
     this.#plugins.leave(route.kind);
     // Data still on its way for the plugin page shown last is not filled in.
     this.#view?.view.leave();
-    if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite") {
+    if (route.kind === "sign-in" || route.kind === "setup" || route.kind === "invite" || route.kind === "recover") {
       // Someone already signed in has no use for these forms: open Home. Any
       // failure to ask (not signed in, network) shows the form.
       let signedIn: WorkspaceUser | null = null;
@@ -520,8 +564,11 @@ export class Shell {
         this.#navigate("#/");
         return this.#render({ kind: "home" });
       }
-      if (route.kind === "sign-in") return this.#account.signIn(undefined, "#/");
-      return route.kind === "setup" ? this.#account.setup() : this.#account.acceptInvite();
+      if (route.kind === "sign-in") return this.#signInPage(undefined, "#/", route.reason);
+      if (route.kind === "recover") return this.#signin.recover();
+      if (route.kind === "setup") return this.#account.setup();
+      const options = await this.#signin.options();
+      return this.#account.acceptInvite({ providers: this.#signin.inviteButtons(options), passwords: options?.passwords, start: (provider, token) => this.#signin.start(provider, token) });
     }
     let me: WorkspaceUser;
     try {
@@ -529,7 +576,7 @@ export class Shell {
     } catch (err) {
       if (err instanceof KernelApiError && err.status === 401) {
         this.#forget(null);
-        return this.#account.signIn("Sign in to continue.");
+        return this.#signInPage("Sign in to continue.");
       }
       return h("section", {}, h("h1", {}, "opensignoff"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
     }
@@ -664,12 +711,16 @@ export class Shell {
     return this.#poller.scheduled;
   }
 
-  async #page(route: Exclude<Route, { kind: "sign-in" | "setup" | "invite" }>, me: WorkspaceUser): Promise<VNode> {
+  async #page(route: Exclude<Route, { kind: PublicRoute }>, me: WorkspaceUser): Promise<VNode> {
     switch (route.kind) {
       case "team":
         return this.#account.team(me);
       case "tokens":
         return this.#account.tokens(me);
+      case "signin-settings":
+        return this.#signin.settings(me);
+      case "profile":
+        return this.#signin.profile(me, route.note);
       // Issue #296: plugins' view modes and panels around the core screens.
       case "contacts":
         return route.tab === "people" ? this.#experiences.list(me, "contacts", undefined, () => this.#contacts.render(me, route.tab)) : this.#contacts.render(me, route.tab);
