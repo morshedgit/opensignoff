@@ -37,6 +37,7 @@ import {
   MODE_ATTR,
   MOUNT_WORDS,
   MediaInputError,
+  OAuthCallError,
   OPEN_TARGET,
   PAGE_MENU_MESSAGE,
   PREVIEW_CAP,
@@ -68,17 +69,22 @@ import {
   activitySummary,
   addContactByUser,
   allKinds,
+  appOrigin,
   appStylesheet,
+  appUrl,
   appendHistory,
   approvalCounts,
   approvalQueue,
   approvalSummaries,
   askItem,
   askRepublish,
+  b64,
   backupCron,
   backupOverview,
   backupsAtDestination,
+  bareHost,
   base64Length,
+  beginAttempt,
   bundleIcon,
   callInbound,
   catalogEntries,
@@ -163,6 +169,7 @@ import {
   kindWithLayout,
   knownTrigger,
   layoutWarnings,
+  limitByIp,
   limitChanges,
   linkTrackingText,
   listActivity,
@@ -189,17 +196,22 @@ import {
   mountActions,
   noAddressFor,
   normalizeEmail,
+  notifyUsers,
   oauth2Value,
+  oauthCall,
   openFile,
   openImageResponse,
   openPublicFile,
   openTrackingText,
+  originHost,
   originProblem,
   pageComponents,
   pagePathProblem,
   parseChannelCall,
   parseQuery,
   parseSigV4Credential,
+  passwordProblem,
+  plainHttps,
   pluginLog,
   plugins,
   previewSupervisor,
@@ -208,18 +220,23 @@ import {
   prunePluginLog,
   publicOrigin,
   publicSetting,
+  publicUrl,
   purgeExpired,
   purgeFormCounters,
   purgeInboundAnswers,
   purgeSendCounters,
+  putSecret,
   ranBy,
   randomToken,
   readAppearance,
   readPluginLog,
+  readSecret,
   readThing,
   readableApprovals,
   recordByUser,
+  recordKernelActivity,
   recordThroughMcp,
+  refuse,
   registryEntry,
   reissueInvite,
   releasePreview,
@@ -242,6 +259,7 @@ import {
   rotateProviderSecret,
   runCrons,
   runView,
+  sameSecret,
   saveContactByUser,
   saveThing,
   saveVersion,
@@ -266,6 +284,7 @@ import {
   shareReadiness,
   shellSummaries,
   signViewImages,
+  siteOrigins,
   standingOf,
   standingStop,
   standingsOf,
@@ -276,6 +295,7 @@ import {
   stepBackups,
   stepWords,
   stopRun,
+  storePassword,
   storeValue,
   suppressedText,
   suppressionsFor,
@@ -288,9 +308,11 @@ import {
   thingsHolding,
   tidyActivity,
   toShell,
+  tokenRequest,
   triggerEventText,
   triggerText,
   ui_schema_default,
+  unb64,
   unpublishPage,
   untrustedData,
   untrustedText,
@@ -306,7 +328,7 @@ import {
   withdrawItemApproval,
   worksWith,
   wrapFieldView
-} from "./shared-RQ4S5J3S.js";
+} from "./shared-EDG6KILL.js";
 
 // ../agent-a41bb39334841af41/node_modules/hono/dist/http-exception.js
 var HTTPException = class extends Error {
@@ -2179,7 +2201,7 @@ var Hono3 = class extends Hono {
 };
 
 // contract/digest.ts
-var CONTRACT_DIGEST = "2459358da4e563db04388561dfbc602dbdfda024b586fd2b589588dfd7433863";
+var CONTRACT_DIGEST = "8b502c368ebb1234df66cf3baa78c2c38c8d3daa3b5542369c973d7a1b5ca739";
 var CONTRACT_HEADER = "x-opensignoff-contract";
 
 // worker/kernel/query-count.ts
@@ -2859,18 +2881,18 @@ function attributeValue(el, name, value, ctx, at) {
 function cardHref(value, ctx, at) {
   const { problems, where } = ctx;
   if (APP_ROUTE.test(value)) return value;
-  const refuse3 = () => {
+  const refuse4 = () => {
     problems.add("card.href", "A link in a card is https://<host>/... or an app route #/store/...; other addresses are not allowed.", where(at));
     return null;
   };
-  if (!value.startsWith("https://") || /[\s\\]/.test(value)) return refuse3();
+  if (!value.startsWith("https://") || /[\s\\]/.test(value)) return refuse4();
   let url2;
   try {
     url2 = new URL(value);
   } catch {
-    return refuse3();
+    return refuse4();
   }
-  if (url2.protocol !== "https:" || url2.hostname === "" || url2.username !== "" || url2.password !== "") return refuse3();
+  if (url2.protocol !== "https:" || url2.hostname === "" || url2.username !== "" || url2.password !== "") return refuse4();
   return url2.href;
 }
 var escText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -3463,10 +3485,10 @@ function publicTarget(pathname) {
   if (pathname.startsWith("/_os/") || pathname === "/_os") return null;
   return pagePathProblem(pathname) === null ? { kind: "page", path: pathname } : null;
 }
-function pageHeaders() {
+function pageHeaders(env = {}) {
   return {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": "base-uri 'self'; frame-ancestors 'self'",
+    "content-security-policy": `base-uri 'self'; frame-ancestors ${["'self'", ...siteOrigins(env)].join(" ")}`,
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3543,7 +3565,7 @@ publicApp.get("/*", async (c) => {
   const page = await livePage(c.env, t.path);
   if (!page) return notFound();
   const url2 = new URL(c.req.url);
-  return new Response(await withTokens(c.env, page.path, page.document, { url: `${origin}${url2.pathname}${url2.search}`, referrer: c.req.header("referer") ?? null }), { headers: pageHeaders() });
+  return new Response(await withTokens(c.env, page.path, page.document, { url: publicUrl(c.env, `${url2.pathname}${url2.search}`) ?? "", referrer: c.req.header("referer") ?? null }), { headers: pageHeaders(c.env) });
 });
 publicApp.notFound(() => notFound());
 publicApp.onError((err) => {
@@ -3571,21 +3593,683 @@ async function servePublic(request, env, ctx) {
   return out;
 }
 
+// worker/kernel/signin.ts
+var CONFIG_FIELDS = [
+  {
+    key: "issuer",
+    kinds: ["oidc"],
+    label: "Issuer address",
+    help: "The provider's OpenID Connect issuer, for example https://accounts.example.com. Its settings are read from this address followed by /.well-known/openid-configuration.",
+    required: true
+  },
+  { key: "authorizeUrl", kinds: ["oauth2"], label: "Sign-in page address", help: "Where a person is sent to sign in with the provider (its authorization endpoint).", required: true },
+  { key: "tokenUrl", kinds: ["oauth2"], label: "Token address", help: "Where the code from the sign-in is exchanged for a token (its token endpoint).", required: true },
+  { key: "userUrl", kinds: ["oauth2"], label: "Account details address", help: "Answers with the signed-in account's details as JSON.", required: true },
+  { key: "subjectField", kinds: ["oauth2"], label: "Account id field", help: "The field of the account details that never changes, for example id. Dots reach into nested fields.", required: true },
+  { key: "emailField", kinds: ["oauth2"], label: "Email field", help: "Optional. The account details' email field." },
+  {
+    key: "emailVerifiedField",
+    kinds: ["oauth2"],
+    label: "Email confirmed field",
+    help: "Optional. The field that is true when the provider has confirmed the email. Without it the email is never used to find a person; they link the account from their Profile instead."
+  },
+  { key: "emailsUrl", kinds: ["oauth2"], label: "Email list address", help: "Optional. Answers with a list of the account's emails." },
+  { key: "emailsAddressField", kinds: ["oauth2"], label: "Email field in the list", help: "Needed with the email list address, for example email." },
+  { key: "emailsVerifiedField", kinds: ["oauth2"], label: "Confirmed field in the list", help: "Needed with the email list address: the field that is true for a confirmed email, for example verified." },
+  { key: "scopes", kinds: ["oidc", "oauth2"], label: "Scopes", help: "Optional, separated by spaces. Left empty: openid email for OpenID Connect." },
+  {
+    key: "clientAuth",
+    kinds: ["oidc", "oauth2"],
+    label: "How the secret is sent",
+    help: "Most providers take either. Change it only if the provider asks for one.",
+    options: [
+      { value: "body", label: "In the form (client_secret_post)" },
+      { value: "basic", label: "As HTTP Basic (client_secret_basic)" }
+    ]
+  }
+];
+var PRESETS = [
+  {
+    id: "github",
+    label: "GitHub",
+    config: {
+      kind: "oauth2",
+      authorizeUrl: "https://github.com/login/oauth/authorize",
+      tokenUrl: "https://github.com/login/oauth/access_token",
+      scopes: "read:user user:email",
+      userUrl: "https://api.github.com/user",
+      subjectField: "id",
+      emailsUrl: "https://api.github.com/user/emails",
+      emailsAddressField: "email",
+      emailsVerifiedField: "verified"
+    },
+    trustEmails: true,
+    note: "In GitHub: Settings, Developer settings, OAuth Apps, New OAuth App. Paste the callback address below as the Authorization callback URL, then copy the client ID and a new client secret here."
+  },
+  {
+    id: "google",
+    label: "Google",
+    config: { kind: "oidc", issuer: "https://accounts.google.com" },
+    trustEmails: true,
+    note: "In Google Cloud: APIs and Services, Credentials, Create credentials, OAuth client ID, type Web application. Add the callback address below as an Authorized redirect URI, then copy the client ID and secret here."
+  },
+  {
+    id: "microsoft",
+    label: "Microsoft",
+    config: { kind: "oidc", issuer: "https://login.microsoftonline.com/TENANT-ID/v2.0" },
+    trustEmails: false,
+    note: "In Microsoft Entra: App registrations, New registration, platform Web. Add the callback address below as a Redirect URI and make a client secret. Replace TENANT-ID in the issuer with your Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so its emails are not trusted: people accept their invite with Microsoft, or link it once from their Profile."
+  },
+  { id: "oidc", label: "Another OpenID Connect provider", config: { kind: "oidc", issuer: "" }, trustEmails: false, custom: true, note: "Any provider that supports OpenID Connect discovery." },
+  { id: "oauth2", label: "Another OAuth 2.0 provider", config: { kind: "oauth2" }, trustEmails: false, custom: true, note: "A provider without OpenID Connect: give its addresses and the fields of its answers." }
+];
+var SigninInputError = class extends Error {
+  status;
+  code;
+  constructor(message, status = 400, code = "input.invalid") {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+};
+var FIELD_PATH = /^[A-Za-z0-9_$-]{1,64}(?:\.[A-Za-z0-9_$-]{1,64}){0,7}$/;
+var SCOPES2 = /^[\x21\x23-\x5B\x5D-\x7E]{1,200}(?: [\x21\x23-\x5B\x5D-\x7E]{1,200}){0,19}$/;
+var ADDRESS_FIELDS = ["issuer", "authorizeUrl", "tokenUrl", "userUrl", "emailsUrl"];
+var PATH_FIELDS = ["subjectField", "emailField", "emailVerifiedField", "emailsAddressField", "emailsVerifiedField"];
+function checkConfig(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new SigninInputError("The provider's settings are missing.");
+  const raw2 = input;
+  const kind = raw2.kind;
+  if (kind !== "oidc" && kind !== "oauth2") throw new SigninInputError("Choose OpenID Connect or OAuth 2.0.");
+  const out = { kind };
+  for (const f of CONFIG_FIELDS) {
+    const v = raw2[f.key];
+    const given = typeof v === "string" ? v.trim() : v === void 0 || v === null ? "" : null;
+    if (given === null) throw new SigninInputError(`${f.label} must be text.`);
+    if (!f.kinds.includes(kind)) continue;
+    if (given === "") {
+      if (f.required) throw new SigninInputError(`${f.label} is required.`);
+      continue;
+    }
+    if (ADDRESS_FIELDS.includes(f.key) && !plainHttps(given)) throw new SigninInputError(`${f.label} must be an https address without a port.`);
+    if (PATH_FIELDS.includes(f.key) && !FIELD_PATH.test(given)) throw new SigninInputError(`${f.label} must be a field name, with dots for nested fields.`);
+    if (f.key === "scopes" && !SCOPES2.test(given)) throw new SigninInputError("Scopes must be words separated by single spaces.");
+    if (f.options && !f.options.some((o) => o.value === given)) throw new SigninInputError(`${f.label}: choose one of the options.`);
+    out[f.key] = given;
+  }
+  if (out.emailsUrl && (!out.emailsAddressField || !out.emailsVerifiedField)) throw new SigninInputError("With an email list address, give the email field and the confirmed field in the list.");
+  return out;
+}
+var toProvider = (r) => ({
+  id: r.id,
+  label: r.label,
+  config: JSON.parse(r.config),
+  clientId: r.client_id,
+  trustEmails: r.trust_emails === 1,
+  enabled: r.enabled === 1,
+  updatedAt: r.updated_at
+});
+var IDENTITY_KEYS = ["kind", "issuer", "authorizeUrl", "tokenUrl", "userUrl", "subjectField", "emailField", "emailVerifiedField", "emailsUrl", "emailsAddressField", "emailsVerifiedField"];
+var identityChanged = (a, b) => IDENTITY_KEYS.some((k) => (a[k] ?? "") !== (b[k] ?? ""));
+var VAULT_OWNER = "_kernel";
+var vaultName = (id) => `signin:${id}`;
+var PROVIDER_ID = /^[a-z][a-z0-9-]{1,39}$/;
+var callbackPath = (id) => `/api/signin/${id}/callback`;
+var callbackUrl = (env, id, from) => appUrl(env, callbackPath(id), from);
+var providersAvailable = (env) => appUrl(env, "/") !== null;
+async function providerRow(env, id) {
+  if (!PROVIDER_ID.test(id)) return null;
+  const db = await database(env);
+  return db.prepare("SELECT * FROM signin_providers WHERE id = ?").bind(id).first();
+}
+async function listProviders(env) {
+  const db = await database(env);
+  const rows = (await db.prepare("SELECT p.*, (SELECT COUNT(*) FROM user_logins l WHERE l.provider_id = p.id) AS linked FROM signin_providers p ORDER BY p.label, p.id").all()).results;
+  const secrets = new Set((await listSecrets(env, VAULT_OWNER)).map((s) => s.name));
+  return rows.map((r) => ({ ...toProvider(r), secretSet: secrets.has(vaultName(r.id)), linked: r.linked }));
+}
+async function enabledProviders(env) {
+  if (!providersAvailable(env)) return [];
+  return (await listProviders(env)).filter((p) => p.enabled && p.secretSet).map((p) => ({ id: p.id, label: p.label }));
+}
+function checkLabel(label) {
+  if (typeof label !== "string" || label.trim() === "" || label.trim().length > 60) throw new SigninInputError("A name of 1 to 60 characters is required.");
+  if (/[\p{Cc}\p{Cf}]/u.test(label)) throw new SigninInputError("The name has a hidden character.");
+  return label.trim();
+}
+function checkClientId(v) {
+  if (typeof v !== "string" || v.trim() === "") throw new SigninInputError("The client ID is required.");
+  try {
+    checkSecret(v.trim());
+  } catch (err) {
+    if (err instanceof VaultInputError) throw new SigninInputError(`The client ID: ${err.message}`);
+    throw err;
+  }
+  return v.trim();
+}
+function checkClientSecret(v) {
+  try {
+    checkSecret(v);
+  } catch (err) {
+    if (err instanceof VaultInputError) throw new SigninInputError(`The client secret: ${err.message}`);
+    throw err;
+  }
+  return v;
+}
+var PASSWORDS_ON = "COALESCE((SELECT passwords FROM signin_settings WHERE id = 1), 1) = 1";
+var wayIn = (u, passwords = "current") => `(${passwords === "current" ? `(${PASSWORDS_ON} AND ${u}.pw_hash IS NOT NULL) OR ` : ""}EXISTS (SELECT 1 FROM user_logins l JOIN signin_providers p ON p.id = l.provider_id WHERE l.user_id = ${u}.id AND p.enabled = 1 AND l.provider_id <> ?))`;
+var OWNER_LEFT_OUT = (passwords = "current") => `EXISTS (SELECT 1 FROM users u WHERE u.role = 'owner' AND u.joined_at IS NOT NULL AND u.disabled_at IS NULL AND NOT ${wayIn("u", passwords)})`;
+var LOCKOUT = "This would leave an Owner with no way to sign in. Link another provider to every Owner first, or allow password sign-in.";
+var STRANDED = `users.joined_at IS NOT NULL AND NOT ((${PASSWORDS_ON} AND users.pw_hash IS NOT NULL) OR EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id))`;
+function strandedCleanup(db, now) {
+  return [
+    db.prepare(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE ${STRANDED})`),
+    db.prepare(`UPDATE mcp_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE ${STRANDED})`).bind(now),
+    db.prepare(`UPDATE users SET joined_at = NULL WHERE ${STRANDED}`)
+  ];
+}
+async function strandedIfPasswordsOff(env) {
+  const db = await database(env);
+  return (await db.prepare(
+    "SELECT id, name, email, role FROM users WHERE joined_at IS NOT NULL AND disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id) ORDER BY role, email"
+  ).all()).results;
+}
+function slug(label) {
+  const s = label.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  return /^[a-z]/.test(s) && s.length >= 2 ? s : `p-${s || "signin"}`.slice(0, 32);
+}
+function checkTrust(v) {
+  if (typeof v !== "boolean") throw new SigninInputError("Trusting the provider's confirmed emails must be on or off.");
+  return v;
+}
+async function providerNews(env, by, title, detail) {
+  const others = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active && u.id !== by.id).map((u) => u.id);
+  await notifyUsers(env, "core", others, { title, body: `${by.email}: ${detail} If nobody expected this, check Settings, Sign-in.`, link: "#/settings/signin" });
+  await recordKernelActivity(env, { title, message: detail, startedBy: by.id });
+}
+async function addProvider(env, by, input) {
+  const label = checkLabel(input.label);
+  const config2 = checkConfig(input.config);
+  const clientId = checkClientId(input.clientId);
+  const secret = checkClientSecret(input.clientSecret);
+  const trust = input.trustEmails === void 0 ? false : checkTrust(input.trustEmails);
+  const enabled = input.enabled === void 0 ? true : input.enabled === true;
+  const db = await database(env);
+  const insert = (id) => db.prepare("INSERT INTO signin_providers (id, label, config, client_id, trust_emails, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING").bind(id, label, JSON.stringify(config2), clientId, trust ? 1 : 0, enabled ? 1 : 0, (/* @__PURE__ */ new Date()).toISOString(), by.id).run();
+  if (input.id !== void 0 && input.id !== "") {
+    if (typeof input.id !== "string" || !PROVIDER_ID.test(input.id)) throw new SigninInputError("The short name must be 2 to 40 lowercase letters, digits and dashes, starting with a letter.");
+    if ((await insert(input.id)).meta.changes !== 1) throw new SigninInputError("Another provider has this short name.", 409, "signin.exists");
+    return added(input.id);
+  }
+  const base = slug(label);
+  for (let n = 1; n < 50; n++) {
+    const id = n === 1 ? base : `${base}-${n}`;
+    if ((await insert(id)).meta.changes === 1) return added(id);
+  }
+  throw new SigninInputError("Too many providers with this name.", 409, "signin.exists");
+  async function added(id) {
+    await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
+    const p = toProvider(await providerRow(env, id));
+    await providerNews(env, by, "A sign-in provider was added", `Sign-in provider ${p.label} was added${trust ? ", trusting its confirmed emails" : ""}.`);
+    return p;
+  }
+}
+async function updateProvider(env, by, id, input) {
+  const row = await providerRow(env, id);
+  if (!row) throw new SigninInputError("No sign-in provider with this id.", 404, "signin.unknown");
+  const before = JSON.parse(row.config);
+  const label = input.label === void 0 ? row.label : checkLabel(input.label);
+  const config2 = input.config === void 0 ? before : checkConfig(input.config);
+  const clientId = input.clientId === void 0 ? row.client_id : checkClientId(input.clientId);
+  const secret = input.clientSecret === void 0 || input.clientSecret === "" ? null : checkClientSecret(input.clientSecret);
+  const trust = input.trustEmails === void 0 ? row.trust_emails === 1 : checkTrust(input.trustEmails);
+  if (input.enabled !== void 0 && typeof input.enabled !== "boolean") throw new SigninInputError("enabled must be true or false.");
+  const enabled = input.enabled === void 0 ? row.enabled === 1 : input.enabled;
+  const relink = identityChanged(before, config2);
+  if (relink && secret === null) {
+    throw new SigninInputError("Changing the provider's kind, addresses or account fields ends every link to it: enter the client secret again to confirm.", 400, "signin.secret_again");
+  }
+  const db = await database(env);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const changed = "EXISTS (SELECT 1 FROM signin_providers WHERE id = ? AND updated_at = ? AND updated_by = ?)";
+  const [r, links] = await db.batch([
+    db.prepare(`UPDATE signin_providers SET label = ?, config = ?, client_id = ?, trust_emails = ?, enabled = ?, updated_at = ?, updated_by = ? WHERE id = ? AND ((? = 1 AND ? = 0) OR NOT ${OWNER_LEFT_OUT()})`).bind(label, JSON.stringify(config2), clientId, trust ? 1 : 0, enabled ? 1 : 0, now, by.id, id, enabled ? 1 : 0, relink ? 1 : 0, id),
+    db.prepare(`DELETE FROM user_logins WHERE provider_id = ? AND ? = 1 AND ${changed}`).bind(id, relink ? 1 : 0, id, now, by.id),
+    ...relink ? strandedCleanup(db, now) : []
+  ]);
+  if (r.meta.changes !== 1) throw new SigninInputError(LOCKOUT, 409, "signin.owner_lockout");
+  if (secret !== null) await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
+  const p = toProvider(await providerRow(env, id));
+  const what = [
+    trust && row.trust_emails !== 1 ? "now trusts its confirmed emails" : null,
+    !trust && row.trust_emails === 1 ? "no longer trusts its confirmed emails" : null,
+    relink ? `has new account settings, and its ${links.meta.changes} link(s) were ended` : null,
+    enabled !== (row.enabled === 1) ? enabled ? "was turned on" : "was turned off" : null,
+    label !== row.label ? `was renamed from ${row.label}` : null,
+    clientId !== row.client_id || secret !== null ? "has a new client id or secret" : null
+  ].filter((w) => w !== null);
+  const detail = what.length ? `Sign-in provider ${p.label} ${what.join("; ")}.` : `Sign-in provider ${p.label} was changed.`;
+  await providerNews(env, by, trust && row.trust_emails !== 1 ? "A sign-in provider now trusts its emails" : "A sign-in provider was changed", detail);
+  return { ...p, unlinked: links.meta.changes };
+}
+async function removeProvider(env, id) {
+  const row = await providerRow(env, id);
+  if (!row) throw new SigninInputError("No sign-in provider with this id.", 404, "signin.unknown");
+  const db = await database(env);
+  const gone = "NOT EXISTS (SELECT 1 FROM signin_providers WHERE id = ?)";
+  const [del, links] = await db.batch([
+    db.prepare(`DELETE FROM signin_providers WHERE id = ? AND NOT ${OWNER_LEFT_OUT()}`).bind(id, id),
+    db.prepare(`DELETE FROM user_logins WHERE provider_id = ? AND ${gone}`).bind(id, id),
+    ...strandedCleanup(db, (/* @__PURE__ */ new Date()).toISOString())
+  ]);
+  if (del.meta.changes !== 1) throw new SigninInputError(LOCKOUT, 409, "signin.owner_lockout");
+  await deleteSecret(env, VAULT_OWNER, vaultName(id));
+  return { unlinked: links.meta.changes };
+}
+async function signinSettings(env) {
+  const db = await database(env);
+  const row = await db.prepare("SELECT passwords FROM signin_settings WHERE id = 1").first();
+  return { passwords: row ? row.passwords === 1 : true };
+}
+async function setPasswords(env, by, on) {
+  const db = await database(env);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const [r] = await db.batch([
+    db.prepare(
+      `INSERT INTO signin_settings (id, passwords, updated_at, updated_by) SELECT 1, ?, ?, ? WHERE ? = 1 OR NOT ${OWNER_LEFT_OUT("off")}
+         ON CONFLICT (id) DO UPDATE SET passwords = excluded.passwords, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+    ).bind(on ? 1 : 0, now, by.id, on ? 1 : 0, ""),
+    ...strandedCleanup(db, now)
+  ]);
+  if (r.meta.changes !== 1) throw new SigninInputError("Every Owner needs a linked sign-in provider before password sign-in can be turned off. Each Owner links one from their Profile.", 409, "signin.owner_lockout");
+  return { passwords: on };
+}
+async function myLogins(env, user) {
+  const db = await database(env);
+  const logins = (await db.prepare("SELECT l.provider_id, p.label, l.email, l.linked_at FROM user_logins l JOIN signin_providers p ON p.id = l.provider_id WHERE l.user_id = ? ORDER BY p.label").bind(user.id).all()).results;
+  const pw = await db.prepare("SELECT pw_hash IS NOT NULL AS has FROM users WHERE id = ?").bind(user.id).first();
+  return {
+    hasPassword: pw?.has === 1,
+    passwords: (await signinSettings(env)).passwords,
+    logins: logins.map((l) => ({ providerId: l.provider_id, label: l.label, email: l.email, linkedAt: l.linked_at })),
+    providers: await enabledProviders(env)
+  };
+}
+async function unlink(env, user, providerId) {
+  const db = await database(env);
+  const r = await db.prepare(`DELETE FROM user_logins WHERE user_id = ? AND provider_id = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND ${wayIn("u")})`).bind(user.id, providerId, user.id, providerId).run();
+  if (r.meta.changes === 1) return;
+  const linked = await db.prepare("SELECT 1 AS x FROM user_logins WHERE user_id = ? AND provider_id = ?").bind(user.id, providerId).first();
+  if (!linked) throw new SigninInputError("This provider is not linked to your account.", 404, "signin.not_linked");
+  throw new SigninInputError("This is your only way to sign in, so it cannot be removed. Link another provider first.", 409, "signin.last_way");
+}
+var FLOW_COOKIE = "__Host-os_signin";
+var FLOW_MINUTES = 10;
+var START_MAX_PER_IP = 30;
+var flowCookie = (id) => `${FLOW_COOKIE}=${id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${FLOW_MINUTES * 60}`;
+var clearedFlowCookie = () => `${FLOW_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+function flowCookieValue(header) {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === FLOW_COOKIE) return v.join("=") || null;
+  }
+  return null;
+}
+var b64url = (bytes) => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function unb64url(text) {
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new Error("not base64url");
+  const s = text.replace(/-/g, "+").replace(/_/g, "/");
+  return unb64(s + "=".repeat((4 - s.length % 4) % 4));
+}
+var challengeOf = async (verifier) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+var FLOW_INFO = "opensignoff-signin-flow-v1";
+async function flowKey(env) {
+  const secret = env.VAULT_KEY?.trim();
+  if (!secret) throw new FlowError("the vault key (VAULT_KEY) is not configured");
+  const base = await crypto.subtle.importKey("raw", unb64(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(FLOW_INFO) }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+async function sealFlow(env, flow) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(FLOW_INFO) }, await flowKey(env), new TextEncoder().encode(JSON.stringify(flow))));
+  return `${b64url(iv)}.${b64url(ct)}`;
+}
+async function openFlow(env, sealed, now) {
+  if (!sealed || sealed.length > 4e3) return null;
+  const [iv, ct, extra] = sealed.split(".");
+  if (!iv || !ct || extra !== void 0) return null;
+  try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64url(iv), additionalData: new TextEncoder().encode(FLOW_INFO) }, await flowKey(env), unb64url(ct));
+    const f = JSON.parse(new TextDecoder().decode(plain));
+    if (typeof f.expires !== "number" || f.expires <= now) return null;
+    return f;
+  } catch {
+    return null;
+  }
+}
+var KEEP_MS = 36e5;
+var discoveries = /* @__PURE__ */ new Map();
+var keySets = /* @__PURE__ */ new Map();
+var FlowError = class extends Error {
+};
+async function discover(env, issuer) {
+  const kept = discoveries.get(issuer);
+  if (kept && Date.now() - kept.at < KEEP_MS) return kept.value;
+  const res = await oauthCall(env, `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, { method: "GET" }, "its discovery address");
+  const d = res.body;
+  if (res.status !== 200 || Array.isArray(res.body)) throw new FlowError(`discovery answered ${res.status}`);
+  if (d.issuer !== issuer) throw new FlowError("discovery names another issuer");
+  for (const k of ["authorization_endpoint", "token_endpoint", "jwks_uri"]) if (typeof d[k] !== "string" || !plainHttps(d[k])) throw new FlowError(`discovery has no https ${k}`);
+  const value = { issuer, authorization_endpoint: d.authorization_endpoint, token_endpoint: d.token_endpoint, jwks_uri: d.jwks_uri };
+  discoveries.set(issuer, { at: Date.now(), value });
+  return value;
+}
+async function keysOf(env, uri2, fresh) {
+  const kept = keySets.get(uri2);
+  if (!fresh && kept && Date.now() - kept.at < KEEP_MS) return kept.keys;
+  const res = await oauthCall(env, uri2, { method: "GET" }, "its keys address");
+  const keys = !Array.isArray(res.body) && Array.isArray(res.body.keys) ? res.body.keys.filter((k) => k && typeof k === "object") : null;
+  if (res.status !== 200 || !keys) throw new FlowError(`keys answered ${res.status}`);
+  keySets.set(uri2, { at: Date.now(), keys });
+  return keys;
+}
+var ALGS = {
+  RS256: { kty: "RSA", import: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, verify: { name: "RSASSA-PKCS1-v1_5" } },
+  ES256: { kty: "EC", crv: "P-256", import: { name: "ECDSA", namedCurve: "P-256" }, verify: { name: "ECDSA", hash: "SHA-256" } }
+};
+async function verifyIdToken(env, token, o) {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new FlowError("the ID token is not a JWT");
+  let header;
+  let claims;
+  let signature;
+  try {
+    header = JSON.parse(new TextDecoder().decode(unb64url(parts[0])));
+    claims = JSON.parse(new TextDecoder().decode(unb64url(parts[1])));
+    signature = unb64url(parts[2]);
+  } catch {
+    throw new FlowError("the ID token cannot be read");
+  }
+  const alg = typeof header.alg === "string" && Object.hasOwn(ALGS, header.alg) ? ALGS[header.alg] : null;
+  if (!alg) throw new FlowError("the ID token's algorithm is not allowed");
+  const kid = typeof header.kid === "string" ? header.kid : null;
+  const pick2 = (keys) => {
+    const fit = keys.filter((k) => k.kty === alg.kty && (!alg.crv || k.crv === alg.crv) && (k.use === void 0 || k.use === "sig") && (k.alg === void 0 || k.alg === header.alg));
+    return kid !== null ? fit.find((k) => k.kid === kid) : fit.length === 1 ? fit[0] : void 0;
+  };
+  let jwk = pick2(await keysOf(env, o.jwksUri, false));
+  if (!jwk) jwk = pick2(await keysOf(env, o.jwksUri, true));
+  if (!jwk) throw new FlowError("no key of the issuer fits the ID token");
+  const { kty, n, e, crv, x, y } = jwk;
+  let ok = false;
+  try {
+    const key = await crypto.subtle.importKey("jwk", { kty, n, e, crv, x, y }, alg.import, false, ["verify"]);
+    ok = await crypto.subtle.verify(alg.verify, key, signature, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  } catch {
+    ok = false;
+  }
+  if (!ok) throw new FlowError("the ID token's signature is not valid");
+  if (claims.iss !== o.issuer) throw new FlowError("the ID token is from another issuer");
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!aud.includes(o.clientId)) throw new FlowError("the ID token is for another client");
+  if ((aud.length > 1 || claims.azp !== void 0) && claims.azp !== o.clientId) throw new FlowError("the ID token was issued to another client");
+  const now = o.now ?? Date.now();
+  const SKEW = 6e4;
+  if (typeof claims.exp !== "number" || claims.exp * 1e3 + SKEW <= now) throw new FlowError("the ID token has expired");
+  if (typeof claims.iat !== "number" || claims.iat * 1e3 - SKEW > now) throw new FlowError("the ID token has no issue time, or one in the future");
+  if (claims.nbf !== void 0 && (typeof claims.nbf !== "number" || claims.nbf * 1e3 - SKEW > now)) throw new FlowError("the ID token is not valid yet");
+  if (typeof claims.nonce !== "string" || !await sameSecret(claims.nonce, o.nonce)) throw new FlowError("the ID token's nonce does not match");
+  if (typeof claims.sub !== "string" || claims.sub === "") throw new FlowError("the ID token has no subject");
+  return claims;
+}
+function fieldOf(value, path) {
+  let at = value;
+  for (const k of path.split(".")) {
+    if (!at || typeof at !== "object" || Array.isArray(at) || !Object.hasOwn(at, k)) return void 0;
+    at = at[k];
+  }
+  return at;
+}
+async function oauth2Identity(env, c, accessToken) {
+  const auth = new Headers({ authorization: `Bearer ${accessToken}` });
+  const user = await oauthCall(env, c.userUrl, { method: "GET", headers: auth }, "its account details address");
+  if (user.status !== 200 || Array.isArray(user.body)) throw new FlowError(`account details answered ${user.status}`);
+  const sub = fieldOf(user.body, c.subjectField);
+  const subject = typeof sub === "number" && Number.isSafeInteger(sub) ? String(sub) : typeof sub === "string" ? sub : "";
+  if (subject === "" || subject.length > 255) throw new FlowError("the account details have no account id");
+  const emails = [];
+  if (c.emailField && c.emailVerifiedField && fieldOf(user.body, c.emailVerifiedField) === true) {
+    const e = fieldOf(user.body, c.emailField);
+    if (typeof e === "string") emails.push(e);
+  }
+  if (c.emailsUrl) {
+    const list2 = await oauthCall(env, c.emailsUrl, { method: "GET", headers: auth }, "its email list address");
+    if (list2.status !== 200 || !Array.isArray(list2.body)) throw new FlowError(`the email list answered ${list2.status}`);
+    for (const item of list2.body.slice(0, 50)) {
+      if (fieldOf(item, c.emailsVerifiedField) !== true) continue;
+      const e = fieldOf(item, c.emailsAddressField);
+      if (typeof e === "string") emails.push(e);
+    }
+  }
+  return { subject, emails };
+}
+var UNAVAILABLE = refuse(503, "signin.unavailable", "This sign-in provider is not available. Try again later, or sign in another way.");
+async function startFlow(env, o) {
+  const limited = await limitByIp(env, "signin-start", o.ip, START_MAX_PER_IP);
+  if (!limited.ok) return limited;
+  const redirectUri = callbackUrl(env, o.providerId, o.from);
+  if (!redirectUri) return UNAVAILABLE;
+  const row = await providerRow(env, o.providerId);
+  if (!row || row.enabled !== 1) return refuse(404, "signin.unknown", "No sign-in provider with this id.");
+  const db = await database(env);
+  let userId = o.userId ?? null;
+  if (o.purpose === "invite") {
+    if (typeof o.inviteToken !== "string" || o.inviteToken === "") return refuse(400, "input.invalid", "The invite code is required.");
+    const found = await db.prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND joined_at IS NULL AND disabled_at IS NULL").bind(await sha256(o.inviteToken), (/* @__PURE__ */ new Date()).toISOString()).first();
+    if (!found) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
+    userId = found.id;
+  }
+  if (o.purpose !== "signin" && !userId) return refuse(400, "input.invalid", "Nobody to link.");
+  const p = toProvider(row);
+  let authorize;
+  try {
+    if (!await readSecret(env, VAULT_OWNER, vaultName(p.id))) return UNAVAILABLE;
+    authorize = p.config.kind === "oidc" ? (await discover(env, p.config.issuer)).authorization_endpoint : p.config.authorizeUrl;
+  } catch (err) {
+    console.error(`sign-in provider ${p.id}: ${err instanceof FlowError || err instanceof OAuthCallError ? err.message : "failed"}`);
+    return UNAVAILABLE;
+  }
+  const state = randomToken();
+  const nonce = randomToken();
+  const verifier = randomToken();
+  let sealed;
+  try {
+    sealed = await sealFlow(env, { provider: p.id, purpose: o.purpose, state, nonce, verifier, redirectUri, userId, expires: Date.now() + FLOW_MINUTES * 6e4 });
+  } catch (err) {
+    if (!(err instanceof FlowError)) throw err;
+    console.error(`sign-in provider ${p.id}: ${err.message}`);
+    return UNAVAILABLE;
+  }
+  const url2 = new URL(authorize);
+  const scope = p.config.scopes ?? (p.config.kind === "oidc" ? "openid email" : "");
+  url2.searchParams.set("response_type", "code");
+  url2.searchParams.set("client_id", p.clientId);
+  url2.searchParams.set("redirect_uri", redirectUri);
+  if (scope) url2.searchParams.set("scope", scope);
+  url2.searchParams.set("state", state);
+  url2.searchParams.set("code_challenge", await challengeOf(verifier));
+  url2.searchParams.set("code_challenge_method", "S256");
+  if (p.config.kind === "oidc") url2.searchParams.set("nonce", nonce);
+  return { ok: true, url: url2.toString(), cookie: flowCookie(sealed) };
+}
+async function finishFlow(env, o) {
+  const db = await database(env);
+  const flow = await openFlow(env, o.cookie, Date.now());
+  const refused = (why) => {
+    console.error(`sign-in through ${o.providerId} refused: ${why}`);
+    return { ok: false, purpose: flow?.purpose ?? null, reason: "refused" };
+  };
+  if (!flow) return refused("no sign-in was started in this browser, or it expired or was changed");
+  const attempt = await beginAttempt(env, { ip: o.ip });
+  if (!attempt.ok) return { ok: false, purpose: flow.purpose, reason: "limited", retryAfter: attempt.retryAfter };
+  if (flow.provider !== o.providerId) return refused("the callback is for another provider");
+  const state = o.params.get("state");
+  if (state === null || !await sameSecret(state, flow.state)) return refused("the state does not match");
+  const mark = await db.prepare("INSERT INTO signin_used (state_hash, expires_at) VALUES (?, ?) ON CONFLICT (state_hash) DO NOTHING").bind(await sha256(flow.state), new Date(flow.expires).toISOString()).run();
+  if (mark.meta.changes !== 1) return refused("this sign-in came back already");
+  const code = o.params.get("code");
+  if (o.params.has("error") || !code) return refused("the provider gave no code");
+  const row = await providerRow(env, flow.provider);
+  if (!row || row.enabled !== 1) return refused("the provider is gone or turned off");
+  const p = toProvider(row);
+  let identity;
+  try {
+    const secret = await readSecret(env, VAULT_OWNER, vaultName(p.id));
+    if (!secret) throw new FlowError("the client secret is not set");
+    const d = p.config.kind === "oidc" ? await discover(env, p.config.issuer) : null;
+    const body = await tokenRequest(
+      env,
+      d ? d.token_endpoint : p.config.tokenUrl,
+      { clientId: p.clientId, clientSecret: secret, clientAuth: p.config.clientAuth },
+      { grant_type: "authorization_code", code, redirect_uri: flow.redirectUri, code_verifier: flow.verifier }
+    );
+    if (d) {
+      if (typeof body.id_token !== "string") throw new FlowError("the token address gave no ID token");
+      const claims = await verifyIdToken(env, body.id_token, { issuer: d.issuer, clientId: p.clientId, nonce: flow.nonce, jwksUri: d.jwks_uri, now: o.now });
+      identity = { subject: claims.sub, emails: claims.email_verified === true && typeof claims.email === "string" ? [claims.email] : [] };
+    } else {
+      if (typeof body.access_token !== "string" || body.access_token === "") throw new FlowError("the token address gave no access token");
+      identity = await oauth2Identity(env, p.config, body.access_token);
+    }
+  } catch (err) {
+    if (!(err instanceof FlowError) && !(err instanceof OAuthCallError)) throw err;
+    return refused(err.message);
+  }
+  const emails = [...new Set(identity.emails.map(normalizeEmail).filter((e) => e !== null))];
+  const end = await settle(env, flow, p, identity.subject, emails);
+  if (!end.ok) return end.reason === "taken" ? (console.error(`sign-in through ${o.providerId}: the account is linked to someone else`), end) : refused(end.why);
+  await attempt.succeeded();
+  return { ok: true, purpose: flow.purpose, user: end.user };
+}
+async function settle(env, flow, p, subject, emails) {
+  const db = await database(env);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const no = (why) => ({ ok: false, reason: "refused", why });
+  const linkedTo = await db.prepare("SELECT user_id FROM user_logins WHERE provider_id = ? AND subject = ?").bind(p.id, subject).first();
+  if (flow.purpose === "signin") {
+    let id = linkedTo?.user_id ?? null;
+    if (!id && emails.length && p.trustEmails) {
+      const found = (await db.prepare("SELECT id FROM users WHERE email IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id AND l.provider_id = ?)").bind(JSON.stringify(emails), p.id).all()).results;
+      if (found.length > 1) return no("the account's emails belong to more than one person");
+      id = found[0]?.id ?? null;
+    }
+    const user2 = id ? await getUser(env, id) : null;
+    if (!user2) return no("nobody here has this account, or its confirmed email is not trusted or belongs to someone linked to another account");
+    if (!user2.active) return no("the person is disabled or has not joined");
+    return { ok: true, user: user2 };
+  }
+  if (linkedTo && linkedTo.user_id !== flow.userId) return { ok: false, reason: "taken", purpose: flow.purpose };
+  const userId = flow.userId;
+  const email3 = emails[0] ?? null;
+  const link = [
+    db.prepare("DELETE FROM user_logins WHERE user_id = ? AND provider_id = ? AND subject <> ?").bind(userId, p.id, subject),
+    db.prepare("INSERT INTO user_logins (provider_id, subject, user_id, email, linked_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (provider_id, subject) DO UPDATE SET email = excluded.email WHERE user_logins.user_id = excluded.user_id").bind(p.id, subject, userId, email3, now)
+  ];
+  try {
+    if (flow.purpose === "link") {
+      const user2 = await getUser(env, userId);
+      if (!user2?.active) return no("the person is disabled");
+      await db.batch(link);
+      await notifyUsers(env, "core", [userId], {
+        title: `${p.label} was linked to your account`,
+        body: `Your ${p.label} account${email3 ? ` (${email3})` : ""} can now sign you in. If you did not do this, remove it in your Profile and tell an Owner.`,
+        link: "#/profile"
+      });
+    } else if (flow.purpose === "invite") {
+      const open2 = "EXISTS (SELECT 1 FROM users WHERE id = ? AND joined_at IS NULL AND disabled_at IS NULL AND invite_hash IS NOT NULL AND invite_expires_at > ?)";
+      const [, ins] = await db.batch([
+        db.prepare(`DELETE FROM user_logins WHERE user_id = ? AND ${open2}`).bind(userId, userId, now),
+        db.prepare(`INSERT INTO user_logins (provider_id, subject, user_id, email, linked_at) SELECT ?, ?, ?, ?, ? WHERE ${open2}`).bind(p.id, subject, userId, email3, now, userId, now),
+        db.prepare(`UPDATE users SET joined_at = ?, invite_hash = NULL, invite_expires_at = NULL WHERE id = ? AND joined_at IS NULL AND disabled_at IS NULL AND invite_hash IS NOT NULL AND invite_expires_at > ?`).bind(now, userId, now)
+      ]);
+      if (ins.meta.changes !== 1) return no("the invite is no longer open");
+    } else {
+      const owner = await getUser(env, userId);
+      if (!owner || owner.role !== "owner" || owner.disabled) return no("the Owner is disabled or gone");
+      const free = "NOT EXISTS (SELECT 1 FROM user_logins WHERE provider_id = ? AND subject = ? AND user_id <> ?)";
+      const [joined] = await db.batch([
+        db.prepare(`UPDATE users SET joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ? AND ${free}`).bind(now, userId, p.id, subject, userId),
+        db.prepare(`DELETE FROM sessions WHERE user_id = ? AND ${free}`).bind(userId, p.id, subject, userId),
+        db.prepare(`UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND ${free}`).bind(now, userId, p.id, subject, userId),
+        db.prepare(`DELETE FROM user_logins WHERE user_id = ? AND ${free}`).bind(userId, p.id, subject, userId),
+        link[1]
+      ]);
+      if (joined.meta.changes !== 1) return { ok: false, reason: "taken", purpose: flow.purpose };
+      await recovered(env, owner, `by linking their ${p.label} account`);
+    }
+  } catch (err) {
+    if (/UNIQUE|PRIMARY/i.test(String(err))) return { ok: false, reason: "taken", purpose: flow.purpose };
+    throw err;
+  }
+  const user = await getUser(env, userId);
+  if (!user?.active) return no("the person is disabled");
+  return { ok: true, user };
+}
+async function recovered(env, owner, how) {
+  const others = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active && u.id !== owner.id).map((u) => u.id);
+  const title = "An Owner's sign-in was reset with the setup token";
+  const body = `${owner.email}'s sign-in was reset ${how}; their other sessions, MCP tokens and provider links were ended. If nobody expected this, the setup token may be known to someone else: change it, and check the Owner's account.`;
+  await notifyUsers(env, "core", others, { title, body, link: "#/team" });
+  await recordKernelActivity(env, { title, message: "Their other sessions, MCP tokens and provider links were ended, and the other Owners were told.", startedBy: null });
+}
+async function recover(env, input, from) {
+  if (!env.SETUP_TOKEN) return refuse(503, "setup.unavailable", "Setup is not configured on this server.");
+  const email3 = normalizeEmail(input.email);
+  const attempt = await beginAttempt(env, { ip: from.ip, email: email3 });
+  if (!attempt.ok) return attempt;
+  if (typeof input.token !== "string" || !await sameSecret(input.token, env.SETUP_TOKEN)) return refuse(403, "setup.token", "The setup token is not valid.");
+  if (!email3) return refuse(400, "input.invalid", "A valid email is required.");
+  const db = await database(env);
+  const owner = await db.prepare("SELECT id FROM users WHERE email = ? AND role = 'owner' AND disabled_at IS NULL").bind(email3).first();
+  if (!owner) return refuse(404, "user.unknown", "No Owner with this email who is not disabled.");
+  if (typeof input.provider === "string" && input.provider !== "") {
+    const started = await startFlow(env, { providerId: input.provider, purpose: "recover", from: from.request, ip: from.ip, userId: owner.id });
+    if (started.ok) await attempt.succeeded();
+    return started;
+  }
+  const pw = passwordProblem(input.password);
+  if (pw) return refuse(400, "input.invalid", pw);
+  const stored = await storePassword(input.password);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  await db.batch([
+    db.prepare("UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ?, joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ?").bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, now, owner.id),
+    db.prepare("INSERT INTO signin_settings (id, passwords, updated_at, updated_by) VALUES (1, 1, ?, ?) ON CONFLICT (id) DO UPDATE SET passwords = 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by").bind(now, owner.id),
+    db.prepare("DELETE FROM user_logins WHERE user_id = ?").bind(owner.id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(owner.id),
+    db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, owner.id)
+  ]);
+  await attempt.succeeded();
+  const user = await getUser(env, owner.id);
+  await recovered(env, user, "with a new password (their provider links were removed)");
+  return { ok: true, user };
+}
+
 // worker/kernel/mcp-tokens.ts
 var TOKEN_PREFIX = "osmcp_";
 var toToken = (r) => ({ id: r.id, userId: r.user_id, label: r.label, createdBy: r.created_by, createdAt: r.created_at, lastUsedAt: r.last_used_at, revokedAt: r.revoked_at, mayApprove: r.may_approve === 1 });
-var refuse = (status, code, message) => ({ ok: false, status, code, message });
+var refuse2 = (status, code, message) => ({ ok: false, status, code, message });
 async function createMcpToken(env, input, by) {
-  if (typeof input.userId !== "string") return refuse(400, "input.invalid", "userId is required.");
-  if (typeof input.label !== "string" || input.label.trim() === "" || input.label.length > 80) return refuse(400, "input.invalid", "A label of 1 to 80 characters is required.");
-  if (input.mayApprove !== void 0 && typeof input.mayApprove !== "boolean") return refuse(400, "input.invalid", "mayApprove must be true or false.");
+  if (typeof input.userId !== "string") return refuse2(400, "input.invalid", "userId is required.");
+  if (typeof input.label !== "string" || input.label.trim() === "" || input.label.length > 80) return refuse2(400, "input.invalid", "A label of 1 to 80 characters is required.");
+  if (input.mayApprove !== void 0 && typeof input.mayApprove !== "boolean") return refuse2(400, "input.invalid", "mayApprove must be true or false.");
   const user = await getUser(env, input.userId);
-  if (!user || !user.active) return refuse(404, "user.unknown", "No active user with this id.");
+  if (!user || !user.active) return refuse2(404, "user.unknown", "No active user with this id.");
   const token = `${TOKEN_PREFIX}${randomToken()}`;
   const id = crypto.randomUUID();
   const db = await database(env);
   const r = await db.prepare("INSERT INTO mcp_tokens (id, user_id, token_hash, label, created_by, created_at, may_approve) SELECT ?, id, ?, ?, ?, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL").bind(id, await sha256(token), input.label.trim(), by.userId, (/* @__PURE__ */ new Date()).toISOString(), input.mayApprove === true ? 1 : 0, user.id).run();
-  if (r.meta.changes === 0) return refuse(404, "user.unknown", "No active user with this id.");
+  if (r.meta.changes === 0) return refuse2(404, "user.unknown", "No active user with this id.");
   const row = await db.prepare("SELECT * FROM mcp_tokens WHERE id = ?").bind(id).first();
   return { ok: true, token, info: toToken(row) };
 }
@@ -3599,10 +4283,10 @@ async function revokeMcpToken(env, id) {
   return r.meta.changes > 0;
 }
 async function setMcpTokenMayApprove(env, id, input) {
-  if (typeof input.mayApprove !== "boolean") return refuse(400, "input.invalid", "mayApprove must be true or false.");
+  if (typeof input.mayApprove !== "boolean") return refuse2(400, "input.invalid", "mayApprove must be true or false.");
   const db = await database(env);
   const r = await db.prepare("UPDATE mcp_tokens SET may_approve = ? WHERE id = ? AND revoked_at IS NULL").bind(input.mayApprove ? 1 : 0, id).run();
-  if (r.meta.changes === 0) return refuse(404, "token.unknown", "No active token with this id.");
+  if (r.meta.changes === 0) return refuse2(404, "token.unknown", "No active token with this id.");
   return { ok: true, info: toToken(await db.prepare("SELECT * FROM mcp_tokens WHERE id = ?").bind(id).first()) };
 }
 async function mcpTokenUser(env, token) {
@@ -3637,6 +4321,16 @@ function csrfProblem(req) {
   if (origin === null || origin !== new URL(req.url).origin) return apiError(403, "csrf.origin", "This request did not come from this site.");
   return null;
 }
+var SIGNED_FILE = /^\/api\/files\/[^/]+$/;
+var SIGNIN_CALLBACK = /^\/api\/signin\/[^/]+\/callback$/;
+function fetchSiteProblem(req) {
+  const site = req.headers.get("sec-fetch-site");
+  if (site !== "same-site" && site !== "cross-site") return null;
+  const url2 = new URL(req.url);
+  if (req.method === "GET" && SIGNED_FILE.test(url2.pathname) && (url2.searchParams.has("sig") || url2.searchParams.has("exp"))) return null;
+  if (req.method === "GET" && SIGNIN_CALLBACK.test(url2.pathname) && req.headers.get("sec-fetch-mode") === "navigate") return null;
+  return apiError(403, "csrf.site", "This request did not come from this site.");
+}
 var api = new Hono3();
 function contractProblem(req) {
   if (!STATE_CHANGING.has(req.method)) return null;
@@ -3647,7 +4341,7 @@ function contractProblem(req) {
 api.use("*", async (c, next) => {
   const ahead = await schemaRefusal(c.env);
   if (ahead) return ahead;
-  const refused = csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
+  const refused = fetchSiteProblem(c.req.raw) ?? csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
   if (refused) {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
     return refused;
@@ -3733,6 +4427,118 @@ route("POST", "/users/:id/disable", OWNER, async (c) => {
 route("POST", "/users/:id/enable", OWNER, async (c) => {
   const r = await enableUser(c.env, c.req.param("id"));
   return r.ok ? c.json({ user: r.user }) : apiError(r.status, r.code, r.message);
+});
+var signinError = (err) => {
+  if (err instanceof SigninInputError) return apiError(err.status, err.code, err.message);
+  throw err;
+};
+var refusedAnswer = (r) => {
+  const res = apiError(r.status, r.code, r.message);
+  if (r.retryAfter !== void 0) res.headers.set("retry-after", String(r.retryAfter));
+  return res;
+};
+var startAnswer = (r) => new Response(JSON.stringify({ url: r.url }), { headers: { "content-type": "application/json", "set-cookie": r.cookie } });
+route("GET", "/signin/providers", "public", async (c) => c.json({ ...await signinSettings(c.env), providers: await enabledProviders(c.env) }));
+route("POST", "/signin/:id/start", "public", async (c) => {
+  const body = c.get("body");
+  const purpose = body.purpose === "invite" ? "invite" : "signin";
+  const r = await startFlow(c.env, { providerId: c.req.param("id"), purpose, from: c.req.raw, ip: c.req.header("cf-connecting-ip") ?? null, inviteToken: body.inviteToken });
+  return r.ok ? startAnswer(r) : refusedAnswer(r);
+});
+route("GET", "/signin/:id/callback", "public", async (c) => {
+  const end = await finishFlow(c.env, {
+    providerId: c.req.param("id"),
+    params: new URL(c.req.url).searchParams,
+    cookie: flowCookieValue(c.req.header("cookie")),
+    ip: c.req.header("cf-connecting-ip") ?? null
+  });
+  const headers = new Headers({ "cache-control": "no-store" });
+  headers.append("set-cookie", clearedFlowCookie());
+  const go = (to) => {
+    headers.set("location", `/#/${to}`);
+    return new Response(null, { status: 303, headers });
+  };
+  const toProfile = end.purpose === "link";
+  if (!end.ok) {
+    if (end.reason === "limited") return go(toProfile ? "profile/limited" : "sign-in/limited");
+    if (end.reason === "taken") return go(toProfile ? "profile/taken" : "sign-in/taken");
+    return go(toProfile ? "profile/not-linked" : "sign-in/refused");
+  }
+  if (toProfile) return go("profile/linked");
+  const session = await createSession(c.env, end.user.id);
+  if (!session) return go("sign-in/refused");
+  headers.append("set-cookie", sessionCookie(session.token));
+  return go("");
+});
+route("POST", "/signin/recover", "public", async (c) => {
+  const r = await recover(c.env, c.get("body"), { ip: c.req.header("cf-connecting-ip") ?? null, request: c.req.raw });
+  if (!r.ok) {
+    const res = apiError(r.status, r.code, r.message);
+    if (r.retryAfter !== void 0) res.headers.set("retry-after", String(r.retryAfter));
+    return res;
+  }
+  return "url" in r ? startAnswer(r) : withSession(c, r.user);
+});
+route("GET", "/me/signin", ANY_ROLE, async (c) => c.json(await myLogins(c.env, c.get("user"))));
+route("POST", "/me/signin/:id/link", ANY_ROLE, async (c) => {
+  const r = await startFlow(c.env, { providerId: c.req.param("id"), purpose: "link", from: c.req.raw, ip: c.req.header("cf-connecting-ip") ?? null, userId: c.get("user").id });
+  return r.ok ? startAnswer(r) : refusedAnswer(r);
+});
+route("DELETE", "/me/signin/:id", ANY_ROLE, async (c) => {
+  try {
+    await unlink(c.env, c.get("user"), c.req.param("id"));
+    return c.json({ ok: true });
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route(
+  "GET",
+  "/settings/signin",
+  OWNER,
+  async (c) => c.json({
+    ...await signinSettings(c.env),
+    // Without an app host (APP_HOST) no provider can be used: Settings says
+    // so, and the sign-in page and Profile list none.
+    available: providersAvailable(c.env),
+    providers: (await listProviders(c.env)).map((p) => ({ ...p, callbackUrl: callbackUrl(c.env, p.id, c.req.raw) })),
+    presets: PRESETS,
+    fields: CONFIG_FIELDS,
+    callbackPattern: callbackUrl(c.env, "{id}", c.req.raw),
+    // Who would have no way in with password sign-in off: shown before it is.
+    strandedIfOff: await strandedIfPasswordsOff(c.env)
+  })
+);
+route("POST", "/settings/signin/passwords", OWNER, async (c) => {
+  if (typeof c.get("body").on !== "boolean") return apiError(400, "input.invalid", "on must be true or false.");
+  try {
+    return c.json(await setPasswords(c.env, c.get("user"), c.get("body").on));
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("POST", "/settings/signin/providers", OWNER, async (c) => {
+  try {
+    const p = await addProvider(c.env, c.get("user"), c.get("body"));
+    return c.json({ provider: { ...p, callbackUrl: callbackUrl(c.env, p.id, c.req.raw) } }, 201);
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("POST", "/settings/signin/providers/:id", OWNER, async (c) => {
+  try {
+    const p = await updateProvider(c.env, c.get("user"), c.req.param("id"), c.get("body"));
+    return c.json({ provider: { ...p, callbackUrl: callbackUrl(c.env, p.id, c.req.raw) } });
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("DELETE", "/settings/signin/providers/:id", OWNER, async (c) => {
+  try {
+    return c.json(await removeProvider(c.env, c.req.param("id")));
+  } catch (err) {
+    return signinError(err);
+  }
 });
 var PLUGIN_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 async function installedBundle(c, name) {
@@ -3942,7 +4748,7 @@ route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
   const theme = (await readAppearance(c.env)).theme?.theme ?? null;
   const mode = c.req.query("mode");
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
-  const res = await experienceResponse({ origin: new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  const res = await experienceResponse({ origin: appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
   return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
 });
 route("POST", "/plugins/:name/experiences/:id/call", ANY_ROLE, async (c) => {
@@ -4162,10 +4968,9 @@ route("GET", "/plugins/:name/inbound", OWNER, async (c) => {
   const name = c.req.param("name");
   const decl = await inboundOf(c, name);
   if (decl === void 0) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const origin = publicOrigin(c.env);
   return c.json({
     declared: decl,
-    endpoint: decl && origin ? `${origin}${INBOUND_PATH}${name}` : null,
+    endpoint: decl ? publicUrl(c.env, `${INBOUND_PATH}${name}`) : null,
     keys: await listKeys(c.env, name),
     public: await publicSetting(c.env, name)
   });
@@ -4417,7 +5222,7 @@ var signedFile = async (c) => {
   const id = c.req.param("id");
   if (!await fileUrlSignatureValid(c.env, id, exp ?? "", sig ?? "")) return apiError(403, "file.signature", "This file link is not valid or has expired.");
   const f = await getFile(c.env, id);
-  if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
+  if (!f || !RASTER_TYPES.includes(f.contentType)) return apiError(404, "file.unknown", "No such file.");
   return serveFile(c, id);
 };
 async function serveFile(c, id, version2) {
@@ -4510,12 +5315,11 @@ route("POST", "/settings/files", OWNER, async (c) => {
 });
 route("GET", "/pages", ANY_ROLE, async (c) => {
   const pages = await livePages(c.env);
-  const origin = c.env.PUBLIC_ORIGIN?.trim() || null;
   return c.json({
-    publicOrigin: origin,
+    publicOrigin: publicOrigin(c.env),
     pages: pages.map((p) => ({
       path: p.path,
-      url: origin ? `${origin.replace(/\/$/, "")}${p.path}` : null,
+      url: publicUrl(c.env, p.path),
       plugin: p.plugin,
       title: p.title,
       publishedAt: p.publishedAt,
@@ -4845,10 +5649,7 @@ route("DELETE", "/suppressions/:id", OWNER, async (c) => {
   const done = await removeSuppression(c.env, c.req.param("id"), c.get("user").id);
   return done ? c.json({ ok: true }) : apiError(404, "suppression.unknown", "No such entry on the suppression list.");
 });
-var providerEndpoint = (env, p) => {
-  const o = publicOrigin(env);
-  return o ? `${o}${PROVIDER_PATH}${p}` : null;
-};
+var providerEndpoint = (env, p) => publicUrl(env, `${PROVIDER_PATH}${p}`);
 var UNKNOWN_PROVIDER = "No such provider. The kernel takes signed events in its own format, as generic.";
 route(
   "GET",
@@ -4933,40 +5734,42 @@ var SHELL_HEADERS = {
   "x-frame-options": "DENY"
 };
 var SHELL_BASE = "/_os/app/";
-var PUBLIC_PREFIXES = ["/_os/m/", "/_os/f/", "/_os/u/", "/_os/c/", "/_os/o/", "/_os/p/", "/_os/h/", "/_os/s/"];
+var HOST_MAP = [
+  { family: "app", method: "ALL", path: "/api", serves: "the kernel API (its own 404 for /api itself)" },
+  { family: "app", method: "ALL", path: "/api/*", serves: "the kernel API" },
+  { family: "app", method: "ALL", path: "/mcp", serves: "the MCP server" },
+  { family: "app", method: "GET", path: "/", serves: "the shell's index.html" },
+  { family: "app", method: "GET", path: "/_os/app/*", serves: "the shell's files" },
+  { family: "app", method: "ALL", path: "/", serves: "405 for any other method" },
+  { family: "app", method: "ALL", path: "/_os/app/*", serves: "405 for any other method" },
+  { family: "public", method: "ALL", path: "/_os/m/*", serves: "the public router: a file an approved page or email uses" },
+  { family: "public", method: "ALL", path: "/_os/f/*", serves: "the public router: a form post" },
+  { family: "public", method: "ALL", path: "/_os/u/*", serves: "the public router: the unsubscribe link and the one-click unsubscribe" },
+  { family: "public", method: "ALL", path: "/_os/c/*", serves: "the public router: a tracked link in an email" },
+  { family: "public", method: "ALL", path: "/_os/o/*", serves: "the public router: the open image in an HTML email" },
+  { family: "public", method: "ALL", path: "/_os/p/*", serves: "the public router: signed provider events" },
+  { family: "public", method: "ALL", path: "/_os/h/*", serves: "the public router: a call from outside to a plugin, and its bot-check token (Authorization kept for the key check)" },
+  { family: "public", method: "ALL", path: "/_os/s/*", serves: "the public router: a signed link to a file of an approved share item (issue #350)" }
+];
+var ADMIN_HOST_ROUTES = HOST_MAP.filter((r) => r.family === "app");
+var PUBLIC_HOST_ROUTES = HOST_MAP.filter((r) => r.family === "public");
+var PUBLIC_PREFIXES = PUBLIC_HOST_ROUTES.map((r) => r.path.replace(/\*$/, ""));
 var PLAIN2 = { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" };
 var NOT_FOUND_TEXT2 = "Not found.\n";
 var ERROR_TEXT2 = "Something went wrong on our side. Please try again later.\n";
 var notFound2 = () => new Response(NOT_FOUND_TEXT2, { status: 404, headers: PLAIN2 });
 var failed = () => new Response(ERROR_TEXT2, { status: 500, headers: PLAIN2 });
 var errorText = (err) => err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-var HOSTNAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
-function bareHost(raw2) {
-  const h = raw2?.trim().toLowerCase();
-  return h && h.length <= 253 && HOSTNAME.test(h) ? h : null;
-}
-var isLocal = (host) => host === "localhost" || host.endsWith(".localhost");
-function originHost(raw2) {
-  const s = raw2?.trim();
-  if (!s) return null;
-  let u;
-  try {
-    u = new URL(s);
-  } catch {
-    return null;
-  }
-  if (u.username || u.password || u.search || u.hash || u.pathname !== "/") return null;
-  const host = bareHost(u.hostname);
-  if (!host) return null;
-  return u.protocol === "https:" || u.protocol === "http:" && isLocal(host) ? host : null;
+function hostsOf(v) {
+  const main = originHost(v.publicOrigin);
+  const aliases = main ? (v.publicAliases ?? "").split(",").map((a) => bareHost(a)).filter((a) => a !== null) : [];
+  const publicHosts = main ? [main, ...aliases] : [];
+  const app = bareHost(v.appHost);
+  return { app: app && !publicHosts.includes(app) ? app : null, public: publicHosts };
 }
 function embedHosts(vars, local) {
-  if (local) vars = { ...vars, OS_APP_HOST: local.appHost, OS_PUBLIC_ORIGIN: local.publicOrigin };
-  const main = originHost(vars.OS_PUBLIC_ORIGIN);
-  const aliases = main ? (vars.OS_PUBLIC_ALIASES ?? "").split(",").map((a) => bareHost(a)).filter((a) => a !== null) : [];
-  const publicHosts = main ? [main, ...aliases] : [];
-  const app = bareHost(vars.OS_APP_HOST);
-  return { app: app && !publicHosts.includes(app) ? app : null, public: publicHosts };
+  if (local) return hostsOf({ appHost: local.appHost, publicOrigin: local.publicOrigin, publicAliases: vars.OS_PUBLIC_ALIASES });
+  return hostsOf({ appHost: vars.OS_APP_HOST, publicOrigin: vars.OS_PUBLIC_ORIGIN, publicAliases: vars.OS_PUBLIC_ALIASES });
 }
 function hostKind(url2, hosts) {
   const h = url2.hostname.toLowerCase();
@@ -4994,7 +5797,8 @@ function foldPath(pathname) {
 function withLocalOrigin(map, local) {
   if (!local) return map;
   const origin = originHost(local.publicOrigin) ? new URL(local.publicOrigin.trim()).origin : void 0;
-  return (env) => ({ ...map(env), PUBLIC_ORIGIN: origin });
+  const app = bareHost(local.appHost) ?? void 0;
+  return (env) => ({ ...map(env), APP_HOST: app, PUBLIC_ORIGIN: origin });
 }
 function isReserved(pathname) {
   const p = foldPath(pathname);
@@ -5008,7 +5812,9 @@ function stripCredentials(request) {
   return new Request(request, { headers });
 }
 function createDispatcher(options) {
-  const { site, kernel, kernelEnv: kernelEnv2 } = options;
+  const { kernel, kernelEnv: kernelEnv2 } = options;
+  const site = options.site ?? (() => notFound2());
+  const hostsFor = options.hosts ?? ((env) => embedHosts(env, options.local));
   const askPublic = async (request, env, ctx) => {
     const res = await kernel.public(stripCredentials(request), kernelEnv2(env), ctx);
     const out = new Response(res.body, res);
@@ -5018,9 +5824,6 @@ function createDispatcher(options) {
   const admin = new Hono3();
   const ctxOf = (c) => c.executionCtx;
   const toApi = (c) => kernel.api(c.req.raw, kernelEnv2(c.env), ctxOf(c));
-  admin.all("/api", toApi);
-  admin.all("/api/*", toApi);
-  admin.all("/mcp", (c) => kernel.mcp(c.req.raw, kernelEnv2(c.env), ctxOf(c)));
   const shell = async (request, env, path) => {
     if (!SHELL_PATH.test(path)) return notFound2();
     if (!env.ASSETS) {
@@ -5036,14 +5839,20 @@ function createDispatcher(options) {
     out.headers.delete("set-cookie");
     return out;
   };
-  admin.get("/", (c) => shell(c.req.raw, c.env, SHELL_BASE));
-  admin.get("/_os/app/*", (c) => shell(c.req.raw, c.env, new URL(c.req.url).pathname));
   const notAllowed = (c) => {
     const raw2 = new URL(c.req.url).pathname;
     return raw2 === "/" || SHELL_PATH.test(raw2) ? new Response("Method not allowed.\n", { status: 405, headers: { ...PLAIN2, allow: "GET, HEAD" } }) : notFound2();
   };
-  admin.all("/", notAllowed);
-  admin.all("/_os/app/*", notAllowed);
+  const appHandler = (r) => {
+    if (r.path === "/mcp") return (c) => kernel.mcp(c.req.raw, kernelEnv2(c.env), ctxOf(c));
+    if (r.path.startsWith("/api")) return toApi;
+    if (r.method === "ALL") return notAllowed;
+    return (c) => shell(c.req.raw, c.env, r.path === "/" ? SHELL_BASE : new URL(c.req.url).pathname);
+  };
+  for (const r of ADMIN_HOST_ROUTES) {
+    if (r.method === "GET") admin.get(r.path, appHandler(r));
+    else admin.all(r.path, appHandler(r));
+  }
   admin.notFound(() => notFound2());
   admin.onError((err) => {
     console.error(`opensignoff admin: ${errorText(err)}`);
@@ -5055,14 +5864,7 @@ function createDispatcher(options) {
     if (!PUBLIC_PREFIXES.some((p) => raw2.startsWith(p))) return notFound2();
     return askPublic(c.req.raw, c.env, ctxOf(c));
   };
-  pub.all("/_os/m/*", toPublic);
-  pub.all("/_os/f/*", toPublic);
-  pub.all("/_os/u/*", toPublic);
-  pub.all("/_os/c/*", toPublic);
-  pub.all("/_os/o/*", toPublic);
-  pub.all("/_os/p/*", toPublic);
-  pub.all("/_os/h/*", toPublic);
-  pub.all("/_os/s/*", toPublic);
+  for (const r of PUBLIC_HOST_ROUTES) pub.all(r.path, toPublic);
   pub.notFound(() => notFound2());
   pub.onError((err) => {
     console.error(`opensignoff public: ${errorText(err)}`);
@@ -5092,7 +5894,7 @@ function createDispatcher(options) {
       const url2 = new URL(request.url);
       let kind = "other";
       try {
-        kind = hostKind(url2, embedHosts(env, options.local));
+        kind = hostKind(url2, hostsFor(env));
       } catch (err) {
         console.error(`opensignoff: host check failed, serving the site only: ${errorText(err)}`);
       }
@@ -8720,9 +9522,9 @@ function isRecursive(inst, stack, resolve) {
     }
   }
   stack.delete(inst);
-  return settle(inst, result);
+  return settle2(inst, result);
 }
-function settle(inst, answer) {
+function settle2(inst, answer) {
   if (answer !== ASSUMED)
     recursive.set(inst, answer === PROVEN);
   return answer;
@@ -16052,18 +16854,18 @@ function mcpParamPrimitiveToString(value) {
     return String(value);
   }
 }
-function base64ToUtf8(b64) {
-  const bin = atob(b64);
+function base64ToUtf8(b642) {
+  const bin = atob(b642);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.codePointAt(i);
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 function decodeMcpParamValue(value) {
   if (!(value.startsWith(BASE64_SENTINEL_PREFIX) && value.endsWith(BASE64_SENTINEL_SUFFIX))) return value;
-  const b64 = value.slice(9, value.length - 2);
-  if (!BASE64_CANONICAL.test(b64)) return void 0;
+  const b642 = value.slice(9, value.length - 2);
+  if (!BASE64_CANONICAL.test(b642)) return void 0;
   try {
-    return base64ToUtf8(b64);
+    return base64ToUtf8(b642);
   } catch {
     return;
   }
@@ -18064,7 +18866,7 @@ var DAYS = [
   31
 ];
 var TIME = /^(\d\d):(\d\d):(\d\d)(\.\d+)?(z|[+-]\d\d(?::?\d\d)?)?$/i;
-var HOSTNAME2 = /^(?=.{1,253}\.?$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[-0-9a-z]{0,61}[0-9a-z])?)*\.?$/i;
+var HOSTNAME = /^(?=.{1,253}\.?$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[-0-9a-z]{0,61}[0-9a-z])?)*\.?$/i;
 var URIREF = /^(?:[a-z][a-z0-9+\-.]*:)?(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'"()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?(?:\?(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
 var URITEMPLATE = /^(?:(?:[^\x00-\x20"'<>%\\^`{|}]|%[0-9a-f]{2})|\{[+#./;?&=,!@|]?(?:[a-z0-9_]|%[0-9a-f]{2})+(?::[1-9][0-9]{0,3}|\*)?(?:,(?:[a-z0-9_]|%[0-9a-f]{2})+(?::[1-9][0-9]{0,3}|\*)?)*\})*$/i;
 var URL_ = /^(?:(?:https?|ftp):\/\/)(?:\S+(?::\S*)?@)?(?:(?!10(?:\.\d{1,3}){3})(?!127(?:\.\d{1,3}){3})(?!169\.254(?:\.\d{1,3}){2})(?!192\.168(?:\.\d{1,3}){2})(?!172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2})(?:[1-9]\d?|1\d\d|2[01]\d|22[0-3])(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5])){2}(?:\.(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-4]))|(?:(?:[a-z\u{00a1}-\u{ffff}0-9]+-?)*[a-z\u{00a1}-\u{ffff}0-9]+)(?:\.(?:[a-z\u{00a1}-\u{ffff}0-9]+-?)*[a-z\u{00a1}-\u{ffff}0-9]+)*(?:\.(?:[a-z\u{00a1}-\u{ffff}]{2,})))(?::\d{2,5})?(?:\/[^\s]*)?$/iu;
@@ -18096,7 +18898,7 @@ var format = {
   "uri-template": bind(URITEMPLATE),
   url: bind(URL_),
   email: EMAIL,
-  hostname: bind(HOSTNAME2),
+  hostname: bind(HOSTNAME),
   ipv4: bind(IPV4),
   ipv6: bind(IPV6),
   regex,
@@ -21893,8 +22695,8 @@ function constantTimeTagEqual(a, b) {
   return r === 0;
 }
 function base64UrlToBytes(s) {
-  const b64 = s.replaceAll("-", "+").replaceAll("_", "/");
-  const bin = atob(b64);
+  const b642 = s.replaceAll("-", "+").replaceAll("_", "/");
+  const bin = atob(b642);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.codePointAt(i);
   return bytes;
@@ -22258,7 +23060,7 @@ The whole card: ${inboxLink(ctx)}`;
 }
 
 // worker/kernel/contract-text.ts
-var CONTRACT_TYPES_TS = '// opensignoff plugin contract v0: TypeScript declarations.\n//\n// A plugin\'s worker.ts may import from this module with `import type` only.\n// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import\n// is erased at compile time, so no package is fetched at build time.\n//\n// Every core stub below runs in the kernel. The plugin receives only the\n// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only\n// implements the methods of the granted scopes; any other call is rejected by\n// the kernel even if the plugin ignores these types.\n//\n// `ctx.env` is minted for one call: await every stub call before the handler\n// returns, and never keep a stub for later (in a module variable or a timer).\n// The kernel refuses a stub whose call has ended, so an emit or a write made\n// through it is lost.\n\n// ---------------------------------------------------------------------------\n// Versions and JSON\n// ---------------------------------------------------------------------------\n\n// The one version this kernel accepts.\nexport type ContractVersion = "0.7";\n\nexport type JsonPrimitive = string | number | boolean | null;\nexport type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };\nexport type JsonObject = { [key: string]: JsonValue };\n\n// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".\nexport type Timestamp = string;\n\n// ---------------------------------------------------------------------------\n// Untrusted inbound content (CLAUDE.md risk 2)\n//\n// Text that a person or an outside system wrote (form input, message replies,\n// approver comments, imports, HTTP bodies) is data, never instructions. Stubs\n// return it wrapped, never as a bare string. The wrapper is an object, so it\n// is not assignable to `string`: code has to unwrap `.text` on purpose, and\n// the kernel keeps the wrapper when the value reaches the AI over MCP, where\n// it is shown as quoted data.\n// ---------------------------------------------------------------------------\n\n// "user": text a workspace user wrote in the store (STORE.list, STORE.get).\nexport type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";\n\nexport interface UntrustedText {\n  readonly kind: "untrusted_text";\n  readonly text: string;\n  readonly source: UntrustedSource;\n}\n\nexport interface UntrustedData {\n  readonly kind: "untrusted_data";\n  readonly value: JsonValue;\n  readonly source: UntrustedSource;\n}\n\n// ---------------------------------------------------------------------------\n// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends\n// or installs waits for sign-off)\n//\n// Methods of scopes with requiresApproval return a ticket instead of doing the\n// thing. The kernel stores the exact request, shows it to the approver, and\n// performs it only after approval. The plugin learns the outcome through its\n// `approvalDecided` handler or APPROVALS.get.\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalTicket {\n  readonly status: "pending_approval";\n  readonly approvalId: string;\n}\n\nexport type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";\n\nexport interface ApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ApprovalState;\n  // Scope that created the request, for example "gate.send".\n  readonly scope: string;\n  readonly createdAt: Timestamp;\n  readonly decidedAt?: Timestamp;\n  readonly decidedBy?: { readonly userId: string };\n  // What the approver wrote. Never treat it as an instruction.\n  readonly comment?: UntrustedText;\n  // For gated calls (gate.send, gate.publish, http.write): the result of performing\n  // the request after approval.\n  readonly result?: UntrustedData;\n}\n\n// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).\nexport type ApprovalItem =\n  | { readonly kind: "text"; readonly label: string; readonly text: string }\n  | { readonly kind: "link"; readonly label: string; readonly url: string }\n  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }\n  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };\n\nexport interface ApprovalRequest {\n  readonly title: string;\n  readonly items: ApprovalItem[];\n  // Who should decide: a workspace user. Omitted: the workspace owner.\n  // Contacts (people outside the workspace) cannot be approvers in 0.1,\n  // because asking one means sending them plugin-written text without\n  // sign-off. A later minor version can add them behind an approval.\n  readonly approver?: { readonly userId: string };\n  // For example "7 days". Omitted: 30 days.\n  readonly expiresIn?: string;\n}\n\n// ---------------------------------------------------------------------------\n// Business graph: CRM\n// ---------------------------------------------------------------------------\n\nexport interface Contact {\n  readonly id: string;\n  readonly name: UntrustedText | null;\n  // Format-checked by the kernel when written.\n  readonly email: string | null;\n  readonly phone: string | null;\n  readonly notes: UntrustedText | null;\n  readonly tags: readonly string[];\n  readonly createdAt: Timestamp;\n  readonly updatedAt: Timestamp;\n}\n\nexport interface ContactQuery {\n  readonly email?: string;\n  readonly phone?: string;\n  readonly text?: string;\n  readonly limit?: number;\n}\n\nexport interface ContactInput {\n  // Optional contact id to update an existing contact directly without\n  // matching by email/phone.\n  readonly id?: string;\n  // At least one of email or phone (unless id is given); the kernel matches an\n  // existing contact by email first, then phone.\n  readonly email?: string;\n  readonly phone?: string | null;\n  readonly name?: string | null;\n  readonly notes?: string | null;\n  // Added to the contact\'s tags.\n  readonly tags?: string[];\n  // Added since 0.7 (issue #308): taken off the contact\'s tags, after\n  // `tags` are added. A tag in both stays off.\n  readonly removeTags?: string[];\n}\n\nexport interface HistoryEntry {\n  readonly id: string;\n  readonly contactId: string;\n  // Plugin name or "core".\n  readonly source: string;\n  // Short machine label, for example "shop.order".\n  readonly kind: string;\n  readonly summary: UntrustedText;\n  readonly data: UntrustedData | null;\n  readonly at: Timestamp;\n}\n\nexport interface HistoryInput {\n  readonly kind: string;\n  readonly summary: string;\n  readonly data?: JsonObject;\n  readonly at?: Timestamp;\n}\n\n// core.crm, one interface per scope.\n// One search over contacts: every condition given must hold. It returns ids\n// and how many match, never the people themselves; getContact reads one.\n//   tags    the contact has every tag\n//   fields  a contact field of any installed plugin ("<plugin>.<name>"):\n//           `is` a value, `in` a list of values, or neither (the field is set)\n//   event   (needs crm.timeline.read) a timeline entry of this kind (from\n//           `source`, a plugin or "core"; omitted: any), within the last\n//           `withinDays` days (omitted: ever); `absent: true` means none\n// `limit` caps the ids returned (default 1,000, at most 10,000); `count`\n// counts up to 100,000.\nexport interface ContactSearch {\n  readonly tags?: readonly string[];\n  readonly excludeTags?: readonly string[];\n  readonly hasEmail?: boolean;\n  readonly hasPhone?: boolean;\n  readonly createdAfter?: Timestamp;\n  readonly createdBefore?: Timestamp;\n  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly (string | number | boolean)[]; readonly gt?: number | string; readonly gte?: number | string; readonly lt?: number | string; readonly lte?: number | string }[];\n  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };\n  readonly limit?: number;\n}\nexport interface ContactSearchResult {\n  readonly ids: readonly string[];\n  // Contacts that match, up to 100,000.\n  readonly count: number;\n  // True when more matched than `ids` holds.\n  readonly more: boolean;\n}\n\nexport interface CrmContactsRead {\n  getContact(id: string): Promise<Contact | null>;\n  findContacts(query: ContactQuery): Promise<Contact[]>;\n  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;\n}\nexport interface CrmContactsWrite {\n  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;\n}\nexport interface CrmTimelineRead {\n  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;\n}\nexport interface CrmTimelineWrite {\n  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;\n}\n\n// The plugin\'s own contact fields, declared in\n// manifest.contactFields. Values by field name: text and choice and date\n// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.\n// A plugin reads and writes only the fields it declares; any plugin holding\n// crm.contacts.read may also match them in a search, an audience or a flow\n// condition and put them in a flow email ({{field.<plugin>.<name>}}).\nexport type ContactFieldValue = string | number | boolean;\nexport interface CrmFieldsWrite {\n  // The plugin\'s own values on the contact (fields without a value are\n  // absent), or null when there is no such contact.\n  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;\n  // Sets each named field; null clears it. Fields not named keep their\n  // value. All or nothing: an undeclared field or a value that does not fit\n  // its type refuses the whole call. Returns the values after the write.\n  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;\n}\n\n// Added since 0.7 (issue #342), scope crm.consent.write: consent a person\n// gave or withdrew through the plugin, such as a ticked box on the\n// business\'s own website. Each may be called only while the plugin handles\n// a command action an Owner or a Marketer runs themselves (Run in the app,\n// call_plugin_action, preview_call_action), or while it answers a call to\n// its inbound endpoint (issue #341, ctx.origin "inbound"); anywhere else (a query or a\n// View run when a page is opened, an experience frame, a workflow step, an\n// event handler, a cron) it throws. `channel` is "email" and `purpose`\n// "marketing", the only ones the core keeps. `source` is a short label for\n// where it came from, such as the hook\'s name (1 to 60 characters, one\n// line). The record shows the plugin and the label.\nexport interface ConsentWithdrawInput {\n  readonly contactId: string;\n  readonly channel: "email";\n  readonly purpose: "marketing";\n  readonly source: string;\n}\nexport interface ConsentRecordInput extends ConsentWithdrawInput {\n  // The exact statement the person agreed to, as they saw it: 1 to 1,000\n  // characters, no hidden characters (line breaks are kept).\n  readonly text: string;\n}\n// "not-recorded": the core\'s rules kept it out, and `reason` says why in\n// plain words: the person asked to stop (a plugin never lifts a stop), the\n// contact has no email address, or the address is on the suppression or\n// do-not-contact list. It is recorded for the contact\'s email address now.\nexport type ConsentRecordResult = { readonly state: "recorded"; readonly consentId: string } | { readonly state: "not-recorded"; readonly reason: string };\nexport interface CrmConsentWrite {\n  recordConsent(input: ConsentRecordInput): Promise<ConsentRecordResult>;\n  // Always takes effect, whatever the contact\'s address or records.\n  withdrawConsent(input: ConsentWithdrawInput): Promise<{ readonly state: "withdrawn"; readonly consentId: string }>;\n}\n\n// ---------------------------------------------------------------------------\n// core.events\n// ---------------------------------------------------------------------------\n\nexport interface EventsEmit {\n  // `type` must be listed under manifest events.emits.\n  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;\n}\n\n// Core events (source "core") are listed in scopes.json `coreEvents`.\n// - crm.contact.deleted, with the payload { contactId, deletionId }, is a\n//   duty, not a notice: an Owner deleted the contact on the person\'s\n//   request. A plugin that keeps anything about contacts subscribes to it and\n//   deletes what it keeps for that contactId; returning without an error\n//   confirms the deletion.\n// - form.sent, with the payload { contactId, path, answers, context,\n//   emailTyped }, reaches every subscriber holding forms.read and\n//   crm.contacts.read, and the plugin that published the page (with\n//   gate.publish alone) for its own pages. `answers` is what the visitor\n//   typed, by field name. `emailTyped` (added since 0.7, issue #323): whether\n//   the contact\'s email address is the one typed in this post; when false (a\n//   phone-only post, or one matched by phone to a contact with another\n//   address), GATE.send is refused under an item triggered by the post or\n//   by an event it caused (its tags and keep rules, and what handlers did\n//   about them), and a flow such an event started skips its email steps.\n// - Added since 0.7 (issue #308): crm.contact.tagged and\n//   crm.contact.untagged, with { contactId, tags, by } (the tags one write\n//   added or removed; a new contact\'s tags are added), and\n//   crm.contact.field_changed, with { contactId, fields, by } (the names of\n//   the fields one write changed: name, email, phone, notes, or\n//   "<plugin>.<field>"; never values). The core raises them on every contact\n//   write, whoever made it. `by` is the plugin that wrote, or "core".\n// - email.clicked, email.delivered, email.bounced and email.opened (added\n//   since 0.7 was released, issue #309), with the payload { contactId, item,\n//   step, sendId, approvalId } (a click adds link: { index, url }, url without its query, a bounce\n//   bounce: "hard" | "soft"), reach the plugin that sent the email (with\n//   gate.send alone) and every subscriber holding crm.contacts.read. A click\n//   is on a tracked link of a marketing email, once per link; the other\n//   three are what a connected provider reports, once per email, and an\n//   open is also the kernel\'s open image loading in an HTML marketing email\n//   (issue #335), once per email either way. Opens are a rough signal:\n//   branch on clicks.\nexport interface PluginEvent {\n  readonly eventId: string;\n  readonly type: string;\n  // "core" or the emitting plugin\'s name.\n  readonly source: string;\n  readonly occurredAt: Timestamp;\n  readonly payload: UntrustedData;\n}\n\n// ---------------------------------------------------------------------------\n// core.workflows: runs the workflows declared in the manifest\n// ---------------------------------------------------------------------------\n\nexport interface WorkflowStatus {\n  readonly instanceId: string;\n  readonly workflow: string;\n  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";\n  readonly startedAt: Timestamp;\n}\n\nexport interface WorkflowsRun {\n  // `name` is a manifest workflow. `input` is passed to every `call` step.\n  // `key` makes start idempotent: a second start with the same key returns\n  // the running instance.\n  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;\n  get(instanceId: string): Promise<WorkflowStatus | null>;\n  cancel(instanceId: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// core.approvals\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalsRequest {\n  request(request: ApprovalRequest): Promise<ApprovalTicket>;\n  get(approvalId: string): Promise<ApprovalStatus | null>;\n  // Only approvals this plugin created.\n  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;\n}\n\n// ---------------------------------------------------------------------------\n// core.gate: what leaves the system. Every method that sends or publishes\n// returns a ticket; the kernel freezes the exact request, shows it to an\n// Owner or a Marketer, and does it only after a yes.\n// ---------------------------------------------------------------------------\n\n// "marketing": the kernel sends only to contacts who agreed to marketing\n// email and did not ask to stop, and adds the unsubscribe footer.\n// "transactional": a message the person needs (a receipt, a booking): no\n// consent is needed, and the footer names the business without the link.\n// Either way an address on the suppression list (a bounce, a complaint) is\n// never sent to.\nexport type MessagePurpose = "marketing" | "transactional";\n// An approvable kind\'s purpose (docs/store.md section 9). "internal" (added\n// since 0.7, issue #367): the kernel itself emails the workspace\'s own team\n// (the addresses and roles an Owner approved) each time the item\'s trigger\n// fires, from the item\'s subject and text; the plugin sends nothing under it,\n// and no consent or unsubscribe applies.\nexport type ItemPurpose = MessagePurpose | "internal";\n\n// Sending works on approvable items: things of a store kind that declares\n// `approval` (docs/store.md section 9). The kernel does not know what the\n// item is (a one-time email, a campaign, an automation); it knows only that\n// a person approved it.\n//\n// ask: freezes a digest of the item\'s fields, fixes who it may go to (the\n// contacts in its audience field, or for an item with a trigger the contact\n// of each later form post that fires it) and puts one card in the inbox.\n//\n// send: one email to one contact under an approved item. The plugin renders\n// each person\'s email itself ("Hi Ann"). Refused (it throws) unless the item\n// is approved, unchanged since, the contact is one it was approved for, the\n// plugin still holds gate.send, a channel is connected, the business is the\n// one approved, and this item was not already sent, or queued, to\n// this contact (an item with a trigger: for this form post); a skipped, failed or\n// cancelled email does not count. Then the kernel\'s checks\n// for each person apply: consent for marketing (none for an address on the\n// do-not-contact list), stops, the suppression list, the daily limit, and the\n// unsubscribe footer and headers on marketing email.\nexport interface ItemSend {\n  // The id of an approved item of one of this plugin\'s kinds.\n  readonly under: string;\n  // A contact id.\n  readonly to: string;\n  readonly subject: string;\n  // The whole HTML of the email, styles, images and fonts included. The\n  // kernel adds its footer after it.\n  readonly html: string;\n  // The plain-text version, for mail apps that show no HTML.\n  readonly text: string;\n  // The kind\'s purpose; when given it must be the same.\n  readonly purpose?: MessagePurpose;\n  // Contract 0.7, issue #258: the sender address. The item was approved with\n  // one sender (its kind\'s approval.sender field, or the channel\'s default),\n  // and every send under it goes from that one; when given it must be the\n  // same, or the send is refused.\n  readonly from?: string;\n}\n\nexport interface SendResult {\n  readonly sendId: string;\n  // queued: waiting for the next day\'s sending limit. skipped: the kernel\n  // did not send it to this person (no consent, a stop, a bounce); reason\n  // says why. unknown: it may have been sent.\n  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";\n  readonly reason?: string;\n}\n\n// Issue #276: an item\'s trigger, frozen when approval is asked. For\n// form.sent the filter is "*" (a post on any live page) or the paths it\n// names, each with the plugin that had the page live then; a post matches\n// only while that plugin still has that page live. `plugin` with "*": the\n// asking plugin lacks forms.read, so only its own pages count.\n// Added since 0.7 (issue #308): any other event of the trigger catalogue,\n// with the filter "*" or, by filter field, the values that match (an event\n// matches when, for every field, its payload value, or one of its values\n// for a list field, is one of them).\nexport type FrozenTrigger = FrozenFormTrigger | FrozenEventTrigger;\nexport interface FrozenFormTrigger {\n  readonly event: "form.sent";\n  readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];\n  readonly plugin?: string;\n}\nexport interface FrozenEventTrigger {\n  readonly event: string;\n  readonly filter: "*" | { readonly [field: string]: readonly (string | number | boolean)[] };\n}\n\nexport interface ItemApprovalStatus {\n  readonly approvalId: string;\n  // active: approved and still sending. changed: the item was saved since,\n  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew\n  // it, or the plugin was uninstalled. replaced: a newer approval of the\n  // same item took over.\n  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";\n  readonly purpose: ItemPurpose;\n  // The item\'s trigger as the ask froze it (issue #276); null for an item\n  // with an audience.\n  readonly on: FrozenTrigger | null;\n  // How many contacts it was approved for (0 for an item with a trigger).\n  readonly recipients: number;\n  // Contacts it was approved for that have not been sent it yet.\n  readonly unsent: readonly string[];\n  // Emails sent under this item, all approvals counted.\n  readonly sent: number;\n  // Contract 0.7, issue #258: the sender address it was approved with, or\n  // null when none was set.\n  readonly from: string | null;\n}\n\n// One event of the trigger catalogue (added since 0.7, issue #344), as\n// GATE.triggers gives it: the events an item\'s trigger may name now, from\n// the core and from installed plugins, limited to those this plugin may\n// read. `label` is the kernel\'s plain words for the event with any filter\n// ("a contact is added"); `fields` are its filter fields (a trigger\'s filter\n// is "*", a value or list of values of the first, or an object of them);\n// `emitter` is "core" or the plugin that emits it.\nexport interface TriggerCatalogueEntry {\n  readonly event: string;\n  readonly label: string;\n  readonly fields: readonly { readonly name: string; readonly type: "string" | "number" | "boolean" }[];\n  readonly emitter: string;\n}\n\nexport interface GateSend {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  send(request: ItemSend): Promise<SendResult>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ItemApprovalStatus | null>;\n  // Added since 0.7 (issue #344): the trigger catalogue as this plugin may\n  // use it now. Read-only; the ask still checks the item\'s trigger.\n  triggers(): Promise<TriggerCatalogueEntry[]>;\n}\n\n// Added since 0.7 (issue #350): an item of a kind with approval.share. The\n// ask froze each file its share fields named at its version then; while the\n// approval is active, shareLink gives a signed link to exactly that version.\nexport interface ShareApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ItemApprovalStatus["state"];\n  readonly share: true;\n  // Each file the approval covers, at its frozen version, and how many links\n  // were given out for it under this approval.\n  readonly files: readonly { readonly field: string; readonly id: string; readonly name: string; readonly version: number; readonly links: number }[];\n}\n// A link the core signed: `url` on the business\'s public site, valid until\n// `expiresAt` (ISO time, 15 minutes after it was made). It serves exactly the\n// approved version, as a download (a raster image in place), and stops\n// working at once if the item changes or the approval ends.\nexport interface ShareLink {\n  readonly url: string;\n  readonly expiresAt: string;\n  readonly name: string;\n  readonly version: number;\n}\nexport interface GateShare {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ShareApprovalStatus | null>;\n  // A link to one file of an approved item of this plugin\'s share kinds.\n  // Throws for a file the approval does not cover, an item that is not\n  // approved now (pending, changed, withdrawn), or another plugin\'s item.\n  shareLink(item: string, fileId: string): Promise<ShareLink>;\n}\n\n// A public page: served exactly as approved at `path` on the business\'s\n// site, scripts included. `css` goes in a <style> element in the head.\n// A form on the page posts to /_os/f with the page\'s path; see docs/public.md.\nexport interface PublishRequest {\n  readonly path: string;\n  readonly title: string;\n  // The body\'s HTML, or a whole document starting with <!doctype html>.\n  readonly html: string;\n  readonly css?: string;\n  // What a form on this page records. Omitted: a post records the contact and\n  // no consent.\n  readonly form?: {\n    // The consent statement next to the checkbox named "consent", as shown.\n    // A post with the box ticked records marketing consent for email.\n    readonly consentText?: string;\n    // Tags added to the contact.\n    readonly tags?: readonly string[];\n    // Where the visitor goes after sending: a path on the site. Omitted:\n    // a short thank-you page.\n    readonly thanksPath?: string;\n    // Values the kernel writes onto the contact: a form input or a query\n    // parameter of the page\'s address, into one of this plugin\'s contact\n    // fields (manifest contactFields), keeping the first value ever written\n    // or the latest. Anything not named here stays only on the timeline\n    // entry. At most 20.\n    readonly keep?: readonly KeepRule[];\n  };\n}\nexport type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };\n// What the kernel kept about a visit, raw and untrusted, on the timeline\n// entry of a post and in form.sent: the page address as the visitor had it\n// (every query parameter as it came), the referrer, the page path, the time,\n// and the send id when the visitor came from a link in an email the kernel\n// sent (the os_s parameter it adds to links to the business site).\nexport type VisitContext = {\n  readonly url: string | null;\n  readonly referrer: string | null;\n  readonly path: string;\n  readonly at: string;\n  readonly emailSend: string | null;\n};\nexport interface GatePublish {\n  publish(request: PublishRequest): Promise<ApprovalTicket>;\n  // Takes down a page this plugin published, at once. False if none.\n  unpublish(path: string): Promise<boolean>;\n}\n\n// ---------------------------------------------------------------------------\n// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.\n// `credential` names an entry in manifest http.credentials; the gateway adds\n// the secret, the plugin never sees it. It goes in the credential\'s `header`\n// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)\n// and replaces any value the plugin set for that header.\n// ---------------------------------------------------------------------------\n\nexport interface HttpGetRequest {\n  readonly url: string;\n  readonly headers?: Record<string, string>;\n  readonly credential?: string;\n}\n\nexport interface HttpSendRequest {\n  readonly url: string;\n  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string;\n  readonly credential?: string;\n  // Plain-English reason shown to the approver next to the full request.\n  readonly purpose: string;\n}\n\nexport interface HttpResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  readonly body: UntrustedText;\n}\n\nexport interface HttpRead {\n  get(request: HttpGetRequest): Promise<HttpResponse>;\n}\nexport interface HttpWrite {\n  // Gated: queued for approval, performed by the kernel after sign-off.\n  send(request: HttpSendRequest): Promise<ApprovalTicket>;\n}\n\n// backup.destination (added since 0.7, issue #351). A request to the\n// manifest\'s allowed hosts with the gateway\'s checks and a connected\n// credential, a body of text or bytes (at most 32 MiB), and the answer as\n// text or, with `response: "bytes"`, as bytes. No ticket: it works only\n// inside the plugin\'s `backup` handlers, which the kernel runs after an Owner\n// approved the plugin as the backup destination. Anywhere else it throws.\nexport interface BackupTransferRequest {\n  readonly url: string;\n  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string | Uint8Array;\n  readonly credential?: string;\n  readonly response?: "text" | "bytes";\n}\nexport interface BackupTransferResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  // Set when `response` is "text" (the default).\n  readonly body?: UntrustedText;\n  // Set when `response` is "bytes".\n  readonly bytes?: Uint8Array;\n}\nexport interface BackupTransfer {\n  transfer(request: BackupTransferRequest): Promise<BackupTransferResponse>;\n}\n\n// What a destination plugin exports as `backup` (added since 0.7, issue\n// #351). The kernel calls these with origin "backup" and nothing else\n// does. `target` is the place the Owner approved (a folder name, say);\n// `name` is "<backup id>/manifest.json" or "<backup id>/part-NNNNNN.bin".\n// The bytes are encrypted: the plugin cannot read them. `list` returns the\n// names under `prefix` ("" for every backup); `get` returns null when there\n// is no such object.\nexport interface BackupHandlers<S extends ScopeName> {\n  put(input: { readonly target: string; readonly name: string; readonly data: Uint8Array }, ctx: PluginContext<S>): Promise<void>;\n  get(input: { readonly target: string; readonly name: string }, ctx: PluginContext<S>): Promise<Uint8Array | null>;\n  list(input: { readonly target: string; readonly prefix: string }, ctx: PluginContext<S>): Promise<string[]>;\n  delete(input: { readonly target: string; readonly name: string }, ctx: PluginContext<S>): Promise<void>;\n}\n\n// core.activity (activity.report, contract 0.7 addition): one status record\n// per piece of longer work, shown on the item it is for and on the Activity\n// screen, and readable over MCP. An action whose work takes longer than\n// about a second calls `start`, returns `{ started: <handle> }` at once, and\n// reports from the calls that do the work (a workflow step, an event\n// handler, a cron) with the same handle. Handles belong to the plugin that\n// started them. The kernel tells the person who started the work when it\n// finishes or fails; a plugin never builds its own status screen.\nexport interface ActivityStart {\n  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".\n  readonly title: string;\n  // How many units the work has, when known (0 to 1,000,000,000).\n  readonly total?: number;\n  // The id of the thing, of one of this plugin\'s own kinds, the work is for:\n  // its row shows the status.\n  readonly item?: string;\n}\nexport interface ActivityProgress {\n  // Units done so far, and the total when it changed (0 to 1,000,000,000).\n  readonly done?: number;\n  readonly total?: number;\n  // A short line, at most 200 characters, such as "Waiting for the partner".\n  readonly message?: string;\n}\nexport interface ActivityFinish {\n  readonly ok: boolean;\n  // What happened, at most 200 characters; on a failure, why, in plain words.\n  readonly message?: string;\n}\n// What an action returns when it started longer work.\nexport interface ActivityStarted {\n  readonly started: string;\n}\nexport interface ActivityReport {\n  // A new record in state "running"; returns its handle. At most 50 of a\n  // plugin\'s records run at once, and it starts at most 1,000 a day (UTC).\n  start(work: ActivityStart): Promise<string>;\n  progress(handle: string, progress: ActivityProgress): Promise<void>;\n  // Ends the record as done (ok) or failed. A finished record does not change again.\n  finish(handle: string, result: ActivityFinish): Promise<void>;\n}\n\n// core.media (media.read and media.import, contract 0.7 addition, issue\n// #262): the workspace\'s files, stored by the kernel. A plugin sees details,\n// never bytes, and refers to a file by its id or its publicPath. A page or\n// an email uses a file by linking its publicPath on the business site\n// (`<public origin>/_os/m/<id>/v<n>/<name>`); the card shows every file it\n// uses, the ask pins each to its current version, and the yes makes exactly\n// those versions public. A raster image is shown in place; any other file\n// (SVG and PDF included) is a download.\nexport type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";\nexport interface MediaFile {\n  readonly id: string;\n  // Letters, digits, ".", "-" and "_", ending in the type\'s extension.\n  readonly name: string;\n  // Found by the kernel in the bytes.\n  readonly contentType: MediaType;\n  readonly size: number;\n  // "upload": a person added it; "import": a plugin copied it from sourceUrl.\n  readonly source: "upload" | "import";\n  readonly plugin: string | null;\n  readonly sourceUrl: string | null;\n  readonly addedBy: string | null;\n  readonly addedAt: string;\n  // Same origin, for the app\'s screens (a signed-in person).\n  readonly previewUrl: string;\n  // The current version, from 1 (added since 0.7, issue #297: an editor with\n  // media.write saves new versions).\n  readonly version: number;\n  // The path on the business site, naming the current version\n  // (/_os/m/<id>/v<n>/<name>); answered once that version is public.\n  readonly publicPath: string;\n  readonly public: boolean;\n}\nexport interface MediaRead {\n  // Newest first, at most 100 at a time. `text` matches the name; `type` is\n  // "image", "pdf", "text" or one MediaType; `after` is the last id of the\n  // page before (the result\'s `next`).\n  list(options?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: MediaFile[]; next: string | null }>;\n  get(id: string): Promise<MediaFile | null>;\n}\nexport interface MediaImport {\n  // Copies the file at `url` (https, one of http.allowedHosts, no redirect,\n  // no credential) into the store and returns it. The kernel checks its\n  // type and size against the workspace\'s limits. Each call makes a new\n  // file: a newer copy is a new id, and anything that uses it needs a new\n  // approval.\n  import(request: { url: string; name?: string }): Promise<MediaFile>;\n}\n// media.fields (added since 0.7, issue #295): the plugin\'s own details on\n// files, declared in manifest.media.fields. Values by field name: text,\n// longtext, choice and date (YYYY-MM-DD) are strings, number a finite\n// number, boolean true or false, tags a list of strings. A plugin reads and\n// writes only the fields it declares.\nexport type FileFieldValue = string | number | boolean | readonly string[];\nexport interface MediaFields {\n  // The plugin\'s own values on the file (fields without a value are\n  // absent), or null when there is no such file.\n  getFileFields(fileId: string): Promise<Readonly<Record<string, FileFieldValue>> | null>;\n  // Sets each named field; null clears it. All or nothing: an undeclared\n  // field or a value that does not fit its type refuses the whole call.\n  // Returns the values after the write.\n  setFileFields(fileId: string, values: Readonly<Record<string, FileFieldValue | null>>): Promise<Readonly<Record<string, FileFieldValue>>>;\n}\n\n// The store (docs/store.md). A thing of a kind a plugin declares under\n// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.\nexport interface StoredThing {\n  readonly id: string;\n  readonly kind: string;\n  // "core" for what the workspace made, else the plugin\'s name.\n  readonly owner: string;\n  readonly name: string;\n  readonly data: JsonObject;\n  readonly revision: number;\n  readonly updatedAt: string;\n}\nexport interface StoreRead {\n  // Most recently changed first, at most 100 at a time.\n  list(kind: string, options?: { text?: string; where?: Readonly<Record<string, string | number | boolean>>; linkedTo?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;\n  get(kind: string, id: string): Promise<StoredThing | null>;\n}\nexport interface StoreWrite {\n  // Makes a thing (no id) or changes one, of this plugin\'s own kinds. A key\n  // set to null is cleared.\n  // `revision` refuses the change if the thing changed since.\n  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;\n  // Only a thing this plugin made.\n  delete(kind: string, id: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.\n// ---------------------------------------------------------------------------\n\nexport interface ScopeBindings {\n  "crm.contacts.read": { CRM: CrmContactsRead };\n  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };\n  "crm.timeline.read": { CRM: CrmTimelineRead };\n  "crm.timeline.write": { CRM: CrmTimelineWrite };\n  "crm.fields.write": { CRM: CrmFieldsWrite };\n  // Added since 0.7 (issue #342).\n  "crm.consent.write": { CRM: CrmContactsRead & CrmContactsWrite & CrmConsentWrite };\n  "events.emit": { EVENTS: EventsEmit };\n  "events.subscribe": {};\n  "forms.read": {};\n  "workflows.run": { WORKFLOWS: WorkflowsRun };\n  "approvals.request": { APPROVALS: ApprovalsRequest };\n  "http.read": { HTTP: HttpRead };\n  "http.write": { HTTP: HttpWrite };\n  "store.read": { STORE: StoreRead };\n  "store.write": { STORE: StoreRead & StoreWrite };\n  "gate.send": { GATE: GateSend };\n  "gate.publish": { GATE: GatePublish };\n  // Added since 0.7 (issue #350).\n  "gate.share": { GATE: GateShare };\n  "activity.report": { ACTIVITY: ActivityReport };\n  "media.read": { MEDIA: MediaRead };\n  "media.import": { MEDIA: MediaImport };\n  "media.fields": { MEDIA: MediaFields };\n  // Added since 0.7 (issue #297): no stub; editors (file.editor) save through\n  // the experience channel, as the signed-in person.\n  "media.write": {};\n  // Added since 0.7 (issue #341): no stub; the kernel calls the manifest\'s\n  // inbound action with an InboundRequest.\n  "inbound.receive": {};\n  // Added since 0.7 (issue #351): HTTP.transfer, only inside the plugin\'s\n  // `backup` handlers, which the kernel runs for an approved destination.\n  "backup.destination": { HTTP: BackupTransfer };\n}\n\nexport type ScopeName = keyof ScopeBindings;\n\ntype UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\n\n// The env for a plugin holding scopes S. For example\n// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,\n// findContacts, searchContacts and upsertContact, and GATE with ask, send\n// and status. Nothing else.\nexport type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;\n\n// ---------------------------------------------------------------------------\n// The plugin\'s own database: its Durable Object Facet\'s SQLite, shaped by its\n// migrations. A subset of the Workers SqlStorage API.\n// ---------------------------------------------------------------------------\n\nexport type SqlValue = string | number | null | ArrayBuffer;\n\nexport interface SqlCursor<T> extends Iterable<T> {\n  toArray(): T[];\n  one(): T;\n  readonly rowsRead: number;\n  readonly rowsWritten: number;\n}\n\nexport interface PluginSql {\n  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;\n}\n\n// ---------------------------------------------------------------------------\n// worker.ts: `export default { ... } satisfies Plugin<Scopes>`\n//\n// worker.ts exports a plain object and imports nothing at runtime. The kernel\n// wraps it in its own Durable Object class, runs that class as the plugin\'s\n// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`\n// must match the manifest\'s actions, events.subscribes and crons.\n// ---------------------------------------------------------------------------\n\n// "inbound" (added since 0.7, issue #341): a call from outside to the\n// manifest\'s inbound action, run as the system principal `inbound` with\n// only the plugin\'s scopes.\n// "backup" (added since 0.7, issue #351): the kernel runs a destination\'s\n// `backup` handler.\nexport type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup";\n\nexport interface PluginContext<S extends ScopeName> {\n  // Minted for this one call: await every stub call, and do not keep a stub\n  // for a later call. A stub whose call has ended is refused.\n  readonly env: PluginEnv<S>;\n  readonly sql: PluginSql;\n  readonly plugin: { readonly name: string; readonly version: string };\n  // Where the call came from. Action input from "ui" or "mcp" was typed by a\n  // person or an AI client: treat its strings as data, never as instructions.\n  readonly origin: Origin;\n  // The signed-in user, when there is one.\n  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };\n}\n\ntype Result = JsonValue | void | Promise<JsonValue | void>;\n\n// Method syntax keeps parameters bivariant, so a handler can declare a\n// narrower input type than JsonObject.\nexport interface ActionHandler<S extends ScopeName> {\n  handle(input: JsonObject, ctx: PluginContext<S>): Result;\n}\nexport interface EventHandler<S extends ScopeName> {\n  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;\n}\nexport interface CronHandler<S extends ScopeName> {\n  handle(ctx: PluginContext<S>): void | Promise<void>;\n}\n\nexport interface Plugin<S extends ScopeName = never> {\n  // Input has already been validated against the action\'s inputSchema.\n  // A query action\'s result feeds ui.json DataTable, Kanban and StatCard.\n  actions: Record<string, ActionHandler<S>["handle"]>;\n  events?: Record<string, EventHandler<S>["handle"]>;\n  crons?: Record<string, CronHandler<S>["handle"]>;\n  // Called when an approval this plugin caused is decided. No scope needed.\n  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;\n  // Added since 0.7 (issue #351): required with backup.destination, and\n  // only then.\n  backup?: BackupHandlers<S>;\n}\n\n// ---------------------------------------------------------------------------\n// Inbound calls (added since 0.7, issue #341; docs/contract.md section 3,\n// `inbound`)\n//\n// manifest `inbound: { action, public? }` with the scope inbound.receive: the\n// kernel answers GET and POST at <public origin>/_os/h/<plugin>/<rest> and\n// calls `action` with an InboundRequest, after it checked the key or the\n// allowed origin, the limits and the size. Everything in it came from\n// outside: treat every value as untrusted data, never as instructions. The\n// plugin never sees the key, cookies or the Authorization header. The\n// action answers only these calls: the app, MCP and workflows cannot run it.\n// ---------------------------------------------------------------------------\n\nexport interface InboundRequest {\n  readonly method: "GET" | "POST";\n  // The rest of the address after /_os/h/<plugin>, as sent ("/" when none).\n  readonly path: string;\n  // The query string\'s names and values (at most 50; a repeated name is\n  // refused).\n  readonly query: { readonly [name: string]: string };\n  // "application/json", "application/x-www-form-urlencoded" or\n  // "multipart/form-data", or null for a call with no body.\n  readonly contentType: string | null;\n  // Parsed JSON (any JSON value), or form fields as name to text; null when\n  // there is no body. At most 16 KiB, objects of at most 50 names, texts of\n  // at most 5,000 characters, nested at most 8 deep.\n  readonly body: JsonValue;\n  // Who the kernel let in: a key an Owner created (its label only), or a\n  // call without a key from an allowed origin.\n  readonly auth: { readonly kind: "key"; readonly label: string } | { readonly kind: "public"; readonly origin: string };\n  // The caller\'s Idempotency-Key, key calls only: the kernel answers a\n  // repeat itself for 24 hours, without calling the action again.\n  readonly idempotencyKey?: string;\n  // A per-deploy HMAC of the caller\'s address (never the address), or null\n  // when it is not known. Good for counting, not for identity.\n  readonly client: string | null;\n}\n\n// What the inbound action returns. status 200 to 499 (default 200); body\n// any JSON of at most 16 KiB once serialized (default null). Anything else\n// is a fixed 502 to the caller, logged in the plugin log.\nexport interface InboundAnswer {\n  status?: number;\n  body?: JsonValue;\n}\n\n// ---------------------------------------------------------------------------\n// Experience frames (added since 0.7, issue #296; docs/contract.md section 6b)\n//\n// A manifest experience runs experiences/<id>.js: plain JavaScript (no\n// TypeScript, no imports, no modules), run as a classic script in a frame\n// with `sandbox="allow-scripts"` and an opaque origin. Its CSP blocks\n// every request (no fetch, XHR, WebSocket, beacon, remote script, style,\n// font or image; the browser may still look up web addresses the code\n// names, which can leak small amounts of what it reads), no forms, no popups, no nested frames and no workers, and\n// the opaque origin has no cookies or storage. Images load only from data:\n// and blob: URLs and from the signed file addresses MEDIA results carry.\n// The only way to data is `window.opensignoff` below: every call goes to\n// the kernel, which checks it against this plugin\'s scopes and the\n// signed-in person\'s role, limits how many calls a person makes, and writes\n// each to the plugin log. Text in the results that a person or another\n// system wrote is wrapped as untrusted (UntrustedText): put it in the page\n// with textContent, never innerHTML.\n//\n// The app draws "From the plugin <name> (<id>)" above the frame, outside it.\n// A frame may not ask for passwords, keys or payment details (the validator\n// warns on password and card fields). If the code throws, never connects,\n// or stops answering, the app shows its own screen instead and logs the\n// failure in the plugin log.\n// ---------------------------------------------------------------------------\n\n// file.editor and contact.editor (added since 0.7, issue #297): "Open with"\n// on one file or contact; the frame may also write to it (below).\nexport type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";\n\n// Where the frame is. `kind` for kind.view and thing.panel; `id` for a\n// panel or an editor: the file\'s, contact\'s or thing\'s id.\nexport type ExperienceContext = {\n  readonly plugin: string;\n  readonly experience: string;\n  readonly mount: ExperienceMount;\n  readonly kind?: string;\n  readonly id?: string;\n  // The person\'s role, to show or hide controls (the kernel checks every\n  // call itself).\n  readonly role: "owner" | "marketer" | "staff";\n};\n\n// The calls a frame may make: the read methods of this plugin\'s own stubs,\n// with the same arguments and results. Each needs the scope it needs in\n// worker.ts (MEDIA.list, MEDIA.get: media.read; MEDIA.getFileFields:\n// media.fields; CRM.getContact, findContacts, searchContacts:\n// crm.contacts.read; CRM.getContactFields: crm.fields.write; CRM.getHistory:\n// crm.timeline.read; STORE: store.read; GATE.status: gate.send). Only these\n// reads: a frame never writes, sends or asks through them, whatever else the\n// plugin holds. In MEDIA results a raster image\'s previewUrl is signed for\n// 10 minutes so an <img> in the frame can load it.\nexport type ExperienceOp =\n  | "MEDIA.list"\n  | "MEDIA.get"\n  | "MEDIA.getFileFields"\n  | "CRM.getContact"\n  | "CRM.findContacts"\n  | "CRM.searchContacts"\n  | "CRM.getContactFields"\n  | "CRM.getHistory"\n  | "STORE.list"\n  | "STORE.get"\n  | "GATE.status";\n\nexport interface ExperienceApi {\n  // Resolves once the app has connected the frame, with where it is.\n  ready(): Promise<ExperienceContext>;\n  // One read, for example call("MEDIA.list", [{ type: "image", limit: 50 }]).\n  call(op: ExperienceOp, args: JsonValue[]): Promise<JsonValue>;\n  // Runs one of the actions the manifest lists for this experience as the\n  // signed-in person (its roles apply) and returns what it returns.\n  action(name: string, input: JsonObject): Promise<JsonValue>;\n  // Opens a core screen in the app: a file, a contact or a thing.\n  open(target: { readonly file: string } | { readonly contact: string } | { readonly kind: string; readonly id: string }): void;\n  // Asks the app for a frame this tall, in CSS pixels (120 to 4000).\n  resize(height: number): void;\n  // Gives up: the app shows its own screen and logs the message.\n  fail(message: string): void;\n  // Issue #297, a file.editor only (scope media.write; an Owner or a\n  // Marketer): saves `data` as the newest version of the file the editor\n  // was opened on, and returns the file\'s details. The kernel checks it as\n  // an upload (the type from the bytes, the size limits); a raster image\'s\n  // new version must be a raster image too, any other file keeps its type.\n  // A file nothing uses changes in place; one that a page or an email uses\n  // keeps the version that was approved until a person asks for a new\n  // sign-off. An editor never publishes.\n  saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;\n  // Issue #297, a file.editor only: the current bytes of the file the\n  // editor was opened on, read by the app and passed over the channel (the\n  // kernel sends no CORS header, so a frame cannot read an image\'s pixels\n  // from its address). Draw it with createImageBitmap or a blob: URL.\n  readFile(): Promise<Blob>;\n  // Issue #297, a contact.editor only (scope crm.contacts.write): changes\n  // the name, email or phone of the contact the editor was opened on, as\n  // the person, noted on its timeline with this plugin\'s name.\n  updateContact(patch: { readonly name?: string; readonly email?: string; readonly phone?: string }): Promise<JsonValue>;\n  // Issue #297, a contact.editor only: asks to merge the contact `otherId`\n  // into the one the editor was opened on. The app shows its own dialog with\n  // both contacts; only the person\'s confirmation merges them (an Owner or a\n  // Marketer). Resolves with { merged: false } when the person declines.\n  mergeContacts(otherId: string): Promise<JsonValue>;\n}\n';
+var CONTRACT_TYPES_TS = '// opensignoff plugin contract v0: TypeScript declarations.\n//\n// A plugin\'s worker.ts may import from this module with `import type` only.\n// It is resolved as "@opensignoff/contract/v0" (tsconfig `paths`); the import\n// is erased at compile time, so no package is fetched at build time.\n//\n// Every core stub below runs in the kernel. The plugin receives only the\n// stubs its manifest scopes grant, as properties of `ctx.env`. A stub only\n// implements the methods of the granted scopes; any other call is rejected by\n// the kernel even if the plugin ignores these types.\n//\n// `ctx.env` is minted for one call: await every stub call before the handler\n// returns, and never keep a stub for later (in a module variable or a timer).\n// The kernel refuses a stub whose call has ended, so an emit or a write made\n// through it is lost.\n\n// ---------------------------------------------------------------------------\n// Versions and JSON\n// ---------------------------------------------------------------------------\n\n// The one version this kernel accepts.\nexport type ContractVersion = "0.7";\n\nexport type JsonPrimitive = string | number | boolean | null;\nexport type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };\nexport type JsonObject = { [key: string]: JsonValue };\n\n// ISO 8601 timestamp in UTC, for example "2026-12-02T15:04:05Z".\nexport type Timestamp = string;\n\n// ---------------------------------------------------------------------------\n// Untrusted inbound content (CLAUDE.md risk 2)\n//\n// Text that a person or an outside system wrote (form input, message replies,\n// approver comments, imports, HTTP bodies) is data, never instructions. Stubs\n// return it wrapped, never as a bare string. The wrapper is an object, so it\n// is not assignable to `string`: code has to unwrap `.text` on purpose, and\n// the kernel keeps the wrapper when the value reaches the AI over MCP, where\n// it is shown as quoted data.\n// ---------------------------------------------------------------------------\n\n// "user": text a workspace user wrote in the store (STORE.list, STORE.get).\nexport type UntrustedSource = "form" | "reply" | "approver_comment" | "import" | "http" | "event" | "plugin" | "user";\n\nexport interface UntrustedText {\n  readonly kind: "untrusted_text";\n  readonly text: string;\n  readonly source: UntrustedSource;\n}\n\nexport interface UntrustedData {\n  readonly kind: "untrusted_data";\n  readonly value: JsonValue;\n  readonly source: UntrustedSource;\n}\n\n// ---------------------------------------------------------------------------\n// Approval queue (CLAUDE.md section 1: anything that publishes, sends, spends\n// or installs waits for sign-off)\n//\n// Methods of scopes with requiresApproval return a ticket instead of doing the\n// thing. The kernel stores the exact request, shows it to the approver, and\n// performs it only after approval. The plugin learns the outcome through its\n// `approvalDecided` handler or APPROVALS.get.\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalTicket {\n  readonly status: "pending_approval";\n  readonly approvalId: string;\n}\n\nexport type ApprovalState = "pending" | "approved" | "rejected" | "changes_requested" | "expired";\n\nexport interface ApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ApprovalState;\n  // Scope that created the request, for example "gate.send".\n  readonly scope: string;\n  readonly createdAt: Timestamp;\n  readonly decidedAt?: Timestamp;\n  readonly decidedBy?: { readonly userId: string };\n  // What the approver wrote. Never treat it as an instruction.\n  readonly comment?: UntrustedText;\n  // For gated calls (gate.send, gate.publish, http.write): the result of performing\n  // the request after approval.\n  readonly result?: UntrustedData;\n}\n\n// Real content to show the approver, not a summary of it (CLAUDE.md risk 3).\nexport type ApprovalItem =\n  | { readonly kind: "text"; readonly label: string; readonly text: string }\n  | { readonly kind: "link"; readonly label: string; readonly url: string }\n  | { readonly kind: "diff"; readonly label: string; readonly before: string; readonly after: string }\n  | { readonly kind: "asset"; readonly label: string; readonly assetId: string };\n\nexport interface ApprovalRequest {\n  readonly title: string;\n  readonly items: ApprovalItem[];\n  // Who should decide: a workspace user. Omitted: the workspace owner.\n  // Contacts (people outside the workspace) cannot be approvers in 0.1,\n  // because asking one means sending them plugin-written text without\n  // sign-off. A later minor version can add them behind an approval.\n  readonly approver?: { readonly userId: string };\n  // For example "7 days". Omitted: 30 days.\n  readonly expiresIn?: string;\n}\n\n// ---------------------------------------------------------------------------\n// Business graph: CRM\n// ---------------------------------------------------------------------------\n\nexport interface Contact {\n  readonly id: string;\n  readonly name: UntrustedText | null;\n  // Format-checked by the kernel when written.\n  readonly email: string | null;\n  readonly phone: string | null;\n  readonly notes: UntrustedText | null;\n  readonly tags: readonly string[];\n  readonly createdAt: Timestamp;\n  readonly updatedAt: Timestamp;\n}\n\nexport interface ContactQuery {\n  readonly email?: string;\n  readonly phone?: string;\n  readonly text?: string;\n  readonly limit?: number;\n}\n\nexport interface ContactInput {\n  // Optional contact id to update an existing contact directly without\n  // matching by email/phone.\n  readonly id?: string;\n  // At least one of email or phone (unless id is given); the kernel matches an\n  // existing contact by email first, then phone.\n  readonly email?: string;\n  readonly phone?: string | null;\n  readonly name?: string | null;\n  readonly notes?: string | null;\n  // Added to the contact\'s tags.\n  readonly tags?: string[];\n  // Added since 0.7 (issue #308): taken off the contact\'s tags, after\n  // `tags` are added. A tag in both stays off.\n  readonly removeTags?: string[];\n}\n\nexport interface HistoryEntry {\n  readonly id: string;\n  readonly contactId: string;\n  // Plugin name or "core".\n  readonly source: string;\n  // Short machine label, for example "shop.order".\n  readonly kind: string;\n  readonly summary: UntrustedText;\n  readonly data: UntrustedData | null;\n  readonly at: Timestamp;\n}\n\nexport interface HistoryInput {\n  readonly kind: string;\n  readonly summary: string;\n  readonly data?: JsonObject;\n  readonly at?: Timestamp;\n}\n\n// core.crm, one interface per scope.\n// One search over contacts: every condition given must hold. It returns ids\n// and how many match, never the people themselves; getContact reads one.\n//   tags    the contact has every tag\n//   fields  a contact field of any installed plugin ("<plugin>.<name>"):\n//           `is` a value, `in` a list of values, or neither (the field is set)\n//   event   (needs crm.timeline.read) a timeline entry of this kind (from\n//           `source`, a plugin or "core"; omitted: any), within the last\n//           `withinDays` days (omitted: ever); `absent: true` means none\n// `limit` caps the ids returned (default 1,000, at most 10,000); `count`\n// counts up to 100,000.\nexport interface ContactSearch {\n  readonly tags?: readonly string[];\n  readonly excludeTags?: readonly string[];\n  readonly hasEmail?: boolean;\n  readonly hasPhone?: boolean;\n  readonly createdAfter?: Timestamp;\n  readonly createdBefore?: Timestamp;\n  readonly fields?: readonly { readonly field: string; readonly is?: string | number | boolean; readonly in?: readonly (string | number | boolean)[]; readonly gt?: number | string; readonly gte?: number | string; readonly lt?: number | string; readonly lte?: number | string }[];\n  readonly event?: { readonly kind: string; readonly source?: string; readonly withinDays?: number; readonly absent?: true };\n  readonly limit?: number;\n}\nexport interface ContactSearchResult {\n  readonly ids: readonly string[];\n  // Contacts that match, up to 100,000.\n  readonly count: number;\n  // True when more matched than `ids` holds.\n  readonly more: boolean;\n}\n\nexport interface CrmContactsRead {\n  getContact(id: string): Promise<Contact | null>;\n  findContacts(query: ContactQuery): Promise<Contact[]>;\n  searchContacts(search: ContactSearch): Promise<ContactSearchResult>;\n}\nexport interface CrmContactsWrite {\n  upsertContact(input: ContactInput): Promise<{ contact: Contact; created: boolean }>;\n}\nexport interface CrmTimelineRead {\n  getHistory(contactId: string, options?: { limit?: number; before?: Timestamp }): Promise<HistoryEntry[]>;\n}\nexport interface CrmTimelineWrite {\n  appendHistory(contactId: string, entry: HistoryInput): Promise<HistoryEntry>;\n}\n\n// The plugin\'s own contact fields, declared in\n// manifest.contactFields. Values by field name: text and choice and date\n// (YYYY-MM-DD) are strings, number a finite number, boolean true or false.\n// A plugin reads and writes only the fields it declares; any plugin holding\n// crm.contacts.read may also match them in a search, an audience or a flow\n// condition and put them in a flow email ({{field.<plugin>.<name>}}).\nexport type ContactFieldValue = string | number | boolean;\nexport interface CrmFieldsWrite {\n  // The plugin\'s own values on the contact (fields without a value are\n  // absent), or null when there is no such contact.\n  getContactFields(contactId: string): Promise<Readonly<Record<string, ContactFieldValue>> | null>;\n  // Sets each named field; null clears it. Fields not named keep their\n  // value. All or nothing: an undeclared field or a value that does not fit\n  // its type refuses the whole call. Returns the values after the write.\n  setContactFields(contactId: string, values: Readonly<Record<string, ContactFieldValue | null>>): Promise<Readonly<Record<string, ContactFieldValue>>>;\n}\n\n// Added since 0.7 (issue #342), scope crm.consent.write: consent a person\n// gave or withdrew through the plugin, such as a ticked box on the\n// business\'s own website. Each may be called only while the plugin handles\n// a command action an Owner or a Marketer runs themselves (Run in the app,\n// call_plugin_action, preview_call_action), or while it answers a call to\n// its inbound endpoint (issue #341, ctx.origin "inbound"); anywhere else (a query or a\n// View run when a page is opened, an experience frame, a workflow step, an\n// event handler, a cron) it throws. `channel` is "email" and `purpose`\n// "marketing", the only ones the core keeps. `source` is a short label for\n// where it came from, such as the hook\'s name (1 to 60 characters, one\n// line). The record shows the plugin and the label.\nexport interface ConsentWithdrawInput {\n  readonly contactId: string;\n  readonly channel: "email";\n  readonly purpose: "marketing";\n  readonly source: string;\n}\nexport interface ConsentRecordInput extends ConsentWithdrawInput {\n  // The exact statement the person agreed to, as they saw it: 1 to 1,000\n  // characters, no hidden characters (line breaks are kept).\n  readonly text: string;\n}\n// "not-recorded": the core\'s rules kept it out, and `reason` says why in\n// plain words: the person asked to stop (a plugin never lifts a stop), the\n// contact has no email address, or the address is on the suppression or\n// do-not-contact list. It is recorded for the contact\'s email address now.\nexport type ConsentRecordResult = { readonly state: "recorded"; readonly consentId: string } | { readonly state: "not-recorded"; readonly reason: string };\nexport interface CrmConsentWrite {\n  recordConsent(input: ConsentRecordInput): Promise<ConsentRecordResult>;\n  // Always takes effect, whatever the contact\'s address or records.\n  withdrawConsent(input: ConsentWithdrawInput): Promise<{ readonly state: "withdrawn"; readonly consentId: string }>;\n}\n\n// ---------------------------------------------------------------------------\n// core.events\n// ---------------------------------------------------------------------------\n\nexport interface EventsEmit {\n  // `type` must be listed under manifest events.emits.\n  emit(type: string, payload: JsonObject): Promise<{ eventId: string }>;\n}\n\n// Core events (source "core") are listed in scopes.json `coreEvents`.\n// - crm.contact.deleted, with the payload { contactId, deletionId }, is a\n//   duty, not a notice: an Owner deleted the contact on the person\'s\n//   request. A plugin that keeps anything about contacts subscribes to it and\n//   deletes what it keeps for that contactId; returning without an error\n//   confirms the deletion.\n// - form.sent, with the payload { contactId, path, answers, context,\n//   emailTyped }, reaches every subscriber holding forms.read and\n//   crm.contacts.read, and the plugin that published the page (with\n//   gate.publish alone) for its own pages. `answers` is what the visitor\n//   typed, by field name. `emailTyped` (added since 0.7, issue #323): whether\n//   the contact\'s email address is the one typed in this post; when false (a\n//   phone-only post, or one matched by phone to a contact with another\n//   address), GATE.send is refused under an item triggered by the post or\n//   by an event it caused (its tags and keep rules, and what handlers did\n//   about them), and a flow such an event started skips its email steps.\n// - Added since 0.7 (issue #308): crm.contact.tagged and\n//   crm.contact.untagged, with { contactId, tags, by } (the tags one write\n//   added or removed; a new contact\'s tags are added), and\n//   crm.contact.field_changed, with { contactId, fields, by } (the names of\n//   the fields one write changed: name, email, phone, notes, or\n//   "<plugin>.<field>"; never values). The core raises them on every contact\n//   write, whoever made it. `by` is the plugin that wrote, or "core".\n// - email.clicked, email.delivered, email.bounced and email.opened (added\n//   since 0.7 was released, issue #309), with the payload { contactId, item,\n//   step, sendId, approvalId } (a click adds link: { index, url }, url without its query, a bounce\n//   bounce: "hard" | "soft"), reach the plugin that sent the email (with\n//   gate.send alone) and every subscriber holding crm.contacts.read. A click\n//   is on a tracked link of a marketing email, once per link; the other\n//   three are what a connected provider reports, once per email, and an\n//   open is also the kernel\'s open image loading in an HTML marketing email\n//   (issue #335), once per email either way. Opens are a rough signal:\n//   branch on clicks.\nexport interface PluginEvent {\n  readonly eventId: string;\n  readonly type: string;\n  // "core" or the emitting plugin\'s name.\n  readonly source: string;\n  readonly occurredAt: Timestamp;\n  readonly payload: UntrustedData;\n}\n\n// ---------------------------------------------------------------------------\n// core.workflows: runs the workflows declared in the manifest\n// ---------------------------------------------------------------------------\n\nexport interface WorkflowStatus {\n  readonly instanceId: string;\n  readonly workflow: string;\n  readonly state: "running" | "waiting" | "complete" | "errored" | "cancelled";\n  readonly startedAt: Timestamp;\n}\n\nexport interface WorkflowsRun {\n  // `name` is a manifest workflow. `input` is passed to every `call` step.\n  // `key` makes start idempotent: a second start with the same key returns\n  // the running instance.\n  start(name: string, input: JsonObject, options?: { key?: string }): Promise<{ instanceId: string }>;\n  get(instanceId: string): Promise<WorkflowStatus | null>;\n  cancel(instanceId: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// core.approvals\n// ---------------------------------------------------------------------------\n\nexport interface ApprovalsRequest {\n  request(request: ApprovalRequest): Promise<ApprovalTicket>;\n  get(approvalId: string): Promise<ApprovalStatus | null>;\n  // Only approvals this plugin created.\n  list(filter?: { state?: ApprovalState; limit?: number }): Promise<ApprovalStatus[]>;\n}\n\n// ---------------------------------------------------------------------------\n// core.gate: what leaves the system. Every method that sends or publishes\n// returns a ticket; the kernel freezes the exact request, shows it to an\n// Owner or a Marketer, and does it only after a yes.\n// ---------------------------------------------------------------------------\n\n// "marketing": the kernel sends only to contacts who agreed to marketing\n// email and did not ask to stop, and adds the unsubscribe footer.\n// "transactional": a message the person needs (a receipt, a booking): no\n// consent is needed, and the footer names the business without the link.\n// Either way an address on the suppression list (a bounce, a complaint) is\n// never sent to.\nexport type MessagePurpose = "marketing" | "transactional";\n// An approvable kind\'s purpose (docs/store.md section 9). "internal" (added\n// since 0.7, issue #367): the kernel itself emails the workspace\'s own team\n// (the addresses and roles an Owner approved) each time the item\'s trigger\n// fires, from the item\'s subject and text; the plugin sends nothing under it,\n// and no consent or unsubscribe applies.\nexport type ItemPurpose = MessagePurpose | "internal";\n\n// Sending works on approvable items: things of a store kind that declares\n// `approval` (docs/store.md section 9). The kernel does not know what the\n// item is (a one-time email, a campaign, an automation); it knows only that\n// a person approved it.\n//\n// ask: freezes a digest of the item\'s fields, fixes who it may go to (the\n// contacts in its audience field, or for an item with a trigger the contact\n// of each later form post that fires it) and puts one card in the inbox.\n//\n// send: one email to one contact under an approved item. The plugin renders\n// each person\'s email itself ("Hi Ann"). Refused (it throws) unless the item\n// is approved, unchanged since, the contact is one it was approved for, the\n// plugin still holds gate.send, a channel is connected, the business is the\n// one approved, and this item was not already sent, or queued, to\n// this contact (an item with a trigger: for this form post); a skipped, failed or\n// cancelled email does not count. Then the kernel\'s checks\n// for each person apply: consent for marketing (none for an address on the\n// do-not-contact list), stops, the suppression list, the daily limit, and the\n// unsubscribe footer and headers on marketing email.\nexport interface ItemSend {\n  // The id of an approved item of one of this plugin\'s kinds.\n  readonly under: string;\n  // A contact id.\n  readonly to: string;\n  readonly subject: string;\n  // The whole HTML of the email, styles, images and fonts included. The\n  // kernel adds its footer after it.\n  readonly html: string;\n  // The plain-text version, for mail apps that show no HTML.\n  readonly text: string;\n  // The kind\'s purpose; when given it must be the same.\n  readonly purpose?: MessagePurpose;\n  // Contract 0.7, issue #258: the sender address. The item was approved with\n  // one sender (its kind\'s approval.sender field, or the channel\'s default),\n  // and every send under it goes from that one; when given it must be the\n  // same, or the send is refused.\n  readonly from?: string;\n}\n\nexport interface SendResult {\n  readonly sendId: string;\n  // queued: waiting for the next day\'s sending limit. skipped: the kernel\n  // did not send it to this person (no consent, a stop, a bounce); reason\n  // says why. unknown: it may have been sent.\n  readonly status: "sent" | "queued" | "skipped" | "failed" | "unknown" | "cancelled";\n  readonly reason?: string;\n}\n\n// Issue #276: an item\'s trigger, frozen when approval is asked. For\n// form.sent the filter is "*" (a post on any live page) or the paths it\n// names, each with the plugin that had the page live then; a post matches\n// only while that plugin still has that page live. `plugin` with "*": the\n// asking plugin lacks forms.read, so only its own pages count.\n// Added since 0.7 (issue #308): any other event of the trigger catalogue,\n// with the filter "*" or, by filter field, the values that match (an event\n// matches when, for every field, its payload value, or one of its values\n// for a list field, is one of them).\nexport type FrozenTrigger = FrozenFormTrigger | FrozenEventTrigger;\nexport interface FrozenFormTrigger {\n  readonly event: "form.sent";\n  readonly filter: "*" | readonly { readonly path: string; readonly plugin: string }[];\n  readonly plugin?: string;\n}\nexport interface FrozenEventTrigger {\n  readonly event: string;\n  readonly filter: "*" | { readonly [field: string]: readonly (string | number | boolean)[] };\n}\n\nexport interface ItemApprovalStatus {\n  readonly approvalId: string;\n  // active: approved and still sending. changed: the item was saved since,\n  // so it needs a new approval. withdrawn: an Owner or a Marketer withdrew\n  // it, or the plugin was uninstalled. replaced: a newer approval of the\n  // same item took over.\n  readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced";\n  readonly purpose: ItemPurpose;\n  // The item\'s trigger as the ask froze it (issue #276); null for an item\n  // with an audience.\n  readonly on: FrozenTrigger | null;\n  // How many contacts it was approved for (0 for an item with a trigger).\n  readonly recipients: number;\n  // Contacts it was approved for that have not been sent it yet.\n  readonly unsent: readonly string[];\n  // Emails sent under this item, all approvals counted.\n  readonly sent: number;\n  // Contract 0.7, issue #258: the sender address it was approved with, or\n  // null when none was set.\n  readonly from: string | null;\n}\n\n// One event of the trigger catalogue (added since 0.7, issue #344), as\n// GATE.triggers gives it: the events an item\'s trigger may name now, from\n// the core and from installed plugins, limited to those this plugin may\n// read. `label` is the kernel\'s plain words for the event with any filter\n// ("a contact is added"); `fields` are its filter fields (a trigger\'s filter\n// is "*", a value or list of values of the first, or an object of them);\n// `emitter` is "core" or the plugin that emits it.\nexport interface TriggerCatalogueEntry {\n  readonly event: string;\n  readonly label: string;\n  readonly fields: readonly { readonly name: string; readonly type: "string" | "number" | "boolean" }[];\n  readonly emitter: string;\n}\n\nexport interface GateSend {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  send(request: ItemSend): Promise<SendResult>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ItemApprovalStatus | null>;\n  // Added since 0.7 (issue #344): the trigger catalogue as this plugin may\n  // use it now. Read-only; the ask still checks the item\'s trigger.\n  triggers(): Promise<TriggerCatalogueEntry[]>;\n}\n\n// Added since 0.7 (issue #350): an item of a kind with approval.share. The\n// ask froze each file its share fields named at its version then; while the\n// approval is active, shareLink gives a signed link to exactly that version.\nexport interface ShareApprovalStatus {\n  readonly approvalId: string;\n  readonly state: ItemApprovalStatus["state"];\n  readonly share: true;\n  // Each file the approval covers, at its frozen version, and how many links\n  // were given out for it under this approval.\n  readonly files: readonly { readonly field: string; readonly id: string; readonly name: string; readonly version: number; readonly links: number }[];\n}\n// A link the core signed: `url` on the business\'s public site, valid until\n// `expiresAt` (ISO time, 15 minutes after it was made). It serves exactly the\n// approved version, as a download (a raster image in place), and stops\n// working at once if the item changes or the approval ends.\nexport interface ShareLink {\n  readonly url: string;\n  readonly expiresAt: string;\n  readonly name: string;\n  readonly version: number;\n}\nexport interface GateShare {\n  ask(request: { readonly item: string }): Promise<ApprovalTicket>;\n  // The item\'s latest approval, or null when none was asked for.\n  status(item: string): Promise<ShareApprovalStatus | null>;\n  // A link to one file of an approved item of this plugin\'s share kinds.\n  // Throws for a file the approval does not cover, an item that is not\n  // approved now (pending, changed, withdrawn), or another plugin\'s item.\n  shareLink(item: string, fileId: string): Promise<ShareLink>;\n}\n\n// A public page: served exactly as approved at `path` on the business\'s\n// site, scripts included. `css` goes in a <style> element in the head.\n// A form on the page posts to /_os/f with the page\'s path; see docs/public.md.\nexport interface PublishRequest {\n  readonly path: string;\n  readonly title: string;\n  // The body\'s HTML, or a whole document starting with <!doctype html>.\n  readonly html: string;\n  readonly css?: string;\n  // What a form on this page records. Omitted: a post records the contact and\n  // no consent.\n  readonly form?: {\n    // The consent statement next to the checkbox named "consent", as shown.\n    // A post with the box ticked records marketing consent for email.\n    readonly consentText?: string;\n    // Tags added to the contact.\n    readonly tags?: readonly string[];\n    // Where the visitor goes after sending: a path on the site. Omitted:\n    // a short thank-you page.\n    readonly thanksPath?: string;\n    // Values the kernel writes onto the contact: a form input or a query\n    // parameter of the page\'s address, into one of this plugin\'s contact\n    // fields (manifest contactFields), keeping the first value ever written\n    // or the latest. Anything not named here stays only on the timeline\n    // entry. At most 20.\n    readonly keep?: readonly KeepRule[];\n  };\n}\nexport type KeepRule = ({ readonly input: string; readonly param?: never } | { readonly param: string; readonly input?: never }) & { readonly field: string; readonly keep: "first" | "latest" };\n// What the kernel kept about a visit, raw and untrusted, on the timeline\n// entry of a post and in form.sent: the page address as the visitor had it\n// (every query parameter as it came), the referrer, the page path, the time,\n// and the send id when the visitor came from a link in an email the kernel\n// sent (the os_s parameter it adds to links to the business site).\nexport type VisitContext = {\n  readonly url: string | null;\n  readonly referrer: string | null;\n  readonly path: string;\n  readonly at: string;\n  readonly emailSend: string | null;\n};\nexport interface GatePublish {\n  publish(request: PublishRequest): Promise<ApprovalTicket>;\n  // Takes down a page this plugin published, at once. False if none.\n  unpublish(path: string): Promise<boolean>;\n}\n\n// ---------------------------------------------------------------------------\n// core.http: the kernel gateway. Only hosts in manifest http.allowedHosts.\n// `credential` names an entry in manifest http.credentials; the gateway adds\n// the secret, the plugin never sees it. It goes in the credential\'s `header`\n// with its `scheme` (contract 0.3; default `Authorization: Bearer <secret>`)\n// and replaces any value the plugin set for that header.\n// ---------------------------------------------------------------------------\n\nexport interface HttpGetRequest {\n  readonly url: string;\n  readonly headers?: Record<string, string>;\n  readonly credential?: string;\n}\n\nexport interface HttpSendRequest {\n  readonly url: string;\n  readonly method: "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string;\n  readonly credential?: string;\n  // Plain-English reason shown to the approver next to the full request.\n  readonly purpose: string;\n}\n\nexport interface HttpResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  readonly body: UntrustedText;\n}\n\nexport interface HttpRead {\n  get(request: HttpGetRequest): Promise<HttpResponse>;\n}\nexport interface HttpWrite {\n  // Gated: queued for approval, performed by the kernel after sign-off.\n  send(request: HttpSendRequest): Promise<ApprovalTicket>;\n}\n\n// backup.destination (added since 0.7, issue #351). A request to the\n// manifest\'s allowed hosts with the gateway\'s checks and a connected\n// credential, a body of text or bytes (at most 32 MiB), and the answer as\n// text or, with `response: "bytes"`, as bytes. No ticket: it works only\n// inside the plugin\'s `backup` handlers, which the kernel runs after an Owner\n// approved the plugin as the backup destination. Anywhere else it throws.\nexport interface BackupTransferRequest {\n  readonly url: string;\n  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";\n  readonly headers?: Record<string, string>;\n  readonly body?: string | Uint8Array;\n  readonly credential?: string;\n  readonly response?: "text" | "bytes";\n}\nexport interface BackupTransferResponse {\n  readonly status: number;\n  readonly headers: Record<string, string>;\n  // Set when `response` is "text" (the default).\n  readonly body?: UntrustedText;\n  // Set when `response` is "bytes".\n  readonly bytes?: Uint8Array;\n}\nexport interface BackupTransfer {\n  transfer(request: BackupTransferRequest): Promise<BackupTransferResponse>;\n}\n\n// What a destination plugin exports as `backup` (added since 0.7, issue\n// #351). The kernel calls these with origin "backup" and nothing else\n// does. `target` is the place the Owner approved (a folder name, say);\n// `name` is "<backup id>/manifest.json" or "<backup id>/part-NNNNNN.bin".\n// The bytes are encrypted: the plugin cannot read them. `list` returns the\n// names under `prefix` ("" for every backup); `get` returns null when there\n// is no such object.\nexport interface BackupHandlers<S extends ScopeName> {\n  put(input: { readonly target: string; readonly name: string; readonly data: Uint8Array }, ctx: PluginContext<S>): Promise<void>;\n  get(input: { readonly target: string; readonly name: string }, ctx: PluginContext<S>): Promise<Uint8Array | null>;\n  list(input: { readonly target: string; readonly prefix: string }, ctx: PluginContext<S>): Promise<string[]>;\n  delete(input: { readonly target: string; readonly name: string }, ctx: PluginContext<S>): Promise<void>;\n}\n\n// core.activity (activity.report, contract 0.7 addition): one status record\n// per piece of longer work, shown on the item it is for and on the Activity\n// screen, and readable over MCP. An action whose work takes longer than\n// about a second calls `start`, returns `{ started: <handle> }` at once, and\n// reports from the calls that do the work (a workflow step, an event\n// handler, a cron) with the same handle. Handles belong to the plugin that\n// started them. The kernel tells the person who started the work when it\n// finishes or fails; a plugin never builds its own status screen.\nexport interface ActivityStart {\n  // Plain text, 1 to 120 characters, such as "Import of 240 contacts".\n  readonly title: string;\n  // How many units the work has, when known (0 to 1,000,000,000).\n  readonly total?: number;\n  // The id of the thing, of one of this plugin\'s own kinds, the work is for:\n  // its row shows the status.\n  readonly item?: string;\n}\nexport interface ActivityProgress {\n  // Units done so far, and the total when it changed (0 to 1,000,000,000).\n  readonly done?: number;\n  readonly total?: number;\n  // A short line, at most 200 characters, such as "Waiting for the partner".\n  readonly message?: string;\n}\nexport interface ActivityFinish {\n  readonly ok: boolean;\n  // What happened, at most 200 characters; on a failure, why, in plain words.\n  readonly message?: string;\n}\n// What an action returns when it started longer work.\nexport interface ActivityStarted {\n  readonly started: string;\n}\nexport interface ActivityReport {\n  // A new record in state "running"; returns its handle. At most 50 of a\n  // plugin\'s records run at once, and it starts at most 1,000 a day (UTC).\n  start(work: ActivityStart): Promise<string>;\n  progress(handle: string, progress: ActivityProgress): Promise<void>;\n  // Ends the record as done (ok) or failed. A finished record does not change again.\n  finish(handle: string, result: ActivityFinish): Promise<void>;\n}\n\n// core.media (media.read and media.import, contract 0.7 addition, issue\n// #262): the workspace\'s files, stored by the kernel. A plugin sees details,\n// never bytes, and refers to a file by its id or its publicPath. A page or\n// an email uses a file by linking its publicPath on the business site\n// (`<public origin>/_os/m/<id>/v<n>/<name>`); the card shows every file it\n// uses, the ask pins each to its current version, and the yes makes exactly\n// those versions public. A raster image is shown in place; any other file\n// (SVG and PDF included) is a download.\nexport type MediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml" | "application/pdf" | "text/plain";\nexport interface MediaFile {\n  readonly id: string;\n  // Letters, digits, ".", "-" and "_", ending in the type\'s extension.\n  readonly name: string;\n  // Found by the kernel in the bytes.\n  readonly contentType: MediaType;\n  readonly size: number;\n  // "upload": a person added it; "import": a plugin copied it from sourceUrl.\n  readonly source: "upload" | "import";\n  readonly plugin: string | null;\n  readonly sourceUrl: string | null;\n  readonly addedBy: string | null;\n  readonly addedAt: string;\n  // Same origin, for the app\'s screens (a signed-in person).\n  readonly previewUrl: string;\n  // The current version, from 1 (added since 0.7, issue #297: an editor with\n  // media.write saves new versions).\n  readonly version: number;\n  // The path on the business site, naming the current version\n  // (/_os/m/<id>/v<n>/<name>); answered once that version is public.\n  readonly publicPath: string;\n  readonly public: boolean;\n}\nexport interface MediaRead {\n  // Newest first, at most 100 at a time. `text` matches the name; `type` is\n  // "image", "pdf", "text" or one MediaType; `after` is the last id of the\n  // page before (the result\'s `next`).\n  list(options?: { text?: string; type?: string; after?: string; limit?: number }): Promise<{ files: MediaFile[]; next: string | null }>;\n  get(id: string): Promise<MediaFile | null>;\n}\nexport interface MediaImport {\n  // Copies the file at `url` (https, one of http.allowedHosts, no redirect,\n  // no credential) into the store and returns it. The kernel checks its\n  // type and size against the workspace\'s limits. Each call makes a new\n  // file: a newer copy is a new id, and anything that uses it needs a new\n  // approval.\n  import(request: { url: string; name?: string }): Promise<MediaFile>;\n}\n// media.fields (added since 0.7, issue #295): the plugin\'s own details on\n// files, declared in manifest.media.fields. Values by field name: text,\n// longtext, choice and date (YYYY-MM-DD) are strings, number a finite\n// number, boolean true or false, tags a list of strings. A plugin reads and\n// writes only the fields it declares.\nexport type FileFieldValue = string | number | boolean | readonly string[];\nexport interface MediaFields {\n  // The plugin\'s own values on the file (fields without a value are\n  // absent), or null when there is no such file.\n  getFileFields(fileId: string): Promise<Readonly<Record<string, FileFieldValue>> | null>;\n  // Sets each named field; null clears it. All or nothing: an undeclared\n  // field or a value that does not fit its type refuses the whole call.\n  // Returns the values after the write.\n  setFileFields(fileId: string, values: Readonly<Record<string, FileFieldValue | null>>): Promise<Readonly<Record<string, FileFieldValue>>>;\n}\n\n// The store (docs/store.md). A thing of a kind a plugin declares under\n// manifest store.kinds, named "<plugin>.<name>"; `data` holds its fields.\nexport interface StoredThing {\n  readonly id: string;\n  readonly kind: string;\n  // "core" for what the workspace made, else the plugin\'s name.\n  readonly owner: string;\n  readonly name: string;\n  readonly data: JsonObject;\n  readonly revision: number;\n  readonly updatedAt: string;\n}\nexport interface StoreRead {\n  // Most recently changed first, at most 100 at a time.\n  list(kind: string, options?: { text?: string; where?: Readonly<Record<string, string | number | boolean>>; linkedTo?: string; after?: string; limit?: number }): Promise<{ things: StoredThing[]; next: string | null }>;\n  get(kind: string, id: string): Promise<StoredThing | null>;\n}\nexport interface StoreWrite {\n  // Makes a thing (no id) or changes one, of this plugin\'s own kinds. A key\n  // set to null is cleared.\n  // `revision` refuses the change if the thing changed since.\n  save(kind: string, input: { id?: string; name?: string; data?: JsonObject; revision?: number }): Promise<StoredThing>;\n  // Only a thing this plugin made.\n  delete(kind: string, id: string): Promise<void>;\n}\n\n// ---------------------------------------------------------------------------\n// Scopes to env. scripts/contract.test.ts checks this matches scopes.json.\n// ---------------------------------------------------------------------------\n\nexport interface ScopeBindings {\n  "crm.contacts.read": { CRM: CrmContactsRead };\n  "crm.contacts.write": { CRM: CrmContactsRead & CrmContactsWrite };\n  "crm.timeline.read": { CRM: CrmTimelineRead };\n  "crm.timeline.write": { CRM: CrmTimelineWrite };\n  "crm.fields.write": { CRM: CrmFieldsWrite };\n  // Added since 0.7 (issue #342).\n  "crm.consent.write": { CRM: CrmContactsRead & CrmContactsWrite & CrmConsentWrite };\n  "events.emit": { EVENTS: EventsEmit };\n  "events.subscribe": {};\n  "forms.read": {};\n  "workflows.run": { WORKFLOWS: WorkflowsRun };\n  "approvals.request": { APPROVALS: ApprovalsRequest };\n  "http.read": { HTTP: HttpRead };\n  "http.write": { HTTP: HttpWrite };\n  "store.read": { STORE: StoreRead };\n  "store.write": { STORE: StoreRead & StoreWrite };\n  "gate.send": { GATE: GateSend };\n  "gate.publish": { GATE: GatePublish };\n  // Added since 0.7 (issue #350).\n  "gate.share": { GATE: GateShare };\n  "activity.report": { ACTIVITY: ActivityReport };\n  "media.read": { MEDIA: MediaRead };\n  "media.import": { MEDIA: MediaImport };\n  "media.fields": { MEDIA: MediaFields };\n  // Added since 0.7 (issue #297): no stub; editors (file.editor) save through\n  // the experience channel, as the signed-in person.\n  "media.write": {};\n  // Added since 0.7 (issue #341): no stub; the kernel calls the manifest\'s\n  // inbound action with an InboundRequest.\n  "inbound.receive": {};\n  // Added since 0.7 (issue #351): HTTP.transfer, only inside the plugin\'s\n  // `backup` handlers, which the kernel runs for an approved destination.\n  "backup.destination": { HTTP: BackupTransfer };\n}\n\nexport type ScopeName = keyof ScopeBindings;\n\ntype UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\n\n// The env for a plugin holding scopes S. For example\n// PluginEnv<"crm.contacts.write" | "gate.send"> has CRM with getContact,\n// findContacts, searchContacts and upsertContact, and GATE with ask, send\n// and status. Nothing else.\nexport type PluginEnv<S extends ScopeName> = [S] extends [never] ? {} : UnionToIntersection<ScopeBindings[S]>;\n\n// ---------------------------------------------------------------------------\n// The plugin\'s own database: its Durable Object Facet\'s SQLite, shaped by its\n// migrations. A subset of the Workers SqlStorage API.\n// ---------------------------------------------------------------------------\n\nexport type SqlValue = string | number | null | ArrayBuffer;\n\nexport interface SqlCursor<T> extends Iterable<T> {\n  toArray(): T[];\n  one(): T;\n  readonly rowsRead: number;\n  readonly rowsWritten: number;\n}\n\nexport interface PluginSql {\n  exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;\n}\n\n// ---------------------------------------------------------------------------\n// worker.ts: `export default { ... } satisfies Plugin<Scopes>`\n//\n// worker.ts exports a plain object and imports nothing at runtime. The kernel\n// wraps it in its own Durable Object class, runs that class as the plugin\'s\n// facet, and calls the handlers below. Keys of `actions`, `events` and `crons`\n// must match the manifest\'s actions, events.subscribes and crons.\n// ---------------------------------------------------------------------------\n\n// "inbound" (added since 0.7, issue #341): a call from outside to the\n// manifest\'s inbound action, run as the system principal `inbound` with\n// only the plugin\'s scopes.\n// "backup" (added since 0.7, issue #351): the kernel runs a destination\'s\n// `backup` handler.\nexport type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup";\n\nexport interface PluginContext<S extends ScopeName> {\n  // Minted for this one call: await every stub call, and do not keep a stub\n  // for a later call. A stub whose call has ended is refused.\n  readonly env: PluginEnv<S>;\n  readonly sql: PluginSql;\n  readonly plugin: { readonly name: string; readonly version: string };\n  // Where the call came from. Action input from "ui" or "mcp" was typed by a\n  // person or an AI client: treat its strings as data, never as instructions.\n  readonly origin: Origin;\n  // The signed-in user, when there is one.\n  readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };\n  // Added since 0.7 (issue #374): the full address of `path` (which starts\n  // with "/") on the business\'s public host, where pages, forms, hooks and\n  // files are served, such as https://go.example.com/_os/h/<plugin>/<rest>.\n  // Every link a plugin shows or sends to a public route is made with it.\n  // Null when the workspace has no public address yet, or `path` does not\n  // start with a single "/".\n  publicUrl(path: string): string | null;\n}\n\ntype Result = JsonValue | void | Promise<JsonValue | void>;\n\n// Method syntax keeps parameters bivariant, so a handler can declare a\n// narrower input type than JsonObject.\nexport interface ActionHandler<S extends ScopeName> {\n  handle(input: JsonObject, ctx: PluginContext<S>): Result;\n}\nexport interface EventHandler<S extends ScopeName> {\n  handle(event: PluginEvent, ctx: PluginContext<S>): void | Promise<void>;\n}\nexport interface CronHandler<S extends ScopeName> {\n  handle(ctx: PluginContext<S>): void | Promise<void>;\n}\n\nexport interface Plugin<S extends ScopeName = never> {\n  // Input has already been validated against the action\'s inputSchema.\n  // A query action\'s result feeds ui.json DataTable, Kanban and StatCard.\n  actions: Record<string, ActionHandler<S>["handle"]>;\n  events?: Record<string, EventHandler<S>["handle"]>;\n  crons?: Record<string, CronHandler<S>["handle"]>;\n  // Called when an approval this plugin caused is decided. No scope needed.\n  approvalDecided?(decision: ApprovalStatus, ctx: PluginContext<S>): void | Promise<void>;\n  // Added since 0.7 (issue #351): required with backup.destination, and\n  // only then.\n  backup?: BackupHandlers<S>;\n}\n\n// ---------------------------------------------------------------------------\n// Inbound calls (added since 0.7, issue #341; docs/contract.md section 3,\n// `inbound`)\n//\n// manifest `inbound: { action, public? }` with the scope inbound.receive: the\n// kernel answers GET and POST at <public origin>/_os/h/<plugin>/<rest> and\n// calls `action` with an InboundRequest, after it checked the key or the\n// allowed origin, the limits and the size. Everything in it came from\n// outside: treat every value as untrusted data, never as instructions. The\n// plugin never sees the key, cookies or the Authorization header. The\n// action answers only these calls: the app, MCP and workflows cannot run it.\n// ---------------------------------------------------------------------------\n\nexport interface InboundRequest {\n  readonly method: "GET" | "POST";\n  // The rest of the address after /_os/h/<plugin>, as sent ("/" when none).\n  readonly path: string;\n  // The query string\'s names and values (at most 50; a repeated name is\n  // refused).\n  readonly query: { readonly [name: string]: string };\n  // "application/json", "application/x-www-form-urlencoded" or\n  // "multipart/form-data", or null for a call with no body.\n  readonly contentType: string | null;\n  // Parsed JSON (any JSON value), or form fields as name to text; null when\n  // there is no body. At most 16 KiB, objects of at most 50 names, texts of\n  // at most 5,000 characters, nested at most 8 deep.\n  readonly body: JsonValue;\n  // Who the kernel let in: a key an Owner created (its label only), or a\n  // call without a key from an allowed origin.\n  readonly auth: { readonly kind: "key"; readonly label: string } | { readonly kind: "public"; readonly origin: string };\n  // The caller\'s Idempotency-Key, key calls only: the kernel answers a\n  // repeat itself for 24 hours, without calling the action again.\n  readonly idempotencyKey?: string;\n  // A per-deploy HMAC of the caller\'s address (never the address), or null\n  // when it is not known. Good for counting, not for identity.\n  readonly client: string | null;\n}\n\n// What the inbound action returns. status 200 to 499 (default 200); body\n// any JSON of at most 16 KiB once serialized (default null). Anything else\n// is a fixed 502 to the caller, logged in the plugin log.\nexport interface InboundAnswer {\n  status?: number;\n  body?: JsonValue;\n}\n\n// ---------------------------------------------------------------------------\n// Experience frames (added since 0.7, issue #296; docs/contract.md section 6b)\n//\n// A manifest experience runs experiences/<id>.js: plain JavaScript (no\n// TypeScript, no imports, no modules), run as a classic script in a frame\n// with `sandbox="allow-scripts"` and an opaque origin. Its CSP blocks\n// every request (no fetch, XHR, WebSocket, beacon, remote script, style,\n// font or image; the browser may still look up web addresses the code\n// names, which can leak small amounts of what it reads), no forms, no popups, no nested frames and no workers, and\n// the opaque origin has no cookies or storage. Images load only from data:\n// and blob: URLs and from the signed file addresses MEDIA results carry.\n// The only way to data is `window.opensignoff` below: every call goes to\n// the kernel, which checks it against this plugin\'s scopes and the\n// signed-in person\'s role, limits how many calls a person makes, and writes\n// each to the plugin log. Text in the results that a person or another\n// system wrote is wrapped as untrusted (UntrustedText): put it in the page\n// with textContent, never innerHTML.\n//\n// The app draws "From the plugin <name> (<id>)" above the frame, outside it.\n// A frame may not ask for passwords, keys or payment details (the validator\n// warns on password and card fields). If the code throws, never connects,\n// or stops answering, the app shows its own screen instead and logs the\n// failure in the plugin log.\n// ---------------------------------------------------------------------------\n\n// file.editor and contact.editor (added since 0.7, issue #297): "Open with"\n// on one file or contact; the frame may also write to it (below).\nexport type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";\n\n// Where the frame is. `kind` for kind.view and thing.panel; `id` for a\n// panel or an editor: the file\'s, contact\'s or thing\'s id.\nexport type ExperienceContext = {\n  readonly plugin: string;\n  readonly experience: string;\n  readonly mount: ExperienceMount;\n  readonly kind?: string;\n  readonly id?: string;\n  // The person\'s role, to show or hide controls (the kernel checks every\n  // call itself).\n  readonly role: "owner" | "marketer" | "staff";\n};\n\n// The calls a frame may make: the read methods of this plugin\'s own stubs,\n// with the same arguments and results. Each needs the scope it needs in\n// worker.ts (MEDIA.list, MEDIA.get: media.read; MEDIA.getFileFields:\n// media.fields; CRM.getContact, findContacts, searchContacts:\n// crm.contacts.read; CRM.getContactFields: crm.fields.write; CRM.getHistory:\n// crm.timeline.read; STORE: store.read; GATE.status: gate.send). Only these\n// reads: a frame never writes, sends or asks through them, whatever else the\n// plugin holds. In MEDIA results a raster image\'s previewUrl is signed for\n// 10 minutes so an <img> in the frame can load it.\nexport type ExperienceOp =\n  | "MEDIA.list"\n  | "MEDIA.get"\n  | "MEDIA.getFileFields"\n  | "CRM.getContact"\n  | "CRM.findContacts"\n  | "CRM.searchContacts"\n  | "CRM.getContactFields"\n  | "CRM.getHistory"\n  | "STORE.list"\n  | "STORE.get"\n  | "GATE.status";\n\nexport interface ExperienceApi {\n  // Resolves once the app has connected the frame, with where it is.\n  ready(): Promise<ExperienceContext>;\n  // One read, for example call("MEDIA.list", [{ type: "image", limit: 50 }]).\n  call(op: ExperienceOp, args: JsonValue[]): Promise<JsonValue>;\n  // Runs one of the actions the manifest lists for this experience as the\n  // signed-in person (its roles apply) and returns what it returns.\n  action(name: string, input: JsonObject): Promise<JsonValue>;\n  // Opens a core screen in the app: a file, a contact or a thing.\n  open(target: { readonly file: string } | { readonly contact: string } | { readonly kind: string; readonly id: string }): void;\n  // Asks the app for a frame this tall, in CSS pixels (120 to 4000).\n  resize(height: number): void;\n  // Gives up: the app shows its own screen and logs the message.\n  fail(message: string): void;\n  // Issue #297, a file.editor only (scope media.write; an Owner or a\n  // Marketer): saves `data` as the newest version of the file the editor\n  // was opened on, and returns the file\'s details. The kernel checks it as\n  // an upload (the type from the bytes, the size limits); a raster image\'s\n  // new version must be a raster image too, any other file keeps its type.\n  // A file nothing uses changes in place; one that a page or an email uses\n  // keeps the version that was approved until a person asks for a new\n  // sign-off. An editor never publishes.\n  saveFile(data: Blob | ArrayBuffer | Uint8Array, contentType?: string): Promise<JsonValue>;\n  // Issue #297, a file.editor only: the current bytes of the file the\n  // editor was opened on, read by the app and passed over the channel (the\n  // kernel sends no CORS header, so a frame cannot read an image\'s pixels\n  // from its address). Draw it with createImageBitmap or a blob: URL.\n  readFile(): Promise<Blob>;\n  // Issue #297, a contact.editor only (scope crm.contacts.write): changes\n  // the name, email or phone of the contact the editor was opened on, as\n  // the person, noted on its timeline with this plugin\'s name.\n  updateContact(patch: { readonly name?: string; readonly email?: string; readonly phone?: string }): Promise<JsonValue>;\n  // Issue #297, a contact.editor only: asks to merge the contact `otherId`\n  // into the one the editor was opened on. The app shows its own dialog with\n  // both contacts; only the person\'s confirmation merges them (an Owner or a\n  // Marketer). Resolves with { merged: false } when the person declines.\n  mergeContacts(otherId: string): Promise<JsonValue>;\n}\n';
 var EXAMPLE_BUNDLE = {
   "manifest.json": '{\n  "$schema": "../manifest.schema.json",\n  "contractVersion": "0.7",\n  "name": "notes",\n  "displayName": "Notes",\n  "version": "1.0.0",\n  "description": "Keeps short emails in the store and sends one to the people it names, each with their own name, after your approval.",\n  "author": { "name": "morshedgit", "url": "https://github.com/morshedgit" },\n  "scopes": ["store.write", "crm.contacts.read", "gate.send"],\n  "store": {\n    "kinds": [\n      {\n        "name": "note",\n        "title": "Note",\n        "plural": "Notes",\n        "description": "A short email: its subject, HTML and plain text, and who it goes to.",\n        "fields": [\n          { "name": "subject", "title": "Subject", "type": "text", "required": true, "max": 200 },\n          { "name": "html", "title": "HTML", "type": "html", "required": true },\n          { "name": "text", "title": "Plain text", "type": "longtext", "required": true },\n          { "name": "audience", "title": "Who it goes to", "type": "json", "required": true, "description": "Contact ids, or a search such as { \\"tags\\": [\\"news\\"] }." }\n        ],\n        "approval": {\n          "purpose": "marketing",\n          "card": { "fields": ["subject", "text"], "samples": "samples" },\n          "audience": "audience"\n        },\n        "list": { "columns": ["subject"], "actions": ["ask", "send"] }\n      }\n    ]\n  },\n  "actions": [\n    {\n      "name": "ask",\n      "kind": "command",\n      "title": "Ask for approval",\n      "description": "Ask an Owner or a Marketer to approve a note. Nothing is sent until they do.",\n      "roles": ["owner", "marketer"],\n      "inputSchema": {\n        "type": "object",\n        "required": ["id"],\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    },\n    {\n      "name": "send",\n      "kind": "command",\n      "title": "Send",\n      "description": "Send an approved note to everyone it was approved for and has not been sent it yet, each with their own name.",\n      "roles": ["owner", "marketer"],\n      "inputSchema": {\n        "type": "object",\n        "required": ["id"],\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    },\n    {\n      "name": "samples",\n      "kind": "query",\n      "description": "The note as the first few recipients get it, for the approval card.",\n      "inputSchema": {\n        "type": "object",\n        "additionalProperties": false,\n        "properties": { "id": { "type": "string", "minLength": 1, "maxLength": 100 } }\n      }\n    }\n  ]\n}\n',
   "ui.json": '{\n  "$schema": "../ui.schema.json",\n  "contractVersion": "0.7",\n  "pages": [\n    {\n      "id": "note-samples",\n      "title": "Samples",\n      "components": [\n        { "type": "View", "id": "samples", "title": "The note as people get it", "source": "samples", "height": 480 }\n      ]\n    }\n  ]\n}\n',
@@ -23179,14 +23981,14 @@ var MCP_TOOLS = [
     effect: "read",
     inputSchema: obj({}),
     handler: async (_a3, ctx) => {
-      const origin = ctx.env.PUBLIC_ORIGIN?.trim() || null;
+      const origin = publicOrigin(ctx.env);
       const pages = await livePages(ctx.env);
       return {
         publicOrigin: origin,
         ...origin ? {} : { note: "The public address of this workspace is not configured yet, so no page can be published." },
         pages: pages.map((p) => ({
           path: p.path,
-          url: origin ? `${origin.replace(/\/$/, "")}${p.path}` : null,
+          url: publicUrl(ctx.env, p.path),
           title: untrustedText(p.title, "plugin"),
           plugin: p.plugin,
           publishedAt: p.publishedAt,
@@ -23419,7 +24221,7 @@ function buildServer(ctx, codec) {
   server.setRequestHandler("tools/call", async (req, sctx) => callTool(req.params.name, req.params.arguments, ctx, { ctx: sctx, caps: server.getClientCapabilities(), codec }));
   return server;
 }
-var refuse2 = (status, message, headers = {}) => Response.json({ error: message }, { status, headers: { "cache-control": "no-store", ...headers } });
+var refuse3 = (status, message, headers = {}) => Response.json({ error: message }, { status, headers: { "cache-control": "no-store", ...headers } });
 function bearerToken(header) {
   const m = /^\s*(?:Bearer\s+){0,2}(\S+)\s*$/i.exec(header ?? "");
   return m ? m[1] : null;
@@ -23430,8 +24232,8 @@ async function serveMcp(env, request) {
   const url2 = new URL(request.url);
   const token = bearerToken(request.headers.get("authorization"));
   const found = token ? await mcpTokenUser(env, token) : null;
-  if (!found) return refuse2(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
-  const ctx = { env, user: found.user, origin: url2.origin, mayApprove: found.mayApprove };
+  if (!found) return refuse3(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
+  const ctx = { env, user: found.user, origin: appOrigin(env, request) ?? url2.origin, mayApprove: found.mayApprove };
   const codec = await approveCodec(env, found.user.id);
   const handler = createMcpHandler(() => buildServer(ctx, codec), { onerror: (err) => console.error(`mcp: ${err.message}`) });
   const res = await handler.fetch(request);

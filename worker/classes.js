@@ -68,6 +68,7 @@ import {
   previewName,
   previewOp,
   previewTables,
+  publicOrigin,
   readOnlyBindings,
   refusedCallError,
   register,
@@ -79,7 +80,7 @@ import {
   validateSchema,
   validateUpgrade,
   withoutEmptyInputs
-} from "./shared-RQ4S5J3S.js";
+} from "./shared-EDG6KILL.js";
 
 // worker/kernel/plugin-limits.ts
 var PLUGIN_LIMITS = { cpuMs: 5e3, subRequests: 500 };
@@ -222,6 +223,7 @@ export class ${FACET_CLASS} extends DurableObject {
       plugin: Object.freeze({ ...meta.plugin }),
       origin: meta.origin,
       ...(meta.actor ? { actor: Object.freeze({ ...meta.actor }) } : {}),
+      publicUrl: (path) => (typeof meta.publicOrigin === "string" && typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? meta.publicOrigin + path : null),
     });
   }
 
@@ -735,6 +737,11 @@ var PluginSupervisor = class extends DurableObject {
   // `personRun` (issue #342): the person asked for this run themselves (the
   // app's Run, call_plugin_action, preview_call_action), as opposed to a
   // call made because a page, a View, a sample or a frame was opened.
+  // What every plugin call's context carries besides its origin: the plugin
+  // itself, and the public host's origin for ctx.publicUrl (issue #374).
+  #who(m) {
+    return { plugin: { name: m.name, version: m.version }, publicOrigin: publicOrigin(this.env) };
+  }
   async callAction(action, input, meta, cause = null, startedBy = null, readOnly = false, personRun = false) {
     const t0 = Date.now();
     const manifest = this.#current()?.manifest;
@@ -792,7 +799,7 @@ var PluginSupervisor = class extends DurableObject {
     const { result, ms } = await this.#call((call) => {
       const env = this.#stubs(manifest, call, cause, actor, startedBy, readOnly, consentCaller, meta.origin === "inbound" ? { auth: meta.inbound ?? "public", ...meta.via ? { via: meta.via } : {} } : null);
       t2 = Date.now();
-      return this.#facet().osAction(action, input, { ...meta, plugin: { name: manifest.name, version: manifest.version } }, env);
+      return this.#facet().osAction(action, input, { ...meta, ...this.#who(manifest) }, env);
     });
     const t3 = Date.now();
     const timing = {
@@ -945,7 +952,7 @@ var PluginSupervisor = class extends DurableObject {
     const m = this.#current()?.manifest;
     if (!m || !effectiveScopes(m.scopes).includes("backup.destination")) throw new Error("the plugin is not installed or does not hold backup.destination");
     if (!BACKUP_HANDLERS.includes(op)) throw new Error(`no backup handler ${op}`);
-    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, null, null, null, false, void 0, null, opts.check ? "check" : "backup")));
+    return this.#call((call) => this.#facet().osBackup(op, input, { origin: "backup", ...this.#who(m) }, this.#stubs(m, call, null, null, null, false, void 0, null, opts.check ? "check" : "backup")));
   }
   // Issue #296: an experience frame's code, with the facts the frame needs.
   // Null when the plugin or the experience is not installed.
@@ -1026,7 +1033,7 @@ var PluginSupervisor = class extends DurableObject {
     if (!m || !(m.events?.subscribes ?? []).includes(event.type)) return { delivered: false };
     if (stored.chain.includes(m.name)) return { delivered: false };
     if (!await mayReceiveNow(this.env, m, event.type, stored.causedBy)) return { delivered: false };
-    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call, causeForHandler(stored, m.name))));
+    await this.#call((call) => this.#facet().osEvent(event.type, event, { origin: "event", ...this.#who(m) }, this.#stubs(m, call, causeForHandler(stored, m.name))));
     return { delivered: true };
   }
   // Runs one manifest cron. Called by the Worker's scheduled handler.
@@ -1034,14 +1041,14 @@ var PluginSupervisor = class extends DurableObject {
     const m = this.manifest();
     if (!m) throw new Error("plugin is not installed");
     if (!(m.crons ?? []).some((c) => c.name === name)) throw new Error(`plugin ${m.name} has no cron ${name}`);
-    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
+    await this.#call((call) => this.#facet().osCron(name, { origin: "cron", ...this.#who(m) }, this.#stubs(m, call)));
   }
   // Tells the plugin a ticket it caused was decided or expired. Returns
   // false when the plugin has no approvalDecided handler.
   async approvalDecided(status) {
     const m = this.manifest();
     if (!m) return false;
-    return this.#call((call) => this.#facet().osApprovalDecided(status, { origin: "approval", plugin: { name: m.name, version: m.version } }, this.#stubs(m, call)));
+    return this.#call((call) => this.#facet().osApprovalDecided(status, { origin: "approval", ...this.#who(m) }, this.#stubs(m, call)));
   }
   #facet() {
     return this.ctx.facets.get(FACET, async () => {
