@@ -20,7 +20,7 @@ import { runStatus } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
 import { publicApp, PUBLIC_ROUTES } from "./public-site.ts";
-import { counterRows, countPost, purgeFormCounters, type CounterKey } from "./forms.ts";
+import { counterRows, countPost, purgeFormCounters, signCallToken, type CounterKey } from "./forms.ts";
 import { recordByUser } from "./consent.ts";
 import { addSuppression } from "./suppression.ts";
 import { contactFieldValues } from "./contact-fields.ts";
@@ -32,7 +32,7 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { notifyTeamFor } from "./internal.ts";
 import { tidyActivity } from "./activity.ts";
-import { callInbound as kernelCallInbound, inboundFormToken, type CallInboundOptions } from "./inbound.ts";
+import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
@@ -576,14 +576,13 @@ app.get("/forms/consents", async (c) => {
   return c.json({ consents: (await db.prepare("SELECT * FROM consents WHERE contact_id = ? ORDER BY given_at").bind(c.req.query("contactId") ?? "").all()).results });
 });
 
-// Issue #361: an in-process call through the kernel's callInbound with this
-// Worker's env, test limits included (the Hooks entrypoint wraps the same
-// call). `visitor` makes the visitor's request passed as options.request.
-app.post("/inbound/same-deploy", async (c) => {
+// Issues #361 and #374: the call the Hooks entrypoint makes for a site
+// Worker, in-process with this Worker's env, test limits included. `visitor` makes the visitor's request passed as options.request.
+app.post("/inbound/site-worker", async (c) => {
   const { plugin, path, body, options: sent, visitor } = await c.req.json<{ plugin: string; path: string; body?: JsonValue; options?: Omit<CallInboundOptions, "request">; visitor?: string }>();
   // `visitor`: the address of the visitor whose request the site answers.
   const options: CallInboundOptions = { ...sent, ...(visitor !== undefined ? { request: new Request("https://example.com/contact", { method: "POST", headers: { "cf-connecting-ip": visitor } }) } : {}) };
-  return c.json(await kernelCallInbound(c.env, plugin, path, body, options));
+  return c.json(await callInboundFromSiteWorker(c.env, plugin, path, body, options));
 });
 
 // Issue #368: a token for a call without a key. `at`: made then (a test
@@ -591,7 +590,10 @@ app.post("/inbound/same-deploy", async (c) => {
 app.post("/inbound/token", async (c) => {
   const { plugin, path, at } = await c.req.json<{ plugin: string; path: string; at?: number }>();
   try {
-    return c.json({ token: await inboundFormToken(c.env, plugin, path, at ?? Date.now()) });
+    // The address as the kernel reads one over HTTP: "page" and "/page" are the same.
+    const target = inboundTarget(new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") ? "" : "/"}${path}`, "https://test.invalid").pathname);
+    if (typeof plugin !== "string" || !target || target.plugin !== plugin) throw new Error(`"${String(plugin)}" and "${String(path)}" are not a plugin's inbound address`);
+    return c.json({ token: await signCallToken(c.env, target.plugin, target.path, at ?? Date.now()) });
   } catch (err) {
     return c.json({ error: errorMessage(err) }, 400);
   }

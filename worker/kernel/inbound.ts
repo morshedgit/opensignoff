@@ -43,10 +43,10 @@
 // token.too_fast, token.honeypot (400) or token.used (409). Getting one:
 // a page fetches GET /_os/h/_token/<plugin>/<path> (no plugin is named
 // "_token"), which answers only the plugin's listed origins, with limits of
-// its own. Key and same-deploy calls need no token.
+// its own. Key and site-worker calls need no token.
 //
-// Issue #361: an in-process call (callInbound below), which the Hooks
-// entrypoint wraps for a site Worker's service binding (issue #374). It
+// Issue #361: an in-process call (callInboundFromSiteWorker below), which the Hooks
+// entrypoint makes for a site Worker's service binding (issue #374). It
 // calls the inbound action without a key. Trust comes only from holding the
 // deploy's own `env` (its D1 and Durable Object bindings) or the binding,
 // which nothing outside the account can reach. Nothing a request carries (headers, Origin, Host,
@@ -56,8 +56,8 @@
 // per visitor when the site passes the visitor's request, whose
 // cf-connecting-ip also gives the plugin `client`; and the deploy's 20,000),
 // may send an idempotency key, and reaches the action as a key call
-// (`auth: { kind: "key", label: "same-deploy" }`), so it gets the same
-// answer, receipt included. Its stubs carry via "same-deploy", and so does
+// (`auth: { kind: "key", label: "site-worker" }`), so it gets the same
+// answer, receipt included. Its stubs carry via "site-worker", and so does
 // its log line.
 import type { InboundRequest, JsonValue } from "../../contract/v0/types.ts";
 import { hasHidden } from "../../contract/v0/hidden.ts";
@@ -143,12 +143,12 @@ export const INBOUND_LIMITS = {
   // Public calls without a client address share one bucket per plugin.
   publicNoIpMinute: { lim: 10, windowSec: 60 },
   publicDay: { lim: 1000, windowSec: 86400 },
-  // Issue #361: calls from code in the same deploy, per plugin.
+  // Issues #361 and #374: calls through the Hooks binding, per plugin.
   // Per plugin, every visitor together; per visitor when the site passes
   // the visitor's request (the same limit as a call without a key).
-  sameDeployMinute: { lim: 300, windowSec: 60 },
-  sameDeployDay: { lim: 20000, windowSec: 86400 },
-  sameDeployVisitorMinute: { lim: 10, windowSec: 60 },
+  siteWorkerMinute: { lim: 300, windowSec: 60 },
+  siteWorkerDay: { lim: 20000, windowSec: 86400 },
+  siteWorkerVisitorMinute: { lim: 10, windowSec: 60 },
   deployDay: { lim: 20000, windowSec: 86400 },
   // Issue #368: tokens for public calls (GET /_os/h/_token/...), per
   // client (or the no-IP bucket) and per plugin.
@@ -179,15 +179,13 @@ const windowOf = (now: number, windowSec: number) => {
   return { windowStart: start, endsAt: start + ms };
 };
 
-// "same-deploy" (issue #361) is made only by callInbound, never from a request.
-// `from` (issue #374), for the plugin log only: "site-worker" is a site
-// Worker's call through the Hooks binding, "same-deploy" code in this Worker.
-type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "same-deploy"; client: string | null; from: SameDeployFrom };
-type SameDeployFrom = "same-deploy" | "site-worker";
-// What the action sees of a same-deploy call: a key call with this label.
-export const SAME_DEPLOY_LABEL = "same-deploy";
+// "site-worker" (issues #361 and #374) is made only by callInboundFromSiteWorker
+// (the Hooks binding), never from a request.
+type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "site-worker"; client: string | null };
+// What the action sees of a site-worker call: a key call with this label.
+export const SITE_WORKER_LABEL = "site-worker";
 // Its idempotency keys are stored under this id; a real key's id is 16 hex.
-const SAME_DEPLOY_KEY_ID = "same-deploy";
+const SITE_WORKER_KEY_ID = "site-worker";
 
 // The counters one call counts against, every one or none.
 export function inboundCounterKeys(limits: Record<InboundLimitName, { lim: number; windowSec: number }>, plugin: string, who: Who, now: number): CounterKey[] {
@@ -195,8 +193,8 @@ export function inboundCounterKeys(limits: Record<InboundLimitName, { lim: numbe
   const own =
     who.kind === "key"
       ? [k("keyMinute", `hkm:${who.keyId}`), k("keyDay", `hkd:${who.keyId}`)]
-      : who.kind === "same-deploy"
-        ? [...(who.client === null ? [] : [k("sameDeployVisitorMinute", `hsv:${plugin}:${who.client}`)]), k("sameDeployMinute", `hsm:${plugin}`), k("sameDeployDay", `hsd:${plugin}`)]
+      : who.kind === "site-worker"
+        ? [...(who.client === null ? [] : [k("siteWorkerVisitorMinute", `hsv:${plugin}:${who.client}`)]), k("siteWorkerMinute", `hsm:${plugin}`), k("siteWorkerDay", `hsd:${plugin}`)]
         : [who.client === null ? k("publicNoIpMinute", `hpn:${plugin}`) : k("publicClientMinute", `hpc:${plugin}:${who.client}`), k("publicDay", `hpd:${plugin}`)];
   return [...own, k("deployDay", INBOUND_DEPLOY_KEY)];
 }
@@ -211,7 +209,7 @@ async function overLimit(env: KernelEnv, db: D1Database, keys: CounterKey[], plu
   const once = async (marker: string) => (await db.prepare("INSERT OR IGNORE INTO form_counters (key, window_start, lim, n, ends_at) VALUES (?, ?, 1, 1, ?)").bind(marker, day, day + 86400_000).run()).meta.changes > 0;
   try {
     if (hit.some((r) => r.key.startsWith("hkd:") || r.key.startsWith("hpd:") || r.key.startsWith("hsd:")) && (await once(`notice:h:${plugin}`))) {
-      const what = who.kind === "key" ? `from outside through the key "${who.label}"` : who.kind === "same-deploy" ? "from your site's own code" : "from outside without a key";
+      const what = who.kind === "key" ? `from outside through the key "${who.label}"` : who.kind === "site-worker" ? "from your site's Worker" : "from outside without a key";
       await notifyTeam(env, "core", {
         title: `Calls to the plugin ${plugin} reached their daily limit`,
         body: `Calls to the plugin ${plugin} ${what} reached the daily limit, so further calls are refused until midnight UTC. This can be a flood of automated calls, or a caller that retries in a loop. You get this notice at most once a day per plugin.`,
@@ -254,7 +252,7 @@ export function labelProblem(label: unknown): string | null {
   if (typeof label !== "string" || label.trim() === "" || label.length > LABEL_MAX_CHARS || label.trim() !== label) return `A label is 1 to ${LABEL_MAX_CHARS} characters, with no spaces at either end.`;
   if (hasHidden(label)) return "A label cannot hold line breaks or hidden characters.";
   // Issue #361: the label an in-process call (the Hooks binding) carries.
-  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code through the Hooks binding. Choose another label.`;
+  if (label.toLowerCase() === SITE_WORKER_LABEL) return `"${SITE_WORKER_LABEL}" is kept for calls from your site's Worker through the Hooks binding. Choose another label.`;
   return null;
 }
 
@@ -478,7 +476,7 @@ export async function handleInbound(request: Request, env: KernelEnv, authorizat
     if (method === "OPTIONS") return await preflight(env, plugin, request);
 
     // 2. Who it is. No plugin code has run, nothing is counted. A call over
-    // HTTP is a key call or a public call, never a same-deploy call.
+    // HTTP is a key call or a public call, never a site-worker call.
     let who: Who;
     let cors: Record<string, string> = {};
     if (authorization !== null) {
@@ -508,7 +506,7 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
     const db = await database(env);
     // Issue #368: a public call's token and honeypot, before it is counted
     // and before the plugin runs. Its request is read first, as the token is
-    // in it; a key or same-deploy call reads it after the limits, as before.
+    // in it; a key or site-worker call reads it after the limits, as before.
     let early: { query: Record<string, string>; parsed: Parsed & { ok: true } } | null = null;
     if (who.kind === "public") {
       const query = parseQuery(url.search);
@@ -544,14 +542,14 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
       query,
       contentType: parsed.contentType,
       body: parsed.body,
-      auth: who.kind === "key" ? { kind: "key", label: who.label } : who.kind === "same-deploy" ? { kind: "key", label: SAME_DEPLOY_LABEL } : { kind: "public", origin: who.origin },
+      auth: who.kind === "key" ? { kind: "key", label: who.label } : who.kind === "site-worker" ? { kind: "key", label: SITE_WORKER_LABEL } : { kind: "public", origin: who.origin },
       ...(idem !== null ? { idempotencyKey: idem } : {}),
       client: who.kind === "key" ? await clientOf(env, request) : who.client,
     };
 
-    // 5. A repeat of a key call (or a same-deploy call) with an
+    // 5. A repeat of a key call (or a site-worker call) with an
     // Idempotency-Key: the stored answer.
-    const keyId = who.kind === "key" ? who.keyId : who.kind === "same-deploy" ? SAME_DEPLOY_KEY_ID : null;
+    const keyId = who.kind === "key" ? who.keyId : who.kind === "site-worker" ? SITE_WORKER_KEY_ID : null;
     if (idem !== null && keyId !== null) {
       const claimed = (await db.prepare("INSERT OR IGNORE INTO inbound_answers (plugin, key_id, idem_key, state, status, body, expires_at) VALUES (?, ?, ?, 'running', NULL, NULL, ?)").bind(plugin, keyId, idem, t + ANSWER_KEEP_MS).run()).meta.changes > 0;
       if (!claimed) {
@@ -570,7 +568,7 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
     let out: InboundOutcome;
     try {
       if (unreachable === plugin) throw new Error("test: the supervisor cannot be reached");
-      out = await plugins(env, plugin).callInbound(req, timeoutMs, who.kind === "same-deploy" ? "same-deploy" : undefined);
+      out = await plugins(env, plugin).callInbound(req, timeoutMs, who.kind === "site-worker" ? "site-worker" : undefined);
     } catch (err) {
       // The supervisor could not be reached: nothing ran, so the claim goes
       // and the caller may try again.
@@ -637,22 +635,12 @@ async function spendToken(env: KernelEnv, db: D1Database, plugin: string, path: 
   return spent.meta.changes > 0 ? null : "token.used";
 }
 
-// Issue #368: a token for a form's hidden field _os_t, made in-process (the
-// tests use it; a page gets one from GET /_os/h/_token/).
-// `path` as for callInbound, such as "/contact-form"; a query is ignored.
-// No I/O: the token is spent when the call comes.
-export async function inboundFormToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, path: string, at = Date.now()): Promise<string> {
-  const target = typeof plugin === "string" && typeof path === "string" ? addressOf(plugin, path) : null;
-  if (!target) throw new Error(`inboundFormToken: "${String(plugin)}" and "${String(path)}" are not a plugin's inbound address`);
-  return signCallToken(env, target.plugin, target.path, at);
-}
-
-// The plugin and path a same-deploy caller names, checked as an address
+// The plugin and path a site Worker names, checked as an address
 // over HTTP is. "contact-form" and "/contact-form" are the same.
 function addressOf(plugin: string, path: string): { plugin: string; path: string; url: URL } | null {
   let url: URL;
   try {
-    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://same-deploy.invalid");
+    url = new URL(`${INBOUND_PATH}${plugin}${path === "" || path.startsWith("/") || path.startsWith("?") ? "" : "/"}${path}`, "https://site-worker.invalid");
   } catch {
     return null;
   }
@@ -702,7 +690,7 @@ async function tokenEndpoint(request: Request, env: KernelEnv, url: URL, now: ()
 }
 
 // ---------------------------------------------------------------------------
-// Calls from code in the same deploy (issue #361)
+// Calls from a site Worker through the Hooks binding (issues #361, #374)
 // ---------------------------------------------------------------------------
 
 export type CallInboundOptions = {
@@ -722,22 +710,16 @@ export type CallInboundOptions = {
 // stored answer).
 export type CallInboundAnswer = { status: number; body: JsonValue; headers: Record<string, string> };
 
-// The plugin's inbound action, called in-process by code that holds this
-// deploy's own env: no key, no HTTP. `path` is the rest of the address after
-// /_os/h/<plugin>, such as "/contact-form" (it may carry "?a=b"); `body` is
-// any JSON value, sent as application/json (undefined or null: no body).
-// Every check after the key runs as for a key call: the gate, the limits, the
-// size and shape of the request, the idempotency key, the action's own
-// validation, the time limit, the check of its answer and the plugin log.
-export async function callInbound(env: KernelEnv, plugin: string, path: string, body?: JsonValue, options: CallInboundOptions = {}): Promise<CallInboundAnswer> {
-  return answerOf(await sameDeploy(env, plugin, path, body, options, "same-deploy"));
-}
-
-// Issue #374: the same call from a site Worker through the Hooks entrypoint
-// (worker/index.ts). Everything is callInbound's; only the plugin log says
-// "via site-worker", so an Owner can tell the two apart.
+// The plugin's inbound action, called in-process for a site Worker through the
+// Hooks entrypoint (worker/index.ts, issue #374), without a key. `path` is the
+// rest of the address after /_os/h/<plugin>, such as "/contact-form" (it may
+// carry "?a=b"); `body` is any JSON value, sent as application/json
+// (undefined or null: no body). Every check after the key runs as for a key
+// call: the gate, the limits, the size and shape of the request, the
+// idempotency key, the action's own validation, the time limit, the check of
+// its answer and the plugin log.
 export async function callInboundFromSiteWorker(env: KernelEnv, plugin: string, path: string, body?: JsonValue, options: CallInboundOptions = {}): Promise<CallInboundAnswer> {
-  return answerOf(await sameDeploy(env, plugin, path, body, options, "site-worker"));
+  return answerOf(await siteWorkerCall(env, plugin, path, body, options));
 }
 
 async function answerOf(res: Response): Promise<CallInboundAnswer> {
@@ -749,7 +731,7 @@ async function answerOf(res: Response): Promise<CallInboundAnswer> {
   return { status: res.status, body: parsed, headers: Object.fromEntries(res.headers) };
 }
 
-async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: JsonValue | undefined, options: CallInboundOptions, from: SameDeployFrom): Promise<Response> {
+async function siteWorkerCall(env: KernelEnv, plugin: string, path: string, body: JsonValue | undefined, options: CallInboundOptions): Promise<Response> {
   const method = options.method ?? "POST";
   if (method !== "GET" && method !== "POST") return refuse("method_not_allowed", { allow: "GET, POST" });
   if (typeof plugin !== "string" || typeof path !== "string") return refuse("not_found");
@@ -771,9 +753,9 @@ async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: Js
     // cf-connecting-ip, as for a public call; null without one.
     const client = options.request instanceof Request ? await clientOf(env, options.request) : null;
     // The front gate, in buckets of their own: an outside client's is a hex
-    // HMAC or "n", never one starting "same-deploy".
-    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|same-deploy|${client ?? "n"}` })).success) return refuse("rate_limited", { "retry-after": "60" });
-    return await admitted(request, env, plugin, target.path, { kind: "same-deploy", client, from }, {}, Date.now);
+    // HMAC or "n", never one starting "site-worker".
+    if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|site-worker|${client ?? "n"}` })).success) return refuse("rate_limited", { "retry-after": "60" });
+    return await admitted(request, env, plugin, target.path, { kind: "site-worker", client }, {}, Date.now);
   } catch (err) {
     console.error(`inbound: ${errorMessage(err)}`);
     return refuse("unavailable");
@@ -795,9 +777,9 @@ async function preflight(env: KernelEnv, plugin: string, request: Request): Prom
 // One line per call that got in: method, path, status, time and who (the
 // key's label or the origin), never the body. A failure carries the detail.
 async function logCall(env: KernelEnv, plugin: string, req: InboundRequest, who: Who, out: InboundOutcome): Promise<void> {
-  const by = who.kind === "key" ? `key "${who.label}"` : who.kind === "same-deploy" ? (who.from === "site-worker" ? "your site's Worker through the Hooks binding, without a key" : "your site's own code in the same deploy, without a key") : `a call without a key from ${who.origin}`;
+  const by = who.kind === "key" ? `key "${who.label}"` : who.kind === "site-worker" ? "your site's Worker through the Hooks binding, without a key" : `a call without a key from ${who.origin}`;
   const ms = out.ms ?? 0;
-  const data = { method: req.method, path: req.path, ms, ...(who.kind === "key" ? { key: who.label } : who.kind === "same-deploy" ? { via: who.from } : { origin: who.origin }) };
+  const data = { method: req.method, path: req.path, ms, ...(who.kind === "key" ? { key: who.label } : who.kind === "site-worker" ? { via: "site-worker" } : { origin: who.origin }) };
   try {
     if (out.ok) await pluginLog(env, plugin, "inbound.call", `${req.method} ${req.path} answered ${out.status} in ${ms} ms, through ${by}.`, { ...data, status: out.status });
     else {

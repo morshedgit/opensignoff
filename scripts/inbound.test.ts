@@ -23,7 +23,7 @@ const uniqueName = () => `hook-${process.pid % 1000}-${++counter}`;
 
 before(async () => {
   // A short call timeout, and low per-minute limits a test can reach.
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, sameDeployVisitorMinute: 2, tokenClientMinute: 3, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, siteWorkerVisitorMinute: 2, tokenClientMinute: 3, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
   A = api(k);
   owner = await A.setup();
 });
@@ -537,7 +537,7 @@ describe("bot protection for calls without a key (issue #368)", () => {
     assert.equal(refused.headers["access-control-allow-origin"], SITE);
   });
 
-  test("inboundFormToken makes a token that works once", async () => {
+  test("a form token made by the kernel works once", async () => {
     const r = await k.post("/test/inbound/token", { plugin: name, path: "page-form" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const fast = await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84");
@@ -549,12 +549,12 @@ describe("bot protection for calls without a key (issue #368)", () => {
     }
   });
 
-  test("key calls and same-deploy calls need no token, and what they send reaches the plugin as sent", async () => {
+  test("key calls and site-worker calls need no token, and what they send reaches the plugin as sent", async () => {
     const key = await newKey(name);
     const r = await call(`/_os/h/${name}/keyed`, postJson(key.secret, { _os_t: "anything", _os_hp: "x" }));
     assert.equal(r.status, 201, r.text);
     assert.deepEqual(r.json.got.body, { _os_t: "anything", _os_hp: "x" });
-    const s = await k.post("/test/inbound/same-deploy", { plugin: name, path: "/same", body: { _os_hp: "x" } });
+    const s = await k.post("/test/inbound/site-worker", { plugin: name, path: "/same", body: { _os_hp: "x" } });
     assert.equal(s.body.status, 201, JSON.stringify(s.body));
     assert.deepEqual(s.body.body.got.body, { _os_hp: "x" });
   });
@@ -788,16 +788,16 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
 // the deploy cap refuses every later call.
 // ---------------------------------------------------------------------------
 
-// Issue #361: an in-process call to the inbound action through callInbound,
-// without a key (the Hooks entrypoint wraps it).
-type SameDeploy = { status: number; body: any; headers: Record<string, string> };
-async function sameDeploy(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, visitor?: string): Promise<SameDeploy> {
-  const r = await k.post("/test/inbound/same-deploy", { plugin, path, body, options, visitor });
+// Issues #361 and #374: the call the Hooks entrypoint makes for a site
+// Worker, in-process, without a key.
+type SiteWorker = { status: number; body: any; headers: Record<string, string> };
+async function siteWorker(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, visitor?: string): Promise<SiteWorker> {
+  const r = await k.post("/test/inbound/site-worker", { plugin, path, body, options, visitor });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 }
 
-describe("a call from code in the same deploy (issue #361)", () => {
+describe("a call from a site Worker through Hooks (issues #361, #374)", () => {
   let name: string;
   let key: { id: string; secret: string };
   before(async () => {
@@ -809,7 +809,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
   test("needs no key and gets the answer a key call gets", async () => {
     const keyed = await call(`/_os/h/${name}/orders/new?ref=spring`, postJson(key.secret, { item: "A1" }));
     assert.equal(keyed.status, 201, keyed.text);
-    const r = await sameDeploy(name, "/orders/new?ref=spring", { item: "A1" });
+    const r = await siteWorker(name, "/orders/new?ref=spring", { item: "A1" });
     assert.equal(r.status, 201, JSON.stringify(r));
     assert.equal(r.headers["content-type"], "application/json; charset=utf-8");
     // The same answer, but for who the kernel let in and the client.
@@ -817,39 +817,39 @@ describe("a call from code in the same deploy (issue #361)", () => {
     const { auth: keyedAuth, client: _c, ...keyedRest } = keyed.json.got;
     assert.deepEqual(rest, keyedRest);
     assert.deepEqual(keyedAuth, { kind: "key", label: "Website" });
-    assert.deepEqual(auth, { kind: "key", label: "same-deploy" }, "a key call to the plugin, so it gets the receipt");
+    assert.deepEqual(auth, { kind: "key", label: "site-worker" }, "a key call to the plugin, so it gets the receipt");
     assert.equal(client, null, "no visitor request given");
     assert.equal(r.body.origin, "inbound");
     assert.equal(r.body.actor, null);
     assert.deepEqual(r.body.env, keyed.json.env, "only the plugin's own scopes");
-    const g = await sameDeploy(name, "", undefined, { method: "GET" });
+    const g = await siteWorker(name, "", undefined, { method: "GET" });
     assert.equal(g.status, 201);
     assert.equal(g.body.got.method, "GET");
     assert.equal(g.body.got.path, "/");
     assert.equal(g.body.got.body, null);
-    const teapot = await sameDeploy(name, "/teapot");
+    const teapot = await siteWorker(name, "/teapot");
     assert.equal(teapot.status, 418);
     assert.deepEqual(teapot.body, { error: "no" });
   });
 
-  test("is in the plugin log as via same-deploy, without a key and never the body", async () => {
-    await sameDeploy(name, "/logged-site", { secretWord: "quince" });
+  test("is in the plugin log as via site-worker, without a key and never the body", async () => {
+    await siteWorker(name, "/logged-site", { secretWord: "quince" });
     const log = (await A.get(`/plugins/${name}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
     const line = log.find((l) => l.kind === "inbound.call" && l.data.path === "/logged-site");
     assert.ok(line, JSON.stringify(log));
-    assert.equal(line.data.via, "same-deploy");
+    assert.equal(line.data.via, "site-worker");
     assert.equal(line.data.key, undefined);
     assert.equal(line.data.status, 201);
-    assert.match(line.message, /same deploy/);
+    assert.match(line.message, /site's Worker through the Hooks binding/);
     assert.ok(!JSON.stringify(log).includes("quince"), "the body is never logged");
   });
 
   test("an idempotency key: a repeat gets the stored answer and the action runs once; a key's same idempotency key is its own", async () => {
     const before = (await runs(name)).n;
-    const first = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
+    const first = await siteWorker(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
     assert.equal(first.status, 201);
     assert.equal(first.body.got.idempotencyKey, "site-order-1");
-    const again = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
+    const again = await siteWorker(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
     assert.equal(again.status, 201);
     assert.deepEqual(again.body, first.body);
     assert.equal(again.headers["idempotent-replayed"], "true");
@@ -857,19 +857,19 @@ describe("a call from code in the same deploy (issue #361)", () => {
     const keyed = await call(`/_os/h/${name}/pay`, postJson(key.secret, { amount: 5 }, { "idempotency-key": "site-order-1" }));
     assert.equal(keyed.status, 201);
     assert.equal(keyed.headers["idempotent-replayed"], undefined);
-    for (const bad of ["x".repeat(101), "", "line\nbreak", "café"]) assert.equal((await sameDeploy(name, "/pay", {}, { idempotencyKey: bad })).status, 400, JSON.stringify(bad));
+    for (const bad of ["x".repeat(101), "", "line\nbreak", "café"]) assert.equal((await siteWorker(name, "/pay", {}, { idempotencyKey: bad })).status, 400, JSON.stringify(bad));
     assert.equal((await runs(name)).n, before + 2, "a refused idempotency key runs nothing");
   });
 
   test("a path without its leading slash is the same address", async () => {
-    const r = await sameDeploy(name, "contact-form?ref=footer", { a: 1 });
+    const r = await siteWorker(name, "contact-form?ref=footer", { a: 1 });
     assert.equal(r.status, 201, JSON.stringify(r));
     assert.equal(r.body.got.path, "/contact-form");
     assert.deepEqual(r.body.got.query, { ref: "footer" });
   });
 
-  test("negative: an Owner cannot name a key same-deploy", async () => {
-    for (const label of ["same-deploy", "Same-Deploy"]) {
+  test("negative: an Owner cannot name a key site-worker", async () => {
+    for (const label of ["site-worker", "Site-Worker"]) {
       const r = await A.post(`/plugins/${name}/inbound/keys`, { label }, owner);
       assert.equal(r.status, 400, JSON.stringify(r.body));
     }
@@ -880,16 +880,16 @@ describe("a call from code in the same deploy (issue #361)", () => {
     let deep: unknown = "x";
     for (let i = 0; i < 10; i++) deep = { d: deep };
     const wide = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`k${i}`, "v"]));
-    const cases: [string, Promise<SameDeploy>, number][] = [
-      ["over 16 KiB", sameDeploy(name, "/size", { a: "x".repeat(17000) }), 413],
-      ["51 names", sameDeploy(name, "/size", wide), 400],
-      ["too deep", sameDeploy(name, "/size", deep), 400],
-      ["51 query names", sameDeploy(name, `/size?${Array.from({ length: 51 }, (_, i) => `q${i}=1`).join("&")}`), 400],
-      ["a path that leaves the plugin", sameDeploy(name, "/../other"), 404],
-      ["a path without a slash that leaves the plugin", sameDeploy(name, "../other"), 404],
-      ["an invalid plugin name", sameDeploy("Not A Name", "/x"), 404],
-      ["not installed", sameDeploy(uniqueName(), "/x"), 404],
-      ["PUT", sameDeploy(name, "/x", null, { method: "PUT" as "GET" }), 405],
+    const cases: [string, Promise<SiteWorker>, number][] = [
+      ["over 16 KiB", siteWorker(name, "/size", { a: "x".repeat(17000) }), 413],
+      ["51 names", siteWorker(name, "/size", wide), 400],
+      ["too deep", siteWorker(name, "/size", deep), 400],
+      ["51 query names", siteWorker(name, `/size?${Array.from({ length: 51 }, (_, i) => `q${i}=1`).join("&")}`), 400],
+      ["a path that leaves the plugin", siteWorker(name, "/../other"), 404],
+      ["a path without a slash that leaves the plugin", siteWorker(name, "../other"), 404],
+      ["an invalid plugin name", siteWorker("Not A Name", "/x"), 404],
+      ["not installed", siteWorker(uniqueName(), "/x"), 404],
+      ["PUT", siteWorker(name, "/x", null, { method: "PUT" as "GET" }), 405],
     ];
     for (const [what, p, status] of cases) {
       const r = await p;
@@ -900,7 +900,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
     // A plugin that declares no inbound action cannot be reached this way either.
     const plain = uniqueName();
     await install(hookBundle(plain, { inbound: false, scope: false }));
-    assert.equal((await sameDeploy(plain, "/x")).status, 404);
+    assert.equal((await siteWorker(plain, "/x")).status, 404);
     assert.equal((await runs(plain)).n, 0);
   });
 
@@ -908,12 +908,12 @@ describe("a call from code in the same deploy (issue #361)", () => {
     const own = uniqueName();
     await install(hookBundle(own));
     const ownKey = await newKey(own);
-    let refused: SameDeploy | null = null;
+    let refused: SiteWorker | null = null;
     for (let i = 0; i < 3 && !refused; i++) {
-      assert.equal((await sameDeploy(own, "/m")).status, 201);
+      assert.equal((await siteWorker(own, "/m")).status, 201);
       const minute = Math.floor(Date.now() / 60_000) * 60_000;
       assert.equal((await k.post("/test/forms/counters/set", { key: `hsm:${own}`, windowStart: minute, n: 300 })).status, 200);
-      const r = await sameDeploy(own, "/m");
+      const r = await siteWorker(own, "/m");
       if (r.status === 429) refused = r;
     }
     assert.ok(refused, "300 a minute");
@@ -925,16 +925,16 @@ describe("a call from code in the same deploy (issue #361)", () => {
 
     const daily = uniqueName();
     await install(hookBundle(daily));
-    assert.equal((await sameDeploy(daily, "/d")).status, 201);
+    assert.equal((await siteWorker(daily, "/d")).status, 201);
     const day = Math.floor(Date.now() / 86400_000) * 86400_000;
     assert.equal((await k.post("/test/forms/counters/set", { key: `hsd:${daily}`, windowStart: day, n: 20000 })).status, 200);
     const n = (await runs(daily)).n;
-    assert.equal((await sameDeploy(daily, "/d")).status, 429);
-    assert.equal((await sameDeploy(daily, "/d")).status, 429);
+    assert.equal((await siteWorker(daily, "/d")).status, 429);
+    assert.equal((await siteWorker(daily, "/d")).status, 429);
     assert.equal((await runs(daily)).n, n);
     const notices = ((await A.get("/notifications", owner)).body.notifications as { title: string; body: string }[]).filter((x) => x.title === `Calls to the plugin ${daily} reached their daily limit`);
     assert.equal(notices.length, 1);
-    assert.match(notices[0].body, /your site's own code/);
+    assert.match(notices[0].body, /your site's Worker/);
   });
 
   test("with the visitor's request: the plugin gets client, and one visitor flooding is refused while another still gets through", async () => {
@@ -942,18 +942,18 @@ describe("a call from code in the same deploy (issue #361)", () => {
     await install(hookBundle(site));
     const a = "198.51.100.80";
     const b = "198.51.100.81";
-    const first = await sameDeploy(site, "/v", {}, {}, a);
+    const first = await siteWorker(site, "/v", {}, {}, a);
     assert.equal(first.status, 201, JSON.stringify(first));
     assert.match(first.body.got.client, /^[0-9a-f]{32}$/, "an HMAC of the visitor's address");
     assert.ok(!JSON.stringify(first.body).includes(a), "never the address");
-    const second = await sameDeploy(site, "/v", {}, {}, b);
+    const second = await siteWorker(site, "/v", {}, {}, b);
     assert.match(second.body.got.client, /^[0-9a-f]{32}$/);
     assert.notEqual(second.body.got.client, first.body.got.client, "each visitor their own");
     // At most 2 a minute per visitor (lowered for the test): the flood is
     // refused before the plugin runs, another visitor still gets in.
-    let refused: SameDeploy | null = null;
+    let refused: SiteWorker | null = null;
     for (let i = 0; i < 6 && !refused; i++) {
-      const r = await sameDeploy(site, "/v", {}, {}, a);
+      const r = await siteWorker(site, "/v", {}, {}, a);
       if (r.status === 429) refused = r;
       else assert.equal(r.status, 201);
     }
@@ -961,9 +961,9 @@ describe("a call from code in the same deploy (issue #361)", () => {
     assert.deepEqual(refused.body, { error: "rate_limited" });
     assert.ok(Number(refused.headers["retry-after"]) >= 1);
     const before = (await runs(site)).n;
-    assert.equal((await sameDeploy(site, "/v", {}, {}, a)).status, 429);
+    assert.equal((await siteWorker(site, "/v", {}, {}, a)).status, 429);
     assert.equal((await runs(site)).n, before);
-    const other = await sameDeploy(site, "/v", {}, {}, "198.51.100.82");
+    const other = await siteWorker(site, "/v", {}, {}, "198.51.100.82");
     assert.equal(other.status, 201, "another visitor still gets through");
     assert.equal((await runs(site)).n, before + 1);
   });
@@ -977,10 +977,10 @@ describe("a call from code in the same deploy (issue #361)", () => {
       ["a loopback address", { "cf-connecting-ip": "127.0.0.1", "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" }],
       ["a same-origin fetch", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "same-origin", referer: `${ORIGIN}/contact` }],
       ["a worker marker", { "cf-worker": "example.com", "cf-ew-via": "15" }],
-      ["a made-up switch", { "x-opensignoff-via": "same-deploy", "x-same-deploy": "1", "x-os-inbound": "same-deploy", via: "same-deploy" }],
-      ["a cookie", { cookie: "os_session=anything; same-deploy=1" }],
+      ["a made-up switch", { "x-opensignoff-via": "site-worker", "x-site-worker": "1", "x-os-inbound": "site-worker", via: "site-worker" }],
+      ["a cookie", { cookie: "os_session=anything; site-worker=1" }],
       ["an empty bearer", { authorization: "Bearer " }],
-      ["a same-deploy bearer", { authorization: "Bearer same-deploy" }],
+      ["a site-worker bearer", { authorization: "Bearer site-worker" }],
     ];
     for (const [what, headers] of forged) {
       const r = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" });
@@ -991,7 +991,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
     // With calls without a key on, the site's own origin is a public call,
     // never a key call.
     assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: true, origins: [ORIGIN] }, owner)).status, 200);
-    const pub = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { origin: ORIGIN, "x-opensignoff-via": "same-deploy", "content-type": "application/json" }, body: await withToken(`/_os/h/${name}/forged`) });
+    const pub = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { origin: ORIGIN, "x-opensignoff-via": "site-worker", "content-type": "application/json" }, body: await withToken(`/_os/h/${name}/forged`) });
     assert.equal(pub.status, 201, pub.text);
     assert.deepEqual(pub.json.got.auth, { kind: "public", origin: ORIGIN });
     assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: false, origins: [ORIGIN] }, owner)).status, 200);

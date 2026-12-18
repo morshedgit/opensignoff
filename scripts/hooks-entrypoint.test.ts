@@ -3,10 +3,10 @@
 // without a key: { service: <the kernel>, entrypoint: "Hooks" }, declared
 // by the caller only. The kernel runs under its own Worker name in a private
 // dev registry, and a stand-in site (scripts/fixtures/site-worker.ts) binds
-// to it the way a real site does. Hooks is a thin wrapper over callInbound
-// (issue #361): the same admission, per-visitor limits and answers, which
-// this file checks against the kernel's own callInbound
-// (/test/inbound/same-deploy).
+// to it the way a real site does. Hooks is a thin wrapper over
+// callInboundFromSiteWorker (issue #361): the same admission, per-visitor
+// limits and answers, which this file checks against the same call made
+// in-process (/test/inbound/site-worker).
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +27,7 @@ let counter = 0;
 const uniqueName = () => `hooks-${process.pid % 1000}-${++counter}`;
 
 before(async () => {
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: "https://go.example.com", TEST_INBOUND_LIMITS: JSON.stringify({ sameDeployVisitorMinute: 2 }) }, name: NAME, registry });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: "https://go.example.com", TEST_INBOUND_LIMITS: JSON.stringify({ siteWorkerVisitorMinute: 2 }) }, name: NAME, registry });
   site = await unstable_startWorker({
     config: fileURLToPath(new URL("./fixtures/site-worker.jsonc", import.meta.url)),
     bindings: { HOOKS: { type: "service", service: NAME, entrypoint: "Hooks" } },
@@ -89,9 +89,9 @@ async function viaHooks(c: Call): Promise<Answer> {
   return body;
 }
 
-// The kernel's own callInbound, in-process.
+// The same call made in-process, without the binding.
 async function viaCallInbound(c: Call): Promise<Answer> {
-  const r = await k.post("/test/inbound/same-deploy", c);
+  const r = await k.post("/test/inbound/site-worker", c);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 }
@@ -103,13 +103,13 @@ describe("the Hooks entrypoint (issue #374)", () => {
     await install(hookBundle(name));
   });
 
-  test("a call through the binding needs no key and gets exactly the answer callInbound gives", async () => {
+  test("a call through the binding needs no key and gets exactly the answer the in-process call gives", async () => {
     const c: Call = { plugin: name, path: "/orders/new?ref=spring", body: { item: "A1" } };
     const hooks = await viaHooks(c);
     const direct = await viaCallInbound(c);
     assert.equal(hooks.status, 201, JSON.stringify(hooks));
     assert.deepEqual(hooks, direct);
-    assert.deepEqual(hooks.body.got.auth, { kind: "key", label: "same-deploy" });
+    assert.deepEqual(hooks.body.got.auth, { kind: "key", label: "site-worker" });
     assert.equal(hooks.body.origin, "inbound");
     const teapot = await viaHooks({ plugin: name, path: "/teapot" });
     assert.deepEqual(teapot, await viaCallInbound({ plugin: name, path: "/teapot" }));
@@ -158,17 +158,14 @@ describe("the Hooks entrypoint (issue #374)", () => {
     assert.notEqual(other.body.got.client, first.body.got.client);
   });
 
-  test("the plugin log tells a call through the binding (via site-worker) from one in the same deploy (via same-deploy)", async () => {
+  test("the plugin log marks a call through the binding via site-worker", async () => {
     await viaHooks({ plugin: name, path: "/logged-binding", body: { a: 1 } });
-    await viaCallInbound({ plugin: name, path: "/logged-direct", body: { a: 1 } });
     const A = api(k);
     const owner = await A.setup();
     const log = (await A.get(`/plugins/${name}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
     const binding = log.find((l) => l.kind === "inbound.call" && l.data.path === "/logged-binding");
-    const direct = log.find((l) => l.kind === "inbound.call" && l.data.path === "/logged-direct");
     assert.equal(binding?.data.via, "site-worker", JSON.stringify(log));
     assert.match(binding!.message, /your site's Worker through the Hooks binding/);
-    assert.equal(direct?.data.via, "same-deploy", JSON.stringify(log));
   });
 
   test("ctx.publicUrl: a path on the public host; null for //, a path without its leading /, or no string (issue #374)", async () => {

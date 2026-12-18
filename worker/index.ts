@@ -87,9 +87,9 @@ export class DenyAllGateway extends WorkerEntrypoint<Env> {
 //   "services": [{ "binding": "HOOKS", "service": "<this Worker's name>", "entrypoint": "Hooks" }]
 //   const r = await env.HOOKS.call("site-hooks", "/contact-form", { email }, { request, idempotencyKey });
 //
-// A thin wrapper over callInbound (issue #361): the same admission, the
-// same per-visitor limits (from options.request) and the same answers; only
-// the plugin log says "via site-worker" instead of "via same-deploy".
+// A thin wrapper over callInboundFromSiteWorker (inbound.ts, issues #361 and
+// #374): the same admission as a key call, per-visitor limits (from
+// options.request) and answers; the plugin log says "via site-worker".
 // Trust comes only from holding the binding, which only a Worker in this
 // account can declare. It has no method but `call`.
 // ---------------------------------------------------------------------------
