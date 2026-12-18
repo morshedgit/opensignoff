@@ -59,6 +59,7 @@ import {
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { derivedKey } from "./forms.ts";
 import { dropLoginsExcept, listUsers, moveLogins } from "./identity.ts";
+import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
 import { installedPlugins } from "./registry.ts";
 import { database, KERNEL_MIGRATIONS } from "./schema.ts";
 import type { SupervisorState } from "./supervisor.ts";
@@ -826,10 +827,18 @@ export async function emptiness(env: KernelEnv): Promise<{ empty: boolean; found
   const installed = await installedPlugins(env);
   const keep = installed.filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
   // A destination plugin installed from the catalog has its catalog record:
-  // that does not make the workspace non-empty.
+  // that does not make the workspace non-empty. Nor do the kernel's own
+  // Activity lines (a sign-in provider added before the restore, say): their
+  // ids are random, so they cannot collide with the backup's.
   const keepList = keep.length ? keep : [""];
   const counts = await db.batch(
-    MUST_BE_EMPTY.map((t) => (t === "catalog_bundles" ? db.prepare(`SELECT COUNT(*) AS n FROM catalog_bundles WHERE name NOT IN (${keepList.map(() => "?").join(", ")})`).bind(...keepList) : db.prepare(`SELECT COUNT(*) AS n FROM ${t}`))),
+    MUST_BE_EMPTY.map((t) =>
+      t === "catalog_bundles"
+        ? db.prepare(`SELECT COUNT(*) AS n FROM catalog_bundles WHERE name NOT IN (${keepList.map(() => "?").join(", ")})`).bind(...keepList)
+        : t === "activity"
+          ? db.prepare("SELECT COUNT(*) AS n FROM activity WHERE plugin <> ?").bind(KERNEL_ACTIVITY)
+          : db.prepare(`SELECT COUNT(*) AS n FROM ${t}`),
+    ),
   );
   MUST_BE_EMPTY.forEach((t, i) => {
     const n = (counts[i].results[0] as { n: number }).n;

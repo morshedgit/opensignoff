@@ -358,6 +358,10 @@ describe("backups", () => {
     assert.match(busy.report.checks.find((c: { name: string }) => c.name === "empty").detail, /business identity/);
     assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner)).body.error.code, "backup.not_empty");
     assert.equal((await dst.post("/test/backups/rows/business_identity/clear", {})).status, 200);
+    // Issue #375: a sign-in provider added first leaves a kernel Activity
+    // line; the workspace is still empty enough.
+    const provider = await D.post("/settings/signin/providers", { id: "example-id", label: "Example ID", config: { kind: "oidc", issuer: "https://id.example.com" }, clientId: "client-one", clientSecret: "the-secret" }, dstOwner);
+    assert.equal(provider.status, 201, JSON.stringify(provider.body));
     const dry = await startAndDrive(dst, D, dstOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));

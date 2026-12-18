@@ -887,13 +887,17 @@ async function settle(env: KernelEnv, flow: Flow, p: Provider, subject: string, 
       // now holds. This account is their one link.
       const owner = await getUser(env, userId);
       if (!owner || owner.role !== "owner" || owner.disabled) return no("the Owner is disabled or gone");
-      await db.batch([
-        db.prepare("UPDATE users SET joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ?").bind(now, userId),
-        db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
-        db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId),
-        db.prepare("DELETE FROM user_logins WHERE user_id = ?").bind(userId),
+      // Every statement holds only while the account is linked to nobody
+      // else (checked above, and again here in case it was linked since).
+      const free = "NOT EXISTS (SELECT 1 FROM user_logins WHERE provider_id = ? AND subject = ? AND user_id <> ?)";
+      const [joined] = await db.batch([
+        db.prepare(`UPDATE users SET joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ? AND ${free}`).bind(now, userId, p.id, subject, userId),
+        db.prepare(`DELETE FROM sessions WHERE user_id = ? AND ${free}`).bind(userId, p.id, subject, userId),
+        db.prepare(`UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND ${free}`).bind(now, userId, p.id, subject, userId),
+        db.prepare(`DELETE FROM user_logins WHERE user_id = ? AND ${free}`).bind(userId, p.id, subject, userId),
         link[1],
       ]);
+      if (joined.meta.changes !== 1) return { ok: false, reason: "taken", purpose: flow.purpose };
       await recovered(env, owner, `by linking their ${p.label} account`);
     }
   } catch (err) {

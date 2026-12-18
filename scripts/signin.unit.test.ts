@@ -731,6 +731,28 @@ describe("sign-in providers: recovery and restores", () => {
     assert.equal((await listNotifications(env, second.id, true)).filter((x) => /reset/.test(x.title)).length, 2);
   });
 
+  test("recovery through an account linked to someone else is refused and changes nothing", async () => {
+    await oidc();
+    await github();
+    const { user: staff } = await member("staff@example.com");
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "staff-sub", email: "staff@example.com" });
+    assert.ok((await through("example-id", "link", { userId: staff.id })).end.ok);
+    fake.gitUser = { id: 4242, login: "owner" };
+    assert.ok((await through("git", "link", { userId: owner.id })).end.ok);
+    const mcp = await createMcpToken(env, { userId: owner.id, label: "laptop" }, { userId: owner.id });
+    const session = (await createSession(env, owner.id))!;
+    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    assert.ok(start.ok && "url" in start);
+    const u = new URL(start.url);
+    fake.lastNonce = u.searchParams.get("nonce")!;
+    const end = await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: u.searchParams.get("state")! }), cookie: /__Host-os_signin=([^;]+)/.exec(start.cookie)![1] });
+    assert.deepEqual(end, { ok: false, purpose: "recover", reason: "taken" });
+    assert.ok(await sessionUser(env, session.token), "the session stays");
+    assert.ok(await mcpTokenUser(env, mcp.token), "the MCP token stays");
+    assert.deepEqual((await myLogins(env, owner)).logins.map((l) => l.providerId), ["git"], "the link stays");
+  });
+
   test("a restore keeps the restoring Owner's links under their new id and drops everyone else's", async () => {
     await oidc();
     const { user: staff } = await member("staff@example.com");
