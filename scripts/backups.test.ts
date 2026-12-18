@@ -869,6 +869,11 @@ describe("backups", () => {
       assert.ok(shapes.d1.length > 50, JSON.stringify(shapes.d1.length));
       assert.deepEqual(shapes.staged, shapes.d1);
       assert.deepEqual((await k.get("/test/backups/staging/tables")).body.tables, [], "wiped after");
+      // A wipe from a run that ended leaves the next run's rows.
+      const wipes = (await k.post("/test/backups/staging/wipe-check", {})).body as { late: boolean; kept: number; own: boolean; left: number };
+      assert.equal(wipes.late, false);
+      assert.ok(wipes.kept > 10, JSON.stringify(wipes));
+      assert.deepEqual([wipes.own, wipes.left], [true, 0]);
 
       const ids: string[] = [];
       for (const n of ["Ada", "Grace", "Linus"]) {

@@ -834,9 +834,18 @@ app.get("/backups/staging/schema", async (c) => {
   const stub = c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore"));
   await stub.migrate("schema-check", KERNEL_MIGRATIONS.map((m) => ({ name: m.name, statements: [...m.statements] })), true);
   const staged = await stub.schemaForTest();
-  await stub.wipe();
+  await stub.wipe("schema-check");
   const d1 = (await (await database(c.env)).prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('_kernel_migrations', 'd1_migrations') ORDER BY type, name").all<{ type: string; name: string; tbl_name: string; sql: string | null }>()).results;
   return c.json({ staged, d1 });
+});
+// A wipe names its run: a late one from another run leaves the rows.
+app.post("/backups/staging/wipe-check", async (c) => {
+  const stub = c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore"));
+  await stub.migrate("run-now", KERNEL_MIGRATIONS.slice(0, 1).map((m) => ({ name: m.name, statements: [...m.statements] })), true);
+  const late = await stub.wipe("run-ended");
+  const kept = (await stub.tablesForTest()).length;
+  const own = await stub.wipe("run-now");
+  return c.json({ late, kept, own, left: (await stub.tablesForTest()).length });
 });
 app.get("/backups/staging/tables", async (c) => c.json({ tables: await c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore")).tablesForTest() }));
 // The live schema's tables, and how backups.ts places each.

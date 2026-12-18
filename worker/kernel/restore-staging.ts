@@ -105,9 +105,14 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
     return { cols, rows, next: rows.length < limit && size < maxBytes ? null : last };
   }
 
-  // Everything goes: the run is over (or never was).
-  async wipe(): Promise<void> {
+  // Everything goes when the run is over, but only if the scratch database
+  // is still this run's: a late wipe from a run that ended never clears the
+  // next run's rows.
+  async wipe(run: string): Promise<boolean> {
+    const at = this.#run();
+    if (at !== null && at !== run) return false;
     await this.#wipe();
+    return true;
   }
 
   // Test-only (test routes): its schema, as D1's sqlite_master lists it.

@@ -721,10 +721,10 @@ async function stagingForward(w: Work, m: BackupManifest): Promise<void> {
   await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS), false);
 }
 // A dry run's or restore's scratch rows go when it ends.
-async function stagingWipe(env: KernelEnv, kind: Kind): Promise<void> {
-  if (kind === "backup") return;
+async function stagingWipe(env: KernelEnv, row: Pick<RunRow, "id" | "kind">): Promise<void> {
+  if (row.kind === "backup") return;
   await staging(env)
-    .wipe()
+    .wipe(row.id)
     .catch((err: unknown) => console.error(`could not wipe the restore's scratch database: ${errorMessage(err)}`));
 }
 
@@ -1014,6 +1014,17 @@ async function replacedHere(env: KernelEnv, keep: string[]): Promise<{ replaces:
   };
 }
 
+// A dry run of the backup passed in the last 24 hours, at this version's D1
+// migrations: one made by another version (before an upgrade) did not bring
+// the backup through these migrations, so it does not count.
+async function dryRunPassedHere(env: KernelEnv, backupId: string): Promise<boolean> {
+  const db = await database(env);
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
+  const report = dry ? (JSON.parse(dry.report) as { ok?: boolean; schema?: string[] }) : null;
+  return report?.ok === true && JSON.stringify(report.schema) === JSON.stringify(schemaNow());
+}
+
 // What every restore checks before it starts, the dry run's checks too:
 // D1 migrations and Durable Object tables this version has or can bring it
 // forward from (a backup from a newer version is refused), a dry run of the
@@ -1022,12 +1033,7 @@ async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupMan
   const db = await database(env);
   const refused = schemaRefusal(manifest) ?? durableRefusal(manifest);
   if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version or a newer one to restore it.`, 409, "backup.schema");
-  const since = new Date(Date.now() - 86_400_000).toISOString();
-  const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
-  // A dry run made by another version (before an upgrade) did not bring the
-  // backup through this version's migrations: it does not count.
-  const report = dry ? (JSON.parse(dry.report) as { ok?: boolean; schema?: string[] }) : null;
-  if (!report || report.ok !== true || JSON.stringify(report.schema) !== JSON.stringify(schemaNow())) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
+  if (!(await dryRunPassedHere(env, backupId))) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
   if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
 }
 
@@ -1217,7 +1223,7 @@ async function finish(w: Work, report: unknown): Promise<void> {
   if (!r.meta.changes) throw new LeaseLost();
   // Only the step that held the run: one that lost it leaves the scratch
   // database to the step that took over.
-  await stagingWipe(w.env, w.row.kind);
+  await stagingWipe(w.env, w.row);
 }
 
 const RUN_WORDS: Record<Kind, string> = { backup: "A backup", dryrun: "A backup dry run", restore: "A restore from a backup" };
@@ -1242,7 +1248,7 @@ async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boole
     .bind(error.slice(0, 1000), new Date().toISOString(), new Date().toISOString(), row.id)
     .run();
   if (!ended.meta.changes) return false;
-  await stagingWipe(env, row.kind);
+  await stagingWipe(env, row);
   if (row.kind === "backup") {
     if (row.trigger === "scheduled") await db.prepare("UPDATE backup_settings SET missed_at = ? WHERE id = 1").bind(row.started_at).run();
     // Parts written before the manifest are of no use: they go (and if this
@@ -1564,6 +1570,15 @@ async function finishBackup(w: Work): Promise<void> {
   const report = { ok: true, parts: parts.length, bytes: parts.reduce((n, p) => n + p.bytes, 0) };
   const then = w.cursor.then;
   if (!then) return finish(w, report);
+  // Issue #403: this version changed while the safety backup was made (a
+  // deploy with another migration list): the dry run no longer stands for
+  // what the restore would do, so it does not start and nothing is emptied.
+  if (!(await dryRunPassedHere(w.env, then.backupId))) {
+    const why = "opensignoff was updated while the safety backup was made, so the dry run of the backup no longer counts";
+    await finish(w, { ...report, restore: null, restoreRefused: why });
+    await tellOwners(w.env, "The restore did not start", `${why}. The restore over this workspace did not start, and nothing was removed. Run a dry run of ${then.backupId} again, then restore it. See Settings, Backups.`);
+    return;
+  }
   // Issue #400: the safety backup is made, listed and its self-check passed:
   // the restore over this workspace starts, in the same batch that ends this
   // run, so no other run comes between them.
@@ -1903,7 +1918,8 @@ async function restoreStep(w: Work): Promise<void> {
   while (w.cursor.stage === "copy" && Date.now() < w.deadline) {
     const table = BACKED_UP_TABLES[w.cursor.t ?? 0];
     if (table === undefined) {
-      await staging(env).wipe();
+      // Not fatal: finish wipes again.
+      await stagingWipe(env, w.row);
       w.cursor = { ...w.cursor, stage: "check", t: 0, after: 0 };
       await db.batch([leaseGuard(db, w), await saveStatement(w)]);
       break;
