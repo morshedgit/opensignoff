@@ -3115,6 +3115,7 @@ describe("sidebar and Home (issue #154)", () => {
         runs: [
           running ? run({}) : run({ state: "failed", error: "an Owner stopped it." }),
           run({ id: "r0", kind: "restore", state: "done", report: { ok: true, recreate: ["x"], reinvite: [{ id: "u2", name: "Sam <i>", email: "sam@example.com", role: "staff" }] } }),
+          run({ id: "r9", kind: "restore", state: "failed", error: "an Owner stopped it.", safetyBackup: "bk-safe-1" }),
         ],
         backups: [],
         changes: [],
@@ -3128,6 +3129,8 @@ describe("sidebar and Home (issue #154)", () => {
     const shell = new Shell(client, () => {}, FORMAT);
     let page = await shell.render(parseHash("#/settings/backups"));
     assert.match(textContent(byId(page, "backup-reinvite")), /Sam <i> \(sam@example\.com\), staff/);
+    // Issue #400: a restore over that did not finish says how to undo it.
+    assert.match(textContent(byId(page, "backup-run-undo-r9")), /may be partly emptied or replaced.*The safety backup bk-safe-1 holds it as it was: run a dry run of it, then Restore over this workspace with the same key/);
     assert.doesNotMatch(JSON.stringify(page), /BACKUP_BUCKET|R2 bucket/, "plain words, no binding names");
     assert.match(textContent(page), /Whoever deploys opensignoff can add its own backup storage/);
     await byId(page, "form-backup-stop-r1").on.submit!({});

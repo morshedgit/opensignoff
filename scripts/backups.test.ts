@@ -1052,6 +1052,58 @@ describe("backups", () => {
     assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "the newer contact is back");
     assert.deepEqual(await sql(dst, NOTES, "SELECT body FROM notes ORDER BY id"), [{ body: NOTE }, { body: "second" }, { body: "only here" }]);
     assert.deepEqual(await stops(), stopsBeforeUndo);
+
+    // A restore over that fails after emptying the workspace: the notice
+    // names its safety backup, every other restore is refused until that
+    // safety backup is restored, and restoring it brings back a withdrawal
+    // made before (review of PR #402).
+    const extraId = extra.body.contact.id as string;
+    assert.equal((await D.post(`/contacts/${extraId}/consent`, { channel: "email", basis: "withdrawn" }, me)).status, 200);
+    const third = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(third.status, 200, JSON.stringify(third.body));
+    const safety3 = third.body.safetyBackupId as string;
+    let restore3: { id: string; kind: string; state: string; phase?: string } | undefined;
+    for (let i = 0; i < 500 && !restore3; i++) {
+      const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+      assert.ok(running, "a run is going");
+      if (running.kind === "restore") restore3 = running;
+      else await drive(dst, { steps: 1 });
+    }
+    assert.ok(restore3);
+    // One step: emptied, prepared, the first part loaded and stopped before its batch.
+    await drive(dst, { interruptEachPart: true, steps: 1 });
+    assert.equal((await runOf(D, me, restore3.id)).stage, "load");
+    assert.equal((await D.get(`/contacts/${extraId}`, me)).status, 404, "the workspace was emptied");
+    await dst.post("/test/backups/fail-next", { message: "the storage went away mid-load" });
+    await drive(dst, { steps: 1 });
+    await dst.post("/test/backups/fail-next", { message: null });
+    const failed3 = await runOf(D, me, restore3.id);
+    assert.equal(failed3.state, "failed", JSON.stringify(failed3));
+    assert.equal(failed3.safetyBackup, safety3);
+    const notes3 = (await D.get("/notifications", me)).body.notifications as { body: string }[];
+    assert.ok(notes3.some((n) => n.body.includes(`may be partly emptied or replaced`) && n.body.includes(`The safety backup ${safety3} holds it as it was`)), JSON.stringify(notes3));
+    // Retrying the same backup (or any other) is refused, naming the safety backup.
+    const retry = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(retry.status, 409, JSON.stringify(retry.body));
+    assert.equal(retry.body.error.code, "backup.restore_safety_first");
+    assert.match(retry.body.error.message, new RegExp(`Restore its safety backup ${safety3} over this workspace first`));
+    const dryRetry = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(dryRetry.report.canRestore, false);
+    assert.equal(dryRetry.report.checks.find((c: { name: string }) => c.name === "pending").ok, false);
+    // The safety backup restores, and the withdrawal made before is there.
+    const dry3 = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: safety3, key: backupKey });
+    assert.equal(dry3.report.canRestore, true, JSON.stringify(dry3.report.checks));
+    const undo3 = await D.post("/backups/restore", { backupId: safety3, key: backupKey, over: true }, me);
+    assert.equal(undo3.status, 200, JSON.stringify(undo3.body));
+    await drive(dst);
+    const undone3 = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
+    const report3 = (await runOf(D, me, undone3.id)).report;
+    assert.equal(report3.ok, true, JSON.stringify(report3.differences));
+    const c3 = (await D.get(`/contacts/${extraId}/consent`, me)).body.consent.marketing.email;
+    assert.deepEqual([c3.valid, c3.status], [false, "withdrawn"]);
+    // Resolved: other restores are allowed again.
+    const free = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(free.report.checks.find((c: { name: string }) => c.name === "pending").ok, true);
   });
 });
 

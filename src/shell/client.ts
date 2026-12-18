@@ -256,6 +256,8 @@ export type BackupRun = {
   readonly error: string | null;
   readonly startedAt: string;
   readonly finishedAt: string | null;
+  // Issue #400: a restore over this workspace: its safety backup.
+  readonly safetyBackup?: string | null;
 };
 export type BackupReport = {
   readonly ok?: boolean;

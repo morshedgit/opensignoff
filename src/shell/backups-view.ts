@@ -315,6 +315,13 @@ export class BackupsView {
                 r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "",
                 r.error ? [": ", reveal(r.error, { newlines: false })] : "",
                 r.kind !== "backup" && r.report ? this.#report(r) : null,
+                r.kind === "restore" && r.state === "failed" && r.safetyBackup
+                  ? h(
+                      "p",
+                      { class: "warn", id: `backup-run-undo-${r.id}` },
+                      `This restore over the workspace did not finish. The workspace may be partly emptied or replaced, and withdrawals of consent and deletions on request made since the backup may not be applied again. The safety backup ${r.safetyBackup} holds it as it was: run a dry run of it, then Restore over this workspace with the same key. Until then no other backup can be restored.`,
+                    )
+                  : null,
                 r.state === "running"
                   ? hOn("form", { class: "form inline", id: `form-backup-stop-${r.id}` }, { submit: () => this.stop(r.id) }, h("button", { type: "submit" }, "Stop"), h("small", { class: "muted" }, "Ends it as failed; a backup's partial files are deleted."))
                   : null,
