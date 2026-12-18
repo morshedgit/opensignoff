@@ -12,4 +12,8 @@ const { writeCatalogModule } = await import("./catalog.ts");
 writeCatalogModule();
 const { build } = await import("astro");
 const root = new URL("..", import.meta.url);
+// Issue #374: a clean dist/, so no file from an earlier layout (dist/index.html,
+// dist/_astro, dist/_headers) is ever uploaded next to the shell.
+const { rmSync } = await import("node:fs");
+rmSync(new URL("dist", root), { recursive: true, force: true });
 await build({ root, logLevel: "warn" });

@@ -75,9 +75,10 @@ export type DispatcherOptions<E, K> = {
 // cron never runs the kernel's work a second time in that minute.
 export const KERNEL_CRON = "* * * * *";
 
-// The shell's security headers, set in code on every shell answer, because a
-// _headers file in the combined output is the site's (docs/embed.md section
-// 5.3). The same as public/_headers; a test keeps the two equal.
+// The shell's security headers, set in code on every shell answer, in both
+// modes (issue #374): this is the only place they are defined. In embedded
+// mode a _headers file in the combined output is the site's (docs/embed.md
+// section 5.3).
 export const SHELL_HEADERS: Readonly<Record<string, string>> = {
   "content-security-policy":
     "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'",
