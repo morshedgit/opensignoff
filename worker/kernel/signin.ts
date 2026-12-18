@@ -20,12 +20,12 @@
 // and every check that fails, gets one plain refusal.
 //
 // The flow is the authorization code grant with PKCE (S256). `state`, the
-// OpenID Connect `nonce` and the PKCE verifier are kept in a row of
-// signin_flows, found through the hash of a random id in a short-lived,
-// HttpOnly cookie (SameSite=Lax, so it comes back on the provider's redirect;
-// the session cookie is Strict and does not). The row says what the flow is
-// for (sign in, link, accept an invite, recover an Owner) and for whom, and is
-// deleted when the callback reads it, so a replayed callback finds nothing.
+// OpenID Connect `nonce`, the PKCE verifier, what the flow is for (sign in,
+// link, accept an invite, recover an Owner), for whom and until when are
+// sealed (AES-GCM, sealFlow) into a short-lived HttpOnly cookie (SameSite=Lax,
+// so it comes back on the provider's redirect; the session cookie is Strict
+// and does not). Nothing is stored before the provider answers; the callback
+// writes the hash of the state to signin_used, so a replayed one is refused.
 // The callback address is the app's own (callbackUrl). The provider's tokens
 // are used once and never stored.
 import { database } from "./schema.ts";
@@ -317,6 +317,15 @@ function checkTrust(v: unknown): boolean {
   return v;
 }
 
+// A provider decides who can sign in, so adding one, changing one or
+// trusting its emails is seen: a line in Activity and a notice to the other
+// Owners (a change nobody expected may be an Owner's session in other hands).
+async function providerNews(env: KernelEnv, by: User, title: string, detail: string): Promise<void> {
+  const others = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active && u.id !== by.id).map((u) => u.id);
+  await notifyUsers(env, "core", others, { title, body: `${by.email}: ${detail} If nobody expected this, check Settings, Sign-in.`, link: "#/settings/signin" });
+  await recordKernelActivity(env, { title, message: detail, startedBy: by.id });
+}
+
 // Adds a provider. The secret goes to the vault.
 export async function addProvider(env: KernelEnv, by: User, input: Record<string, unknown>): Promise<Provider> {
   const label = checkLabel(input.label);
@@ -336,18 +345,21 @@ export async function addProvider(env: KernelEnv, by: User, input: Record<string
   if (input.id !== undefined && input.id !== "") {
     if (typeof input.id !== "string" || !PROVIDER_ID.test(input.id)) throw new SigninInputError("The short name must be 2 to 40 lowercase letters, digits and dashes, starting with a letter.");
     if ((await insert(input.id)).meta.changes !== 1) throw new SigninInputError("Another provider has this short name.", 409, "signin.exists");
-    await putSecret(env, VAULT_OWNER, vaultName(input.id), secret, { userId: by.id });
-    return toProvider((await providerRow(env, input.id))!);
+    return added(input.id);
   }
   const base = slug(label);
   for (let n = 1; n < 50; n++) {
     const id = n === 1 ? base : `${base}-${n}`;
-    if ((await insert(id)).meta.changes === 1) {
-      await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
-      return toProvider((await providerRow(env, id))!);
-    }
+    if ((await insert(id)).meta.changes === 1) return added(id);
   }
   throw new SigninInputError("Too many providers with this name.", 409, "signin.exists");
+
+  async function added(id: string): Promise<Provider> {
+    await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
+    const p = toProvider((await providerRow(env, id))!);
+    await providerNews(env, by, "A sign-in provider was added", `Sign-in provider ${p.label} was added${trust ? ", trusting its confirmed emails" : ""}.`);
+    return p;
+  }
 }
 
 // Changes a provider. Only what is given changes; a secret left out stays.
@@ -385,7 +397,18 @@ export async function updateProvider(env: KernelEnv, by: User, id: string, input
   ]);
   if (r.meta.changes !== 1) throw new SigninInputError(LOCKOUT, 409, "signin.owner_lockout");
   if (secret !== null) await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
-  return { ...toProvider((await providerRow(env, id))!), unlinked: links.meta.changes };
+  const p = toProvider((await providerRow(env, id))!);
+  const what = [
+    trust && row.trust_emails !== 1 ? "now trusts its confirmed emails" : null,
+    !trust && row.trust_emails === 1 ? "no longer trusts its confirmed emails" : null,
+    relink ? `has new account settings, and its ${links.meta.changes} link(s) were ended` : null,
+    enabled !== (row.enabled === 1) ? (enabled ? "was turned on" : "was turned off") : null,
+    label !== row.label ? `was renamed from ${row.label}` : null,
+    clientId !== row.client_id || secret !== null ? "has a new client id or secret" : null,
+  ].filter((w): w is string => w !== null);
+  const detail = what.length ? `Sign-in provider ${p.label} ${what.join("; ")}.` : `Sign-in provider ${p.label} was changed.`;
+  await providerNews(env, by, trust && row.trust_emails !== 1 ? "A sign-in provider now trusts its emails" : "A sign-in provider was changed", detail);
+  return { ...p, unlinked: links.meta.changes };
 }
 
 // Removes a provider, every link to it and its secret. People left with no
@@ -478,7 +501,6 @@ export type Purpose = "signin" | "link" | "invite" | "recover";
 export const FLOW_COOKIE = "__Host-os_signin";
 const FLOW_MINUTES = 10;
 export const START_MAX_PER_IP = 30;
-export const OPEN_FLOWS_MAX = 1000;
 export const flowCookie = (id: string) => `${FLOW_COOKIE}=${id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${FLOW_MINUTES * 60}`;
 export const clearedFlowCookie = () => `${FLOW_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 export function flowCookieValue(header: string | undefined | null): string | null {
@@ -497,6 +519,43 @@ function unb64url(text: string): Uint8Array {
   return unb64(s + "=".repeat((4 - (s.length % 4)) % 4));
 }
 const challengeOf = async (verifier: string) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+
+// A sign-in on its way through the provider. Nothing of it is stored when it
+// starts: it is sealed into the flow cookie (AES-GCM under a key derived from
+// VAULT_KEY with HKDF, like the backup run key), so starting sign-ins fills
+// no table and cannot crowd out anyone else's. The callback opens it; only
+// then is one row written (signin_used), to refuse the same one again.
+type Flow = { provider: string; purpose: Purpose; state: string; nonce: string; verifier: string; redirectUri: string; userId: string | null; expires: number };
+const FLOW_INFO = "opensignoff-signin-flow-v1";
+
+async function flowKey(env: KernelEnv): Promise<CryptoKey> {
+  const secret = env.VAULT_KEY?.trim();
+  if (!secret) throw new FlowError("the vault key (VAULT_KEY) is not configured");
+  const base = await crypto.subtle.importKey("raw", unb64(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(FLOW_INFO) }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+export async function sealFlow(env: KernelEnv, flow: Flow): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(FLOW_INFO) }, await flowKey(env), new TextEncoder().encode(JSON.stringify(flow))));
+  return `${b64url(iv)}.${b64url(ct)}`;
+}
+
+// The flow in the cookie, or null when it is missing, changed, sealed under
+// another key, or past its time.
+async function openFlow(env: KernelEnv, sealed: string | null, now: number): Promise<Flow | null> {
+  if (!sealed || sealed.length > 4000) return null;
+  const [iv, ct, extra] = sealed.split(".");
+  if (!iv || !ct || extra !== undefined) return null;
+  try {
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64url(iv), additionalData: new TextEncoder().encode(FLOW_INFO) }, await flowKey(env), unb64url(ct));
+    const f = JSON.parse(new TextDecoder().decode(plain)) as Flow;
+    if (typeof f.expires !== "number" || f.expires <= now) return null;
+    return f;
+  } catch {
+    return null;
+  }
+}
 
 // Discovery and keys, kept a while per isolate. A failed read is not kept.
 const KEEP_MS = 3600_000;
@@ -630,19 +689,20 @@ async function oauth2Identity(env: KernelEnv, c: ProviderConfig, accessToken: st
   return { subject, emails };
 }
 
-type FlowRow = { id_hash: string; provider_id: string; purpose: Purpose; state: string; nonce: string; verifier: string; redirect_uri: string; user_id: string | null; expires_at: string };
 
 const UNAVAILABLE = refuse(503, "signin.unavailable", "This sign-in provider is not available. Try again later, or sign in another way.");
 
-// Starts a flow: the row, the cookie, and the provider's address to send the
+// Starts a flow: the sealed cookie and the provider's address to send the
 // browser to. `userId`: the person a link or a recovery is for; for an
 // invite, the code names them.
 export async function startFlow(
   env: KernelEnv,
   o: { providerId: string; purpose: Purpose; appOrigin: string; ip?: string | null; userId?: string; inviteToken?: unknown },
 ): Promise<{ ok: true; url: string; cookie: string } | Refused> {
-  // Each start writes a row: at most START_MAX_PER_IP starts per address in
-  // the login window, and at most OPEN_FLOWS_MAX rows unexpired at once.
+  // Each start reads the provider and may ask it for its discovery
+  // document: at most START_MAX_PER_IP starts per address (an IPv6 one by
+  // its /64) in the login window. Nothing is stored, so starts by others
+  // never stop this one.
   const limited = await limitByIp(env, "signin-start", o.ip, START_MAX_PER_IP);
   if (!limited.ok) return limited;
   const row = await providerRow(env, o.providerId);
@@ -668,20 +728,18 @@ export async function startFlow(
     console.error(`sign-in provider ${p.id}: ${err instanceof FlowError || err instanceof OAuthCallError ? err.message : "failed"}`);
     return UNAVAILABLE;
   }
-  const flowId = randomToken();
   const state = randomToken();
   const nonce = randomToken();
   const verifier = randomToken();
   const redirectUri = callbackUrl(o.appOrigin, p.id);
-  const now = new Date();
-  const put = await db
-    .prepare(
-      `INSERT INTO signin_flows (id_hash, provider_id, purpose, state, nonce, verifier, redirect_uri, user_id, expires_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM signin_flows WHERE expires_at > ?) < ${OPEN_FLOWS_MAX}`,
-    )
-    .bind(await sha256(flowId), p.id, o.purpose, state, nonce, verifier, redirectUri, userId, new Date(now.getTime() + FLOW_MINUTES * 60_000).toISOString(), now.toISOString())
-    .run();
-  if (put.meta.changes !== 1) return refuse(503, "signin.busy", "Too many sign-ins are under way. Try again in a few minutes.");
+  let sealed: string;
+  try {
+    sealed = await sealFlow(env, { provider: p.id, purpose: o.purpose, state, nonce, verifier, redirectUri, userId, expires: Date.now() + FLOW_MINUTES * 60_000 });
+  } catch (err) {
+    if (!(err instanceof FlowError)) throw err;
+    console.error(`sign-in provider ${p.id}: ${err.message}`);
+    return UNAVAILABLE;
+  }
   const url = new URL(authorize);
   const scope = p.config.scopes ?? (p.config.kind === "oidc" ? "openid email" : "");
   url.searchParams.set("response_type", "code");
@@ -692,7 +750,7 @@ export async function startFlow(
   url.searchParams.set("code_challenge", await challengeOf(verifier));
   url.searchParams.set("code_challenge_method", "S256");
   if (p.config.kind === "oidc") url.searchParams.set("nonce", nonce);
-  return { ok: true, url: url.toString(), cookie: flowCookie(flowId) };
+  return { ok: true, url: url.toString(), cookie: flowCookie(sealed) };
 }
 
 // How a callback ended. `refused` is the one answer for every failure: an
@@ -701,28 +759,34 @@ export async function startFlow(
 // to someone else (a link or an invite). `limited`: the login limits.
 export type FlowEnd = { ok: true; purpose: Purpose; user: User } | { ok: false; purpose: Purpose | null; reason: "refused" | "taken" | "limited"; retryAfter?: number };
 
-export async function finishFlow(env: KernelEnv, o: { providerId: string; params: URLSearchParams; flowId: string | null; ip?: string | null; now?: number }): Promise<FlowEnd> {
+// `cookie`: the flow cookie's value, the sealed flow (sealFlow).
+export async function finishFlow(env: KernelEnv, o: { providerId: string; params: URLSearchParams; cookie: string | null; ip?: string | null; now?: number }): Promise<FlowEnd> {
   const db = await database(env);
-  // Read and deleted at once: a callback with the same cookie again (a
-  // replayed code) finds nothing.
-  const flow = o.flowId
-    ? await db.prepare("DELETE FROM signin_flows WHERE id_hash = ? AND expires_at > ? RETURNING *").bind(await sha256(o.flowId), new Date().toISOString()).first<FlowRow>()
-    : null;
+  const flow = await openFlow(env, o.cookie, Date.now());
   const refused = (why: string): FlowEnd => {
     console.error(`sign-in through ${o.providerId} refused: ${why}`);
     return { ok: false, purpose: flow?.purpose ?? null, reason: "refused" };
   };
-  // Without a live flow nothing is done, and nothing counts against the
-  // address's sign-in limit (a stranger's callbacks cannot use it up).
-  if (!flow) return refused("no sign-in was started in this browser, or it expired or was used");
+  // Without a flow this browser started, sealed by this deploy and still in
+  // time, nothing is done, and nothing is written or counted (a stranger's
+  // callbacks cannot use up the address's sign-in limit).
+  if (!flow) return refused("no sign-in was started in this browser, or it expired or was changed");
   const attempt = await beginAttempt(env, { ip: o.ip });
   if (!attempt.ok) return { ok: false, purpose: flow.purpose, reason: "limited", retryAfter: attempt.retryAfter };
-  if (flow.provider_id !== o.providerId) return refused("the callback is for another provider");
+  if (flow.provider !== o.providerId) return refused("the callback is for another provider");
   const state = o.params.get("state");
   if (state === null || !(await sameSecret(state, flow.state))) return refused("the state does not match");
+  // Used once: the first callback with this state writes its mark, any
+  // other (a replayed code, the same cookie again) finds it. Kept until the
+  // flow could no longer come back; the cron deletes it after.
+  const mark = await db
+    .prepare("INSERT INTO signin_used (state_hash, expires_at) VALUES (?, ?) ON CONFLICT (state_hash) DO NOTHING")
+    .bind(await sha256(flow.state), new Date(flow.expires).toISOString())
+    .run();
+  if (mark.meta.changes !== 1) return refused("this sign-in came back already");
   const code = o.params.get("code");
   if (o.params.has("error") || !code) return refused("the provider gave no code");
-  const row = await providerRow(env, flow.provider_id);
+  const row = await providerRow(env, flow.provider);
   if (!row || row.enabled !== 1) return refused("the provider is gone or turned off");
   const p = toProvider(row);
   let identity: Identity;
@@ -734,7 +798,7 @@ export async function finishFlow(env: KernelEnv, o: { providerId: string; params
       env,
       d ? d.token_endpoint : p.config.tokenUrl!,
       { clientId: p.clientId, clientSecret: secret, clientAuth: p.config.clientAuth },
-      { grant_type: "authorization_code", code, redirect_uri: flow.redirect_uri, code_verifier: flow.verifier },
+      { grant_type: "authorization_code", code, redirect_uri: flow.redirectUri, code_verifier: flow.verifier },
     );
     if (d) {
       if (typeof body.id_token !== "string") throw new FlowError("the token address gave no ID token");
@@ -758,7 +822,7 @@ export async function finishFlow(env: KernelEnv, o: { providerId: string; params
 type Settled = { ok: true; user: User } | { ok: false; reason: "refused"; why: string } | { ok: false; reason: "taken"; purpose: Purpose };
 
 // What the checked account means for the flow's purpose.
-async function settle(env: KernelEnv, flow: FlowRow, p: Provider, subject: string, emails: string[]): Promise<Settled> {
+async function settle(env: KernelEnv, flow: Flow, p: Provider, subject: string, emails: string[]): Promise<Settled> {
   const db = await database(env);
   const now = new Date().toISOString();
   const no = (why: string): Settled => ({ ok: false, reason: "refused", why });
@@ -784,8 +848,8 @@ async function settle(env: KernelEnv, flow: FlowRow, p: Provider, subject: strin
     if (!user.active) return no("the person is disabled or has not joined");
     return { ok: true, user };
   }
-  if (linkedTo && linkedTo.user_id !== flow.user_id) return { ok: false, reason: "taken", purpose: flow.purpose };
-  const userId = flow.user_id!;
+  if (linkedTo && linkedTo.user_id !== flow.userId) return { ok: false, reason: "taken", purpose: flow.purpose };
+  const userId = flow.userId!;
   const email = emails[0] ?? null;
   // One link per provider and person: a new account replaces the old one.
   const link = [
@@ -817,14 +881,18 @@ async function settle(env: KernelEnv, flow: FlowRow, p: Provider, subject: strin
       if (ins.meta.changes !== 1) return no("the invite is no longer open");
     } else {
       // Recovery: an Owner who is not disabled. They have joined from now;
-      // every session of theirs ends (the session this callback makes is
-      // the only one).
+      // every session and MCP token of theirs ends (the session this
+      // callback makes is the only one), and every other link goes, as with
+      // a new password: the reason may be a provider account someone else
+      // now holds. This account is their one link.
       const owner = await getUser(env, userId);
       if (!owner || owner.role !== "owner" || owner.disabled) return no("the Owner is disabled or gone");
       await db.batch([
         db.prepare("UPDATE users SET joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ?").bind(now, userId),
         db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
-        ...link,
+        db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId),
+        db.prepare("DELETE FROM user_logins WHERE user_id = ?").bind(userId),
+        link[1],
       ]);
       await recovered(env, owner, `by linking their ${p.label} account`);
     }
@@ -847,9 +915,9 @@ async function recovered(env: KernelEnv, owner: User, how: string): Promise<void
   const others = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active && u.id !== owner.id).map((u) => u.id);
   // Only Owners are told who it was; Activity, which every role reads, is not.
   const title = "An Owner's sign-in was reset with the setup token";
-  const body = `${owner.email}'s sign-in was reset ${how}, and their other sessions were ended. If nobody expected this, the setup token may be known to someone else: change it, and check the Owner's account.`;
+  const body = `${owner.email}'s sign-in was reset ${how}; their other sessions, MCP tokens and provider links were ended. If nobody expected this, the setup token may be known to someone else: change it, and check the Owner's account.`;
   await notifyUsers(env, "core", others, { title, body, link: "#/team" });
-  await recordKernelActivity(env, { title, message: "Their other sessions were ended and the other Owners were told.", startedBy: owner.id });
+  await recordKernelActivity(env, { title, message: "Their other sessions, MCP tokens and provider links were ended, and the other Owners were told.", startedBy: null });
 }
 
 // The setup token resets an Owner's sign-in, so losing a provider account
@@ -890,6 +958,7 @@ export async function recover(
       .bind(now, owner.id),
     db.prepare("DELETE FROM user_logins WHERE user_id = ?").bind(owner.id),
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(owner.id),
+    db.prepare("UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, owner.id),
   ]);
   await attempt.succeeded();
   const user = (await getUser(env, owner.id))!;

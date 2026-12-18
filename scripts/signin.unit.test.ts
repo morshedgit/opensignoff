@@ -6,7 +6,7 @@
 // routes and the redirects in a Worker.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { acceptInvite, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
+import { acceptInvite, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, ipGroup, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
 import { createMcpToken, mcpTokenUser } from "../worker/kernel/mcp-tokens.ts";
 import { listNotifications } from "../worker/kernel/team.ts";
 import {
@@ -16,7 +16,7 @@ import {
   forgetProviderCache,
   listProviders,
   myLogins,
-  OPEN_FLOWS_MAX,
+  sealFlow,
   PRESETS,
   recover,
   removeProvider,
@@ -153,7 +153,7 @@ async function through(providerId: string, purpose: Purpose = "signin", o: { use
   const flowId = /__Host-os_signin=([^;]+)/.exec(s.cookie)![1];
   const params = new URLSearchParams({ code: "code-1", state: url.searchParams.get("state")! });
   o.tamper?.(params);
-  const again = () => finishFlow(env, { providerId, params, flowId: o.flowId ? o.flowId(flowId) : flowId, ip: o.ip });
+  const again = () => finishFlow(env, { providerId, params, cookie: o.flowId ? o.flowId(flowId) : flowId, ip: o.ip });
   return { start: s, url, end: await again(), again };
 }
 
@@ -194,7 +194,7 @@ describe("sign-in providers: settings", () => {
     assert.ok(u.searchParams.get("code_challenge")!.length >= 43);
     assert.ok(u.searchParams.get("state") && u.searchParams.get("nonce"));
     assert.equal(u.searchParams.get("scope"), "openid email");
-    assert.match(s.cookie, /^__Host-os_signin=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=600$/);
+    assert.match(s.cookie, /^__Host-os_signin=[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=600$/);
     // A provider turned off cannot be started.
     await member("o2@example.com", "owner");
     await updateProvider(env, owner, "example-id", { enabled: false });
@@ -301,14 +301,32 @@ describe("sign-in providers: the flow's checks", () => {
     assert.equal((await through("example-id", "signin", { flowId: () => null })).end.ok, false);
     const once = await through("example-id");
     assert.ok(once.end.ok);
-    assert.deepEqual(await once.again(), { ok: false, purpose: null, reason: "refused" }, "the same callback again");
+    assert.deepEqual(await once.again(), { ok: false, purpose: "signin", reason: "refused" }, "the same callback again");
+    // A cookie changed by one character, or cut, is refused.
+    const flip = (c: string) => c.slice(0, -2) + (c.at(-2) === "A" ? "B" : "A") + c.at(-1);
+    assert.deepEqual((await through("example-id", "signin", { flowId: flip })).end, { ok: false, purpose: null, reason: "refused" }, "a changed cookie");
+    assert.equal((await through("example-id", "signin", { flowId: (c) => c.split(".")[0] })).end.ok, false, "half a cookie");
+    // A cookie past its time, or sealed under another vault key, is refused.
+    const flowOf = async (env2: typeof env, expires: number) => {
+      const s = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
+      assert.ok(s.ok);
+      const u = new URL(s.url);
+      fake.lastNonce = u.searchParams.get("nonce")!;
+      const state = u.searchParams.get("state")!;
+      const cookie = await sealFlow(env2, { provider: "example-id", purpose: "signin", state, nonce: fake.lastNonce, verifier: "v".repeat(43), redirectUri: `${APP}/api/signin/example-id/callback`, userId: null, expires });
+      return finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state }), cookie });
+    };
+    assert.deepEqual(await flowOf(env, Date.now() - 1000), { ok: false, purpose: null, reason: "refused" }, "an expired cookie");
+    const otherKey = { ...env, VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => i + 9)).toString("base64") };
+    assert.deepEqual(await flowOf(otherKey, Date.now() + 60_000), { ok: false, purpose: null, reason: "refused" }, "another key");
+    assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM signin_used").first())!.n, 1, "only the callback that went through left a mark");
     // The callback of another provider's path.
     await github();
     const s = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
     assert.ok(s.ok);
     const state = new URL(s.url).searchParams.get("state")!;
     const flowId = /__Host-os_signin=([^;]+)/.exec(s.cookie)![1];
-    assert.equal((await finishFlow(env, { providerId: "git", params: new URLSearchParams({ code: "c", state }), flowId })).ok, false);
+    assert.equal((await finishFlow(env, { providerId: "git", params: new URLSearchParams({ code: "c", state }), cookie: flowId })).ok, false);
     // A code the provider refuses.
     assert.equal((await through("example-id", "signin", { tamper: (p) => p.set("code", "bad-code") })).end.ok, false);
     // The provider said no.
@@ -425,7 +443,7 @@ describe("sign-in providers: the password switch and recovery", () => {
     assert.ok(start.ok && "url" in start);
     const u = new URL(start.url);
     fake.lastNonce = u.searchParams.get("nonce")!;
-    const end = await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: u.searchParams.get("state")! }), flowId: /__Host-os_signin=([^;]+)/.exec(start.cookie)![1] });
+    const end = await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: u.searchParams.get("state")! }), cookie: /__Host-os_signin=([^;]+)/.exec(start.cookie)![1] });
     assert.ok(end.ok && end.purpose === "recover" && end.user.id === owner.id);
     assert.ok((await through("example-id")).end.ok, "the new account signs in");
     assert.equal((await myLogins(env, owner)).logins.length, 1);
@@ -582,32 +600,69 @@ describe("sign-in providers: the password switch with more people", () => {
   });
 });
 
+describe("sign-in providers: seen by the other Owners", () => {
+  test("adding a provider, changing it and trusting its emails write an Activity line and tell the other Owners", async () => {
+    const { user: second } = await member("second@example.com", "owner");
+    const { user: staff } = await member("staff@example.com");
+    await oidc(false);
+    await updateProvider(env, owner, "example-id", { label: "Example Login" });
+    await updateProvider(env, owner, "example-id", { trustEmails: true });
+    const lines = (await env.DB.prepare("SELECT plugin, title, message, started_by FROM activity ORDER BY started_at, rowid").all()).results.map((r: object) => ({ ...r }));
+    assert.deepEqual(lines, [
+      { plugin: "core", title: "A sign-in provider was added", message: "Sign-in provider Example ID was added.", started_by: owner.id },
+      { plugin: "core", title: "A sign-in provider was changed", message: "Sign-in provider Example Login was renamed from Example ID.", started_by: owner.id },
+      { plugin: "core", title: "A sign-in provider now trusts its emails", message: "Sign-in provider Example Login now trusts its confirmed emails.", started_by: owner.id },
+    ]);
+    const told = await listNotifications(env, second.id, true);
+    assert.deepEqual(told.map((n) => n.title).sort(), ["A sign-in provider now trusts its emails", "A sign-in provider was added", "A sign-in provider was changed"]);
+    assert.ok(told.every((n) => n.link === "#/settings/signin" && n.body.startsWith("owner@example.com: ")));
+    assert.deepEqual(await listNotifications(env, owner.id, true), [], "not the Owner who did it");
+    assert.deepEqual(await listNotifications(env, staff.id, true), [], "only Owners");
+  });
+});
+
 describe("sign-in providers: limits", () => {
   test("a callback with no live sign-in counts against nothing", async () => {
     await member("staff@example.com");
     await oidc();
     const ip = "203.0.113.20";
-    for (let i = 0; i < LOGIN_MAX_PER_IP + 5; i++) assert.equal((await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: "s" }), flowId: i % 2 ? null : "made-up", ip })).ok, false);
+    for (let i = 0; i < LOGIN_MAX_PER_IP + 5; i++) assert.equal((await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: "s" }), cookie: i % 2 ? null : "made-up", ip })).ok, false);
     assert.ok((await through("example-id", "signin", { ip })).end.ok);
   });
 
-  test("starting a sign-in is limited per address, and the open sign-ins are capped", async () => {
+  test("starting a sign-in is limited per address, an IPv6 one by its /64", async () => {
     await oidc();
+    const start = (ip: string) => startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip });
     const ip = "203.0.113.30";
-    for (let i = 0; i < START_MAX_PER_IP; i++) assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip })).ok);
-    const limited = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip });
+    for (let i = 0; i < START_MAX_PER_IP; i++) assert.ok((await start(ip)).ok);
+    const limited = await start(ip);
     assert.ok(!limited.ok && limited.status === 429 && limited.retryAfter! > 0);
-    assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip: "203.0.113.31" })).ok, "another address");
-    // Fill the table to the cap: the next start is refused, whoever asks.
-    const expires = new Date(Date.now() + 600_000).toISOString();
-    await env.DB.prepare(
-      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-       INSERT INTO signin_flows (id_hash, provider_id, purpose, state, nonce, verifier, redirect_uri, user_id, expires_at) SELECT 'filler-' || i, 'example-id', 'signin', 's', 'n', 'v', 'r', NULL, ? FROM n`,
-    )
-      .bind(OPEN_FLOWS_MAX, expires)
-      .run();
-    const busy = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
-    assert.ok(!busy.ok && busy.status === 503 && busy.code === "signin.busy");
+    assert.ok((await start("203.0.113.31")).ok, "another address");
+    // Every address of one /64 counts as one.
+    for (let i = 1; i <= START_MAX_PER_IP; i++) assert.ok((await start(`2001:db8:1:2::${i.toString(16)}`)).ok);
+    const six = await start("2001:db8:1:2:ffff:ffff:ffff:ffff");
+    assert.ok(!six.ok && six.status === 429, "the same /64");
+    assert.ok((await start("2001:db8:1:3::1")).ok, "the next /64");
+  });
+
+  test("the address a limit counts by", () => {
+    assert.equal(ipGroup("203.0.113.7"), "203.0.113.7");
+    assert.equal(ipGroup("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+    assert.equal(ipGroup("2001:0DB8:0001:0002:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
+    assert.equal(ipGroup("[2001:db8::5%eth0]"), "2001:db8:0:0::/64");
+    assert.equal(ipGroup("::1"), "0:0:0:0::/64");
+    assert.equal(ipGroup("::ffff:203.0.113.7"), "203.0.113.7");
+  });
+
+  test("many sign-ins started by strangers stop no link and no recovery", async () => {
+    await oidc();
+    for (let i = 0; i < 1500; i++) assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP })).ok);
+    assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM signin_used").first())!.n, 0, "starting stores nothing");
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok, "a link");
+    const r = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    assert.ok(r.ok && "url" in r, "a recovery");
   });
 });
 
@@ -652,18 +707,28 @@ describe("sign-in providers: recovery and restores", () => {
     assert.equal(told[0].title, "An Owner's sign-in was reset with the setup token");
     assert.match(told[0].body, /owner@example\.com's sign-in was reset with a new password/);
     assert.deepEqual((await listNotifications(env, owner.id, true)).filter((x) => /reset/.test(x.title)), [], "not the Owner who recovered");
-    const activity = await env.DB.prepare("SELECT plugin, title, state, started_by FROM activity").all();
-    assert.deepEqual(activity.results.map((r: object) => ({ ...r })), [{ plugin: "core", title: "An Owner's sign-in was reset with the setup token", state: "done", started_by: owner.id }]);
-    // Through a provider: the sessions end too, and the Owners are told again.
+    const activity = await env.DB.prepare("SELECT plugin, title, state, started_by FROM activity WHERE title LIKE '%reset%'").all();
+    assert.deepEqual(activity.results.map((r: object) => ({ ...r })), [{ plugin: "core", title: "An Owner's sign-in was reset with the setup token", state: "done", started_by: null }], "a line naming nobody");
+    // Through a provider: the sessions and MCP tokens end too, every other
+    // link goes, and the Owners are told again.
+    await github();
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    fake.gitUser = { id: 4242, login: "owner" };
+    assert.ok((await through("git", "link", { userId: owner.id })).end.ok);
+    assert.equal((await myLogins(env, owner)).logins.length, 2);
+    const mcp = await createMcpToken(env, { userId: owner.id, label: "laptop" }, { userId: owner.id });
     const mid = (await createSession(env, owner.id))!;
     const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
     assert.ok(start.ok && "url" in start);
     const u = new URL(start.url);
     fake.lastNonce = u.searchParams.get("nonce")!;
-    const end = await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: u.searchParams.get("state")! }), flowId: /__Host-os_signin=([^;]+)/.exec(start.cookie)![1] });
+    const end = await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: u.searchParams.get("state")! }), cookie: /__Host-os_signin=([^;]+)/.exec(start.cookie)![1] });
     assert.ok(end.ok && end.purpose === "recover");
     assert.equal(await sessionUser(env, mid.token), null);
-    assert.equal((await listNotifications(env, second.id, true)).length, 2);
+    assert.equal(await mcpTokenUser(env, mcp.token), null, "the MCP token ended");
+    assert.deepEqual((await myLogins(env, owner)).logins.map((l) => l.providerId), ["example-id"], "only the account used to recover is linked");
+    assert.equal((await listNotifications(env, second.id, true)).filter((x) => /reset/.test(x.title)).length, 2);
   });
 
   test("a restore keeps the restoring Owner's links under their new id and drops everyone else's", async () => {

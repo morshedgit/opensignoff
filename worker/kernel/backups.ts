@@ -133,7 +133,7 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
   signin_providers: "sign-in providers: kept as they are here (their client secrets are in this deploy's vault)",
   signin_settings: "whether password sign-in is allowed: kept as it is here",
   user_logins: "links to sign-in providers: each person links again (the restoring Owner keeps theirs)",
-  signin_flows: "sign-ins on their way through a provider",
+  signin_used: "sign-ins that came back, kept only to refuse a replay",
   form_counters: "rate counters",
   send_counters: "rate counters",
   inbound_answers: "a 24-hour cache of answers to repeated calls",

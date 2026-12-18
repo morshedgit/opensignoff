@@ -326,7 +326,7 @@ route("GET", "/signin/:id/callback", "public", async (c) => {
   const end = await finishFlow(c.env, {
     providerId: c.req.param("id")!,
     params: new URL(c.req.url).searchParams,
-    flowId: flowCookieValue(c.req.header("cookie")),
+    cookie: flowCookieValue(c.req.header("cookie")),
     ip: c.req.header("cf-connecting-ip") ?? null,
   });
   const headers = new Headers({ "cache-control": "no-store" });

@@ -1,5 +1,6 @@
 // A finished line the kernel writes about itself on the Activity screen
-// (activity.ts reads it; issue #375: a sign-in reset with the setup token).
+// (activity.ts reads it; issue #375: a sign-in reset with the setup token,
+// a sign-in provider added or changed).
 // Kept apart from activity.ts so modules that plain Node tests import
 // (signin.ts) do not pull in the Worker-only ones. The plugin column holds
 // "core", a name no plugin may take (contract/v0/scopes.json reservedNames),

@@ -1072,9 +1072,11 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     // - user_logins: a person's linked provider account, by the provider's
     //   stable subject id. One account per provider and person, and one
     //   person per account.
-    // - signin_flows: a sign-in on its way through a provider (state, nonce,
-    //   PKCE verifier and what it is for), found by the hash of the random
-    //   id in the browser's short-lived cookie, used once.
+    // - signin_used: the sign-ins that came back, by the hash of their
+    //   state, so a replayed callback is refused. Nothing is stored when a
+    //   sign-in starts (its state, nonce and PKCE verifier are in a sealed
+    //   cookie); the cron deletes a row once its sign-in could no longer
+    //   come back.
     // - signin_settings: whether password sign-in is allowed.
     name: "0059_signin_providers",
     statements: [
@@ -1099,18 +1101,11 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         PRIMARY KEY (provider_id, subject),
         UNIQUE (user_id, provider_id)
       )`,
-      `CREATE TABLE signin_flows (
-        id_hash TEXT PRIMARY KEY,
-        provider_id TEXT NOT NULL,
-        purpose TEXT NOT NULL CHECK (purpose IN ('signin', 'link', 'invite', 'recover')),
-        state TEXT NOT NULL,
-        nonce TEXT NOT NULL,
-        verifier TEXT NOT NULL,
-        redirect_uri TEXT NOT NULL,
-        user_id TEXT,
+      `CREATE TABLE signin_used (
+        state_hash TEXT PRIMARY KEY,
         expires_at TEXT NOT NULL
       )`,
-      `CREATE INDEX signin_flows_expires ON signin_flows (expires_at)`,
+      `CREATE INDEX signin_used_expires ON signin_used (expires_at)`,
       `CREATE TABLE signin_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         passwords INTEGER NOT NULL,

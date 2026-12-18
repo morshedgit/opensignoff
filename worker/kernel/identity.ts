@@ -318,12 +318,39 @@ export async function beginAttempt(env: KernelEnv, from: { ip?: string | null; e
   };
 }
 
+// The address a limit counts by: an IPv4 address as it is, an IPv6 address
+// by its /64 (one home or one server usually has a whole /64, so counting
+// single addresses would let it start sign-ins without end). An IPv4 address
+// written as IPv6 (::ffff:a.b.c.d) counts as the IPv4 address.
+export function ipGroup(ip: string): string {
+  const s = ip.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (!s.includes(":")) return s;
+  let text = s;
+  const dotted = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(2).map(Number);
+    if ([a, b, c, d].some((x) => x > 255)) return s;
+    text = `${dotted[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return s;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  if (fill < 0) return s;
+  const parts = [...head, ...Array<string>(fill).fill("0"), ...tail];
+  if (parts.length !== 8 || parts.some((p) => !/^[0-9a-f]{1,4}$/.test(p))) return s;
+  const n = parts.map((p) => parseInt(p, 16));
+  if (n.slice(0, 5).every((x) => x === 0) && n[5] === 0xffff) return `${n[6] >> 8}.${n[6] & 255}.${n[7] >> 8}.${n[7] & 255}`;
+  return `${n.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
+}
+
 // A count of its own under the same window, for work that is not a sign-in
 // attempt but must not be repeated without end (starting a provider's
 // sign-in, issue #375). Every call counts; nothing clears it.
 export async function limitByIp(env: KernelEnv, kind: string, ip: string | null | undefined, max: number): Promise<{ ok: true } | Refused> {
   if (!ip) return { ok: true };
-  const a = await recordAttempt(await database(env), `${kind}:${await sha256(ip)}`, max, Date.now());
+  const a = await recordAttempt(await database(env), `${kind}:${await sha256(ipGroup(ip))}`, max, Date.now());
   return a.ok ? { ok: true } : { ...refuse(429, "auth.rate_limited", "Too many sign-ins were started from here. Wait a few minutes and try again."), retryAfter: a.retryAfter };
 }
 
@@ -445,7 +472,7 @@ export async function purgeExpired(env: KernelEnv, at: Date = new Date(), limit 
     .bind(new Date(at.getTime() - WINDOW_MS).toISOString(), limit)
     .run();
   // Provider sign-ins started and never finished (issue #375).
-  await db.prepare("DELETE FROM signin_flows WHERE id_hash IN (SELECT id_hash FROM signin_flows WHERE expires_at <= ? LIMIT ?)").bind(at.toISOString(), limit).run();
+  await db.prepare("DELETE FROM signin_used WHERE state_hash IN (SELECT state_hash FROM signin_used WHERE expires_at <= ? LIMIT ?)").bind(at.toISOString(), limit).run();
   return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
 }
 
