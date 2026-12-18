@@ -25,7 +25,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { approvalProblems, headline, internalItemParts } from "../src/shell/approvals.ts";
 import { textContent } from "../src/shell/vdom.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
-import { INTERNAL_PER_ITEM_DAILY, internalCardText, renderInternal, teamOf, templateProblem } from "../contract/v0/internal.ts";
+import { eventMayCarryVisitorText, INTERNAL_EMAILS_PER_ITEM_DAILY, INTERNAL_PER_ITEM_DAILY, internalCardText, renderInternal, teamOf, templateProblem, usesEventFields, VISITOR_LINE } from "../contract/v0/internal.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, bundle, PROBE_ACTIONS, setBusiness, type Session } from "./kit.ts";
 
@@ -160,6 +160,17 @@ describe("the rules, without a kernel (issue #367)", () => {
     const c = renderInternal({ subject: "From {{contact.name}}", text: "x" }, {}, { name: "Ann\r\nBcc: x@example.com", email: null, phone: null });
     assert.equal(c.subject, "From Ann Bcc: x@example.com");
   });
+  test("event text a visitor may have typed is marked with a fixed last line", () => {
+    assert.equal(usesEventFields({ subject: "New", text: "{{contact.name}}" }), false);
+    assert.equal(usesEventFields({ subject: "New {{event.note|x}}", text: "y" }), true);
+    assert.equal(eventMayCarryVisitorText("form.sent"), true);
+    assert.equal(eventMayCarryVisitorText("site-hooks.received"), true);
+    assert.equal(eventMayCarryVisitorText("crm.contact.tagged"), false);
+    assert.equal(eventMayCarryVisitorText("email.clicked"), false);
+    const long = renderInternal({ subject: "s", text: "{{event.a}}".repeat(20) }, { a: "z".repeat(1000) }, null, true);
+    assert.ok(long.text.endsWith(`\n\n${VISITOR_LINE}`));
+    assert.ok(!renderInternal({ subject: "s", text: "t" }, {}, null).text.includes(VISITOR_LINE));
+  });
 });
 
 describe("internal notifications (issue #367)", () => {
@@ -167,6 +178,7 @@ describe("internal notifications (issue #367)", () => {
   let approvalId: string;
   let contactId: string;
   let second: string;
+  let secondItem: string;
 
   test("the ask refuses a bad address, an unknown placeholder and a subject with a line break", async () => {
     const base = { trigger: { event: HOOK, filter: "*" }, team: TEAM, ...EMAIL };
@@ -231,6 +243,8 @@ describe("internal notifications (issue #367)", () => {
       assert.doesNotMatch(o.subject, /[\r\n‮]/);
       assert.match(o.text, /^Who: Vic Example <visitor@example\.com>\nMessage: Hello\nthere\nTyped email: false\n/);
       assert.doesNotMatch(o.text, /unsubscribe|To stop/i);
+      // The note and the message came from the event: a visitor may have typed them.
+      assert.ok(o.text.includes(`\n\n${VISITOR_LINE}\n\n-- \n`), o.text);
     }
     assert.equal((await teamSends(approvalId)).filter((r) => r.status === "sent").length, 4);
     assert.equal((await stubOk("GATE", "status", [item])).sent, 4);
@@ -271,6 +285,7 @@ describe("internal notifications (issue #367)", () => {
     const other = await saveNotice(null, { trigger: { event: HOOK, filter: "*" }, team: { addresses: ["second@example.com"], roles: ["marketer", "staff"] }, subject: "Second", text: "Second {{event.note}}" });
     const t = await stubOk("GATE", "ask", [{ item: other.id }]);
     second = t.approvalId;
+    secondItem = other.id;
     const tok = await A.post("/mcp/tokens", { userId: owner.user.id, label: "internal-approve", mayApprove: true }, owner);
     assert.equal(tok.status, 201, JSON.stringify(tok.body));
     const asked: string[] = [];
@@ -319,5 +334,18 @@ describe("internal notifications (issue #367)", () => {
     } finally {
       await A.post("/settings/sending", { dailyMessages: 1000 }, owner);
     }
+  });
+
+  test("an item sends at most its daily number of emails, all its notices together", async () => {
+    // 6 claims so far today; one event's 192 more leaves room for 2, and the
+    // next event has 3 people to tell.
+    assert.equal((await teamSends(second)).length, 6);
+    await k.post("/test/internal/seed-today", { approvalId: second, itemId: secondItem, plugin: P, n: INTERNAL_EMAILS_PER_ITEM_DAILY - 8, event: "flood" });
+    const before = (await outbound()).length;
+    await stubOk("EVENTS", "emit", [HOOK, { contactId, emailTyped: true, note: "past the emails" }]);
+    await until("the limit line of the second item", async () => ((await log("internal.limit")).some((l) => l.data.approvalId === second) ? true : null));
+    await sleep(500);
+    assert.equal((await teamSends(second)).length, INTERNAL_EMAILS_PER_ITEM_DAILY - 2);
+    assert.equal((await outbound()).length, before);
   });
 });

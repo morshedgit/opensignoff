@@ -236,6 +236,7 @@ describe("automations: a website hook's event", () => {
     assert.equal(m.purpose, "internal");
     assert.equal(m.message.subject, "Guide request from team.reader@example.com");
     assert.match(m.text, /^Hook: Guide download\nContact: team\.reader@example\.com/);
+    assert.match(m.text, /\n\nParts of this message were typed by a website visitor\.\n\n-- \n/);
     await t.until("the owner's email", async () => (await mails("owner@example.test")).length === 1);
     // The guide flow emails the caller once; the notice never does.
     await t.until("the guide email", async () => (await mails("team.reader@example.com")).length === 1);

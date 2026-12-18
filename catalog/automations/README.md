@@ -2,7 +2,7 @@
 
 Email automations that open straight on their flowchart. Each automation has a trigger (a form sign-up, a new contact, a tag added or removed, a contact field change, an email delivered, clicked or bounced, or any event another installed plugin reports about a contact, such as a website form it received) and a flow of steps: send an email template, wait, branch on what the contact did, loop back, end. An Owner or Marketer approves the automation as a whole, and the kernel then runs it for every contact it covers. The plugin also records deliveries, clicks, bounces and opens for each automation and shows them on its card and detail page.
 
-**Tell the team** (a second kind): an email to your own people (fixed addresses, or everyone with a role) each time an event happens, such as a website hook call. An Owner approves who is told, the subject and the text ("Ask to turn on"); opensignoff then sends it itself, as plain text, at most 100 times a day per notice. It goes only to your team, so it needs no consent and has no unsubscribe link.
+**Tell the team** (a second kind): an email to your own people (fixed addresses, or everyone with a role) each time an event happens, such as a website hook call. An Owner approves who is told, the subject and the text ("Ask to turn on"); opensignoff then sends it itself, as plain text, at most 100 times and 200 emails a day per notice. When it fills in what a visitor sent, it ends with a line saying so. It goes only to your team, so it needs no consent and has no unsubscribe link.
 
 ## Permissions
 - `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.

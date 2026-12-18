@@ -31,6 +31,23 @@ export const TEAM_RECIPIENTS_MAX = 50;
 // The most notices (events) one item sends per UTC day; each goes to every
 // recipient. What is over it is skipped and logged, never held for later.
 export const INTERNAL_PER_ITEM_DAILY = 100;
+// The most emails one item sends per UTC day, all its notices together: a
+// flood of events cannot use up the workspace's daily sending limit.
+export const INTERNAL_EMAILS_PER_ITEM_DAILY = 200;
+// Added at the end of an email whose template fills in event fields from
+// an event a visitor may have caused (a form, a plugin's event such as a
+// website hook call): those parts were not written by the business.
+export const VISITOR_LINE = "Parts of this message were typed by a website visitor.";
+// Events the core makes from its own records, whose fields no visitor
+// types: the contact events and the email events. Any other event (form.sent,
+// a plugin's) may carry visitor text.
+export function eventMayCarryVisitorText(type: string): boolean {
+  return !/^(crm\.contact|email)\./.test(type);
+}
+// Whether a template fills in any field of the event.
+export function usesEventFields(t: InternalTemplate): boolean {
+  return [t.subject, t.text].some((s) => [...s.matchAll(INTERNAL_PLACEHOLDER)].some((m) => m[1].startsWith("event.")));
+}
 export const INTERNAL_SUBJECT_MAX = 200;
 export const INTERNAL_TEXT_MAX = 10_000;
 // The most characters one filled-in value adds.
@@ -112,14 +129,17 @@ function at(payload: unknown, path: string[]): unknown {
 // the event's payload and its contact, as plain text. The subject is one
 // line of at most INTERNAL_SUBJECT_MAX characters (never empty), the text at
 // most INTERNAL_TEXT_MAX.
-export function renderInternal(t: InternalTemplate, payload: unknown, contact: { name: string | null; email: string | null; phone: string | null } | null): InternalTemplate {
+// With `visitor`, VISITOR_LINE ends the text (after the cut, so it is
+// always there).
+export function renderInternal(t: InternalTemplate, payload: unknown, contact: { name: string | null; email: string | null; phone: string | null } | null, visitor = false): InternalTemplate {
   const fill = (s: string, oneLine: boolean) =>
     s.replace(INTERNAL_PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
       const v = which.startsWith("contact.") ? (contact ? contact[which.slice(8) as "name" | "email" | "phone"] : null) : at(payload, which.split(".").slice(1));
       return asText(v, oneLine) || asText(fallback ?? "", oneLine);
     });
   const subject = fill(t.subject, true).replace(/\s+/g, " ").trim().slice(0, INTERNAL_SUBJECT_MAX).trim();
-  return { subject: subject || "A notice from your workspace", text: fill(t.text, false).slice(0, INTERNAL_TEXT_MAX) };
+  const text = fill(t.text, false).slice(0, INTERNAL_TEXT_MAX);
+  return { subject: subject || "A notice from your workspace", text: visitor ? `${text.trimEnd()}\n\n${VISITOR_LINE}` : text };
 }
 
 // The card's sentence, in the kernel's words (the app shows it, and MCP's

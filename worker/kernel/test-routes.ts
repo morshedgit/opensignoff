@@ -418,10 +418,10 @@ app.get("/internal/team-sends", async (c) => {
   return c.json({ rows: (await db.prepare("SELECT * FROM team_sends WHERE approval_id = ? ORDER BY created_at, address").bind(c.req.query("approval") ?? "").all()).results });
 });
 app.post("/internal/seed-today", async (c) => {
-  const { approvalId, itemId, plugin, n } = await c.req.json<{ approvalId: string; itemId: string; plugin: string; n: number }>();
+  const { approvalId, itemId, plugin, n, event } = await c.req.json<{ approvalId: string; itemId: string; plugin: string; n: number; event?: string }>();
   const db = await database(c.env);
   const at = new Date().toISOString();
-  for (let i = 0; i < n; i++) await db.prepare("INSERT INTO team_sends (id, approval_id, item_id, plugin, event_id, address, status, created_at, at) VALUES (?, ?, ?, ?, ?, 'seed@example.com', 'sent', ?, ?)").bind(crypto.randomUUID(), approvalId, itemId, plugin, `seed-${i}-${crypto.randomUUID()}`, at, at).run();
+  for (let i = 0; i < n; i++) await db.prepare("INSERT INTO team_sends (id, approval_id, item_id, plugin, event_id, address, status, created_at, at) VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?)").bind(crypto.randomUUID(), approvalId, itemId, plugin, event ?? `seed-${i}-${crypto.randomUUID()}`, `seed-${i}@example.com`, at, at).run();
   return c.json({ ok: true });
 });
 

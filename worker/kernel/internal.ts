@@ -26,7 +26,7 @@
 //   no consent check, no unsubscribe link, no tracking and no timeline entry.
 //   An event that says emailTyped: false still tells the team: the rule
 //   protects the contact's stored address, and this goes to the team.
-import { INTERNAL_PER_ITEM_DAILY, renderInternal, TEAM_RECIPIENTS_MAX } from "../../contract/v0/internal.ts";
+import { eventMayCarryVisitorText, INTERNAL_EMAILS_PER_ITEM_DAILY, INTERNAL_PER_ITEM_DAILY, renderInternal, TEAM_RECIPIENTS_MAX, usesEventFields } from "../../contract/v0/internal.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { triggerText } from "../../contract/v0/validate.ts";
 import * as crm from "./crm.ts";
@@ -105,7 +105,8 @@ async function tellTeam(env: KernelEnv, r: Row, trigger: FrozenTrigger, ev: Stor
   }
   // Claim every recipient in one statement, only while the item has told
   // the team about fewer than INTERNAL_PER_ITEM_DAILY other events today
-  // (UTC). A repeat of this event claims nothing new.
+  // (UTC) and these emails keep it within INTERNAL_EMAILS_PER_ITEM_DAILY.
+  // A repeat of this event claims nothing new.
   const db = await database(env);
   const now = Date.now();
   const at = new Date(now).toISOString();
@@ -116,21 +117,50 @@ async function tellTeam(env: KernelEnv, r: Row, trigger: FrozenTrigger, ev: Stor
       `INSERT OR IGNORE INTO team_sends (id, approval_id, item_id, plugin, event_id, address, user_id, status, created_at)
        SELECT json_extract(value, '$[0]'), ?, ?, ?, ?, json_extract(value, '$[1]'), json_extract(value, '$[2]'), 'sending', ? FROM json_each(?)
        WHERE (SELECT COUNT(DISTINCT event_id) FROM team_sends WHERE item_id = ? AND created_at >= ? AND event_id <> ?) < ?
+         AND (SELECT COUNT(*) FROM team_sends WHERE item_id = ? AND created_at >= ?) + ? <= ?
        RETURNING id, address`,
     )
-    .bind(r.id, r.item_id, r.plugin, ev.event.eventId, at, JSON.stringify(claims), r.item_id, day, ev.event.eventId, INTERNAL_PER_ITEM_DAILY)
+    .bind(r.id, r.item_id, r.plugin, ev.event.eventId, at, JSON.stringify(claims), r.item_id, day, ev.event.eventId, INTERNAL_PER_ITEM_DAILY, r.item_id, day, claims.length, INTERNAL_EMAILS_PER_ITEM_DAILY)
     .all<{ id: string; address: string }>()).results;
   if (claimed.length === 0) {
     const seen = await db.prepare("SELECT 1 AS x FROM team_sends WHERE approval_id = ? AND event_id = ? LIMIT 1").bind(r.id, ev.event.eventId).first();
     if (!seen) {
-      await logOnce(env, r.plugin, "internal.limit", `Emails to your team about ${triggerText(trigger)} were not sent for the rest of the day (UTC): this item already told the team ${INTERNAL_PER_ITEM_DAILY} times today, the most one item may.`, { item: r.item_id, approvalId: r.id, day });
+      await logOnce(env, r.plugin, "internal.limit", `Emails to your team about ${triggerText(trigger)} were not sent for the rest of the day (UTC): this item already told the team about ${INTERNAL_PER_ITEM_DAILY} events or sent ${INTERNAL_EMAILS_PER_ITEM_DAILY} emails today, the most one item may.`, { item: r.item_id, approvalId: r.id, day });
     }
     return 0;
   }
-  const contact = await crm.getContact(env, contactId);
-  const email = renderInternal(frozen.template, payload, contact ? { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone } : null);
   const settle = (id: string, status: string, reason: string | null, ref: string | null = null) =>
     db.prepare("UPDATE team_sends SET status = ?, reason = ?, provider_ref = ?, at = ? WHERE id = ? AND status = 'sending'").bind(status, reason, ref, new Date().toISOString(), id).run();
+  let sent = 0;
+  try {
+    sent = await sendClaimed(env, r, ev, payload, contactId, frozen, holds.sender, claimed, settle);
+  } finally {
+    // Whatever broke off, no claim stays "sending": it ends as unknown, and
+    // is never sent again.
+    await db
+      .prepare("UPDATE team_sends SET status = 'unknown', reason = ?, at = ? WHERE id IN (SELECT value FROM json_each(?)) AND status = 'sending'")
+      .bind("Something broke off before the kernel knew how this email ended, so it may not have been sent. It is not sent again.", new Date().toISOString(), JSON.stringify(claimed.map((c) => c.id)))
+      .run()
+      .catch((err) => console.error(`could not settle the team sends of event ${ev.event.eventId}: ${errorMessage(err)}`));
+  }
+  await log(env, r.plugin, "internal.sent", `Told your team (${sent} of ${claimed.length} email${claimed.length === 1 ? "" : "s"} sent) because ${triggerText(trigger)}.${leftOut ? ` ${leftOut} more people were left out: one notice goes to at most ${TEAM_RECIPIENTS_MAX}.` : ""}`, { item: r.item_id, approvalId: r.id, eventId: ev.event.eventId, sent, claimed: claimed.length, leftOut });
+  return sent;
+}
+
+async function sendClaimed(
+  env: KernelEnv,
+  r: Row,
+  ev: StoredEvent,
+  payload: Record<string, unknown>,
+  contactId: string,
+  frozen: FrozenInternal,
+  sender: { address: string; name: string | null; replyTo: string | null } | null,
+  claimed: { id: string; address: string }[],
+  settle: (id: string, status: string, reason: string | null, ref?: string | null) => Promise<unknown>,
+): Promise<number> {
+  const contact = await crm.getContact(env, contactId);
+  const visitor = usesEventFields(frozen.template) && eventMayCarryVisitorText(ev.event.type);
+  const email = renderInternal(frozen.template, payload, contact ? { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone } : null, visitor);
   const ch = await resolveChannel(env);
   let sent = 0;
   for (const c of claimed) {
@@ -148,7 +178,7 @@ async function tellTeam(env: KernelEnv, r: Row, trigger: FrozenTrigger, ev: Stor
     }
     let res;
     try {
-      res = await ch.channel.send(c.address, { contactId: "", subject: email.subject, body: email.text }, { approvalId: r.id, plugin: r.plugin, purpose: "internal", ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) });
+      res = await ch.channel.send(c.address, { contactId: "", subject: email.subject, body: email.text }, { approvalId: r.id, plugin: r.plugin, purpose: "internal", ...(sender ? { sender: { address: sender.address, name: sender.name, replyTo: sender.replyTo } } : {}) });
     } catch (err) {
       console.error(`team send ${c.id}: the channel threw: ${errorMessage(err)}`);
       await settle(c.id, "unknown", "The send broke off before the kernel knew how it ended, so it may have been sent. It is not sent again.");
@@ -162,6 +192,5 @@ async function tellTeam(env: KernelEnv, r: Row, trigger: FrozenTrigger, ev: Stor
     await settle(c.id, "sent", null, res.providerRef);
     sent++;
   }
-  await log(env, r.plugin, "internal.sent", `Told your team (${sent} of ${claimed.length} email${claimed.length === 1 ? "" : "s"} sent) because ${triggerText(trigger)}.${leftOut ? ` ${leftOut} more people were left out: one notice goes to at most ${TEAM_RECIPIENTS_MAX}.` : ""}`, { item: r.item_id, approvalId: r.id, eventId: ev.event.eventId, sent, claimed: claimed.length, leftOut });
   return sent;
 }
