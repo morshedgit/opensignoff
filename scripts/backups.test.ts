@@ -339,12 +339,15 @@ describe("backups", () => {
     assert.deepEqual(manifest.durable, { approvals: 0, supervisor: 1 });
   });
 
-  test("a dry run reads every part back; a restore over a non-empty workspace is refused", async () => {
+  test("a dry run reads every part back; a plain restore over a non-empty workspace is refused", async () => {
     const dry = await startAndDrive(src, S, owner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(dry.state, "done", JSON.stringify(dry));
     assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
-    assert.equal(dry.report.canRestore, false);
-    assert.equal(dry.report.checks.find((c: { name: string }) => c.name === "empty").ok, false);
+    // Issue #400: only a restore over this workspace fits it.
+    assert.equal(dry.report.kind, "over");
+    assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+    assert.match(dry.report.checks.find((c: { name: string }) => c.name === "workspace").detail, /only Restore over this workspace restores here/);
+    assert.equal(dry.report.replaces.contacts, (await src.get("/test/backups/rows/contacts")).body.rows.length);
     const r = await S.post("/backups/restore", { backupId: firstBackup, key: backupKey }, owner);
     assert.equal(r.status, 409);
     assert.equal(r.body.error.code, "backup.not_empty", JSON.stringify(r.body));
@@ -364,8 +367,8 @@ describe("backups", () => {
     // would collide with the backup's row): refused, before anything changes.
     assert.equal((await D.post("/settings/business", { name: "Other Studio", address: "2 Main St, Example City" }, dstOwner)).status, 200);
     const busy = await startAndDrive(dst, D, dstOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
-    assert.equal(busy.report.canRestore, false);
-    assert.match(busy.report.checks.find((c: { name: string }) => c.name === "empty").detail, /business identity/);
+    assert.equal(busy.report.kind, "over");
+    assert.match(busy.report.checks.find((c: { name: string }) => c.name === "workspace").detail, /business identity/);
     assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner)).body.error.code, "backup.not_empty");
     assert.equal((await dst.post("/test/backups/rows/business_identity/clear", {})).status, 200);
     // Issue #375: a sign-in provider added first leaves a kernel Activity
@@ -375,6 +378,7 @@ describe("backups", () => {
     const dry = await startAndDrive(dst, D, dstOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+    assert.equal(dry.report.kind, "empty");
     assert.equal(dry.report.counts.fileVersions, 2);
     assert.equal(dry.report.checks.find((c: { name: string }) => c.name === "approvals").ok, true);
 
@@ -864,6 +868,282 @@ describe("backups", () => {
     assert.equal(received.length, before, "nothing reached the store");
     assert.deepEqual([...stored.keys()], keys);
     assert.ok(![...stored.keys()].some((k) => k.startsWith("eager/")));
+  });
+
+  test("a backup restores into the workspace it was made in while that is empty: the Owner's own account stays, a suppression made after it is kept, every count matches (issue #399)", async () => {
+    const k = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES } });
+    try {
+      const A = api(k);
+      const who = await A.setup("same@example.com", "same-password-1");
+      const key = (await A.post("/backups/key", {}, who)).body.key as string;
+      await r2Destination(k, A, who);
+      // In the backup and still here: the same row twice.
+      assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: "early.bounce@example.com", reason: "hard_bounce" })).status, 200);
+      const run = await startAndDrive(k, A, who, "/backups/run", {});
+      assert.equal(run.state, "done", JSON.stringify(run));
+      // Made after the backup: kept by the restore (issue #400).
+      assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: "late.bounce@example.com", reason: "complaint" })).status, 200);
+      const suppressions = (await k.get("/test/backups/rows/suppressions")).body.rows;
+      assert.equal(suppressions.length, 2);
+      const dry = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: run.backupId, key });
+      assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
+      assert.equal(dry.report.kind, "empty", JSON.stringify(dry.report.checks));
+      assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+      const restore = await startAndDrive(k, A, who, "/backups/restore", { backupId: run.backupId, key });
+      assert.equal(restore.state, "done", JSON.stringify(restore));
+      assert.equal(restore.report.ok, true, JSON.stringify(restore.report.differences));
+      assert.deepEqual(restore.report.differences, []);
+      // The rows here kept their place, and the backup's copies were left out.
+      assert.equal(restore.report.keptHere["d1:users"], 1, JSON.stringify(restore.report.keptHere));
+      assert.equal(restore.report.keptHere["d1:suppressions"], 1, JSON.stringify(restore.report.keptHere));
+      assert.ok(restore.report.keptHere.approvals >= 1, "the destination's own ticket is here already");
+      // Still signed in, as themselves, with their own password.
+      assert.equal((await A.get("/backups", who)).status, 200);
+      const again = A.sessionFrom(await A.post("/login", { email: "same@example.com", password: "same-password-1" }));
+      assert.equal(again.user.id, who.user.id);
+      assert.equal((await k.get("/test/backups/rows/users")).body.rows.length, 1);
+      assert.deepEqual((await k.get("/test/backups/rows/suppressions")).body.rows, suppressions);
+    } finally {
+      await k.stop();
+    }
+  });
+
+  test("a restore over the workspace it came from: a safety backup first, current stop lists kept, counts matching, and the safety backup restores back (issue #400)", async () => {
+    // dst holds firstBackup's workspace (restored above); its Owner is the backup's.
+    const me = D.sessionFrom(await D.post("/login", { email: "owner@example.com", password: "restorer-password-1" }));
+    // Here now and not in the backup: a contact, a plugin row, a
+    // do-not-contact entry and a suppression.
+    const extra = await D.post("/contacts", { name: "Newer Person", email: "newer.person@example.com" }, me);
+    assert.equal(extra.status, 201, JSON.stringify(extra.body));
+    const leaving = await D.post("/contacts", { name: "Leaving Person", email: "leaving.person@example.com" }, me);
+    assert.equal((await D.post(`/contacts/${leaving.body.contact.id}/delete`, {}, me)).status, 200);
+    assert.equal((await dst.post("/test/suppressions/add", { channel: "email", address: "late.complaint@example.com", reason: "complaint" })).status, 200);
+    await sql(dst, NOTES, "INSERT INTO notes (body) VALUES ('only here')");
+    // A contact of the backup, who had agreed, unsubscribes here after it.
+    const withdrawn = await D.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "withdrawn" }, me);
+    assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.body));
+    const consentNow = async () => (await D.get(`/contacts/${contactId}/consent`, me)).body.consent.marketing.email;
+    assert.deepEqual([(await consentNow()).valid, (await consentNow()).status], [false, "withdrawn"]);
+    const stops = async () => ({ dnc: (await dst.get("/test/backups/rows/do_not_contact")).body.rows, sup: (await dst.get("/test/backups/rows/suppressions")).body.rows });
+    const before = await stops();
+    assert.equal(before.dnc.length, 2);
+    assert.equal(before.sup.length, 2);
+    const contactsNow = (await dst.get("/test/backups/rows/contacts")).body.rows.length;
+
+    // The dry run says which restore and what it replaces and keeps.
+    const dry = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
+    assert.equal(dry.report.kind, "over");
+    assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+    assert.equal(dry.report.replaces.contacts, contactsNow);
+    assert.equal(dry.report.replaces.plugins, 1);
+    assert.deepEqual(dry.report.keeps, { doNotContact: 2, suppressions: 2 });
+    // A plain restore stays refused: over this workspace is an explicit choice.
+    assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, me)).body.error.code, "backup.not_empty");
+
+    // A safety backup that does not finish starts no restore and removes nothing.
+    assert.equal((await dst.post("/test/backups/fail-next", { message: "the storage went away" })).status, 200);
+    const failing = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(failing.status, 200, JSON.stringify(failing.body));
+    await drive(dst);
+    await dst.post("/test/backups/fail-next", { message: null });
+    const failed = await runOf(D, me, failing.body.runId);
+    assert.equal(failed.state, "failed", JSON.stringify(failed));
+    assert.match(failed.error, /the storage went away/);
+    assert.ok(!(await drive(dst, { steps: 0 })).runs.some((r) => r.kind === "restore" && r.state !== "done"), "no restore started");
+    assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "nothing removed");
+    const warned = (await D.get("/notifications", me)).body.notifications as { body: string }[];
+    assert.ok(warned.some((n) => n.body.includes("The restore over this workspace did not start, and nothing was removed")), JSON.stringify(warned));
+    const noKeys = async () => {
+      for (const r of (await dst.get("/test/backups/rows/backup_runs")).body.rows as { id: string; state: string; cursor: string }[]) {
+        if (r.state !== "running") assert.ok(!/"key"/.test(r.cursor), `run ${r.id} keeps a key in its cursor`);
+      }
+    };
+    await noKeys();
+
+    // The run started is the safety backup, sealed for the key typed (this
+    // deploy has no backup key of its own).
+    const started = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const safety = started.body.safetyBackupId as string;
+    assert.equal(started.body.runId, safety);
+    // Step until the safety backup has ended and the restore has not yet
+    // taken a step.
+    let restoreRun: { id: string; kind: string; state: string; phase?: string } | undefined;
+    for (let i = 0; i < 500 && !restoreRun; i++) {
+      const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+      assert.ok(running, "a run is going");
+      if (running.kind === "restore") restoreRun = running;
+      else await drive(dst, { steps: 1 });
+    }
+    assert.ok(restoreRun);
+    assert.equal(restoreRun.phase, "empty");
+    // Made, listed and checked before anything is removed.
+    const view = (await D.get("/backups", me)).body;
+    const listed = view.backups.find((b: { id: string }) => b.id === safety);
+    assert.ok(listed, JSON.stringify(view.backups));
+    assert.equal(listed.verified, 1);
+    assert.equal(listed.trigger, "safety");
+    assert.ok((await bucket(dst, `main/${safety}/`)).some((o) => o.key.endsWith("/manifest.json")));
+    assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "nothing removed yet");
+    const { manifest } = await openArchive(dst, "main", safety, backupKey);
+    assert.equal(manifest.files, true, "the safety backup holds the files");
+    assert.ok(manifest.sections[`file:${fileId}:1`]);
+
+    await drive(dst);
+    const done = await runOf(D, me, restoreRun.id);
+    assert.equal(done.state, "done", JSON.stringify(done));
+    assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
+    assert.deepEqual(done.report.differences, []);
+    assert.equal(done.report.kind, "over");
+    assert.equal(done.report.safetyBackup, safety);
+    assert.equal(done.report.keptHere["d1:users"], 1, "the Owner's own account stayed (issue #399)");
+    assert.equal(done.report.keptHere["d1:do_not_contact"], 1, JSON.stringify(done.report.keptHere));
+    assert.equal(done.report.keptHere["d1:suppressions"], 1, JSON.stringify(done.report.keptHere));
+    // The withdrawal made here after the backup was put back: still
+    // unsubscribed, not sendable; the backup's express consent is there too.
+    assert.deepEqual(done.report.reapplied, { withdrawals: 1, withoutContact: 0, deletions: 0 });
+    await noKeys();
+    const consent = await consentNow();
+    assert.equal(consent.valid, false, JSON.stringify(consent));
+    assert.equal(consent.status, "withdrawn");
+    assert.ok(((await dst.get("/test/backups/rows/contact_consents")).body.rows as { id: string }[]).some((r) => r.id === withdrawn.body.consentId));
+    // Replaced: what was only here is gone, the backup's rows are back.
+    assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 404);
+    assert.equal((await D.get(`/contacts/${contactId}`, me)).status, 200);
+    assert.deepEqual(await sql(dst, NOTES, "SELECT body FROM notes ORDER BY id"), [{ body: NOTE }, { body: "second" }]);
+    assert.equal(await fileBytes(dst, me, fileId, 1), bigHash);
+    // Kept: every do-not-contact entry and suppression that was here.
+    const after = await stops();
+    assert.deepEqual(after, before);
+    const check = await D.post("/do-not-contact/check", { address: "leaving.person@example.com" }, me);
+    assert.deepEqual(check.body.entries.map((e: { listed: boolean }) => e.listed), [true], JSON.stringify(check.body));
+    const told = (await D.get("/notifications", me)).body.notifications as { body: string }[];
+    assert.ok(told.some((n) => n.body.includes(`The safety backup ${safety} holds this workspace as it was before`)), JSON.stringify(told));
+
+    // Retention keeps the safety backup for 30 days, whatever it says.
+    assert.equal((await D.post("/backups/key", {}, me)).status, 200);
+    assert.equal((await D.post("/backups/settings", { keepDaily: 1, keepWeekly: 0, keepMonthly: 0, keepYearly: 0 }, me)).status, 200);
+    // Self-checked, so it is the newest good backup and only the hold keeps
+    // the safety backup.
+    const later = await startAndDrive(dst, D, me, "/backups/run", { selfCheck: true });
+    assert.equal(later.state, "done", JSON.stringify(later));
+    const keptNow = (await D.get("/backups", me)).body.backups.map((b: { id: string }) => b.id);
+    assert.ok(keptNow.includes(safety), `the safety backup is kept (${keptNow.join(", ")})`);
+
+    // A contact of the safety backup is deleted on request here before it is
+    // restored: the deletion is applied again after the load.
+    assert.equal((await D.post(`/contacts/${contactId}/delete`, {}, me)).status, 200);
+    const stopsBeforeUndo = await stops();
+    // The safety backup undoes it, the same way and with the same key.
+    const dry2 = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: safety, key: backupKey });
+    assert.equal(dry2.report.ok, true, JSON.stringify(dry2.report));
+    assert.equal(dry2.report.kind, "over");
+    const back = await D.post("/backups/restore", { backupId: safety, key: backupKey, over: true }, me);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    await drive(dst);
+    const undone = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
+    const report = (await runOf(D, me, undone.id)).report;
+    assert.equal(report.ok, true, JSON.stringify(report.differences));
+    assert.equal(report.safetyBackup, back.body.safetyBackupId);
+    assert.deepEqual(report.differences, []);
+    assert.equal(report.reapplied.deletions, 1, JSON.stringify(report.reapplied));
+    assert.equal((await D.get(`/contacts/${contactId}`, me)).status, 404, "deleted on request stays deleted");
+    assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "the newer contact is back");
+    assert.deepEqual(await sql(dst, NOTES, "SELECT body FROM notes ORDER BY id"), [{ body: NOTE }, { body: "second" }, { body: "only here" }]);
+    assert.deepEqual(await stops(), stopsBeforeUndo);
+
+    // A restore over that fails after emptying the workspace: the notice
+    // names its safety backup, every other restore is refused until that
+    // safety backup is restored, and restoring it brings back a withdrawal
+    // made before (review of PR #402).
+    const extraId = extra.body.contact.id as string;
+    assert.equal((await D.post(`/contacts/${extraId}/consent`, { channel: "email", basis: "withdrawn" }, me)).status, 200);
+    const third = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(third.status, 200, JSON.stringify(third.body));
+    const safety3 = third.body.safetyBackupId as string;
+    let restore3: { id: string; kind: string; state: string; phase?: string } | undefined;
+    for (let i = 0; i < 500 && !restore3; i++) {
+      const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+      assert.ok(running, "a run is going");
+      if (running.kind === "restore") restore3 = running;
+      else await drive(dst, { steps: 1 });
+    }
+    assert.ok(restore3);
+    // One step: emptied, prepared, the first part loaded and stopped before its batch.
+    await drive(dst, { interruptEachPart: true, steps: 1 });
+    assert.equal((await runOf(D, me, restore3.id)).stage, "load");
+    assert.equal((await D.get(`/contacts/${extraId}`, me)).status, 404, "the workspace was emptied");
+    await dst.post("/test/backups/fail-next", { message: "the storage went away mid-load" });
+    await drive(dst, { steps: 1 });
+    await dst.post("/test/backups/fail-next", { message: null });
+    const failed3 = await runOf(D, me, restore3.id);
+    assert.equal(failed3.state, "failed", JSON.stringify(failed3));
+    assert.equal(failed3.safetyBackup, safety3);
+    const notes3 = (await D.get("/notifications", me)).body.notifications as { body: string }[];
+    assert.ok(notes3.some((n) => n.body.includes(`may be partly emptied or replaced`) && n.body.includes(`The safety backup ${safety3} holds it as it was`)), JSON.stringify(notes3));
+    // Retrying the same backup (or any other) is refused, naming the safety backup.
+    const retry = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(retry.status, 409, JSON.stringify(retry.body));
+    assert.equal(retry.body.error.code, "backup.restore_safety_first");
+    assert.match(retry.body.error.message, new RegExp(`Restore its safety backup ${safety3} over this workspace first`));
+    // Weeks later: more than 50 newer runs (the prune keeps 50), and the
+    // safety backup older than the 30 days hold. The failed run stays, so
+    // the refusal holds, and retention still keeps that safety backup.
+    assert.equal((await dst.post("/test/backups/filler", { n: 55 })).status, 200);
+    assert.equal((await dst.post("/test/backups/age", { id: safety3, days: 40 })).status, 200);
+    const weeks = await startAndDrive(dst, D, me, "/backups/run", { selfCheck: true });
+    assert.equal(weeks.state, "done", JSON.stringify(weeks));
+    assert.equal((await runOf(D, me, restore3.id)).state, "failed", "the failed restore over is not pruned");
+    assert.ok((await D.get("/backups", me)).body.backups.some((b: { id: string }) => b.id === safety3), "the pending safety backup is kept past 30 days");
+    assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me)).body.error.code, "backup.restore_safety_first");
+    const dryRetry = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(dryRetry.report.canRestore, false);
+    assert.equal(dryRetry.report.checks.find((c: { name: string }) => c.name === "pending").ok, false);
+    // The safety backup restores, and the withdrawal made before is there.
+    const dry3 = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: safety3, key: backupKey });
+    assert.equal(dry3.report.canRestore, true, JSON.stringify(dry3.report.checks));
+    const undo3 = await D.post("/backups/restore", { backupId: safety3, key: backupKey, over: true }, me);
+    assert.equal(undo3.status, 200, JSON.stringify(undo3.body));
+    await drive(dst);
+    const undone3 = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
+    const report3 = (await runOf(D, me, undone3.id)).report;
+    assert.equal(report3.ok, true, JSON.stringify(report3.differences));
+    const c3 = (await D.get(`/contacts/${extraId}/consent`, me)).body.consent.marketing.email;
+    assert.deepEqual([c3.valid, c3.status], [false, "withdrawn"]);
+    // Resolved: other restores are allowed again.
+    const free = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+    assert.equal(free.report.checks.find((c: { name: string }) => c.name === "pending").ok, true);
+
+    // The way out when a pending safety backup could not be restored: another
+    // over-restore fails at its first restore step, and an Owner restores a
+    // different backup anyway; the choice is logged.
+    const fourth = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(fourth.status, 200, JSON.stringify(fourth.body));
+    const safety4 = fourth.body.safetyBackupId as string;
+    let restore4: { id: string; kind: string } | undefined;
+    for (let i = 0; i < 500 && !restore4; i++) {
+      const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+      assert.ok(running, "a run is going");
+      if (running.kind === "restore") restore4 = running;
+      else await drive(dst, { steps: 1 });
+    }
+    assert.ok(restore4);
+    await dst.post("/test/backups/fail-next", { message: "the storage went away" });
+    await drive(dst, { steps: 1 });
+    await dst.post("/test/backups/fail-next", { message: null });
+    assert.equal((await runOf(D, me, restore4.id)).state, "failed");
+    const refused4 = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true }, me);
+    assert.equal(refused4.body.error.code, "backup.restore_safety_first");
+    assert.match(refused4.body.error.message, /restore this one anyway/);
+    const anyway = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey, over: true, anyway: true }, me);
+    assert.equal(anyway.status, 200, JSON.stringify(anyway.body));
+    assert.ok(anyway.body.safetyBackupId);
+    await drive(dst);
+    const anywayRun = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
+    assert.equal(anywayRun.state, "done", JSON.stringify(anywayRun));
+    const logged = (await D.get("/backups", me)).body.changes as { what: string }[];
+    assert.ok(logged.some((x) => x.what.startsWith(`Started restoring ${firstBackup} anyway`) && x.what.includes(safety4) && x.what.includes("may be lost")), JSON.stringify(logged));
   });
 });
 

@@ -3115,6 +3115,7 @@ describe("sidebar and Home (issue #154)", () => {
         runs: [
           running ? run({}) : run({ state: "failed", error: "an Owner stopped it." }),
           run({ id: "r0", kind: "restore", state: "done", report: { ok: true, recreate: ["x"], reinvite: [{ id: "u2", name: "Sam <i>", email: "sam@example.com", role: "staff" }] } }),
+          run({ id: "r9", kind: "restore", state: "failed", error: "an Owner stopped it.", safetyBackup: "bk-safe-1" }),
         ],
         backups: [],
         changes: [],
@@ -3128,12 +3129,97 @@ describe("sidebar and Home (issue #154)", () => {
     const shell = new Shell(client, () => {}, FORMAT);
     let page = await shell.render(parseHash("#/settings/backups"));
     assert.match(textContent(byId(page, "backup-reinvite")), /Sam <i> \(sam@example\.com\), staff/);
+    // Issue #400: a restore over that did not finish says how to undo it.
+    assert.match(textContent(byId(page, "backup-run-undo-r9")), /may be partly emptied or replaced.*The safety backup bk-safe-1 holds it as it was: run a dry run of it, then Restore over this workspace with the same key/);
     assert.doesNotMatch(JSON.stringify(page), /BACKUP_BUCKET|R2 bucket/, "plain words, no binding names");
     assert.match(textContent(page), /Whoever deploys opensignoff can add its own backup storage/);
     await byId(page, "form-backup-stop-r1").on.submit!({});
     assert.deepEqual(stopped, ["r1"]);
     page = await shell.render(parseHash("#/settings/backups"));
     assert.equal(findAll(page, (e) => e.attrs.id === "form-backup-stop-r1").length, 0, "no Stop once it ended");
+  });
+
+  test("Settings, Backups: the restore card has Dry run, Restore and Restore over this workspace, which asks first and names the safety backup (issue #400)", async () => {
+    const calls: unknown[][] = [];
+    const client = clientFor("owner", {
+      getBackups: async () => ({
+        key: { set: true, createdAt: "2026-12-10T00:00:00Z" },
+        schedule: { enabled: false, frequency: "daily", day: 0, time: "03:00", timeZone: "UTC" },
+        retention: { daily: 7, weekly: 4, monthly: 12, yearly: 3 },
+        destination: { kind: "r2", plugin: null, target: "main", hosts: [], state: "active", approvalId: "a1", approvedAt: "2026-12-10T00:00:00Z" },
+        next: null,
+        available: { r2: true, plugins: [] },
+        lastGood: null,
+        missedAt: null,
+        selfCheck: null,
+        runs: [
+          {
+            id: "d1", kind: "dryrun", backupId: "bk-1", trigger: "manual", state: "done", stage: "done", parts: 0, bytes: 0, selfCheck: false, error: null, startedAt: "2026-12-16T03:00:00Z", finishedAt: "2026-12-16T03:01:00Z",
+            report: { ok: true, canRestore: true, kind: "over", replaces: { contacts: 5 }, keeps: { doNotContact: 2, suppressions: 1 }, checks: [] },
+          },
+        ],
+        backups: [],
+        changes: [],
+      }),
+      listBackupsAtDestination: async () => [{ id: "bk-1" }],
+      startBackupDryRun: async (...a: unknown[]) => (calls.push(["dryrun", ...a]), { runId: "d2" }),
+      startRestore: async (...a: unknown[]) => {
+        calls.push(["restore", ...a]);
+        if (pendingFirst && a[3] !== true) throw new KernelApiError(409, "backup.restore_safety_first", "This backup cannot be restored yet: an earlier restore over this workspace did not finish. Restore its safety backup bk-old over this workspace first.");
+        return { runId: "bk-safe", safetyBackupId: "bk-safe" };
+      },
+    });
+    let pendingFirst = false;
+    const shell = new Shell(client, () => {}, FORMAT);
+    let page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(page), /Restore over this workspace only\. It replaces what is here now \(contacts 5\) and keeps the do-not-contact list and suppressions \(doNotContact 2, suppressions 1\)/);
+    await byId(page, "form-backup-list").on.submit!({});
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.equal(findAll(page, (e) => e.attrs.id === "f-restore-go").length, 0, "no checkbox");
+    assert.deepEqual(["backup-restore-dryrun", "backup-restore-empty", "backup-restore-over"].map((id) => textContent(byId(page, id))), ["Dry run", "Restore", "Restore over this workspace"]);
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "dryrun" });
+    assert.deepEqual(calls, [["dryrun", "bk-1", "osbk1_k"]]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-restore")), /The dry run started/, "the answer is next to the card");
+    // Restore over asks first, and starts nothing until confirmed.
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "over" });
+    page = await shell.render(parseHash("#/settings/backups"));
+    const confirm = textContent(byId(page, "backup-restore-confirm"));
+    assert.match(confirm, /Restore bk-1 over this workspace\?/);
+    assert.match(confirm, /First a safety backup of everything in this workspace now is made at this deploy's own backup storage, in the folder main, sealed with the key you typed, and checked/);
+    assert.match(confirm, /do-not-contact list and suppressions here are kept/);
+    assert.match(confirm, /withdrawals of consent and deletions on request made here after the backup are applied again/);
+    assert.match(confirm, /The safety backup is kept for at least 30 days, whatever the retention settings say/);
+    assert.equal(calls.length, 1);
+    await byId(page, "form-backup-restore-over").on.submit!({});
+    assert.deepEqual(calls[1], ["restore", "bk-1", "osbk1_k", true]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-status-restore")), /The safety backup bk-safe is being made\. Once it is made and checked, the restore over this workspace starts/);
+    assert.equal(findAll(page, (e) => e.attrs.id === "backup-restore-confirm").length, 0);
+    // Restore into an empty workspace: no confirmation step, no `over`.
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "restore" });
+    assert.deepEqual(calls[2], ["restore", "bk-1", "osbk1_k", false]);
+    // Refused until an unfinished restore's safety backup is restored: the
+    // refusal offers Restore anyway, saying what may be lost, and only the
+    // confirmation sends `anyway`.
+    pendingFirst = true;
+    page = await shell.render(parseHash("#/settings/backups"));
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "over" });
+    page = await shell.render(parseHash("#/settings/backups"));
+    await byId(page, "form-backup-restore-over").on.submit!({});
+    assert.deepEqual(calls[3], ["restore", "bk-1", "osbk1_k", true]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-status-restore")), /Restore its safety backup bk-old over this workspace first/);
+    const anyway = textContent(byId(page, "backup-restore-anyway"));
+    assert.match(anyway, /Restore bk-1 anyway\?/);
+    assert.match(anyway, /Withdrawals of consent and deletions on request made since that earlier restore's backup may then be lost/);
+    assert.match(anyway, /recorded under Changes/);
+    assert.equal(calls.length, 4, "nothing more until confirmed");
+    await byId(page, "form-backup-restore-anyway").on.submit!({});
+    assert.deepEqual(calls[4], ["restore", "bk-1", "osbk1_k", true, true]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-status-restore")), /Restoring anyway\. The safety backup bk-safe is being made first/);
+    assert.equal(findAll(page, (e) => e.attrs.id === "backup-restore-anyway").length, 0);
   });
 
   test("an approvable kind's sender field offers the senders the user may use (issue #258)", async () => {

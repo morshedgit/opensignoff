@@ -3,7 +3,8 @@
 // schedule and how many to keep, Back up now, the last good backup, a missed
 // run and the monthly self-check, the backups kept, and a restore: pick a
 // backup, enter the key, a dry run first, then the restore into an empty
-// workspace and what to set up again. The kernel enforces every rule; this
+// workspace or, confirmed, over this one after a safety backup (issue
+// #400), and what to set up again. The kernel enforces every rule; this
 // screen says them plainly.
 import { KernelApiError, type BackupNextPlace, type BackupOverview, type BackupRun, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
@@ -21,7 +22,7 @@ export type BackupsOptions = {
 // answer by its form, Back up now's by its button (a page drawn again keeps
 // its scroll, so a box at the top would be out of sight). `note` is a next
 // step in plain words, not a failure.
-type Status = { kind: "ok" | "error" | "note"; messages: string[]; at?: "destination" | "now"; heading?: string };
+type Status = { kind: "ok" | "error" | "note"; messages: string[]; at?: "destination" | "now" | "restore"; heading?: string };
 
 // The answers of Back up now that say what to do first, not that it failed.
 const NEXT_STEP_CODES = ["backup.no_destination", "backup.no_key"];
@@ -45,6 +46,12 @@ export class BackupsView {
   #asked: { where: string; target: string } | undefined;
   // The destination picked in the form, so its label and example follow it.
   #choice: string | undefined;
+  // Issue #400: "Restore over this workspace" pressed, waiting for the
+  // Owner to confirm (the backup and key kept in this page's memory only).
+  #confirmOver: { backupId: string; key: string } | undefined;
+  // A restore refused because an earlier restore over this workspace did not
+  // finish: kept so the Owner can choose to restore anyway.
+  #anyway: { backupId: string; key: string; over: boolean } | undefined;
 
   constructor(o: BackupsOptions) {
     this.#o = o;
@@ -62,6 +69,8 @@ export class BackupsView {
     this.#available = undefined;
     this.#asked = undefined;
     this.#choice = undefined;
+    this.#confirmOver = undefined;
+    this.#anyway = undefined;
     if (this.#poll) clearTimeout(this.#poll);
     this.#poll = undefined;
   }
@@ -182,7 +191,7 @@ export class BackupsView {
         : example
           ? `The place this plugin keeps backups, such as ${example}.`
           : "The place this plugin keeps backups, as its own page says.";
-    const where = (p: { kind: "r2" | "plugin"; plugin: string | null; target: string }) => (p.kind === "r2" ? `this deploy's own backup storage, in the folder ${p.target}` : `plugin ${p.plugin ?? "?"}, at ${p.target}`);
+    const where = placeWords;
     const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
     const ended = n ? nextEnded(n) : null;
     const waiting = n && !ended;
@@ -310,6 +319,13 @@ export class BackupsView {
                 r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "",
                 r.error ? [": ", reveal(r.error, { newlines: false })] : "",
                 r.kind !== "backup" && r.report ? this.#report(r) : null,
+                r.kind === "restore" && r.state === "failed" && r.safetyBackup
+                  ? h(
+                      "p",
+                      { class: "warn", id: `backup-run-undo-${r.id}` },
+                      `This restore over the workspace did not finish. The workspace may be partly emptied or replaced, and withdrawals of consent and deletions on request made since the backup may not be applied again. The safety backup ${r.safetyBackup} holds it as it was: run a dry run of it, then Restore over this workspace with the same key. Until then no other backup can be restored.`,
+                    )
+                  : null,
                 r.state === "running"
                   ? hOn("form", { class: "form inline", id: `form-backup-stop-${r.id}` }, { submit: () => this.stop(r.id) }, h("button", { type: "submit" }, "Stop"), h("small", { class: "muted" }, "Ends it as failed; a backup's partial files are deleted."))
                   : null,
@@ -327,6 +343,19 @@ export class BackupsView {
       { class: "card" },
       rep.checks ? h("ul", { class: "checks" }, rep.checks.map((c) => h("li", { class: c.ok ? "ok" : "warn" }, `${c.ok ? "Yes" : "No"}: ${c.detail}`))) : null,
       rep.counts ? h("p", { class: "muted" }, Object.entries(rep.counts).map(([k, n]) => `${k} ${n}`).join(", ")) : null,
+      r.kind === "dryrun" && rep.kind
+        ? h(
+            "p",
+            { class: "backup-restore-kind" },
+            rep.kind === "empty"
+              ? "Restore: into this workspace, which is empty."
+              : `Restore over this workspace only. It replaces what is here now (${counted(rep.replaces)}) and keeps the do-not-contact list and suppressions (${counted(rep.keeps)}).`,
+          )
+        : null,
+      r.kind === "restore" && rep.safetyBackup ? h("p", {}, `Restored over this workspace. The safety backup ${rep.safetyBackup} holds it as it was before; restore it with the same key to go back.`) : null,
+      r.kind === "restore" && rep.reapplied
+        ? h("p", {}, `Applied again, as made here after the backup: ${rep.reapplied.withdrawals} withdrawals of consent and ${rep.reapplied.deletions} deletions on request${rep.reapplied.withoutContact ? ` (${rep.reapplied.withoutContact} withdrawals were for contacts not in the backup)` : ""}.`)
+        : null,
       rep.differences?.length ? h("ul", {}, rep.differences.map((d) => h("li", { class: "warn" }, d))) : null,
       rep.recreate?.length ? [h("h3", {}, "Set up again"), h("ul", { id: "backup-recreate" }, rep.recreate.map((x) => h("li", {}, x)))] : null,
       rep.reinvite?.length
@@ -350,26 +379,81 @@ export class BackupsView {
 
   #restore(v: BackupOverview): VNode {
     const list = this.#available;
+    const confirm = this.#confirmOver;
+    const place = v.destination ? placeWords(v.destination) : "where backups are kept";
     return h(
       "section",
       { id: "backup-restore" },
       h("h2", {}, "Restore"),
-      h("p", {}, "A restore goes only into an empty workspace (a new deploy with the same VAULT_KEY and version), never over live data. Pick a backup and enter its key; a dry run reads every part and says what the restore would bring back. The restore starts only after a dry run of the same backup passed."),
+      h(
+        "p",
+        {},
+        "Pick a backup and enter its key. Dry run reads every part and says what a restore would bring back, and which restore fits this workspace. Restore and Restore over this workspace start only after a dry run of the same backup passed.",
+      ),
+      h(
+        "ul",
+        { class: "muted" },
+        h("li", {}, "Restore: into an empty workspace (a new deploy with the same VAULT_KEY and version, or this one with nothing in it yet)."),
+        h("li", {}, "Restore over this workspace: first makes a safety backup of everything here now, then replaces it with the backup. The do-not-contact list and suppressions here are kept."),
+      ),
       v.destination?.state === "active"
         ? list === undefined
           ? hOn("form", { class: "form", id: "form-backup-list" }, { submit: () => this.loadAvailable() }, h("button", { type: "submit" }, "List the backups where they are kept"))
           : list.length === 0
             ? h("p", { class: "muted" }, "There are no backups there.")
-            : hOn(
-                "form",
-                { class: "form card", id: "form-backup-restore" },
-                { submit: (f) => this.restore(f) },
-                h("div", { class: "field" }, h("label", { for: "f-restore-id" }, "Backup"), h("select", { id: "f-restore-id", name: "backupId" }, list.map((b) => h("option", { value: b.id }, b.id)))),
-                h("div", { class: "field" }, h("label", { for: "f-restore-key" }, "Backup key"), h("input", { id: "f-restore-key", name: "key", type: "password", autocomplete: "off", required: true })),
-                h("div", { class: "field check" }, h("input", { id: "f-restore-go", name: "restore", type: "checkbox" }), h("label", { for: "f-restore-go" }, "Restore now (after a passed dry run): the accounts in the backup come back, and everyone but you needs a new invite to sign in")),
-                h("button", { type: "submit" }, "Run"),
-              )
+            : this.#anyway
+              ? h(
+                  "div",
+                  { class: "card", id: "backup-restore-anyway" },
+                  h("h3", {}, `Restore ${this.#anyway.backupId} anyway?`),
+                  h(
+                    "p",
+                    {},
+                    "An earlier restore over this workspace did not finish, and its safety backup should be restored first (the message below names it). Restore anyway only if that safety backup cannot be restored any more (its parts are lost, or where it is kept is gone).",
+                  ),
+                  h(
+                    "p",
+                    { class: "warn" },
+                    "Withdrawals of consent and deletions on request made since that earlier restore's backup may then be lost: people who unsubscribed could get marketing again, and people deleted on request could come back. This choice is recorded under Changes.",
+                  ),
+                  hOn("form", { class: "form inline", id: "form-backup-restore-anyway" }, { submit: () => this.restoreAnyway() }, h("button", { type: "submit" }, "Restore anyway")),
+                  hOn("form", { class: "form inline", id: "form-backup-restore-anyway-cancel" }, { submit: () => this.cancelAnyway() }, h("button", { type: "submit" }, "Cancel")),
+                )
+              : confirm
+              ? h(
+                  "div",
+                  { class: "card", id: "backup-restore-confirm" },
+                  h("h3", {}, `Restore ${confirm.backupId} over this workspace?`),
+                  h(
+                    "p",
+                    {},
+                    `First a safety backup of everything in this workspace now is made at ${place}, sealed with the key you typed, and checked. Only then is this workspace emptied and backup ${confirm.backupId} restored into it. The do-not-contact list and suppressions here are kept, and withdrawals of consent and deletions on request made here after the backup are applied again. The safety backup is kept for at least 30 days, whatever the retention settings say; to go back, restore it with the same key.`,
+                  ),
+                  h("p", { class: "muted" }, "The accounts in the backup come back, and everyone but you needs a new invite to sign in. Leave the workspace alone until it finishes."),
+                  hOn(
+                    "form",
+                    { class: "form inline", id: "form-backup-restore-over" },
+                    { submit: () => this.restoreOver() },
+                    h("button", { type: "submit" }, "Make the safety backup, then restore over this workspace"),
+                  ),
+                  hOn("form", { class: "form inline", id: "form-backup-restore-cancel" }, { submit: () => this.cancelOver() }, h("button", { type: "submit" }, "Cancel")),
+                )
+              : hOn(
+                  "form",
+                  { class: "form card", id: "form-backup-restore" },
+                  { submit: (f) => this.restore(f) },
+                  h("div", { class: "field" }, h("label", { for: "f-restore-id" }, "Backup"), h("select", { id: "f-restore-id", name: "backupId" }, list.map((b) => h("option", { value: b.id }, b.id)))),
+                  h("div", { class: "field" }, h("label", { for: "f-restore-key" }, "Backup key"), h("input", { id: "f-restore-key", name: "key", type: "password", autocomplete: "off", required: true })),
+                  h(
+                    "div",
+                    { class: "actions" },
+                    h("button", { type: "submit", name: "action", value: "dryrun", id: "backup-restore-dryrun" }, "Dry run"),
+                    h("button", { type: "submit", name: "action", value: "restore", id: "backup-restore-empty" }, "Restore"),
+                    h("button", { type: "submit", name: "action", value: "over", id: "backup-restore-over" }, "Restore over this workspace"),
+                  ),
+                )
         : h("p", { class: "muted" }, "Approve where backups are kept first: a new deploy points at the same place to find them."),
+      this.#statusAt("restore"),
     );
   }
 
@@ -463,21 +547,94 @@ export class BackupsView {
     await this.#do(async () => {
       this.#available = await this.#o.client.listBackupsAtDestination();
       return `${this.#available.length} backups found.`;
-    });
+    }, { at: "restore" });
   }
 
   async restore(f: FormValues): Promise<void> {
     const backupId = String(f.backupId ?? "");
     const key = String(f.key ?? "").trim();
-    await this.#do(async () => {
-      if (f.restore === true) {
-        await this.#o.client.startRestore(backupId, key);
-        return "The restore started. When it ends, everyone signs in again with the accounts in the backup.";
-      }
-      await this.#o.client.startBackupDryRun(backupId, key);
-      return "The dry run started. Its result shows under Recent runs.";
-    });
+    this.#anyway = undefined;
+    if (f.action === "over") {
+      // Issue #400: nothing starts before the Owner confirms.
+      this.#confirmOver = { backupId, key };
+      this.#status = undefined;
+      this.#o.onChange();
+      return;
+    }
+    await this.#do(
+      async () => {
+        if (f.action === "restore") {
+          await this.#start(backupId, key, false);
+          return "The restore started. When it ends, everyone signs in again with the accounts in the backup.";
+        }
+        await this.#o.client.startBackupDryRun(backupId, key);
+        return "The dry run started. Its result shows under Recent runs.";
+      },
+      { at: "restore" },
+    );
   }
+
+  // A refusal to restore before an unfinished restore's safety backup offers
+  // "Restore anyway" with what it may lose.
+  async #start(backupId: string, key: string, over: boolean): Promise<{ runId: string; safetyBackupId?: string }> {
+    try {
+      return await this.#o.client.startRestore(backupId, key, over);
+    } catch (err) {
+      if (err instanceof KernelApiError && err.code === "backup.restore_safety_first") this.#anyway = { backupId, key, over };
+      throw err;
+    }
+  }
+
+  cancelAnyway(): void {
+    this.#anyway = undefined;
+    this.#status = undefined;
+    this.#o.onChange();
+  }
+
+  async restoreAnyway(): Promise<void> {
+    const a = this.#anyway;
+    if (!a) return;
+    this.#anyway = undefined;
+    await this.#do(
+      async () => {
+        const r = await this.#o.client.startRestore(a.backupId, a.key, a.over, true);
+        return a.over && r.safetyBackupId
+          ? `Restoring anyway. The safety backup ${r.safetyBackupId} is being made first; then the restore over this workspace starts.`
+          : "Restoring anyway. When it ends, everyone signs in again with the accounts in the backup.";
+      },
+      { at: "restore" },
+    );
+  }
+
+  cancelOver(): void {
+    this.#confirmOver = undefined;
+    this.#o.onChange();
+  }
+
+  async restoreOver(): Promise<void> {
+    const c = this.#confirmOver;
+    if (!c) return;
+    this.#confirmOver = undefined;
+    await this.#do(
+      async () => {
+        const r = await this.#start(c.backupId, c.key, true);
+        const safety = r.safetyBackupId ?? "the safety backup";
+        return `The safety backup ${safety} is being made. Once it is made and checked, the restore over this workspace starts; this page follows both. To go back afterwards, restore ${safety} with the same key.`;
+      },
+      { at: "restore" },
+    );
+  }
+}
+
+// Where backups are kept, in plain words.
+function placeWords(p: { kind: "r2" | "plugin"; plugin: string | null; target: string }): string {
+  return p.kind === "r2" ? `this deploy's own backup storage, in the folder ${p.target}` : `plugin ${p.plugin ?? "?"}, at ${p.target}`;
+}
+
+function counted(n: Readonly<Record<string, number>> | undefined): string {
+  return Object.entries(n ?? {})
+    .map(([k, v]) => `${k} ${v}`)
+    .join(", ");
 }
 
 // Issue #366: what happened to a place asked for that was not switched to,

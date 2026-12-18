@@ -1,6 +1,7 @@
 // Backups (issue #351, docs/kernel.md section 34): a scheduled, encrypted
 // export of the whole workspace, its destinations, retention, a dry run, a
-// restore into an empty workspace, and the monthly self-check.
+// restore into an empty workspace or over this one (issue #400, after a
+// safety backup), and the monthly self-check.
 //
 // The core makes the backup, because only the core can read everything. A
 // destination (the R2 binding BACKUP_BUCKET, or a plugin with
@@ -57,13 +58,18 @@ import {
   type Tally,
 } from "./backup-format.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
+import { deleteContact } from "./deletion.ts";
+import { fingerprint } from "./do-not-contact.ts";
 import { derivedKey } from "./forms.ts";
 import { dropLoginsExcept, listUsers, moveLogins } from "./identity.ts";
+import { forgetInbound } from "./inbound.ts";
 import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
 import { installedPlugins } from "./registry.ts";
 import { database, KERNEL_MIGRATIONS } from "./schema.ts";
 import { SUPERVISOR_SCHEMA_VERSION, type SupervisorState } from "./supervisor.ts";
 import { notifyUsers } from "./team.ts";
+import { deleteSecret, listSecrets } from "./vault.ts";
+import { stopRunsOf } from "./workflows.ts";
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 
 export const BACKUP_SCOPE = "kernel.backup";
@@ -155,13 +161,36 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
 // Owner who restores). Plugins are checked apart: only backup destinations
 // may be installed.
 // Every backed-up table but these: the users (checked apart), their
-// notifications (the restore deletes them), the plugins (checked apart), and
-// the plugin log and events a destination plugin's install leaves (their ids
-// are random, so the backup's rows cannot collide with them). A setting saved
-// on the new deploy (the business, file or sending limits) makes it not
-// empty: the restore would collide with the backup's row.
-const MAY_HOLD_ROWS = ["users", "notifications", "plugins", "plugin_log", "events"];
+// notifications (the restore deletes them), the plugins (checked apart), the
+// plugin log and events a destination plugin's install leaves, and the
+// do-not-contact list and suppressions (issue #400: kept through every
+// restore, so going back never un-unsubscribes anyone). A row already here
+// keeps its place: the backup's row with the same key is left out of the
+// load and of the check (see withoutPresent). A setting saved on the new deploy
+// (the business, file or sending limits) makes it not empty: it would
+// replace the backup's.
+const MAY_HOLD_ROWS = ["users", "notifications", "plugins", "plugin_log", "events", "do_not_contact", "suppressions"];
 const MUST_BE_EMPTY = BACKED_UP_TABLES.filter((t) => !MAY_HOLD_ROWS.includes(t));
+// Issue #400: what a restore over this workspace keeps as it is: the
+// restoring Owner's account (the users go in prepare, with their sessions),
+// the stop lists, and the destination plugins' own rows.
+const KEPT_OVER = ["users", "notifications", "do_not_contact", "suppressions"];
+// The tickets an empty workspace may hold: backup destinations, and the
+// installs and upgrades of destination plugins.
+const KEPT_SCOPES = [BACKUP_SCOPE, "kernel.install", "kernel.upgrade"];
+
+// Issue #400: the stop records a restore over this workspace never undoes.
+// A row of these tables that the safety backup holds and the restored
+// backup does not (a withdrawal of consent recorded here after the backup)
+// is put back after the load, when its contact is here. A deletion on
+// request is found by the do-not-contact entry it left (kept, above): a
+// restored contact whose address was listed after the backup was made is
+// deleted again through the kernel's own deletion.
+const STOP_ROWS: Readonly<Record<string, (cols: string[], row: Cell[]) => boolean>> = {
+  contact_consents: (cols, row) => row[cols.indexOf("basis")] === "withdrawn",
+};
+// How long a safety backup is kept whatever the retention settings say.
+export const SAFETY_KEPT_DAYS = 30;
 
 const RESTORED = "Restored from a backup. Ask again if it is still needed.";
 
@@ -645,7 +674,7 @@ const schemaNow = () => KERNEL_MIGRATIONS.map((m) => m.name);
 // ---------------------------------------------------------------------------
 
 type Kind = "backup" | "dryrun" | "restore";
-type Stage = "d1" | "approvals" | "plugins" | "files" | "manifest" | "verify" | "retention" | "prepare" | "load" | "check" | "done";
+type Stage = "d1" | "approvals" | "plugins" | "files" | "manifest" | "verify" | "retention" | "empty" | "prepare" | "load" | "check" | "reapply" | "done";
 type Cursor = {
   stage: Stage;
   i: number;
@@ -669,6 +698,33 @@ type Cursor = {
   // A dry run: why the backup's tickets could not be brought to this
   // version's shape (issue #394), the restore's own refusal.
   refused?: string;
+  // A backup: the public key it is sealed for (issue #400: the settings'
+  // key, or for a safety backup the key typed for the restore after it).
+  publicKey?: string;
+  // A safety backup (issue #400): the restore over this workspace that
+  // starts once it is made and its self-check passed, with that restore's
+  // data key sealed for the restore's run id.
+  then?: { restoreId: string; backupId: string; place: Place; key: string };
+  // A restore over this workspace: the safety backup made before it, with
+  // its data key (sealed for the restore's run id) and place, so the stop
+  // records made here after the backup can be put back (STOP_ROWS).
+  safety?: string;
+  undo?: { key: string; place: Place };
+  // The load's own check (its differences), made before the stop records
+  // are put back; and what putting them back did.
+  diff?: string[];
+  // Counts, and what failed (at most 20 lines), never the rows themselves.
+  reapplied?: { withdrawals: number; withoutContact: number; deletions: number; failures: string[] };
+  // The contacts of one page to delete again (at most PAGE_ROWS).
+  batch?: string[];
+  // A restore: the D1 tables (but users) that held rows before the load,
+  // and the tickets here then, by id. A row here keeps its place: the
+  // backup's row with the same key is left out of the load and the check.
+  present?: string[];
+  tickets?: string[];
+  // A restore: the backup's rows left out because a row with the same key
+  // was here, per section.
+  keptHere?: Record<string, number>;
 };
 type RunRow = {
   id: string;
@@ -712,6 +768,9 @@ export type RunView = {
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
+  // Issue #400: a restore over this workspace: the safety backup made before
+  // it (so a run that did not finish says how to undo it).
+  safetyBackup: string | null;
 };
 
 function viewOf(r: RunRow): RunView {
@@ -730,6 +789,7 @@ function viewOf(r: RunRow): RunView {
     error: r.error,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
+    safetyBackup: (JSON.parse(r.cursor) as Cursor).safety ?? null,
   };
 }
 
@@ -757,7 +817,13 @@ async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trig
     .run();
   if (!res.meta.changes) throw new BackupInputError("A backup, dry run or restore is already running. Wait for it to finish.", 409, "backup.busy");
   // Old finished runs go.
-  await db.prepare(`DELETE FROM backup_runs WHERE state <> 'running' AND id NOT IN (SELECT id FROM backup_runs ORDER BY started_at DESC LIMIT ${RUNS_KEPT})`).run();
+  // Issue #400: an unfinished restore over this workspace stays until a
+  // restore finishes (pendingSafety reads it).
+  await db
+    .prepare(
+      `DELETE FROM backup_runs WHERE state <> 'running' AND id NOT IN (SELECT id FROM backup_runs ORDER BY started_at DESC LIMIT ${RUNS_KEPT}) AND NOT (kind = 'restore' AND state = 'failed' AND json_extract(cursor, '$.safety') IS NOT NULL AND started_at > (SELECT COALESCE(MAX(started_at), '') FROM backup_runs WHERE kind = 'restore' AND state = 'done'))`,
+    )
+    .run();
   return id;
 }
 
@@ -777,7 +843,7 @@ export async function startBackup(env: KernelEnv, opts: { trigger: "scheduled" |
   // Checked when asked, monthly, and after a self-check that failed, until
   // one passes.
   const selfcheck = opts.selfCheck === true || !s.selfcheck_at || s.selfcheck_at < monthAgo || s.selfcheck_ok !== 1;
-  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1 }, dataKey: raw, selfcheck, startedBy: opts.userId, place });
+  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1, publicKey: s.public_key }, dataKey: raw, selfcheck, startedBy: opts.userId, place });
 }
 
 // A dry run: every part of a backup is read back, checked and counted.
@@ -795,7 +861,7 @@ async function backupPlace(env: KernelEnv, backupId: string): Promise<Place> {
   return kept ? (JSON.parse(kept.place) as Place) : approvedPlace(env);
 }
 
-async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: string; raw: Uint8Array; manifest: BackupManifest; place: Place }> {
+async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: string; raw: Uint8Array; manifest: BackupManifest; place: Place; publicKey: string }> {
   const i = (input ?? {}) as Record<string, unknown>;
   const backupId = String(i.backupId ?? "");
   if (!BACKUP_ID.test(backupId)) throw new BackupInputError("Name a backup by its id (bk-...).");
@@ -813,7 +879,7 @@ async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: s
     const key = await readBackupKey(String(i.key ?? ""));
     if (key.publicKey !== h.publicKey) throw new BackupKeyError("This is not the key this backup was made with.");
     const raw = await unwrapKey(h.key, key.privateKey, h.publicKey, backupId);
-    return { backupId, raw, manifest: await openManifest(raw, h), place };
+    return { backupId, raw, manifest: await openManifest(raw, h), place, publicKey: h.publicKey };
   } catch (err) {
     if (err instanceof BackupKeyError) throw new BackupInputError(err.message, 400, "backup.key");
     throw new BackupInputError(`Backup ${backupId} cannot be read: ${errorMessage(err)}`, 422, "backup.unreadable");
@@ -851,16 +917,43 @@ export async function emptiness(env: KernelEnv): Promise<{ empty: boolean; found
   if (users > 1) found.push(`${users} users`);
   const others = installed.filter((p) => !keep.includes(p.name));
   if (others.length) found.push(`installed plugins (${others.map((p) => p.name).join(", ")})`);
-  const tickets = await approvalQueue(env).countExcept([BACKUP_SCOPE, "kernel.install", "kernel.upgrade"]);
+  const tickets = await approvalQueue(env).countExcept(KEPT_SCOPES);
   if (tickets > 0) found.push(`${tickets} approvals`);
   return { empty: found.length === 0, found, keep };
 }
 
-// A restore: only into an empty workspace, only after a dry run of the same
-// backup passed in the last 24 hours, and only with the same schema and
+// What a restore over this workspace replaces (issue #400), for the dry
+// run: counted from the same tables the empty stage clears, and what it
+// keeps (the stop lists).
+async function replacedHere(env: KernelEnv, keep: string[]): Promise<{ replaces: Record<string, number>; keeps: Record<string, number> }> {
+  const db = await database(env);
+  const count = (t: string) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`);
+  const names = ["contacts", "timeline", "consents", "contact_consents", "things", "sends", "file_versions", "users", "do_not_contact", "suppressions"];
+  const res = await db.batch(names.map(count));
+  const n = Object.fromEntries(names.map((t, i) => [t, (res[i].results[0] as { n: number }).n]));
+  const plugins = (await installedPlugins(env)).filter((p) => !keep.includes(p.name)).length;
+  return {
+    replaces: {
+      contacts: n.contacts,
+      timeline: n.timeline,
+      consents: n.consents + n.contact_consents,
+      things: n.things,
+      sends: n.sends,
+      fileVersions: n.file_versions,
+      plugins,
+      approvals: await approvalQueue(env).countExcept(KEPT_SCOPES),
+      // Everyone but the Owner doing the restore.
+      users: Math.max(0, n.users - 1),
+    },
+    keeps: { doNotContact: n.do_not_contact, suppressions: n.suppressions },
+  };
+}
+
+// What every restore checks before it starts, the dry run's checks too:
+// a dry run of the same backup passed in the last 24 hours, the same
+// schema, Durable Object tables it can bring forward, and the same
 // VAULT_KEY.
-export async function startRestore(env: KernelEnv, input: unknown, userId: string): Promise<string> {
-  const { backupId, raw, manifest, place } = await openBackup(env, input);
+async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupManifest): Promise<void> {
   const db = await database(env);
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
@@ -869,9 +962,77 @@ export async function startRestore(env: KernelEnv, input: unknown, userId: strin
   const refused = durableRefusal(manifest);
   if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version to restore it.`, 409, "backup.schema");
   if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
-  const e = await emptiness(env);
-  if (!e.empty) throw new BackupInputError(`A restore goes only into an empty workspace, never over live data. This one has: ${e.found.join("; ")}.`, 409, "backup.not_empty");
-  return insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e.keep }, dataKey: raw, selfcheck: false, startedBy: userId, place });
+}
+
+// Issue #400: the safety backup to restore first, or null. A restore over
+// this workspace that did not finish (failed or stopped, at any stage) may
+// have emptied or partly replaced it, and its stop records (STOP_ROWS) were
+// not applied again; another restore now would make a new safety backup of
+// that half state and lose them. So until a restore finishes, only the
+// safety backup of the earliest such run since the last restore that
+// finished may be restored.
+async function pendingSafety(env: KernelEnv): Promise<{ backupId: string; runId: string } | null> {
+  const db = await database(env);
+  const last = (await db.prepare("SELECT MAX(started_at) AS at FROM backup_runs WHERE kind = 'restore' AND state = 'done'").first<{ at: string | null }>())?.at ?? "";
+  const failed = (await db.prepare("SELECT id, cursor FROM backup_runs WHERE kind = 'restore' AND state = 'failed' AND started_at > ? ORDER BY started_at").bind(last).all<{ id: string; cursor: string }>()).results;
+  for (const r of failed) {
+    const safety = (JSON.parse(r.cursor) as Cursor).safety;
+    if (safety) return { backupId: safety, runId: r.id };
+  }
+  return null;
+}
+function pendingWords(p: { backupId: string; runId: string }): string {
+  return `an earlier restore over this workspace did not finish, so it may be partly replaced, and withdrawals of consent and deletions on request made since that backup may not be applied again. Restore its safety backup ${p.backupId} over this workspace first (a dry run of it, then Restore over this workspace, with the same key)`;
+}
+
+// Where a safety backup goes: the place approved now (every backup goes
+// there), or a plain message saying what to do first.
+async function safetyPlace(env: KernelEnv): Promise<Place> {
+  return approvedPlace(env)
+    .then(async (p) => (await placeDestination(env, p), p))
+    .catch((err) => {
+      throw new BackupInputError(`A restore over this workspace first makes a safety backup of it, and it cannot be made: ${errorMessage(err)}`, 409, "backup.no_destination");
+    });
+}
+
+// A restore, only after the checks above. Into an empty workspace; or, as
+// an Owner's explicit choice (`over`, issue #400), over this one: a safety
+// backup of what is here is made first, at the place backups go now and
+// sealed for the key typed (so the same key undoes it), self-checked; only
+// when it passed does the restore start, empty the workspace down to what a
+// restore into an empty one accepts, and load the backup.
+export async function startRestore(env: KernelEnv, input: unknown, userId: string): Promise<{ runId: string; safetyBackupId?: string }> {
+  const pending = await pendingSafety(env);
+  const started = await startRestoreRun(env, input, userId, pending);
+  // Logged once the run started: an Owner chose to lose what the safety
+  // backup of an unfinished restore holds.
+  if (pending && pending.backupId !== started.backupId) await logChange(env, userId, `Started restoring ${started.backupId} anyway, without first restoring the safety backup ${pending.backupId} of an unfinished restore over this workspace: withdrawals of consent and deletions on request made since that restore's backup may be lost`);
+  return { runId: started.runId, ...(started.safetyBackupId ? { safetyBackupId: started.safetyBackupId } : {}) };
+}
+
+async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, pending: { backupId: string; runId: string } | null): Promise<{ runId: string; safetyBackupId?: string; backupId: string }> {
+  const { backupId, raw, manifest, place, publicKey } = await openBackup(env, input);
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (pending && pending.backupId !== backupId) {
+    // The way out when that safety backup cannot be restored any more (its
+    // parts lost, its place gone): an Owner's explicit "anyway", logged.
+    if (i.anyway !== true) throw new BackupInputError(`This backup cannot be restored yet: ${pendingWords(pending)}. If that safety backup cannot be restored any more, restore this one anyway: withdrawals of consent and deletions on request made since the backup of that earlier restore may be lost.`, 409, "backup.restore_safety_first");
+  }
+  await restoreGate(env, backupId, manifest);
+  if (i.over !== true) {
+    const e = await emptiness(env);
+    if (!e.empty) throw new BackupInputError(`This workspace is not empty (${e.found.join("; ")}). Restore into an empty workspace, or choose Restore over this workspace: it first makes a safety backup of what is here, then replaces it.`, 409, "backup.not_empty");
+    return { backupId, runId: await insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e.keep }, dataKey: raw, selfcheck: false, startedBy: userId, place }) };
+  }
+  const at = await safetyPlace(env);
+  const restoreId = `restore-${crypto.randomUUID()}`;
+  const safetyId = newBackupId();
+  const { raw: safetyKey } = await newDataKey(publicKey, safetyId);
+  // Files always go in: without them, restoring the safety backup could not
+  // undo the restore.
+  const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw) };
+  const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at });
+  return { backupId, runId, safetyBackupId: safetyId };
 }
 
 // ---------------------------------------------------------------------------
@@ -977,6 +1138,10 @@ export async function saveForTest(env: KernelEnv, runId: string, lease: string):
 
 async function finish(w: Work, report: unknown): Promise<void> {
   w.cursor.stage = "done";
+  // Issue #400: the data keys a safety backup and a restore over carry go
+  // with the run, as its own key does.
+  delete w.cursor.then;
+  delete w.cursor.undo;
   const db = await database(w.env);
   const r = await db
     .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
@@ -1003,7 +1168,7 @@ async function fail(w: Work, error: string): Promise<void> {
 async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boolean> {
   const db = await database(env);
   const ended = await db
-    .prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'")
+    .prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, cursor = json_remove(cursor, '$.then', '$.undo'), error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'")
     .bind(error.slice(0, 1000), new Date().toISOString(), new Date().toISOString(), row.id)
     .run();
   if (!ended.meta.changes) return false;
@@ -1023,7 +1188,15 @@ async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boole
   }
   // The reason as one or more sentences, ending with a full stop.
   const why = error.slice(0, 500).trim();
-  await tellOwners(env, `${RUN_WORDS[row.kind]} did not finish`, `${RUN_WORDS[row.kind]} (${row.backup_id}) stopped: ${why}${/[.!?]$/.test(why) ? "" : "."} See Settings, Backups.`);
+  // Issue #400: a safety backup that did not finish: the restore after it
+  // never starts.
+  const cur = JSON.parse(row.cursor) as Cursor;
+  const halted = cur.then
+    ? " The restore over this workspace did not start, and nothing was removed."
+    : cur.safety
+      ? ` This workspace may be partly emptied or replaced, and withdrawals of consent and deletions on request made since the backup may not be applied again. The safety backup ${cur.safety} holds it as it was: run a dry run of it, then Restore over this workspace with the same key.`
+      : "";
+  await tellOwners(env, `${RUN_WORDS[row.kind]} did not finish`, `${RUN_WORDS[row.kind]} (${row.backup_id}) stopped: ${why}${/[.!?]$/.test(why) ? "" : "."}${halted} See Settings, Backups.`);
   return true;
 }
 
@@ -1183,7 +1356,8 @@ async function backupStep(w: Work): Promise<void> {
   if (w.cursor.stage === "manifest" && Date.now() < w.deadline) await writeManifest(w);
   if (w.cursor.stage === "verify" && Date.now() < w.deadline) await verifyStep(w, true);
   if (w.cursor.stage === "retention" && Date.now() < w.deadline) {
-    await applyRetention(env, w.row.place ? (JSON.parse(w.row.place) as Place) : undefined).catch((err) => console.error(`backup retention failed: ${errorMessage(err)}`));
+    // A safety backup deletes no other backup: the one to restore stays.
+    if (!w.cursor.then) await applyRetention(env, w.row.place ? (JSON.parse(w.row.place) as Place) : undefined).catch((err) => console.error(`backup retention failed: ${errorMessage(err)}`));
     await cleanFailed(env).catch((err) => console.error(`could not clean up failed backups: ${errorMessage(err)}`));
     await finishBackup(w);
   }
@@ -1297,9 +1471,11 @@ async function writeManifest(w: Work): Promise<void> {
     durable: durableVersionsForTest ?? { approvals: await approvalQueue(env).schemaVersion(), supervisor: SUPERVISOR_SCHEMA_VERSION },
   };
   // The key it was made for: the run's data key wrapped again for the
-  // public key in the settings at the start of the run.
-  const wrapped = await wrapKey(w.raw, s.public_key!, w.row.backup_id);
-  await dest.put(manifestName(w.row.backup_id), await sealManifest(w.raw, { backupId: w.row.backup_id, createdAt: w.row.started_at, publicKey: s.public_key!, key: wrapped }, manifest));
+  // public key the run started with (the settings' key then, or for a
+  // safety backup the key typed for the restore).
+  const publicKey = w.cursor.publicKey ?? s.public_key!;
+  const wrapped = await wrapKey(w.raw, publicKey, w.row.backup_id);
+  await dest.put(manifestName(w.row.backup_id), await sealManifest(w.raw, { backupId: w.row.backup_id, createdAt: w.row.started_at, publicKey, key: wrapped }, manifest));
   const db = await database(env);
   const bytes = w.parts.reduce((n, p) => n + p.bytes, 0);
   await db
@@ -1307,14 +1483,36 @@ async function writeManifest(w: Work): Promise<void> {
     .bind(w.row.backup_id, w.row.started_at, manifest.finishedAt, w.row.trigger, w.parts.length, bytes, dest.identity, w.row.place)
     .run();
   await db.prepare("UPDATE backup_settings SET missed_at = CASE WHEN ? = 'scheduled' THEN NULL ELSE missed_at END WHERE id = 1").bind(w.row.trigger).run();
-  w.cursor = { stage: w.row.selfcheck === 1 ? "verify" : "retention", i: 0, after: 0 };
+  w.cursor = { stage: w.row.selfcheck === 1 ? "verify" : "retention", i: 0, after: 0, then: w.cursor.then };
   w.tallies = {};
   await save(w);
 }
 
 async function finishBackup(w: Work): Promise<void> {
   const parts = w.parts;
-  await finish(w, { ok: true, parts: parts.length, bytes: parts.reduce((n, p) => n + p.bytes, 0) });
+  const report = { ok: true, parts: parts.length, bytes: parts.reduce((n, p) => n + p.bytes, 0) };
+  const then = w.cursor.then;
+  if (!then) return finish(w, report);
+  // Issue #400: the safety backup is made, listed and its self-check passed:
+  // the restore over this workspace starts, in the same batch that ends this
+  // run, so no other run comes between them.
+  w.cursor.stage = "done";
+  const db = await database(w.env);
+  const now = new Date().toISOString();
+  const cursor: Cursor = { stage: "empty", i: 0, after: 0, safety: w.row.backup_id, undo: { key: await sealRunKey(w.env, then.restoreId, w.raw), place: JSON.parse(w.row.place!) as Place } };
+  // The guard first: a run stopped (or taken over) meanwhile starts nothing.
+  const [, ended] = await db.batch([
+    leaseGuard(db, w),
+    db
+      .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
+      .bind(JSON.stringify({ stage: "done", i: 0, after: 0 }), JSON.stringify(w.tallies), JSON.stringify(w.parts), JSON.stringify({ ...report, restore: then.restoreId }), now, now, w.row.id, w.lease),
+    db
+      .prepare(
+        "INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, data_key, selfcheck, started_by, started_at, updated_at, place) SELECT ?, 'restore', ?, 'manual', 'running', ?, ?, '{}', '[]', ?, 0, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM backup_runs WHERE state = 'running')",
+      )
+      .bind(then.restoreId, then.backupId, cursor.stage, JSON.stringify(cursor), then.key, w.row.started_by, now, now, JSON.stringify(then.place)),
+  ]);
+  if (!ended.meta.changes) throw new LeaseLost();
 }
 
 // ---------------------------------------------------------------------------
@@ -1328,11 +1526,14 @@ async function readManifest(w: Work, dest: Destination): Promise<BackupManifest 
 }
 
 async function readPart(w: Work, dest: Destination, m: BackupManifest, index: number): Promise<Uint8Array> {
+  return readPartOf(w.raw, w.row.backup_id, dest, m, index);
+}
+async function readPartOf(raw: Uint8Array, backupId: string, dest: Destination, m: BackupManifest, index: number): Promise<Uint8Array> {
   const p = m.parts[index - 1];
-  const bytes = await dest.get(partName(w.row.backup_id, index, p.tag));
+  const bytes = await dest.get(partName(backupId, index, p.tag));
   if (!bytes) throw new Error(`part ${index} of ${m.parts.length} is missing at ${dest.label}`);
   if (bytes.length !== p.bytes || (await sha256Hex(bytes)) !== p.sha256) throw new Error(`part ${index} is not the part the manifest lists (changed or replaced)`);
-  return gunzip(await open(w.raw, w.row.backup_id, index, bytes));
+  return gunzip(await open(raw, backupId, index, bytes));
 }
 
 function tallyRecords(plain: Uint8Array, tallies: Tallies): void {
@@ -1415,12 +1616,15 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     if (!ok) {
       // A backup that failed its check is not good: retention waits for a
       // backup that passes, so nothing older is deleted because of it.
-      await tellOwners(w.env, "The backup self-check found a problem", `${message} See Settings, Backups.`);
-      await finish(w, { ok: false, parts: m.parts.length, bytes: m.parts.reduce((n, p) => n + p.bytes, 0), selfCheck: message, retention: "skipped" });
+      // A safety backup that failed its check: the restore after it does not
+      // start, and nothing here is removed.
+      const halted = w.cursor.then ? " The restore over this workspace did not start, and nothing was removed." : "";
+      await tellOwners(w.env, "The backup self-check found a problem", `${message}${halted} See Settings, Backups.`);
+      await finish(w, { ok: false, parts: m.parts.length, bytes: m.parts.reduce((n, p) => n + p.bytes, 0), selfCheck: message, retention: "skipped", ...(w.cursor.then ? { restore: null } : {}) });
       return;
     }
     await db.prepare("UPDATE backups SET verified = 1 WHERE id = ?").bind(m.backupId).run();
-    w.cursor = { stage: "retention", i: 0, after: 0 };
+    w.cursor = { stage: "retention", i: 0, after: 0, then: w.cursor.then };
     w.tallies = {};
     await save(w);
     return;
@@ -1429,6 +1633,13 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const schema = JSON.stringify(m.schema) === JSON.stringify(schemaNow());
   const e = await emptiness(w.env);
   const refused = durableRefusal(m) ?? w.cursor.refused;
+  // Issue #400: which restore this would be. Into an empty workspace; or
+  // only over this one, which needs a safety backup first (a place approved
+  // now) and replaces what the counts say, keeping the stop lists.
+  const over = e.empty ? null : { ...(await replacedHere(w.env, e.keep)), found: e.found };
+  const safety = over ? await safetyPlace(w.env).then(() => null, (err: unknown) => errorMessage(err)) : null;
+  const pending = await pendingSafety(w.env);
+  const blocked = pending && pending.backupId !== m.backupId ? pending : null;
   const checks = [
     { name: "parts", ok: true, detail: `all ${m.parts.length} parts are there, unchanged, and decrypt` },
     { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
@@ -1445,9 +1656,28 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
             ? `${missing.length} file versions were missing from storage when it was made`
             : "every file version is in it",
     },
-    { name: "empty", ok: e.empty, detail: e.empty ? "this workspace is empty, so it can be restored here" : `this workspace is not empty (${e.found.join("; ")}), so it cannot be restored here` },
+    {
+      name: "workspace",
+      ok: safety === null,
+      detail: !over
+        ? "this workspace is empty, so it is restored into it as it is"
+        : safety
+          ? safety
+          : `this workspace is not empty (${e.found.join("; ")}): only Restore over this workspace restores here; it first makes a safety backup of this workspace, then replaces it, keeping its do-not-contact list and suppressions`,
+    },
+    { name: "pending", ok: !blocked, detail: blocked ? `not yet: ${pendingWords(blocked)}` : "no earlier restore over this workspace is left unfinished" },
   ];
-  await finish(w, { ok: ok && !refused, canRestore: checks.every((c) => c.ok || c.name === "files"), backupId: m.backupId, createdAt: m.createdAt, counts: summary(m), checks, plugins: m.plugins });
+  await finish(w, {
+    ok: ok && !refused,
+    canRestore: checks.every((c) => c.ok || c.name === "files"),
+    kind: over ? "over" : "empty",
+    ...(over ? { replaces: over.replaces, keeps: over.keeps } : {}),
+    backupId: m.backupId,
+    createdAt: m.createdAt,
+    counts: summary(m),
+    checks,
+    plugins: m.plugins,
+  });
 }
 
 async function dryRunStep(w: Work): Promise<void> {
@@ -1464,11 +1694,19 @@ export async function applyRetention(env: KernelEnv, at?: Place): Promise<string
   const s = await settingsRow(env);
   const place = at ?? (await approvedPlace(env));
   const db = await database(env);
-  const kept = (await db.prepare("SELECT id, created_at, verified FROM backups WHERE state = 'kept' AND destination = ?").bind(placeIdentity(place)).all<{ id: string; created_at: string; verified: number }>()).results;
+  const kept = (await db.prepare("SELECT id, created_at, verified, trigger FROM backups WHERE state = 'kept' AND destination = ?").bind(placeIdentity(place)).all<{ id: string; created_at: string; verified: number; trigger: string }>()).results;
+  // Issue #400: a safety backup is kept until SAFETY_KEPT_DAYS after it was
+  // made, whatever the retention settings say: it is how a restore over
+  // this workspace is undone.
+  const keptUntil = Date.now() - SAFETY_KEPT_DAYS * 86_400_000;
+  const held = new Set(kept.filter((b) => b.trigger === "safety" && Date.parse(b.created_at) > keptUntil).map((b) => b.id));
+  // And, whatever its age, the one a restore must start from (pendingSafety).
+  const pending = await pendingSafety(env);
+  if (pending) held.add(pending.backupId);
   // The newest backup whose self-check passed is always kept, whatever the
   // retention settings say: it is the one known to restore.
   const newestGood = kept.filter((b) => b.verified === 1).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]?.id;
-  const gone = toDelete(kept.map((b) => ({ id: b.id, createdAt: b.created_at })), retentionOf(s), s.time_zone).filter((id) => id !== newestGood);
+  const gone = toDelete(kept.map((b) => ({ id: b.id, createdAt: b.created_at })), retentionOf(s), s.time_zone).filter((id) => id !== newestGood && !held.has(id));
   for (const id of gone) {
     // The parts first, the manifest last: a half-deleted backup has no
     // manifest and is never offered for a restore.
@@ -1510,6 +1748,8 @@ async function restoreStep(w: Work): Promise<void> {
   const db = await database(env);
   const dest = await runDestination(w);
   const m = await readManifest(w, dest);
+  if (w.cursor.stage === "empty") await emptyStep(w, m);
+  if (w.cursor.stage === "empty") return;
   const skip = new Set(w.cursor.skip ?? []);
   if (w.cursor.stage === "prepare") {
     // The people of the backup come in next to the Owner doing the restore,
@@ -1522,19 +1762,14 @@ async function restoreStep(w: Work): Promise<void> {
     // What is here already (the destination plugins' rows, the restorer's
     // account), so the check after the load can add it to what the backup
     // holds; the notices the batch below deletes count as none.
-    w.tallies = { ...(await readBack(env, null, skip)), "approvals:before": await approvalsTally(env) };
+    const tickets = await approvalsHere(env);
+    w.tallies = { ...(await readBack(env, null, skip)), "approvals:before": tickets.tally };
     delete w.tallies["d1:notifications"];
-    w.cursor = { ...w.cursor, stage: "load", i: 0, keep };
-    await db.batch([
-      leaseGuard(db, w),
-      db.prepare("DELETE FROM sessions WHERE user_id <> ?").bind(keepId),
-      db.prepare("DELETE FROM mcp_tokens WHERE user_id <> ?").bind(keepId),
-      db.prepare("DELETE FROM notifications"),
-      db.prepare("DELETE FROM login_attempts"),
-      dropLoginsExcept(db, keepId),
-      db.prepare("DELETE FROM users WHERE id <> ?").bind(keepId),
-      await saveStatement(w),
-    ]);
+    // Issue #400: what is here keeps its place; the load leaves out the
+    // backup's rows with the same keys (these tables and tickets only).
+    const present = Object.keys(w.tallies).filter((k) => k.startsWith("d1:") && k !== "d1:users").map((k) => k.slice(3));
+    w.cursor = { ...w.cursor, stage: "load", i: 0, keep, present, tickets: tickets.ids, keptHere: {} };
+    await db.batch([leaseGuard(db, w), ...dropOtherAccounts(db, keepId), await saveStatement(w)]);
   }
   while (w.cursor.stage === "load" && Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
@@ -1565,14 +1800,117 @@ async function restoreStep(w: Work): Promise<void> {
     const restored = expected.approvals ?? { rows: 0, sum: "0" };
     const sum = ((BigInt(before.sum) + BigInt(restored.sum)) & ((1n << 64n) - 1n)).toString();
     if (now.rows !== before.rows + restored.rows || now.sum !== sum) diff.push(`approvals: expected ${before.rows + restored.rows}, found ${now.rows}${now.rows === before.rows + restored.rows ? " with different content" : ""}`);
-    const ok = diff.length === 0;
     for (const name of m.plugins.filter((p) => !skip.has(p))) await plugins(env, name).restoreDone();
-    const counts = summary(m);
-    const files = { included: m.files !== false, missing: counts.filesMissing };
-    const recreate = await recreateList(env);
-    if (files.missing) recreate.unshift(files.included ? `${files.missing} file versions were missing when the backup was made; they show as missing. Upload them again if you have them.` : `Files were not included in this backup: ${files.missing} file versions show as missing. Upload the ones you need again.`);
-    await finish(w, { ok, backupId: m.backupId, counts, files, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
-    await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched. Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ. See Settings, Backups.`);
+    w.cursor = { ...w.cursor, stage: w.cursor.undo ? "reapply" : "done", i: 0, t: 0, after: 0, diff };
+    if (w.cursor.undo) await save(w);
+  }
+  if (w.cursor.stage === "reapply") await reapplyStep(w, m);
+  if (w.cursor.stage === "done") await finishRestore(w, m, skip);
+}
+
+// The restore's report and the Owners' notice. The load's check is strict
+// (`diff`); the stop records put back after it are checked on their own and
+// listed (`reapplied`).
+async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Promise<void> {
+  const env = w.env;
+  const diff = [...(w.cursor.diff ?? [])];
+  const r = w.cursor.reapplied;
+  if (r) diff.push(...r.failures);
+  const ok = diff.length === 0;
+  const counts = summary(m);
+  const files = { included: m.files !== false, missing: counts.filesMissing };
+  const recreate = await recreateList(env);
+  if (files.missing) recreate.unshift(files.included ? `${files.missing} file versions were missing when the backup was made; they show as missing. Upload them again if you have them.` : `Files were not included in this backup: ${files.missing} file versions show as missing. Upload the ones you need again.`);
+  const safety = w.cursor.safety ?? null;
+  const reapplied = r ? { withdrawals: r.withdrawals, withoutContact: r.withoutContact, deletions: r.deletions } : null;
+  await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, counts, files, keptHere: w.cursor.keptHere ?? {}, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
+  const undo = safety ? ` The safety backup ${safety} holds this workspace as it was before.` : "";
+  const again = reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "";
+  await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched.${again}${undo} Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ.${again}${undo} See Settings, Backups.`);
+}
+
+// Issue #400: after the load (and its check), what was stopped here after
+// the backup stays stopped. `t` 0 reads the safety backup's stop records
+// (STOP_ROWS) part by part and puts back those the load did not bring
+// whose contact is here; then (`t` 1, and 2 for the last page) a page at a
+// time, the restored contacts whose address was put on the do-not-contact
+// list after the backup was made are deleted again through the kernel's
+// deletion. Each piece is checked as it is done: what failed is a line of
+// the report, so the run keeps counts, not lists.
+async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
+  const env = w.env;
+  const db = await database(env);
+  const c = w.cursor;
+  const r = (c.reapplied ??= { withdrawals: 0, withoutContact: 0, deletions: 0, failures: [] });
+  const failed = (line: string) => {
+    if (r.failures.length < 20) r.failures.push(line);
+  };
+  const undo = c.undo!;
+  const lastStop = Math.max(...Object.keys(STOP_ROWS).map((t) => BACKED_UP_TABLES.indexOf(t)));
+  while (c.stage === "reapply" && Date.now() < w.deadline) {
+    if (c.t === 0) {
+      const dest = await placeDestination(env, undo.place);
+      const raw = await openRunKey(env, w.row.id, undo.key);
+      const sm = await openManifest(raw, readHeader((await dest.get(manifestName(c.safety!)))!));
+      if (c.i >= sm.parts.length) {
+        Object.assign(c, { t: 1, i: 0, after: 0, batch: [] });
+        await save(w);
+        continue;
+      }
+      const plain = await readPartOf(raw, c.safety!, dest, sm, c.i + 1);
+      const statements: D1PreparedStatement[] = [];
+      const put: { table: string; id: unknown }[] = [];
+      let past = false;
+      for (const { header, body } of readRecords(plain)) {
+        if (header.t !== "rows" || !header.s.startsWith("d1:") || BACKED_UP_TABLES.indexOf(header.s.slice(3)) > lastStop) {
+          past = true;
+          break;
+        }
+        const table = header.s.slice(3);
+        const stop = STOP_ROWS[table];
+        if (!stop) continue;
+        const rows = jsonBody<Cell[][]>(body).filter((row) => stop(header.cols, row));
+        const id = header.cols.indexOf("id");
+        const contact = header.cols.indexOf("contact_id");
+        for (const row of rows) {
+          if (await db.prepare(`SELECT 1 AS x FROM ${quote(table)} WHERE id = ?`).bind(valueOf(row[id])).first()) continue;
+          if (contact >= 0 && !(await db.prepare("SELECT 1 AS x FROM contacts WHERE id = ?").bind(valueOf(row[contact])).first())) {
+            r.withoutContact++;
+            continue;
+          }
+          statements.push(db.prepare(`INSERT INTO ${quote(table)} (${header.cols.map(quote).join(", ")}) VALUES (${header.cols.map(() => "?").join(", ")})`).bind(...row.map(valueOf)));
+          put.push({ table, id: valueOf(row[id]) });
+        }
+      }
+      r.withdrawals += put.length;
+      if (past) Object.assign(c, { t: 1, i: 0, after: 0, batch: [] });
+      else c.i++;
+      // The rows and the cursor past them in one batch, as the load does;
+      // then each is checked.
+      await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
+      const lines = r.failures.length;
+      for (const x of put) if (!(await db.prepare(`SELECT 1 AS x FROM ${quote(x.table)} WHERE id = ?`).bind(x.id).first())) failed(`a stop record made here after the backup (${x.table} ${String(x.id)}) was not put back`);
+      if (r.failures.length > lines) await save(w);
+    } else if ((c.batch ?? []).length > c.i) {
+      // The kernel's own deletion, done again: the contact and what refers
+      // to it go, a deletion is recorded, the plugins are told. A contact
+      // already gone (a step that stopped after deleting it) counts too.
+      const id = c.batch![c.i];
+      await deleteContact(env, id, { userId: w.row.started_by ?? "" });
+      if (await db.prepare("SELECT 1 AS x FROM contacts WHERE id = ?").bind(id).first()) failed(`a contact deleted on request here after the backup (${id}) is still here`);
+      r.deletions++;
+      c.i++;
+      await save(w);
+    } else if (c.t === 2) {
+      c.stage = "done";
+    } else {
+      const listed = new Set((await db.prepare("SELECT fingerprint FROM do_not_contact WHERE channel = 'email' AND added_at > ?").bind(m.createdAt).all<{ fingerprint: string }>()).results.map((x) => x.fingerprint));
+      const page = listed.size ? (await db.prepare("SELECT rowid AS r, id, email FROM contacts WHERE rowid > ? AND email IS NOT NULL ORDER BY rowid LIMIT ?").bind(c.after, PAGE_ROWS).all<{ r: number; id: string; email: string }>()).results : [];
+      const batch: string[] = [];
+      for (const p of page) if (listed.has((await fingerprint(env, "email", p.email)) ?? "")) batch.push(p.id);
+      Object.assign(c, { batch, i: 0, after: page.length ? page[page.length - 1].r : c.after, t: page.length < PAGE_ROWS ? 2 : 1 });
+      await save(w);
+    }
   }
 }
 
@@ -1594,7 +1932,14 @@ async function keepLogin(w: Work, db: D1Database, cols: string[], rows: Cell[][]
   if (at < 0) return [];
   const kept = await db.prepare("SELECT * FROM users WHERE id = ?").bind(k.id).first<Record<string, unknown>>();
   if (!kept) return [];
-  if (rows[at][cols.indexOf("id")] === k.id) return [];
+  // Issue #399: the backup's account is their own (a restore into the
+  // workspace the backup came from): theirs here stays as it is (password,
+  // sessions), and the backup's row is not loaded a second time.
+  if (rows[at][cols.indexOf("id")] === k.id) {
+    rows.splice(at, 1);
+    keptHere(w, "d1:users", 1);
+    return [];
+  }
   rows[at] = rows[at].map((c, i) => {
     const name = cols[i];
     if (USER_SECRETS.includes(name)) return cellOf(kept[name]);
@@ -1665,13 +2010,152 @@ export function durableVersionsSetForTest(v: { approvals: number; supervisor: nu
 }
 
 async function approvalsTally(env: KernelEnv): Promise<Tally> {
+  return (await approvalsHere(env)).tally;
+}
+// The tickets here: their tally, and their ids.
+async function approvalsHere(env: KernelEnv): Promise<{ tally: Tally; ids: string[] }> {
   let t: Tally = { rows: 0, sum: "0" };
+  const ids: string[] = [];
   let after = 0;
   for (;;) {
     const page = await approvalQueue(env).backupPage(after, PAGE_ROWS);
     t = addTally(t, page.rows.map((r) => rowHash(r.map(cellOf))));
-    if (page.next === null) return t;
+    const id = page.cols.indexOf("id");
+    for (const r of page.rows) ids.push(String(r[id]));
+    if (page.next === null) return { tally: t, ids };
     after = page.next;
+  }
+}
+
+// Issue #400: the backup's rows left out because a row with the same key
+// was here before the load, counted per section for the report.
+function keptHere(w: Work, section: string, n: number): void {
+  if (n <= 0) return;
+  w.cursor.keptHere = { ...(w.cursor.keptHere ?? {}), [section]: (w.cursor.keptHere?.[section] ?? 0) + n };
+}
+
+// A table's keys: its primary key and each unique index, by column names.
+const keysOf = new Map<string, string[][]>();
+async function uniqueKeys(db: D1Database, table: string): Promise<string[][]> {
+  const known = keysOf.get(table);
+  if (known) return known;
+  const cols = (await db.prepare(`PRAGMA table_info(${quote(table)})`).all<{ name: string; pk: number }>()).results;
+  const pk = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => c.name);
+  const keys = pk.length ? [pk] : [];
+  for (const i of (await db.prepare(`PRAGMA index_list(${quote(table)})`).all<{ name: string; unique: number; origin: string; partial: number }>()).results) {
+    // A partial unique index binds only some rows: not a key of every row.
+    if (i.unique !== 1 || i.origin === "pk" || i.partial === 1) continue;
+    const k = (await db.prepare(`PRAGMA index_info(${quote(i.name)})`).all<{ name: string | null }>()).results.map((c) => c.name);
+    if (k.length && k.every((c): c is string => typeof c === "string")) keys.push(k);
+  }
+  keysOf.set(table, keys);
+  return keys;
+}
+
+// The backup's rows but those whose primary key or a unique key is taken by
+// a row here: that row keeps its place, and the check counts it (it is in
+// the tallies read before the load). Only tables that held rows before the
+// load are asked, so a restore into an empty workspace asks nothing more.
+async function withoutPresent(w: Work, db: D1Database, table: string, cols: string[], rows: Cell[][]): Promise<Cell[][]> {
+  const taken = new Set<number>();
+  for (const key of await uniqueKeys(db, table)) {
+    const at = key.map((k) => cols.indexOf(k));
+    if (at.some((i) => i < 0)) continue;
+    const asked = rows.map((r, i) => ({ i, v: at.map((j) => valueOf(r[j])) })).filter((x) => !taken.has(x.i) && x.v.every((v) => v !== null && v !== undefined));
+    const per = Math.max(1, Math.floor(100 / key.length));
+    const list = key.map(quote).join(", ");
+    for (let n = 0; n < asked.length; n += per) {
+      const chunk = asked.slice(n, n + per);
+      const found = (await db
+        .prepare(`SELECT ${list} FROM ${quote(table)} WHERE (${list}) IN (VALUES ${chunk.map(() => `(${key.map(() => "?").join(", ")})`).join(", ")})`)
+        .bind(...chunk.flatMap((x) => x.v))
+        .raw()) as unknown[][];
+      const here = new Set(found.map((r) => JSON.stringify(r)));
+      for (const x of chunk) if (here.has(JSON.stringify(x.v))) taken.add(x.i);
+    }
+  }
+  keptHere(w, `d1:${table}`, taken.size);
+  return taken.size ? rows.filter((_, i) => !taken.has(i)) : rows;
+}
+
+// Every account but the restoring Owner's goes, with what refers to it, and
+// every notice (statements for one batch).
+function dropOtherAccounts(db: D1Database, keepId: string): D1PreparedStatement[] {
+  return [
+    db.prepare("DELETE FROM sessions WHERE user_id <> ?").bind(keepId),
+    db.prepare("DELETE FROM mcp_tokens WHERE user_id <> ?").bind(keepId),
+    db.prepare("DELETE FROM notifications"),
+    db.prepare("DELETE FROM login_attempts"),
+    dropLoginsExcept(db, keepId),
+    db.prepare("DELETE FROM users WHERE id <> ?").bind(keepId),
+  ];
+}
+
+// Issue #400: the tables a restore over this workspace clears, those that
+// refer to others first; plugins and their catalog records but the
+// destinations'. What it keeps is KEPT_OVER.
+const EMPTIED = [...BACKED_UP_TABLES].reverse().filter((t) => !KEPT_OVER.includes(t));
+
+// A restore over this workspace empties it first, down to what a restore
+// into an empty workspace accepts (checked by emptiness at the end): every
+// plugin but the backup destinations (its workflow runs stopped, its keys,
+// its database and its records gone), every ticket but those KEPT_SCOPES
+// names, the files' contents, the rows of every backed-up table but the
+// stop lists, and every account but the restoring Owner's. Only after the
+// safety backup was made and checked (finishBackup starts this run). Each
+// piece is safe to do again, and the cursor says how far it got.
+// `m`: the backup to restore. Its plugins are cleared too: a restore that
+// did not finish may have written their records already.
+async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
+  const env = w.env;
+  const db = await database(env);
+  const c = w.cursor;
+  while (c.stage === "empty" && Date.now() < w.deadline) {
+    if (c.i === 0) {
+      const keep = (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
+      const names = new Set<string>([
+        ...(await db.prepare("SELECT name FROM plugins").all<{ name: string }>()).results.map((r) => r.name),
+        ...(await db.prepare("SELECT name FROM kept_plugin_data").all<{ name: string }>()).results.map((r) => r.name),
+        ...m.plugins,
+      ]);
+      Object.assign(c, { i: 1, t: 0, after: 0, skip: keep, plugins: [...names].filter((n) => !keep.includes(n)).sort() });
+    } else if (c.i === 1) {
+      const name = c.plugins?.[c.t ?? 0];
+      if (name === undefined) Object.assign(c, { i: 2, t: 0 });
+      else {
+        const why = "the workspace is being replaced by a restore from a backup";
+        await stopRunsOf(env, name, why);
+        for (const k of await listSecrets(env, name)) await deleteSecret(env, name, k.name);
+        await forgetInbound(env, name);
+        await plugins(env, name).clearForRestore();
+        c.t = (c.t ?? 0) + 1;
+      }
+    } else if (c.i === 2) {
+      await approvalQueue(env).deleteExcept(KEPT_SCOPES);
+      Object.assign(c, { i: 3, after: 0 });
+    } else if (c.i === 3) {
+      // The files' contents: the restore puts back the backup's.
+      const page = (await db.prepare("SELECT rowid AS r, object_key FROM file_versions WHERE rowid > ? ORDER BY rowid LIMIT ?").bind(c.after, PAGE_ROWS).all<{ r: number; object_key: string }>()).results;
+      if (page.length && env.FILES) await env.FILES.delete(page.map((f) => f.object_key));
+      if (page.length < PAGE_ROWS) Object.assign(c, { i: 4, t: 0, after: 0 });
+      else c.after = page[page.length - 1].r;
+    } else if (c.i === 4) {
+      const table = EMPTIED[c.t ?? 0];
+      if (table === undefined) Object.assign(c, { i: 5 });
+      else {
+        const keep = c.skip ?? [];
+        const named = table === "plugins" || table === "catalog_bundles";
+        const where = named ? `WHERE name NOT IN (${keep.map(() => "?").join(", ") || "''"})` : "";
+        const [, gone] = await db.batch([leaseGuard(db, w), db.prepare(`DELETE FROM ${quote(table)} WHERE rowid IN (SELECT rowid FROM ${quote(table)} ${where} LIMIT ${PAGE_ROWS})`).bind(...(named ? keep : []))]);
+        if (!gone.meta.changes) c.t = (c.t ?? 0) + 1;
+      }
+    } else {
+      await db.batch([leaseGuard(db, w), ...dropOtherAccounts(db, w.row.started_by ?? "")]);
+      const e = await emptiness(env);
+      if (!e.empty) throw new Error(`this workspace could not be emptied for the restore (${e.found.join("; ")}); the safety backup ${c.safety} holds it as it was`);
+      Object.assign(c, { stage: "prepare", i: 0, t: 0, after: 0, plugins: undefined, skip: e.keep });
+    }
+    await save(w);
   }
 }
 
@@ -1748,6 +2232,8 @@ async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: num
       }
       // A plugin left as it is here keeps its own records (and catalog record).
       if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r) => !skip.has(r[header.cols.indexOf("name")] as string));
+      // Issue #400: a row here before the load keeps its place.
+      if (w.cursor.present?.includes(table)) rows = await withoutPresent(w, db, table, header.cols, rows);
       expect(header.s, table === "users" ? rows.map((r) => stripUser(header.cols, r)) : rows);
       // As many rows a statement as 100 bound values allow.
       const per = Math.max(1, Math.floor(100 / header.cols.length));
@@ -1763,7 +2249,12 @@ async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: num
       // version's by the queue's migrations, then settled and counted in
       // that shape (the shape the check reads back).
       const t = await approvalQueue(env).migrateRows(header.cols, jsonBody<Cell[][]>(body).map((r) => r.map(valueOf)), approvalsVersion);
-      const rows = t.rows.map((r) => settle("approvals", t.cols, r.map(cellOf)) as Cell[]);
+      // Issue #400: a ticket here before the load keeps its place.
+      const here = new Set(w.cursor.tickets ?? []);
+      const id = t.cols.indexOf("id");
+      const all = t.rows.map((r) => settle("approvals", t.cols, r.map(cellOf)) as Cell[]);
+      const rows = all.filter((r) => !here.has(r[id] as string));
+      keptHere(w, "approvals", all.length - rows.length);
       expect("approvals", rows);
       await approvalQueue(env).restoreRows(t.cols, rows.map((r) => r.map(valueOf)));
     } else if (header.t === "plugin") {

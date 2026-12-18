@@ -1806,9 +1806,11 @@ route("POST", "/backups/dry-run", OWNER, (c) =>
 );
 route("POST", "/backups/restore", OWNER, (c) =>
   backupCall(c, async () => {
-    const id = await startRestore(c.env, c.get("body"), c.get("user").id);
+    // Issue #400: `over: true` restores over this workspace: the run started
+    // is its safety backup, and the restore follows it.
+    const started = await startRestore(c.env, c.get("body"), c.get("user").id);
     stepSoon(c);
-    return c.json({ runId: id });
+    return c.json(started);
   }),
 );
 route("GET", "/backups/runs/:id", OWNER, async (c) => {

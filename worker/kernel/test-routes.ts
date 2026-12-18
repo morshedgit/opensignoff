@@ -667,6 +667,29 @@ app.post("/backups/drive", async (c) => {
   }
   return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
 });
+// Issue #400: the next step of whatever run is going fails with this message.
+app.post("/backups/fail-next", async (c) => {
+  const { message } = await c.req.json<{ message: string | null }>();
+  failNextStepForTest(message);
+  return c.json({ ok: true });
+});
+// Issue #400: `n` finished dry runs, newer than every run here (what weeks
+// of scheduled backups leave), so the next run's prune reaches older ones.
+app.post("/backups/filler", async (c) => {
+  const { n } = await c.req.json<{ n: number }>();
+  const db = await database(c.env);
+  const base = Date.now();
+  const at = (k: number) => new Date(base + k).toISOString();
+  await db.batch(Array.from({ length: n }, (_, k) => db.prepare("INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, selfcheck, started_at, updated_at, finished_at, place) VALUES (?, 'dryrun', 'filler', 'manual', 'done', 'done', '{}', '{}', '[]', 0, ?, ?, ?, '{}')").bind(`dryrun-filler-${base}-${k}`, at(k), at(k), at(k))));
+  return c.json({ ok: true });
+});
+// A kept backup made `days` days earlier than it was (retention by age).
+app.post("/backups/age", async (c) => {
+  const { id, days } = await c.req.json<{ id: string; days: number }>();
+  const db = await database(c.env);
+  await db.prepare("UPDATE backups SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - days * 86_400_000).toISOString(), id).run();
+  return c.json({ ok: true });
+});
 // The lease of the running run: a claim, a save in the middle of a step,
 // a second claim (refused while the first step holds it), and a release.
 app.post("/backups/lease", async (c) => {

@@ -285,6 +285,11 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   countExcept(scopes: string[]): number {
     return this.ctx.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM approvals WHERE scope NOT IN (${scopes.map(() => "?").join(", ") || "''"})`, ...scopes).one().n;
   }
+  // Issue #400: a restore over the workspace deletes every ticket but these
+  // scopes (the ones countExcept lets stay), so it is empty as above.
+  deleteExcept(scopes: string[]): number {
+    return this.ctx.storage.sql.exec(`DELETE FROM approvals WHERE scope NOT IN (${scopes.map(() => "?").join(", ") || "''"})`, ...scopes).rowsWritten;
+  }
 
   // Test routes only (issue #31): resets this object, so the next call runs
   // the constructor again, as after an eviction or a deploy.
