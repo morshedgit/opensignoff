@@ -277,6 +277,8 @@ export type BackupReport = {
   readonly replaces?: Readonly<Record<string, number>>;
   readonly keeps?: Readonly<Record<string, number>>;
   readonly safetyBackup?: string | null;
+  // A restore over: the stop records made here after the backup, applied again.
+  readonly reapplied?: { readonly withdrawals: number; readonly withoutContact: number; readonly deletions: number } | null;
   // A safety backup: the restore it started.
   readonly restore?: string | null;
 };

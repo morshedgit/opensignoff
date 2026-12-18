@@ -3180,6 +3180,8 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(confirm, /Restore bk-1 over this workspace\?/);
     assert.match(confirm, /First a safety backup of everything in this workspace now is made at this deploy's own backup storage, in the folder main, sealed with the key you typed, and checked/);
     assert.match(confirm, /do-not-contact list and suppressions here are kept/);
+    assert.match(confirm, /withdrawals of consent and deletions on request made here after the backup are applied again/);
+    assert.match(confirm, /The safety backup is kept for at least 30 days, whatever the retention settings say/);
     assert.equal(calls.length, 1);
     await byId(page, "form-backup-restore-over").on.submit!({});
     assert.deepEqual(calls[1], ["restore", "bk-1", "osbk1_k", true]);

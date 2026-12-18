@@ -919,6 +919,11 @@ describe("backups", () => {
     assert.equal((await D.post(`/contacts/${leaving.body.contact.id}/delete`, {}, me)).status, 200);
     assert.equal((await dst.post("/test/suppressions/add", { channel: "email", address: "late.complaint@example.com", reason: "complaint" })).status, 200);
     await sql(dst, NOTES, "INSERT INTO notes (body) VALUES ('only here')");
+    // A contact of the backup, who had agreed, unsubscribes here after it.
+    const withdrawn = await D.post(`/contacts/${contactId}/consent`, { channel: "email", basis: "withdrawn" }, me);
+    assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.body));
+    const consentNow = async () => (await D.get(`/contacts/${contactId}/consent`, me)).body.consent.marketing.email;
+    assert.deepEqual([(await consentNow()).valid, (await consentNow()).status], [false, "withdrawn"]);
     const stops = async () => ({ dnc: (await dst.get("/test/backups/rows/do_not_contact")).body.rows, sup: (await dst.get("/test/backups/rows/suppressions")).body.rows });
     const before = await stops();
     assert.equal(before.dnc.length, 2);
@@ -989,6 +994,13 @@ describe("backups", () => {
     assert.equal(done.report.keptHere["d1:users"], 1, "the Owner's own account stayed (issue #399)");
     assert.equal(done.report.keptHere["d1:do_not_contact"], 1, JSON.stringify(done.report.keptHere));
     assert.equal(done.report.keptHere["d1:suppressions"], 1, JSON.stringify(done.report.keptHere));
+    // The withdrawal made here after the backup was put back: still
+    // unsubscribed, not sendable; the backup's express consent is there too.
+    assert.deepEqual(done.report.reapplied, { withdrawals: 1, withoutContact: 0, deletions: 0 });
+    const consent = await consentNow();
+    assert.equal(consent.valid, false, JSON.stringify(consent));
+    assert.equal(consent.status, "withdrawn");
+    assert.ok(((await dst.get("/test/backups/rows/contact_consents")).body.rows as { id: string }[]).some((r) => r.id === withdrawn.body.consentId));
     // Replaced: what was only here is gone, the backup's rows are back.
     assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 404);
     assert.equal((await D.get(`/contacts/${contactId}`, me)).status, 200);
@@ -1002,6 +1014,18 @@ describe("backups", () => {
     const told = (await D.get("/notifications", me)).body.notifications as { body: string }[];
     assert.ok(told.some((n) => n.body.includes(`The safety backup ${safety} holds this workspace as it was before`)), JSON.stringify(told));
 
+    // Retention keeps the safety backup for 30 days, whatever it says.
+    assert.equal((await D.post("/backups/key", {}, me)).status, 200);
+    assert.equal((await D.post("/backups/settings", { keepDaily: 1, keepWeekly: 0, keepMonthly: 0, keepYearly: 0 }, me)).status, 200);
+    const later = await startAndDrive(dst, D, me, "/backups/run", {});
+    assert.equal(later.state, "done", JSON.stringify(later));
+    const keptNow = (await D.get("/backups", me)).body.backups.map((b: { id: string }) => b.id);
+    assert.ok(keptNow.includes(safety), `the safety backup is kept (${keptNow.join(", ")})`);
+
+    // A contact of the safety backup is deleted on request here before it is
+    // restored: the deletion is applied again after the load.
+    assert.equal((await D.post(`/contacts/${contactId}/delete`, {}, me)).status, 200);
+    const stopsBeforeUndo = await stops();
     // The safety backup undoes it, the same way and with the same key.
     const dry2 = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: safety, key: backupKey });
     assert.equal(dry2.report.ok, true, JSON.stringify(dry2.report));
@@ -1013,9 +1037,12 @@ describe("backups", () => {
     const report = (await runOf(D, me, undone.id)).report;
     assert.equal(report.ok, true, JSON.stringify(report.differences));
     assert.equal(report.safetyBackup, back.body.safetyBackupId);
+    assert.deepEqual(report.differences, []);
+    assert.equal(report.reapplied.deletions, 1, JSON.stringify(report.reapplied));
+    assert.equal((await D.get(`/contacts/${contactId}`, me)).status, 404, "deleted on request stays deleted");
     assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "the newer contact is back");
     assert.deepEqual(await sql(dst, NOTES, "SELECT body FROM notes ORDER BY id"), [{ body: NOTE }, { body: "second" }, { body: "only here" }]);
-    assert.deepEqual(await stops(), before);
+    assert.deepEqual(await stops(), stopsBeforeUndo);
   });
 });
 

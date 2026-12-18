@@ -342,6 +342,9 @@ export class BackupsView {
           )
         : null,
       r.kind === "restore" && rep.safetyBackup ? h("p", {}, `Restored over this workspace. The safety backup ${rep.safetyBackup} holds it as it was before; restore it with the same key to go back.`) : null,
+      r.kind === "restore" && rep.reapplied
+        ? h("p", {}, `Applied again, as made here after the backup: ${rep.reapplied.withdrawals} withdrawals of consent and ${rep.reapplied.deletions} deletions on request${rep.reapplied.withoutContact ? ` (${rep.reapplied.withoutContact} withdrawals were for contacts not in the backup)` : ""}.`)
+        : null,
       rep.differences?.length ? h("ul", {}, rep.differences.map((d) => h("li", { class: "warn" }, d))) : null,
       rep.recreate?.length ? [h("h3", {}, "Set up again"), h("ul", { id: "backup-recreate" }, rep.recreate.map((x) => h("li", {}, x)))] : null,
       rep.reinvite?.length
@@ -395,7 +398,7 @@ export class BackupsView {
                   h(
                     "p",
                     {},
-                    `First a safety backup of everything in this workspace now is made at ${place}, sealed with the key you typed, and checked. Only then is this workspace emptied and backup ${confirm.backupId} restored into it. The do-not-contact list and suppressions here are kept. To go back, restore the safety backup with the same key.`,
+                    `First a safety backup of everything in this workspace now is made at ${place}, sealed with the key you typed, and checked. Only then is this workspace emptied and backup ${confirm.backupId} restored into it. The do-not-contact list and suppressions here are kept, and withdrawals of consent and deletions on request made here after the backup are applied again. The safety backup is kept for at least 30 days, whatever the retention settings say; to go back, restore it with the same key.`,
                   ),
                   h("p", { class: "muted" }, "The accounts in the backup come back, and everyone but you needs a new invite to sign in. Leave the workspace alone until it finishes."),
                   hOn(

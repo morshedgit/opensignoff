@@ -28,7 +28,7 @@ import { database } from "./schema.ts";
 import { addressFingerprint, normalizeAddress } from "./suppression.ts";
 
 // The fingerprint of an address, or null when it does not normalize.
-async function fingerprint(env: Pick<KernelEnv, "VAULT_KEY">, channel: Channel, value: string): Promise<string | null> {
+export async function fingerprint(env: Pick<KernelEnv, "VAULT_KEY">, channel: Channel, value: string): Promise<string | null> {
   const a = normalizeAddress(channel, value);
   return a === null ? null : addressFingerprint(env, channel, a);
 }
