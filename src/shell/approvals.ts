@@ -2028,7 +2028,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       h(
         "section",
         { class: "consent" },
-        hosts.length ? [h("h3", {}, "Websites it can reach"), hostList(hosts, (host) => c.addedHosts.includes(host) && installed)] : null,
+        hosts.length ? [h("h3", {}, "Websites it can reach"), hostList(hosts, (host) => c.addedHosts.includes(host) && installed !== null)] : null,
         creds.length
           ? [
               h("h3", {}, "Keys you connect"),
