@@ -23,7 +23,7 @@ const uniqueName = () => `hook-${process.pid % 1000}-${++counter}`;
 
 before(async () => {
   // A short call timeout, and low per-minute limits a test can reach.
-  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, sameDeployVisitorMinute: 2, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
+  k = await startKernel({ vars: { PUBLIC_ORIGIN: ORIGIN, TEST_INBOUND_LIMITS: JSON.stringify({ keyMinute: 10, publicClientMinute: 2, sameDeployVisitorMinute: 2, tokenClientMinute: 3, timeoutMs: 1500, unreachable: UNREACHABLE }) } });
   A = api(k);
   owner = await A.setup();
 });
@@ -108,6 +108,19 @@ async function call(path: string, o: { method?: string; headers?: Record<string,
     json = JSON.parse(text);
   } catch {}
   return { status: r.status, headers: Object.fromEntries(r.headers), text, json };
+}
+// Issue #368: a call without a key carries a token the core made, here
+// back-dated a minute (past the 3-second minimum, and any lag of the
+// kernel's clock under load) rather than waited for.
+async function tokenFor(plugin: string, path: string, ageMs = 60_000): Promise<string> {
+  const r = await k.post("/test/inbound/token", { plugin, path, at: Date.now() - ageMs });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.token;
+}
+// A JSON body with a fresh token for the address it is sent to.
+async function withToken(address: string, body = "{}"): Promise<string> {
+  const t = /^\/_os\/h\/([^/]+)(\/[^?]*)?/.exec(address)!;
+  return JSON.stringify({ ...JSON.parse(body), _os_t: await tokenFor(t[1], t[2] ?? "/") });
 }
 const withKey = (secret: string, extra: Record<string, string> = {}) => ({ authorization: `Bearer ${secret}`, ...extra });
 const postJson = (secret: string, body: unknown, extra: Record<string, string> = {}) => ({ method: "POST", headers: withKey(secret, { "content-type": "application/json", ...extra }), body: JSON.stringify(body) });
@@ -318,8 +331,8 @@ describe("calls without a key", () => {
     name = uniqueName();
     await install(hookBundle(name, { public: true }));
   });
-  const pub = (path: string, o: { origin?: string; ip?: string; method?: string; body?: string } = {}) =>
-    call(path, { method: o.method ?? "POST", headers: { ...(o.origin ? { origin: o.origin } : {}), "cf-connecting-ip": o.ip ?? "198.51.100.1", "content-type": "application/json" }, body: o.body ?? "{}" });
+  const pub = async (path: string, o: { origin?: string; ip?: string; method?: string; body?: string } = {}) =>
+    call(path, { method: o.method ?? "POST", headers: { ...(o.origin ? { origin: o.origin } : {}), "cf-connecting-ip": o.ip ?? "198.51.100.1", "content-type": "application/json" }, body: await withToken(path, o.body) });
 
   test("negative: refused until an Owner turns them on, and only for a plugin whose manifest allows them", async () => {
     const before = (await runs(name)).n;
@@ -359,7 +372,7 @@ describe("calls without a key", () => {
     assert.equal(badPre.headers["access-control-allow-origin"], undefined);
     assert.equal((await runs(name)).n, before, "refused calls never ran");
     // An idempotency key belongs to key calls.
-    const idem = await call(`/_os/h/${name}/signup`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.22", "content-type": "application/json", "idempotency-key": "k1" }, body: "{}" });
+    const idem = await call(`/_os/h/${name}/signup`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.22", "content-type": "application/json", "idempotency-key": "k1" }, body: await withToken(`/_os/h/${name}/signup`) });
     assert.equal(idem.status, 400);
   });
 
@@ -386,6 +399,164 @@ describe("calls without a key", () => {
     assert.equal((await runs(name)).n, before);
     // Another client is counted on its own.
     assert.equal((await pub(`/_os/h/${name}/rate`, { origin: SITE, ip: "198.51.100.41" })).status, 201);
+  });
+});
+
+describe("bot protection for calls without a key (issue #368)", () => {
+  let name: string;
+  let other: string;
+  before(async () => {
+    name = uniqueName();
+    other = uniqueName();
+    for (const n of [name, other]) {
+      await install(hookBundle(n, { public: true }));
+      assert.equal((await A.post(`/plugins/${n}/inbound/public`, { enabled: true, origins: [SITE] }, owner)).status, 200);
+    }
+  });
+  const send = (path: string, body: unknown, ip: string) =>
+    call(path, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": ip, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const tokenGet = (path: string, headers: Record<string, string>) => call(path, { method: "GET", headers });
+  // A real token, sent after its 3 seconds. Local workerd's clock can lag
+  // under load, so a token.too_fast is sent again a second later (safe: a
+  // token refused as too fast is not spent).
+  const sendWhenReady = async (path: string, body: unknown, ip: string): Promise<Pub> => {
+    await new Promise((res) => setTimeout(res, 3100));
+    let r = await send(path, body, ip);
+    for (let i = 0; i < 20 && r.json?.error === "token.too_fast"; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      r = await send(path, body, ip);
+    }
+    return r;
+  };
+
+  test("a valid token: the plugin runs once and never sees the token or the honeypot", async () => {
+    const before = (await runs(name)).n;
+    const r = await send(`/_os/h/${name}/signup`, { email: "visitor@example.com", _os_t: await tokenFor(name, "/signup"), _os_hp: "" }, "198.51.100.70");
+    assert.equal(r.status, 201, r.text);
+    assert.deepEqual(r.json.got.body, { email: "visitor@example.com" });
+    assert.equal((await runs(name)).n, before + 1);
+    // Form fields and a GET's query carry it the same way.
+    const form = await call(`/_os/h/${name}/signup`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.71", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ email: "visitor@example.com", _os_t: await tokenFor(name, "/signup"), _os_hp: "" }).toString() });
+    assert.equal(form.status, 201, form.text);
+    assert.deepEqual(form.json.got.body, { email: "visitor@example.com" });
+    const get = await call(`/_os/h/${name}/status?a=1&_os_t=${encodeURIComponent(await tokenFor(name, "/status"))}`, { method: "GET", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.72" } });
+    assert.equal(get.status, 201, get.text);
+    assert.deepEqual(get.json.got.query, { a: "1" });
+  });
+
+  test("negative: no token, a forged one, or one for another path or plugin is refused before the limits and the plugin", async () => {
+    const before = [(await runs(name)).n, (await runs(other)).n];
+    const cases: [string, unknown, string][] = [
+      ["no token", { email: "a@example.com" }, "token.missing"],
+      ["an empty token", { _os_t: "" }, "token.missing"],
+      ["not a string", { _os_t: 12 }, "token.invalid"],
+      ["made up", { _os_t: "x".repeat(22) + ".v1.1700000000000." + "A".repeat(43) }, "token.invalid"],
+      ["a page form's token shape", { _os_t: "v1.1700000000000." + "A".repeat(43) }, "token.invalid"],
+      ["another path", { _os_t: await tokenFor(name, "/other") }, "token.invalid"],
+      ["another plugin", { _os_t: await tokenFor(other, "/signup") }, "token.invalid"],
+    ];
+    // Ten refusals from one client: more than its 2 a minute, so none was counted.
+    for (let i = 0; i < 10; i++) {
+      const [what, body, code] = cases[i % cases.length];
+      const r = await send(`/_os/h/${name}/signup`, body, "198.51.100.73");
+      assert.equal(r.status, 400, what);
+      assert.deepEqual(r.json, { error: code }, what);
+      assert.equal(r.headers["access-control-allow-origin"], SITE, "the page can read the refusal");
+    }
+    const ok = await send(`/_os/h/${name}/signup`, { _os_t: await tokenFor(name, "/signup") }, "198.51.100.73");
+    assert.equal(ok.status, 201, "refused calls were not counted against the client's limit");
+    assert.equal((await runs(name)).n, before[0] + 1);
+    assert.equal((await runs(other)).n, before[1]);
+  });
+
+  test("negative: a replay, a token too old, a call too fast and a filled honeypot are refused, and the plugin does not run", async () => {
+    const token = await tokenFor(name, "/once");
+    assert.equal((await send(`/_os/h/${name}/once`, { _os_t: token }, "198.51.100.74")).status, 201);
+    const before = (await runs(name)).n;
+    const replay = await send(`/_os/h/${name}/once`, { _os_t: token }, "198.51.100.75");
+    assert.equal(replay.status, 409);
+    assert.deepEqual(replay.json, { error: "token.used" });
+    const old = await send(`/_os/h/${name}/once`, { _os_t: await tokenFor(name, "/once", 2 * 3600_000 + 1000) }, "198.51.100.75");
+    assert.deepEqual([old.status, old.json], [400, { error: "token.expired" }]);
+    const fast = await send(`/_os/h/${name}/once`, { _os_t: await tokenFor(name, "/once", 1000) }, "198.51.100.75");
+    assert.deepEqual([fast.status, fast.json], [400, { error: "token.too_fast" }]);
+    for (const hp of ["me", true, 1]) {
+      const filled = await send(`/_os/h/${name}/once`, { _os_t: await tokenFor(name, "/once"), _os_hp: hp }, "198.51.100.75");
+      assert.deepEqual([filled.status, filled.json], [400, { error: "token.honeypot" }], String(hp));
+    }
+    const filledForm = await call(`/_os/h/${name}/once`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.75", "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ _os_t: await tokenFor(name, "/once"), _os_hp: "https://spam.example" }).toString() });
+    assert.deepEqual([filledForm.status, filledForm.json], [400, { error: "token.honeypot" }]);
+    assert.equal((await runs(name)).n, before, "none of them ran");
+  });
+
+  test("the token endpoint: a token for a listed origin, refused too fast, accepted after 3 seconds, spent once", async () => {
+    const r = await tokenGet(`/_os/h/_token/${name}/later`, { origin: SITE, "cf-connecting-ip": "198.51.100.80" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.headers["access-control-allow-origin"], SITE);
+    assert.equal(r.headers["cache-control"], "no-store");
+    assert.equal(r.json.field, "_os_t");
+    assert.equal(r.json.honeypot, "_os_hp");
+    const before = (await runs(name)).n;
+    const fast = await send(`/_os/h/${name}/later`, { _os_t: r.json.token, _os_hp: "" }, "198.51.100.80");
+    assert.deepEqual(fast.json, { error: "token.too_fast" });
+    const ok = await sendWhenReady(`/_os/h/${name}/later`, { _os_t: r.json.token, _os_hp: "" }, "198.51.100.80");
+    assert.equal(ok.status, 201, ok.text);
+    assert.equal((await send(`/_os/h/${name}/later`, { _os_t: r.json.token }, "198.51.100.80")).json.error, "token.used");
+    assert.equal((await runs(name)).n, before + 1);
+  });
+
+  test("the token endpoint: a same-origin GET (no Origin) counts its Referer's origin; anything else is refused; it has its own limit", async () => {
+    const same = await tokenGet(`/_os/h/_token/${name}/signup`, { referer: `${SITE}/contact`, "sec-fetch-site": "same-origin", "cf-connecting-ip": "198.51.100.81" });
+    assert.equal(same.status, 200, same.text);
+    for (const [what, headers] of [
+      ["no origin", {}],
+      ["another origin", { origin: "https://evil.example" }],
+      ["another referer", { referer: "https://evil.example/x" }],
+      ["a broken referer", { referer: "not a url" }],
+    ] as [string, Record<string, string>][]) {
+      const x = await tokenGet(`/_os/h/_token/${name}/signup`, { ...headers, "cf-connecting-ip": "198.51.100.82" });
+      assert.equal(x.status, 401, what);
+      assert.equal(x.headers["access-control-allow-origin"], undefined, what);
+    }
+    assert.equal((await tokenGet(`/_os/h/_token/${name}/signup`, { origin: SITE, "cf-connecting-ip": "198.51.100.82" })).status, 200);
+    assert.equal((await call(`/_os/h/_token/${name}/signup`, { method: "POST", headers: { origin: SITE }, body: "{}" })).status, 405);
+    assert.equal((await tokenGet(`/_os/h/_token/NotAPlugin/signup`, { origin: SITE })).status, 404);
+    // Public calls not turned on: no token either.
+    const off = uniqueName();
+    await install(hookBundle(off, { public: true }));
+    assert.equal((await tokenGet(`/_os/h/_token/${off}/signup`, { origin: SITE })).status, 401);
+    // 3 a minute per client (lowered for the test), then 429 with Retry-After.
+    let refused: Pub | null = null;
+    for (let i = 0; i < 6 && !refused; i++) {
+      const x = await tokenGet(`/_os/h/_token/${name}/signup`, { origin: SITE, "cf-connecting-ip": "198.51.100.83" });
+      if (x.status === 429) refused = x;
+      else assert.equal(x.status, 200);
+    }
+    assert.ok(refused, "a client is refused within six tokens");
+    assert.ok(Number(refused.headers["retry-after"]) >= 1);
+    assert.equal(refused.headers["access-control-allow-origin"], SITE);
+  });
+
+  test("a page in the same deploy: inboundFormToken from opensignoff/worker makes a token that works once", async () => {
+    const r = await k.post("/test/inbound/token", { plugin: name, path: "page-form", embedded: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const fast = await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84");
+    assert.deepEqual(fast.json, { error: "token.too_fast" });
+    assert.equal((await sendWhenReady(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).status, 201);
+    assert.equal((await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).json.error, "token.used");
+    for (const [plugin, path] of [["NotAPlugin", "/x"], [name, "/" + "x".repeat(600)]]) {
+      assert.equal((await k.post("/test/inbound/token", { plugin, path, embedded: true })).status, 400, `${plugin} ${path.slice(0, 20)}`);
+    }
+  });
+
+  test("key calls and same-deploy calls need no token, and what they send reaches the plugin as sent", async () => {
+    const key = await newKey(name);
+    const r = await call(`/_os/h/${name}/keyed`, postJson(key.secret, { _os_t: "anything", _os_hp: "x" }));
+    assert.equal(r.status, 201, r.text);
+    assert.deepEqual(r.json.got.body, { _os_t: "anything", _os_hp: "x" });
+    const s = await k.post("/test/inbound/same-deploy", { plugin: name, path: "/same", body: { _os_hp: "x" } });
+    assert.equal(s.body.status, 201, JSON.stringify(s.body));
+    assert.deepEqual(s.body.body.got.body, { _os_hp: "x" });
   });
 });
 
@@ -591,6 +762,13 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
       assert.equal(pv.body.inbound.body.value.origin, "inbound");
       const pub = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { method: "GET", path: "/x", auth: "public", origin: SITE } });
       assert.deepEqual(pub.body.inbound.body.value.got.auth, { kind: "public", origin: SITE });
+      // Issue #368: a simulated call without a key loses its token and
+      // honeypot, as a real one does; a key call keeps what it sent.
+      const stripped = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { method: "POST", path: "/x", query: { a: "1", _os_t: "t" }, body: { email: "a@example.com", _os_t: "t", _os_hp: "" }, auth: "public", origin: SITE } });
+      assert.deepEqual(stripped.body.inbound.body.value.got.body, { email: "a@example.com" });
+      assert.deepEqual(stripped.body.inbound.body.value.got.query, { a: "1" });
+      const keyedPreview = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { method: "POST", path: "/x", body: { _os_t: "t" } } });
+      assert.deepEqual(keyedPreview.body.inbound.body.value.got.body, { _os_t: "t" });
       const thrown = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { path: "/throw" } });
       assert.equal(thrown.body.inbound.status, 502);
       assert.deepEqual(thrown.body.inbound.body, { error: "bad_gateway" });
@@ -815,7 +993,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
     // With calls without a key on, the site's own origin is a public call,
     // never a key call.
     assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: true, origins: [ORIGIN] }, owner)).status, 200);
-    const pub = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { origin: ORIGIN, "x-opensignoff-via": "same-deploy", "content-type": "application/json" }, body: "{}" });
+    const pub = await call(`/_os/h/${name}/forged`, { method: "POST", headers: { origin: ORIGIN, "x-opensignoff-via": "same-deploy", "content-type": "application/json" }, body: await withToken(`/_os/h/${name}/forged`) });
     assert.equal(pub.status, 201, pub.text);
     assert.deepEqual(pub.json.got.auth, { kind: "public", origin: ORIGIN });
     assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: false, origins: [ORIGIN] }, owner)).status, 200);
@@ -828,7 +1006,7 @@ describe("negative: the daily caps refuse before the plugin runs", () => {
     const name = uniqueName();
     await install(hookBundle(name, { public: true }));
     assert.equal((await A.post(`/plugins/${name}/inbound/public`, { enabled: true, origins: [SITE] }, owner)).status, 200);
-    const pub = () => call(`/_os/h/${name}/d`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.60", "content-type": "application/json" }, body: "{}" });
+    const pub = async () => call(`/_os/h/${name}/d`, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": "198.51.100.60", "content-type": "application/json" }, body: await withToken(`/_os/h/${name}/d`) });
     assert.equal((await pub()).status, 201);
     assert.equal((await k.post("/test/forms/counters/set", { key: `hpd:${name}`, windowStart: day(), n: 1000 })).status, 200);
     const before = (await runs(name)).n;

@@ -48,6 +48,11 @@ export type CallInboundAnswer = { status: number; body: JsonValue; headers: Reco
 // `env` is the Worker's own env (import { env } from "cloudflare:workers");
 // `path` is the rest of the address after /_os/h/<plugin>, such as "/contact-form".
 export declare function callInbound<E extends object>(env: E, plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer>;
+// Issue #368: a token for a form on the site's own page that a visitor's
+// browser sends to a plugin without a key, as the hidden field _os_t (with
+// an empty honeypot field _os_hp). For that plugin and path, once, from 3
+// seconds to 2 hours after it was made.
+export declare function inboundFormToken<E extends object>(env: E, plugin: string, path: string): Promise<string>;
 
 // The kernel's own cron expression; a site cron never runs the kernel's work.
 export declare const KERNEL_CRON: string;

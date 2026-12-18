@@ -30,7 +30,7 @@ import kernelApi from "./kernel/api.ts";
 import { runKernelCron } from "./kernel/cron.ts";
 import { embeddedKernelEnv, type KernelEnv } from "./kernel/env.ts";
 import { createDispatcher, withLocalOrigin, type EmbedVars, type Handler, type LocalHosts, type ScheduledHandler } from "./kernel/host-dispatch.ts";
-import { callInbound as kernelCallInbound, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
+import { callInbound as kernelCallInbound, inboundFormToken as kernelInboundFormToken, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
 import { serveMcp } from "./kernel/mcp.ts";
 import { servePublic } from "./kernel/public-site.ts";
 
@@ -93,4 +93,18 @@ export function opensignoff<E extends EmbedVars>(options: OpensignoffOptions<E>)
 // reach this path (kernel/inbound.ts). Every other check still runs.
 export function callInbound<E extends object>(env: E, plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer> {
   return kernelCallInbound(kernelEnv(env), plugin, path, body, options);
+}
+
+// Issue #368: a token for a form on the site's own server-rendered page that
+// a visitor's browser sends to a plugin without a key. The page puts it in
+// the hidden field _os_t, with an empty honeypot field _os_hp:
+//
+//   import { env } from "cloudflare:workers";
+//   import { inboundFormToken } from "opensignoff/worker";
+//   const token = await inboundFormToken(env, "site-hooks", "/contact-form");
+//
+// Each token is for that plugin and path, works once, from 3 seconds to 2
+// hours after it was made.
+export function inboundFormToken<E extends object>(env: E, plugin: string, path: string): Promise<string> {
+  return kernelInboundFormToken(kernelEnv(env), plugin, path);
 }
