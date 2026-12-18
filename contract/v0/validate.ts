@@ -151,6 +151,9 @@ export type Manifest = {
   // outside at /_os/h/<name>/..., and whether an Owner may allow calls
   // without a key.
   inbound?: InboundDecl;
+  // Issue #366 (added since 0.7): how a backup destination names its
+  // place, shown on Settings, Backups.
+  backup?: BackupDecl;
   actions: Action[];
   workflows?: { name: string; steps: ({ sleep: string } | { sleepFrom: string } | { call: string })[] }[];
   // Details the plugin keeps on contacts.
@@ -180,6 +183,10 @@ export type Manifest = {
 export type UsesDecl = { plugin: string; kinds?: string[]; events?: string[]; required?: boolean };
 
 export type InboundDecl = { action: string; public?: boolean };
+
+// Issue #366 (added since 0.7): the label and an example of a backup
+// destination's place (its `target`), plain text on one line.
+export type BackupDecl = { placeLabel?: string; placeExample?: string };
 
 // Issue #296 (added since 0.7): an experience frame and where it mounts. A
 // view mode replaces a core list (Media, Contacts, a kind's list); a panel
@@ -997,6 +1004,15 @@ function checkManifest(m: Manifest, add: Add): void {
   });
   if (RESERVED_NAMES.includes(m.name)) add("manifest.name-reserved", F, "/name", `"${m.name}" is reserved for the kernel`);
   if ((m.workflows ?? []).length > 0) needScope("workflows.run", "/workflows", "workflows");
+  // Issue #366: a backup destination's place label and example are plain
+  // text on one line, and only a plugin holding the scope declares them.
+  if (m.backup) {
+    needScope("backup.destination", "/backup", "backup");
+    for (const k of ["placeLabel", "placeExample"] as const) {
+      const v = m.backup[k];
+      if (typeof v === "string" && (hasHidden(v) || /[\r\n<>]/.test(v) || v.trim() !== v)) add("manifest.backup", F, `/backup/${k}`, `${k} must be plain text on one line: no hidden characters, angle brackets or spaces at either end`);
+    }
+  }
   // Issue #341: the inbound action and its scope come together, and the
   // action is one of the plugin's own. It answers only calls from outside,
   // so nothing else in the manifest may run it.

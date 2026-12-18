@@ -970,6 +970,36 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     ],
   },
   {
+    // Issue #366: the place an Owner asked for, apart from the approved one,
+    // so backups keep going to the approved place until the new one is
+    // approved (then it replaces backup_destination). One row; its ticket's
+    // state (pending, rejected, withdrawn, expired, or approved but failed)
+    // is read from the approval queue. A place still waiting in
+    // backup_destination moves here.
+    name: "0057_backup_next",
+    statements: [
+      `CREATE TABLE backup_destination_next (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        kind TEXT NOT NULL CHECK (kind IN ('r2', 'plugin')),
+        plugin TEXT,
+        target TEXT NOT NULL,
+        hosts TEXT NOT NULL,
+        approval_id TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        requested_at TEXT NOT NULL
+      )`,
+      `INSERT INTO backup_destination_next (id, kind, plugin, target, hosts, approval_id, requested_by, requested_at)
+        SELECT 1, kind, plugin, target, hosts, approval_id, requested_by, requested_at FROM backup_destination WHERE state = 'pending' AND approval_id IS NOT NULL`,
+      `DELETE FROM backup_destination WHERE state = 'pending' AND approval_id IS NOT NULL`,
+      // The place a run was started for and the place a kept backup is at
+      // (JSON: kind, plugin, target, hosts, approvalId), so a run never
+      // follows a switch and retention, restore and clean-up reach the
+      // backup's own place.
+      `ALTER TABLE backup_runs ADD COLUMN place TEXT`,
+      `ALTER TABLE backups ADD COLUMN place TEXT`,
+    ],
+  },
+  {
     // Issue #367: internal notifications (internal.ts, docs/kernel.md
     // section 35). An item of a kind with purpose "internal" emails the
     // workspace's own team each time its trigger fires.
@@ -981,7 +1011,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   email goes, unique on the approval, the event and the address, so an
     //   event delivered twice tells no one twice. It keeps the address and
     //   how it ended, never the email (no contact's details stay in it).
-    name: "0057_internal",
+    name: "0058_internal",
     statements: [
       `ALTER TABLE item_approvals RENAME TO item_approvals_0056`,
       `CREATE TABLE item_approvals (

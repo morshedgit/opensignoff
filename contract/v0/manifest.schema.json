@@ -274,6 +274,23 @@
         }
       }
     },
+    "backup": {
+      "description": "Added since 0.7 (issue #366): how a backup destination plugin names its place, so Settings, Backups asks for it in the plugin's words. placeLabel is the field's label, placeExample an example place. Plain text on one line. Needs the scope backup.destination.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "placeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "placeExample": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
     "inbound": {
       "description": "Added since 0.7 (issue #341): the plugin answers calls from outside at /_os/h/<name>/<rest> on the business site. action names one of its actions, which gets the request ({ method, path, query, contentType, body, auth, idempotencyKey?, client }) as input and returns { status?, body? }. public: true lets an Owner allow calls without a key from origins they list. Needs the scope inbound.receive.",
       "type": "object",
