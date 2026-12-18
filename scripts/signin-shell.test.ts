@@ -79,6 +79,7 @@ describe("sign-in providers in the app", () => {
         { key: "userUrl", kinds: ["oauth2"], label: "Account details address", help: "", required: true },
         { key: "subjectField", kinds: ["oauth2"], label: "Account id field", help: "", required: true },
       ],
+      available: true,
       callbackPattern: "https://app.example.com/api/signin/{id}/callback",
       strandedIfOff: [{ id: "u2", name: "Sam", email: "sam@example.com", role: "staff" }],
     };
@@ -91,6 +92,7 @@ describe("sign-in providers in the app", () => {
     const view = new SigninViews({ client, onChange: () => void n++, leave: () => {}, onSignedIn: () => {} });
     let page = await view.settings(owner);
     assert.match(textContent(byId(page, "provider-google")!), /Google.*OpenID Connect.*On.*2.*\/api\/signin\/google\/callback/);
+    assert.equal(byId(page, "signin-unavailable"), undefined);
     await byId(page, "preset-github")!.on.click!();
     page = await view.settings(owner);
     const form = byId(page, "form-signin-provider")!;
@@ -112,6 +114,11 @@ describe("sign-in providers in the app", () => {
     page = await view.settings(owner);
     assert.ok(!textContent(page).includes("s3cret"));
     assert.match(textContent(page), /GitHub is added/);
+    // Without an app host: said plainly, and no callback address.
+    const none = new SigninViews({ client: { signinSettings: async () => ({ ...settings, available: false, callbackPattern: null, providers: [{ ...settings.providers[0], callbackUrl: null }] }) } as unknown as KernelClient, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });
+    const bare = await none.settings(owner);
+    assert.match(textContent(byId(bare, "signin-unavailable")!), /no app host/);
+    assert.match(textContent(byId(bare, "provider-google")!), /None \(no app host\)/);
     // Not an Owner: nothing to see.
     assert.match(textContent(await view.settings({ ...owner, role: "marketer" })), /Only an Owner/);
   });
@@ -121,7 +128,7 @@ describe("sign-in providers in the app", () => {
     const calls: boolean[] = [];
     const strandedIfOff = [{ id: "u2", name: "Sam", email: "sam@example.com", role: "staff" }];
     const client = {
-      signinSettings: async () => ({ passwords, providers: [], presets: [], fields: [], callbackPattern: "https://app.example.com/api/signin/{id}/callback", strandedIfOff }),
+      signinSettings: async () => ({ passwords, providers: [], presets: [], fields: [], available: true, callbackPattern: "https://app.example.com/api/signin/{id}/callback", strandedIfOff }),
       setPasswordSignin: async (on: boolean) => (calls.push(on), (passwords = on), { passwords: on }),
     } as unknown as KernelClient;
     const view = new SigninViews({ client, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });

@@ -37,7 +37,7 @@ export type PluginLogLine = { readonly id: string; readonly at: string; readonly
 
 // Issue #341: calls from outside to a plugin (GET /api/plugins/:name/inbound).
 // `declared` is null when the plugin takes none; `endpoint` is null until the
-// business site's address is set. A key's secret is never in here: only the
+// public host (PUBLIC_ORIGIN) is set. A key's secret is never in here: only the
 // answer that creates it carries it, once.
 export type InboundKeyInfo = { readonly id: string; readonly label: string; readonly createdAt: string; readonly createdBy: string; readonly lastUsedAt: string | null };
 export type InboundPublic = { readonly enabled: boolean; readonly origins: readonly string[]; readonly updatedAt: string | null; readonly updatedBy: string | null };
@@ -582,7 +582,7 @@ export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: strin
 export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean };
 export type SetupInput = { readonly token: string; readonly email: string; readonly name: string; readonly password: string };
 
-// Sign-in providers (issue #375, docs/kernel.md section 36). A provider is
+// Sign-in providers (issue #375, docs/kernel.md section 37). A provider is
 // data: its kind and the fields CONFIG_FIELDS describes, all from the kernel.
 export type SigninChoice = { readonly id: string; readonly label: string };
 export type SigninOptions = { readonly passwords: boolean; readonly providers: readonly SigninChoice[] };
@@ -598,7 +598,8 @@ export type SigninProvider = {
   readonly enabled: boolean;
   readonly secretSet: boolean;
   readonly linked: number;
-  readonly callbackUrl: string;
+  // Null without an app host (APP_HOST): no provider can be used.
+  readonly callbackUrl: string | null;
 };
 export type SigninStranded = { readonly id: string; readonly name: string; readonly email: string; readonly role: string };
 export type SigninSettings = {
@@ -606,7 +607,10 @@ export type SigninSettings = {
   readonly providers: readonly SigninProvider[];
   readonly presets: readonly SigninPreset[];
   readonly fields: readonly SigninField[];
-  readonly callbackPattern: string;
+  // False without an app host (APP_HOST): providers cannot be used, and the
+  // sign-in page and Profile list none.
+  readonly available: boolean;
+  readonly callbackPattern: string | null;
   // Who would have no way to sign in with password sign-in off.
   readonly strandedIfOff: readonly SigninStranded[];
 };

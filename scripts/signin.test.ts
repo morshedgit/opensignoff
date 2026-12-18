@@ -83,7 +83,10 @@ async function through(start: { path: string; body?: unknown; session?: Session 
   const back = new URL(url.searchParams.get("redirect_uri")!);
   const params = new URLSearchParams({ code: "the-code", state: url.searchParams.get("state")! });
   tamper(params);
-  const cb = await k.request("GET", `${back.pathname}?${params}`, { headers: { cookie: flow } });
+  // As a browser comes back from the provider's site: a cross-site,
+  // top-level navigation (issue #374's Sec-Fetch-Site check lets exactly this
+  // through to the callback).
+  const cb = await k.request("GET", `${back.pathname}?${params}`, { headers: { cookie: flow, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } });
   return { start: s, url, cb };
 }
 
@@ -130,6 +133,15 @@ describe("sign-in through a provider, in the Worker", () => {
     assert.equal(replay.headers.get("location"), "/#/sign-in/refused");
     const none = await k.request("GET", "/api/signin/example/callback?code=c&state=s");
     assert.equal(none.headers.get("location"), "/#/sign-in/refused");
+    // From another site, only a top-level navigation reaches the callback:
+    // a fetch, an image or a frame is refused like any other /api request.
+    for (const mode of ["cors", "no-cors", "nested-navigate"]) {
+      const r = await k.request("GET", "/api/signin/example/callback?code=c&state=s", { headers: { cookie: cookieOf(ok.start, "__Host-os_signin")!, "sec-fetch-site": "cross-site", "sec-fetch-mode": mode } });
+      assert.equal(r.status, 403, mode);
+      assert.equal((await r.json()).error.code, "csrf.site", mode);
+    }
+    const posted = await k.request("POST", "/api/signin/example/callback", { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } });
+    assert.equal(posted.status, 403, "only a GET");
     const before = claims;
     claims = (n) => ({ ...before(n), sub: "stranger", email: "stranger@example.test" });
     const stranger = await through({ path: "/signin/example/start" });

@@ -182,7 +182,10 @@ const windowOf = (now: number, windowSec: number) => {
 };
 
 // "same-deploy" (issue #361) is made only by callInbound, never from a request.
-type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "same-deploy"; client: string | null };
+// `from` (issue #374), for the plugin log only: "site-worker" is a site
+// Worker's call through the Hooks binding, "same-deploy" code in this Worker.
+type Who = { kind: "key"; keyId: string; label: string } | { kind: "public"; origin: string; client: string | null } | { kind: "same-deploy"; client: string | null; from: SameDeployFrom };
+type SameDeployFrom = "same-deploy" | "site-worker";
 // What the action sees of a same-deploy call: a key call with this label.
 export const SAME_DEPLOY_LABEL = "same-deploy";
 // Its idempotency keys are stored under this id; a real key's id is 16 hex.
@@ -729,7 +732,17 @@ export type CallInboundAnswer = { status: number; body: JsonValue; headers: Reco
 // size and shape of the request, the idempotency key, the action's own
 // validation, the time limit, the check of its answer and the plugin log.
 export async function callInbound(env: KernelEnv, plugin: string, path: string, body?: JsonValue, options: CallInboundOptions = {}): Promise<CallInboundAnswer> {
-  const res = await sameDeploy(env, plugin, path, body, options);
+  return answerOf(await sameDeploy(env, plugin, path, body, options, "same-deploy"));
+}
+
+// Issue #374: the same call from a site Worker through the Hooks entrypoint
+// (worker/index.ts). Everything is callInbound's; only the plugin log says
+// "via site-worker", so an Owner can tell the two apart.
+export async function callInboundFromSiteWorker(env: KernelEnv, plugin: string, path: string, body?: JsonValue, options: CallInboundOptions = {}): Promise<CallInboundAnswer> {
+  return answerOf(await sameDeploy(env, plugin, path, body, options, "site-worker"));
+}
+
+async function answerOf(res: Response): Promise<CallInboundAnswer> {
   const text = await res.text();
   let parsed: JsonValue = null;
   try {
@@ -738,7 +751,7 @@ export async function callInbound(env: KernelEnv, plugin: string, path: string, 
   return { status: res.status, body: parsed, headers: Object.fromEntries(res.headers) };
 }
 
-async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: JsonValue | undefined, options: CallInboundOptions): Promise<Response> {
+async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: JsonValue | undefined, options: CallInboundOptions, from: SameDeployFrom): Promise<Response> {
   const method = options.method ?? "POST";
   if (method !== "GET" && method !== "POST") return refuse("method_not_allowed", { allow: "GET, POST" });
   if (typeof plugin !== "string" || typeof path !== "string") return refuse("not_found");
@@ -762,7 +775,7 @@ async function sameDeploy(env: KernelEnv, plugin: string, path: string, body: Js
     // The front gate, in buckets of their own: an outside client's is a hex
     // HMAC or "n", never one starting "same-deploy".
     if (env.INBOUND_GATE && !(await env.INBOUND_GATE.limit({ key: `${plugin}|same-deploy|${client ?? "n"}` })).success) return refuse("rate_limited", { "retry-after": "60" });
-    return await admitted(request, env, plugin, target.path, { kind: "same-deploy", client }, {}, Date.now);
+    return await admitted(request, env, plugin, target.path, { kind: "same-deploy", client, from }, {}, Date.now);
   } catch (err) {
     console.error(`inbound: ${errorMessage(err)}`);
     return refuse("unavailable");
@@ -784,9 +797,9 @@ async function preflight(env: KernelEnv, plugin: string, request: Request): Prom
 // One line per call that got in: method, path, status, time and who (the
 // key's label or the origin), never the body. A failure carries the detail.
 async function logCall(env: KernelEnv, plugin: string, req: InboundRequest, who: Who, out: InboundOutcome): Promise<void> {
-  const by = who.kind === "key" ? `key "${who.label}"` : who.kind === "same-deploy" ? "your site's own code in the same deploy, without a key" : `a call without a key from ${who.origin}`;
+  const by = who.kind === "key" ? `key "${who.label}"` : who.kind === "same-deploy" ? (who.from === "site-worker" ? "your site's Worker through the Hooks binding, without a key" : "your site's own code in the same deploy, without a key") : `a call without a key from ${who.origin}`;
   const ms = out.ms ?? 0;
-  const data = { method: req.method, path: req.path, ms, ...(who.kind === "key" ? { key: who.label } : who.kind === "same-deploy" ? { via: "same-deploy" } : { origin: who.origin }) };
+  const data = { method: req.method, path: req.path, ms, ...(who.kind === "key" ? { key: who.label } : who.kind === "same-deploy" ? { via: who.from } : { origin: who.origin }) };
   try {
     if (out.ok) await pluginLog(env, plugin, "inbound.call", `${req.method} ${req.path} answered ${out.status} in ${ms} ms, through ${by}.`, { ...data, status: out.status });
     else {

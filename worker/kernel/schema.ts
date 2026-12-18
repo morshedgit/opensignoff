@@ -1061,7 +1061,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
   },
   {
     // Issue #375: sign-in with outside providers (signin.ts, docs/kernel.md
-    // section 36).
+    // section 37).
     // - users.joined_at: when the person first had a way to sign in (set a
     //   password or linked a provider). NULL while invited. Everyone with a
     //   password today has joined.

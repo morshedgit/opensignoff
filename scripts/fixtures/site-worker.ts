@@ -1,44 +1,33 @@
-// The stand-in business site behind scripts/public-site.test.ts (see
-// site-worker.jsonc). It forwards every request, unchanged and with its
-// cookies, to env.SIGNOFF (the kernel's PublicSite entrypoint) and answers
-// with a JSON envelope of what came back, read here inside workerd so the dev
-// proxy and Node add nothing to the headers under test:
-//   { status, headers: [[name, value], ...], setCookies, body (base64) }
-// The kernel itself must drop the cookies (docs/public.md section 3), so this
-// stand-in deliberately does not. The test sends every request as POST with
-// the method to forward in x-test-method, so a HEAD still gets the envelope,
-// and may set the client IP with x-test-ip (issue #78).
+// A stand-in for a business site that has its own Worker (issue #374,
+// scripts/hooks-entrypoint.test.ts; see site-worker.jsonc). Its one binding,
+// HOOKS, reaches the kernel's Hooks entrypoint through a service binding;
+// the test sets the service name to the kernel it started. The test posts
+//   { plugin, path, body?, options?, visitor? }
+// and this Worker makes the call the way a site's own code does, with the
+// visitor's request (cf-connecting-ip set to `visitor`) as options.request,
+// and answers with what came back. POST /fetch tries the binding's fetch
+// instead, which Hooks does not have.
+type CallInboundAnswer = { status: number; body: unknown; headers: Record<string, string> };
 interface Env {
-  SIGNOFF: Fetcher;
-}
-
-function b64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
+  HOOKS: Fetcher & { call(plugin: string, path: string, body?: unknown, options?: { method?: "GET" | "POST"; idempotencyKey?: string; request?: Request }): Promise<CallInboundAnswer> };
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const method = request.headers.get("x-test-method") ?? request.method;
-    const headers = new Headers(request.headers);
-    headers.delete("x-test-method");
-    // Issue #78: the client IP a test wants the kernel to see. "none" sends
-    // the request without one; absent leaves whatever the runtime set.
-    const ip = request.headers.get("x-test-ip");
-    headers.delete("x-test-ip");
-    if (ip === "none") headers.delete("cf-connecting-ip");
-    else if (ip !== null) headers.set("cf-connecting-ip", ip);
-    const hasBody = method !== "GET" && method !== "HEAD";
-    const res = await env.SIGNOFF.fetch(new Request(request.url, { method, headers, body: hasBody ? await request.arrayBuffer() : null, redirect: "manual" }));
-    const body = new Uint8Array(await res.arrayBuffer());
-    return Response.json({
-      status: res.status,
-      headers: [...res.headers],
-      setCookies: res.headers.getSetCookie(),
-      body: b64(body),
-      seenPath: new URL(request.url).pathname,
-      seenIp: request.headers.get("cf-connecting-ip"),
-    });
+    if (new URL(request.url).pathname === "/fetch") {
+      try {
+        const r = await env.HOOKS.fetch("https://example.com/_os/h/x/y");
+        return Response.json({ status: r.status });
+      } catch (err) {
+        return Response.json({ error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    const { plugin, path, body, options = {}, visitor } = (await request.json()) as { plugin: string; path: string; body?: unknown; options?: { method?: "GET" | "POST"; idempotencyKey?: string }; visitor?: string };
+    const visitorRequest = visitor === undefined ? undefined : new Request("https://www.example.com/contact", { method: "POST", headers: { "cf-connecting-ip": visitor } });
+    try {
+      return Response.json(await env.HOOKS.call(plugin, path, body, { ...options, ...(visitorRequest ? { request: visitorRequest } : {}) }));
+    } catch (err) {
+      return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+    }
   },
 } satisfies ExportedHandler<Env>;

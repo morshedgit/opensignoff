@@ -15,8 +15,10 @@
 //      the build and both typechecks only.
 //   2. Writes wrangler.deploy.json (gitignored) next to wrangler.jsonc: the
 //      same config, with workers_dev true only for --workers-dev and, when
-//      deploy.local.json exists, its route and PUBLIC_ORIGIN var (with an
-//      appDomain) and, for an instance other than opensignoff, the names
+//      deploy.local.json exists, its two hosts (issue #374): appDomain and
+//      publicDomain as the Worker's only custom domains, with the APP_HOST,
+//      PUBLIC_ORIGIN and SITE_ORIGINS vars (the main site is never touched),
+//      and, for an instance other than opensignoff, the names
 //      derived from it: Worker, database, Workflows, rate-limit ids
 //      (issue #124). Wrangler
 //      reads it instead of wrangler.jsonc, so if Wrangler writes a provisioned
@@ -97,6 +99,11 @@ async function main(): Promise<void> {
   // Stop before writing anything when the local file is unusable.
   failWith([...localReadProblems, ...localConfigProblems(local, args), ...localFileGitProblems()]);
   const config = deployConfig(raw, args, local);
+  // Issue #374: what the deploy will serve, and which origins may frame the
+  // public host's pages (detected from publicDomain unless siteOrigins is set).
+  const vars = (config.vars ?? {}) as Record<string, string>;
+  if (vars.APP_HOST) console.log(`  app host ${vars.APP_HOST}${vars.PUBLIC_ORIGIN ? `, public host ${vars.PUBLIC_ORIGIN}` : ""}`);
+  if (vars.PUBLIC_ORIGIN) console.log(`  SITE_ORIGINS (may frame public pages${local?.siteOrigins === undefined ? ", detected from publicDomain" : ", from siteOrigins"}): ${vars.SITE_ORIGINS || "none"}`);
   const configPath = join(ROOT, DEPLOY_CONFIG);
   writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
   // Removed however the script ends (fail() exits the process).

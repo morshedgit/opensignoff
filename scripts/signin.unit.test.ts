@@ -12,12 +12,14 @@ import { listNotifications } from "../worker/kernel/team.ts";
 import {
   addProvider,
   checkConfig,
+  enabledProviders,
   finishFlow,
   forgetProviderCache,
   listProviders,
   myLogins,
   sealFlow,
   PRESETS,
+  providersAvailable,
   recover,
   removeProvider,
   setPasswords,
@@ -121,7 +123,7 @@ beforeEach(async () => {
     ],
   };
   install();
-  env = { DB: fakeD1(), VAULT_KEY: KEY, SETUP_TOKEN: SETUP };
+  env = { DB: fakeD1(), VAULT_KEY: KEY, SETUP_TOKEN: SETUP, APP_HOST: "app.example.com" };
   const r = await setupOwner(env, { token: SETUP, email: "owner@example.com", name: "Owner", password: "owner password 1" });
   assert.ok(r.ok);
   owner = r.user;
@@ -146,7 +148,7 @@ const github = () => addProvider(env, owner, { label: "Git", config: { ...PRESET
 // Starts a flow and comes back through the callback. `tamper` changes what
 // comes back.
 async function through(providerId: string, purpose: Purpose = "signin", o: { userId?: string; inviteToken?: string; tamper?: (p: URLSearchParams) => void; flowId?: (id: string) => string | null; ip?: string } = {}) {
-  const s = await startFlow(env, { providerId, purpose, appOrigin: APP, userId: o.userId, inviteToken: o.inviteToken });
+  const s = await startFlow(env, { providerId, purpose, from: APP, userId: o.userId, inviteToken: o.inviteToken });
   assert.ok(s.ok, JSON.stringify(s));
   const url = new URL(s.url);
   fake.lastNonce = url.searchParams.get("nonce") ?? "";
@@ -185,7 +187,7 @@ describe("sign-in providers: settings", () => {
 
   test("the address to sign in carries PKCE, state, nonce and the app's own callback", async () => {
     await oidc();
-    const s = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
+    const s = await startFlow(env, { providerId: "example-id", purpose: "signin", from: APP });
     assert.ok(s.ok);
     const u = new URL(s.url);
     assert.equal(u.origin + u.pathname, `${ISSUER}/authorize`);
@@ -198,8 +200,21 @@ describe("sign-in providers: settings", () => {
     // A provider turned off cannot be started.
     await member("o2@example.com", "owner");
     await updateProvider(env, owner, "example-id", { enabled: false });
-    const off = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
+    const off = await startFlow(env, { providerId: "example-id", purpose: "signin", from: APP });
     assert.equal(off.ok, false);
+  });
+
+  test("the callback is on the app host whatever host asked; without an app host no provider can be used", async () => {
+    await oidc();
+    const s = await startFlow(env, { providerId: "example-id", purpose: "signin", from: "https://go.example.com/api/signin/example-id/start" });
+    assert.ok(s.ok);
+    assert.equal(new URL(s.url).searchParams.get("redirect_uri"), `${APP}/api/signin/example-id/callback`);
+    assert.equal((await enabledProviders(env)).length, 1);
+    const none = { ...env, APP_HOST: undefined };
+    const r = await startFlow(none, { providerId: "example-id", purpose: "signin", from: APP });
+    assert.ok(!r.ok && r.status === 503 && r.code === "signin.unavailable");
+    assert.deepEqual(await enabledProviders(none), []);
+    assert.equal(providersAvailable(none), false);
   });
 });
 
@@ -264,12 +279,12 @@ describe("sign-in providers: matching", () => {
     const r = await through("example-id", "invite", { inviteToken });
     assert.ok(r.end.ok && r.end.purpose === "invite" && r.end.user.id === user.id && r.end.user.active, JSON.stringify(r.end));
     // The code is used.
-    assert.equal((await startFlow(env, { providerId: "example-id", purpose: "invite", appOrigin: APP, inviteToken })).ok, false);
+    assert.equal((await startFlow(env, { providerId: "example-id", purpose: "invite", from: APP, inviteToken })).ok, false);
     assert.equal((await acceptInvite(env, { token: inviteToken, password: PASSWORD })).ok, false);
     // From now on the account signs them in.
     assert.ok((await through("example-id")).end.ok);
     // A made-up code starts nothing.
-    assert.equal((await startFlow(env, { providerId: "example-id", purpose: "invite", appOrigin: APP, inviteToken: "made-up" })).ok, false);
+    assert.equal((await startFlow(env, { providerId: "example-id", purpose: "invite", from: APP, inviteToken: "made-up" })).ok, false);
   });
 
   test("a plain OAuth 2.0 provider (the GitHub preset's shape): a numeric id and only confirmed emails from the list", async () => {
@@ -308,7 +323,7 @@ describe("sign-in providers: the flow's checks", () => {
     assert.equal((await through("example-id", "signin", { flowId: (c) => c.split(".")[0] })).end.ok, false, "half a cookie");
     // A cookie past its time, or sealed under another vault key, is refused.
     const flowOf = async (env2: typeof env, expires: number) => {
-      const s = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
+      const s = await startFlow(env, { providerId: "example-id", purpose: "signin", from: APP });
       assert.ok(s.ok);
       const u = new URL(s.url);
       fake.lastNonce = u.searchParams.get("nonce")!;
@@ -322,7 +337,7 @@ describe("sign-in providers: the flow's checks", () => {
     assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM signin_used").first())!.n, 1, "only the callback that went through left a mark");
     // The callback of another provider's path.
     await github();
-    const s = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
+    const s = await startFlow(env, { providerId: "example-id", purpose: "signin", from: APP });
     assert.ok(s.ok);
     const state = new URL(s.url).searchParams.get("state")!;
     const flowId = /__Host-os_signin=([^;]+)/.exec(s.cookie)![1];
@@ -430,16 +445,16 @@ describe("sign-in providers: the password switch and recovery", () => {
     fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
     await through("example-id", "link", { userId: owner.id });
     await setPasswords(env, owner, false);
-    const wrong = await recover(env, { token: "wrong", email: "owner@example.com", password: "a new password 22" }, { appOrigin: APP });
+    const wrong = await recover(env, { token: "wrong", email: "owner@example.com", password: "a new password 22" }, { request: APP });
     assert.ok(!wrong.ok && wrong.code === "setup.token");
-    const staff = await recover(env, { token: SETUP, email: notOwner.user.email, password: "a new password 22" }, { appOrigin: APP });
+    const staff = await recover(env, { token: SETUP, email: notOwner.user.email, password: "a new password 22" }, { request: APP });
     assert.ok(!staff.ok && staff.status === 404);
-    const r = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 22" }, { appOrigin: APP });
+    const r = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 22" }, { request: APP });
     assert.ok(r.ok && "user" in r && r.user.id === owner.id);
     assert.ok((await checkLogin(env, { email: "owner@example.com", password: "a new password 22" })).ok, "passwords are on again");
     // Relinking: a new account of the provider replaces the old link.
     fake.idClaims = (n) => ({ ...base(n), sub: "owner-new-sub", email: "x@example.com", email_verified: false });
-    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { request: APP });
     assert.ok(start.ok && "url" in start);
     const u = new URL(start.url);
     fake.lastNonce = u.searchParams.get("nonce")!;
@@ -632,7 +647,7 @@ describe("sign-in providers: limits", () => {
 
   test("starting a sign-in is limited per address, an IPv6 one by its /64", async () => {
     await oidc();
-    const start = (ip: string) => startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip });
+    const start = (ip: string) => startFlow(env, { providerId: "example-id", purpose: "signin", from: APP, ip });
     const ip = "203.0.113.30";
     for (let i = 0; i < START_MAX_PER_IP; i++) assert.ok((await start(ip)).ok);
     const limited = await start(ip);
@@ -656,12 +671,12 @@ describe("sign-in providers: limits", () => {
 
   test("many sign-ins started by strangers stop no link and no recovery", async () => {
     await oidc();
-    for (let i = 0; i < 1500; i++) assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP })).ok);
+    for (let i = 0; i < 1500; i++) assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", from: APP })).ok);
     assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM signin_used").first())!.n, 0, "starting stores nothing");
     const base = fake.idClaims;
     fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
     assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok, "a link");
-    const r = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    const r = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { request: APP });
     assert.ok(r.ok && "url" in r, "a recovery");
   });
 });
@@ -698,7 +713,7 @@ describe("sign-in providers: recovery and restores", () => {
     fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
     assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
     const old = (await createSession(env, owner.id))!;
-    const r = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 22" }, { appOrigin: APP });
+    const r = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 22" }, { request: APP });
     assert.ok(r.ok);
     assert.equal(await sessionUser(env, old.token), null, "the old session ended");
     assert.deepEqual((await myLogins(env, owner)).logins, [], "the provider link is gone");
@@ -719,7 +734,7 @@ describe("sign-in providers: recovery and restores", () => {
     assert.equal((await myLogins(env, owner)).logins.length, 2);
     const mcp = await createMcpToken(env, { userId: owner.id, label: "laptop" }, { userId: owner.id });
     const mid = (await createSession(env, owner.id))!;
-    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { request: APP });
     assert.ok(start.ok && "url" in start);
     const u = new URL(start.url);
     fake.lastNonce = u.searchParams.get("nonce")!;
@@ -742,7 +757,7 @@ describe("sign-in providers: recovery and restores", () => {
     assert.ok((await through("git", "link", { userId: owner.id })).end.ok);
     const mcp = await createMcpToken(env, { userId: owner.id, label: "laptop" }, { userId: owner.id });
     const session = (await createSession(env, owner.id))!;
-    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { request: APP });
     assert.ok(start.ok && "url" in start);
     const u = new URL(start.url);
     fake.lastNonce = u.searchParams.get("nonce")!;

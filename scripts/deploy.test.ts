@@ -15,7 +15,7 @@ import { findAll, textContent, type VNode } from "../src/shell/vdom.ts";
 import { createFakeKernel } from "./fixtures/fake-kernel.ts";
 import { committedDigest, contractDigest, digestModule, GENERATED } from "./gen-contract-digest.ts";
 import { DEPLOY_CONFIG, parseDeployArgs, wranglerDeployArgs } from "./deploy.ts";
-import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, type AccountResources } from "./predeploy-check.ts";
+import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, detectedSiteOrigins, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, type AccountResources } from "./predeploy-check.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 const OTHER = "0".repeat(64);
@@ -180,7 +180,7 @@ describe("pre-deploy checks", () => {
       { name: "INBOUND_GATE", namespace_id: "7803", simple: { limit: 120, period: 60 } },
     ];
     assert.deepEqual(raw.ratelimits, expected);
-    assert.deepEqual(deployConfig(raw, {}, { appDomain: "app.example.com", publicOrigin: "https://example.com" }).ratelimits, expected);
+    assert.deepEqual(deployConfig(raw, {}, { appDomain: "crm.example.com", publicDomain: "go.example.com" }).ratelimits, expected);
     assert.deepEqual(deployConfig(raw, { workersDev: true }).ratelimits, expected);
   });
 
@@ -229,6 +229,9 @@ describe("pre-deploy checks", () => {
     assert.match(configProblems({ ...raw, workers_dev: false }, { workersDev: true }).join("\n"), /workers_dev must be true/);
     assert.match(configProblems({ ...raw, secrets: { required: ["VAULT_KEY"] } }).join("\n"), /must list SETUP_TOKEN/);
     assert.match(configProblems({ ...raw, assets: { directory: "./public" } }).join("\n"), /assets.directory/);
+    // Issue #374: files served before the Worker would reach the public host.
+    assert.match(configProblems({ ...raw, assets: { directory: "./dist" } }).join("\n"), /run_worker_first/);
+    assert.match(configProblems({ ...raw, assets: { directory: "./dist", binding: "ASSETS", run_worker_first: false } }).join("\n"), /run_worker_first/);
   });
 
   test("deployConfig turns workers_dev on only when asked and never preview_urls", async () => {
@@ -251,11 +254,11 @@ describe("pre-deploy checks", () => {
     try {
       cpSync(join(ROOT, "contract"), join(repo, "contract"), { recursive: true });
       assert.match(digestProblems(repo).join("\n"), /dist\/ has no built shell/);
-      mkdirSync(join(repo, "dist", "_astro"), { recursive: true });
-      writeFileSync(join(repo, "dist", "index.html"), "<!doctype html>");
-      writeFileSync(join(repo, "dist", "_astro", "app.js"), `const d="${OTHER}";`);
+      mkdirSync(join(repo, "dist", "_os", "app", "_astro"), { recursive: true });
+      writeFileSync(join(repo, "dist", "_os", "app", "index.html"), "<!doctype html>");
+      writeFileSync(join(repo, "dist", "_os", "app", "_astro", "app.js"), `const d="${OTHER}";`);
       assert.match(digestProblems(repo).join("\n"), /stale shell/);
-      writeFileSync(join(repo, "dist", "_astro", "app.js"), `const d="${CONTRACT_DIGEST}";`);
+      writeFileSync(join(repo, "dist", "_os", "app", "_astro", "app.js"), `const d="${CONTRACT_DIGEST}";`);
       assert.deepEqual(digestProblems(repo), []);
       // The contract changes but nobody rebuilt: both the digest file and
       // dist/ are out of date.
@@ -284,15 +287,18 @@ describe("pre-deploy checks", () => {
     const ok = spawnSync(process.execPath, [join(ROOT, "scripts", "predeploy-check.ts")], { cwd: ROOT, encoding: "utf8" });
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.stdout, /Pre-deploy check passed/);
+    // Issue #374: without a deploy.local.json there is no workers.dev host
+    // for the app to answer on, so --workers-dev is refused.
     const withFlag = spawnSync(process.execPath, [join(ROOT, "scripts", "predeploy-check.ts"), "--workers-dev"], { cwd: ROOT, encoding: "utf8" });
-    assert.equal(withFlag.status, 0, withFlag.stderr);
+    assert.equal(withFlag.status, 1, withFlag.stdout);
+    assert.match(withFlag.stdout + withFlag.stderr, /--workers-dev needs appDomain/);
     const bad = spawnSync(process.execPath, [join(ROOT, "scripts", "predeploy-check.ts"), "--var"], { cwd: ROOT, encoding: "utf8" });
     assert.equal(bad.status, 2);
   });
 });
 
 describe("deploy.local.json (docs/public.md section 10)", () => {
-  const good = { appDomain: "app.example.com", publicOrigin: "https://example.com" };
+  const good = { appDomain: "crm.example.com", publicDomain: "go.example.com" };
   const inTemp = <T>(fn: (dir: string) => T): T => {
     const dir = mkdtempSync(join(tmpdir(), "oslocal-"));
     try {
@@ -318,17 +324,24 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       assert.equal("vars" in config, false);
     }
     assert.deepEqual(readLocalConfig(join(tmpdir(), "no-such-dir", LOCAL_CONFIG)), { config: null, problems: [] });
-    assert.deepEqual(localConfigProblems(null, { workersDev: true }), []);
+    assert.match(localConfigProblems(null, { workersDev: true }).join("\n"), /--workers-dev needs appDomain/);
     assert.deepEqual(localConfigProblems(null, {}), []);
   });
 
-  test("an example.com file puts the route and the var in the deploy config and keeps the name", async () => {
+  test("an example.com file puts the two hosts and the vars in the deploy config and keeps the name; the main site is not one of them (#374)", async () => {
     const raw = await readWranglerConfig();
     const { config: local, problems } = read(good);
     assert.deepEqual(problems, []);
     const config = deployConfig(raw, {}, local);
-    assert.deepEqual(config.routes, [{ pattern: "app.example.com", custom_domain: true }]);
-    assert.deepEqual(config.vars, { PUBLIC_ORIGIN: "https://example.com" });
+    assert.deepEqual(config.routes, [
+      { pattern: "crm.example.com", custom_domain: true },
+      { pattern: "go.example.com", custom_domain: true },
+    ]);
+    assert.deepEqual(config.vars, { APP_HOST: "crm.example.com", PUBLIC_ORIGIN: "https://go.example.com", SITE_ORIGINS: "https://example.com,https://www.example.com" });
+    assert.ok(!JSON.stringify(config.routes).includes('"example.com"'), "the main site is never a route");
+    const own = deployConfig(raw, {}, read({ ...good, siteOrigins: ["https://shop.example.com"] }).config);
+    assert.equal((own.vars as Record<string, string>).SITE_ORIGINS, "https://shop.example.com");
+    assert.equal((deployConfig(raw, {}, read({ ...good, siteOrigins: [] }).config).vars as Record<string, string>).SITE_ORIGINS, undefined);
     assert.equal(config.workers_dev, false);
     assert.equal(config.name, "opensignoff");
     assert.deepEqual(configProblems(config), []);
@@ -409,14 +422,17 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     }
   });
 
-  test("an instance-only file (workers.dev, no domain) is allowed: no route, no PUBLIC_ORIGIN, --workers-dev accepted (#124)", async () => {
+  test("a workers.dev file names its host as appDomain: no route, APP_HOST only, no PUBLIC_ORIGIN, --workers-dev required (#124, #374)", async () => {
     const raw = await readWranglerConfig();
-    const { config: local, problems } = read({ instance: "example-signoff" });
+    const { config: local, problems } = read({ instance: "example-signoff", appDomain: "example-signoff.example.workers.dev" });
     assert.deepEqual(problems, []);
     assert.deepEqual(localConfigProblems(local, { workersDev: true, newWorker: true }), []);
+    assert.match(localConfigProblems(local, { newWorker: true }).join("\n"), /deploy it with --workers-dev/);
+    assert.match(localConfigProblems(read({ instance: "example-signoff" }).config, { workersDev: true, newWorker: true }).join("\n"), /--workers-dev needs appDomain/);
+    assert.match(read({ appDomain: "x.example.workers.dev", publicDomain: "go.example.com" }).problems.join("\n"), /workers.dev appDomain has no publicDomain/);
     const config = deployConfig(raw, { workersDev: true, newWorker: true }, local);
     assert.equal("routes" in config, false);
-    assert.equal("vars" in config, false);
+    assert.deepEqual(config.vars, { APP_HOST: "example-signoff.example.workers.dev" });
     assert.equal(config.workers_dev, true);
     assert.deepEqual(configProblems(config, { workersDev: true }), []);
     assert.deepEqual(read({}).problems, [], "an empty file is the default instance with no domain");
@@ -430,7 +446,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.match(read({ instance: longest + "c" }).problems.join("\n"), /instance must be 1 to 40/);
     assert.deepEqual(read({ instance: "a" }).problems, []);
   });
-  test("an appDomain refuses --workers-dev", () => {
+  test("a custom appDomain refuses --workers-dev", () => {
     assert.match(localConfigProblems(read(good).config, { workersDev: true }).join("\n"), /--workers-dev cannot be used/);
     assert.deepEqual(localConfigProblems(read(good).config, {}), []);
   });
@@ -441,6 +457,8 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.match(committedConfigProblems({ ...raw, route: "x/*" }).join("\n"), /routes and route/);
     assert.match(committedConfigProblems({ ...raw, vars: { PUBLIC_ORIGIN: "https://example.com" } }).join("\n"), /PUBLIC_ORIGIN/);
     assert.match(committedConfigProblems({ ...raw, define: { X: "PUBLIC_ORIGIN" } }).join("\n"), /PUBLIC_ORIGIN/);
+    assert.match(committedConfigProblems({ ...raw, vars: { APP_HOST: "crm.example.com" } }).join("\n"), /APP_HOST must not be committed/);
+    assert.match(committedConfigProblems({ ...raw, vars: { SITE_ORIGINS: "https://example.com" } }).join("\n"), /SITE_ORIGINS must not be committed/);
     assert.match(committedConfigProblems({ ...raw, vars: { SITE: "https://example.com" } }).join("\n"), /var SITE is not on the allowlist/);
     assert.match(committedConfigProblems({ ...raw, vars: ["x"] }).join("\n"), /vars must be an object/);
     assert.deepEqual(committedConfigProblems({ ...raw, vars: {} }), []);
@@ -457,12 +475,27 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
   });
 
   for (const [label, value, pattern] of [
-    ["a publicOrigin with http:", { ...good, publicOrigin: "http://example.com" }, /publicOrigin must be https/],
-    ["a publicOrigin with a path", { ...good, publicOrigin: "https://example.com/site" }, /publicOrigin must be https/],
-    ["a publicOrigin with a trailing slash", { ...good, publicOrigin: "https://example.com/" }, /publicOrigin must be https/],
-    ["a publicOrigin that is not a URL", { ...good, publicOrigin: "example.com" }, /publicOrigin must be https/],
-    ["an appDomain without a publicOrigin", { appDomain: "app.example.com" }, /appDomain and publicOrigin go together/],
-    ["a publicOrigin without an appDomain", { publicOrigin: "https://example.com" }, /appDomain and publicOrigin go together/],
+    ["the old publicOrigin key", { appDomain: "crm.example.com", publicOrigin: "https://example.com" }, /publicOrigin was replaced by "publicDomain".*never the main site/],
+    ["a publicDomain with a scheme", { ...good, publicDomain: "https://go.example.com" }, /publicDomain must be a bare/],
+    ["a publicDomain with a path", { ...good, publicDomain: "go.example.com/x" }, /publicDomain must be a bare/],
+    ["a workers.dev publicDomain", { ...good, publicDomain: "go.example.workers.dev" }, /publicDomain must be a bare/],
+    ["the same domain twice", { appDomain: "go.example.com", publicDomain: "go.example.com" }, /must differ/],
+    ["an appDomain without a publicDomain", { appDomain: "crm.example.com" }, /appDomain and publicDomain go together/],
+    ["a publicDomain without an appDomain", { publicDomain: "go.example.com" }, /appDomain and publicDomain go together/],
+    ["a siteOrigins entry with a path", { ...good, siteOrigins: ["https://example.com/x"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry with http:", { ...good, siteOrigins: ["http://example.com"] }, /siteOrigins must be a list of https origins/],
+    ["siteOrigins that is not a list", { ...good, siteOrigins: "https://example.com" }, /siteOrigins must be a list/],
+    ["a wildcard siteOrigins entry", { ...good, siteOrigins: ["https://*.example.com"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry with a semicolon", { ...good, siteOrigins: ["https://example.com;"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry with a port", { ...good, siteOrigins: ["https://example.com:8443"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry in capitals", { ...good, siteOrigins: ["https://Example.com"] }, /siteOrigins must be a list of https origins/],
+    ["a bare-domain publicDomain (the main site)", { appDomain: "crm.example.com", publicDomain: "example.com" }, /publicDomain example\.com is a bare domain/],
+    ["a bare-domain appDomain (the main site)", { appDomain: "example.com", publicDomain: "go.example.com" }, /appDomain example\.com is a bare domain/],
+    ["a www publicDomain", { appDomain: "crm.example.com", publicDomain: "www.example.com" }, /publicDomain www\.example\.com is a www host/],
+    ["a www appDomain", { appDomain: "www.shop.example.com", publicDomain: "go.shop.example.com" }, /appDomain www\.shop\.example\.com is a www host/],
+    ["an appDomain that is a given siteOrigins host", { ...good, siteOrigins: ["https://crm.example.com"] }, /appDomain crm\.example\.com is one of the main site's origins/],
+    ["a publicDomain that is a given siteOrigins host", { ...good, siteOrigins: ["https://go.example.com"] }, /publicDomain go\.example\.com is one of the main site's origins/],
+    ["an appDomain that is a detected siteOrigins host", { appDomain: "shop.example.com", publicDomain: "go.shop.example.com" }, /appDomain shop\.example\.com is one of the main site's origins \(siteOrigins, detected/],
     ["an appDomain with a scheme", { ...good, appDomain: "https://app.example.com" }, /appDomain must be a bare/],
     ["an appDomain with a path", { ...good, appDomain: "app.example.com/x" }, /appDomain must be a bare/],
     ["a wildcard appDomain", { ...good, appDomain: "*.example.com" }, /appDomain must be a bare/],
@@ -546,5 +579,15 @@ describe("instance names on the Cloudflare account (#124): the decision, from in
     assert.equal(parseWranglerList(""), null);
     assert.equal(parseWranglerList("Not logged in."), null);
     assert.equal(parseWranglerList("[nope"), null);
+  });
+});
+
+describe("the main site's origins detected from the public host (issue #374)", () => {
+  test("the parent domain and its www; none for a parent of one label", () => {
+    assert.deepEqual(detectedSiteOrigins("go.example.com"), ["https://example.com", "https://www.example.com"]);
+    assert.deepEqual(detectedSiteOrigins("go.shop.example.com"), ["https://shop.example.com", "https://www.shop.example.com"]);
+    assert.deepEqual(detectedSiteOrigins("go.example.co.uk"), ["https://example.co.uk", "https://www.example.co.uk"]);
+    assert.deepEqual(detectedSiteOrigins("example.com"), []);
+    assert.deepEqual(detectedSiteOrigins("localhost"), []);
   });
 });

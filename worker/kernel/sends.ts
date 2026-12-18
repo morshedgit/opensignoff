@@ -41,7 +41,7 @@ import { getOwnFields } from "./contact-fields.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import { trackedEmail } from "./engagement.ts";
 import * as crm from "./crm.ts";
-import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, publicOrigin, publicUrl, type KernelEnv } from "./env.ts";
 import { LINEAGE_MAX, lineageRefusal, logOnce, mayReceiveNow, parseLineage, pluginLog, withPair, type Cause } from "./events.ts";
 import { imagesOf, type Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
@@ -549,8 +549,7 @@ export async function shareLinkFor(env: KernelEnv, plugin: string, itemId: unkno
   }
   const m = await plugins(env, plugin).manifest();
   if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) bad(`plugin ${plugin} no longer holds gate.share`);
-  const origin = publicOrigin(env);
-  if (!origin) bad("the business site's address (PUBLIC_ORIGIN) is not set, so no link can be made");
+  if (!publicOrigin(env)) bad("the public host's address (PUBLIC_ORIGIN) is not set, so no link can be made");
   const hit = await db
     .prepare("UPDATE approval_shares SET links = links + 1 WHERE approval_id = ? AND file_id = ? AND EXISTS (SELECT 1 FROM item_approvals WHERE id = ? AND state = 'active') RETURNING version")
     .bind(row!.id, fileId, row!.id)
@@ -560,7 +559,7 @@ export async function shareLinkFor(env: KernelEnv, plugin: string, itemId: unkno
   if (!v) bad("this file is no longer in Media");
   const exp = Math.floor(nowMs / 1000) + SHARE_LINK_SECONDS;
   const token = await signShare(env, { approvalId: row!.id, fileId: fileId as string, version: hit!.version, exp });
-  return { url: `${origin}${SHARE_PATH}${token}`, expiresAt: new Date(exp * 1000).toISOString(), name: v!.name, version: hit!.version };
+  return { url: publicUrl(env, `${SHARE_PATH}${token}`)!, expiresAt: new Date(exp * 1000).toISOString(), name: v!.name, version: hit!.version };
 }
 
 // GATE.status of a share item (issue #350).

@@ -21,7 +21,7 @@ import { withdrawFor, type Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
 const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-import { publicOrigin } from "./env.ts";
+import { publicOrigin, publicUrl } from "./env.ts";
 
 const LABEL = "opensignoff-unsubscribe-v1";
 export const UNSUBSCRIBE_PATH = "/_os/u/";
@@ -51,9 +51,8 @@ export async function verifyUnsubscribe(env: Pick<KernelEnv, "VAULT_KEY">, token
 // not go out without one.
 export type UnsubscribeLink = { url: string; headers: Record<string, string>; footer: string };
 export async function unsubscribeFor(env: Pick<KernelEnv, "VAULT_KEY" | "PUBLIC_ORIGIN">, o: { contactId: string; channel: Channel; ref?: string }): Promise<UnsubscribeLink | null> {
-  const origin = publicOrigin(env);
-  if (!origin || !env.VAULT_KEY?.trim()) return null;
-  const url = `${origin}${UNSUBSCRIBE_PATH}${await signUnsubscribe(env, o.contactId, o.channel)}`;
+  if (!publicOrigin(env) || !env.VAULT_KEY?.trim()) return null;
+  const url = publicUrl(env, `${UNSUBSCRIBE_PATH}${await signUnsubscribe(env, o.contactId, o.channel)}`)!;
   // Email Service accepts List-Unsubscribe only with an https: URI, and the
   // one-click header only next to one; a localhost http: origin gets the
   // link without the headers.
@@ -93,6 +92,6 @@ export async function handleUnsubscribe(request: Request, env: KernelEnv, token:
   }
   return page(
     "Unsubscribe",
-    `<p>Press Unsubscribe to stop marketing messages from us.</p>\n<form method="post" action="${escAttr(`${origin}${UNSUBSCRIBE_PATH}${token}`)}"><button type="submit">Unsubscribe</button></form>`,
+    `<p>Press Unsubscribe to stop marketing messages from us.</p>\n<form method="post" action="${escAttr(publicUrl(env, `${UNSUBSCRIBE_PATH}${token}`) ?? "")}"><button type="submit">Unsubscribe</button></form>`,
   );
 }

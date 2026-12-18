@@ -12,6 +12,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
+import { SHELL_HEADERS } from "../worker/kernel/host-dispatch.ts";
 import { ApprovalInbox, type InboxFilter, approvalProblems, bundleView, consentLines, payloadProblems, payloadView } from "../src/shell/approvals.ts";
 import { canonicalJson, payloadDigest } from "../src/shell/digest.ts";
 import { formatValue } from "../src/shell/format.ts";
@@ -26,6 +27,7 @@ import { cachedClient, ClientCache } from "../src/shell/cache.ts";
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
+import { groupHosts, hostList, registrableDomain } from "../src/shell/common.ts";
 import { findAll, h, hOn, isPreviewPath, previewFrame, safeUrl, textContent, withMode, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { openPalette, paletteKey, paletteView, typePalette, type PaletteItem, type PaletteState } from "../src/shell/palette.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
@@ -2822,6 +2824,8 @@ describe("uninstall and kept data (issue #166)", () => {
       { name: "store", description: "Some key.", hosts: ["store.example.com"], sentAs: "authorization: <credential store>", kind: "other-kind", fields: ["tenantId", "zoneCode"], connected: false },
       // Issue #353: an access key the core signs with.
       { name: "bucket", description: "Bucket key.", hosts: ["*.r2.cloudflarestorage.com"], sentAs: "authorization: AWS4-HMAC-SHA256 <credential bucket>", kind: "s3-sigv4", fields: ["accessKeyId", "secretAccessKey", "region", "service"], connected: false },
+      // Issue #376: a key sent to many regions folds its websites.
+      { name: "many", description: "Many regions.", hosts: ["r0.s3.example.com", "r1.s3.example.com", "r2.s3.example.com", "r3.s3.example.com"], sentAs: "authorization: <credential many>", kind: "secret", fields: ["secret"], connected: false },
     ];
     const calls: unknown[] = [];
     const client = {
@@ -2859,6 +2863,10 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.deepEqual([byId(view, "f-key-bucket-service").attrs.type, byId(view, "f-key-bucket-service").attrs.value], ["hidden", "s3"]);
     assert.doesNotMatch(textContent(byId(view, "form-key-drive-bucket")), /Service/);
     assert.match(textContent(byId(view, "key-state-partner")), /^connected/);
+    const manyForm = byId(view, "form-key-drive-many");
+    assert.match(textContent(byTag(manyForm, "summary")[0]), /^example\.com, 4 addresses$/);
+    assert.deepEqual(byTag(byTag(manyForm, "details")[0], "code").slice(1).map(textContent), ["r0.s3.example.com", "r1.s3.example.com", "r2.s3.example.com", "r3.s3.example.com"]);
+    assert.doesNotMatch(textContent(byId(view, "form-key-drive-partner")), /addresses/, "one website stays a plain line");
     await byId(view, "form-key-drive-google").on.submit!({ clientId: "id-1", clientSecret: "s-1", refreshToken: "r-1" });
     view = await shell.render(parseHash("#/plugins/drive"));
     assert.match(textContent(byId(view, "keys-status")), /google is connected/);
@@ -3937,34 +3945,35 @@ describe("shell plumbing", () => {
 
 describe("build", () => {
   test("dist/ holds the static shell with external scripts only", () => {
-    const html = readFileSync(join(root, "dist/index.html"), "utf8");
+    const html = readFileSync(join(root, "dist/_os/app/index.html"), "utf8");
     assert.match(html, /<main id="app"/);
     const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
     assert.ok(scripts.length >= 1);
     for (const [, attrs, body] of scripts) {
-      assert.match(attrs, /src="\/_astro\/[^"]+\.js"/);
+      assert.match(attrs, /src="\/_os\/app\/_astro\/[^"]+\.js"/);
       assert.equal(body.trim(), "");
     }
     assert.doesNotMatch(html, /<style/);
     // Diff lines stack one per row and grow to their full width.
-    const css = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".css")).map((f) => readFileSync(join(root, "dist/_astro", f), "utf8")).join(" ");
+    const css = readdirSync(join(root, "dist/_os/app/_astro")).filter((f) => f.endsWith(".css")).map((f) => readFileSync(join(root, "dist/_os/app/_astro", f), "utf8")).join(" ");
     for (const tag of ["ins", "del"]) {
       const rule = css.match(new RegExp(String.raw`pre\.diff ${tag}\s*\{([^}]*)\}`))?.[1] ?? "";
       assert.match(rule, /display:\s*block/, tag);
       assert.match(rule, /min-width:\s*max-content/, tag);
       assert.doesNotMatch(rule, /inline-block/, tag);
     }
-    const js = readdirSync(join(root, "dist/_astro")).filter((f) => f.endsWith(".js"));
+    const js = readdirSync(join(root, "dist/_os/app/_astro")).filter((f) => f.endsWith(".js"));
     assert.ok(js.length >= 1);
-    for (const f of js) assert.doesNotMatch(readFileSync(join(root, "dist/_astro", f), "utf8"), /innerHTML|insertAdjacentHTML|document\.write/);
+    for (const f of js) assert.doesNotMatch(readFileSync(join(root, "dist/_os/app/_astro", f), "utf8"), /innerHTML|insertAdjacentHTML|document\.write/);
     // The exact policy: adding 'unsafe-inline', 'unsafe-eval' or a scheme
     // source such as https: must fail this test.
-    const csp = readFileSync(join(root, "dist/_headers"), "utf8").match(/^\s*Content-Security-Policy: (.*)$/m)?.[1]?.trim();
-    assert.equal(csp, CSP);
+    // Issue #374: the headers are set in code (SHELL_HEADERS), not by a _headers file.
+    assert.equal(existsSync(join(root, "dist/_headers")), false);
+    assert.equal(SHELL_HEADERS["content-security-policy"], CSP);
   });
 
   test("the Worker serves the shell through its assets binding", async () => {
-    assert.ok(existsSync(join(root, "dist/index.html")), "run the build first");
+    assert.ok(existsSync(join(root, "dist/_os/app/index.html")), "run the build first");
     const kernel = await startKernel({ spikeRoutes: false });
     try {
       const res = await fetch(new URL("/", kernel.url));
@@ -4916,5 +4925,84 @@ describe("a faster app (issue #331)", () => {
     signedIn = true;
     await renderSettled(shell, "#/plugins");
     assert.ok(pluginReads > kept, "read again once signed in");
+  });
+});
+
+// Issue #376: a long list of websites folds to one line per domain.
+describe("websites on the install and upgrade cards (issue #376)", () => {
+  const withHosts = (hosts: string[], version: string) => {
+    const files = withCredential({}, version);
+    const m = JSON.parse(files["manifest.json"]);
+    m.http = { allowedHosts: hosts };
+    files["manifest.json"] = JSON.stringify(m, null, 2);
+    return files;
+  };
+  const region = (n: number) => Array.from({ length: n }, (_, i) => `r${i}.s3.example.com`);
+  const isFold = (e: VElement) => e.tag === "details" && byTag(e, "summary").some((s) => textContent(s).includes("addresses"));
+  const folds = (v: VNode) => findAll(v, isFold);
+  const badges = (v: VNode) => findAll(v, (e) => e.attrs.class === "badge state-pending");
+
+  test("groups by domain with a rule, not a list of providers", () => {
+    assert.equal(registrableDomain("s3.example.com"), "example.com");
+    assert.equal(registrableDomain("*.s3.example.com"), "example.com");
+    assert.equal(registrableDomain("example.com"), "example.com");
+    assert.equal(registrableDomain("api.example.com:8443"), "example.com");
+    assert.equal(registrableDomain("*.example.com:8443"), "example.com");
+    assert.equal(registrableDomain("a.b.example.co.uk"), "example.co.uk");
+    assert.deepEqual(groupHosts(["a.example.com", "x.other.test", "b.example.com"]), [
+      { domain: "example.com", hosts: ["a.example.com", "b.example.com"] },
+      { domain: "other.test", hosts: ["x.other.test"] },
+    ]);
+  });
+
+  test("an IP address is its own group, never merged with another", () => {
+    assert.equal(registrableDomain("10.0.1.5"), "10.0.1.5");
+    assert.equal(registrableDomain("192.168.1.5:8080"), "192.168.1.5");
+    assert.equal(registrableDomain("[2001:db8::1]:8443"), "[2001:db8::1]:8443");
+    assert.equal(registrableDomain("2001:db8::1"), "2001:db8::1");
+    assert.deepEqual(groupHosts(["10.0.1.5", "192.168.1.5"]).map((g) => g.domain), ["10.0.1.5", "192.168.1.5"]);
+  });
+
+  test("many addresses show one line per domain with a count, and the exact list inside", () => {
+    const view = bundleView(null, withHosts([...region(14), "api.other.test"], "1.0.0"));
+    const [fold] = folds(view);
+    assert.match(textContent(byTag(fold, "summary")[0]), /^example\.com, 14 addresses$/);
+    assert.equal(fold.attrs.open, undefined, "closed when nothing is new");
+    assert.deepEqual(byTag(fold, "code").slice(1).map(textContent), region(14));
+    assert.ok(textContent(view).includes("api.other.test"));
+    assert.equal(folds(view).length, 1);
+  });
+
+  test("a first install shows no new badge", () => {
+    const view = bundleView(null, withHosts(region(6), "1.0.0"));
+    assert.equal(badges(view).length, 0);
+    assert.equal(folds(view)[0].attrs.open, undefined);
+  });
+
+  test("a new address opens its domain's fold and is badged", () => {
+    const installed = withHosts(region(5), "1.0.0");
+    const view = bundleView(installed, withHosts([...region(5), "r9.s3.example.com", "a.other.test", "b.other.test"], "1.1.0"));
+    const all = folds(view);
+    assert.equal(all.length, 2);
+    assert.equal(all[0].attrs.open, "", "the domain with a new address is open");
+    assert.equal(all[1].attrs.open, "", "other.test has two new addresses");
+    assert.equal(badges(all[0]).length, 1);
+    assert.equal(badges(view).length, 3);
+  });
+
+  test("a domain with no new address stays closed beside one that has", () => {
+    const installed = withHosts([...region(5), "a.other.test", "b.other.test"], "1.0.0");
+    const view = bundleView(installed, withHosts([...region(5), "a.other.test", "b.other.test", "c.other.test"], "1.1.0"));
+    const all = folds(view);
+    assert.deepEqual(all.map((f) => f.attrs.open), [undefined, ""]);
+  });
+
+  test("a short list stays a plain list", () => {
+    const view = bundleView(null, withHosts(["a.example.com", "b.example.com", "c.example.com"], "1.0.0"));
+    assert.equal(folds(view).length, 0);
+    assert.match(textContent(view), /Websites it can reach[\s\S]*a\.example\.com[\s\S]*b\.example\.com[\s\S]*c\.example\.com/);
+    const list = hostList(["a.example.com", "b.example.com", "c.example.com"]);
+    assert.deepEqual(byTag(list, "li").map(textContent), ["a.example.com", "b.example.com", "c.example.com"]);
+    assert.equal(byTag(list, "details").length, 0);
   });
 });

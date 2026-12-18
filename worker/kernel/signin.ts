@@ -1,4 +1,4 @@
-// Sign-in with outside providers (issue #375, docs/kernel.md section 36).
+// Sign-in with outside providers (issue #375, docs/kernel.md section 37).
 // Part of identity: only identity.ts, this file and the API routes that call
 // it know that providers exist. Everything else sees a user and a session.
 //
@@ -26,11 +26,11 @@
 // so it comes back on the provider's redirect; the session cookie is Strict
 // and does not). Nothing is stored before the provider answers; the callback
 // writes the hash of the state to signin_used, so a replayed one is refused.
-// The callback address is the app's own (callbackUrl). The provider's tokens
+// The callback address is on the app host (callbackUrl, APP_HOST). The provider's tokens
 // are used once and never stored.
 import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
-import { sha256 } from "./env.ts";
+import { appUrl, sha256 } from "./env.ts";
 import { b64, beginAttempt, getUser, limitByIp, listUsers, normalizeEmail, passwordProblem, randomToken, refuse, sameSecret, storePassword, unb64, type Refused, type User } from "./identity.ts";
 import { OAuthCallError, oauthCall, plainHttps, tokenRequest } from "./oauth.ts";
 import { recordKernelActivity } from "./kernel-activity.ts";
@@ -208,10 +208,14 @@ const VAULT_OWNER = "_kernel";
 const vaultName = (id: string) => `signin:${id}`;
 const PROVIDER_ID = /^[a-z][a-z0-9-]{1,39}$/;
 
-// The callback address a provider sends the person back to. The one place it
-// is made: the app's own origin, from the request it answers.
+// The callback address a provider sends the person back to, on the app host
+// (env.ts appUrl, APP_HOST), so it is the same whichever host the request
+// came in on. `from`: the request being answered (its port, when it is on
+// the app host: local dev and the tests). Null without a usable APP_HOST:
+// then no provider can be used (providersAvailable).
 export const callbackPath = (id: string) => `/api/signin/${id}/callback`;
-export const callbackUrl = (appOrigin: string, id: string) => `${appOrigin}${callbackPath(id)}`;
+export const callbackUrl = (env: Pick<KernelEnv, "APP_HOST">, id: string, from?: Request | URL | string) => appUrl(env, callbackPath(id), from);
+export const providersAvailable = (env: Pick<KernelEnv, "APP_HOST">) => appUrl(env, "/") !== null;
 
 async function providerRow(env: KernelEnv, id: string): Promise<ProviderRow | null> {
   if (!PROVIDER_ID.test(id)) return null;
@@ -229,7 +233,9 @@ export async function listProviders(env: KernelEnv): Promise<(Provider & { secre
 }
 
 // The providers a person can use: enabled, with a secret. Id and label only.
+// None while there is no app host to come back to.
 export async function enabledProviders(env: KernelEnv): Promise<{ id: string; label: string }[]> {
+  if (!providersAvailable(env)) return [];
   return (await listProviders(env)).filter((p) => p.enabled && p.secretSet).map((p) => ({ id: p.id, label: p.label }));
 }
 
@@ -697,7 +703,7 @@ const UNAVAILABLE = refuse(503, "signin.unavailable", "This sign-in provider is 
 // invite, the code names them.
 export async function startFlow(
   env: KernelEnv,
-  o: { providerId: string; purpose: Purpose; appOrigin: string; ip?: string | null; userId?: string; inviteToken?: unknown },
+  o: { providerId: string; purpose: Purpose; from?: Request | URL | string; ip?: string | null; userId?: string; inviteToken?: unknown },
 ): Promise<{ ok: true; url: string; cookie: string } | Refused> {
   // Each start reads the provider and may ask it for its discovery
   // document: at most START_MAX_PER_IP starts per address (an IPv6 one by
@@ -705,6 +711,8 @@ export async function startFlow(
   // never stop this one.
   const limited = await limitByIp(env, "signin-start", o.ip, START_MAX_PER_IP);
   if (!limited.ok) return limited;
+  const redirectUri = callbackUrl(env, o.providerId, o.from);
+  if (!redirectUri) return UNAVAILABLE;
   const row = await providerRow(env, o.providerId);
   if (!row || row.enabled !== 1) return refuse(404, "signin.unknown", "No sign-in provider with this id.");
   const db = await database(env);
@@ -731,7 +739,6 @@ export async function startFlow(
   const state = randomToken();
   const nonce = randomToken();
   const verifier = randomToken();
-  const redirectUri = callbackUrl(o.appOrigin, p.id);
   let sealed: string;
   try {
     sealed = await sealFlow(env, { provider: p.id, purpose: o.purpose, state, nonce, verifier, redirectUri, userId, expires: Date.now() + FLOW_MINUTES * 60_000 });
@@ -933,7 +940,7 @@ async function recovered(env: KernelEnv, owner: User, how: string): Promise<void
 export async function recover(
   env: KernelEnv,
   input: Record<string, unknown>,
-  from: { ip?: string | null; appOrigin: string },
+  from: { ip?: string | null; request?: Request | URL | string },
 ): Promise<{ ok: true; user: User } | { ok: true; url: string; cookie: string } | Refused> {
   if (!env.SETUP_TOKEN) return refuse(503, "setup.unavailable", "Setup is not configured on this server.");
   const email = normalizeEmail(input.email);
@@ -945,7 +952,7 @@ export async function recover(
   const owner = await db.prepare("SELECT id FROM users WHERE email = ? AND role = 'owner' AND disabled_at IS NULL").bind(email).first<{ id: string }>();
   if (!owner) return refuse(404, "user.unknown", "No Owner with this email who is not disabled.");
   if (typeof input.provider === "string" && input.provider !== "") {
-    const started = await startFlow(env, { providerId: input.provider, purpose: "recover", appOrigin: from.appOrigin, ip: from.ip, userId: owner.id });
+    const started = await startFlow(env, { providerId: input.provider, purpose: "recover", from: from.request, ip: from.ip, userId: owner.id });
     if (started.ok) await attempt.succeeded();
     return started;
   }

@@ -7,7 +7,7 @@
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import { errorBox, errorMessage, errorMessages, stateLabel, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
@@ -265,7 +265,8 @@ export class PluginView {
           { class: "form", id: `form-key-${name}-${c.name}` },
           { submit: (v) => this.connectKey(c, v) },
           h("h4", {}, h("code", {}, c.name), " ", h("small", { class: "muted", id: `key-state-${c.name}` }, c.connected ? `connected ${c.updatedAt ? formatValue(c.updatedAt, "datetime", this.#opts.format) : ""}` : "not connected")),
-          h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), ` Sent to ${c.hosts.join(", ")}.`),
+          h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), c.hosts.length > FOLD_HOSTS_OVER ? " Sent to these websites:" : ` Sent to ${c.hosts.join(", ")}.`),
+          c.hosts.length > FOLD_HOSTS_OVER ? hostList(c.hosts) : null,
           c.oauth2 ? h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), ".") : null,
           c.fields.map((f) => field(c.name, f)),
           h("button", { type: "submit", id: `key-connect-${c.name}` }, c.connected ? "Replace" : "Connect"),
@@ -298,7 +299,7 @@ export class PluginView {
       { id: "plugin-inbound" },
       h("h3", {}, "Calls from outside"),
       h("p", {}, "Other systems, such as your website or a booking or payment service, can call this plugin. The plugin decides what a call means, with only the permissions above."),
-      info.endpoint ? h("dl", { class: "meta" }, h("dt", {}, "Address"), h("dd", {}, h("code", { id: "inbound-endpoint" }, info.endpoint))) : h("p", { class: "muted", id: "inbound-endpoint" }, "The address appears once the business site's address is set for this workspace."),
+      info.endpoint ? h("dl", { class: "meta" }, h("dt", {}, "Address"), h("dd", {}, h("code", { id: "inbound-endpoint" }, info.endpoint))) : h("p", { class: "muted", id: "inbound-endpoint" }, "The address appears once this workspace's public host (PUBLIC_ORIGIN) is set."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "inbound-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
       shown
         ? h(

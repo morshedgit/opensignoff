@@ -1,4 +1,4 @@
-// Sign-in providers in the app (issue #375, docs/kernel.md section 36): the
+// Sign-in providers in the app (issue #375, docs/kernel.md section 37): the
 // buttons on the sign-in and invite pages, Profile (link and unlink), Owner
 // recovery with the setup token, and Settings, Sign-in (the providers and the
 // password switch). Every screen is drawn from what the kernel lists: the
@@ -281,6 +281,13 @@ export class SigninViews {
         this.#passwordSwitch(s),
       ),
       h("h2", {}, "Providers"),
+      s.available
+        ? null
+        : h(
+            "p",
+            { class: "card", id: "signin-unavailable", role: "status" },
+            "Sign-in providers cannot be used on this deploy: it has no app host (APP_HOST) for a provider to send people back to, so no sign-in button is shown. Set the app host (docs/deploy.md section 8), deploy again, and the callback addresses appear here.",
+          ),
       s.providers.length
         ? h(
             "table",
@@ -297,7 +304,7 @@ export class SigninViews {
                   h("td", {}, p.config.kind === "oidc" ? "OpenID Connect" : "OAuth 2.0"),
                   h("td", {}, !p.secretSet ? "No client secret" : p.enabled ? "On" : "Off"),
                   h("td", {}, String(p.linked)),
-                  h("td", {}, h("code", {}, p.callbackUrl)),
+                  h("td", {}, p.callbackUrl ? h("code", {}, p.callbackUrl) : "None (no app host)"),
                   h(
                     "td",
                     {},
@@ -370,6 +377,7 @@ export class SigninViews {
     const keep = (k: string, fallback = "") => state?.keep?.[k] ?? fallback;
     const named = preset && !preset.custom ? preset : undefined;
     const shortName = keep("id", named?.id ?? "");
+    const callback = current ? current.callbackUrl : (s.callbackPattern?.replace("{id}", shortName || "<short name>") ?? null);
     const trust = state?.keep ? state.keep.trustEmails === "yes" : (current?.trustEmails ?? preset?.trustEmails ?? false);
     const fields = s.fields.filter((f) => f.kinds.includes(config.kind));
     return h(
@@ -381,7 +389,7 @@ export class SigninViews {
         "p",
         { id: "callback-address" },
         "Callback address to give the provider: ",
-        h("code", {}, current ? current.callbackUrl : s.callbackPattern.replace("{id}", shortName || "<short name>")),
+        callback ? h("code", {}, callback) : "none until this deploy has an app host",
         current ? null : h("small", { class: "muted" }, " (with the short name below)"),
       ),
       statusBox(state, "Could not save the provider."),

@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFakeKernel } from "./fake-kernel.ts";
+import { SHELL_BASE, SHELL_HEADERS } from "../../worker/kernel/host-dispatch.ts";
 
 const dist = new URL("../../dist/", import.meta.url);
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
@@ -19,9 +20,9 @@ const asked = process.argv[3];
 const role = asked === "marketer" || asked === "staff" ? asked : "owner";
 const kernel = await createFakeKernel({ demo: true, role });
 const port = Number(process.argv[2] ?? 8790);
-// The shell's own Content-Security-Policy (public/_headers), sent with every
-// file like the Worker's assets do, so what shows here is what shows there.
-const csp = (await readFile(new URL("_headers", dist), "utf8").catch(() => "")).match(/^\s*Content-Security-Policy: (.*)$/m)?.[1]?.trim();
+// The shell's own headers (SHELL_HEADERS), sent with every file like the
+// Worker does, so what shows here is what shows there.
+const csp = SHELL_HEADERS["content-security-policy"];
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
@@ -34,7 +35,8 @@ createServer(async (req, res) => {
     res.end(Buffer.from(await r.arrayBuffer()));
     return;
   }
-  const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+  // The shell is built under /_os/app/ (dist/_os/app/), and / is its index.
+  const rel = url.pathname === "/" ? `${SHELL_BASE.slice(1)}index.html` : url.pathname.slice(1);
   const file = new URL(rel, dist);
   if (!fileURLToPath(file).startsWith(fileURLToPath(dist)) || rel.includes("..")) {
     res.writeHead(404).end();
@@ -42,7 +44,7 @@ createServer(async (req, res) => {
   }
   try {
     const data = await readFile(file);
-    res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream", ...(csp ? { "content-security-policy": csp } : {}) }).end(data);
+    res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream", "content-security-policy": csp }).end(data);
   } catch {
     res.writeHead(404).end("not found");
   }

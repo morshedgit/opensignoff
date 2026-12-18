@@ -151,7 +151,7 @@ async function stubOk(plugin: string, binding: string, method: string, args: unk
   return r.value;
 }
 const mailCall = (binding: string, method: string, args: unknown[]) => stubOk(MAIL, binding, method, args);
-// A public request, through the PublicSite entrypoint.
+// A public request, through the public host.
 async function pub(path: string) {
   const e = (await k.post("/test/public-loopback", { path })).body as { status: number; headers: [string, string][]; body: string };
   return { status: e.status, headers: Object.fromEntries(e.headers) as Record<string, string>, bytes: Buffer.from(e.body, "base64") };
@@ -307,11 +307,36 @@ describe("a View shows images through short-lived signed URLs (issue #278)", () 
       // A session does not rescue a bad signature.
       assert.equal((await get(path, owner.cookie)).status, 403, path);
     }
-    // A good signature on a file that is not shown in place falls back to
-    // the session check.
+    // Issue #374: a good signature on a file that is not shown in place, or
+    // on no file at all, is a 404; it never goes on to the session check,
+    // so the cookie never gets such a file served through a signed address.
     const signedSvg = await signFileUrl(TEST_SECRETS, svg.id, now + 600);
-    assert.equal((await get(signedSvg)).status, 401);
-    assert.equal((await get(signedSvg, owner.cookie)).status, 200);
+    assert.equal((await get(signedSvg)).status, 404);
+    const withCookie = await get(signedSvg, owner.cookie);
+    assert.equal(withCookie.status, 404);
+    assert.equal((await withCookie.json()).error.code, "file.unknown");
+    const gone = await signFileUrl(TEST_SECRETS, "00000000-0000-4000-8000-000000000000", now + 600);
+    assert.equal((await get(gone, owner.cookie)).status, 404);
+  });
+
+  test("a page on another host of this site (Sec-Fetch-Site same-site or cross-site) gets a signed raster file and nothing else (issue #374)", async () => {
+    const png = await uploaded(owner, PNG, "framed.png");
+    const svg = await uploaded(owner, SVG, "framed.svg");
+    const now = Math.floor(Date.now() / 1000);
+    const get = (path: string, site: string) => fetch(`${k.url.origin}${path}`, { headers: { cookie: owner.cookie, "sec-fetch-site": site } });
+    for (const site of ["same-site", "cross-site"]) {
+      assert.equal((await get(await signFileUrl(TEST_SECRETS, png.id, now + 600), site)).status, 200, site);
+      const unsigned = await get(`/api/files/${png.id}`, site);
+      assert.equal(unsigned.status, 403, site);
+      assert.equal((await unsigned.json()).error.code, "csrf.site");
+      const expOnly = await get(`/api/files/${png.id}?exp=${now + 600}`, site);
+      assert.equal(expOnly.status, 403, site);
+      assert.equal((await expOnly.json()).error.code, "file.signature");
+      const nonRaster = await get(await signFileUrl(TEST_SECRETS, svg.id, now + 600), site);
+      assert.equal(nonRaster.status, 404, site);
+      assert.equal((await nonRaster.json()).error.code, "file.unknown");
+      assert.equal((await get(await signFileUrl(TEST_SECRETS, "00000000-0000-4000-8000-000000000000", now + 600), site)).status, 404, site);
+    }
   });
 });
 
