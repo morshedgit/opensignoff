@@ -30,7 +30,10 @@
 //      and `wrangler workflows list`, refusing when the instance's names
 //      clash with another Worker's (accountClashProblems).
 //   5. `wrangler secret list`: refuses when a test-only switch is set as a
-//      secret, or VAULT_KEY or SETUP_TOKEN is missing.
+//      secret, or VAULT_KEY or SETUP_TOKEN is missing. Then `wrangler kv
+//      namespace list` (issue #406): refuses when KV cannot be listed (the
+//      token lacks KV permission), and names the instance's OAuth namespace
+//      by id in wrangler.deploy.json when it already exists.
 //   6. `wrangler deploy --config wrangler.deploy.json`. Nothing else is
 //      passed through: no --var, no --keep-vars, no --define. Without
 //      --keep-vars Wrangler removes every var that is not in the config.
@@ -40,7 +43,7 @@
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_INSTANCE, deployConfig, digestProblems, environmentProblems, localConfigProblems, localFileGitProblems, readAccountResources, readLocalConfig, readWranglerConfig, ROOT, secretProblems } from "./predeploy-check.ts";
+import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_INSTANCE, deployConfig, digestProblems, environmentProblems, localConfigProblems, localFileGitProblems, oauthKvTitle, readAccountResources, readKvNamespaces, readLocalConfig, readWranglerConfig, ROOT, secretProblems, withOauthKv } from "./predeploy-check.ts";
 
 export const DEPLOY_CONFIG = "wrangler.deploy.json";
 const FLAGS = new Set(["--workers-dev", "--dry-run", "--skip-tests", "--new-worker"]);
@@ -140,6 +143,13 @@ export async function deploy(args: DeployArgs & { buildOnly?: boolean }): Promis
     if (!names) fail("could not list the Worker's secrets. Run npm run setup, which logs in and sets VAULT_KEY and SETUP_TOKEN (docs/deploy.md section 5).");
     failWith(secretProblems(names));
     console.log(`  secrets set: ${names.length ? names.join(", ") : "none"}`);
+    // Issue #406: the OAuth namespace, looked up in every real deploy.
+    console.log("\n> wrangler kv namespace list (the OAuth namespace)");
+    const kv = withOauthKv(config, readKvNamespaces());
+    failWith(kv.problems);
+    const id = (kv.config.kv_namespaces as { binding: string; id?: string }[] | undefined)?.find((k) => k.binding === "OAUTH_KV")?.id;
+    console.log(id ? `  ${oauthKvTitle(String(config.name))} exists: bound by id` : `  ${oauthKvTitle(String(config.name))} is new: Wrangler creates it`);
+    writeFileSync(configPath, JSON.stringify(kv.config, null, 2) + "\n");
   }
 
   run(`wrangler ${wranglerDeployArgs(args).join(" ")}`, process.execPath, [WRANGLER, ...wranglerDeployArgs(args)]);

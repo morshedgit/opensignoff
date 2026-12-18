@@ -6,10 +6,15 @@
 // that person's role. Run with `npm test`.
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
+import { readWranglerConfig } from "./predeploy-check.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -21,6 +26,11 @@ const clients: Client[] = [];
 
 const REDIRECT = "http://127.0.0.1:9/callback";
 const b64url = (b: Buffer) => b.toString("base64url");
+// A client address per request, so the rate limit (OAUTH_GATE) counts only
+// where a test means it to.
+let ips = 0;
+const ip = () => `198.51.100.${++ips % 250}`;
+const REGISTRATION = { client_name: "Test AI", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] };
 
 function pkce() {
   const verifier = b64url(randomBytes(32));
@@ -29,8 +39,8 @@ function pkce() {
 
 async function register(name = "Test AI"): Promise<string> {
   const r = await k.request("POST", "/oauth/register", {
-    headers: { "content-type": "application/json" },
-    body: { client_name: name, redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
+    headers: { "content-type": "application/json", "cf-connecting-ip": ip() },
+    body: { ...REGISTRATION, client_name: name },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body.client_id;
@@ -44,7 +54,7 @@ async function authorize(clientId: string, o: { pkce?: boolean } = {}): Promise<
   const state = b64url(randomBytes(8));
   const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, state, scope: "mcp", resource: `${origin}/mcp` });
   if (o.pkce !== false) q.set("code_challenge", p.challenge), q.set("code_challenge_method", "S256");
-  const r = await k.request("GET", `/oauth/authorize?${q}`);
+  const r = await k.request("GET", `/oauth/authorize?${q}`, { headers: { "cf-connecting-ip": ip() } });
   assert.equal(r.status, 302, JSON.stringify(r.body));
   const loc = r.headers.get("location") ?? "";
   const m = new RegExp(`^${origin.replace(/[.]/g, "\\.")}/#/authorize/(.+)$`).exec(loc);
@@ -156,8 +166,26 @@ describe("discovery", () => {
 
   test("registration gives a client id; a client without redirect URIs is refused", async () => {
     assert.ok(await register());
-    const r = await k.request("POST", "/oauth/register", { headers: { "content-type": "application/json" }, body: { client_name: "x", redirect_uris: [] } });
+    const r = await k.request("POST", "/oauth/register", { headers: { "content-type": "application/json", "cf-connecting-ip": ip() }, body: { client_name: "x", redirect_uris: [] } });
     assert.equal(r.status, 400);
+  });
+
+  test("negative: registration and authorize are rate limited per client address (10 and 30 a minute), 429 with Retry-After", async () => {
+    const reg = () => k.request("POST", "/oauth/register", { headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.50" }, body: REGISTRATION });
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await reg()).status);
+    assert.deepEqual(statuses, [...Array(10).fill(201), 429]);
+    const refused = await reg();
+    assert.equal(refused.status, 429);
+    assert.equal(refused.headers.get("retry-after"), "60");
+    // Another address is counted on its own.
+    assert.ok(await register());
+    const clientId = await register();
+    const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: "mcp", code_challenge: pkce().challenge, code_challenge_method: "S256" });
+    const auth = () => k.request("GET", `/oauth/authorize?${q}`, { headers: { "cf-connecting-ip": "203.0.113.51" } });
+    const codes: number[] = [];
+    for (let i = 0; i < 31; i++) codes.push((await auth()).status);
+    assert.deepEqual(codes, [...Array(30).fill(302), 429]);
   });
 });
 
@@ -292,5 +320,36 @@ describe("MCP tokens are unchanged", () => {
     for (const h of [`Bearer ${r.body.token}`, r.body.token, `Bearer Bearer ${r.body.token}`]) assert.equal((await rawMcp(h)).status, 200, h);
     const c = await connect(r.body.token);
     assert.equal((await tool(c, "whoami")).value.userId, marketer.user.id);
+  });
+});
+
+describe("a deploy without OAUTH_KV", () => {
+  let bare: Started;
+  let dir: string;
+  before(async () => {
+    // wrangler.jsonc without the KV binding, paths made absolute.
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const c = (await readWranglerConfig(join(root, "wrangler.jsonc"))) as Record<string, any>;
+    delete c.$schema;
+    delete c.kv_namespaces;
+    c.main = join(root, c.main);
+    c.assets = { ...c.assets, directory: join(root, c.assets.directory) };
+    dir = mkdtempSync(join(tmpdir(), "os-oauth-"));
+    writeFileSync(join(dir, "wrangler.json"), JSON.stringify(c));
+    bare = await startKernel({ config: join(dir, "wrangler.json") });
+  });
+  after(async () => {
+    await bare?.stop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("negative: every OAuth route answers 503, never 404; /mcp still answers 401", async () => {
+    for (const [method, path] of [["GET", "/.well-known/oauth-protected-resource/mcp"], ["GET", "/.well-known/oauth-authorization-server"], ["POST", "/oauth/register"], ["GET", "/oauth/authorize"], ["POST", "/oauth/token"]] as const) {
+      const r = await bare.request(method, path);
+      assert.equal(r.status, 503, `${method} ${path}`);
+    }
+    const r = await bare.request("POST", "/mcp", { headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } });
+    assert.equal(r.status, 401);
+    assert.match(r.headers.get("www-authenticate") ?? "", /^Bearer realm="opensignoff", error="invalid_token"$/);
   });
 });

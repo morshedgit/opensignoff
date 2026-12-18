@@ -15,7 +15,7 @@ import { findAll, textContent, type VNode } from "../src/shell/vdom.ts";
 import { createFakeKernel } from "./fixtures/fake-kernel.ts";
 import { committedDigest, contractDigest, digestModule, GENERATED } from "./gen-contract-digest.ts";
 import { DEPLOY_CONFIG, parseDeployArgs, wranglerDeployArgs } from "./deploy.ts";
-import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, detectedSiteOrigins, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, type AccountResources } from "./predeploy-check.ts";
+import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, detectedSiteOrigins, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, KV_LOOKUP_PROBLEM, oauthKvTitle, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, withOauthKv, type AccountResources } from "./predeploy-check.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 const OTHER = "0".repeat(64);
@@ -178,6 +178,7 @@ describe("pre-deploy checks", () => {
       { name: "FORM_CLIENT_GATE", namespace_id: "7801", simple: { limit: 10, period: 60 } },
       { name: "FORM_GATE", namespace_id: "7802", simple: { limit: 60, period: 60 } },
       { name: "INBOUND_GATE", namespace_id: "7803", simple: { limit: 120, period: 60 } },
+      { name: "OAUTH_GATE", namespace_id: "7804", simple: { limit: 30, period: 60 } },
     ];
     assert.deepEqual(raw.ratelimits, expected);
     assert.deepEqual(deployConfig(raw, {}, { appDomain: "crm.example.com", publicDomain: "go.example.com" }).ratelimits, expected);
@@ -381,7 +382,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       database: "opensignoff",
       bucket: "opensignoff-files",
       workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" },
-      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" },
+      ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803", OAUTH_GATE: "7804" },
     };
     assert.deepEqual(DEFAULT_NAMES, today);
     assert.deepEqual(instanceNames(raw), today);
@@ -413,7 +414,7 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
       database: ["studio-a-db"],
       bucket: ["studio-a-files"],
       workflows: ["studio-a-approval-workflow", "studio-a-approval-ticket", "studio-a-plugin-workflow", "studio-a-event-delivery"],
-      ratelimits: [String(instanceRateLimitBase("studio-a")), String(instanceRateLimitBase("studio-a") + 1), String(instanceRateLimitBase("studio-a") + 2)],
+      ratelimits: [0, 1, 2, 3].map((i) => String(instanceRateLimitBase("studio-a") + i)),
     });
     for (const key of ["worker", "database", "bucket", "workflows", "ratelimits"] as const) {
       const all = [...names(a)[key], ...names(b)[key], ...names(def)[key]];
@@ -546,6 +547,29 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     });
     assert.match(readFileSync(join(ROOT, ".gitignore"), "utf8"), new RegExp(`^${LOCAL_CONFIG.replace(".", "\\.")}$`, "m"));
   });
+  test("the OAuth namespace (#406): a failed KV lookup refuses the deploy; one already there is bound by id in the deploy config only", async () => {
+    const raw = await readWranglerConfig();
+    for (const local of [undefined, read({ instance: "studio-a" }).config]) {
+      const config = deployConfig(raw, { workersDev: true, newWorker: true }, local);
+      const title = oauthKvTitle(String(config.name));
+      assert.equal(title, `${config.name}-oauth-kv`, "the name Wrangler gives the namespace it creates");
+      // The lookup failed (no KV permission on the token): refused, naming the permission.
+      const failed = withOauthKv(config, null);
+      assert.deepEqual(failed.problems, [KV_LOOKUP_PROBLEM]);
+      assert.match(KV_LOOKUP_PROBLEM, /Workers KV Storage Edit/);
+      // Not there yet: unchanged, Wrangler creates it.
+      const fresh = withOauthKv(config, [{ id: "other", title: "someone-else-oauth-kv" }, { id: "x", title: `${title}-old` }]);
+      assert.deepEqual(fresh, { config, problems: [] });
+      // There already (a first deploy that failed after creating it): bound by id.
+      const retry = withOauthKv(config, [{ id: "other", title: "someone-else-oauth-kv" }, { id: "0123abcd", title }]);
+      assert.deepEqual(retry.problems, []);
+      assert.deepEqual(retry.config.kv_namespaces, [{ binding: "OAUTH_KV", id: "0123abcd" }]);
+      assert.deepEqual({ ...retry.config, kv_namespaces: undefined }, { ...config, kv_namespaces: undefined }, "nothing else changes");
+      assert.deepEqual(config.kv_namespaces, [{ binding: "OAUTH_KV" }], "the input is not changed");
+    }
+    assert.deepEqual(raw.kv_namespaces, [{ binding: "OAUTH_KV" }], "wrangler.jsonc never names an id");
+  });
+
 });
 
 describe("instance names on the Cloudflare account (#124): the decision, from injected data", () => {

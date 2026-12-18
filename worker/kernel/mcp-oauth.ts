@@ -24,10 +24,13 @@
 // grant. A grant never may approve: the approve switch stays a token's.
 //
 // The library keeps its state (clients, codes, grants, tokens, the consent
-// handles) in the OAUTH_KV namespace. Without it, or without APP_HOST, OAuth
-// is off: every route here is 404 and /mcp takes MCP tokens only.
+// handles) in the OAUTH_KV namespace, which the committed config always
+// binds: without it the deploy went wrong, so every route here answers 503
+// and the log names OAUTH_KV (/mcp still takes MCP tokens). The two routes
+// anyone can call that write to KV, registration and authorize, pass a rate
+// limit per client address first (OAUTH_GATE).
 import { AuthorizationError, authorizationErrorRedirect, CimdFetchError, OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
-import { appOrigin, sha256, type KernelEnv } from "./env.ts";
+import { appOrigin, bareHost, sha256, type KernelEnv } from "./env.ts";
 import type { Role, User } from "./identity.ts";
 import { createMcpGrant, revokeMcpToken, tokenRowUser, type McpPrincipal, type McpToken } from "./mcp-tokens.ts";
 import { schemaRefusal } from "./schema.ts";
@@ -87,10 +90,24 @@ function serversAt(origin: string): Servers {
   return s;
 }
 
-// The servers for this request's app host, or null when OAuth is off.
+// The app host's canonical origin: https, whatever scheme the request came
+// in on (the library refuses an http issuer, which would be a 500), except
+// for a loopback host in local runs, where the request's own origin keeps
+// its port.
+function oauthOrigin(env: KernelEnv, request: Request): string | null {
+  const h = bareHost(env.APP_HOST);
+  if (!h) return null;
+  return h === "localhost" || h === "127.0.0.1" ? appOrigin(env, request) : `https://${h}`;
+}
+
+// The servers for this request's app host, or null when OAuth cannot run
+// (no OAUTH_KV, which is logged, or no APP_HOST).
 function serversFor(env: KernelEnv, request: Request): Servers | null {
-  if (!env.OAUTH_KV) return null;
-  const origin = appOrigin(env, request);
+  if (!env.OAUTH_KV) {
+    console.error("oauth: the KV binding OAUTH_KV is missing, so OAuth sign-in for MCP clients cannot work; deploy again with npm run deploy (docs/deploy.md section 5)");
+    return null;
+  }
+  const origin = oauthOrigin(env, request);
   return origin ? serversAt(origin) : null;
 }
 
@@ -134,7 +151,7 @@ const notFound = () => page(404, "Not found.");
 // the clients this is for call from their servers.
 export async function serveOAuth(env: KernelEnv, request: Request, ctx: ExecutionContext): Promise<Response> {
   const s = serversFor(env, request);
-  if (!s) return notFound();
+  if (!s) return page(503, "OAuth sign-in is not available on this workspace right now.");
   // A database newer than this code: a plain 503, nothing written (issue #131).
   const ahead = await schemaRefusal(env);
   if (ahead) return ahead;
@@ -144,8 +161,28 @@ export async function serveOAuth(env: KernelEnv, request: Request, ctx: Executio
   return out;
 }
 
+// Per client address and route, before anything is written (issue #406):
+// OAUTH_GATE allows 30 a minute (wrangler.jsonc ratelimits); authorize
+// counts 1, a registration 3, so 30 and 10 a minute. Null when the request
+// may go on.
+async function gate(env: KernelEnv, request: Request, path: string): Promise<Response | null> {
+  const weight = path === REGISTER_PATH && request.method === "POST" ? 3 : path === AUTHORIZE_PATH && request.method === "GET" ? 1 : 0;
+  if (!weight) return null;
+  if (!env.OAUTH_GATE) {
+    console.error(`oauth: the rate limiting binding OAUTH_GATE is missing; ${path} is not limited`);
+    return null;
+  }
+  const key = `${path}|${request.headers.get("cf-connecting-ip") ?? "none"}`;
+  let ok = true;
+  for (let i = 0; i < weight; i++) ok = (await env.OAUTH_GATE.limit({ key })).success && ok;
+  if (ok) return null;
+  return new Response("Too many requests. Try again in a minute.\n", { status: 429, headers: { ...PLAIN, "retry-after": "60" } });
+}
+
 async function route(env: KernelEnv, request: Request, ctx: ExecutionContext, s: Servers): Promise<Response> {
   const url = new URL(request.url);
+  const limited = await gate(env, request, url.pathname);
+  if (limited) return limited;
   if (url.pathname === AUTHORIZE_PATH) return authorize(env, request, s);
   if (url.pathname === RESOURCE_METADATA_PATH) return s.rs.fetch(request, env, ctx);
   // Some clients look for the document at the root first.

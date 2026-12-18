@@ -76,7 +76,12 @@
     { "name": "FORM_GATE", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } },
     // Issue #341: the front gate of calls from outside to a plugin
     // (worker/kernel/inbound.ts), per plugin and client, before any key check.
-    { "name": "INBOUND_GATE", "namespace_id": "7803", "simple": { "limit": 120, "period": 60 } }
+    { "name": "INBOUND_GATE", "namespace_id": "7803", "simple": { "limit": 120, "period": 60 } },
+    // Issue #406: the front gates of OAuth registration and authorize for
+    // MCP clients (worker/kernel/mcp-oauth.ts), per client address, before
+    // anything is written to OAUTH_KV.
+    // 30 a minute per address and route; a registration counts 3, so 10.
+    { "name": "OAUTH_GATE", "namespace_id": "7804", "simple": { "limit": 30, "period": 60 } }
   ],
   // Issue #156: Cloudflare Email Service, the kernel's email channel
   // (worker/kernel/email-channel.ts). Off by default: Cloudflare's Wrangler

@@ -25,8 +25,9 @@ export interface KernelEnv {
   BACKUP_BUCKET?: R2Bucket;
   // Issue #406: the OAuth authorization server's state for MCP clients
   // that sign in with OAuth (mcp-oauth.ts): registered clients, codes,
-  // grants and tokens, kept by @cloudflare/workers-oauth-provider. Absent:
-  // OAuth is off and /mcp takes MCP tokens only.
+  // grants and tokens, kept by @cloudflare/workers-oauth-provider. The
+  // committed config always binds it; absent means a bad deploy: the OAuth
+  // routes answer 503 and log it, and /mcp takes MCP tokens only.
   OAUTH_KV?: KVNamespace;
   // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
   // VAULT_KEY: base64 of 32 random bytes, the AES-256-GCM key of the vault.
@@ -98,6 +99,10 @@ export interface KernelEnv {
   // Issue #341: the front gate of calls from outside (inbound.ts): 120 a
   // minute per plugin and client, before any key check or D1 read.
   INBOUND_GATE?: RateLimit;
+  // Issue #406: the front gate of OAuth registration and authorize
+  // (mcp-oauth.ts), per client address and route: 30 a minute, a
+  // registration counting 3 (so 10).
+  OAUTH_GATE?: RateLimit;
   // Issue #156: Cloudflare Email Service, the send_email binding (unrestricted:
   // any recipient once a sending domain is onboarded). Absent: no email
   // channel (outbound.ts). The sender is an Owner setting (email-channel.ts).
