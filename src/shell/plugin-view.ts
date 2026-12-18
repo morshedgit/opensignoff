@@ -7,7 +7,7 @@
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import { FOLD_HOSTS_OVER, errorBox, errorMessage, hostList, errorMessages, stateLabel, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";

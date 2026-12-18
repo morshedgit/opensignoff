@@ -38,9 +38,17 @@ const COUNTRY_SECOND_LEVELS = new Set(["co", "com", "org", "net", "gov", "edu", 
 
 // The domain a website belongs to: its last two labels, or its last three
 // when the ending is a two-letter country and the label before it is a
-// second level such as co. A leading "*." and a port are ignored.
+// second level such as co. A leading "*." and a port are ignored. An IP
+// address (IPv4 or IPv6) is its own group, never merged with another.
+//
+// This is a heuristic, not the public suffix list. A shared hosting suffix
+// (a cloud or pages domain) groups different customers under one line; the
+// fold still lists every address, so nothing is hidden.
 export function registrableDomain(host: string): string {
-  const bare = host.toLowerCase().replace(/^\*\./, "").replace(/:\d+$/, "");
+  const lower = host.toLowerCase();
+  if (lower.startsWith("[") || (lower.match(/:/g) ?? []).length > 1) return lower;
+  const bare = lower.replace(/^\*\./, "").replace(/:\d+$/, "");
+  if (bare.includes(":") || bare.includes("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(bare)) return bare;
   const labels = bare.split(".");
   if (labels.length <= 2) return bare;
   const keep = labels[labels.length - 1].length === 2 && COUNTRY_SECOND_LEVELS.has(labels[labels.length - 2]) ? 3 : 2;
