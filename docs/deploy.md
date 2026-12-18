@@ -313,3 +313,33 @@ Published pages are served by the business's own site, not by opensignoff's addr
 - Cost: every `404` the site answers for a `GET` or `HEAD` is one extra call to opensignoff (bots probing `/wp-login.php` included). A site that cares can answer its known-bad paths itself before the snippet runs.
 
 Verified locally by `scripts/site-snippet.test.ts` (a stand-in site wearing the real snippet, bound to a local opensignoff): the site's pages win, an unknown path falls through to a published page, `/_os/*` reaches opensignoff, no cookie crosses and `//` answers `404`. Not verified: the real binding, the Custom Domain and the checks in step 5 on Cloudflare.
+
+## 9. Sign-in providers (issue #375)
+
+Optional, after the first Owner exists. Sign-in providers are added in the app, not in config: Settings, Sign-in, then a preset (GitHub, Google, Microsoft) or another OpenID Connect or OAuth 2.0 provider. The client secret is pasted there once and kept encrypted in the vault (`VAULT_KEY` must be set); it never goes in `wrangler.jsonc`, a `.dev.vars` file or the repo. How it works: docs/kernel.md section 36.
+
+Each provider's callback address is the app host's own, shown in the form and in the provider list: `https://app.example.com/api/signin/<short name>/callback`, with the short name you give the provider (for example `github` or `google`). Use the app host the team signs in on (in embedded mode, the admin subdomain, docs/embed.md), and https.
+
+**A GitHub OAuth app.**
+
+1. On GitHub: Settings, Developer settings, OAuth Apps, New OAuth App (for an organisation: the organisation's Settings, Developer settings, OAuth Apps).
+2. Application name: your workspace's name. Homepage URL: `https://app.example.com`.
+3. Authorization callback URL: `https://app.example.com/api/signin/github/callback`.
+4. Register, copy the Client ID, and generate a client secret.
+5. In the app: Settings, Sign-in, GitHub. Keep the short name `github`, paste the Client ID and the secret, and add it.
+
+GitHub is plain OAuth 2.0, so the preset reads the account's id from `https://api.github.com/user` and its confirmed emails from `https://api.github.com/user/emails` (scopes `read:user user:email`). A person whose confirmed GitHub email is the one you invited signs in straight away; anyone else links GitHub from their Profile once.
+
+**A Google client.**
+
+1. In Google Cloud: pick or make a project, then Google Auth Platform (APIs and Services, OAuth consent screen): set it up with your app's name and, for a workspace of your own Google Workspace users, the Internal audience.
+2. Clients (Credentials), Create client (Create credentials, OAuth client ID), type Web application.
+3. Authorized redirect URIs: `https://app.example.com/api/signin/google/callback`.
+4. Create, then copy the Client ID and the client secret.
+5. In the app: Settings, Sign-in, Google. Keep the short name `google`, paste both, and add it.
+
+Google is OpenID Connect (issuer `https://accounts.google.com`) and says whether an email is confirmed, so invited people whose Google email is the one you invited sign in straight away.
+
+**Microsoft** (Entra ID): App registrations, New registration, platform Web, redirect URI `https://app.example.com/api/signin/microsoft/callback`; make a client secret under Certificates and secrets. In the preset, replace `TENANT-ID` in the issuer with the Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so each person links their Microsoft account from their Profile once.
+
+**After adding one.** Sign out and check the sign-in page shows its button. Turn off "Allow password sign-in" only after every Owner has linked a provider from their Profile; the app refuses it before that. If an Owner loses their provider account: "Recover with the setup token" on the sign-in page, with `SETUP_TOKEN`, sets a new password (which turns password sign-in back on) or links another account.
