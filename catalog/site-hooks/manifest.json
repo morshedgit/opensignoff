@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
@@ -25,7 +25,7 @@
     "emits": [
       {
         "type": "site-hooks.received",
-        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): the kernel emails no one because of it.",
+        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): the kernel emails no one because of it. data: values the site passed on.",
         "payloadSchema": {
           "type": "object",
           "required": [
@@ -55,7 +55,12 @@
         "readScopes": [
           "crm.contacts.read"
         ],
-        "contact": "contactId"
+        "contact": "contactId",
+        "data": {
+          "link": "url",
+          "code": "text",
+          "details": "text"
+        }
       }
     ],
     "subscribes": [
@@ -103,6 +108,15 @@
                 "nameField",
                 "phoneField",
                 "consentField"
+              ],
+              "open": false
+            },
+            {
+              "title": "Passed on with the event",
+              "fields": [
+                "linkField",
+                "codeField",
+                "detailsField"
               ],
               "open": false
             },
@@ -212,6 +226,27 @@
             "type": "text",
             "max": 50,
             "description": "The tick box's name. Empty means consent. Ticked is true, on, yes or 1."
+          },
+          {
+            "name": "linkField",
+            "title": "Personal link comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "Optional. The name your site sends a link prepared for this person under, such as download_url. Passed on with the event as data.link, for a triggered email's {{event.link}}. A link that is not an https:// (or http://) address is refused. Only for a hook called with a key."
+          },
+          {
+            "name": "codeField",
+            "title": "Code comes in as",
+            "type": "text",
+            "max": 50,
+            "description": "Optional. The name your site sends a code for this person under, such as order_id. Passed on as data.code (text, at most 1,000 characters). Only for a hook called with a key."
+          },
+          {
+            "name": "detailsField",
+            "title": "Details come in as",
+            "type": "text",
+            "max": 50,
+            "description": "Optional. The name your site sends details for this person under, such as booking_time. Passed on as data.details (text, at most 1,000 characters). Only for a hook called with a key."
           },
           {
             "name": "consentText",

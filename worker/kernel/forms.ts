@@ -22,6 +22,7 @@
 //      one typed in this post (issue #323). An email caused by the post goes
 //      only to that address (typedAddress below).
 // No plugin code runs on a public request.
+import { formValues } from "../../contract/v0/event-data.ts";
 import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
 import { contactFieldProblem } from "../../contract/v0/validate.ts";
 import { insertTickedBox } from "./consent.ts";
@@ -471,7 +472,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
     await keepValues(env as KernelEnv, page.plugin, page.form.keep ?? [], who.contactId, answers, query, postCause);
     // To every subscriber holding forms.read and crm.contacts.read, and to the
     // page's plugin with gate.publish alone (events.ts: caused_by names it).
-    const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped }, page.plugin, null, undefined, undefined, postId);
+    const sent = await emitEvent(env as KernelEnv, "core", FORM_SENT_EVENT, { contactId: who.contactId, path, answers, context, emailTyped, data: formValues(answers) }, page.plugin, null, undefined, undefined, postId);
     // The per-contact event record (issue #307): a flow's conditions read it.
     await recordContactEvent(env as KernelEnv, { contactId: who.contactId, type: FORM_SENT_EVENT, eventId: sent.eventId });
     if (wantsJson) {

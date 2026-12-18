@@ -7,7 +7,17 @@ There are two kinds of message, both under Operations:
 - **Triggered email**: goes to a person when something happens to them. The trigger is one of: a tag is added to the contact (`{"event": "crm.contact.tagged", "filter": "booked"}`), the contact is added, a contact detail changes (for example their personal link is set: `{"event": "crm.contact.field_changed", "filter": "transactional-email.link"}`), they send a form on your site (`{"event": "form.sent", "filter": "/sign-up"}`), or the Site hooks plugin reports them (`{"event": "site-hooks.received", "filter": {"hook": "booking"}}`).
 - **Email to a list**: goes to the people you choose, a list of contacts or a search such as `{"tags": ["booked"]}`, fixed when you ask for approval. Send now mails 50 at a time.
 
-Each person gets a message once, however often the trigger fires for them. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
+A triggered email goes once each time its trigger fires for a person: each tag added, form sent or hook call sends its own email, and the same event delivered twice sends one. An email to a list goes to each person once. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
+
+## Values from the event (1.1)
+
+A triggered email can also use a value that comes with the event that sends it: `{{event.<name>}}`. A Site hooks hook can pass on a link, a code and details the site sends for the person (`{{event.link}}`, `{{event.code}}`, `{{event.details}}`), and a form sent on your site carries each answer by its name (`{{event.company}}`, as text). So a site that prepares a link for someone, even days later, calls its hook with their email and the link, and the person gets their own link.
+
+- Each value has a type its event declares: text, a web address or a number. Only a web address value may be a link's or an image's address (`<a href="{{event.link}}">`); text is never made a link, in the HTML made from the text either. Every value is escaped.
+- Asking for approval refuses a name the trigger's event does not carry, and text used as a link's address. The samples on the approval card list the values the message uses, with example values in their place.
+- An event that does not carry a value the message needs (and no fallback, such as `{{event.code|none}}`) holds the email for that person; the People list says why, and the next event for them tries again.
+- The values come from whoever caused the event (your website, or a visitor who sent a form), not from the contact, and are not kept on the contact.
+- Each hook call sends its own email: a second call with a new link for the same person sends them the new link.
 
 ## What transactional means here
 

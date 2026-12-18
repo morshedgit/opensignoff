@@ -463,7 +463,15 @@ export interface TriggerCatalogueEntry {
   readonly label: string;
   readonly fields: readonly { readonly name: string; readonly type: "string" | "number" | "boolean" }[];
   readonly emitter: string;
+  // Added since 0.7 (issue #416): the named values the event carries in its
+  // payload's `data`, name to type, checked by the kernel at the emit; "*"
+  // stands for any name (form.sent's answers, all text). Absent when the
+  // event carries none.
+  readonly data?: Readonly<Record<string, EventValueType>>;
 }
+// Issue #416: the type of a value an event carries in its payload's `data`:
+// text, a web address (http or https only), or a number.
+export type EventValueType = "text" | "url" | "number";
 
 export interface GateSend {
   ask(request: { readonly item: string }): Promise<ApprovalTicket>;
