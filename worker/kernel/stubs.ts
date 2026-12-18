@@ -267,7 +267,7 @@ async function installedManifest(env: KernelEnv, plugin: string): Promise<Manife
 // payloadSchema (without `data`), then the declared values in `data` (issue
 // #416). An event that declares no data carries none.
 export function checkEmitPayload(props: Pick<StubProps, "emitSchemas" | "emitData">, type: string, payload: JsonObject): void {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error(`the payload of ${type} must be an object`);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error(`${type}: payload must be an object`);
   const { data, ...rest } = payload;
   const schema = props.emitSchemas[type];
   if (schema !== undefined) {

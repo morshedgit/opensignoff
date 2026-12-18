@@ -12,7 +12,7 @@
 // list; for a trigger it guarantees once per event, so the plugin's own
 // `deliveries` table keeps it to once per person.
 // Nothing is saved on an item after it is asked for: a save ends its approval.
-// 1.1 (issue #416): a triggered email may also use the values its triggering
+// 1.1 (issue 416): a triggered email may also use the values its triggering
 // event carries (the event's `data`, declared by its emitter with a type
 // each and checked by the kernel at the emit): {{event.<name>}}, such as the
 // link a website hook passed on. Only a web address value may be a link's

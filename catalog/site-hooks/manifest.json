@@ -232,7 +232,7 @@
             "title": "Personal link comes in as",
             "type": "text",
             "max": 50,
-            "description": "Optional. The name your site sends a link prepared for this person under, such as download_url. It is passed on with the event as data.link, for a triggered email's {{event.link}}. A call whose link is not a web address starting with https:// (or http://) is refused. Only for a hook called with a key."
+            "description": "Optional. The name your site sends a link prepared for this person under, such as download_url. Passed on with the event as data.link, for a triggered email's {{event.link}}. A link that is not an https:// (or http://) address is refused. Only for a hook called with a key."
           },
           {
             "name": "codeField",
