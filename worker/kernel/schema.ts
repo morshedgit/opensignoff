@@ -37,7 +37,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
       `CREATE TABLE sessions (
         token_hash TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users (id),
+        user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL
       )`,
@@ -58,7 +58,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       // decide through it (mcp-approve.ts). Off unless an Owner turns it on.
       `CREATE TABLE mcp_tokens (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users (id),
+        user_id TEXT NOT NULL,
         token_hash TEXT NOT NULL UNIQUE,
         label TEXT NOT NULL,
         created_by TEXT NOT NULL,
@@ -327,7 +327,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       // In-app notifications to workspace users (core.notify team).
       `CREATE TABLE notifications (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users (id),
+        user_id TEXT NOT NULL,
         source TEXT NOT NULL,
         title TEXT NOT NULL,
         body TEXT NOT NULL,
@@ -1057,6 +1057,64 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         UNIQUE (approval_id, event_id, address)
       )`,
       `CREATE INDEX team_sends_item ON team_sends (item_id, created_at)`,
+    ],
+  },
+  {
+    // Issue #375: sign-in with outside providers (signin.ts, docs/kernel.md
+    // section 36).
+    // - users.joined_at: when the person first had a way to sign in (set a
+    //   password or linked a provider). NULL while invited. Everyone with a
+    //   password today has joined.
+    // - signin_providers: the providers an Owner added, each as data (an
+    //   OpenID Connect issuer, or OAuth 2.0 addresses and a field map). The
+    //   client secret is in the vault, never here.
+    // - user_logins: a person's linked provider account, by the provider's
+    //   stable subject id. One account per provider and person, and one
+    //   person per account.
+    // - signin_flows: a sign-in on its way through a provider (state, nonce,
+    //   PKCE verifier and what it is for), found by the hash of the random
+    //   id in the browser's short-lived cookie, used once.
+    // - signin_settings: whether password sign-in is allowed.
+    name: "0059_signin_providers",
+    statements: [
+      `ALTER TABLE users ADD COLUMN joined_at TEXT`,
+      `UPDATE users SET joined_at = created_at WHERE pw_hash IS NOT NULL`,
+      `CREATE TABLE signin_providers (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        config TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
+      `CREATE TABLE user_logins (
+        provider_id TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        email TEXT,
+        linked_at TEXT NOT NULL,
+        PRIMARY KEY (provider_id, subject),
+        UNIQUE (user_id, provider_id)
+      )`,
+      `CREATE TABLE signin_flows (
+        id_hash TEXT PRIMARY KEY,
+        provider_id TEXT NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('signin', 'link', 'invite', 'recover')),
+        state TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        verifier TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        user_id TEXT,
+        expires_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX signin_flows_expires ON signin_flows (expires_at)`,
+      `CREATE TABLE signin_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        passwords INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      )`,
     ],
   },
 ];

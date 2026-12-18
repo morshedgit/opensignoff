@@ -461,7 +461,7 @@ export async function roleHolders(env: KernelEnv, roles: readonly TeamRole[]): P
   if (roles.length === 0) return [];
   const db = await database(env);
   return (await db
-    .prepare("SELECT id, role, name, email FROM users WHERE role IN (SELECT value FROM json_each(?)) AND pw_hash IS NOT NULL AND disabled_at IS NULL ORDER BY role, created_at, id")
+    .prepare("SELECT id, role, name, email FROM users WHERE role IN (SELECT value FROM json_each(?)) AND joined_at IS NOT NULL AND disabled_at IS NULL ORDER BY role, created_at, id")
     .bind(JSON.stringify(roles))
     .all<{ id: string; role: TeamRole; name: string; email: string }>()).results;
 }

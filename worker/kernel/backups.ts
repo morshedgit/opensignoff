@@ -58,7 +58,7 @@ import {
 } from "./backup-format.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { derivedKey } from "./forms.ts";
-import { listUsers } from "./identity.ts";
+import { dropLoginsExcept, listUsers, moveLogins } from "./identity.ts";
 import { installedPlugins } from "./registry.ts";
 import { database, KERNEL_MIGRATIONS } from "./schema.ts";
 import type { SupervisorState } from "./supervisor.ts";
@@ -130,6 +130,10 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
   mcp_tokens: "MCP tokens: each person makes a new one",
   sessions: "sign-in sessions: everyone signs in again",
   login_attempts: "rate counters",
+  signin_providers: "sign-in providers: their client secrets are in the vault, so an Owner adds them again",
+  signin_settings: "this deploy's own sign-in settings",
+  user_logins: "links to sign-in providers: each person links again (the restoring Owner keeps theirs)",
+  signin_flows: "sign-ins on their way through a provider",
   form_counters: "rate counters",
   send_counters: "rate counters",
   inbound_answers: "a 24-hour cache of answers to repeated calls",
@@ -1496,6 +1500,7 @@ async function restoreStep(w: Work): Promise<void> {
       db.prepare("DELETE FROM mcp_tokens WHERE user_id <> ?").bind(keepId),
       db.prepare("DELETE FROM notifications"),
       db.prepare("DELETE FROM login_attempts"),
+      dropLoginsExcept(db, keepId),
       db.prepare("DELETE FROM users WHERE id <> ?").bind(keepId),
       await saveStatement(w),
     ]);
@@ -1541,7 +1546,7 @@ async function restoreStep(w: Work): Promise<void> {
 }
 
 // The columns of a user that a backup leaves out: a password, and an invite.
-const USER_SECRETS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at"];
+const USER_SECRETS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at", "joined_at"];
 function stripUser(cols: string[], row: Cell[]): Cell[] {
   return row.map((c, i) => (USER_SECRETS.includes(cols[i]) ? null : c)) as Cell[];
 }
@@ -1575,14 +1580,15 @@ async function keepLogin(w: Work, db: D1Database, cols: string[], rows: Cell[][]
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(k.id),
     db.prepare("DELETE FROM mcp_tokens WHERE user_id = ?").bind(k.id),
     db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(k.id),
+    moveLogins(db, k.id, String(rows[at][cols.indexOf("id")])),
     db.prepare("DELETE FROM users WHERE id = ?").bind(k.id),
   ];
 }
 
-// The people to invite again after a restore (they have no password).
+// The people to invite again after a restore (they have no way to sign in).
 async function reinviteList(env: KernelEnv): Promise<{ id: string; name: string; email: string; role: string }[]> {
   const db = await database(env);
-  return (await db.prepare("SELECT id, name, email, role FROM users WHERE pw_hash IS NULL AND disabled_at IS NULL ORDER BY name").all<{ id: string; name: string; email: string; role: string }>()).results;
+  return (await db.prepare("SELECT id, name, email, role FROM users WHERE joined_at IS NULL AND disabled_at IS NULL ORDER BY name").all<{ id: string; name: string; email: string; role: string }>()).results;
 }
 
 // The first statement of a batch that writes a run's state: it fails (and

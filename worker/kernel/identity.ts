@@ -17,10 +17,10 @@ import { sha256 } from "./env.ts";
 export type Role = "owner" | "marketer" | "staff";
 export const ROLES: readonly Role[] = ["owner", "marketer", "staff"];
 
-// active: has a password and is not disabled. disabled: an Owner turned the
-// account off (disableUser); it cannot sign in, and its sessions and MCP
-// tokens no longer work. A user who is neither is invited and has not set a
-// password yet.
+// active: has joined (set a password or linked a sign-in provider, issue
+// #375) and is not disabled. disabled: an Owner turned the account off
+// (disableUser); it cannot sign in, and its sessions and MCP tokens no longer
+// work. A user who is neither is invited and has not joined yet.
 export type User = { id: string; email: string; name: string; role: Role; createdAt: string; active: boolean; disabled: boolean };
 
 // PBKDF2-SHA256. 100,000 iterations is the most the deployed Workers runtime
@@ -99,6 +99,7 @@ type UserRow = {
   pw_algorithm: string | null;
   created_at: string;
   disabled_at: string | null;
+  joined_at: string | null;
 };
 
 const toUser = (r: UserRow): User => ({
@@ -107,7 +108,7 @@ const toUser = (r: UserRow): User => ({
   name: r.name,
   role: r.role,
   createdAt: r.created_at,
-  active: r.pw_hash !== null && r.disabled_at === null,
+  active: r.joined_at !== null && r.disabled_at === null,
   disabled: r.disabled_at !== null,
 });
 
@@ -129,9 +130,20 @@ export async function listUsers(env: KernelEnv, filter: { roles?: readonly Role[
 }
 
 export type Refused = { ok: false; status: 400 | 401 | 403 | 404 | 409 | 429 | 503; code: string; message: string; retryAfter?: number };
-const refuse = (status: Refused["status"], code: string, message: string): Refused => ({ ok: false, status, code, message });
+export const refuse = (status: Refused["status"], code: string, message: string): Refused => ({ ok: false, status, code, message });
 
-async function storePassword(password: string) {
+// Issue #375: whether password sign-in is allowed (an Owner's switch, on
+// unless turned off; signin.ts changes it). Off: a password sign-in and an
+// invite accepted with a password are refused; providers still work, and
+// SETUP_TOKEN recovery turns it back on.
+export async function passwordsAllowed(env: KernelEnv): Promise<boolean> {
+  const db = await database(env);
+  const row = await db.prepare("SELECT passwords FROM signin_settings WHERE id = 1").first<{ passwords: number }>();
+  return row ? row.passwords === 1 : true;
+}
+const PASSWORDS_OFF = refuse(403, "auth.passwords_off", "Password sign-in is turned off for this workspace. Use a sign-in provider.");
+
+export async function storePassword(password: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
   return { pw_hash: b64(hash), pw_salt: b64(salt), pw_iterations: PBKDF2_ITERATIONS, pw_algorithm: PW_ALGORITHM };
@@ -155,9 +167,9 @@ export async function setupOwner(env: KernelEnv, input: { token?: unknown; email
   // at once cannot both create an Owner.
   const res = await db
     .prepare(
-      "INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, pw_algorithm, created_at) SELECT ?, ?, ?, 'owner', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
+      "INSERT INTO users (id, email, name, role, pw_hash, pw_salt, pw_iterations, pw_algorithm, created_at, joined_at) SELECT ?, ?, ?, 'owner', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
     )
-    .bind(id, email, input.name.trim(), stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, now)
+    .bind(id, email, input.name.trim(), stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, now, now)
     .run();
   if (res.meta.changes !== 1) return refuse(409, "setup.done", "This workspace already has an owner.");
   return { ok: true, user: (await getUser(env, id))! };
@@ -190,11 +202,12 @@ export async function acceptInvite(env: KernelEnv, input: { token?: unknown; pas
   if (typeof input.token !== "string" || input.token === "") return refuse(400, "input.invalid", "token is required.");
   const pw = passwordProblem(input.password);
   if (pw) return refuse(400, "input.invalid", pw);
+  if (!(await passwordsAllowed(env))) return PASSWORDS_OFF;
   const db = await database(env);
   const tokenHash = await sha256(input.token);
   // Check the token before the KDF, so a made-up token costs no PBKDF2 run.
   const found = await db
-    .prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL AND disabled_at IS NULL")
+    .prepare("SELECT id FROM users WHERE invite_hash = ? AND invite_expires_at > ? AND joined_at IS NULL AND disabled_at IS NULL")
     .bind(tokenHash, new Date().toISOString())
     .first<{ id: string }>();
   if (!found) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
@@ -203,9 +216,9 @@ export async function acceptInvite(env: KernelEnv, input: { token?: unknown; pas
   // and only before it expires, even if two requests race.
   const row = await db
     .prepare(
-      "UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ?, invite_hash = NULL, invite_expires_at = NULL WHERE invite_hash = ? AND invite_expires_at > ? AND pw_hash IS NULL AND disabled_at IS NULL RETURNING *",
+      "UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iterations = ?, pw_algorithm = ?, invite_hash = NULL, invite_expires_at = NULL, joined_at = ? WHERE invite_hash = ? AND invite_expires_at > ? AND joined_at IS NULL AND disabled_at IS NULL RETURNING *",
     )
-    .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, tokenHash, new Date().toISOString())
+    .bind(stored.pw_hash, stored.pw_salt, stored.pw_iterations, stored.pw_algorithm, new Date().toISOString(), tokenHash, new Date().toISOString())
     .first<UserRow>();
   if (!row) return refuse(403, "invite.invalid", "The invite is not valid or has expired.");
   return { ok: true, user: toUser(row) };
@@ -220,7 +233,7 @@ export async function reissueInvite(env: KernelEnv, userId: string): Promise<{ o
   const token = randomToken();
   const expiresAt = new Date(Date.now() + INVITE_HOURS * 3600_000).toISOString();
   const row = await db
-    .prepare("UPDATE users SET invite_hash = ?, invite_expires_at = ? WHERE id = ? AND pw_hash IS NULL AND disabled_at IS NULL RETURNING *")
+    .prepare("UPDATE users SET invite_hash = ?, invite_expires_at = ? WHERE id = ? AND joined_at IS NULL AND disabled_at IS NULL RETURNING *")
     .bind(await sha256(token), expiresAt, userId)
     .first<UserRow>();
   if (!row) return refuse(404, "invite.unknown", "No pending invite for this user.");
@@ -266,14 +279,16 @@ const tooMany = (retryAfter: number): Refused => ({
   retryAfter,
 });
 
-export async function checkLogin(env: KernelEnv, input: { email?: unknown; password?: unknown }, from: { ip?: string | null } = {}): Promise<{ ok: true; user: User } | Refused> {
-  const email = normalizeEmail(input.email);
-  const password = typeof input.password === "string" && input.password.length <= PASSWORD_MAX ? input.password : "";
+// One sign-in attempt under the login limits, recorded before any work (the
+// rules above checkLogin). `succeeded` removes what a successful attempt
+// recorded, so only failures count. Used by a password sign-in, a provider's
+// callback and SETUP_TOKEN recovery (issue #375).
+export type Attempted = { ok: true; succeeded: () => Promise<void> };
+export async function beginAttempt(env: KernelEnv, from: { ip?: string | null; email?: string | null }): Promise<Attempted | Refused> {
   const db = await database(env);
   const now = Date.now();
-
   const ipKey = from.ip ? `ip:${await sha256(from.ip)}` : null;
-  const emailKey = email ? `email:${await sha256(email)}` : null;
+  const emailKey = from.email ? `email:${await sha256(from.email)}` : null;
   // The email key first, then the IP key. A refused attempt is not recorded
   // under either key: an email already blocked refuses before the IP row is
   // written, and an IP refusal removes the email row just written. So retries
@@ -294,6 +309,24 @@ export async function checkLogin(env: KernelEnv, input: { email?: unknown; passw
     }
     ipAttempt = a.id;
   }
+  return {
+    ok: true,
+    succeeded: async () => {
+      if (emailKey) await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(emailKey).run();
+      if (ipAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(ipAttempt).run();
+    },
+  };
+}
+
+export async function checkLogin(env: KernelEnv, input: { email?: unknown; password?: unknown }, from: { ip?: string | null } = {}): Promise<{ ok: true; user: User } | Refused> {
+  // Turned off: refused before anything is counted or hashed, the same for
+  // every email, so it says nothing about who has an account.
+  if (!(await passwordsAllowed(env))) return PASSWORDS_OFF;
+  const email = normalizeEmail(input.email);
+  const password = typeof input.password === "string" && input.password.length <= PASSWORD_MAX ? input.password : "";
+  const db = await database(env);
+  const attempt = await beginAttempt(env, { ip: from.ip, email });
+  if (!attempt.ok) return attempt;
 
   const failed = refuse(401, "auth.failed", "The email or password is not correct.");
   const row = email ? await db.prepare("SELECT * FROM users WHERE email = ?").bind(email).first<UserRow>() : null;
@@ -315,8 +348,7 @@ export async function checkLogin(env: KernelEnv, input: { email?: unknown; passw
   }
 
   // Signed in: these attempts were not failures.
-  if (emailKey) await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(emailKey).run();
-  if (ipAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(ipAttempt).run();
+  await attempt.succeeded();
 
   // Rehash with today's parameters and a fresh salt. Only if the stored hash
   // is still the one just checked, so a password set meanwhile is kept.
@@ -349,8 +381,8 @@ export async function disableUser(
     .prepare(
       `UPDATE users SET disabled_at = ?, disabled_by = ?, invite_hash = NULL, invite_expires_at = NULL
        WHERE id = ? AND disabled_at IS NULL
-         AND (role <> 'owner' OR pw_hash IS NULL
-              OR EXISTS (SELECT 1 FROM users o WHERE o.id <> users.id AND o.role = 'owner' AND o.pw_hash IS NOT NULL AND o.disabled_at IS NULL))
+         AND (role <> 'owner' OR joined_at IS NULL
+              OR EXISTS (SELECT 1 FROM users o WHERE o.id <> users.id AND o.role = 'owner' AND o.joined_at IS NOT NULL AND o.disabled_at IS NULL))
        RETURNING *`,
     )
     .bind(now, actor.id, targetId)
@@ -401,8 +433,16 @@ export async function purgeExpired(env: KernelEnv, at: Date = new Date(), limit 
     .prepare("DELETE FROM login_attempts WHERE id IN (SELECT id FROM login_attempts WHERE at <= ? LIMIT ?)")
     .bind(new Date(at.getTime() - WINDOW_MS).toISOString(), limit)
     .run();
+  // Provider sign-ins started and never finished (issue #375).
+  await db.prepare("DELETE FROM signin_flows WHERE id_hash IN (SELECT id_hash FROM signin_flows WHERE expires_at <= ? LIMIT ?)").bind(at.toISOString(), limit).run();
   return { sessions: sessions.meta.changes, loginAttempts: attempts.meta.changes };
 }
+
+// A restore (backups.ts) keeps the restoring Owner's sign-in: their linked
+// provider accounts (issue #375) move to the backup's account with their
+// email, and everyone else's are dropped, as their sessions are.
+export const moveLogins = (db: D1Database, from: string, to: string) => db.prepare("UPDATE user_logins SET user_id = ? WHERE user_id = ?").bind(to, from);
+export const dropLoginsExcept = (db: D1Database, keep: string) => db.prepare("DELETE FROM user_logins WHERE user_id <> ?").bind(keep);
 
 // Inserts only while the user is not disabled, in the same statement, so a
 // sign-in that passed its check before a disable cannot add a session after
@@ -423,7 +463,7 @@ export async function createSession(env: KernelEnv, userId: string): Promise<{ t
 export async function sessionUser(env: KernelEnv, token: string): Promise<User | null> {
   const db = await database(env);
   const row = await db
-    .prepare("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.pw_hash IS NOT NULL AND u.disabled_at IS NULL")
+    .prepare("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.joined_at IS NOT NULL AND u.disabled_at IS NULL")
     .bind(await sha256(token), new Date().toISOString())
     .first<UserRow>();
   return row ? toUser(row) : null;
