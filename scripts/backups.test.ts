@@ -954,6 +954,12 @@ describe("backups", () => {
     assert.equal((await D.get(`/contacts/${extra.body.contact.id}`, me)).status, 200, "nothing removed");
     const warned = (await D.get("/notifications", me)).body.notifications as { body: string }[];
     assert.ok(warned.some((n) => n.body.includes("The restore over this workspace did not start, and nothing was removed")), JSON.stringify(warned));
+    const noKeys = async () => {
+      for (const r of (await dst.get("/test/backups/rows/backup_runs")).body.rows as { id: string; state: string; cursor: string }[]) {
+        if (r.state !== "running") assert.ok(!/"key"/.test(r.cursor), `run ${r.id} keeps a key in its cursor`);
+      }
+    };
+    await noKeys();
 
     // The run started is the safety backup, sealed for the key typed (this
     // deploy has no backup key of its own).
@@ -997,6 +1003,7 @@ describe("backups", () => {
     // The withdrawal made here after the backup was put back: still
     // unsubscribed, not sendable; the backup's express consent is there too.
     assert.deepEqual(done.report.reapplied, { withdrawals: 1, withoutContact: 0, deletions: 0 });
+    await noKeys();
     const consent = await consentNow();
     assert.equal(consent.valid, false, JSON.stringify(consent));
     assert.equal(consent.status, "withdrawn");
@@ -1017,7 +1024,9 @@ describe("backups", () => {
     // Retention keeps the safety backup for 30 days, whatever it says.
     assert.equal((await D.post("/backups/key", {}, me)).status, 200);
     assert.equal((await D.post("/backups/settings", { keepDaily: 1, keepWeekly: 0, keepMonthly: 0, keepYearly: 0 }, me)).status, 200);
-    const later = await startAndDrive(dst, D, me, "/backups/run", {});
+    // Self-checked, so it is the newest good backup and only the hold keeps
+    // the safety backup.
+    const later = await startAndDrive(dst, D, me, "/backups/run", { selfCheck: true });
     assert.equal(later.state, "done", JSON.stringify(later));
     const keptNow = (await D.get("/backups", me)).body.backups.map((b: { id: string }) => b.id);
     assert.ok(keptNow.includes(safety), `the safety backup is kept (${keptNow.join(", ")})`);

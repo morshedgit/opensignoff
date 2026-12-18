@@ -713,7 +713,7 @@ type Cursor = {
   // The load's own check (its differences), made before the stop records
   // are put back; and what putting them back did.
   diff?: string[];
-  reapplied?: { withdrawals: string[]; withoutContact: number; deletions: string[] };
+  reapplied?: { withdrawals: { table: string; id: string }[]; withoutContact: number; deletions: string[] };
   // A restore: the D1 tables (but users) that held rows before the load,
   // and the tickets here then, by id. A row here keeps its place: the
   // backup's row with the same key is left out of the load and the check.
@@ -1089,6 +1089,10 @@ export async function saveForTest(env: KernelEnv, runId: string, lease: string):
 
 async function finish(w: Work, report: unknown): Promise<void> {
   w.cursor.stage = "done";
+  // Issue #400: the data keys a safety backup and a restore over carry go
+  // with the run, as its own key does.
+  delete w.cursor.then;
+  delete w.cursor.undo;
   const db = await database(w.env);
   const r = await db
     .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
@@ -1115,7 +1119,7 @@ async function fail(w: Work, error: string): Promise<void> {
 async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boolean> {
   const db = await database(env);
   const ended = await db
-    .prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'")
+    .prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, cursor = json_remove(cursor, '$.then', '$.undo'), error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'")
     .bind(error.slice(0, 1000), new Date().toISOString(), new Date().toISOString(), row.id)
     .run();
   if (!ended.meta.changes) return false;
@@ -1753,7 +1757,7 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   const r = w.cursor.reapplied;
   if (r) {
     const db = await database(env);
-    for (const id of r.withdrawals) if (!(await db.prepare("SELECT 1 AS x FROM contact_consents WHERE id = ? AND basis = 'withdrawn'").bind(id).first())) diff.push(`a withdrawal of consent recorded here after the backup (${id}) was not put back`);
+    for (const x of r.withdrawals) if (!(await db.prepare(`SELECT 1 AS x FROM ${quote(x.table)} WHERE id = ?`).bind(x.id).first())) diff.push(`a stop record made here after the backup (${x.table} ${x.id}) was not put back`);
     for (const id of r.deletions) if (await db.prepare("SELECT 1 AS x FROM contacts WHERE id = ?").bind(id).first()) diff.push(`a contact deleted on request here after the backup (${id}) is still here`);
   }
   const ok = diff.length === 0;
@@ -1813,7 +1817,7 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
             continue;
           }
           statements.push(db.prepare(`INSERT INTO ${quote(table)} (${header.cols.map(quote).join(", ")}) VALUES (${header.cols.map(() => "?").join(", ")})`).bind(...r.map(valueOf)));
-          c.reapplied.withdrawals.push(String(valueOf(r[id])));
+          c.reapplied.withdrawals.push({ table, id: String(valueOf(r[id])) });
         }
       }
       if (past) Object.assign(c, { t: 1, i: 0, after: 0 });
