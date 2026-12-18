@@ -26,6 +26,56 @@ export function errorMessages(err: unknown): string[] {
   return [err instanceof Error ? err.message : String(err)];
 }
 
+// Issue #376: a plugin that talks to one service in many regions lists many
+// near-identical websites. A list of more than this many is folded into one
+// line per domain; a shorter one stays a plain list.
+export const FOLD_HOSTS_OVER = 3;
+
+// Second-to-last labels that sit under a two-letter country ending, so
+// "a.co.uk" belongs to "a.co.uk" and not to "co.uk". A rule, not a list of
+// providers.
+const COUNTRY_SECOND_LEVELS = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "or", "ne", "go"]);
+
+// The domain a website belongs to: its last two labels, or its last three
+// when the ending is a two-letter country and the label before it is a
+// second level such as co. A leading "*." and a port are ignored.
+export function registrableDomain(host: string): string {
+  const bare = host.toLowerCase().replace(/^\*\./, "").replace(/:\d+$/, "");
+  const labels = bare.split(".");
+  if (labels.length <= 2) return bare;
+  const keep = labels[labels.length - 1].length === 2 && COUNTRY_SECOND_LEVELS.has(labels[labels.length - 2]) ? 3 : 2;
+  return labels.slice(-keep).join(".");
+}
+
+// Websites grouped by domain, in the order each domain first appears. Every
+// address is kept exactly as given.
+export function groupHosts(hosts: readonly string[]): { domain: string; hosts: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const host of hosts) {
+    const d = registrableDomain(host);
+    groups.set(d, [...(groups.get(d) ?? []), host]);
+  }
+  return [...groups].map(([domain, list]) => ({ domain, hosts: list }));
+}
+
+// The websites a plugin can reach. A few stay a plain list. More are folded
+// to one line per domain with a count, and the exact addresses sit in a
+// fold. A domain with a new address (isNew) is open, so a new address is
+// never hidden.
+export function hostList(hosts: readonly string[], isNew: (host: string) => boolean = () => false): VNode {
+  const item = (host: string) => h("li", {}, h("code", {}, host), isNew(host) ? h("span", { class: "badge state-pending" }, " new") : null);
+  if (hosts.length <= FOLD_HOSTS_OVER) return h("ul", {}, hosts.map(item));
+  return h(
+    "ul",
+    {},
+    groupHosts(hosts).map((g) =>
+      g.hosts.length === 1
+        ? item(g.hosts[0])
+        : h("li", {}, h("details", { open: g.hosts.some(isNew) }, h("summary", {}, h("code", {}, g.domain), `, ${g.hosts.length} addresses`), h("ul", {}, g.hosts.map(item)))),
+    ),
+  );
+}
+
 export function stateLabel(state: string): string {
   return { pending: "Waiting", approved: "Approved", rejected: "Rejected", changes_requested: "Changes requested", expired: "Expired", withdrawn: "Withdrawn" }[state] ?? state;
 }

@@ -44,7 +44,7 @@ import { ANY_TRIGGER_TEXT, CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, 
 import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
 import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, InternalItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
-import { errorBox, errorMessage, stateLabel } from "./common.ts";
+import { errorBox, errorMessage, hostList, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
 import { filesProblem, filesView } from "./files-view.ts";
 import { contractMismatch } from "./contract-check.ts";
@@ -2028,7 +2028,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
       h(
         "section",
         { class: "consent" },
-        hosts.length ? [h("h3", {}, "Websites it can reach"), h("ul", {}, hosts.map((host) => h("li", {}, h("code", {}, host), c.addedHosts.includes(host) && installed ? h("span", { class: "badge state-pending" }, " new") : null)))] : null,
+        hosts.length ? [h("h3", {}, "Websites it can reach"), hostList(hosts, (host) => c.addedHosts.includes(host) && installed)] : null,
         creds.length
           ? [
               h("h3", {}, "Keys you connect"),

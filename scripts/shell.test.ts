@@ -26,6 +26,7 @@ import { cachedClient, ClientCache } from "../src/shell/cache.ts";
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
 import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
+import { groupHosts, registrableDomain } from "../src/shell/common.ts";
 import { findAll, h, hOn, isPreviewPath, previewFrame, safeUrl, textContent, withMode, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { openPalette, paletteKey, paletteView, typePalette, type PaletteItem, type PaletteState } from "../src/shell/palette.ts";
 import { SCOPES } from "../contract/v0/validate.ts";
