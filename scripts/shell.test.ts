@@ -2994,12 +2994,12 @@ describe("sidebar and Home (issue #154)", () => {
   test("the sections: Home, Contacts, Media, Approvals, one entry per kind from the store, Plugins and Settings by role; kind text is text", async () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
-    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/media", "#/approvals", "#/activity", "#/store/event-checkin.session", "#/plugins", "#/settings/business"]);
+    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/media", "#/approvals", "#/activity", "#/store/event-checkin.session", "#/plugins", "#/settings/business", "#/profile"]);
     assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Media", "Approvals", "Activity", "Plugins", "Settings"]);
     // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
     assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
     const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
-    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/backups"]);
+    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups"]);
     assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
     // The kind's name is text; its plugin is named only in the tooltip (issue #280).
@@ -3299,7 +3299,7 @@ describe("sidebar and Home (issue #154)", () => {
     const { kernel, shell } = await marketing();
     const page = await shell.render(parseHash("#/settings/plugin/audiences/setup"));
     const tabs = byId(page, "settings-tabs");
-    assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/tokens", "#/settings/backups", "#/settings/plugin/audiences/setup"]);
+    assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups", "#/settings/plugin/audiences/setup"]);
     // The plugin's tabs sit apart, under Plugins, each with its plugin's icon
     // and named as the plugin's: a plugin cannot pass for the app's own tab.
     const group = byId(tabs, "settings-plugin-tabs");
