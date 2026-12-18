@@ -37,6 +37,8 @@ const PASS: ReadonlySet<string> = new Set([
   "kernelContract",
   "listUsers",
   "listMcpTokens",
+  "listMcpGrants",
+  "oauthConsent",
   "signinOptions",
   "mySignin",
   "signinSettings",

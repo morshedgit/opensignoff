@@ -96,7 +96,8 @@ import {
 import { parseSigV4Credential } from "./sigv4.ts";
 import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
-import { createMcpToken, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
+import { createMcpToken, listMcpGrants, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
+import { ConsentError, consentFacts, decideConsent, endOAuthGrant } from "./mcp-oauth.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { DECLARED_TEXT, listSenders, requestSender, SenderInputError, sendersFor } from "./senders.ts";
 import { resolveChannel } from "./outbound.ts";
@@ -2019,8 +2020,53 @@ route("POST", "/mcp/tokens", OWNER, async (c) => {
 });
 
 route("POST", "/mcp/tokens/:id/revoke", OWNER, async (c) => {
-  const ok = await revokeMcpToken(c.env, c.req.param("id")!);
-  return ok ? c.json({ ok: true }) : apiError(404, "token.unknown", "No active token with this id.");
+  const row = await revokeMcpToken(c.env, c.req.param("id")!);
+  if (!row) return apiError(404, "token.unknown", "No active token with this id.");
+  await endOAuthGrant(c.env, c.req.raw, row);
+  return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// OAuth sign-in for MCP clients (issue #406, mcp-oauth.ts, docs/mcp.md
+// section 2). Any role may let an AI app act as themselves, with their own
+// role and never more. The consent page is the shell's (#/authorize/<handle>);
+// the user is the session's, never the request's.
+// ---------------------------------------------------------------------------
+
+// What the consent page shows: the client, where access goes, and who is
+// signed in with which role.
+route("GET", "/oauth/consent/:handle", ANY_ROLE, async (c) => {
+  const facts = await consentFacts(c.env, c.req.param("handle")!, c.get("user"));
+  return facts ? c.json(facts) : apiError(404, "consent.unknown", "This sign-in request expired or was already used. Start again from your AI app.");
+});
+
+// Allow or Deny: { handle, decision: "allow" | "deny" }. Answers where the
+// browser goes next (the AI app's own address).
+route("POST", "/oauth/consent", ANY_ROLE, async (c) => {
+  const { handle, decision } = c.get("body");
+  if (typeof handle !== "string" || (decision !== "allow" && decision !== "deny")) return apiError(400, "input.invalid", 'handle and decision ("allow" or "deny") are required.');
+  try {
+    const r = await decideConsent(c.env, c.req.raw, c.get("user"), handle, decision === "allow");
+    const headers = new Headers(r.headers);
+    headers.set("content-type", "application/json");
+    return new Response(JSON.stringify({ redirectTo: r.redirectTo }), { headers });
+  } catch (err) {
+    if (err instanceof ConsentError) return apiError(409, "consent.unusable", err.message);
+    throw err;
+  }
+});
+
+// Your own OAuth grants (the AI apps signed in as you). An Owner sees
+// everyone's on the MCP tokens page (GET /mcp/tokens).
+route("GET", "/mcp/grants", ANY_ROLE, async (c) => c.json({ grants: await listMcpGrants(c.env, c.get("user").id) }));
+
+// Revoke one OAuth grant: your own, or anyone's for an Owner.
+route("POST", "/mcp/grants/:id/revoke", ANY_ROLE, async (c) => {
+  const me = c.get("user");
+  const row = await revokeMcpToken(c.env, c.req.param("id")!, { grants: true, ...(me.role === "owner" ? {} : { userId: me.id }) });
+  if (!row) return apiError(404, "grant.unknown", "No active sign-in with this id.");
+  await endOAuthGrant(c.env, c.req.raw, row);
+  return c.json({ ok: true });
 });
 
 // The approve switch: { mayApprove: boolean }. With it on, an AI client

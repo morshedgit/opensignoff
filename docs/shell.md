@@ -117,7 +117,9 @@ The app uses the kernel's identity and token routes (docs/kernel.md section 2, d
 - **Setup** (`#/setup`): setup token, name, email, password twice.
 - **Team** (`#/team`, Owner): users with role and status, an invite form, New invite code, Disable and Enable (each with a confirm step that says what happens).
 - **Accept an invite** (`#/invite`): the code is pasted into a field, never carried in the URL.
-- **MCP tokens** (`#/tokens`, Owner): every token with its label, user, created and last used; create one for any active user; Revoke with a confirm step.
+- **MCP tokens** (`#/tokens`, Owner): every token with its label, user, created and last used; create one for any active user; Revoke with a confirm step. AI apps signed in with OAuth (issue #406) are listed too, marked "Signed in", with no approve switch.
+- **Allow an AI app** (`#/authorize/<handle>`, any role, issue #406): where `/oauth/authorize` sends the browser. Shows the app's name (marked as unchecked unless its domain was checked), where access goes (with a warning for an app on this computer), and the signed-in person with their role; Allow or Deny goes back to the app. Signed out, the sign-in form shows in its place and the page stays after a password sign-in.
+- **Profile** (`#/profile`) also lists the AI apps signed in as you, each with Revoke.
 - **Shown once.** An invite code or MCP token is shown in a box until Done or the person leaves the page; it is held only in the page's memory, never in the URL, browser storage or the console.
 - **The token card** shows the server address (`<this origin>/mcp`), Copy token and Copy address, and the steps to add it to Claude as a custom connector (docs/mcp.md section 6).
 

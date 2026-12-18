@@ -15,6 +15,11 @@
 // `Bearer <token>`, the token alone, or `Bearer Bearer <token>` (bearerToken
 // below says why). The session cookie is never read here, and the /api
 // routes never accept a token, so the CSRF rules of /api are unchanged.
+// Issue #406: or an OAuth access token, for clients that sign in with OAuth
+// (mcp-oauth.ts). Both end in the same check of a row in mcp_tokens and its
+// user (tokenRowUser), and both act as that user with that user's role. A
+// request without a usable token gets a 401 whose WWW-Authenticate names
+// the protected resource metadata, where such a client starts.
 //
 // The `Origin` header is not checked (issue #214). A check would protect
 // nothing here: the token is the only way in and no cookie is read, so a
@@ -29,7 +34,8 @@ import { createMcpHandler, isInputRequiredResult, Server, type RequestStateCodec
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { appOrigin, errorMessage, type KernelEnv } from "./env.ts";
 import type { Role } from "./identity.ts";
-import { mcpTokenUser } from "./mcp-tokens.ts";
+import { mcpTokenUser, TOKEN_PREFIX } from "./mcp-tokens.ts";
+import { mcpChallenge, oauthTokenUser } from "./mcp-oauth.ts";
 import { ToolError, UNTRUSTED_NOTE, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
 import { APPROVE_TOOL, approveCodec, approveTool, elicitationOf, type ApproveState } from "./mcp-approve.ts";
 import { MCP_TOOLS as TABLE } from "./mcp-tools.ts";
@@ -119,8 +125,8 @@ export async function serveMcp(env: KernelEnv, request: Request): Promise<Respon
   if (ahead) return ahead;
   const url = new URL(request.url);
   const token = bearerToken(request.headers.get("authorization"));
-  const found = token ? await mcpTokenUser(env, token) : null;
-  if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
+  const found = token === null ? null : token.startsWith(TOKEN_PREFIX) ? await mcpTokenUser(env, token) : await oauthTokenUser(env, request, token);
+  if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>), or sign in with OAuth.", { "www-authenticate": mcpChallenge(env, request) });
   // Links into the app (the inbox, a preview) name the app host (issue #374).
   const ctx: ToolContext = { env, user: found.user, origin: appOrigin(env, request) ?? url.origin, mayApprove: found.mayApprove };
   const codec = await approveCodec(env, found.user.id);

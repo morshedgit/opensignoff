@@ -181,6 +181,7 @@ describe("sign-in providers in the app", () => {
     const calls: unknown[][] = [];
     const client = {
       mySignin: async () => ({ hasPassword: true, passwords: true, logins: [{ providerId: "google", label: "Google", email: "me@example.com", linkedAt: "2026-12-10T10:00:00Z" }], providers: [{ id: "google", label: "Google" }, { id: "github", label: "GitHub" }] }),
+      listMcpGrants: async () => [],
       linkProvider: async (id: string) => (calls.push(["link", id]), { url: "https://git.example.com/authorize" }),
       unlinkProvider: async (id: string) => {
         calls.push(["unlink", id]);
@@ -199,5 +200,106 @@ describe("sign-in providers in the app", () => {
     page = await view.profile(owner);
     assert.match(textContent(page), /only way to sign in/);
     assert.deepEqual(calls, [["link", "github"], ["unlink", "google"]]);
+  });
+});
+
+// Issue #406: OAuth sign-in for MCP clients, the shell's part.
+describe("an AI app signing in with OAuth", () => {
+  const staff: WorkspaceUser = { ...owner, id: "u3", name: "Sam", email: "sam@example.com", role: "staff" };
+  const handle = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde";
+  const info = { clientId: "c1", clientName: "Some <b>AI</b>", clientDomain: null, redirectHost: "app.example.net", redirectIsLoopback: false, user: { name: "Sam", email: "sam@example.com", role: "staff" } };
+
+  test("#/authorize/<handle> is a route; anything else after it is not", () => {
+    assert.deepEqual(parseHash(`#/authorize/${handle}`), { kind: "authorize", handle });
+    assert.equal(parseHash("#/authorize/x").kind, "not-found");
+    assert.equal(parseHash(`#/authorize/${handle}/more`).kind, "not-found");
+  });
+
+  test("the consent page shows the app, where access goes, and who with which role; Allow goes back to the app", async () => {
+    const calls: unknown[][] = [];
+    const left: string[] = [];
+    const client = {
+      oauthConsent: async (h: string) => (calls.push(["facts", h]), info),
+      decideOAuthConsent: async (h: string, d: string) => (calls.push(["decide", h, d]), { redirectTo: "https://app.example.net/cb?code=x&state=s" }),
+    } as unknown as KernelClient;
+    const view = new SigninViews({ client, onChange: () => {}, leave: (u) => void left.push(u), onSignedIn: () => {} });
+    const page = await view.authorize(staff, handle);
+    assert.equal(textContent(byId(page, "authorize-client")!), "Some <b>AI</b>", "the name is text, never markup");
+    assert.equal(textContent(byId(page, "authorize-host")!), "app.example.net");
+    assert.equal(textContent(byId(page, "authorize-user")!), "Sam (sam@example.com)");
+    assert.match(textContent(page), /Staff/);
+    assert.match(textContent(page), /can never approve/);
+    await byId(page, "authorize-allow")!.on.click!();
+    assert.deepEqual(calls, [["facts", handle], ["decide", handle, "allow"]]);
+    assert.deepEqual(left, ["https://app.example.net/cb?code=x&state=s"]);
+  });
+
+  test("Deny goes back too; an expired page says so and offers nothing", async () => {
+    const left: string[] = [];
+    const client = {
+      oauthConsent: async () => ({ ...info, redirectIsLoopback: true }),
+      decideOAuthConsent: async (_h: string, d: string) => ({ redirectTo: `https://app.example.net/cb?error=access_denied&d=${d}` }),
+    } as unknown as KernelClient;
+    const view = new SigninViews({ client, onChange: () => {}, leave: (u) => void left.push(u), onSignedIn: () => {} });
+    const page = await view.authorize(staff, handle);
+    assert.match(textContent(page), /app on your own computer/);
+    await byId(page, "authorize-deny")!.on.click!();
+    assert.deepEqual(left, ["https://app.example.net/cb?error=access_denied&d=deny"]);
+    const gone = new SigninViews({
+      client: { oauthConsent: async () => Promise.reject(new KernelApiError(404, "consent.unknown", "This sign-in request expired or was already used. Start again from your AI app.")) } as unknown as KernelClient,
+      onChange: () => {},
+      leave: () => {},
+      onSignedIn: () => {},
+    });
+    const p2 = await gone.authorize(staff, handle);
+    assert.match(textContent(p2), /expired/);
+    assert.equal(byId(p2, "authorize-allow"), undefined);
+  });
+
+  test("signed out, the consent page shows the sign-in form, and after a password sign-in it is the consent page again", async () => {
+    let signedIn = false;
+    const client = {
+      me: async () => {
+        if (!signedIn) throw new KernelApiError(401, "auth.required", "Sign in first.");
+        return staff;
+      },
+      signinOptions: async () => ({ passwords: true, providers: [] }),
+      login: async () => ((signedIn = true), staff),
+      oauthConsent: async () => info,
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [],
+      getAppearance: async () => null,
+      listPlugins: async () => [],
+      approvalCounts: async () => ({ pending: 0 }),
+      activitySummary: async () => ({ running: 0, notices: [] }),
+    } as unknown as KernelClient;
+    const went: string[] = [];
+    const shell = new Shell(client, () => {}, undefined, { leave: () => {}, navigate: (hash: string) => void went.push(hash) });
+    const route = parseHash(`#/authorize/${handle}`);
+    let page = await shell.render(route);
+    assert.ok(byId(page, "form-sign-in"), "the sign-in form in place of the page");
+    assert.equal(byId(page, "authorize-allow"), undefined);
+    await byId(page, "form-sign-in")!.on.submit!({ email: "sam@example.com", password: "a long password 1" }, {});
+    assert.deepEqual(went, [], "the address stays where it is");
+    page = await shell.render(route);
+    assert.ok(byId(page, "authorize-allow"), "back on the consent page");
+  });
+
+  test("Profile lists the AI apps signed in as you, and Revoke signs one out", async () => {
+    const calls: string[] = [];
+    let grants = [{ id: "g1", userId: "u3", label: "ChatGPT", createdBy: "u3", createdAt: "2026-12-18T10:00:00Z", lastUsedAt: null, revokedAt: null, mayApprove: false, clientId: "c1" }];
+    const client = {
+      mySignin: async () => ({ hasPassword: true, passwords: true, logins: [], providers: [] }),
+      listMcpGrants: async () => grants,
+      revokeMcpGrant: async (id: string) => (calls.push(id), (grants = [])),
+    } as unknown as KernelClient;
+    const view = new SigninViews({ client, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });
+    let page = await view.profile(staff);
+    assert.match(textContent(byId(page, "grant-g1")!), /ChatGPT/);
+    await byId(page, "revoke-grant-g1")!.on.click!();
+    assert.deepEqual(calls, ["g1"]);
+    page = await view.profile(staff);
+    assert.equal(byId(page, "grant-g1"), undefined);
+    assert.match(textContent(page), /ChatGPT is signed out/);
   });
 });

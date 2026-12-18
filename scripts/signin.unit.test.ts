@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { acceptInvite, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, ipGroup, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
-import { createMcpToken, mcpTokenUser } from "../worker/kernel/mcp-tokens.ts";
+import { createMcpGrant, createMcpToken, mcpTokenUser, tokenRowUser } from "../worker/kernel/mcp-tokens.ts";
 import { listNotifications } from "../worker/kernel/team.ts";
 import {
   addProvider,
@@ -548,9 +548,13 @@ describe("sign-in providers: links, trust and changes", () => {
     const session = (await createSession(env, user.id))!;
     const token = await createMcpToken(env, { userId: user.id, label: "laptop" }, { userId: owner.id });
     assert.ok(token.ok);
+    // Issue #406: an AI app signed in with OAuth is a row beside the tokens.
+    const grant = (await createMcpGrant(env, user.id, "client-1", "Some AI"))!;
+    assert.ok(await tokenRowUser(env, { grantId: grant.id }));
     await removeProvider(env, "example-id");
     assert.equal(await sessionUser(env, session.token), null);
     assert.equal(await mcpTokenUser(env, token.token), null);
+    assert.equal(await tokenRowUser(env, { grantId: grant.id }), null, "the OAuth grant ended too");
     // Joining again brings neither back.
     const again = await reissueInvite(env, user.id);
     assert.ok(again.ok);
@@ -733,6 +737,7 @@ describe("sign-in providers: recovery and restores", () => {
     assert.ok((await through("git", "link", { userId: owner.id })).end.ok);
     assert.equal((await myLogins(env, owner)).logins.length, 2);
     const mcp = await createMcpToken(env, { userId: owner.id, label: "laptop" }, { userId: owner.id });
+    const grant = (await createMcpGrant(env, owner.id, "client-1", "Some AI"))!;
     const mid = (await createSession(env, owner.id))!;
     const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { request: APP });
     assert.ok(start.ok && "url" in start);
@@ -742,6 +747,7 @@ describe("sign-in providers: recovery and restores", () => {
     assert.ok(end.ok && end.purpose === "recover");
     assert.equal(await sessionUser(env, mid.token), null);
     assert.equal(await mcpTokenUser(env, mcp.token), null, "the MCP token ended");
+    assert.equal(await tokenRowUser(env, { grantId: grant.id }), null, "the OAuth grant ended (issue #406)");
     assert.deepEqual((await myLogins(env, owner)).logins.map((l) => l.providerId), ["example-id"], "only the account used to recover is linked");
     assert.equal((await listNotifications(env, second.id, true)).filter((x) => /reset/.test(x.title)).length, 2);
   });

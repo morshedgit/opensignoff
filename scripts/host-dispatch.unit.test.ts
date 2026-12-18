@@ -36,6 +36,14 @@ const PATHS = [
   "/api/plugins/x/actions/y",
   "/mcp",
   "/mcp/x",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/mcp",
+  "/.well-known/x",
+  "/oauth/authorize",
+  "/oauth/token",
+  "/oauth/register",
+  "/oauth/x",
   "/_os",
   "/_os/",
   "/_os/app",
@@ -101,6 +109,7 @@ function setup(opts: { publicStatus?: number; publicThrows?: boolean; apiThrows?
         return answer("api");
       },
       mcp: (request, e) => (record("mcp", request, e), answer("mcp")),
+      oauth: (request, e) => (record("oauth", request, e), answer("oauth")),
       public: (request, e) => {
         record("public", request, e);
         if (opts.publicThrows) throw new Error("the router broke");
@@ -130,6 +139,7 @@ function expected(kind: "app" | "public" | "other", method: string, path: string
   if (kind === "app") {
     if (raw === "/api" || raw.startsWith("/api/")) return "api";
     if (raw === "/mcp") return "mcp";
+    if (["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/oauth/authorize", "/oauth/token", "/oauth/register"].includes(raw)) return "oauth";
     if (raw === "/" || raw.startsWith("/_os/app/")) return method === "GET" || method === "HEAD" ? "shell" : "405";
     return "404";
   }
@@ -152,6 +162,7 @@ describe("the route table: every method on every path on each host kind", () => 
           switch (want) {
             case "api":
             case "mcp":
+            case "oauth":
               assert.deepEqual(who, [want], where);
               assert.equal(res.status, 200, where);
               // The admin app gets the request as sent.

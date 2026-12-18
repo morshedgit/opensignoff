@@ -208,8 +208,10 @@ describe("saving from a file editor", () => {
     // contract-text.ts embeds the contract, whose validator names refused
     // request headers; it sets nothing. The one setter is calls from outside
     // (issue #341), which answer only origins an Owner listed, on /_os/h/.
+    // mcp-oauth.ts names them only to take the OAuth library's off (issue
+    // #406, checked in scripts/mcp-oauth.test.ts).
     const setters = walk("worker").filter((p) => !p.endsWith("contract-text.ts") && /access-control-/i.test(readFileSync(p, "utf8")));
-    assert.deepEqual(setters.map((p) => p.replace(/\\/g, "/")), ["worker/kernel/inbound.ts"]);
+    assert.deepEqual(setters.map((p) => p.replace(/\\/g, "/")), ["worker/kernel/inbound.ts", "worker/kernel/mcp-oauth.ts"]);
   });
 
   test("a save over the workspace's size limit is refused like an upload", async () => {

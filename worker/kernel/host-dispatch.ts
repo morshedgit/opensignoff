@@ -3,8 +3,10 @@
 //
 // It chooses by hostname first and only then by path:
 //   - the app host (APP_HOST): the admin app, a Hono app with the kernel
-//     API under /api, the MCP server at /mcp and the shell's files at / and
-//     /_os/app/*. Anything else is a plain 404;
+//     API under /api, the MCP server at /mcp, the OAuth authorization
+//     server for MCP clients (issue #406) under /oauth/ and /.well-known/,
+//     and the shell's files at / and /_os/app/*. Anything else is a plain
+//     404;
 //   - the public host (the host of PUBLIC_ORIGIN): the /_os/ prefixes of the
 //     host map go to the public router, with Cookie and Authorization
 //     deleted first (except Authorization on /_os/h/); any other /_os path is
@@ -35,6 +37,8 @@ export type DispatchEnv = { ASSETS?: Fetcher };
 export type KernelHandlers<E> = {
   api: Handler<E>;
   mcp: Handler<E>;
+  // Issue #406: the OAuth routes for MCP clients (mcp-oauth.ts serveOAuth).
+  oauth: Handler<E>;
   public: Handler<E>;
 };
 
@@ -74,6 +78,12 @@ export const HOST_MAP: readonly HostRoute[] = [
   { family: "app", method: "ALL", path: "/api", serves: "the kernel API (its own 404 for /api itself)" },
   { family: "app", method: "ALL", path: "/api/*", serves: "the kernel API" },
   { family: "app", method: "ALL", path: "/mcp", serves: "the MCP server" },
+  { family: "app", method: "ALL", path: "/.well-known/oauth-protected-resource", serves: "OAuth for MCP clients: the protected resource metadata (issue #406)" },
+  { family: "app", method: "ALL", path: "/.well-known/oauth-protected-resource/mcp", serves: "OAuth for MCP clients: the protected resource metadata of /mcp" },
+  { family: "app", method: "ALL", path: "/.well-known/oauth-authorization-server", serves: "OAuth for MCP clients: the authorization server metadata" },
+  { family: "app", method: "ALL", path: "/oauth/authorize", serves: "OAuth for MCP clients: the authorize endpoint (hands over to the shell's consent page)" },
+  { family: "app", method: "ALL", path: "/oauth/token", serves: "OAuth for MCP clients: the token endpoint (codes, refresh, revocation)" },
+  { family: "app", method: "ALL", path: "/oauth/register", serves: "OAuth for MCP clients: dynamic client registration" },
   { family: "app", method: "GET", path: "/", serves: "the shell's index.html" },
   { family: "app", method: "GET", path: "/_os/app/*", serves: "the shell's files" },
   { family: "app", method: "ALL", path: "/", serves: "405 for any other method" },
@@ -242,6 +252,7 @@ export function createDispatcher<E extends DispatchEnv>(options: DispatcherOptio
   // Each app route of the host map, by what it serves.
   const appHandler = (r: HostRoute): ((c: C) => Response | Promise<Response>) => {
     if (r.path === "/mcp") return (c) => kernel.mcp(c.req.raw, c.env, ctxOf(c));
+    if (r.path.startsWith("/oauth/") || r.path.startsWith("/.well-known/")) return (c) => kernel.oauth(c.req.raw, c.env, ctxOf(c));
     if (r.path.startsWith("/api")) return toApi;
     if (r.method === "ALL") return notAllowed;
     return (c) => shell(c.req.raw, c.env, r.path === "/" ? SHELL_BASE : new URL(c.req.url).pathname);

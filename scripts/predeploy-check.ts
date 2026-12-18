@@ -73,7 +73,7 @@ export const DEFAULT_NAMES = {
   // Issue #262: the file store.
   bucket: "opensignoff-files",
   workflows: { APPROVAL: "approval-workflow", TICKETS: "approval-ticket", PLUGIN_WORKFLOWS: "plugin-workflow", EVENT_DELIVERY: "event-delivery" } as Record<string, string>,
-  ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803" } as Record<string, string>,
+  ratelimits: { FORM_CLIENT_GATE: "7801", FORM_GATE: "7802", INBOUND_GATE: "7803", OAUTH_GATE: "7804" } as Record<string, string>,
 };
 
 // deploy.local.json: never committed (docs/deploy.md section 4). Every key
@@ -159,6 +159,10 @@ export function committedConfigProblems(config: Record<string, unknown>): string
   const dbs = (config.d1_databases as unknown[] | undefined) ?? [];
   if (dbs.some((d) => d !== null && typeof d === "object" && "database_id" in d)) out.push("d1_databases must not carry a database_id in the committed config. An id would bind every instance to one database whatever its name; Wrangler finds the database by name (docs/deploy.md section 4).");
   if (dbs.length !== 1 || names.database !== DEFAULT_NAMES.database) out.push(`d1_databases must hold exactly one database named "${DEFAULT_NAMES.database}" in the committed config. Another instance's database name comes from deploy.local.json.`);
+  // Issue #406: the OAuth state's namespace, found by the deployed Worker's
+  // binding (each instance its own); an id would bind every instance to one.
+  const kv = (config.kv_namespaces as unknown[] | undefined) ?? [];
+  if (kv.length !== 1 || JSON.stringify(kv[0]) !== JSON.stringify({ binding: "OAUTH_KV" })) out.push('kv_namespaces must hold exactly { "binding": "OAUTH_KV" } in the committed config, with no id: Wrangler creates the namespace for each instance on its first deploy (docs/deploy.md section 5).');
   const buckets = (config.r2_buckets as unknown[] | undefined) ?? [];
   if (buckets.length !== 1 || names.bucket !== DEFAULT_NAMES.bucket) out.push(`r2_buckets must hold exactly one bucket named "${DEFAULT_NAMES.bucket}" in the committed config. Another instance's bucket name comes from deploy.local.json.`);
   if (!sameRecord(names.workflows, DEFAULT_NAMES.workflows)) out.push(`the Workflows in the committed config must keep their names (${Object.values(DEFAULT_NAMES.workflows).join(", ")}). A new Workflow is added to DEFAULT_NAMES in scripts/predeploy-check.ts in a reviewed change.`);
@@ -443,6 +447,44 @@ export function readAccountResources(root: string = ROOT): { account: AccountRes
   return { account: { databases: databases as AccountResources["databases"], workflows: workflows as AccountResources["workflows"] }, problems: [] };
 }
 
+// Issue #406: the OAuth state's KV namespace. Wrangler creates
+// "<worker>-oauth-kv" on an instance's first deploy and afterwards inherits
+// it from the deployed Worker's binding. Two cases it gets wrong, so every
+// real deploy looks the namespace up first:
+//   - a token without KV permission: Wrangler only warns and may deploy
+//     without the binding, so OAuth would be off unnoticed. A failed lookup
+//     refuses the deploy instead;
+//   - a first deploy that failed after creating the namespace: the retry
+//     cannot inherit it (nothing was deployed) and creating the same title
+//     again is refused. A namespace already there is named by id in the
+//     generated deploy config, never in wrangler.jsonc.
+export const oauthKvTitle = (worker: string) => `${worker}-oauth-kv`;
+export const KV_LOOKUP_PROBLEM =
+  'Could not list the KV namespaces on the Cloudflare account. The OAuth sign-in for MCP clients keeps its state in Workers KV, so the deploy needs a login or API token with the "Workers KV Storage Edit" permission. Run npx wrangler login (or add that permission to the token) and try again.';
+
+export type KvNamespace = { id: string; title: string };
+
+// The deploy config with the instance's OAuth namespace named by id when
+// it exists. `namespaces`: the account's (readKvNamespaces), null when the
+// lookup failed.
+export function withOauthKv(config: Record<string, unknown>, namespaces: readonly KvNamespace[] | null): { config: Record<string, unknown>; problems: string[] } {
+  if (namespaces === null) return { config, problems: [KV_LOOKUP_PROBLEM] };
+  const found = namespaces.find((n) => n.title === oauthKvTitle(String(config.name)));
+  if (!found) return { config, problems: [] };
+  const out = structuredClone(config);
+  out.kv_namespaces = ((out.kv_namespaces as Record<string, unknown>[] | undefined) ?? []).map((k) => (k.binding === "OAUTH_KV" ? { ...k, id: found.id } : k));
+  return { config: out, problems: [] };
+}
+
+// `wrangler kv namespace list` (needs a login). Never called by tests.
+export function readKvNamespaces(root: string = ROOT): KvNamespace[] | null {
+  const wrangler = join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+  const r = spawnSync(process.execPath, [wrangler, "kv", "namespace", "list"], { cwd: root, encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
+  const rows = r.status === 0 ? parseWranglerList(r.stdout ?? "") : null;
+  if (!rows) return null;
+  return rows.filter((n): n is KvNamespace => typeof (n as KvNamespace)?.id === "string" && typeof (n as KvNamespace)?.title === "string");
+}
+
 export async function readWranglerConfig(path: string = join(ROOT, "wrangler.jsonc")): Promise<Record<string, unknown>> {
   const { experimental_readRawConfig } = await import("wrangler");
   return experimental_readRawConfig({ config: path }).rawConfig as Record<string, unknown>;
@@ -476,6 +518,8 @@ async function main(): Promise<void> {
     const { account, problems: lookup } = readAccountResources();
     problems.push(...lookup, ...(account ? accountClashProblems(config, account) : []));
   }
+  // Issue #406: every instance, the OAuth namespace lookup.
+  if (args.includes("--account") && !localReadProblems.length) problems.push(...withOauthKv(config, readKvNamespaces()).problems);
   if (problems.length) {
     console.error("Pre-deploy check failed:");
     for (const p of [...new Set(problems)]) console.error(`  - ${p}`);

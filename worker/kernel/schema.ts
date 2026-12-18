@@ -1114,6 +1114,16 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #406: an MCP client that signed in with OAuth (mcp-oauth.ts) has
+    // a row in mcp_tokens like a token, with client_id set to its OAuth
+    // client id (NULL for a token made on the MCP tokens page). Its
+    // token_hash is "oauth:" and the row id, never the hash of a token, so
+    // no bearer token finds it. Every place that revokes a user's tokens
+    // (disable, sign-in recovery, restore) so ends their OAuth grants too.
+    name: "0060_mcp_oauth",
+    statements: [`ALTER TABLE mcp_tokens ADD COLUMN client_id TEXT`],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

@@ -533,6 +533,11 @@ export class AccountViews {
         { class: "muted" },
         "A token lets an AI client (Claude Code, claude.ai or the Claude desktop app) use this workspace as one person, with that person's role. Anything it asks to send, publish or install still waits for a sign-off: in the approval inbox, or from the AI client itself if you let the token approve.",
       ),
+      h(
+        "p",
+        { class: "muted", id: "oauth-note" },
+        `An AI app that signs in instead (ChatGPT, or Claude without a token) needs only the address ${this.#mcpUrl()}: the person signs in here and allows it, and it acts as them. Those sign-ins are listed here too, marked "Signed in"; they never may approve.`,
+      ),
       this.#shownToken ? this.#tokenCard(this.#shownToken) : null,
       statusBox(this.#forms.get("tokens"), "Could not change the token."),
       h("p", { class: "muted", id: "may-approve-note" }, `May approve: ${MAY_APPROVE_HINT}`),
@@ -548,7 +553,7 @@ export class AccountViews {
                 h(
                   "tr",
                   { id: `token-${t.id}` },
-                  h("td", {}, t.label),
+                  h("td", {}, t.label, t.clientId ? h("small", { class: "muted" }, " Signed in") : null),
                   h("td", {}, who(t.userId)),
                   h("td", {}, when(t.createdAt)),
                   h("td", {}, when(t.lastUsedAt)),
@@ -557,7 +562,7 @@ export class AccountViews {
                     "td",
                     {},
                     t.mayApprove ? "Yes " : "No ",
-                    t.revokedAt
+                    t.revokedAt || t.clientId
                       ? null
                       : hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Turn off" : "Turn on"),
                   ),
