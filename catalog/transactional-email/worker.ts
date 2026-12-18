@@ -75,7 +75,7 @@ function htmlFromText(text: string): string {
     body = (body + esc(raw.slice(last))).replace(/\n/g, "<br>");
     return `<p style="margin:0 0 16px">${body}</p>`;
   });
-  return `<!DOCTYPE html><html><body style="margin:0;padding:24px;background:#ffffff;color:#1f2937;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5">${paras.join("")}</body></html>`;
+  return `<!DOCTYPE html><html><body style="margin:0;padding:24px;font-size:16px;line-height:1.5">${paras.join("")}</body></html>`;
 }
 function render(e: Email, p: Person): { email: Email; missing: string[] } {
   const missing = new Set<string>();
