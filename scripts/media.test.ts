@@ -151,7 +151,7 @@ async function stubOk(plugin: string, binding: string, method: string, args: unk
   return r.value;
 }
 const mailCall = (binding: string, method: string, args: unknown[]) => stubOk(MAIL, binding, method, args);
-// A public request, through the PublicSite entrypoint.
+// A public request, through the public host.
 async function pub(path: string) {
   const e = (await k.post("/test/public-loopback", { path })).body as { status: number; headers: [string, string][]; body: string };
   return { status: e.status, headers: Object.fromEntries(e.headers) as Record<string, string>, bytes: Buffer.from(e.body, "base64") };

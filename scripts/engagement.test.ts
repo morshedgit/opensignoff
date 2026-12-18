@@ -2,7 +2,7 @@
 // marketing email go through the signed redirect /_os/c/<token>, a click
 // emits email.clicked once per link, and signed provider events become
 // email.delivered, email.bounced and email.opened. Public requests go to the
-// PublicSite entrypoint in-process (the /test/public-loopback route), as in
+// public host in-process (the /test/public-loopback route), as in
 // scripts/unsubscribe.test.ts.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";

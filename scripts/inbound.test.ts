@@ -1,6 +1,6 @@
 // Issue #341: calls from outside to a plugin's inbound action, at
 // /_os/h/<plugin>/<rest> on the public router (worker/kernel/inbound.ts).
-// Every public request here goes through the PublicSite entrypoint (the
+// Every public request here goes through the public host (the
 // /test/public-loopback route), so Authorization is lifted out exactly as on
 // a real site. Each check that something was refused also checks that the
 // plugin did not run: the plugin counts its own runs.

@@ -63,7 +63,7 @@
 // against the contact (contact-events.ts), for flow conditions.
 import { recordContactEvent } from "./contact-events.ts";
 import { appendHistory } from "./crm.ts";
-import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
+import { errorMessage, publicOrigin, publicUrl, type KernelEnv } from "./env.ts";
 import { emitCoreEvent, parseLineage } from "./events.ts";
 import { isControlPath } from "./public-routes.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
@@ -169,9 +169,10 @@ export async function verifyOpen(env: Pick<KernelEnv, "VAULT_KEY">, token: strin
   return sendId;
 }
 
-// The open image's tag, for the end of an email's HTML.
-export const openImage = (origin: string, token: string) =>
-  `<img src="${origin}${OPEN_PATH}${token}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`;
+// The open image's tag, for the end of an email's HTML. `link` makes the
+// full address of a public path (publicUrl, issue #374).
+export const openImage = (link: (path: string) => string, token: string) =>
+  `<img src="${link(`${OPEN_PATH}${token}`)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0">`;
 
 // The HTML with the open image just before its last </body>, or at its end.
 export function withOpenImage(html: string, img: string): string {
@@ -228,7 +229,7 @@ export type TrackedLinks = { html: string; text: string; links: { index: number;
 // with each trackable link replaced by its redirect. The same address gets
 // the same index in both parts. Writes nothing; storeLinks keeps the
 // targets.
-export async function rewriteLinks(env: Pick<KernelEnv, "VAULT_KEY">, o: { sendId: string; origin: string; html: string; text: string; now?: number }): Promise<TrackedLinks> {
+export async function rewriteLinks(env: Pick<KernelEnv, "VAULT_KEY">, o: { sendId: string; origin: string; link: (path: string) => string; html: string; text: string; now?: number }): Promise<TrackedLinks> {
   const lastDay = Math.floor((o.now ?? Date.now()) / DAY_MS) + CLICK_TTL_DAYS;
   const byUrl = new Map<string, number>();
   const tokens = new Map<number, string>();
@@ -241,7 +242,7 @@ export async function rewriteLinks(env: Pick<KernelEnv, "VAULT_KEY">, o: { sendI
       byUrl.set(target, index);
       tokens.set(index, await signClick(env, o.sendId, index, lastDay));
     }
-    return `${o.origin}${CLICK_PATH}${tokens.get(index)}`;
+    return o.link(`${CLICK_PATH}${tokens.get(index)}`);
   };
   // Replacements are computed first (signing is async), then applied.
   const replaceAsync = async (s: string, re: RegExp, f: (m: RegExpExecArray) => Promise<string>): Promise<string> => {
@@ -295,10 +296,11 @@ export async function trackedEmail(
 ): Promise<{ html: string; text: string }> {
   const origin = publicOrigin(env);
   if ((o.purpose !== "marketing" && !o.transactional) || !origin || !env.VAULT_KEY?.trim()) return { html: o.html, text: o.text };
+  const link = (path: string) => publicUrl(env, path) ?? `${origin}${path}`;
   let out = { html: o.html, text: o.text };
   if (o.clicks) {
     try {
-      const r = await rewriteLinks(env, { sendId: o.sendId, origin, html: o.html, text: o.text, now: o.now });
+      const r = await rewriteLinks(env, { sendId: o.sendId, origin, link, html: o.html, text: o.text, now: o.now });
       await storeLinks(env, o.sendId, r.links);
       out = { html: r.html, text: r.text };
     } catch (err) {
@@ -309,7 +311,7 @@ export async function trackedEmail(
   if (o.opens && out.html.trim() !== "") {
     try {
       const lastDay = Math.floor((o.now ?? Date.now()) / DAY_MS) + CLICK_TTL_DAYS;
-      out = { ...out, html: withOpenImage(out.html, openImage(origin, await signOpen(env, o.sendId, lastDay))) };
+      out = { ...out, html: withOpenImage(out.html, openImage(link, await signOpen(env, o.sendId, lastDay))) };
     } catch (err) {
       console.error(`send ${o.sendId}: the open image could not be added, so it goes without: ${errorMessage(err)}`);
     }

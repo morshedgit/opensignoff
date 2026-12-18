@@ -278,7 +278,7 @@ The plan lists the full `routes` after the edit, the domains the next deploy kee
 | `OS_APP_HOST` with a trailing dot (`app.example.com.`) | any | `404`, plain text: not the admin app's origin, and never the site (issue #139). |
 | any other host (workers.dev, a preview URL, `www.example.com` until listed) | any | The site only. `/api` and `/mcp` never reach the kernel (they are the site's, usually its `404`); `/_os/*` in any spelling is `404` without calling the site. |
 
-This is the same order docs/public.md section 3 chose for the snippet: the site's pages always win, a page cannot shadow `/login`, and `/_os/*` is reserved. The difference is that the forwarding is now kernel code, tested in this repo, not a snippet in the site's repo.
+The site's pages always win, a page cannot shadow `/login`, and `/_os/*` is reserved. The forwarding is kernel code, tested in this repo.
 
 Config fails closed, checked on every request: with `OS_APP_HOST` unset or not a bare hostname (no scheme, port, path or trailing dot), or equal to the public host or an alias, no host serves the admin app; with `OS_PUBLIC_ORIGIN` unset, not `https:` (or `http:` on `localhost`), or with a path, there is no public host and no alias, and those hosts are "any other host". Kernel errors are caught per request: a plain `500` on the app host and on `/_os/*`, never a site route's answer.
 
