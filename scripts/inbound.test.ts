@@ -416,6 +416,18 @@ describe("bot protection for calls without a key (issue #368)", () => {
   const send = (path: string, body: unknown, ip: string) =>
     call(path, { method: "POST", headers: { origin: SITE, "cf-connecting-ip": ip, "content-type": "application/json" }, body: JSON.stringify(body) });
   const tokenGet = (path: string, headers: Record<string, string>) => call(path, { method: "GET", headers });
+  // A real token, sent after its 3 seconds. Local workerd's clock can lag
+  // under load, so a token.too_fast is sent again a second later (safe: a
+  // token refused as too fast is not spent).
+  const sendWhenReady = async (path: string, body: unknown, ip: string): Promise<Pub> => {
+    await new Promise((res) => setTimeout(res, 3100));
+    let r = await send(path, body, ip);
+    for (let i = 0; i < 20 && r.json?.error === "token.too_fast"; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      r = await send(path, body, ip);
+    }
+    return r;
+  };
 
   test("a valid token: the plugin runs once and never sees the token or the honeypot", async () => {
     const before = (await runs(name)).n;
@@ -487,8 +499,7 @@ describe("bot protection for calls without a key (issue #368)", () => {
     const before = (await runs(name)).n;
     const fast = await send(`/_os/h/${name}/later`, { _os_t: r.json.token, _os_hp: "" }, "198.51.100.80");
     assert.deepEqual(fast.json, { error: "token.too_fast" });
-    await new Promise((res) => setTimeout(res, 3100));
-    const ok = await send(`/_os/h/${name}/later`, { _os_t: r.json.token, _os_hp: "" }, "198.51.100.80");
+    const ok = await sendWhenReady(`/_os/h/${name}/later`, { _os_t: r.json.token, _os_hp: "" }, "198.51.100.80");
     assert.equal(ok.status, 201, ok.text);
     assert.equal((await send(`/_os/h/${name}/later`, { _os_t: r.json.token }, "198.51.100.80")).json.error, "token.used");
     assert.equal((await runs(name)).n, before + 1);
@@ -529,8 +540,9 @@ describe("bot protection for calls without a key (issue #368)", () => {
   test("a page in the same deploy: inboundFormToken from opensignoff/worker makes a token that works once", async () => {
     const r = await k.post("/test/inbound/token", { plugin: name, path: "page-form", embedded: true });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    await new Promise((res) => setTimeout(res, 3100));
-    assert.equal((await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).status, 201);
+    const fast = await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84");
+    assert.deepEqual(fast.json, { error: "token.too_fast" });
+    assert.equal((await sendWhenReady(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).status, 201);
     assert.equal((await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).json.error, "token.used");
     for (const [plugin, path] of [["NotAPlugin", "/x"], [name, "/" + "x".repeat(600)]]) {
       assert.equal((await k.post("/test/inbound/token", { plugin, path, embedded: true })).status, 400, `${plugin} ${path.slice(0, 20)}`);
@@ -750,6 +762,13 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
       assert.equal(pv.body.inbound.body.value.origin, "inbound");
       const pub = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { method: "GET", path: "/x", auth: "public", origin: SITE } });
       assert.deepEqual(pub.body.inbound.body.value.got.auth, { kind: "public", origin: SITE });
+      // Issue #368: a simulated call without a key loses its token and
+      // honeypot, as a real one does; a key call keeps what it sent.
+      const stripped = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { method: "POST", path: "/x", query: { a: "1", _os_t: "t" }, body: { email: "a@example.com", _os_t: "t", _os_hp: "" }, auth: "public", origin: SITE } });
+      assert.deepEqual(stripped.body.inbound.body.value.got.body, { email: "a@example.com" });
+      assert.deepEqual(stripped.body.inbound.body.value.got.query, { a: "1" });
+      const keyedPreview = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { method: "POST", path: "/x", body: { _os_t: "t" } } });
+      assert.deepEqual(keyedPreview.body.inbound.body.value.got.body, { _os_t: "t" });
       const thrown = await tool("preview_call_action", { previewId: pv.body.previewId, inbound: { path: "/throw" } });
       assert.equal(thrown.body.inbound.status, 502);
       assert.deepEqual(thrown.body.inbound.body, { error: "bad_gateway" });

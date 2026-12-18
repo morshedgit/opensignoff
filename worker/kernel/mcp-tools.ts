@@ -10,7 +10,7 @@ import { allKinds, kindNamed, kindView, listThingViews, readThing, removeThing, 
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput, InboundRequest, JsonValue } from "../../contract/v0/types.ts";
-import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS } from "./inbound.ts";
+import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS, takeBotFields } from "./inbound.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { MAX_ICON_PNG_BYTES, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE } from "../../contract/v0/icon.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, PAGE_MENU_MESSAGE, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, usesCovering, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
@@ -507,6 +507,9 @@ function inboundRequestOf(a: Record<string, unknown>): InboundRequest {
   if (problem) throw new ToolError("input.invalid", `The simulated call would be refused before the plugin runs: ${problem}.`);
   const isPublic = a.auth === "public";
   if (isPublic && (typeof a.origin !== "string" || originProblem(a.origin))) throw new ToolError("input.invalid", "A call without a key needs origin, such as https://www.example.com.");
+  // Issue #368: a real call without a key loses its token and honeypot
+  // before the plugin sees it; the simulation does too (it checks neither).
+  if (isPublic) takeBotFields(query!, body);
   const method = a.method === "GET" ? "GET" : "POST";
   return {
     method,

@@ -159,12 +159,16 @@ const token = await inboundFormToken(env, "site-hooks", "/contact-form");
 // <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">
 ```
 
-A static page fetches one when it loads, from a website the plugin lists:
+A static page fetches one when the visitor first focuses the form, not on every page load (visitors who never touch the form then cost no token and no count against the token limits), from a website the plugin lists:
 
 ```js
-const { token } = await (await fetch("https://example.com/_os/h/_token/site-hooks/contact-form")).json();
+let token;
+form.addEventListener("focusin", () => {
+  token = fetch("https://example.com/_os/h/_token/site-hooks/contact-form").then((r) => r.json()).then((j) => j.token);
+}, { once: true });
+// When the visitor sends the form:
 const body = new FormData(form); // with the hidden _os_hp
-body.set("_os_t", token);
+body.set("_os_t", await token);
 await fetch("https://example.com/_os/h/site-hooks/contact-form", { method: "POST", body });
 ```
 

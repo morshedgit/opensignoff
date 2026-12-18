@@ -605,20 +605,25 @@ async function admitted(request: Request, env: KernelEnv, plugin: string, path: 
 // ---------------------------------------------------------------------------
 
 // The token and the honeypot of a public call, taken out of its fields (a
-// JSON object's or form fields, then the query), then checked: its
+// JSON object's or form fields, then the query, which lose them). Also used
+// by preview_call_action, so a simulated public call looks like a real one.
+export function takeBotFields(query: Record<string, string>, body: JsonValue): { token: JsonValue | undefined; honeypot: JsonValue | undefined } {
+  const fields = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, JsonValue>) : null;
+  const take = (name: string): JsonValue | undefined => {
+    let v: JsonValue | undefined;
+    if (fields && Object.hasOwn(fields, name)) (v = fields[name]), delete fields[name];
+    if (Object.hasOwn(query, name)) (v = v ?? query[name]), delete query[name];
+    return v;
+  };
+  return { token: take(TOKEN_FIELD), honeypot: take(HONEYPOT_FIELD) };
+}
+
+// A public call's token and honeypot, taken out, then checked: its
 // signature for this plugin and path, its age, the honeypot, and last its
 // spend, one row per token in form_counters until it expires. Null when it
 // passes; `query` and the body no longer hold either field.
 async function spendToken(env: KernelEnv, db: D1Database, plugin: string, path: string, query: Record<string, string>, parsed: Parsed & { ok: true }, now: number): Promise<InboundRefusal | null> {
-  const body = parsed.body !== null && typeof parsed.body === "object" && !Array.isArray(parsed.body) ? (parsed.body as Record<string, JsonValue>) : null;
-  const take = (name: string): JsonValue | undefined => {
-    let v: JsonValue | undefined;
-    if (body && Object.hasOwn(body, name)) (v = body[name]), delete body[name];
-    if (Object.hasOwn(query, name)) (v = v ?? query[name]), delete query[name];
-    return v;
-  };
-  const token = take(TOKEN_FIELD);
-  const honeypot = take(HONEYPOT_FIELD);
+  const { token, honeypot } = takeBotFields(query, parsed.body);
   if (token === undefined || token === "" || token === null) return "token.missing";
   const signed = typeof token === "string" ? await verifyCallToken(env, plugin, path, token) : null;
   if (!signed) return "token.invalid";

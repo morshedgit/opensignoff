@@ -367,8 +367,8 @@ function browserCall(h: Hook, extra: string): string {
   return (
     `// Every call from a browser carries a one-time token from opensignoff in the\n// field _os_t, and the hidden field _os_hp left empty (bots fill it in).\n\n` +
     `// 1. A page your site's own server code renders (opensignoff in the same site):\nimport { inboundFormToken } from "opensignoff/worker";\nconst token = await inboundFormToken(env, "site-hooks", "${path}");\n// In the form:\n// <input type="hidden" name="_os_t" value="{token}">\n// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\n\n` +
-    `// 2. A static page: get a token when the page loads.\nconst { token } = await (await fetch("https://example.com/_os/h/_token/site-hooks${path}")).json();\n\n` +
-    `// Then, when the visitor sends the form:\nconst body = new FormData(form); // holds _os_t (or body.set("_os_t", token)) and _os_hp\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\n${answer}`
+    `// 2. A static page: get a token when the visitor first focuses the form,\n// not on every page load.\nlet token;\nform.addEventListener("focusin", () => {\n  token = fetch("https://example.com/_os/h/_token/site-hooks${path}").then((r) => r.json()).then((j) => j.token);\n}, { once: true });\n\n` +
+    `// Then, when the visitor sends the form:\nconst body = new FormData(form); // holds _os_hp, and _os_t on a page of type 1\nbody.set("_os_t", await token); // on a page of type 2\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\n${answer}`
   );
 }
 

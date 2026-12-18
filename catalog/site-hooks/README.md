@@ -40,13 +40,16 @@ const token = await inboundFormToken(env, "site-hooks", "/contact-form");
 </form>
 ```
 
-A static page gets a token from opensignoff when it loads, on one of the websites an Owner listed for Site hooks under Calls from outside:
+A static page gets a token from opensignoff when the visitor first clicks or tabs into the form (not on every page load, so visitors who never use the form cost nothing), on one of the websites an Owner listed for Site hooks under Calls from outside:
 
 ```js
-const { token } = await (await fetch("https://example.com/_os/h/_token/site-hooks/contact-form")).json();
+let token; // a promise, fetched once, on the form's first focus
+form.addEventListener("focusin", () => {
+  token = fetch("https://example.com/_os/h/_token/site-hooks/contact-form").then((r) => r.json()).then((j) => j.token);
+}, { once: true });
 // When the visitor sends the form:
 const body = new FormData(form);
-body.set("_os_t", token);
+body.set("_os_t", await token);
 const answer = await (await fetch("https://example.com/_os/h/site-hooks/contact-form", { method: "POST", body })).json();
 ```
 

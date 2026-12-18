@@ -356,7 +356,7 @@ export const POST: APIRoute = async ({ request }) => {
   </form>
   ```
 
-  `inboundFormToken(env, plugin, path)` returns the token for that plugin and path (as for `callInbound`; a query is ignored). It works once, from 3 seconds to 2 hours after it was made, so render the page per visit (not prerendered) and send it with `cache-control: no-store`. The plugin's calls without a key must be on, with the site's origin listed. A static page fetches a token instead from `GET https://example.com/_os/h/_token/<plugin>/<path>`.
+  `inboundFormToken(env, plugin, path)` returns the token for that plugin and path (as for `callInbound`; a query is ignored). It works once, from 3 seconds to 2 hours after it was made, so render the page per visit (not prerendered) and send it with `cache-control: no-store`. The plugin's calls without a key must be on, with the site's origin listed. A static page fetches a token instead from `GET https://example.com/_os/h/_token/<plugin>/<path>`, when the visitor first focuses the form rather than on every page load (docs/public.md section 8).
 
 ## 6. Static assets: `run_worker_first: true`
 
