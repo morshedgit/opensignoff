@@ -164,6 +164,10 @@ describe("sign-in through a provider, in the Worker", () => {
     assert.equal((await A.get("/me", owner)).status, 401);
     owner = { cookie: cookieOf(rec, "__Host-os_session")!, user: owner.user };
     assert.deepEqual((await A.get("/me/signin", owner)).body.logins, []);
+    // Activity has a line for it, naming no person and no plugin.
+    const line = (await A.get("/activity", owner)).body.activity.find((e: { title: string }) => e.title === "An Owner's sign-in was reset with the setup token");
+    assert.equal(line?.plugin, null);
+    assert.equal(line?.state, "done");
     assert.equal((await A.post("/login", { email: "owner@example.test", password: "a recovered password" })).status, 200);
     claims = before;
   });

@@ -343,8 +343,10 @@ export async function checkLogin(env: KernelEnv, input: { email?: unknown; passw
   const algorithm = row?.pw_algorithm ?? PW_ALGORITHM;
   if (row && row.pw_hash !== null && algorithm !== PW_ALGORITHM) console.error(`user ${row.id} has a password hash with unknown algorithm ${algorithm}`);
   // An unknown email, an invited user without a password and a disabled
-  // user all run the dummy hash and get the same answer as a wrong password.
-  if (!row || row.pw_hash === null || row.pw_salt === null || row.pw_iterations === null || row.disabled_at !== null || algorithm !== PW_ALGORITHM) {
+  // user, and someone invited again after losing every way in (joined_at
+  // NULL, an old password still stored; issue #375), all run the dummy hash
+  // and get the same answer as a wrong password.
+  if (!row || row.pw_hash === null || row.pw_salt === null || row.pw_iterations === null || row.disabled_at !== null || row.joined_at === null || algorithm !== PW_ALGORITHM) {
     await hashPassword(password, DUMMY_SALT, PBKDF2_ITERATIONS);
     return failed;
   }
@@ -463,7 +465,7 @@ export async function createSession(env: KernelEnv, userId: string): Promise<{ t
   const now = Date.now();
   const expiresAt = new Date(now + SESSION_HOURS * 3600_000).toISOString();
   const r = await db
-    .prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) SELECT ?, id, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL")
+    .prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) SELECT ?, id, ?, ? FROM users WHERE id = ? AND joined_at IS NOT NULL AND disabled_at IS NULL")
     .bind(await sha256(token), new Date(now).toISOString(), expiresAt, userId)
     .run();
   return r.meta.changes > 0 ? { token, expiresAt } : null;

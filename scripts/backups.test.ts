@@ -367,6 +367,9 @@ describe("backups", () => {
     // plugin rows and file slices were written and before its D1 batch, as
     // if the isolate died there; the next step loads it again.
     await drive(dst, { interruptEachPart: true, steps: 0 });
+    // Issue #375: the restorer has a provider link here, and so does someone else.
+    await dst.post("/test/backups/user-login", { providerId: "example-id", subject: "restorer-sub", userId: dstOwner.user.id });
+    await dst.post("/test/backups/user-login", { providerId: "example-id", subject: "ghost-sub", userId: "someone-else" });
     const started = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner);
     assert.equal(started.status, 200, JSON.stringify(started.body));
     const driven = await drive(dst, { interruptEachPart: true });
@@ -384,6 +387,8 @@ describe("backups", () => {
     assert.equal((await D.post("/login", { email: "owner@example.com", password: OWNER_PASSWORD })).status, 401, "no password came back");
     const signedIn = D.sessionFrom(await D.post("/login", { email: "owner@example.com", password: "restorer-password-1" }));
     assert.equal(signedIn.user.id, owner.user.id, "as the backup's account");
+    // Issue #375: the restorer's provider link moved to that account; any other link here is gone.
+    assert.deepEqual(((await dst.get("/test/backups/rows/user_logins")).body.rows as Record<string, unknown>[]).map((r) => [r.provider_id, r.subject, r.user_id]), [["example-id", "restorer-sub", owner.user.id]]);
     const restore = await runOf(D, signedIn, started.body.runId);
     assert.equal(restore.state, "done", JSON.stringify(restore));
     assert.equal(restore.report.ok, true, JSON.stringify(restore.report.differences));

@@ -33,6 +33,7 @@ import type { KernelEnv } from "./env.ts";
 import { sha256 } from "./env.ts";
 import { b64, beginAttempt, getUser, limitByIp, listUsers, normalizeEmail, passwordProblem, randomToken, refuse, sameSecret, storePassword, unb64, type Refused, type User } from "./identity.ts";
 import { OAuthCallError, oauthCall, plainHttps, tokenRequest } from "./oauth.ts";
+import { recordKernelActivity } from "./kernel-activity.ts";
 import { notifyUsers } from "./team.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, readSecret, VaultInputError } from "./vault.ts";
 
@@ -844,15 +845,11 @@ async function settle(env: KernelEnv, flow: FlowRow, p: Provider, subject: strin
 // line for it, so a recovery nobody expected is seen.
 async function recovered(env: KernelEnv, owner: User, how: string): Promise<void> {
   const others = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active && u.id !== owner.id).map((u) => u.id);
-  const title = `${owner.email}'s sign-in was reset with the setup token`;
+  // Only Owners are told who it was; Activity, which every role reads, is not.
+  const title = "An Owner's sign-in was reset with the setup token";
   const body = `${owner.email}'s sign-in was reset ${how}, and their other sessions were ended. If nobody expected this, the setup token may be known to someone else: change it, and check the Owner's account.`;
-  await notifyUsers(env, "core", others, { title: title.slice(0, 120), body, link: "#/team" });
-  const now = new Date().toISOString();
-  const db = await database(env);
-  await db
-    .prepare("INSERT INTO activity (id, plugin, title, item, state, done, total, message, started_by, started_at, updated_at, finished_at) VALUES (?, 'core', ?, NULL, 'done', NULL, NULL, ?, ?, ?, ?, ?)")
-    .bind(crypto.randomUUID(), title.slice(0, 200), `Reset ${how}.`, owner.id, now, now, now)
-    .run();
+  await notifyUsers(env, "core", others, { title, body, link: "#/team" });
+  await recordKernelActivity(env, { title, message: "Their other sessions were ended and the other Owners were told.", startedBy: owner.id });
 }
 
 // The setup token resets an Owner's sign-in, so losing a provider account

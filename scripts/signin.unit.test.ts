@@ -563,6 +563,23 @@ describe("sign-in providers: the password switch with more people", () => {
     assert.ok(joined.end.ok && joined.end.user.id === staff.id && joined.end.user.active);
     assert.deepEqual(await strandedIfPasswordsOff(env), []);
   });
+
+  test("someone invited again keeps no way in through their old password when passwords come back on", async () => {
+    await oidc();
+    const { user: staff } = await member("staff@example.com");
+    fake.idClaims = ((base) => (n: string) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" }))(fake.idClaims);
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    await setPasswords(env, owner, false);
+    await setPasswords(env, owner, true);
+    const old = await checkLogin(env, { email: "staff@example.com", password: PASSWORD });
+    assert.ok(!old.ok && old.code === "auth.failed", JSON.stringify(old));
+    assert.equal(await createSession(env, staff.id), null, "no session for someone who has not joined");
+    // A new invite, accepted with a new password, works.
+    const again = await reissueInvite(env, staff.id);
+    assert.ok(again.ok);
+    assert.ok((await acceptInvite(env, { token: again.inviteToken, password: "another password 3" })).ok);
+    assert.ok((await checkLogin(env, { email: "staff@example.com", password: "another password 3" })).ok);
+  });
 });
 
 describe("sign-in providers: limits", () => {
@@ -632,10 +649,11 @@ describe("sign-in providers: recovery and restores", () => {
     assert.deepEqual((await myLogins(env, owner)).logins, [], "the provider link is gone");
     const told = await listNotifications(env, second.id, true);
     assert.equal(told.length, 1);
-    assert.match(told[0].title, /owner@example\.com's sign-in was reset with the setup token/);
+    assert.equal(told[0].title, "An Owner's sign-in was reset with the setup token");
+    assert.match(told[0].body, /owner@example\.com's sign-in was reset with a new password/);
     assert.deepEqual((await listNotifications(env, owner.id, true)).filter((x) => /reset/.test(x.title)), [], "not the Owner who recovered");
     const activity = await env.DB.prepare("SELECT plugin, title, state, started_by FROM activity").all();
-    assert.deepEqual(activity.results.map((r: object) => ({ ...r })), [{ plugin: "core", title: "owner@example.com's sign-in was reset with the setup token", state: "done", started_by: owner.id }]);
+    assert.deepEqual(activity.results.map((r: object) => ({ ...r })), [{ plugin: "core", title: "An Owner's sign-in was reset with the setup token", state: "done", started_by: owner.id }]);
     // Through a provider: the sessions end too, and the Owners are told again.
     const mid = (await createSession(env, owner.id))!;
     const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });

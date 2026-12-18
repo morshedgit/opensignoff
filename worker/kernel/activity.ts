@@ -11,7 +11,9 @@
 //                        sends: read only, the gate is not touched);
 // - workflow:<instance>  a plugin workflow run (workflow_runs);
 // - approval:<ticket>    a ticket waiting for a decision that this user may read;
-// - plugin:<handle>      what a plugin reported.
+// - plugin:<handle>      what a plugin reported, or a line the kernel
+//                        itself wrote (recordKernelActivity: plugin "core",
+//                        a reserved name, shown with no plugin).
 //
 // States: queued, running, waiting (for approval, the daily limit or the
 // plugin's next step), done, failed. The running count (the menu's badge)
@@ -22,6 +24,7 @@ import { approvalQueue, approvalSummaries, mayRead, type ApprovalSummaryRow } fr
 import { listUsers, type User } from "./identity.ts";
 import { database } from "./schema.ts";
 import { lineOf } from "./approval-view.ts";
+import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
 import { notifyUsers } from "./team.ts";
 
 export type ActivityState = "queued" | "running" | "waiting" | "done" | "failed";
@@ -203,7 +206,7 @@ export async function endActivityOf(env: KernelEnv, plugin: string): Promise<num
 const pluginEntry = (r: Row): ActivityEntry => ({
   id: `plugin:${r.id}`,
   kind: "plugin",
-  plugin: r.plugin,
+  plugin: r.plugin === KERNEL_ACTIVITY ? null : r.plugin,
   title: r.title,
   state: r.state,
   done: r.done,
