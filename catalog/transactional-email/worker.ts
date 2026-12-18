@@ -127,13 +127,18 @@ function stateWords(state: string): string {
 type Row = { status: string; why: string; at: string };
 const rowOf = (ctx: Ctx, item: string, contact: string): Row | null =>
   (ctx.sql.exec<Row>("SELECT status, why, at FROM deliveries WHERE item = ? AND contact = ?", item, contact).toArray()[0] as Row | undefined) ?? null;
-function record(ctx: Ctx, item: string, contact: string, status: string, why = "") {
-  ctx.sql.exec("INSERT OR REPLACE INTO deliveries (item, contact, status, why, at) VALUES (?, ?, ?, ?, ?)", item, contact, status, why.slice(0, 300), new Date().toISOString());
+// sendId: the kernel's id of the send, kept for a later read of how it ended.
+function record(ctx: Ctx, item: string, contact: string, status: string, why = "", sendId = "") {
+  ctx.sql.exec("INSERT OR REPLACE INTO deliveries (item, contact, status, why, send_id, at) VALUES (?, ?, ?, ?, ?, ?)", item, contact, status, why.slice(0, 300), sendId, new Date().toISOString());
 }
 
 // Sends item `t` to contact `to` once. Returns what happened, in one word.
+// For a trigger the kernel keeps one email per event, so the plugin's row
+// keeps it to one per person. For a list the kernel keeps one per person and
+// its `unsent` is the truth (a queued email it later skipped or cancelled
+// is unsent again), so the plugin's row is only a record there.
 async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean): Promise<string> {
-  if (HAS.has(rowOf(ctx, t.id, to)?.status ?? "")) return "already";
+  if (triggered && HAS.has(rowOf(ctx, t.id, to)?.status ?? "")) return "already";
   const p = await person(ctx, to);
   if (!p) return "gone";
   const { email, missing } = render(emailOf(t), p);
@@ -144,11 +149,11 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean)
   // Read again after the awaits, then claim: no await between the two, so
   // two events for one person cannot both send.
   const before = rowOf(ctx, t.id, to);
-  if (HAS.has(before?.status ?? "")) return "already";
+  if (triggered && HAS.has(before?.status ?? "")) return "already";
   record(ctx, t.id, to, "sending");
   try {
     const r = await ctx.env.GATE.send({ under: t.id, to, purpose: "transactional", ...email });
-    record(ctx, t.id, to, r.status, r.reason ?? "");
+    record(ctx, t.id, to, r.status, r.reason ?? "", r.sendId);
     return r.status;
   } catch (err) {
     const msg = errText(err);
@@ -158,6 +163,11 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean)
       if (before) ctx.sql.exec("UPDATE deliveries SET status = ?, why = ?, at = ? WHERE item = ? AND contact = ?", before.status, before.why, before.at, t.id, to);
       else ctx.sql.exec("DELETE FROM deliveries WHERE item = ? AND contact = ?", t.id, to);
       return "not-matched";
+    }
+    // A list: the kernel says this person has it already (its once-per-person key).
+    if (!triggered && /already sent to this contact/.test(msg)) {
+      record(ctx, t.id, to, HAS.has(before?.status ?? "") ? before!.status : "sent", before?.why ?? "");
+      return "already";
     }
     record(ctx, t.id, to, "refused", msg);
     return "refused";

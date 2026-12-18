@@ -13,7 +13,7 @@ Each person gets a message once, however often the trigger fires for them. A per
 
 Transactional email is a message a person needs about their own matter: a booking confirmation, their link or code, their receipt, a change to their appointment, the download they asked for. It is sent **without checking marketing consent**, so it must carry no promotions: no offers, no discounts, no "you may also like", no newsletter content. Anything promotional belongs in Campaigns or Automations, which send only to people who agreed to marketing email. The approval card says the purpose plainly ("Transactional"), and so do the samples.
 
-The kernel still applies its rules to every transactional email: an address that hard-bounced is never emailed, the per-person daily limit (Settings, Sending limits) holds, and the business name and address go at the bottom. A person who unsubscribed from marketing still gets transactional email, as they asked for the matter it is about.
+The kernel still applies its rules to every transactional email: an address that hard-bounced is never emailed, the per-person daily limit (Settings, Sending limits) holds, and the business name and address go at the bottom. A person who unsubscribed from marketing still gets transactional email, as they asked for the matter it is about. A spam complaint does not stop transactional email either: only a hard bounce does.
 
 ## Permissions
 - `store.write`: keeps the messages (triggered emails and emails to a list) in the store.

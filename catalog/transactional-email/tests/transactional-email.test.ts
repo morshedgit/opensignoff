@@ -10,10 +10,13 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { validateBundle } from "../../../contract/v0/validate.ts";
 import { catalogTestKernel, type CatalogTestKernel } from "../../../scripts/catalog-kit.ts";
+import { bundle } from "../../../scripts/kit.ts";
 
 let t: CatalogTestKernel;
 const ids: Record<string, string> = {};
 const n = process.pid % 1000;
+const ORIGIN = "https://example.com";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const TAG = `booked-${n}`;
 const LINK = (who: string) => `https://example.com/booking/${who}-${n}`;
 
@@ -58,7 +61,7 @@ async function approveItem(action: string, item: string) {
 }
 
 before(async () => {
-  t = await catalogTestKernel("transactional-email");
+  t = await catalogTestKernel("transactional-email", { vars: { PUBLIC_ORIGIN: ORIGIN } });
   await t.installFromCatalog();
 });
 
@@ -190,6 +193,76 @@ describe("transactional-email: an email to a list", () => {
     const res = await fetch(new URL(`/api/approvals/${approvalId}/samples`, t.k.url), { headers: { cookie: t.owner.cookie } });
     assert.equal(res.status, 200);
     assert.ok((await res.text()).includes("Your code is C-hana."), "the list's samples show Hana's own code");
+  });
+});
+
+describe("transactional-email: an email to a list the kernel queued, then ended", () => {
+  // Review of #411: for a list, the kernel's unsent list decides, not the plugin's row.
+  test("a send queued at the daily limit that the kernel later fails goes out on the next Send now", async () => {
+    const lee = await person("lee");
+    const item = await save("transactional-email.listMessage", "Your code again", { audience: [ids.lee], subject: "Your code", text: "Your code is {{code}}." });
+    const approvalId = await approveItem("askList", item);
+    assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1 }, t.owner)).status, 200);
+    try {
+      assert.match((await t.act("sendList", { id: item }, t.owner)).message, /1 waiting for tomorrow's daily limit/);
+      await rowFor(item, lee, "Waiting");
+      // Due now, with room, but the channel fails: the kernel ends it as failed.
+      assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1000 }, t.owner)).status, 200);
+      await t.k.post("/test/fake-core/channel-fails", { on: true });
+      await t.k.post(`/test/sends/${approvalId}/due`, {});
+      await t.k.post("/test/sends/run", {});
+      const kernel = (await t.k.get(`/test/sends/${approvalId}`)).body.sends as { status: string }[];
+      assert.deepEqual(kernel.map((x) => x.status), ["failed"]);
+    } finally {
+      await t.k.post("/test/fake-core/channel-fails", { on: false });
+      assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1000 }, t.owner)).status, 200);
+    }
+    assert.deepEqual(await mailTo(lee), []);
+    assert.match((await t.act("sendList", { id: item }, t.owner)).message, /^1 sent\./);
+    const [m] = await t.until("Lee's email", async () => { const x = await mailTo(lee); return x.length ? x : null; });
+    assert.ok(m.text.includes("Your code is C-lee."), m.text);
+    await rowFor(item, lee, "Sent");
+  });
+});
+
+describe("transactional-email: a form sent on a page", () => {
+  test("a post on the trigger's page sends the person their email; a post on another page does not", async () => {
+    const PAGE = `/sign-up-${n}`;
+    const OTHER = `/other-${n}`;
+    // Another plugin publishes the pages, as a pages plugin would.
+    const inst = await t.k.post("/test/plugins/install", { bundle: bundle({ name: "pages-p", scopes: ["gate.publish"] }) });
+    assert.equal(inst.status, 202, JSON.stringify(inst.body));
+    assert.equal((await t.decide(inst.body.ticket.approvalId, "approve")).status, 200);
+    for (const path of [PAGE, OTHER]) {
+      const html = `<form method="post" action="/_os/f${path}"><input name="email" type="email"><button>Send</button></form>`;
+      const r = await t.k.post("/test/plugins/pages-p/actions/call", { input: { o: { binding: "GATE", method: "publish", args: [{ path, title: "Sign up", html }] } } });
+      assert.equal(r.body.result?.ok, true, JSON.stringify(r.body));
+      assert.equal((await t.decide(r.body.result.value.approvalId, "approve")).status, 200);
+    }
+    const item = await save("transactional-email.message", "Thanks for signing up", { trigger: { event: "form.sent", filter: PAGE }, subject: "We got your form", text: "Thanks {{first_name|there}}, we got your form." });
+    await approveItem("askMessage", item);
+    const pub = async (path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+      const r = (await t.k.post("/test/public-loopback", { path, method: o.method ?? "GET", headers: o.headers ?? {}, body: o.body })).body;
+      return { status: r.status as number, text: atob(r.body as string) };
+    };
+    const tokens: Record<string, string> = {};
+    for (const path of [PAGE, OTHER]) {
+      const page = await pub(path);
+      assert.equal(page.status, 200);
+      tokens[path] = /name="_os_t" value="([^"]+)"/.exec(page.text)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    }
+    await sleep(3100);
+    const post = (path: string, email: string) =>
+      pub(`/_os/f${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: tokens[path], email }).toString() });
+    const other = `form-other${n}@example.com`;
+    const signer = `form-sign${n}@example.com`;
+    assert.ok([200, 303].includes((await post(OTHER, other)).status));
+    assert.ok([200, 303].includes((await post(PAGE, signer)).status));
+    const [m] = await t.until("the signer's email", async () => { const x = await mailTo(signer); return x.length ? x : null; });
+    assert.equal(m.message.subject, "We got your form");
+    assert.equal(m.purpose, "transactional");
+    assert.deepEqual(await mailTo(other), []);
+    assert.equal((await people(item)).filter((r) => r.email === other).length, 0);
   });
 });
 
