@@ -358,6 +358,10 @@ describe("backups", () => {
     assert.match(busy.report.checks.find((c: { name: string }) => c.name === "empty").detail, /business identity/);
     assert.equal((await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner)).body.error.code, "backup.not_empty");
     assert.equal((await dst.post("/test/backups/rows/business_identity/clear", {})).status, 200);
+    // Issue #375: a sign-in provider added first leaves a kernel Activity
+    // line; the workspace is still empty enough.
+    const provider = await D.post("/settings/signin/providers", { id: "example-id", label: "Example ID", config: { kind: "oidc", issuer: "https://id.example.com" }, clientId: "client-one", clientSecret: "the-secret" }, dstOwner);
+    assert.equal(provider.status, 201, JSON.stringify(provider.body));
     const dry = await startAndDrive(dst, D, dstOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
     assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
@@ -367,6 +371,9 @@ describe("backups", () => {
     // plugin rows and file slices were written and before its D1 batch, as
     // if the isolate died there; the next step loads it again.
     await drive(dst, { interruptEachPart: true, steps: 0 });
+    // Issue #375: the restorer has a provider link here, and so does someone else.
+    await dst.post("/test/backups/user-login", { providerId: "example-id", subject: "restorer-sub", userId: dstOwner.user.id });
+    await dst.post("/test/backups/user-login", { providerId: "example-id", subject: "ghost-sub", userId: "someone-else" });
     const started = await D.post("/backups/restore", { backupId: firstBackup, key: backupKey }, dstOwner);
     assert.equal(started.status, 200, JSON.stringify(started.body));
     const driven = await drive(dst, { interruptEachPart: true });
@@ -384,6 +391,8 @@ describe("backups", () => {
     assert.equal((await D.post("/login", { email: "owner@example.com", password: OWNER_PASSWORD })).status, 401, "no password came back");
     const signedIn = D.sessionFrom(await D.post("/login", { email: "owner@example.com", password: "restorer-password-1" }));
     assert.equal(signedIn.user.id, owner.user.id, "as the backup's account");
+    // Issue #375: the restorer's provider link moved to that account; any other link here is gone.
+    assert.deepEqual(((await dst.get("/test/backups/rows/user_logins")).body.rows as Record<string, unknown>[]).map((r) => [r.provider_id, r.subject, r.user_id]), [["example-id", "restorer-sub", owner.user.id]]);
     const restore = await runOf(D, signedIn, started.body.runId);
     assert.equal(restore.state, "done", JSON.stringify(restore));
     assert.equal(restore.report.ok, true, JSON.stringify(restore.report.differences));
@@ -396,7 +405,7 @@ describe("backups", () => {
     assert.deepEqual(reinvite, ["invited@example.com", "marketer@example.com"]);
     const srcPeople = (await src.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
     const dstPeople = (await dst.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
-    const SECRET_COLS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at"];
+    const SECRET_COLS = ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at", "joined_at"];
     assert.equal(dstPeople.length, srcPeople.length, "the restorer's account here was replaced by theirs in the backup");
     for (const u of srcPeople) {
       const back = dstPeople.find((x) => x.id === u.id)!;
@@ -427,8 +436,9 @@ describe("backups", () => {
     // The plugin's own database: rows, a REAL, a BLOB and its index.
     assert.deepEqual(await sql(dst, NOTES, "SELECT id, body, price, hex(raw) AS raw FROM notes ORDER BY id"), await sql(src, NOTES, "SELECT id, body, price, hex(raw) AS raw FROM notes ORDER BY id"));
     assert.deepEqual(await sql(dst, NOTES, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'notes_body'"), [{ name: "notes_body" }]);
-    // The secret was not restored: the plugin's key must be connected again.
-    assert.equal((await dst.get("/test/vault/rows")).body.rows?.length ?? 0, 0);
+    // The secret was not restored: the plugin's key must be connected again
+    // (the only one here is the sign-in provider's added on this deploy).
+    assert.deepEqual(((await dst.get("/test/vault/rows")).body.rows as { plugin: string; name: string }[]).map((r) => `${r.plugin}/${r.name}`), ["_kernel/signin:example-id"]);
 
     // Both versions of the file, byte for byte.
     assert.equal(await fileBytes(dst, signedIn, fileId, 1), bigHash);

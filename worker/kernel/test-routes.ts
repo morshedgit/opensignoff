@@ -774,6 +774,13 @@ app.get("/backups/rows/:table", async (c) => {
   if (!(await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").bind(t).first())) return c.json({ error: "no such table" }, 404);
   return c.json({ rows: (await db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all()).results });
 });
+// Issue #375: a provider link, as a callback would store it, so a restore
+// test can see which links a restore keeps.
+app.post("/backups/user-login", async (c) => {
+  const b = (await c.req.json()) as { providerId: string; subject: string; userId: string };
+  await (await database(c.env)).prepare("INSERT INTO user_logins (provider_id, subject, user_id, email, linked_at) VALUES (?, ?, ?, NULL, ?)").bind(b.providerId, b.subject, b.userId, new Date().toISOString()).run();
+  return c.json({ ok: true });
+});
 app.post("/backups/rows/:table/clear", async (c) => {
   const t = c.req.param("table");
   if (!BACKED_UP_TABLES.includes(t)) return c.json({ error: "not a backed-up table" }, 404);

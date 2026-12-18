@@ -332,7 +332,7 @@ export class BackupsView {
       rep.reinvite?.length
         ? [
             h("h3", {}, "People to invite"),
-            h("p", { class: "muted" }, "A backup holds no passwords. Give each of them a new invite in Settings, Users."),
+            h("p", { class: "muted" }, "A backup holds no passwords and no sign-in provider links, so each of them needs a new invite (Settings, Users), with password sign-in on or off."),
             h("ul", { id: "backup-reinvite" }, rep.reinvite.map((p) => h("li", {}, `${p.name} (${p.email}), ${p.role}`))),
           ]
         : null,
@@ -366,7 +366,7 @@ export class BackupsView {
                 { submit: (f) => this.restore(f) },
                 h("div", { class: "field" }, h("label", { for: "f-restore-id" }, "Backup"), h("select", { id: "f-restore-id", name: "backupId" }, list.map((b) => h("option", { value: b.id }, b.id)))),
                 h("div", { class: "field" }, h("label", { for: "f-restore-key" }, "Backup key"), h("input", { id: "f-restore-key", name: "key", type: "password", autocomplete: "off", required: true })),
-                h("div", { class: "field check" }, h("input", { id: "f-restore-go", name: "restore", type: "checkbox" }), h("label", { for: "f-restore-go" }, "Restore now (after a passed dry run): everyone signs in again with the accounts in the backup")),
+                h("div", { class: "field check" }, h("input", { id: "f-restore-go", name: "restore", type: "checkbox" }), h("label", { for: "f-restore-go" }, "Restore now (after a passed dry run): the accounts in the backup come back, and everyone but you needs a new invite to sign in")),
                 h("button", { type: "submit" }, "Run"),
               )
         : h("p", { class: "muted" }, "Approve where backups are kept first: a new deploy points at the same place to find them."),

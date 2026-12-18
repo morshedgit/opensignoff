@@ -564,8 +564,9 @@ export type ApprovalFilter = { readonly state?: ShellApprovalState | "all"; read
 
 // Identity (docs/kernel.md section 2). Owner, Marketer or Staff.
 export type Role = "owner" | "marketer" | "staff";
-// `active`: has a password and is not disabled. `disabled`: an Owner turned
-// the account off. Neither: invited, has not set a password yet.
+// `active`: has joined (a password or a linked sign-in provider) and is not
+// disabled. `disabled`: an Owner turned the account off. Neither: invited,
+// has not joined yet.
 export type WorkspaceUser = {
   readonly id: string;
   readonly email: string;
@@ -580,6 +581,46 @@ export type WorkspaceUser = {
 export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: string; readonly expiresAt: string };
 export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean };
 export type SetupInput = { readonly token: string; readonly email: string; readonly name: string; readonly password: string };
+
+// Sign-in providers (issue #375, docs/kernel.md section 37). A provider is
+// data: its kind and the fields CONFIG_FIELDS describes, all from the kernel.
+export type SigninChoice = { readonly id: string; readonly label: string };
+export type SigninOptions = { readonly passwords: boolean; readonly providers: readonly SigninChoice[] };
+export type SigninConfig = { readonly kind: "oidc" | "oauth2"; readonly [field: string]: string | undefined };
+export type SigninField = { readonly key: string; readonly kinds: readonly ("oidc" | "oauth2")[]; readonly label: string; readonly help: string; readonly required?: boolean; readonly options?: readonly { value: string; label: string }[] };
+export type SigninPreset = { readonly id: string; readonly label: string; readonly config: SigninConfig; readonly trustEmails: boolean; readonly custom?: boolean; readonly note: string };
+export type SigninProvider = {
+  readonly id: string;
+  readonly label: string;
+  readonly config: SigninConfig;
+  readonly clientId: string;
+  readonly trustEmails: boolean;
+  readonly enabled: boolean;
+  readonly secretSet: boolean;
+  readonly linked: number;
+  // Null without an app host (APP_HOST): no provider can be used.
+  readonly callbackUrl: string | null;
+};
+export type SigninStranded = { readonly id: string; readonly name: string; readonly email: string; readonly role: string };
+export type SigninSettings = {
+  readonly passwords: boolean;
+  readonly providers: readonly SigninProvider[];
+  readonly presets: readonly SigninPreset[];
+  readonly fields: readonly SigninField[];
+  // False without an app host (APP_HOST): providers cannot be used, and the
+  // sign-in page and Profile list none.
+  readonly available: boolean;
+  readonly callbackPattern: string | null;
+  // Who would have no way to sign in with password sign-in off.
+  readonly strandedIfOff: readonly SigninStranded[];
+};
+export type SigninProviderInput = { id?: string; label?: string; config?: SigninConfig; clientId?: string; clientSecret?: string; trustEmails?: boolean; enabled?: boolean };
+export type MySignin = {
+  readonly hasPassword: boolean;
+  readonly passwords: boolean;
+  readonly logins: readonly { providerId: string; label: string; email: string | null; linkedAt: string }[];
+  readonly providers: readonly SigninChoice[];
+};
 
 // The store (docs/store.md). Text a person or a plugin wrote arrives
 // wrapped ({ kind: "untrusted_text" } or "untrusted_data").
@@ -704,6 +745,20 @@ export interface KernelClient {
   createMcpToken(userId: string, label: string, mayApprove?: boolean): Promise<{ token: string; info: McpTokenInfo }>;
   revokeMcpToken(id: string): Promise<void>;
   setMcpTokenMayApprove(id: string, mayApprove: boolean): Promise<McpTokenInfo>;
+  // Sign-in providers (issue #375). Each start resolves with the provider's
+  // address for the browser to open.
+  signinOptions(): Promise<SigninOptions>;
+  startSignin(providerId: string, inviteToken?: string): Promise<{ url: string }>;
+  recoverSignin(input: { token: string; email: string; password?: string; provider?: string }): Promise<{ user: WorkspaceUser } | { url: string }>;
+  mySignin(): Promise<MySignin>;
+  linkProvider(providerId: string): Promise<{ url: string }>;
+  unlinkProvider(providerId: string): Promise<void>;
+  // Owner only.
+  signinSettings(): Promise<SigninSettings>;
+  setPasswordSignin(on: boolean): Promise<void>;
+  addSigninProvider(input: SigninProviderInput): Promise<SigninProvider>;
+  updateSigninProvider(id: string, input: SigninProviderInput): Promise<SigninProvider>;
+  removeSigninProvider(id: string): Promise<{ unlinked: number }>;
   listPlugins(): Promise<PluginSummary[]>;
   getPluginUi(plugin: string): Promise<PluginUi>;
   // Owner only: the newest page of the plugin's log (issue #270 shows it on
@@ -1000,6 +1055,39 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async listUsers() {
       return (await call<{ users: WorkspaceUser[] }>("GET", "/users")).users;
+    },
+    async signinOptions() {
+      return call<SigninOptions>("GET", "/signin/providers");
+    },
+    async startSignin(providerId, inviteToken) {
+      return call<{ url: string }>("POST", `/signin/${seg(providerId)}/start`, inviteToken ? { purpose: "invite", inviteToken } : {});
+    },
+    async recoverSignin(input) {
+      return call<{ user: WorkspaceUser } | { url: string }>("POST", "/signin/recover", input);
+    },
+    async mySignin() {
+      return call<MySignin>("GET", "/me/signin");
+    },
+    async linkProvider(providerId) {
+      return call<{ url: string }>("POST", `/me/signin/${seg(providerId)}/link`, {});
+    },
+    async unlinkProvider(providerId) {
+      await call("DELETE", `/me/signin/${seg(providerId)}`, {});
+    },
+    async signinSettings() {
+      return call<SigninSettings>("GET", "/settings/signin");
+    },
+    async setPasswordSignin(on) {
+      await call("POST", "/settings/signin/passwords", { on });
+    },
+    async addSigninProvider(input) {
+      return (await call<{ provider: SigninProvider }>("POST", "/settings/signin/providers", input)).provider;
+    },
+    async updateSigninProvider(id, input) {
+      return (await call<{ provider: SigninProvider }>("POST", `/settings/signin/providers/${seg(id)}`, input)).provider;
+    },
+    async removeSigninProvider(id) {
+      return call<{ unlinked: number }>("DELETE", `/settings/signin/providers/${seg(id)}`, {});
     },
     async inviteUser(input) {
       return call<Invite>("POST", "/users", { email: input.email, name: input.name, role: input.role });

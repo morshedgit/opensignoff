@@ -135,24 +135,33 @@ export class AccountViews {
 
   // `go`: the route to open after signing in. Left out when the form stands
   // in for a page that needs a session, so that page renders next.
-  signIn(note?: string, go?: string): VNode {
+  // Issue #375: `providers` is a button per sign-in provider (signin-view.ts),
+  // `passwords` false hides the password form, `problem` is how a provider
+  // sign-in that came back ended.
+  signIn(note?: string, go?: string, o: { providers?: VNode | null; passwords?: boolean; problem?: string } = {}): VNode {
     const state = this.#forms.get("sign-in");
+    const passwords = o.passwords ?? true;
     return h(
       "section",
       { class: "account" },
       h("h1", {}, "Sign in"),
       note ? h("p", { class: "muted" }, note) : null,
+      o.problem ? h("div", { class: "notice error", role: "alert", id: "signin-problem" }, o.problem) : null,
       statusBox(state, "Could not sign in."),
-      hOn(
-        "form",
-        { class: "form card", id: "form-sign-in" },
-        { submit: (v) => this.submitSignIn(v, go) },
-        field("sign-in", "email", "Email", { type: "email", autocomplete: "username", required: true, value: state?.keep?.email }),
-        field("sign-in", "password", "Password", { type: "password", autocomplete: "current-password", required: true }),
-        h("button", { type: "submit", class: "primary" }, "Sign in"),
-      ),
+      o.providers ?? null,
+      passwords
+        ? hOn(
+            "form",
+            { class: "form card", id: "form-sign-in" },
+            { submit: (v) => this.submitSignIn(v, go) },
+            field("sign-in", "email", "Email", { type: "email", autocomplete: "username", required: true, value: state?.keep?.email }),
+            field("sign-in", "password", "Password", { type: "password", autocomplete: "current-password", required: true }),
+            h("button", { type: "submit", class: "primary" }, "Sign in"),
+          )
+        : h("p", { class: "muted", id: "passwords-off" }, "Password sign-in is turned off for this workspace."),
       h("p", {}, "First time here? ", h("a", { href: "#/setup" }, "Set up the workspace"), "."),
-      h("p", {}, "Have an invite code? ", h("a", { href: "#/invite" }, "Create your password"), "."),
+      h("p", {}, "Have an invite code? ", h("a", { href: "#/invite" }, "Join the workspace"), "."),
+      h("p", {}, "An Owner who cannot sign in? ", h("a", { href: "#/recover" }, "Recover with the setup token"), "."),
     );
   }
 
@@ -226,29 +235,48 @@ export class AccountViews {
 
   // ------------------------------------------------------------ invite
 
-  acceptInvite(): VNode {
+  // Issue #375: `providers` are submit buttons (name "provider") that join
+  // through a provider instead of a password; `start` opens that provider.
+  acceptInvite(o: { providers?: VNode | null; passwords?: boolean; start?: (provider: string, token: string) => Promise<void> } = {}): VNode {
     const state = this.#forms.get("accept-invite");
+    const passwords = o.passwords ?? true;
+    this.#startProvider = o.start;
     return h(
       "section",
       { class: "account" },
-      h("h1", {}, "Create your password"),
-      h("p", { class: "muted" }, "Paste the invite code the workspace Owner gave you and choose a password. The code works once."),
+      h("h1", {}, "Join the workspace"),
+      h("p", { class: "muted" }, passwords ? "Paste the invite code the workspace Owner gave you and choose a password. The code works once." : "Paste the invite code the workspace Owner gave you. The code works once."),
       statusBox(state, "Could not accept the invite."),
       hOn(
         "form",
         { class: "form card", id: "form-accept-invite" },
         { submit: (v) => this.submitAcceptInvite(v) },
         field("accept-invite", "token", "Invite code", { type: "text", autocomplete: "off", required: true }),
-        field("accept-invite", "password", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${PASSWORD_MIN} characters.`),
-        field("accept-invite", "password2", "New password again", { type: "password", autocomplete: "new-password", required: true }),
-        h("button", { type: "submit", class: "primary" }, "Create password and sign in"),
+        passwords
+          ? [
+              field("accept-invite", "password", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${PASSWORD_MIN} characters.`),
+              field("accept-invite", "password2", "New password again", { type: "password", autocomplete: "new-password", required: true }),
+              h("button", { type: "submit", class: "primary" }, "Create password and sign in"),
+            ]
+          : null,
+        o.providers ?? null,
       ),
-      h("p", {}, "Already have a password? ", h("a", { href: "#/sign-in" }, "Sign in"), "."),
+      h("p", {}, "Already joined? ", h("a", { href: "#/sign-in" }, "Sign in"), "."),
     );
   }
+  #startProvider: ((provider: string, token: string) => Promise<void>) | undefined;
 
   async submitAcceptInvite(v: FormValues): Promise<void> {
     const token = str(v.token).trim();
+    const provider = str(v.provider);
+    if (provider && this.#startProvider) {
+      if (!token) {
+        this.#forms.set("accept-invite", { kind: "error", messages: ["Paste the invite code."] });
+        return this.#o.onChange();
+      }
+      this.#forms.delete("accept-invite");
+      return this.#startProvider(provider, token);
+    }
     const problems = token ? [] : ["Paste the invite code."];
     problems.push(...newPasswordProblems(str(v.password), str(v.password2)));
     if (problems.length) {
@@ -274,6 +302,7 @@ export class AccountViews {
       // The foot of the menu (issue #210).
       { class: "who", id: "session" },
       h("span", {}, "Signed in as ", h("strong", {}, me.name), ` (${me.email}), ${ROLE_LABEL[me.role] ?? me.role}`),
+      h("a", { href: "#/profile", id: "profile-link" }, "Profile"),
       hOn("button", { type: "button", id: "sign-out" }, { click: () => this.signOut() }, "Sign out"),
       state ? statusBox(state, "Could not sign out.") : null,
     );

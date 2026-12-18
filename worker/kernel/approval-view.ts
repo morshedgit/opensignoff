@@ -171,10 +171,10 @@ export async function preloadUsers(env: KernelEnv, ids: readonly string[], looku
   const db = await database(env);
   // The ids go as one JSON value: D1 allows at most 100 bound values a query.
   const found = db
-    .prepare("SELECT id, email, name, role, pw_hash, disabled_at, created_at FROM users WHERE id IN (SELECT value FROM json_each(?))")
+    .prepare("SELECT id, email, name, role, joined_at, disabled_at, created_at FROM users WHERE id IN (SELECT value FROM json_each(?))")
     .bind(JSON.stringify(missing))
-    .all<{ id: string; email: string; name: string | null; role: User["role"]; pw_hash: string | null; disabled_at: string | null; created_at: string }>()
-    .then((r) => new Map(r.results.map((u) => [u.id, { id: u.id, email: u.email, name: u.name, role: u.role, createdAt: u.created_at, active: u.pw_hash !== null && u.disabled_at === null, disabled: u.disabled_at !== null } as User])));
+    .all<{ id: string; email: string; name: string | null; role: User["role"]; joined_at: string | null; disabled_at: string | null; created_at: string }>()
+    .then((r) => new Map(r.results.map((u) => [u.id, { id: u.id, email: u.email, name: u.name, role: u.role, createdAt: u.created_at, active: u.joined_at !== null && u.disabled_at === null, disabled: u.disabled_at !== null } as User])));
   for (const id of missing) lookups.users.set(id, found.then((m) => m.get(id) ?? null));
 }
 

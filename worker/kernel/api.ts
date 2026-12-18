@@ -41,6 +41,7 @@ import {
   sessionCookie,
   sessionUser,
   setupOwner,
+  type Refused,
   type Role,
   type User,
 } from "./identity.ts";
@@ -70,6 +71,28 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { oauth2Value } from "./oauth.ts";
+import {
+  addProvider,
+  callbackUrl,
+  providersAvailable,
+  clearedFlowCookie,
+  CONFIG_FIELDS,
+  enabledProviders,
+  finishFlow,
+  flowCookieValue,
+  listProviders,
+  myLogins,
+  PRESETS,
+  recover,
+  removeProvider,
+  setPasswords,
+  SigninInputError,
+  signinSettings,
+  strandedIfPasswordsOff,
+  startFlow,
+  unlink,
+  updateProvider,
+} from "./signin.ts";
 import { parseSigV4Credential } from "./sigv4.ts";
 import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
@@ -132,13 +155,18 @@ export function csrfProblem(req: Request): Response | null {
 // a request without the header (not a browser, or an old one; state-changing
 // requests still need the Origin check above). The one exception is a
 // signed file address (?exp=, ?sig=, issue #278): a sealed frame's image,
-// judged by its signature alone and sent with no cookie.
+// judged by its signature alone and sent with no cookie. And a sign-in
+// provider sending the browser back (issue #375): a top-level GET
+// navigation from the provider's site to the callback, which reads only the
+// sealed flow cookie it set and the provider's answer, and only redirects.
 const SIGNED_FILE = /^\/api\/files\/[^/]+$/;
+const SIGNIN_CALLBACK = /^\/api\/signin\/[^/]+\/callback$/;
 export function fetchSiteProblem(req: Request): Response | null {
   const site = req.headers.get("sec-fetch-site");
   if (site !== "same-site" && site !== "cross-site") return null;
   const url = new URL(req.url);
   if (req.method === "GET" && SIGNED_FILE.test(url.pathname) && (url.searchParams.has("sig") || url.searchParams.has("exp"))) return null;
+  if (req.method === "GET" && SIGNIN_CALLBACK.test(url.pathname) && req.headers.get("sec-fetch-mode") === "navigate") return null;
   return apiError(403, "csrf.site", "This request did not come from this site.");
 }
 
@@ -280,6 +308,139 @@ route("POST", "/users/:id/disable", OWNER, async (c) => {
 route("POST", "/users/:id/enable", OWNER, async (c) => {
   const r = await enableUser(c.env, c.req.param("id")!);
   return r.ok ? c.json({ user: r.user }) : apiError(r.status, r.code, r.message);
+});
+
+// ---------------------------------------------------------------------------
+// Sign-in providers (issue #375, signin.ts, docs/kernel.md section 37)
+// ---------------------------------------------------------------------------
+
+const signinError = (err: unknown) => {
+  if (err instanceof SigninInputError) return apiError(err.status, err.code, err.message);
+  throw err;
+};
+const refusedAnswer = (r: Refused) => {
+  const res = apiError(r.status, r.code, r.message);
+  if (r.retryAfter !== undefined) res.headers.set("retry-after", String(r.retryAfter));
+  return res;
+};
+const startAnswer = (r: { ok: true; url: string; cookie: string }) =>
+  new Response(JSON.stringify({ url: r.url }), { headers: { "content-type": "application/json", "set-cookie": r.cookie } });
+
+// What the sign-in page shows: whether passwords are allowed and a button
+// per enabled provider (id and label only).
+route("GET", "/signin/providers", "public", async (c) => c.json({ ...(await signinSettings(c.env)), providers: await enabledProviders(c.env) }));
+
+// Starts a sign-in, or accepting an invite (`purpose: "invite"` with the
+// invite code), through a provider: the answer is the provider's address to
+// open, and the flow's cookie.
+route("POST", "/signin/:id/start", "public", async (c) => {
+  const body = c.get("body");
+  const purpose = body.purpose === "invite" ? "invite" : "signin";
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose, from: c.req.raw, ip: c.req.header("cf-connecting-ip") ?? null, inviteToken: body.inviteToken });
+  return r.ok ? startAnswer(r) : refusedAnswer(r);
+});
+
+// The provider sends the browser back here. Always a redirect to the app,
+// with one fixed word for how it ended and nothing from the provider.
+route("GET", "/signin/:id/callback", "public", async (c) => {
+  const end = await finishFlow(c.env, {
+    providerId: c.req.param("id")!,
+    params: new URL(c.req.url).searchParams,
+    cookie: flowCookieValue(c.req.header("cookie")),
+    ip: c.req.header("cf-connecting-ip") ?? null,
+  });
+  const headers = new Headers({ "cache-control": "no-store" });
+  headers.append("set-cookie", clearedFlowCookie());
+  const go = (to: string) => {
+    headers.set("location", `/#/${to}`);
+    return new Response(null, { status: 303, headers });
+  };
+  const toProfile = end.purpose === "link";
+  if (!end.ok) {
+    if (end.reason === "limited") return go(toProfile ? "profile/limited" : "sign-in/limited");
+    if (end.reason === "taken") return go(toProfile ? "profile/taken" : "sign-in/taken");
+    return go(toProfile ? "profile/not-linked" : "sign-in/refused");
+  }
+  if (toProfile) return go("profile/linked");
+  const session = await createSession(c.env, end.user.id);
+  if (!session) return go("sign-in/refused");
+  headers.append("set-cookie", sessionCookie(session.token));
+  return go("");
+});
+
+// SETUP_TOKEN recovery of an Owner's sign-in: a new password (a session
+// now), or a provider to link (its address to open).
+route("POST", "/signin/recover", "public", async (c) => {
+  const r = await recover(c.env, c.get("body"), { ip: c.req.header("cf-connecting-ip") ?? null, request: c.req.raw });
+  if (!r.ok) {
+    const res = apiError(r.status, r.code, r.message);
+    if (r.retryAfter !== undefined) res.headers.set("retry-after", String(r.retryAfter));
+    return res;
+  }
+  return "url" in r ? startAnswer(r) : withSession(c, r.user);
+});
+
+// Profile: the person's own links.
+route("GET", "/me/signin", ANY_ROLE, async (c) => c.json(await myLogins(c.env, c.get("user"))));
+route("POST", "/me/signin/:id/link", ANY_ROLE, async (c) => {
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose: "link", from: c.req.raw, ip: c.req.header("cf-connecting-ip") ?? null, userId: c.get("user").id });
+  return r.ok ? startAnswer(r) : refusedAnswer(r);
+});
+route("DELETE", "/me/signin/:id", ANY_ROLE, async (c) => {
+  try {
+    await unlink(c.env, c.get("user"), c.req.param("id")!);
+    return c.json({ ok: true });
+  } catch (err) {
+    return signinError(err);
+  }
+});
+
+// Settings, Sign-in (Owner): the providers, the presets and the form's
+// fields as data, and the password switch. Never a client secret.
+route("GET", "/settings/signin", OWNER, async (c) =>
+  c.json({
+    ...(await signinSettings(c.env)),
+    // Without an app host (APP_HOST) no provider can be used: Settings says
+    // so, and the sign-in page and Profile list none.
+    available: providersAvailable(c.env),
+    providers: (await listProviders(c.env)).map((p) => ({ ...p, callbackUrl: callbackUrl(c.env, p.id, c.req.raw) })),
+    presets: PRESETS,
+    fields: CONFIG_FIELDS,
+    callbackPattern: callbackUrl(c.env, "{id}", c.req.raw),
+    // Who would have no way in with password sign-in off: shown before it is.
+    strandedIfOff: await strandedIfPasswordsOff(c.env),
+  }),
+);
+route("POST", "/settings/signin/passwords", OWNER, async (c) => {
+  if (typeof c.get("body").on !== "boolean") return apiError(400, "input.invalid", "on must be true or false.");
+  try {
+    return c.json(await setPasswords(c.env, c.get("user"), c.get("body").on as boolean));
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("POST", "/settings/signin/providers", OWNER, async (c) => {
+  try {
+    const p = await addProvider(c.env, c.get("user"), c.get("body"));
+    return c.json({ provider: { ...p, callbackUrl: callbackUrl(c.env, p.id, c.req.raw) } }, 201);
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("POST", "/settings/signin/providers/:id", OWNER, async (c) => {
+  try {
+    const p = await updateProvider(c.env, c.get("user"), c.req.param("id")!, c.get("body"));
+    return c.json({ provider: { ...p, callbackUrl: callbackUrl(c.env, p.id, c.req.raw) } });
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("DELETE", "/settings/signin/providers/:id", OWNER, async (c) => {
+  try {
+    return c.json(await removeProvider(c.env, c.req.param("id")!));
+  } catch (err) {
+    return signinError(err);
+  }
 });
 
 // ---------------------------------------------------------------------------

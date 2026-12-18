@@ -96,7 +96,7 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     assert.ok(hasId(page, "form-sign-in"));
     assert.ok(!hasId(page, "session"), "no session bar while signed out");
     assert.match(textContent(page), /Set up the workspace/);
-    assert.match(textContent(page), /Create your password/);
+    assert.match(textContent(page), /Join the workspace/);
     const password = findAll(page, (e) => e.tag === "input" && e.attrs.name === "password")[0];
     assert.equal(password.attrs.type, "password");
     assert.equal(password.attrs.autocomplete, "current-password");

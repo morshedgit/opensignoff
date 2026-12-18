@@ -114,7 +114,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    **Files (issue #262).** The workspace's files live in an R2 bucket, binding `FILES`, named `opensignoff-files` (`<instance>-files` for another instance). R2 must be enabled on the account once: in the dashboard, R2 Object Storage, then accept the terms (R2 has a free tier, but enabling it asks for a payment method). The bucket itself needs no command: like the database, Wrangler 4.170.0 connects to the bucket with that name and creates it when it is missing (its provisioning code, `R2Handler`). To create it ahead: `npx wrangler r2 bucket create opensignoff-files`. Without R2 enabled the deploy fails at provisioning. The bucket stays private: files reach the public only through the Worker (docs/kernel.md section 25).
 
-   **Backups (issue #351, optional).** The built-in backup destination is a second R2 bucket, binding `BACKUP_BUCKET`, off by default. To use it: `npx wrangler r2 bucket create opensignoff-backups`, then uncomment the `BACKUP_BUCKET` line under `r2_buckets` in `wrangler.jsonc` (with that bucket's name) and deploy. It must be in the same Cloudflare account as the Worker: a binding cannot reach another account's bucket. For a copy away from this account, install a plugin that holds `backup.destination` instead. Either way an Owner then creates the backup key and approves the destination in Settings, Backups (docs/kernel.md section 34). Backups run from the existing minute cron (`triggers.crons`, `* * * * *`); there is no other trigger to set. In embedded mode, `add --backup-bucket` or `sync --backup-bucket` writes the binding `OS_BACKUP_BUCKET` (docs/embed.md). A backup holds no passwords: after a restore, everyone but the Owner who restored is invited again (the report lists them). Every part in the bucket is already encrypted, so the bucket needs no settings of its own; do not add an object lifecycle rule that deletes parts, as retention deletes whole backups itself.
+   **Backups (issue #351, optional).** The built-in backup destination is a second R2 bucket, binding `BACKUP_BUCKET`, off by default. To use it: `npx wrangler r2 bucket create opensignoff-backups`, then uncomment the `BACKUP_BUCKET` line under `r2_buckets` in `wrangler.jsonc` (with that bucket's name) and deploy. It must be in the same Cloudflare account as the Worker: a binding cannot reach another account's bucket. For a copy away from this account, install a plugin that holds `backup.destination` instead. Either way an Owner then creates the backup key and approves the destination in Settings, Backups (docs/kernel.md section 34). Backups run from the existing minute cron (`triggers.crons`, `* * * * *`); there is no other trigger to set. In embedded mode, `add --backup-bucket` or `sync --backup-bucket` writes the binding `OS_BACKUP_BUCKET` (docs/embed.md). A backup holds no passwords and no sign-in provider links: after a restore, everyone but the Owner who restored needs a new invite, whether password sign-in is on or off (the report lists them). Every part in the bucket is already encrypted, so the bucket needs no settings of its own; do not add an object lifecycle rule that deletes parts, as retention deletes whole backups itself.
 
 3. Set the two secrets. Each value is generated locally and piped straight into Wrangler; neither touches the repo or a file.
 
@@ -122,7 +122,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
    # VAULT_KEY: 32 random bytes, base64. Not shown anywhere.
    node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put VAULT_KEY
 
-   # SETUP_TOKEN: you need it once, in step 6. It is printed once; copy it to your password manager.
+   # SETUP_TOKEN: needed in step 6, and kept for good: it is also the recovery key that resets an Owner's sign-in (section 10). It is printed once; copy it to your password manager and keep it safe.
    T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))"); echo "SETUP_TOKEN: $T"; printf %s "$T" | npx wrangler secret put SETUP_TOKEN; unset T
    ```
 
@@ -312,3 +312,33 @@ const r = await env.HOOKS.call("site-hooks", "/contact-form", { email: "person@e
 A site on another account or another host calls the public host over HTTPS instead: with a key (`Authorization: Bearer <key>`) from a server, or without one from a visitor's browser when an Owner allowed that site under Calls from outside, with the bot-check token from `https://go.example.com/_os/h/_token/<plugin>/<path>`.
 
 Verified locally: `scripts/hooks-entrypoint.test.ts` (a stand-in site Worker bound to a local opensignoff's `Hooks` through the dev registry: a keyless call gets exactly `callInbound`'s answer, refusals are the same, an idempotency key replays, one visitor flooding is refused while another gets in, and the binding has no `fetch`). `scripts/public-site.test.ts` (over HTTP on the two hosts: the public host serves no shell, API or MCP and ignores the sign-in cookie; the app host serves no public route; another host serves nothing; a state-changing API request from the public origin is refused). Not verified: the custom domains, the binding and the checks above on Cloudflare.
+
+## 10. Sign-in providers (issue #375)
+
+Optional, after the first Owner exists. Sign-in providers are added in the app, not in config: Settings, Sign-in, then a preset (GitHub, Google, Microsoft) or another OpenID Connect or OAuth 2.0 provider. The client secret is pasted there once and kept encrypted in the vault (`VAULT_KEY` must be set); it never goes in `wrangler.jsonc`, a `.dev.vars` file or the repo. How it works: docs/kernel.md section 37.
+
+Each provider's callback address is the app host's own, shown in the form and in the provider list: `https://app.example.com/api/signin/<short name>/callback`, with the short name you give the provider (for example `github` or `google`). Use the app host the team signs in on (in embedded mode, the admin subdomain, docs/embed.md), and https.
+
+**A GitHub OAuth app.**
+
+1. On GitHub: Settings, Developer settings, OAuth Apps, New OAuth App (for an organisation: the organisation's Settings, Developer settings, OAuth Apps).
+2. Application name: your workspace's name. Homepage URL: `https://app.example.com`.
+3. Authorization callback URL: `https://app.example.com/api/signin/github/callback`.
+4. Register, copy the Client ID, and generate a client secret.
+5. In the app: Settings, Sign-in, GitHub. Keep the short name `github`, paste the Client ID and the secret, and add it.
+
+GitHub is plain OAuth 2.0, so the preset reads the account's id from `https://api.github.com/user` and its confirmed emails from `https://api.github.com/user/emails` (scopes `read:user user:email`). The preset trusts GitHub's confirmed emails ("Trust this provider's confirmed emails" is on): someone who has already joined (with a password) and whose confirmed GitHub email is the email you added can sign in with GitHub without linking it first. A person you invite who has not joined yet opens their invite link and picks **Join with GitHub**; anyone can also link GitHub from their Profile.
+
+**A Google client.**
+
+1. In Google Cloud: pick or make a project, then Google Auth Platform (APIs and Services, OAuth consent screen): set it up with your app's name and, for a workspace of your own Google Workspace users, the Internal audience.
+2. Clients (Credentials), Create client (Create credentials, OAuth client ID), type Web application.
+3. Authorized redirect URIs: `https://app.example.com/api/signin/google/callback`.
+4. Create, then copy the Client ID and the client secret.
+5. In the app: Settings, Sign-in, Google. Keep the short name `google`, paste both, and add it.
+
+Google is OpenID Connect (issuer `https://accounts.google.com`) and says whether an email is confirmed. The preset trusts it, so someone who has joined and whose Google email is the one you added can sign in with Google without linking it first; a person who has not joined yet picks **Join with Google** on their invite link.
+
+**Microsoft** (Entra ID): App registrations, New registration, platform Web, redirect URI `https://app.example.com/api/signin/microsoft/callback`; make a client secret under Certificates and secrets. In the preset, replace `TENANT-ID` in the issuer with the Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so the preset does not trust its emails: people pick **Join with Microsoft** on their invite link, or link Microsoft from their Profile once.
+
+**After adding one.** Sign out and check the sign-in page shows its button. Turn off "Allow password sign-in" only after every Owner has linked a provider from their Profile; the app refuses it before that, and before turning it off it lists everyone else who has no linked provider: they are invited again (their sessions and MCP tokens end) and join with a provider through a new invite code from the Team page. Changing a provider's kind, an address or an account field ends every link to it and needs the client secret again. If an Owner loses their provider account: "Recover with the setup token" on the sign-in page, with `SETUP_TOKEN`, sets a new password (which turns password sign-in back on and removes that Owner's provider links) or links another account; either way that Owner's other sessions end, and the other Owners get a notification and an Activity line. If nobody expected a recovery, change `SETUP_TOKEN`.

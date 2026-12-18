@@ -120,6 +120,8 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
     if (link) link.setAttribute("href", `/api/theme.css?at=${Date.now()}`);
   },
   origin: location.origin,
+  // Issue #375: a sign-in provider's page opens in this tab.
+  leave: (url) => location.assign(url),
   navigate: (hash) => {
     if (location.hash === hash) void render();
     else location.hash = hash;

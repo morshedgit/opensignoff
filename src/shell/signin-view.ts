@@ -1,0 +1,489 @@
+// Sign-in providers in the app (issue #375, docs/kernel.md section 37): the
+// buttons on the sign-in and invite pages, Profile (link and unlink), Owner
+// recovery with the setup token, and Settings, Sign-in (the providers and the
+// password switch). Every screen is drawn from what the kernel lists: the
+// providers, the presets and the settings form's fields are data, so nothing
+// here knows any one provider.
+//
+// Secrets: the client secret and the setup token are never put back into a
+// form after a failed submit, and the kernel never sends a secret back.
+import { type KernelClient, type MySignin, type SigninConfig, type SigninField, type SigninOptions, type SigninPreset, type SigninProvider, type SigninSettings, type WorkspaceUser } from "./client.ts";
+import { errorBox, errorMessages, timeNode } from "./common.ts";
+import type { FormatOptions } from "./format.ts";
+import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+
+export type SigninViewOptions = {
+  client: KernelClient;
+  onChange: () => void;
+  // Opens a provider's sign-in page (location.assign in the browser).
+  leave: (url: string) => void;
+  onSignedIn: (user: WorkspaceUser, go?: string) => void;
+  format?: FormatOptions;
+};
+
+type Status = { kind: "ok" | "error"; messages: string[]; keep?: Record<string, string> };
+const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
+
+// What the callback's redirect says (worker/kernel/api.ts), in plain words.
+export const SIGNIN_NOTES: Record<string, string> = {
+  refused: "That sign-in did not work. Use an account linked to your profile, or one whose confirmed email is the one your Owner added. Or sign in another way.",
+  limited: "Too many failed sign-in attempts. Wait a few minutes and try again.",
+  taken: "That account is already linked to someone else in this workspace.",
+};
+export const PROFILE_NOTES: Record<string, { ok: boolean; text: string }> = {
+  linked: { ok: true, text: "The account is linked. You can sign in with it from now on." },
+  "not-linked": { ok: false, text: "The account was not linked. Try again." },
+  taken: { ok: false, text: "That account is already linked to someone else in this workspace." },
+  limited: { ok: false, text: "Too many failed sign-in attempts. Wait a few minutes and try again." },
+};
+
+function field(form: string, name: string, label: string, attrs: Record<string, string | boolean | undefined>, help?: string): VNode {
+  const id = `f-${form}-${name}`;
+  return h("div", { class: "field" }, h("label", { for: id }, label), h("input", { id, name, ...attrs }), help ? h("small", { class: "muted" }, help) : null);
+}
+function statusBox(s: Status | undefined, title: string): VNode | null {
+  if (!s) return null;
+  return s.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, s.messages.join(" ")) : errorBox(title, s.messages);
+}
+
+export class SigninViews {
+  readonly #o: SigninViewOptions;
+  readonly #status = new Map<string, Status>();
+  // The provider form open in Settings: a preset for a new one, or the id of
+  // one being changed.
+  #editing: { preset: string } | { id: string } | null = null;
+  #confirmRemove: string | null = null;
+  #confirmPasswordsOff = false;
+  #route: string | null = null;
+
+  constructor(o: SigninViewOptions) {
+    this.#o = o;
+  }
+
+  leave(route: string): void {
+    if (route === this.#route) return;
+    this.#route = route;
+    this.#status.clear();
+    this.#editing = null;
+    this.#confirmRemove = null;
+    this.#confirmPasswordsOff = false;
+  }
+
+  reset(): void {
+    this.#status.clear();
+    this.#editing = null;
+    this.#confirmRemove = null;
+    this.#confirmPasswordsOff = false;
+  }
+
+  // The providers and the password switch for the sign-in page; null when
+  // the kernel could not be asked (the password form is shown alone).
+  async options(): Promise<SigninOptions | null> {
+    try {
+      return await this.#o.client.signinOptions();
+    } catch {
+      return null;
+    }
+  }
+
+  // ------------------------------------------------------------ buttons
+
+  // One button per enabled provider, for the sign-in page.
+  buttons(options: SigninOptions | null): VNode | null {
+    if (!options || options.providers.length === 0) return null;
+    return h(
+      "div",
+      { class: "buttons", id: "signin-providers" },
+      statusBox(this.#status.get("buttons"), "Could not start the sign-in."),
+      options.providers.map((p) => hOn("button", { type: "button", id: `signin-with-${p.id}` }, { click: () => this.start(p.id), busy: "Opening…" }, `Sign in with ${p.label}`)),
+    );
+  }
+
+  // The same, as submit buttons of the invite form, which bring its code.
+  inviteButtons(options: SigninOptions | null): VNode | null {
+    if (!options || options.providers.length === 0) return null;
+    return h(
+      "div",
+      { class: "buttons", id: "invite-providers" },
+      statusBox(this.#status.get("buttons"), "Could not start joining."),
+      h("p", { class: "muted" }, options.passwords ? "Or join without a password, with an account you already have:" : "Join with an account you already have:"),
+      options.providers.map((p) => h("button", { type: "submit", name: "provider", value: p.id, formnovalidate: "", id: `invite-with-${p.id}` }, `Join with ${p.label}`)),
+    );
+  }
+
+  async start(providerId: string, inviteToken?: string): Promise<void> {
+    try {
+      const { url } = await this.#o.client.startSignin(providerId, inviteToken);
+      this.#status.delete("buttons");
+      this.#o.leave(url);
+    } catch (err) {
+      this.#status.set("buttons", { kind: "error", messages: errorMessages(err) });
+      this.#o.onChange();
+    }
+  }
+
+  // ------------------------------------------------------------ profile
+
+  async profile(me: WorkspaceUser, note?: string): Promise<VNode> {
+    let mine: MySignin;
+    try {
+      mine = await this.#o.client.mySignin();
+    } catch (err) {
+      return h("section", {}, h("h1", {}, "Profile"), errorBox("Could not load your sign-in.", errorMessages(err)));
+    }
+    const said = note ? PROFILE_NOTES[note] : undefined;
+    const linked = new Set(mine.logins.map((l) => l.providerId));
+    const free = mine.providers.filter((p) => !linked.has(p.id));
+    return h(
+      "section",
+      { class: "account", id: "profile" },
+      h("h1", {}, "Profile"),
+      h("p", {}, h("strong", {}, me.name), ` (${me.email})`),
+      said ? h("div", { class: said.ok ? "notice ok" : "notice error", role: said.ok ? "status" : "alert", id: "profile-note" }, said.text) : null,
+      statusBox(this.#status.get("profile"), "Could not change your sign-in."),
+      h("h2", {}, "How you sign in"),
+      h("p", { class: "muted", id: "profile-password" }, mine.hasPassword ? (mine.passwords ? "With your email and password." : "Password sign-in is turned off for this workspace.") : "You have no password."),
+      mine.logins.length
+        ? h(
+            "table",
+            { class: "table card", id: "my-logins" },
+            h("thead", {}, h("tr", {}, ["Provider", "Account email", "Linked", ""].map((c) => h("th", { scope: "col" }, c)))),
+            h(
+              "tbody",
+              {},
+              mine.logins.map((l) =>
+                h(
+                  "tr",
+                  { id: `login-${l.providerId}` },
+                  h("td", {}, l.label),
+                  h("td", {}, l.email ?? "Not shared"),
+                  h("td", {}, timeNode(l.linkedAt, "datetime", this.#o.format)),
+                  h("td", {}, hOn("button", { type: "button", id: `unlink-${l.providerId}` }, { click: () => this.unlink(l.providerId, l.label) }, "Remove")),
+                ),
+              ),
+            ),
+          )
+        : h("p", { class: "muted" }, "No sign-in provider is linked."),
+      free.length
+        ? [
+            h("h2", {}, "Link an account"),
+            h("p", { class: "muted" }, "After linking, that account signs you in even if its email is not the one here."),
+            h(
+              "div",
+              { class: "buttons", id: "link-providers" },
+              free.map((p) => hOn("button", { type: "button", id: `link-${p.id}` }, { click: () => this.link(p.id), busy: "Opening…" }, `Link ${p.label}`)),
+            ),
+          ]
+        : null,
+    );
+  }
+
+  async link(providerId: string): Promise<void> {
+    try {
+      const { url } = await this.#o.client.linkProvider(providerId);
+      this.#o.leave(url);
+    } catch (err) {
+      this.#status.set("profile", { kind: "error", messages: errorMessages(err) });
+      this.#o.onChange();
+    }
+  }
+
+  async unlink(providerId: string, label: string): Promise<void> {
+    try {
+      await this.#o.client.unlinkProvider(providerId);
+      this.#status.set("profile", { kind: "ok", messages: [`${label} is no longer linked.`] });
+    } catch (err) {
+      this.#status.set("profile", { kind: "error", messages: errorMessages(err) });
+    }
+    this.#o.onChange();
+  }
+
+  // ------------------------------------------------------------ recovery
+
+  async recover(): Promise<VNode> {
+    const state = this.#status.get("recover");
+    const options = await this.options();
+    return h(
+      "section",
+      { class: "account", id: "recover" },
+      h("h1", {}, "Recover an Owner's sign-in"),
+      h(
+        "p",
+        { class: "muted" },
+        "For an Owner who cannot sign in. You need the setup token that was set on the server with wrangler secret put SETUP_TOKEN. Set a new password (this also turns password sign-in back on and removes your provider links), or link a provider account. Either way your other sessions end and the other Owners are told.",
+      ),
+      statusBox(state, "Could not recover the sign-in."),
+      hOn(
+        "form",
+        { class: "form card", id: "form-recover" },
+        { submit: (v) => this.submitRecover(v) },
+        field("recover", "token", "Setup token", { type: "password", autocomplete: "one-time-code", required: true }),
+        field("recover", "email", "The Owner's email", { type: "email", autocomplete: "username", required: true, value: state?.keep?.email }),
+        field("recover", "password", "New password", { type: "password", autocomplete: "new-password" }, "Leave it empty to link a provider instead."),
+        h("button", { type: "submit", class: "primary" }, "Set the password and sign in"),
+        options?.providers.length ? options.providers.map((p) => h("button", { type: "submit", name: "provider", value: p.id, id: `recover-with-${p.id}` }, `Link ${p.label} instead`)) : null,
+      ),
+      h("p", {}, h("a", { href: "#/sign-in" }, "Back to sign in"), "."),
+    );
+  }
+
+  async submitRecover(v: FormValues): Promise<void> {
+    const keep = { email: str(v.email).trim() };
+    const token = str(v.token).trim();
+    const provider = str(v.provider);
+    const password = str(v.password);
+    const problems: string[] = [];
+    if (!token) problems.push("Enter the setup token.");
+    if (!keep.email) problems.push("Enter the Owner's email.");
+    if (!provider && !password) problems.push("Enter a new password, or choose a provider to link.");
+    if (problems.length) {
+      this.#status.set("recover", { kind: "error", messages: problems, keep });
+      return this.#o.onChange();
+    }
+    try {
+      const r = await this.#o.client.recoverSignin(provider ? { token, email: keep.email, provider } : { token, email: keep.email, password });
+      this.#status.delete("recover");
+      if ("url" in r) this.#o.leave(r.url);
+      else this.#o.onSignedIn(r.user, "#/");
+    } catch (err) {
+      this.#status.set("recover", { kind: "error", messages: errorMessages(err), keep });
+      this.#o.onChange();
+    }
+  }
+
+  // ------------------------------------------------------------ settings
+
+  async settings(me: WorkspaceUser): Promise<VNode> {
+    if (me.role !== "owner") return h("section", {}, h("h1", {}, "Sign-in"), h("p", { class: "notice error", role: "alert" }, "Only an Owner can open this page."));
+    let s: SigninSettings;
+    try {
+      s = await this.#o.client.signinSettings();
+    } catch (err) {
+      return h("section", {}, h("h1", {}, "Sign-in"), errorBox("Could not load the sign-in settings.", errorMessages(err)));
+    }
+    const editing = this.#editing;
+    return h(
+      "section",
+      { class: "account", id: "signin-settings" },
+      h("h1", {}, "Sign-in"),
+      h(
+        "p",
+        { class: "muted" },
+        "Let your team sign in with an account they already have, as well as or instead of a password. It stays invite-only: a provider signs in only someone you added on the Team page who has joined, found by the account they linked (accepting their invite with it, or from their Profile), or, for a provider whose confirmed emails you trust, by the account's confirmed email when it is the one you added.",
+      ),
+      statusBox(this.#status.get("settings"), "Could not change the sign-in settings."),
+      h("h2", {}, "Passwords"),
+      h(
+        "div",
+        { class: "card", id: "password-switch" },
+        h("p", {}, s.passwords ? "Password sign-in is allowed." : "Password sign-in is turned off: people sign in only with a provider."),
+        h("p", { class: "muted" }, "It can be turned off only when every Owner has linked a provider. The setup token can always set a new Owner password, which turns it back on (Recover an Owner's sign-in, on the sign-in page)."),
+        this.#passwordSwitch(s),
+      ),
+      h("h2", {}, "Providers"),
+      s.available
+        ? null
+        : h(
+            "p",
+            { class: "card", id: "signin-unavailable", role: "status" },
+            "Sign-in providers cannot be used on this deploy: it has no app host (APP_HOST) for a provider to send people back to, so no sign-in button is shown. Set the app host (docs/deploy.md section 8), deploy again, and the callback addresses appear here.",
+          ),
+      s.providers.length
+        ? h(
+            "table",
+            { class: "table card", id: "signin-providers-table" },
+            h("thead", {}, h("tr", {}, ["Name", "Kind", "Status", "People linked", "Callback address", ""].map((c) => h("th", { scope: "col" }, c)))),
+            h(
+              "tbody",
+              {},
+              s.providers.map((p) =>
+                h(
+                  "tr",
+                  { id: `provider-${p.id}` },
+                  h("td", {}, p.label),
+                  h("td", {}, p.config.kind === "oidc" ? "OpenID Connect" : "OAuth 2.0"),
+                  h("td", {}, !p.secretSet ? "No client secret" : p.enabled ? "On" : "Off"),
+                  h("td", {}, String(p.linked)),
+                  h("td", {}, p.callbackUrl ? h("code", {}, p.callbackUrl) : "None (no app host)"),
+                  h(
+                    "td",
+                    {},
+                    hOn("button", { type: "button", id: `edit-${p.id}` }, { click: () => ((this.#editing = { id: p.id }), this.#o.onChange()) }, "Edit"),
+                    " ",
+                    hOn("button", { type: "button", id: `toggle-${p.id}` }, { click: () => this.toggle(p) }, p.enabled ? "Turn off" : "Turn on"),
+                    " ",
+                    this.#removeControl(p),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : h("p", { class: "muted" }, "No providers yet."),
+      editing ? this.#form(s, editing) : null,
+      editing
+        ? null
+        : [
+            h("h2", {}, "Add a provider"),
+            h(
+              "div",
+              { class: "buttons", id: "signin-presets" },
+              s.presets.map((p) => hOn("button", { type: "button", id: `preset-${p.id}` }, { click: () => ((this.#editing = { preset: p.id }), this.#status.delete("form"), this.#o.onChange()) }, p.label)),
+            ),
+          ],
+    );
+  }
+
+  // Turning passwords off names, first, everyone it would leave with no way
+  // in: they are invited again and their sessions end.
+  #passwordSwitch(s: SigninSettings): VNode {
+    if (s.passwords && this.#confirmPasswordsOff && s.strandedIfOff.length) {
+      return h(
+        "div",
+        { class: "confirm", id: "passwords-off-confirm" },
+        h("p", {}, `${s.strandedIfOff.length === 1 ? "This person has" : `These ${s.strandedIfOff.length} people have`} no linked provider, so they could no longer sign in. They will be invited again: their sessions and MCP tokens end, and you make each a new invite code on the Team page to join with a provider.`),
+        h("ul", { id: "passwords-off-people" }, s.strandedIfOff.map((u) => h("li", {}, `${u.name} (${u.email}), ${u.role}`))),
+        hOn("button", { type: "button", class: "danger", id: "passwords-off-now" }, { click: () => ((this.#confirmPasswordsOff = false), this.setPasswords(false)) }, "Turn off password sign-in"),
+        hOn("button", { type: "button", id: "passwords-off-cancel" }, { click: () => ((this.#confirmPasswordsOff = false), this.#o.onChange()) }, "Cancel"),
+      );
+    }
+    const click = () => {
+      if (s.passwords && s.strandedIfOff.length) {
+        this.#confirmPasswordsOff = true;
+        return this.#o.onChange();
+      }
+      return this.setPasswords(!s.passwords);
+    };
+    return hOn("button", { type: "button", id: "password-switch-button" }, { click }, s.passwords ? "Turn off password sign-in" : "Allow password sign-in");
+  }
+
+  #removeControl(p: SigninProvider): VNode {
+    if (this.#confirmRemove !== p.id) return hOn("button", { type: "button", class: "danger", id: `remove-${p.id}` }, { click: () => ((this.#confirmRemove = p.id), this.#o.onChange()) }, "Remove");
+    return h(
+      "div",
+      { class: "confirm" },
+      h("span", {}, `${p.label} is removed with its client secret. The ${p.linked === 1 ? "person" : `${p.linked} people`} who linked it can no longer sign in with it; anyone left with no way to sign in is invited again, and you make them a new invite code on the Team page.`),
+      hOn("button", { type: "button", class: "danger", id: `remove-now-${p.id}` }, { click: () => this.remove(p) }, "Remove now"),
+      hOn("button", { type: "button", id: `remove-cancel-${p.id}` }, { click: () => ((this.#confirmRemove = null), this.#o.onChange()) }, "Cancel"),
+    );
+  }
+
+  // One form for every provider: its fields come from the kernel's list for
+  // the provider's kind.
+  #form(s: SigninSettings, editing: { preset: string } | { id: string }): VNode {
+    const current = "id" in editing ? s.providers.find((p) => p.id === editing.id) : undefined;
+    const preset: SigninPreset | undefined = "preset" in editing ? s.presets.find((p) => p.id === editing.preset) : undefined;
+    const state = this.#status.get("form");
+    const config: SigninConfig = current?.config ?? preset?.config ?? { kind: "oidc" };
+    const keep = (k: string, fallback = "") => state?.keep?.[k] ?? fallback;
+    const named = preset && !preset.custom ? preset : undefined;
+    const shortName = keep("id", named?.id ?? "");
+    const callback = current ? current.callbackUrl : (s.callbackPattern?.replace("{id}", shortName || "<short name>") ?? null);
+    const trust = state?.keep ? state.keep.trustEmails === "yes" : (current?.trustEmails ?? preset?.trustEmails ?? false);
+    const fields = s.fields.filter((f) => f.kinds.includes(config.kind));
+    return h(
+      "div",
+      { class: "card", id: "signin-provider-form" },
+      h("h2", {}, current ? `Change ${current.label}` : `Add ${preset?.label ?? "a provider"}`),
+      preset?.note ? h("p", { class: "muted", id: "preset-note" }, preset.note) : null,
+      h(
+        "p",
+        { id: "callback-address" },
+        "Callback address to give the provider: ",
+        callback ? h("code", {}, callback) : "none until this deploy has an app host",
+        current ? null : h("small", { class: "muted" }, " (with the short name below)"),
+      ),
+      statusBox(state, "Could not save the provider."),
+      hOn(
+        "form",
+        { class: "form", id: "form-signin-provider" },
+        { submit: (v) => this.save(v, config.kind, current) },
+        field("signin-provider", "label", "Name on the button", { type: "text", required: true, autocomplete: "off", value: keep("label", current?.label ?? named?.label ?? "") }),
+        current ? null : field("signin-provider", "id", "Short name", { type: "text", autocomplete: "off", value: shortName }, "Lowercase letters, digits and dashes. It is part of the callback address and cannot be changed later."),
+        fields.map((f) => this.#configField(f, keep(f.key, config[f.key] ?? ""))),
+        field("signin-provider", "clientId", "Client ID", { type: "text", required: true, autocomplete: "off", value: keep("clientId", current?.clientId ?? "") }),
+        field(
+          "signin-provider",
+          "clientSecret",
+          "Client secret",
+          { type: "password", autocomplete: "off", required: !current },
+          current
+            ? "Leave it empty to keep the one saved, unless you change the kind, an address or an account field: that ends every link to this provider and needs the secret again. It is kept encrypted and never shown again."
+            : "Kept encrypted and never shown again.",
+        ),
+        h(
+          "div",
+          { class: "field check" },
+          h("input", { id: "f-signin-provider-trustEmails", name: "trustEmails", type: "checkbox", checked: trust }),
+          h("label", { for: "f-signin-provider-trustEmails" }, "Trust this provider's confirmed emails"),
+          h(
+            "small",
+            { class: "muted" },
+            "On: someone you invited can sign in with an account whose email the provider confirmed is theirs, without linking it first. Off: only accounts people linked sign in (when they accept their invite with it, or from their Profile).",
+          ),
+        ),
+        h("button", { type: "submit", class: "primary" }, current ? "Save" : "Add the provider"),
+        " ",
+        hOn("button", { type: "button", id: "signin-form-cancel" }, { click: () => ((this.#editing = null), this.#status.delete("form"), this.#o.onChange()) }, "Cancel"),
+      ),
+    );
+  }
+
+  #configField(f: SigninField, value: string): VNode {
+    const id = `f-signin-provider-${f.key}`;
+    if (f.options) {
+      return h(
+        "div",
+        { class: "field" },
+        h("label", { for: id }, f.label),
+        h("select", { id, name: f.key }, f.options.map((o) => h("option", { value: o.value, selected: (value || f.options![0].value) === o.value }, o.label))),
+        h("small", { class: "muted" }, f.help),
+      );
+    }
+    return field("signin-provider", f.key, f.label, { type: "text", autocomplete: "off", required: !!f.required, value }, f.help);
+  }
+
+  async save(v: FormValues, kind: "oidc" | "oauth2", current?: SigninProvider): Promise<void> {
+    const values: Record<string, string> = {};
+    for (const [k, x] of Object.entries(v)) if (typeof x === "string" && k !== "clientSecret") values[k] = x.trim();
+    const { label = "", id = "", clientId = "", ...rest } = values;
+    const config: Record<string, string> = { kind };
+    for (const [k, x] of Object.entries(rest)) if (x !== "") config[k] = x;
+    const secret = str(v.clientSecret);
+    const trustEmails = v.trustEmails === true;
+    values.trustEmails = trustEmails ? "yes" : "no";
+    try {
+      if (current) await this.#o.client.updateSigninProvider(current.id, { label, clientId, trustEmails, config: config as SigninConfig, ...(secret ? { clientSecret: secret } : {}) });
+      else await this.#o.client.addSigninProvider({ label, clientId, trustEmails, config: config as SigninConfig, clientSecret: secret, ...(id ? { id } : {}) });
+      this.#editing = null;
+      this.#status.delete("form");
+      this.#status.set("settings", { kind: "ok", messages: [current ? `${label} is saved.` : `${label} is added. Its button is on the sign-in page.`] });
+    } catch (err) {
+      this.#status.set("form", { kind: "error", messages: errorMessages(err), keep: values });
+    }
+    this.#o.onChange();
+  }
+
+  async toggle(p: SigninProvider): Promise<void> {
+    await this.#settingsCall(() => this.#o.client.updateSigninProvider(p.id, { enabled: !p.enabled }), p.enabled ? `${p.label} is turned off.` : `${p.label} is turned on.`);
+  }
+
+  async remove(p: SigninProvider): Promise<void> {
+    this.#confirmRemove = null;
+    this.#confirmPasswordsOff = false;
+    await this.#settingsCall(() => this.#o.client.removeSigninProvider(p.id), `${p.label} is removed.`);
+  }
+
+  async setPasswords(on: boolean): Promise<void> {
+    await this.#settingsCall(() => this.#o.client.setPasswordSignin(on), on ? "Password sign-in is allowed." : "Password sign-in is turned off.");
+  }
+
+  async #settingsCall(fn: () => Promise<unknown>, done: string): Promise<void> {
+    try {
+      await fn();
+      this.#status.set("settings", { kind: "ok", messages: [done] });
+    } catch (err) {
+      this.#status.set("settings", { kind: "error", messages: errorMessages(err) });
+    }
+    this.#o.onChange();
+  }
+}
