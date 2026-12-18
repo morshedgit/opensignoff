@@ -41,17 +41,15 @@
 // spend. Both fields are taken out before the plugin sees the request. A
 // refusal is a plain code: token.missing, token.invalid, token.expired,
 // token.too_fast, token.honeypot (400) or token.used (409). Getting one:
-// a page in the same deploy calls inboundFormToken (exported next to
-// callInbound); a static page fetches GET /_os/h/_token/<plugin>/<path> (no
-// plugin is named "_token"), which answers only the plugin's listed origins,
-// with limits of its own. Key and same-deploy calls need no token.
+// a page fetches GET /_os/h/_token/<plugin>/<path> (no plugin is named
+// "_token"), which answers only the plugin's listed origins, with limits of
+// its own. Key and same-deploy calls need no token.
 //
-// Issue #361: a call from code in the same deploy (callInbound below, which
-// embedded mode exports as `callInbound` from opensignoff/worker). The site's
-// own server code runs in the same Worker, so it calls the inbound action
-// in-process, without a key. Trust comes only from holding the deploy's own
-// `env` (its D1 and Durable Object bindings), which nothing outside the
-// Worker can reach. Nothing a request carries (headers, Origin, Host,
+// Issue #361: an in-process call (callInbound below), which the Hooks
+// entrypoint wraps for a site Worker's service binding (issue #374). It
+// calls the inbound action without a key. Trust comes only from holding the
+// deploy's own `env` (its D1 and Durable Object bindings) or the binding,
+// which nothing outside the account can reach. Nothing a request carries (headers, Origin, Host,
 // cookies) selects this path: handleInbound, the only way in from HTTP,
 // never makes that caller. Step 2 is the only step it skips. It counts in
 // its own buckets (300 a minute and 20,000 a day per plugin; 10 a minute
@@ -255,8 +253,8 @@ export class InboundInputError extends Error {}
 export function labelProblem(label: unknown): string | null {
   if (typeof label !== "string" || label.trim() === "" || label.length > LABEL_MAX_CHARS || label.trim() !== label) return `A label is 1 to ${LABEL_MAX_CHARS} characters, with no spaces at either end.`;
   if (hasHidden(label)) return "A label cannot hold line breaks or hidden characters.";
-  // Issue #361: the label a call from the site's own code carries.
-  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code in the same deploy. Choose another label.`;
+  // Issue #361: the label an in-process call (the Hooks binding) carries.
+  if (label.toLowerCase() === SAME_DEPLOY_LABEL) return `"${SAME_DEPLOY_LABEL}" is kept for calls from your site's own code through the Hooks binding. Choose another label.`;
   return null;
 }
 
@@ -639,8 +637,8 @@ async function spendToken(env: KernelEnv, db: D1Database, plugin: string, path: 
   return spent.meta.changes > 0 ? null : "token.used";
 }
 
-// Issue #368: a token for a page in the same deploy to put in its form as
-// the hidden field _os_t (embedded mode exports it from opensignoff/worker).
+// Issue #368: a token for a form's hidden field _os_t, made in-process (the
+// tests use it; a page gets one from GET /_os/h/_token/).
 // `path` as for callInbound, such as "/contact-form"; a query is ignored.
 // No I/O: the token is spent when the call comes.
 export async function inboundFormToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, path: string, at = Date.now()): Promise<string> {

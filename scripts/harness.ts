@@ -38,9 +38,9 @@ export function pluginSource(name: string): string {
 // and register it in a private dev registry directory, so a second local
 // Worker started with the same registry can bind to it (and never to a kernel
 // another test run started at the same time).
-// `config` (issue #131): another Wrangler config instead of wrangler.jsonc,
-// for example scripts/fixtures/embed-worker.jsonc (the kernel embedded in a
-// stand-in site, every kernel name with the OS_ prefix).
+// `config`: another Wrangler config instead of wrangler.jsonc, for example
+// one with a binding wrangler.jsonc keeps commented out
+// (scripts/email-channel.test.ts).
 export async function startKernel(opts: { spikeRoutes?: boolean; fakeCore?: boolean; vars?: Record<string, string>; secrets?: Record<string, string | null>; name?: string; registry?: string; config?: string; r2?: string[] } = {}): Promise<Started> {
   const { spikeRoutes = true, fakeCore = true, vars = {} } = opts;
   // The Worker embeds the catalog as data (issue #343); test:affected skips the build.

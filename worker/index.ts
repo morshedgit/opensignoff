@@ -312,22 +312,19 @@ app.post("/spike/workflow/:id/sign-off", async (c) => {
 app.onError((err, c) => c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500));
 
 // Issue #374: the standalone Worker serves two hosts through the host map
-// (kernel/host-dispatch.ts), the same dispatcher embedded mode uses, with no
-// site: the app host (APP_HOST) serves the shell, the API and MCP; the
+// (kernel/host-dispatch.ts): the app host (APP_HOST) serves the shell, the API and MCP; the
 // public host (PUBLIC_ORIGIN) serves pages, forms, hooks, files and email
 // links; any other host, and the other family on each host, is 404.
 const apiApp = new Hono<{ Bindings: KernelEnv }>().route("/api", kernelApi);
 const standaloneHosts = (env: Env) => hostsOf({ appHost: env.APP_HOST, publicOrigin: env.PUBLIC_ORIGIN });
 // Exported only for /test/public-loopback (kernel/test-routes.ts), which
 // sends one request through this dispatcher in-process with a test's env.
-export const standalone = createDispatcher<Env, KernelEnv>({
+export const standalone = createDispatcher<Env>({
   hosts: standaloneHosts,
-  kernelEnv: (env) => env,
   kernel: {
     api: (request, env, ctx) => apiApp.fetch(request, env, ctx),
     mcp: (request, env) => serveMcp(env, request),
     public: servePublic,
-    cron: runKernelCron,
   },
 });
 
@@ -336,7 +333,7 @@ export const standalone = createDispatcher<Env, KernelEnv>({
 const TEST_PATH = /^\/(?:spike|test)(?:\/|$)/;
 
 // Cron Triggers (wrangler.jsonc) call this every minute; the kernel's work is
-// in kernel/cron.ts (shared with the embedded entry, worker/embed.ts).
+// in kernel/cron.ts.
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> {
     const url = new URL(request.url);

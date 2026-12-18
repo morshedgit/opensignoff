@@ -805,7 +805,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!manifest || !decl || !effectiveScopes(manifest.scopes).includes("inbound.receive")) return { ok: false, reason: "unreachable", detail: "the plugin declares no inbound action, or does not hold inbound.receive" };
     if (request.auth.kind === "public" && decl.public !== true) return { ok: false, reason: "unreachable", detail: "the plugin does not allow calls without a key (inbound.public)" };
     const t0 = Date.now();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const timeout = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
     try {
       const r = await Promise.race([this.callAction(decl.action, request, { origin: "inbound", inbound: request.auth.kind, ...(via ? { via } : {}) }), timeout]);

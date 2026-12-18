@@ -141,7 +141,7 @@ export async function chooseHosts(io: SetupIo, zones: string[], workersSubdomain
     if (!problems.length) {
       const used = await inUse([appDomain, publicDomain]);
       if (!used.length) return { appDomain, publicDomain };
-      problems.push(`${used.join(" and ")} already in use; the deploy would replace it. Choose other hosts.`);
+      problems.push(`${used.join(" and ")} already in use; the deploy would replace it. Choose other hosts.`, "If every host shows as in use (a wildcard DNS record), press Ctrl+C and write deploy.local.json by hand (docs/deploy.md section 4).");
     }
     for (const p of problems) io.log(`  ${p}`);
   }

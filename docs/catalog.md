@@ -24,7 +24,7 @@ The first eight are automations, campaigns, forms, landing-pages, media-library 
 
 ## 2. How the kernel gets it
 
-`scripts/catalog.ts` reads `catalog/` and writes `worker/kernel/catalog-data.ts`, a generated module that is not committed (`.gitignore`). It holds each plugin's name, bundle and README as data. The shell build (`npm run build`), the test harness (`startKernel`) and the release (`scripts/release.ts`) write it before they bundle the Worker. The release also copies `catalog/` (without the tests) into the package.
+`scripts/catalog.ts` reads `catalog/` and writes `worker/kernel/catalog-data.ts`, a generated module that is not committed (`.gitignore`). It holds each plugin's name, bundle and README as data. The shell build (`npm run build`) and the test harness (`startKernel`) write it before the Worker is bundled.
 
 The engine does not depend on the folder. Without `catalog/`, the module is an empty list: the Catalog tab says "This release has no catalog.", `list_catalog` returns nothing, and everything else works as before. No kernel file imports `catalog/` itself, and `scripts/catalog.test.ts` checks both.
 
