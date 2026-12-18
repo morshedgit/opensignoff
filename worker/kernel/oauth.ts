@@ -73,20 +73,40 @@ export async function oauth2AccessToken(env: KernelEnv, plugin: string, credenti
   return fresh.accessToken;
 }
 
-async function refresh(env: KernelEnv, credential: string, decl: OAuth2Decl, s: Stored): Promise<{ accessToken: string; expiresIn: number; refreshToken?: string }> {
-  const fail = (why: string) => new Error(`credential ${credential} could not get an access token: ${why}`);
-  const url = new URL(decl.tokenUrl);
-  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") throw fail("its token address is not a plain https address");
-  const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: s.refreshToken });
-  const headers = new Headers({ "content-type": "application/x-www-form-urlencoded", accept: "application/json" });
-  if (decl.clientAuth === "basic") {
-    // RFC 6749 section 2.3.1: each part form-encoded, then base64.
-    const enc = (v: string) => encodeURIComponent(v).replace(/%20/g, "+");
-    headers.set("authorization", `Basic ${btoa(`${enc(s.clientId)}:${enc(s.clientSecret)}`)}`);
-  } else {
-    form.set("client_id", s.clientId);
-    form.set("client_secret", s.clientSecret);
+// A failed call to an OAuth address. `why` is fixed text plus a status and
+// an OAuth error code: never the answer's body, never a secret.
+export class OAuthCallError extends Error {
+  readonly code: string | null;
+  constructor(why: string, code: string | null = null) {
+    super(why);
+    this.code = code;
   }
+}
+
+// Plain https only: no port, no user or password in the address.
+export function plainHttps(address: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  return url.protocol === "https:" && url.port === "" && url.username === "" && url.password === "" ? url : null;
+}
+
+// Every outside OAuth call the kernel makes goes through here: a plugin's
+// refresh grant (below) and a sign-in provider's discovery, keys, token and
+// user addresses (signin.ts, issue #375). Plain https, no redirects followed,
+// the gateway's time limit, at most 64 KiB of the answer read, and the
+// test-only rerouting of example hosts to local stand-ins (gateway.ts
+// testOrigin). A fixed User-Agent goes with every call: some providers
+// refuse a call without one. The answer's JSON, or {} when it is not JSON.
+export async function oauthCall(env: KernelEnv, address: string, init: { method: "GET" | "POST"; headers?: Headers; body?: string }, what = "its address"): Promise<{ status: number; body: Record<string, unknown> | unknown[] }> {
+  const url = plainHttps(address);
+  if (!url) throw new OAuthCallError(`${what} is not a plain https address`);
+  const headers = new Headers(init.headers);
+  headers.set("user-agent", "opensignoff");
+  if (!headers.has("accept")) headers.set("accept", "application/json");
   let target = url.toString();
   const local = testOrigin(env, normalizeHost(url.hostname));
   if (local !== null) {
@@ -95,20 +115,56 @@ async function refresh(env: KernelEnv, credential: string, decl: OAuth2Decl, s: 
   }
   let res: Response;
   try {
-    res = await fetch(target, { method: "POST", headers, body: form.toString(), redirect: "manual", signal: AbortSignal.timeout(gatewayTimeoutMs(env)) });
+    res = await fetch(target, { method: init.method, headers, body: init.body, redirect: "manual", signal: AbortSignal.timeout(gatewayTimeoutMs(env)) });
   } catch {
-    throw fail("its token address could not be reached");
+    throw new OAuthCallError(`${what} could not be reached`);
   }
   const text = (await res.text()).slice(0, MAX_ANSWER);
-  let body: Record<string, unknown> = {};
+  let body: Record<string, unknown> | unknown[] = {};
   try {
     const parsed = JSON.parse(text);
     if (parsed && typeof parsed === "object") body = parsed;
   } catch {}
+  return { status: res.status, body };
+}
+
+// A token endpoint's grant (RFC 6749): the form with the client's id and
+// secret in the body, or in HTTP Basic (section 2.3.1). The answer's JSON on
+// 200; OAuthCallError with the status and the OAuth error code otherwise.
+export async function tokenRequest(
+  env: KernelEnv,
+  tokenUrl: string,
+  client: { clientId: string; clientSecret: string; clientAuth?: "body" | "basic" },
+  params: Record<string, string>,
+): Promise<Record<string, unknown>> {
+  const form = new URLSearchParams(params);
+  const headers = new Headers({ "content-type": "application/x-www-form-urlencoded", accept: "application/json" });
+  if (client.clientAuth === "basic") {
+    // RFC 6749 section 2.3.1: each part form-encoded, then base64.
+    const enc = (v: string) => encodeURIComponent(v).replace(/%20/g, "+");
+    headers.set("authorization", `Basic ${btoa(`${enc(client.clientId)}:${enc(client.clientSecret)}`)}`);
+  } else {
+    form.set("client_id", client.clientId);
+    form.set("client_secret", client.clientSecret);
+  }
+  const res = await oauthCall(env, tokenUrl, { method: "POST", headers, body: form.toString() }, "its token address");
+  const body = Array.isArray(res.body) ? {} : res.body;
   if (res.status !== 200) {
     const code = typeof body.error === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(body.error) ? body.error : null;
-    const again = code === "invalid_grant" ? `. The refresh token was revoked or has expired. Connect the key ${credential} again on the plugin's page: About this plugin, Keys it uses.` : "";
-    throw fail(`the token address answered ${res.status}${code ? ` (${code})` : ""}${again}`);
+    throw new OAuthCallError(`the token address answered ${res.status}${code ? ` (${code})` : ""}`, code);
+  }
+  return body;
+}
+
+async function refresh(env: KernelEnv, credential: string, decl: OAuth2Decl, s: Stored): Promise<{ accessToken: string; expiresIn: number; refreshToken?: string }> {
+  const fail = (why: string) => new Error(`credential ${credential} could not get an access token: ${why}`);
+  let body: Record<string, unknown>;
+  try {
+    body = await tokenRequest(env, decl.tokenUrl, { ...s, clientAuth: decl.clientAuth }, { grant_type: "refresh_token", refresh_token: s.refreshToken });
+  } catch (err) {
+    if (!(err instanceof OAuthCallError)) throw err;
+    const again = err.code === "invalid_grant" ? `. The refresh token was revoked or has expired. Connect the key ${credential} again on the plugin's page: About this plugin, Keys it uses.` : "";
+    throw fail(`${err.message}${again}`);
   }
   const token = body.access_token;
   if (typeof token !== "string" || token === "") throw fail("the token address gave no access token");

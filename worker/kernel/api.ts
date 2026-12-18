@@ -70,6 +70,26 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { oauth2Value } from "./oauth.ts";
+import {
+  addProvider,
+  callbackUrl,
+  clearedFlowCookie,
+  CONFIG_FIELDS,
+  enabledProviders,
+  finishFlow,
+  flowCookieValue,
+  listProviders,
+  myLogins,
+  PRESETS,
+  recover,
+  removeProvider,
+  setPasswords,
+  SigninInputError,
+  signinSettings,
+  startFlow,
+  unlink,
+  updateProvider,
+} from "./signin.ts";
 import { parseSigV4Credential } from "./sigv4.ts";
 import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
@@ -262,6 +282,133 @@ route("POST", "/users/:id/disable", OWNER, async (c) => {
 route("POST", "/users/:id/enable", OWNER, async (c) => {
   const r = await enableUser(c.env, c.req.param("id")!);
   return r.ok ? c.json({ user: r.user }) : apiError(r.status, r.code, r.message);
+});
+
+// ---------------------------------------------------------------------------
+// Sign-in providers (issue #375, signin.ts, docs/kernel.md section 36)
+// ---------------------------------------------------------------------------
+
+// The app's own origin, from the request: where a provider sends the person
+// back (signin.ts callbackUrl). The one place it is read.
+const appOrigin = (c: C) => new URL(c.req.url).origin;
+
+const signinError = (err: unknown) => {
+  if (err instanceof SigninInputError) return apiError(err.status, err.code, err.message);
+  throw err;
+};
+const startAnswer = (r: { ok: true; url: string; cookie: string }) =>
+  new Response(JSON.stringify({ url: r.url }), { headers: { "content-type": "application/json", "set-cookie": r.cookie } });
+
+// What the sign-in page shows: whether passwords are allowed and a button
+// per enabled provider (id and label only).
+route("GET", "/signin/providers", "public", async (c) => c.json({ ...(await signinSettings(c.env)), providers: await enabledProviders(c.env) }));
+
+// Starts a sign-in, or accepting an invite (`purpose: "invite"` with the
+// invite code), through a provider: the answer is the provider's address to
+// open, and the flow's cookie.
+route("POST", "/signin/:id/start", "public", async (c) => {
+  const body = c.get("body");
+  const purpose = body.purpose === "invite" ? "invite" : "signin";
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose, appOrigin: appOrigin(c), inviteToken: body.inviteToken });
+  return r.ok ? startAnswer(r) : apiError(r.status, r.code, r.message);
+});
+
+// The provider sends the browser back here. Always a redirect to the app,
+// with one fixed word for how it ended and nothing from the provider.
+route("GET", "/signin/:id/callback", "public", async (c) => {
+  const end = await finishFlow(c.env, {
+    providerId: c.req.param("id")!,
+    params: new URL(c.req.url).searchParams,
+    flowId: flowCookieValue(c.req.header("cookie")),
+    ip: c.req.header("cf-connecting-ip") ?? null,
+  });
+  const headers = new Headers({ "cache-control": "no-store" });
+  headers.append("set-cookie", clearedFlowCookie());
+  const go = (to: string) => {
+    headers.set("location", `/#/${to}`);
+    return new Response(null, { status: 303, headers });
+  };
+  const toProfile = end.purpose === "link";
+  if (!end.ok) {
+    if (end.reason === "limited") return go(toProfile ? "profile/limited" : "sign-in/limited");
+    if (end.reason === "taken") return go(toProfile ? "profile/taken" : "sign-in/taken");
+    return go(toProfile ? "profile/not-linked" : "sign-in/refused");
+  }
+  if (toProfile) return go("profile/linked");
+  const session = await createSession(c.env, end.user.id);
+  if (!session) return go("sign-in/refused");
+  headers.append("set-cookie", sessionCookie(session.token));
+  return go("");
+});
+
+// SETUP_TOKEN recovery of an Owner's sign-in: a new password (a session
+// now), or a provider to link (its address to open).
+route("POST", "/signin/recover", "public", async (c) => {
+  const r = await recover(c.env, c.get("body"), { ip: c.req.header("cf-connecting-ip") ?? null, appOrigin: appOrigin(c) });
+  if (!r.ok) {
+    const res = apiError(r.status, r.code, r.message);
+    if (r.retryAfter !== undefined) res.headers.set("retry-after", String(r.retryAfter));
+    return res;
+  }
+  return "url" in r ? startAnswer(r) : withSession(c, r.user);
+});
+
+// Profile: the person's own links.
+route("GET", "/me/signin", ANY_ROLE, async (c) => c.json(await myLogins(c.env, c.get("user"))));
+route("POST", "/me/signin/:id/link", ANY_ROLE, async (c) => {
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose: "link", appOrigin: appOrigin(c), userId: c.get("user").id });
+  return r.ok ? startAnswer(r) : apiError(r.status, r.code, r.message);
+});
+route("DELETE", "/me/signin/:id", ANY_ROLE, async (c) => {
+  try {
+    await unlink(c.env, c.get("user"), c.req.param("id")!);
+    return c.json({ ok: true });
+  } catch (err) {
+    return signinError(err);
+  }
+});
+
+// Settings, Sign-in (Owner): the providers, the presets and the form's
+// fields as data, and the password switch. Never a client secret.
+route("GET", "/settings/signin", OWNER, async (c) =>
+  c.json({
+    ...(await signinSettings(c.env)),
+    providers: (await listProviders(c.env)).map((p) => ({ ...p, callbackUrl: callbackUrl(appOrigin(c), p.id) })),
+    presets: PRESETS,
+    fields: CONFIG_FIELDS,
+    callbackBase: callbackUrl(appOrigin(c), ""),
+  }),
+);
+route("POST", "/settings/signin/passwords", OWNER, async (c) => {
+  if (typeof c.get("body").on !== "boolean") return apiError(400, "input.invalid", "on must be true or false.");
+  try {
+    return c.json(await setPasswords(c.env, c.get("user"), c.get("body").on as boolean));
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("POST", "/settings/signin/providers", OWNER, async (c) => {
+  try {
+    const p = await addProvider(c.env, c.get("user"), c.get("body"));
+    return c.json({ provider: { ...p, callbackUrl: callbackUrl(appOrigin(c), p.id) } }, 201);
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("POST", "/settings/signin/providers/:id", OWNER, async (c) => {
+  try {
+    const p = await updateProvider(c.env, c.get("user"), c.req.param("id")!, c.get("body"));
+    return c.json({ provider: { ...p, callbackUrl: callbackUrl(appOrigin(c), p.id) } });
+  } catch (err) {
+    return signinError(err);
+  }
+});
+route("DELETE", "/settings/signin/providers/:id", OWNER, async (c) => {
+  try {
+    return c.json(await removeProvider(c.env, c.req.param("id")!));
+  } catch (err) {
+    return signinError(err);
+  }
 });
 
 // ---------------------------------------------------------------------------

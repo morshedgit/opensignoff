@@ -1394,10 +1394,8 @@
     "sql": null
    }
   ],
-  "foreignKeys": [
-   ["users", "user_id", "id"]
-  ],
-  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0)"
+  "foreignKeys": [],
+  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0)"
  },
  "media_settings": {
   "columns": [
@@ -1445,10 +1443,8 @@
     "sql": null
    }
   ],
-  "foreignKeys": [
-   ["users", "user_id", "id"]
-  ],
-  "sql": "CREATE TABLE notifications(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,link TEXT,created_at TEXT NOT NULL,read_at TEXT)"
+  "foreignKeys": [],
+  "sql": "CREATE TABLE notifications(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,link TEXT,created_at TEXT NOT NULL,read_at TEXT)"
  },
  "plugin_log": {
   "columns": [
@@ -1995,10 +1991,81 @@
     "sql": null
    }
   ],
-  "foreignKeys": [
-   ["users", "user_id", "id"]
+  "foreignKeys": [],
+  "sql": "CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL)"
+ },
+ "signin_flows": {
+  "columns": [
+   ["id_hash", "TEXT", 0, null, 1, 0],
+   ["provider_id", "TEXT", 1, null, 0, 0],
+   ["purpose", "TEXT", 1, null, 0, 0],
+   ["state", "TEXT", 1, null, 0, 0],
+   ["nonce", "TEXT", 1, null, 0, 0],
+   ["verifier", "TEXT", 1, null, 0, 0],
+   ["redirect_uri", "TEXT", 1, null, 0, 0],
+   ["user_id", "TEXT", 0, null, 0, 0],
+   ["expires_at", "TEXT", 1, null, 0, 0]
   ],
-  "sql": "CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,expires_at TEXT NOT NULL)"
+  "indexes": [
+   {
+    "name": "signin_flows_expires",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["expires_at", 0]
+    ],
+    "sql": "CREATE INDEX signin_flows_expires ON signin_flows(expires_at)"
+   },
+   {
+    "name": "sqlite_autoindex_signin_flows_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id_hash", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE signin_flows(id_hash TEXT PRIMARY KEY,provider_id TEXT NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN('signin','link','invite','recover')),state TEXT NOT NULL,nonce TEXT NOT NULL,verifier TEXT NOT NULL,redirect_uri TEXT NOT NULL,user_id TEXT,expires_at TEXT NOT NULL)"
+ },
+ "signin_providers": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["label", "TEXT", 1, null, 0, 0],
+   ["config", "TEXT", 1, null, 0, 0],
+   ["client_id", "TEXT", 1, null, 0, 0],
+   ["enabled", "INTEGER", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_signin_providers_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE signin_providers(id TEXT PRIMARY KEY,label TEXT NOT NULL,config TEXT NOT NULL,client_id TEXT NOT NULL,enabled INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
+ },
+ "signin_settings": {
+  "columns": [
+   ["id", "INTEGER", 0, null, 1, 0],
+   ["passwords", "INTEGER", 1, null, 0, 0],
+   ["updated_at", "TEXT", 1, null, 0, 0],
+   ["updated_by", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE signin_settings(id INTEGER PRIMARY KEY CHECK(id = 1),passwords INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
  },
  "suppressions": {
   "columns": [
@@ -2251,6 +2318,41 @@
   ],
   "sql": "CREATE TABLE timeline(id TEXT PRIMARY KEY,contact_id TEXT NOT NULL REFERENCES contacts(id),source TEXT NOT NULL,kind TEXT NOT NULL,summary TEXT NOT NULL,data TEXT,at TEXT NOT NULL,seq INTEGER NOT NULL,origin TEXT)"
  },
+ "user_logins": {
+  "columns": [
+   ["provider_id", "TEXT", 1, null, 1, 0],
+   ["subject", "TEXT", 1, null, 2, 0],
+   ["user_id", "TEXT", 1, null, 0, 0],
+   ["email", "TEXT", 0, null, 0, 0],
+   ["linked_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_user_logins_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["provider_id", 0],
+     ["subject", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "sqlite_autoindex_user_logins_2",
+    "unique": 1,
+    "origin": "u",
+    "partial": 0,
+    "columns": [
+     ["user_id", 0],
+     ["provider_id", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE user_logins(provider_id TEXT NOT NULL,subject TEXT NOT NULL,user_id TEXT NOT NULL,email TEXT,linked_at TEXT NOT NULL,PRIMARY KEY(provider_id,subject),UNIQUE(user_id,provider_id))"
+ },
  "users": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],
@@ -2265,7 +2367,8 @@
    ["created_at", "TEXT", 1, null, 0, 0],
    ["pw_algorithm", "TEXT", 0, null, 0, 0],
    ["disabled_at", "TEXT", 0, null, 0, 0],
-   ["disabled_by", "TEXT", 0, null, 0, 0]
+   ["disabled_by", "TEXT", 0, null, 0, 0],
+   ["joined_at", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [
    {
@@ -2300,7 +2403,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN('owner','marketer','staff')),pw_hash TEXT,pw_salt TEXT,pw_iterations INTEGER,invite_hash TEXT UNIQUE,invite_expires_at TEXT,created_at TEXT NOT NULL,pw_algorithm TEXT,disabled_at TEXT,disabled_by TEXT)"
+  "sql": "CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN('owner','marketer','staff')),pw_hash TEXT,pw_salt TEXT,pw_iterations INTEGER,invite_hash TEXT UNIQUE,invite_expires_at TEXT,created_at TEXT NOT NULL,pw_algorithm TEXT,disabled_at TEXT,disabled_by TEXT,joined_at TEXT)"
  },
  "vault": {
   "columns": [
