@@ -23,6 +23,11 @@ export interface KernelEnv {
   // binds in the deploy config (docs/deploy.md). Absent: only a plugin with
   // backup.destination can hold backups.
   BACKUP_BUCKET?: R2Bucket;
+  // Issue #406: the OAuth authorization server's state for MCP clients
+  // that sign in with OAuth (mcp-oauth.ts): registered clients, codes,
+  // grants and tokens, kept by @cloudflare/workers-oauth-provider. Absent:
+  // OAuth is off and /mcp takes MCP tokens only.
+  OAUTH_KV?: KVNamespace;
   // Worker secrets (wrangler.jsonc secrets.required; no value is committed).
   // VAULT_KEY: base64 of 32 random bytes, the AES-256-GCM key of the vault.
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.

@@ -11,6 +11,7 @@ import { testMode, type KernelEnv } from "./kernel/env.ts";
 import testRoutes from "./kernel/test-routes.ts";
 import kernelApi from "./kernel/api.ts";
 import { serveMcp } from "./kernel/mcp.ts";
+import { serveOAuth } from "./kernel/mcp-oauth.ts";
 import { servePublic } from "./kernel/public-site.ts";
 import { createDispatcher, hostKind, hostsOf } from "./kernel/host-dispatch.ts";
 import { callInboundFromSiteWorker, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
@@ -324,6 +325,7 @@ export const standalone = createDispatcher<Env>({
   kernel: {
     api: (request, env, ctx) => apiApp.fetch(request, env, ctx),
     mcp: (request, env) => serveMcp(env, request),
+    oauth: (request, env, ctx) => serveOAuth(env, request, ctx),
     public: servePublic,
   },
 });

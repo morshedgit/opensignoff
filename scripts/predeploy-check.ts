@@ -159,6 +159,10 @@ export function committedConfigProblems(config: Record<string, unknown>): string
   const dbs = (config.d1_databases as unknown[] | undefined) ?? [];
   if (dbs.some((d) => d !== null && typeof d === "object" && "database_id" in d)) out.push("d1_databases must not carry a database_id in the committed config. An id would bind every instance to one database whatever its name; Wrangler finds the database by name (docs/deploy.md section 4).");
   if (dbs.length !== 1 || names.database !== DEFAULT_NAMES.database) out.push(`d1_databases must hold exactly one database named "${DEFAULT_NAMES.database}" in the committed config. Another instance's database name comes from deploy.local.json.`);
+  // Issue #406: the OAuth state's namespace, found by the deployed Worker's
+  // binding (each instance its own); an id would bind every instance to one.
+  const kv = (config.kv_namespaces as unknown[] | undefined) ?? [];
+  if (kv.length !== 1 || JSON.stringify(kv[0]) !== JSON.stringify({ binding: "OAUTH_KV" })) out.push('kv_namespaces must hold exactly { "binding": "OAUTH_KV" } in the committed config, with no id: Wrangler creates the namespace for each instance on its first deploy (docs/deploy.md section 5).');
   const buckets = (config.r2_buckets as unknown[] | undefined) ?? [];
   if (buckets.length !== 1 || names.bucket !== DEFAULT_NAMES.bucket) out.push(`r2_buckets must hold exactly one bucket named "${DEFAULT_NAMES.bucket}" in the committed config. Another instance's bucket name comes from deploy.local.json.`);
   if (!sameRecord(names.workflows, DEFAULT_NAMES.workflows)) out.push(`the Workflows in the committed config must keep their names (${Object.values(DEFAULT_NAMES.workflows).join(", ")}). A new Workflow is added to DEFAULT_NAMES in scripts/predeploy-check.ts in a reviewed change.`);

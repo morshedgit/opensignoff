@@ -31,6 +31,12 @@
     // account: a Worker binding cannot reach another account's bucket.
     // , { "binding": "BACKUP_BUCKET", "bucket_name": "opensignoff-backups" }
   ],
+  // Issue #406: OAuth sign-in for MCP clients (worker/kernel/mcp-oauth.ts,
+  // docs/mcp.md section 2). @cloudflare/workers-oauth-provider keeps its
+  // clients, codes, grants and tokens in this namespace. No id is committed:
+  // Wrangler creates it on the first deploy as "<worker name>-oauth-kv" and
+  // finds it again through the deployed Worker, so each instance has its own.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   // Values are never committed. VAULT_KEY: base64 of 32 random bytes (the
   // vault's AES-256-GCM key). SETUP_TOKEN: one-time token for the first
   // Owner. Tests pass both through scripts/harness.ts.

@@ -592,7 +592,12 @@ export type WorkspaceUser = {
 // A one-time code from the kernel: an invite token or an MCP token. Shown
 // once and never stored by the shell.
 export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: string; readonly expiresAt: string };
-export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean };
+// clientId: set for an AI app that signed in with OAuth (issue #406).
+export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean; readonly clientId: string | null };
+// What the OAuth consent page shows (issue #406). clientName is what the
+// app says it is called; clientDomain is set only for an app whose identity
+// was checked.
+export type OAuthConsentInfo = { readonly clientId: string; readonly clientName: string; readonly clientDomain: string | null; readonly redirectHost: string; readonly redirectIsLoopback: boolean; readonly user: { readonly name: string; readonly email: string; readonly role: Role } };
 export type SetupInput = { readonly token: string; readonly email: string; readonly name: string; readonly password: string };
 
 // Sign-in providers (issue #375, docs/kernel.md section 37). A provider is
@@ -757,6 +762,11 @@ export interface KernelClient {
   listMcpTokens(): Promise<McpTokenInfo[]>;
   createMcpToken(userId: string, label: string, mayApprove?: boolean): Promise<{ token: string; info: McpTokenInfo }>;
   revokeMcpToken(id: string): Promise<void>;
+  // Issue #406: OAuth sign-in for MCP clients.
+  oauthConsent(handle: string): Promise<OAuthConsentInfo>;
+  decideOAuthConsent(handle: string, decision: "allow" | "deny"): Promise<{ redirectTo: string }>;
+  listMcpGrants(): Promise<McpTokenInfo[]>;
+  revokeMcpGrant(id: string): Promise<void>;
   setMcpTokenMayApprove(id: string, mayApprove: boolean): Promise<McpTokenInfo>;
   // Sign-in providers (issue #375). Each start resolves with the provider's
   // address for the browser to open.
@@ -1126,6 +1136,18 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async revokeMcpToken(id) {
       await call("POST", `/mcp/tokens/${seg(id)}/revoke`, {});
+    },
+    async oauthConsent(handle) {
+      return call<OAuthConsentInfo>("GET", `/oauth/consent/${seg(handle)}`);
+    },
+    async decideOAuthConsent(handle, decision) {
+      return call<{ redirectTo: string }>("POST", "/oauth/consent", { handle, decision });
+    },
+    async listMcpGrants() {
+      return (await call<{ grants: McpTokenInfo[] }>("GET", "/mcp/grants")).grants;
+    },
+    async revokeMcpGrant(id) {
+      await call("POST", `/mcp/grants/${seg(id)}/revoke`, {});
     },
     async setMcpTokenMayApprove(id, mayApprove) {
       return (await call<{ info: McpTokenInfo }>("POST", `/mcp/tokens/${seg(id)}/approve-switch`, { mayApprove })).info;

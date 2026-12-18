@@ -7,7 +7,7 @@
 //
 // Secrets: the client secret and the setup token are never put back into a
 // form after a failed submit, and the kernel never sends a secret back.
-import { type KernelClient, type MySignin, type SigninConfig, type SigninField, type SigninOptions, type SigninPreset, type SigninProvider, type SigninSettings, type WorkspaceUser } from "./client.ts";
+import { type KernelClient, type McpTokenInfo, type MySignin, type OAuthConsentInfo, type SigninConfig, type SigninField, type SigninOptions, type SigninPreset, type SigninProvider, type SigninSettings, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -23,6 +23,7 @@ export type SigninViewOptions = {
 
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: Record<string, string> };
 const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
+const ROLE_WORD = { owner: "Owner", marketer: "Marketer", staff: "Staff" } as const;
 
 // What the callback's redirect says (worker/kernel/api.ts), in plain words.
 export const SIGNIN_NOTES: Record<string, string> = {
@@ -126,8 +127,9 @@ export class SigninViews {
 
   async profile(me: WorkspaceUser, note?: string): Promise<VNode> {
     let mine: MySignin;
+    let grants: McpTokenInfo[];
     try {
-      mine = await this.#o.client.mySignin();
+      [mine, grants] = await Promise.all([this.#o.client.mySignin(), this.#o.client.listMcpGrants()]);
     } catch (err) {
       return h("section", {}, h("h1", {}, "Profile"), errorBox("Could not load your sign-in.", errorMessages(err)));
     }
@@ -175,7 +177,98 @@ export class SigninViews {
             ),
           ]
         : null,
+      this.#appsSignedIn(grants.filter((g) => g.revokedAt === null)),
     );
+  }
+
+  // Issue #406: the AI apps signed in as you with OAuth, each with Revoke.
+  #appsSignedIn(grants: McpTokenInfo[]): (VNode | null)[] {
+    return [
+      h("h2", {}, "AI apps signed in as you"),
+      statusBox(this.#status.get("grants"), "Could not revoke."),
+      grants.length
+        ? h(
+            "table",
+            { class: "table card", id: "my-grants" },
+            h("thead", {}, h("tr", {}, ["App", "Allowed", "Last used", ""].map((c) => h("th", { scope: "col" }, c)))),
+            h(
+              "tbody",
+              {},
+              grants.map((g) =>
+                h(
+                  "tr",
+                  { id: `grant-${g.id}` },
+                  h("td", {}, g.label),
+                  h("td", {}, timeNode(g.createdAt, "datetime", this.#o.format)),
+                  h("td", {}, g.lastUsedAt ? timeNode(g.lastUsedAt, "datetime", this.#o.format) : "Never"),
+                  h("td", {}, hOn("button", { type: "button", class: "danger", id: `revoke-grant-${g.id}` }, { click: () => this.revokeGrant(g) }, "Revoke")),
+                ),
+              ),
+            ),
+          )
+        : h("p", { class: "muted" }, "None. An AI app that signs in to this workspace as you is listed here, and you can revoke it."),
+    ];
+  }
+
+  async revokeGrant(g: McpTokenInfo): Promise<void> {
+    try {
+      await this.#o.client.revokeMcpGrant(g.id);
+      this.#status.set("grants", { kind: "ok", messages: [`${g.label} is signed out. It is refused from now on.`] });
+    } catch (err) {
+      this.#status.set("grants", { kind: "error", messages: errorMessages(err) });
+    }
+    this.#o.onChange();
+  }
+
+  // ------------------------------------------------------------ authorize
+
+  // Issue #406: an AI app asks to act as the signed-in person over MCP
+  // (#/authorize/<handle>). Shows which app, where access goes and as whom,
+  // with which role; Allow or Deny sends the browser back to the app.
+  async authorize(me: WorkspaceUser, handle: string): Promise<VNode> {
+    let info: OAuthConsentInfo;
+    try {
+      info = await this.#o.client.oauthConsent(handle);
+    } catch (err) {
+      return h("section", { class: "account", id: "authorize" }, h("h1", {}, "Allow an AI app"), errorBox("This sign-in request cannot be used.", errorMessages(err)));
+    }
+    const role = ROLE_WORD[info.user.role] ?? info.user.role;
+    return h(
+      "section",
+      { class: "account", id: "authorize" },
+      h("h1", {}, `Allow ${info.clientName} to use this workspace as you?`),
+      statusBox(this.#status.get("authorize"), "Could not finish."),
+      h(
+        "div",
+        { class: "card" },
+        h("p", {}, "App: ", h("strong", { id: "authorize-client" }, info.clientName), info.clientDomain ? ` (published by ${info.clientDomain})` : h("small", { class: "muted" }, " (the app gave this name itself; it is not checked)")),
+        h("p", {}, "Access goes to: ", h("strong", { id: "authorize-host" }, info.redirectHost)),
+        info.redirectIsLoopback ? h("div", { class: "notice error", role: "alert" }, "This sends access to an app on your own computer. Continue only if you just started signing in from it.") : null,
+        h("p", {}, "Acts as: ", h("strong", { id: "authorize-user" }, `${info.user.name} (${info.user.email})`), `, ${role}`),
+        h(
+          "p",
+          { class: "muted" },
+          `It can do over MCP what a ${role} can do, and nothing more. Anything it asks to send, publish or install waits for a sign-off in the approval inbox; it can never approve. Revoke it any time on your Profile.`,
+        ),
+        h(
+          "div",
+          { class: "buttons" },
+          hOn("button", { type: "button", class: "primary", id: "authorize-allow" }, { click: () => this.decide(handle, "allow"), busy: "Allowing…" }, "Allow"),
+          hOn("button", { type: "button", id: "authorize-deny" }, { click: () => this.decide(handle, "deny"), busy: "Denying…" }, "Deny"),
+        ),
+      ),
+    );
+  }
+
+  async decide(handle: string, decision: "allow" | "deny"): Promise<void> {
+    try {
+      const { redirectTo } = await this.#o.client.decideOAuthConsent(handle, decision);
+      this.#status.delete("authorize");
+      this.#o.leave(redirectTo);
+    } catch (err) {
+      this.#status.set("authorize", { kind: "error", messages: errorMessages(err) });
+      this.#o.onChange();
+    }
   }
 
   async link(providerId: string): Promise<void> {

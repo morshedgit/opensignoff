@@ -472,6 +472,9 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.match(committedConfigProblems({ ...raw, vars: { SITE_ORIGINS: "https://example.com" } }).join("\n"), /SITE_ORIGINS must not be committed/);
     assert.match(committedConfigProblems({ ...raw, vars: { SITE: "https://example.com" } }).join("\n"), /var SITE is not on the allowlist/);
     assert.match(committedConfigProblems({ ...raw, vars: ["x"] }).join("\n"), /vars must be an object/);
+    // Issue #406: the OAuth namespace is found per instance, never by a committed id.
+    assert.match(committedConfigProblems({ ...raw, kv_namespaces: [{ binding: "OAUTH_KV", id: "0123456789abcdef" }] }).join("\n"), /kv_namespaces/);
+    assert.match(committedConfigProblems({ ...raw, kv_namespaces: [] }).join("\n"), /kv_namespaces/);
     assert.deepEqual(committedConfigProblems({ ...raw, vars: {} }), []);
     assert.match(committedConfigProblems({ ...raw, name: "example-signoff" }).join("\n"), /name must be "opensignoff"/);
     assert.match(committedConfigProblems({ ...raw, d1_databases: [{ binding: "DB", database_name: "other" }] }).join("\n"), /d1_databases must hold exactly one database named "opensignoff"/);

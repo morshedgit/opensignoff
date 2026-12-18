@@ -24,7 +24,8 @@
 //   #/team                      workspace users and invites (Owner)
 //   #/tokens                    MCP tokens (Owner)
 //   #/settings/signin           sign-in providers and the password switch (Owner, issue #375)
-//   #/profile[/<note>]          your own sign-in: link and unlink providers (issue #375)
+//   #/profile[/<note>]          your own sign-in: link and unlink providers (issue #375); AI apps signed in as you (issue #406)
+//   #/authorize/<handle>        an AI app asks to sign in as you over MCP: Allow or Deny (issue #406)
 //   #/sign-in[/<reason>]        sign in (a reason: how a provider sign-in came back)
 //   #/setup                     create the first Owner with the setup token
 //   #/invite                    an invited user joins with a password or a provider
@@ -89,6 +90,7 @@ export type Route =
   | { kind: "appearance" }
   | { kind: "signin-settings" }
   | { kind: "profile"; note?: string }
+  | { kind: "authorize"; handle: string }
   | { kind: "sign-in"; reason?: string }
   | { kind: "setup" }
   | { kind: "invite" }
@@ -109,6 +111,8 @@ const STORE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
 // A file's id (worker/kernel/media.ts FILE_ID).
 const MEDIA_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// An OAuth consent page's handle (worker/kernel/mcp-oauth.ts): base64url.
+const CONSENT_HANDLE = /^[A-Za-z0-9_-]{16,200}$/;
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#/, "");
@@ -129,6 +133,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "settings" && parts[1] === "signin" && parts.length === 2) return { kind: "signin-settings" };
   if (parts[0] === "sign-in" && parts.length === 2 && Object.hasOwn(SIGNIN_NOTES, parts[1])) return { kind: "sign-in", reason: parts[1] };
   if (parts[0] === "profile" && parts.length === 2 && Object.hasOwn(PROFILE_NOTES, parts[1])) return { kind: "profile", note: parts[1] };
+  if (parts[0] === "authorize" && parts.length === 2 && CONSENT_HANDLE.test(parts[1])) return { kind: "authorize", handle: parts[1] };
   if (parts[0] === "settings" && parts[1] === "plugin" && NAME.test(parts[2] ?? "") && PAGE.test(parts[3] ?? "") && parts.length === 4) return { kind: "plugin-settings", plugin: parts[2], page: parts[3] };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
   // A tab's own address first: no contact has one of these words as its id.
@@ -166,6 +171,8 @@ function hashOf(route: Route): string {
       return "#/settings/signin";
     case "profile":
       return "#/profile";
+    case "authorize":
+      return `#/authorize/${encodeURIComponent(route.handle)}`;
     case "sign-in":
       return "#/sign-in";
     case "plugin-settings":
@@ -261,6 +268,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     }
     case "profile":
       return [{ label: "Profile" }];
+    case "authorize":
+      return [{ label: "Allow an AI app" }];
     default:
       return [{ label: "Page not found" }];
   }
@@ -721,6 +730,8 @@ export class Shell {
         return this.#signin.settings(me);
       case "profile":
         return this.#signin.profile(me, route.note);
+      case "authorize":
+        return this.#signin.authorize(me, route.handle);
       // Issue #296: plugins' view modes and panels around the core screens.
       case "contacts":
         return route.tab === "people" ? this.#experiences.list(me, "contacts", undefined, () => this.#contacts.render(me, route.tab)) : this.#contacts.render(me, route.tab);
