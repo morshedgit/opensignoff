@@ -436,8 +436,9 @@ describe("backups", () => {
     // The plugin's own database: rows, a REAL, a BLOB and its index.
     assert.deepEqual(await sql(dst, NOTES, "SELECT id, body, price, hex(raw) AS raw FROM notes ORDER BY id"), await sql(src, NOTES, "SELECT id, body, price, hex(raw) AS raw FROM notes ORDER BY id"));
     assert.deepEqual(await sql(dst, NOTES, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'notes_body'"), [{ name: "notes_body" }]);
-    // The secret was not restored: the plugin's key must be connected again.
-    assert.equal((await dst.get("/test/vault/rows")).body.rows?.length ?? 0, 0);
+    // The secret was not restored: the plugin's key must be connected again
+    // (the only one here is the sign-in provider's added on this deploy).
+    assert.deepEqual(((await dst.get("/test/vault/rows")).body.rows as { plugin: string; name: string }[]).map((r) => `${r.plugin}/${r.name}`), ["_kernel/signin:example-id"]);
 
     // Both versions of the file, byte for byte.
     assert.equal(await fileBytes(dst, signedIn, fileId, 1), bigHash);
