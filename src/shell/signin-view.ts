@@ -53,6 +53,7 @@ export class SigninViews {
   // one being changed.
   #editing: { preset: string } | { id: string } | null = null;
   #confirmRemove: string | null = null;
+  #confirmPasswordsOff = false;
   #route: string | null = null;
 
   constructor(o: SigninViewOptions) {
@@ -65,12 +66,14 @@ export class SigninViews {
     this.#status.clear();
     this.#editing = null;
     this.#confirmRemove = null;
+    this.#confirmPasswordsOff = false;
   }
 
   reset(): void {
     this.#status.clear();
     this.#editing = null;
     this.#confirmRemove = null;
+    this.#confirmPasswordsOff = false;
   }
 
   // The providers and the password switch for the sign-in page; null when
@@ -90,7 +93,7 @@ export class SigninViews {
     if (!options || options.providers.length === 0) return null;
     return h(
       "div",
-      { class: "signin-providers", id: "signin-providers" },
+      { class: "buttons", id: "signin-providers" },
       statusBox(this.#status.get("buttons"), "Could not start the sign-in."),
       options.providers.map((p) => hOn("button", { type: "button", id: `signin-with-${p.id}` }, { click: () => this.start(p.id), busy: "Opening…" }, `Sign in with ${p.label}`)),
     );
@@ -101,7 +104,7 @@ export class SigninViews {
     if (!options || options.providers.length === 0) return null;
     return h(
       "div",
-      { class: "signin-providers", id: "invite-providers" },
+      { class: "buttons", id: "invite-providers" },
       statusBox(this.#status.get("buttons"), "Could not start joining."),
       h("p", { class: "muted" }, options.passwords ? "Or join without a password, with an account you already have:" : "Join with an account you already have:"),
       options.providers.map((p) => h("button", { type: "submit", name: "provider", value: p.id, formnovalidate: "", id: `invite-with-${p.id}` }, `Join with ${p.label}`)),
@@ -167,7 +170,7 @@ export class SigninViews {
             h("p", { class: "muted" }, "After linking, that account signs you in even if its email is not the one here."),
             h(
               "div",
-              { class: "signin-providers", id: "link-providers" },
+              { class: "buttons", id: "link-providers" },
               free.map((p) => hOn("button", { type: "button", id: `link-${p.id}` }, { click: () => this.link(p.id), busy: "Opening…" }, `Link ${p.label}`)),
             ),
           ]
@@ -266,7 +269,7 @@ export class SigninViews {
       h(
         "p",
         { class: "muted" },
-        "Let your team sign in with an account they already have, as well as or instead of a password. It stays invite-only: a provider signs in only someone you added on the Team page, found by an account they linked from their Profile, or by the account's confirmed email when it is the one you added.",
+        "Let your team sign in with an account they already have, as well as or instead of a password. It stays invite-only: a provider signs in only someone you added on the Team page who has joined, found by the account they linked (accepting their invite with it, or from their Profile), or, for a provider whose confirmed emails you trust, by the account's confirmed email when it is the one you added.",
       ),
       statusBox(this.#status.get("settings"), "Could not change the sign-in settings."),
       h("h2", {}, "Passwords"),
@@ -275,7 +278,7 @@ export class SigninViews {
         { class: "card", id: "password-switch" },
         h("p", {}, s.passwords ? "Password sign-in is allowed." : "Password sign-in is turned off: people sign in only with a provider."),
         h("p", { class: "muted" }, "It can be turned off only when every Owner has linked a provider. The setup token can always set a new Owner password, which turns it back on (Recover an Owner's sign-in, on the sign-in page)."),
-        hOn("button", { type: "button", id: "password-switch-button" }, { click: () => this.setPasswords(!s.passwords) }, s.passwords ? "Turn off password sign-in" : "Allow password sign-in"),
+        this.#passwordSwitch(s),
       ),
       h("h2", {}, "Providers"),
       s.providers.length
@@ -316,11 +319,34 @@ export class SigninViews {
             h("h2", {}, "Add a provider"),
             h(
               "div",
-              { class: "signin-providers", id: "signin-presets" },
+              { class: "buttons", id: "signin-presets" },
               s.presets.map((p) => hOn("button", { type: "button", id: `preset-${p.id}` }, { click: () => ((this.#editing = { preset: p.id }), this.#status.delete("form"), this.#o.onChange()) }, p.label)),
             ),
           ],
     );
+  }
+
+  // Turning passwords off names, first, everyone it would leave with no way
+  // in: they are invited again and their sessions end.
+  #passwordSwitch(s: SigninSettings): VNode {
+    if (s.passwords && this.#confirmPasswordsOff && s.strandedIfOff.length) {
+      return h(
+        "div",
+        { class: "confirm", id: "passwords-off-confirm" },
+        h("p", {}, `${s.strandedIfOff.length === 1 ? "This person has" : `These ${s.strandedIfOff.length} people have`} no linked provider, so they could no longer sign in. They will be invited again: their sessions and MCP tokens end, and you make each a new invite code on the Team page to join with a provider.`),
+        h("ul", { id: "passwords-off-people" }, s.strandedIfOff.map((u) => h("li", {}, `${u.name} (${u.email}), ${u.role}`))),
+        hOn("button", { type: "button", class: "danger", id: "passwords-off-now" }, { click: () => ((this.#confirmPasswordsOff = false), this.setPasswords(false)) }, "Turn off password sign-in"),
+        hOn("button", { type: "button", id: "passwords-off-cancel" }, { click: () => ((this.#confirmPasswordsOff = false), this.#o.onChange()) }, "Cancel"),
+      );
+    }
+    const click = () => {
+      if (s.passwords && s.strandedIfOff.length) {
+        this.#confirmPasswordsOff = true;
+        return this.#o.onChange();
+      }
+      return this.setPasswords(!s.passwords);
+    };
+    return hOn("button", { type: "button", id: "password-switch-button" }, { click }, s.passwords ? "Turn off password sign-in" : "Allow password sign-in");
   }
 
   #removeControl(p: SigninProvider): VNode {
@@ -342,7 +368,9 @@ export class SigninViews {
     const state = this.#status.get("form");
     const config: SigninConfig = current?.config ?? preset?.config ?? { kind: "oidc" };
     const keep = (k: string, fallback = "") => state?.keep?.[k] ?? fallback;
-    const shortName = keep("id", preset && !["oidc", "oauth2"].includes(preset.id) ? preset.id : "");
+    const named = preset && !preset.custom ? preset : undefined;
+    const shortName = keep("id", named?.id ?? "");
+    const trust = state?.keep ? state.keep.trustEmails === "yes" : (current?.trustEmails ?? preset?.trustEmails ?? false);
     const fields = s.fields.filter((f) => f.kinds.includes(config.kind));
     return h(
       "div",
@@ -361,7 +389,7 @@ export class SigninViews {
         "form",
         { class: "form", id: "form-signin-provider" },
         { submit: (v) => this.save(v, config.kind, current) },
-        field("signin-provider", "label", "Name on the button", { type: "text", required: true, autocomplete: "off", value: keep("label", current?.label ?? (preset && !["oidc", "oauth2"].includes(preset.id) ? preset.label : "")) }),
+        field("signin-provider", "label", "Name on the button", { type: "text", required: true, autocomplete: "off", value: keep("label", current?.label ?? named?.label ?? "") }),
         current ? null : field("signin-provider", "id", "Short name", { type: "text", autocomplete: "off", value: shortName }, "Lowercase letters, digits and dashes. It is part of the callback address and cannot be changed later."),
         fields.map((f) => this.#configField(f, keep(f.key, config[f.key] ?? ""))),
         field("signin-provider", "clientId", "Client ID", { type: "text", required: true, autocomplete: "off", value: keep("clientId", current?.clientId ?? "") }),
@@ -370,7 +398,20 @@ export class SigninViews {
           "clientSecret",
           "Client secret",
           { type: "password", autocomplete: "off", required: !current },
-          current ? "Leave it empty to keep the one saved. It is kept encrypted and never shown again." : "Kept encrypted and never shown again.",
+          current
+            ? "Leave it empty to keep the one saved, unless you change the kind, an address or an account field: that ends every link to this provider and needs the secret again. It is kept encrypted and never shown again."
+            : "Kept encrypted and never shown again.",
+        ),
+        h(
+          "div",
+          { class: "field check" },
+          h("input", { id: "f-signin-provider-trustEmails", name: "trustEmails", type: "checkbox", checked: trust }),
+          h("label", { for: "f-signin-provider-trustEmails" }, "Trust this provider's confirmed emails"),
+          h(
+            "small",
+            { class: "muted" },
+            "On: someone you invited can sign in with an account whose email the provider confirmed is theirs, without linking it first. Off: only accounts people linked sign in (when they accept their invite with it, or from their Profile).",
+          ),
         ),
         h("button", { type: "submit", class: "primary" }, current ? "Save" : "Add the provider"),
         " ",
@@ -400,9 +441,11 @@ export class SigninViews {
     const config: Record<string, string> = { kind };
     for (const [k, x] of Object.entries(rest)) if (x !== "") config[k] = x;
     const secret = str(v.clientSecret);
+    const trustEmails = v.trustEmails === true;
+    values.trustEmails = trustEmails ? "yes" : "no";
     try {
-      if (current) await this.#o.client.updateSigninProvider(current.id, { label, clientId, config: config as SigninConfig, ...(secret ? { clientSecret: secret } : {}) });
-      else await this.#o.client.addSigninProvider({ label, clientId, config: config as SigninConfig, clientSecret: secret, ...(id ? { id } : {}) });
+      if (current) await this.#o.client.updateSigninProvider(current.id, { label, clientId, trustEmails, config: config as SigninConfig, ...(secret ? { clientSecret: secret } : {}) });
+      else await this.#o.client.addSigninProvider({ label, clientId, trustEmails, config: config as SigninConfig, clientSecret: secret, ...(id ? { id } : {}) });
       this.#editing = null;
       this.#status.delete("form");
       this.#status.set("settings", { kind: "ok", messages: [current ? `${label} is saved.` : `${label} is added. Its button is on the sign-in page.`] });
@@ -418,6 +461,7 @@ export class SigninViews {
 
   async remove(p: SigninProvider): Promise<void> {
     this.#confirmRemove = null;
+    this.#confirmPasswordsOff = false;
     await this.#settingsCall(() => this.#o.client.removeSigninProvider(p.id), `${p.label} is removed.`);
   }
 

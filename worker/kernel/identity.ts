@@ -318,6 +318,15 @@ export async function beginAttempt(env: KernelEnv, from: { ip?: string | null; e
   };
 }
 
+// A count of its own under the same window, for work that is not a sign-in
+// attempt but must not be repeated without end (starting a provider's
+// sign-in, issue #375). Every call counts; nothing clears it.
+export async function limitByIp(env: KernelEnv, kind: string, ip: string | null | undefined, max: number): Promise<{ ok: true } | Refused> {
+  if (!ip) return { ok: true };
+  const a = await recordAttempt(await database(env), `${kind}:${await sha256(ip)}`, max, Date.now());
+  return a.ok ? { ok: true } : { ...refuse(429, "auth.rate_limited", "Too many sign-ins were started from here. Wait a few minutes and try again."), retryAfter: a.retryAfter };
+}
+
 export async function checkLogin(env: KernelEnv, input: { email?: unknown; password?: unknown }, from: { ip?: string | null } = {}): Promise<{ ok: true; user: User } | Refused> {
   // Turned off: refused before anything is counted or hashed, the same for
   // every email, so it says nothing about who has an account.

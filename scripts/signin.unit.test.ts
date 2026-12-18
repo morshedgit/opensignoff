@@ -6,7 +6,9 @@
 // routes and the redirects in a Worker.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { acceptInvite, checkLogin, disableUser, inviteUser, LOGIN_MAX_PER_IP, reissueInvite, setupOwner, type User } from "../worker/kernel/identity.ts";
+import { acceptInvite, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
+import { createMcpToken, mcpTokenUser } from "../worker/kernel/mcp-tokens.ts";
+import { listNotifications } from "../worker/kernel/team.ts";
 import {
   addProvider,
   checkConfig,
@@ -14,11 +16,14 @@ import {
   forgetProviderCache,
   listProviders,
   myLogins,
+  OPEN_FLOWS_MAX,
   PRESETS,
   recover,
   removeProvider,
   setPasswords,
   SigninInputError,
+  START_MAX_PER_IP,
+  strandedIfPasswordsOff,
   startFlow,
   unlink,
   updateProvider,
@@ -41,10 +46,16 @@ async function rsaKeys(kid: string): Promise<Keys> {
   const pair = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   return { kid, pair };
 }
+async function ecKeys(kid: string): Promise<Keys> {
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  return { kid, pair };
+}
 async function jwt(keys: Keys, claims: Record<string, unknown>, header: Record<string, unknown> = {}): Promise<string> {
-  const h = b64url(JSON.stringify({ alg: "RS256", kid: keys.kid, typ: "JWT", ...header }));
+  const ec = keys.pair.privateKey.algorithm.name === "ECDSA";
+  const h = b64url(JSON.stringify({ alg: ec ? "ES256" : "RS256", kid: keys.kid, typ: "JWT", ...header }));
   const p = b64url(JSON.stringify(claims));
-  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", keys.pair.privateKey, new TextEncoder().encode(`${h}.${p}`)));
+  // ECDSA in WebCrypto gives r and s side by side, as JWS (RFC 7518 3.4) wants.
+  const sig = new Uint8Array(await crypto.subtle.sign(ec ? { name: "ECDSA", hash: "SHA-256" } : "RSASSA-PKCS1-v1_5", keys.pair.privateKey, new TextEncoder().encode(`${h}.${p}`)));
   return `${h}.${p}.${b64url(sig)}`;
 }
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
@@ -129,8 +140,8 @@ async function member(email: string, role: "owner" | "marketer" | "staff" = "sta
   return { user: a.user, inviteToken: inv.inviteToken };
 }
 
-const oidc = () => addProvider(env, owner, { label: "Example ID", config: { kind: "oidc", issuer: ISSUER }, clientId: CLIENT, clientSecret: "the-secret" });
-const github = () => addProvider(env, owner, { label: "Git", config: { ...PRESETS.find((p) => p.id === "github")!.config, authorizeUrl: "https://git.example.com/login/oauth/authorize", tokenUrl: "https://git.example.com/login/oauth/access_token", userUrl: "https://git.example.com/user", emailsUrl: "https://git.example.com/user/emails" }, clientId: "gh-client", clientSecret: "gh-secret" });
+const oidc = (trustEmails = true) => addProvider(env, owner, { label: "Example ID", config: { kind: "oidc", issuer: ISSUER }, clientId: CLIENT, clientSecret: "the-secret", trustEmails });
+const github = () => addProvider(env, owner, { label: "Git", config: { ...PRESETS.find((p) => p.id === "github")!.config, authorizeUrl: "https://git.example.com/login/oauth/authorize", tokenUrl: "https://git.example.com/login/oauth/access_token", userUrl: "https://git.example.com/user", emailsUrl: "https://git.example.com/user/emails" }, clientId: "gh-client", clientSecret: "gh-secret", trustEmails: true });
 
 // Starts a flow and comes back through the callback. `tamper` changes what
 // comes back.
@@ -418,5 +429,235 @@ describe("sign-in providers: the password switch and recovery", () => {
     assert.ok(end.ok && end.purpose === "recover" && end.user.id === owner.id);
     assert.ok((await through("example-id")).end.ok, "the new account signs in");
     assert.equal((await myLogins(env, owner)).logins.length, 1);
+  });
+});
+
+// Review of PR #378: what a link, the email setting, a change of provider,
+// the limits and a recovery must not allow.
+describe("sign-in providers: links, trust and changes", () => {
+  test("a link is never overridden by an email: another account with the linked person's confirmed email is refused", async () => {
+    const { user } = await member("staff@example.com");
+    await oidc();
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "sub-A" });
+    assert.ok((await through("example-id", "link", { userId: user.id })).end.ok);
+    fake.idClaims = (n) => ({ ...base(n), sub: "sub-B" });
+    assert.deepEqual((await through("example-id")).end, { ok: false, purpose: "signin", reason: "refused" });
+    fake.idClaims = (n) => ({ ...base(n), sub: "sub-A" });
+    assert.ok((await through("example-id")).end.ok);
+  });
+
+  test("with the provider's emails not trusted, only linked accounts sign in; turning trust on lets the email find the person", async () => {
+    const { user } = await member("staff@example.com");
+    await oidc(false);
+    assert.equal((await listProviders(env))[0].trustEmails, false);
+    assert.deepEqual((await through("example-id")).end, { ok: false, purpose: "signin", reason: "refused" });
+    await updateProvider(env, owner, "example-id", { trustEmails: true });
+    const r = await through("example-id");
+    assert.ok(r.end.ok && r.end.user.id === user.id);
+    // The presets: GitHub and Google trusted, Microsoft and the blank ones not.
+    assert.deepEqual(Object.fromEntries(PRESETS.map((p) => [p.id, p.trustEmails])), { github: true, google: true, microsoft: false, oidc: false, oauth2: false });
+    await assert.rejects(updateProvider(env, owner, "example-id", { trustEmails: "yes" }), SigninInputError);
+  });
+
+  test("linking an account tells the person in the app", async () => {
+    const { user } = await member("staff@example.com");
+    await oidc();
+    assert.ok((await through("example-id", "link", { userId: user.id })).end.ok);
+    const [n] = await listNotifications(env, user.id, true);
+    assert.equal(n.title, "Example ID was linked to your account");
+    assert.match(n.body, /staff@example\.com.*If you did not do this/);
+    assert.equal(n.link, "#/profile");
+  });
+
+  test("changing who a provider's accounts are ends its links, needs the secret again, and is refused when it would lock out an Owner", async () => {
+    await oidc();
+    const { user: staff } = await member("staff@example.com");
+    const { user, inviteToken } = await member("joiner@example.com", "staff", false);
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "joiner-sub", email: "joiner@example.com" });
+    assert.ok((await through("example-id", "invite", { inviteToken })).end.ok);
+    fake.idClaims = (n) => ({ ...base(n), sub: "staff-sub" });
+    assert.ok((await through("example-id", "link", { userId: staff.id })).end.ok);
+    const session = (await createSession(env, user.id))!;
+    const token = await createMcpToken(env, { userId: user.id, label: "laptop" }, { userId: owner.id });
+    assert.ok(token.ok);
+    const moved = { kind: "oidc", issuer: "https://id2.example.com" };
+    // The label alone keeps every link; a new issuer needs the secret.
+    assert.equal((await updateProvider(env, owner, "example-id", { label: "Example" })).unlinked, 0);
+    await assert.rejects(updateProvider(env, owner, "example-id", { config: moved }), /enter the client secret again/);
+    assert.equal((await listProviders(env))[0].linked, 2, "nothing changed");
+    const r = await updateProvider(env, owner, "example-id", { config: moved, clientSecret: "secret-2" });
+    assert.equal(r.unlinked, 2);
+    assert.equal(r.config.issuer, "https://id2.example.com");
+    // The person who had only that link is invited again, without their session or MCP token.
+    assert.equal((await getUser(env, user.id))!.active, false);
+    assert.equal(await sessionUser(env, session.token), null);
+    assert.equal(await mcpTokenUser(env, token.token), null);
+    assert.ok((await reissueInvite(env, user.id)).ok);
+    // The staff member with a password stays joined.
+    assert.equal((await getUser(env, staff.id))!.active, true);
+    // With password sign-in off and the Owner linked only to it, such a change is refused.
+    await updateProvider(env, owner, "example-id", { config: { kind: "oidc", issuer: ISSUER }, clientSecret: "the-secret" });
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    await setPasswords(env, owner, false);
+    await assert.rejects(updateProvider(env, owner, "example-id", { config: moved, clientSecret: "secret-3" }), /leave an Owner with no way to sign in/);
+    assert.equal((await myLogins(env, owner)).logins.length, 1, "the Owner's link is kept");
+    assert.equal(await readSecret(env, "_kernel", "signin:example-id"), "the-secret", "the secret is unchanged");
+  });
+
+  test("removing a provider ends the sessions and MCP tokens of the people it leaves with no way in", async () => {
+    await oidc();
+    const { user, inviteToken } = await member("joiner@example.com", "marketer", false);
+    fake.idClaims = ((base) => (n: string) => ({ ...base(n), sub: "joiner-sub", email: "joiner@example.com" }))(fake.idClaims);
+    assert.ok((await through("example-id", "invite", { inviteToken })).end.ok);
+    const session = (await createSession(env, user.id))!;
+    const token = await createMcpToken(env, { userId: user.id, label: "laptop" }, { userId: owner.id });
+    assert.ok(token.ok);
+    await removeProvider(env, "example-id");
+    assert.equal(await sessionUser(env, session.token), null);
+    assert.equal(await mcpTokenUser(env, token.token), null);
+    // Joining again brings neither back.
+    const again = await reissueInvite(env, user.id);
+    assert.ok(again.ok);
+    assert.ok((await acceptInvite(env, { token: again.inviteToken, password: PASSWORD })).ok);
+    assert.equal(await sessionUser(env, session.token), null);
+    assert.equal(await mcpTokenUser(env, token.token), null);
+  });
+});
+
+describe("sign-in providers: the password switch with more people", () => {
+  test("two Owners, one unlinked: passwords cannot be turned off", async () => {
+    await oidc();
+    const { user: second } = await member("second@example.com", "owner");
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    await assert.rejects(setPasswords(env, owner, false), /Every Owner needs a linked sign-in provider/);
+    fake.idClaims = (n) => ({ ...base(n), sub: "second-sub", email: "second@example.com" });
+    assert.ok((await through("example-id", "link", { userId: second.id })).end.ok);
+    assert.deepEqual(await setPasswords(env, owner, false), { passwords: false });
+  });
+
+  test("turning passwords off lists, then invites again, everyone without a link; they rejoin through a provider", async () => {
+    await oidc();
+    const { user: staff } = await member("staff@example.com");
+    const { user: marketer } = await member("m@example.com", "marketer");
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    fake.idClaims = (n) => ({ ...base(n), sub: "m-sub", email: "m@example.com" });
+    assert.ok((await through("example-id", "link", { userId: marketer.id })).end.ok);
+    assert.deepEqual((await strandedIfPasswordsOff(env)).map((u) => u.email), ["staff@example.com"]);
+    const session = (await createSession(env, staff.id))!;
+    await setPasswords(env, owner, false);
+    assert.equal((await getUser(env, staff.id))!.active, false);
+    assert.equal((await getUser(env, marketer.id))!.active, true);
+    assert.equal(await sessionUser(env, session.token), null);
+    // Invited again, and joined through the provider.
+    const again = await reissueInvite(env, staff.id);
+    assert.ok(again.ok);
+    fake.idClaims = (n) => ({ ...base(n), sub: "staff-sub", email: "staff@example.com" });
+    const joined = await through("example-id", "invite", { inviteToken: again.inviteToken });
+    assert.ok(joined.end.ok && joined.end.user.id === staff.id && joined.end.user.active);
+    assert.deepEqual(await strandedIfPasswordsOff(env), []);
+  });
+});
+
+describe("sign-in providers: limits", () => {
+  test("a callback with no live sign-in counts against nothing", async () => {
+    await member("staff@example.com");
+    await oidc();
+    const ip = "203.0.113.20";
+    for (let i = 0; i < LOGIN_MAX_PER_IP + 5; i++) assert.equal((await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: "s" }), flowId: i % 2 ? null : "made-up", ip })).ok, false);
+    assert.ok((await through("example-id", "signin", { ip })).end.ok);
+  });
+
+  test("starting a sign-in is limited per address, and the open sign-ins are capped", async () => {
+    await oidc();
+    const ip = "203.0.113.30";
+    for (let i = 0; i < START_MAX_PER_IP; i++) assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip })).ok);
+    const limited = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip });
+    assert.ok(!limited.ok && limited.status === 429 && limited.retryAfter! > 0);
+    assert.ok((await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP, ip: "203.0.113.31" })).ok, "another address");
+    // Fill the table to the cap: the next start is refused, whoever asks.
+    const expires = new Date(Date.now() + 600_000).toISOString();
+    await env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+       INSERT INTO signin_flows (id_hash, provider_id, purpose, state, nonce, verifier, redirect_uri, user_id, expires_at) SELECT 'filler-' || i, 'example-id', 'signin', 's', 'n', 'v', 'r', NULL, ? FROM n`,
+    )
+      .bind(OPEN_FLOWS_MAX, expires)
+      .run();
+    const busy = await startFlow(env, { providerId: "example-id", purpose: "signin", appOrigin: APP });
+    assert.ok(!busy.ok && busy.status === 503 && busy.code === "signin.busy");
+  });
+});
+
+describe("sign-in providers: ID token details", () => {
+  test("an ES256 ID token is accepted; a token not yet valid, issued in the future or without an issue time is refused", async () => {
+    await member("staff@example.com");
+    await oidc();
+    const ec = await ecKeys("e1");
+    fake.published = [good, ec];
+    fake.signWith = ec;
+    const r = await through("example-id");
+    assert.ok(r.end.ok, JSON.stringify(r.end));
+    fake.signWith = good;
+    const base = fake.idClaims;
+    const now = Math.floor(Date.now() / 1000);
+    for (const [name, claims] of [
+      ["nbf", (n: string) => ({ ...base(n), nbf: now + 3600 })],
+      ["iat", (n: string) => ({ ...base(n), iat: now + 3600 })],
+      ["no iat", (n: string) => ({ ...base(n), iat: undefined })],
+      ["azp of another client", (n: string) => ({ ...base(n), azp: "someone-else" })],
+    ] as const) {
+      fake.idClaims = claims;
+      assert.deepEqual((await through("example-id")).end, { ok: false, purpose: "signin", reason: "refused" }, name);
+    }
+  });
+});
+
+describe("sign-in providers: recovery and restores", () => {
+  test("recovery ends the Owner's sessions, a new password removes their links, and the other Owners are told", async () => {
+    await oidc();
+    const { user: second } = await member("second@example.com", "owner");
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    const old = (await createSession(env, owner.id))!;
+    const r = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 22" }, { appOrigin: APP });
+    assert.ok(r.ok);
+    assert.equal(await sessionUser(env, old.token), null, "the old session ended");
+    assert.deepEqual((await myLogins(env, owner)).logins, [], "the provider link is gone");
+    const told = await listNotifications(env, second.id, true);
+    assert.equal(told.length, 1);
+    assert.match(told[0].title, /owner@example\.com's sign-in was reset with the setup token/);
+    assert.deepEqual((await listNotifications(env, owner.id, true)).filter((x) => /reset/.test(x.title)), [], "not the Owner who recovered");
+    const activity = await env.DB.prepare("SELECT plugin, title, state, started_by FROM activity").all();
+    assert.deepEqual(activity.results.map((r: object) => ({ ...r })), [{ plugin: "core", title: "owner@example.com's sign-in was reset with the setup token", state: "done", started_by: owner.id }]);
+    // Through a provider: the sessions end too, and the Owners are told again.
+    const mid = (await createSession(env, owner.id))!;
+    const start = await recover(env, { token: SETUP, email: "owner@example.com", provider: "example-id" }, { appOrigin: APP });
+    assert.ok(start.ok && "url" in start);
+    const u = new URL(start.url);
+    fake.lastNonce = u.searchParams.get("nonce")!;
+    const end = await finishFlow(env, { providerId: "example-id", params: new URLSearchParams({ code: "c", state: u.searchParams.get("state")! }), flowId: /__Host-os_signin=([^;]+)/.exec(start.cookie)![1] });
+    assert.ok(end.ok && end.purpose === "recover");
+    assert.equal(await sessionUser(env, mid.token), null);
+    assert.equal((await listNotifications(env, second.id, true)).length, 2);
+  });
+
+  test("a restore keeps the restoring Owner's links under their new id and drops everyone else's", async () => {
+    await oidc();
+    const { user: staff } = await member("staff@example.com");
+    const base = fake.idClaims;
+    fake.idClaims = (n) => ({ ...base(n), sub: "owner-sub", email: "owner@example.com" });
+    assert.ok((await through("example-id", "link", { userId: owner.id })).end.ok);
+    fake.idClaims = (n) => ({ ...base(n), sub: "staff-sub", email: "staff@example.com" });
+    assert.ok((await through("example-id", "link", { userId: staff.id })).end.ok);
+    const db = env.DB;
+    await db.batch([moveLogins(db, owner.id, "restored-owner-id"), dropLoginsExcept(db, "restored-owner-id")]);
+    assert.deepEqual((await db.prepare("SELECT provider_id, subject, user_id FROM user_logins").all()).results.map((r: object) => ({ ...r })), [{ provider_id: "example-id", subject: "owner-sub", user_id: "restored-owner-id" }]);
   });
 });

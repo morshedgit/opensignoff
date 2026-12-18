@@ -41,6 +41,7 @@ import {
   sessionCookie,
   sessionUser,
   setupOwner,
+  type Refused,
   type Role,
   type User,
 } from "./identity.ts";
@@ -86,6 +87,7 @@ import {
   setPasswords,
   SigninInputError,
   signinSettings,
+  strandedIfPasswordsOff,
   startFlow,
   unlink,
   updateProvider,
@@ -296,6 +298,11 @@ const signinError = (err: unknown) => {
   if (err instanceof SigninInputError) return apiError(err.status, err.code, err.message);
   throw err;
 };
+const refusedAnswer = (r: Refused) => {
+  const res = apiError(r.status, r.code, r.message);
+  if (r.retryAfter !== undefined) res.headers.set("retry-after", String(r.retryAfter));
+  return res;
+};
 const startAnswer = (r: { ok: true; url: string; cookie: string }) =>
   new Response(JSON.stringify({ url: r.url }), { headers: { "content-type": "application/json", "set-cookie": r.cookie } });
 
@@ -309,8 +316,8 @@ route("GET", "/signin/providers", "public", async (c) => c.json({ ...(await sign
 route("POST", "/signin/:id/start", "public", async (c) => {
   const body = c.get("body");
   const purpose = body.purpose === "invite" ? "invite" : "signin";
-  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose, appOrigin: appOrigin(c), inviteToken: body.inviteToken });
-  return r.ok ? startAnswer(r) : apiError(r.status, r.code, r.message);
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose, appOrigin: appOrigin(c), ip: c.req.header("cf-connecting-ip") ?? null, inviteToken: body.inviteToken });
+  return r.ok ? startAnswer(r) : refusedAnswer(r);
 });
 
 // The provider sends the browser back here. Always a redirect to the app,
@@ -356,8 +363,8 @@ route("POST", "/signin/recover", "public", async (c) => {
 // Profile: the person's own links.
 route("GET", "/me/signin", ANY_ROLE, async (c) => c.json(await myLogins(c.env, c.get("user"))));
 route("POST", "/me/signin/:id/link", ANY_ROLE, async (c) => {
-  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose: "link", appOrigin: appOrigin(c), userId: c.get("user").id });
-  return r.ok ? startAnswer(r) : apiError(r.status, r.code, r.message);
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose: "link", appOrigin: appOrigin(c), ip: c.req.header("cf-connecting-ip") ?? null, userId: c.get("user").id });
+  return r.ok ? startAnswer(r) : refusedAnswer(r);
 });
 route("DELETE", "/me/signin/:id", ANY_ROLE, async (c) => {
   try {
@@ -377,6 +384,8 @@ route("GET", "/settings/signin", OWNER, async (c) =>
     presets: PRESETS,
     fields: CONFIG_FIELDS,
     callbackPattern: callbackUrl(appOrigin(c), "{id}"),
+    // Who would have no way in with password sign-in off: shown before it is.
+    strandedIfOff: await strandedIfPasswordsOff(c.env),
   }),
 );
 route("POST", "/settings/signin/passwords", OWNER, async (c) => {

@@ -588,19 +588,29 @@ export type SigninChoice = { readonly id: string; readonly label: string };
 export type SigninOptions = { readonly passwords: boolean; readonly providers: readonly SigninChoice[] };
 export type SigninConfig = { readonly kind: "oidc" | "oauth2"; readonly [field: string]: string | undefined };
 export type SigninField = { readonly key: string; readonly kinds: readonly ("oidc" | "oauth2")[]; readonly label: string; readonly help: string; readonly required?: boolean; readonly options?: readonly { value: string; label: string }[] };
-export type SigninPreset = { readonly id: string; readonly label: string; readonly config: SigninConfig; readonly note: string };
+export type SigninPreset = { readonly id: string; readonly label: string; readonly config: SigninConfig; readonly trustEmails: boolean; readonly custom?: boolean; readonly note: string };
 export type SigninProvider = {
   readonly id: string;
   readonly label: string;
   readonly config: SigninConfig;
   readonly clientId: string;
+  readonly trustEmails: boolean;
   readonly enabled: boolean;
   readonly secretSet: boolean;
   readonly linked: number;
   readonly callbackUrl: string;
 };
-export type SigninSettings = { readonly passwords: boolean; readonly providers: readonly SigninProvider[]; readonly presets: readonly SigninPreset[]; readonly fields: readonly SigninField[]; readonly callbackPattern: string };
-export type SigninProviderInput = { id?: string; label?: string; config?: SigninConfig; clientId?: string; clientSecret?: string; enabled?: boolean };
+export type SigninStranded = { readonly id: string; readonly name: string; readonly email: string; readonly role: string };
+export type SigninSettings = {
+  readonly passwords: boolean;
+  readonly providers: readonly SigninProvider[];
+  readonly presets: readonly SigninPreset[];
+  readonly fields: readonly SigninField[];
+  readonly callbackPattern: string;
+  // Who would have no way to sign in with password sign-in off.
+  readonly strandedIfOff: readonly SigninStranded[];
+};
+export type SigninProviderInput = { id?: string; label?: string; config?: SigninConfig; clientId?: string; clientSecret?: string; trustEmails?: boolean; enabled?: boolean };
 export type MySignin = {
   readonly hasPassword: boolean;
   readonly passwords: boolean;

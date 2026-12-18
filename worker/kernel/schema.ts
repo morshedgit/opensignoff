@@ -1067,7 +1067,8 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     //   password today has joined.
     // - signin_providers: the providers an Owner added, each as data (an
     //   OpenID Connect issuer, or OAuth 2.0 addresses and a field map). The
-    //   client secret is in the vault, never here.
+    //   client secret is in the vault, never here. trust_emails: whether a
+    //   confirmed email of an account not linked to anyone finds a person.
     // - user_logins: a person's linked provider account, by the provider's
     //   stable subject id. One account per provider and person, and one
     //   person per account.
@@ -1084,6 +1085,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
         label TEXT NOT NULL,
         config TEXT NOT NULL,
         client_id TEXT NOT NULL,
+        trust_emails INTEGER NOT NULL,
         enabled INTEGER NOT NULL,
         updated_at TEXT NOT NULL,
         updated_by TEXT NOT NULL

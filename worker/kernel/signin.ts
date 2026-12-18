@@ -31,8 +31,9 @@
 import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
 import { sha256 } from "./env.ts";
-import { b64, beginAttempt, getUser, normalizeEmail, passwordProblem, randomToken, refuse, sameSecret, storePassword, unb64, type Refused, type User } from "./identity.ts";
+import { b64, beginAttempt, getUser, limitByIp, listUsers, normalizeEmail, passwordProblem, randomToken, refuse, sameSecret, storePassword, unb64, type Refused, type User } from "./identity.ts";
 import { OAuthCallError, oauthCall, plainHttps, tokenRequest } from "./oauth.ts";
+import { notifyUsers } from "./team.ts";
 import { checkSecret, deleteSecret, listSecrets, putSecret, readSecret, VaultInputError } from "./vault.ts";
 
 export type ProviderKind = "oidc" | "oauth2";
@@ -96,8 +97,10 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
 ];
 
 // Starting points for the Settings form. Data only: each is one of the two
-// kinds above with its addresses filled in.
-export type Preset = { id: string; label: string; config: ProviderConfig; note: string };
+// kinds above with its addresses filled in. `trustEmails`: where the setting
+// "Trust this provider's confirmed emails" starts. `custom`: a blank starting
+// point.
+export type Preset = { id: string; label: string; config: ProviderConfig; trustEmails: boolean; custom?: boolean; note: string };
 export const PRESETS: readonly Preset[] = [
   {
     id: "github",
@@ -113,22 +116,25 @@ export const PRESETS: readonly Preset[] = [
       emailsAddressField: "email",
       emailsVerifiedField: "verified",
     },
+    trustEmails: true,
     note: "In GitHub: Settings, Developer settings, OAuth Apps, New OAuth App. Paste the callback address below as the Authorization callback URL, then copy the client ID and a new client secret here.",
   },
   {
     id: "google",
     label: "Google",
     config: { kind: "oidc", issuer: "https://accounts.google.com" },
+    trustEmails: true,
     note: "In Google Cloud: APIs and Services, Credentials, Create credentials, OAuth client ID, type Web application. Add the callback address below as an Authorized redirect URI, then copy the client ID and secret here.",
   },
   {
     id: "microsoft",
     label: "Microsoft",
     config: { kind: "oidc", issuer: "https://login.microsoftonline.com/TENANT-ID/v2.0" },
-    note: "In Microsoft Entra: App registrations, New registration, platform Web. Add the callback address below as a Redirect URI and make a client secret. Replace TENANT-ID in the issuer with your Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so each person links their Microsoft account once from their Profile.",
+    trustEmails: false,
+    note: "In Microsoft Entra: App registrations, New registration, platform Web. Add the callback address below as a Redirect URI and make a client secret. Replace TENANT-ID in the issuer with your Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so its emails are not trusted: people accept their invite with Microsoft, or link it once from their Profile.",
   },
-  { id: "oidc", label: "Another OpenID Connect provider", config: { kind: "oidc", issuer: "" }, note: "Any provider that supports OpenID Connect discovery." },
-  { id: "oauth2", label: "Another OAuth 2.0 provider", config: { kind: "oauth2" }, note: "A provider without OpenID Connect: give its addresses and the fields of its answers." },
+  { id: "oidc", label: "Another OpenID Connect provider", config: { kind: "oidc", issuer: "" }, trustEmails: false, custom: true, note: "Any provider that supports OpenID Connect discovery." },
+  { id: "oauth2", label: "Another OAuth 2.0 provider", config: { kind: "oauth2" }, trustEmails: false, custom: true, note: "A provider without OpenID Connect: give its addresses and the fields of its answers." },
 ];
 
 export class SigninInputError extends Error {
@@ -176,9 +182,26 @@ export function checkConfig(input: unknown): ProviderConfig {
 // Providers
 // ---------------------------------------------------------------------------
 
-type ProviderRow = { id: string; label: string; config: string; client_id: string; enabled: number; updated_at: string; updated_by: string };
-export type Provider = { id: string; label: string; config: ProviderConfig; clientId: string; enabled: boolean; updatedAt: string };
-const toProvider = (r: ProviderRow): Provider => ({ id: r.id, label: r.label, config: JSON.parse(r.config) as ProviderConfig, clientId: r.client_id, enabled: r.enabled === 1, updatedAt: r.updated_at });
+type ProviderRow = { id: string; label: string; config: string; client_id: string; trust_emails: number; enabled: number; updated_at: string; updated_by: string };
+// `trustEmails`: a confirmed email of an account that is linked to nobody
+// finds the person with that email (who has no link to this provider). Off:
+// only linked accounts sign in.
+export type Provider = { id: string; label: string; config: ProviderConfig; clientId: string; trustEmails: boolean; enabled: boolean; updatedAt: string };
+const toProvider = (r: ProviderRow): Provider => ({
+  id: r.id,
+  label: r.label,
+  config: JSON.parse(r.config) as ProviderConfig,
+  clientId: r.client_id,
+  trustEmails: r.trust_emails === 1,
+  enabled: r.enabled === 1,
+  updatedAt: r.updated_at,
+});
+
+// The settings that say who an account is or where it is asked: changing
+// one makes every link to the provider meaningless, so the links go and the
+// secret is entered again.
+const IDENTITY_KEYS: (keyof ProviderConfig)[] = ["kind", "issuer", "authorizeUrl", "tokenUrl", "userUrl", "subjectField", "emailField", "emailVerifiedField", "emailsUrl", "emailsAddressField", "emailsVerifiedField"];
+const identityChanged = (a: ProviderConfig, b: ProviderConfig) => IDENTITY_KEYS.some((k) => (a[k] ?? "") !== (b[k] ?? ""));
 
 const VAULT_OWNER = "_kernel";
 const vaultName = (id: string) => `signin:${id}`;
@@ -246,6 +269,38 @@ const OWNER_LEFT_OUT = (passwords: "current" | "off" = "current") =>
   `EXISTS (SELECT 1 FROM users u WHERE u.role = 'owner' AND u.joined_at IS NOT NULL AND u.disabled_at IS NULL AND NOT ${wayIn("u", passwords)})`;
 const LOCKOUT = "This would leave an Owner with no way to sign in. Link another provider to every Owner first, or allow password sign-in.";
 
+// A person who has joined and has no way in left, even one paused: no
+// password while password sign-in is allowed, and no link to any provider (a
+// link to a provider that is turned off still counts; it works again when the
+// provider is turned on). The table is `users`.
+const STRANDED = `users.joined_at IS NOT NULL AND NOT ((${PASSWORDS_ON} AND users.pw_hash IS NOT NULL) OR EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id))`;
+
+// Run after anything that can take a way in away (removing a provider,
+// changing who its accounts are, turning password sign-in off): such people
+// stop being joined, so they are invited again (the Owner makes them a new
+// invite code, Team), and their sessions and MCP tokens end, so nothing of
+// theirs comes back when they join again. The same answer whenever it runs.
+function strandedCleanup(db: D1Database, now: string): D1PreparedStatement[] {
+  return [
+    db.prepare(`DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE ${STRANDED})`),
+    db.prepare(`UPDATE mcp_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE ${STRANDED})`).bind(now),
+    db.prepare(`UPDATE users SET joined_at = NULL WHERE ${STRANDED}`),
+  ];
+}
+
+// Who would have no way in if password sign-in were turned off: shown
+// before the switch is turned off.
+export async function strandedIfPasswordsOff(env: KernelEnv): Promise<{ id: string; name: string; email: string; role: string }[]> {
+  const db = await database(env);
+  return (
+    await db
+      .prepare(
+        "SELECT id, name, email, role FROM users WHERE joined_at IS NOT NULL AND disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id) ORDER BY role, email",
+      )
+      .all<{ id: string; name: string; email: string; role: string }>()
+  ).results;
+}
+
 function slug(label: string): string {
   const s = label
     .toLowerCase()
@@ -256,34 +311,37 @@ function slug(label: string): string {
   return /^[a-z]/.test(s) && s.length >= 2 ? s : `p-${s || "signin"}`.slice(0, 32);
 }
 
+function checkTrust(v: unknown): boolean {
+  if (typeof v !== "boolean") throw new SigninInputError("Trusting the provider's confirmed emails must be on or off.");
+  return v;
+}
+
 // Adds a provider. The secret goes to the vault.
 export async function addProvider(env: KernelEnv, by: User, input: Record<string, unknown>): Promise<Provider> {
   const label = checkLabel(input.label);
   const config = checkConfig(input.config);
   const clientId = checkClientId(input.clientId);
   const secret = checkClientSecret(input.clientSecret);
+  const trust = input.trustEmails === undefined ? false : checkTrust(input.trustEmails);
   const enabled = input.enabled === undefined ? true : input.enabled === true;
   const db = await database(env);
+  const insert = (id: string) =>
+    db
+      .prepare("INSERT INTO signin_providers (id, label, config, client_id, trust_emails, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
+      .bind(id, label, JSON.stringify(config), clientId, trust ? 1 : 0, enabled ? 1 : 0, new Date().toISOString(), by.id)
+      .run();
   // A short name the Owner chose is the id as it is (it is in the callback
   // address they give the provider); without one it comes from the name.
   if (input.id !== undefined && input.id !== "") {
     if (typeof input.id !== "string" || !PROVIDER_ID.test(input.id)) throw new SigninInputError("The short name must be 2 to 40 lowercase letters, digits and dashes, starting with a letter.");
-    const r = await db
-      .prepare("INSERT INTO signin_providers (id, label, config, client_id, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
-      .bind(input.id, label, JSON.stringify(config), clientId, enabled ? 1 : 0, new Date().toISOString(), by.id)
-      .run();
-    if (r.meta.changes !== 1) throw new SigninInputError("Another provider has this short name.", 409, "signin.exists");
+    if ((await insert(input.id)).meta.changes !== 1) throw new SigninInputError("Another provider has this short name.", 409, "signin.exists");
     await putSecret(env, VAULT_OWNER, vaultName(input.id), secret, { userId: by.id });
     return toProvider((await providerRow(env, input.id))!);
   }
   const base = slug(label);
   for (let n = 1; n < 50; n++) {
     const id = n === 1 ? base : `${base}-${n}`;
-    const r = await db
-      .prepare("INSERT INTO signin_providers (id, label, config, client_id, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
-      .bind(id, label, JSON.stringify(config), clientId, enabled ? 1 : 0, new Date().toISOString(), by.id)
-      .run();
-    if (r.meta.changes === 1) {
+    if ((await insert(id)).meta.changes === 1) {
       await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
       return toProvider((await providerRow(env, id))!);
     }
@@ -292,29 +350,46 @@ export async function addProvider(env: KernelEnv, by: User, input: Record<string
 }
 
 // Changes a provider. Only what is given changes; a secret left out stays.
-// Turning one off is refused when an Owner would have no way in.
-export async function updateProvider(env: KernelEnv, by: User, id: string, input: Record<string, unknown>): Promise<Provider> {
+// A change to who its accounts are or where they are asked (IDENTITY_KEYS)
+// ends every link to it and needs the client secret again; people left with
+// no way in are invited again (strandedCleanup). Turning it off or such a
+// change is refused when an Owner would have no way in.
+export async function updateProvider(env: KernelEnv, by: User, id: string, input: Record<string, unknown>): Promise<Provider & { unlinked: number }> {
   const row = await providerRow(env, id);
   if (!row) throw new SigninInputError("No sign-in provider with this id.", 404, "signin.unknown");
+  const before = JSON.parse(row.config) as ProviderConfig;
   const label = input.label === undefined ? row.label : checkLabel(input.label);
-  const config = input.config === undefined ? (JSON.parse(row.config) as ProviderConfig) : checkConfig(input.config);
+  const config = input.config === undefined ? before : checkConfig(input.config);
   const clientId = input.clientId === undefined ? row.client_id : checkClientId(input.clientId);
   const secret = input.clientSecret === undefined || input.clientSecret === "" ? null : checkClientSecret(input.clientSecret);
+  const trust = input.trustEmails === undefined ? row.trust_emails === 1 : checkTrust(input.trustEmails);
   if (input.enabled !== undefined && typeof input.enabled !== "boolean") throw new SigninInputError("enabled must be true or false.");
   const enabled = input.enabled === undefined ? row.enabled === 1 : input.enabled;
+  const relink = identityChanged(before, config);
+  if (relink && secret === null) {
+    throw new SigninInputError("Changing the provider's kind, addresses or account fields ends every link to it: enter the client secret again to confirm.", 400, "signin.secret_again");
+  }
   const db = await database(env);
-  const r = await db
-    .prepare(`UPDATE signin_providers SET label = ?, config = ?, client_id = ?, enabled = ?, updated_at = ?, updated_by = ? WHERE id = ? AND (? = 1 OR NOT ${OWNER_LEFT_OUT()})`)
-    .bind(label, JSON.stringify(config), clientId, enabled ? 1 : 0, new Date().toISOString(), by.id, id, enabled ? 1 : 0, id)
-    .run();
+  const now = new Date().toISOString();
+  // The links go only with the change itself, in the same batch: the
+  // provider's row carries this change's time and author only if the
+  // guarded update went in.
+  const changed = "EXISTS (SELECT 1 FROM signin_providers WHERE id = ? AND updated_at = ? AND updated_by = ?)";
+  const [r, links] = await db.batch([
+    db
+      .prepare(`UPDATE signin_providers SET label = ?, config = ?, client_id = ?, trust_emails = ?, enabled = ?, updated_at = ?, updated_by = ? WHERE id = ? AND ((? = 1 AND ? = 0) OR NOT ${OWNER_LEFT_OUT()})`)
+      .bind(label, JSON.stringify(config), clientId, trust ? 1 : 0, enabled ? 1 : 0, now, by.id, id, enabled ? 1 : 0, relink ? 1 : 0, id),
+    db.prepare(`DELETE FROM user_logins WHERE provider_id = ? AND ? = 1 AND ${changed}`).bind(id, relink ? 1 : 0, id, now, by.id),
+    ...(relink ? strandedCleanup(db, now) : []),
+  ]);
   if (r.meta.changes !== 1) throw new SigninInputError(LOCKOUT, 409, "signin.owner_lockout");
   if (secret !== null) await putSecret(env, VAULT_OWNER, vaultName(id), secret, { userId: by.id });
-  return toProvider((await providerRow(env, id))!);
+  return { ...toProvider((await providerRow(env, id))!), unlinked: links.meta.changes };
 }
 
 // Removes a provider, every link to it and its secret. People left with no
-// way to sign in are invited again (the Owner makes them a new invite code).
-// Refused when an Owner would have no way in.
+// way to sign in are invited again, without their sessions and MCP tokens
+// (strandedCleanup). Refused when an Owner would have no way in.
 export async function removeProvider(env: KernelEnv, id: string): Promise<{ unlinked: number }> {
   const row = await providerRow(env, id);
   if (!row) throw new SigninInputError("No sign-in provider with this id.", 404, "signin.unknown");
@@ -323,7 +398,7 @@ export async function removeProvider(env: KernelEnv, id: string): Promise<{ unli
   const [del, links] = await db.batch([
     db.prepare(`DELETE FROM signin_providers WHERE id = ? AND NOT ${OWNER_LEFT_OUT()}`).bind(id, id),
     db.prepare(`DELETE FROM user_logins WHERE provider_id = ? AND ${gone}`).bind(id, id),
-    db.prepare(`UPDATE users SET joined_at = NULL WHERE ${gone} AND joined_at IS NOT NULL AND pw_hash IS NULL AND NOT EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id)`).bind(id),
+    ...strandedCleanup(db, new Date().toISOString()),
   ]);
   if (del.meta.changes !== 1) throw new SigninInputError(LOCKOUT, 409, "signin.owner_lockout");
   await deleteSecret(env, VAULT_OWNER, vaultName(id));
@@ -341,16 +416,21 @@ export async function signinSettings(env: KernelEnv): Promise<{ passwords: boole
 }
 
 // Turning password sign-in off is refused unless every active Owner has a
-// link to an enabled provider, checked in the same statement.
+// link to an enabled provider, checked in the same statement. Turned off,
+// everyone else without a link (strandedIfPasswordsOff, shown first) is
+// invited again, without their sessions and MCP tokens.
 export async function setPasswords(env: KernelEnv, by: User, on: boolean): Promise<{ passwords: boolean }> {
   const db = await database(env);
-  const r = await db
-    .prepare(
-      `INSERT INTO signin_settings (id, passwords, updated_at, updated_by) SELECT 1, ?, ?, ? WHERE ? = 1 OR NOT ${OWNER_LEFT_OUT("off")}
-       ON CONFLICT (id) DO UPDATE SET passwords = excluded.passwords, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-    )
-    .bind(on ? 1 : 0, new Date().toISOString(), by.id, on ? 1 : 0, "")
-    .run();
+  const now = new Date().toISOString();
+  const [r] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO signin_settings (id, passwords, updated_at, updated_by) SELECT 1, ?, ?, ? WHERE ? = 1 OR NOT ${OWNER_LEFT_OUT("off")}
+         ON CONFLICT (id) DO UPDATE SET passwords = excluded.passwords, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      )
+      .bind(on ? 1 : 0, now, by.id, on ? 1 : 0, ""),
+    ...strandedCleanup(db, now),
+  ]);
   if (r.meta.changes !== 1) throw new SigninInputError("Every Owner needs a linked sign-in provider before password sign-in can be turned off. Each Owner links one from their Profile.", 409, "signin.owner_lockout");
   return { passwords: on };
 }
@@ -396,6 +476,8 @@ export async function unlink(env: KernelEnv, user: User, providerId: string): Pr
 export type Purpose = "signin" | "link" | "invite" | "recover";
 export const FLOW_COOKIE = "__Host-os_signin";
 const FLOW_MINUTES = 10;
+export const START_MAX_PER_IP = 30;
+export const OPEN_FLOWS_MAX = 1000;
 export const flowCookie = (id: string) => `${FLOW_COOKIE}=${id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${FLOW_MINUTES * 60}`;
 export const clearedFlowCookie = () => `${FLOW_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 export function flowCookieValue(header: string | undefined | null): string | null {
@@ -499,10 +581,14 @@ export async function verifyIdToken(env: KernelEnv, token: string, o: { issuer: 
   if (claims.iss !== o.issuer) throw new FlowError("the ID token is from another issuer");
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!aud.includes(o.clientId)) throw new FlowError("the ID token is for another client");
-  if (aud.length > 1 && claims.azp !== undefined && claims.azp !== o.clientId) throw new FlowError("the ID token was issued to another client");
+  // With several audiences, azp must name this client (and when given, always).
+  if ((aud.length > 1 || claims.azp !== undefined) && claims.azp !== o.clientId) throw new FlowError("the ID token was issued to another client");
   const now = o.now ?? Date.now();
   // One minute's allowance for clocks.
-  if (typeof claims.exp !== "number" || claims.exp * 1000 + 60_000 <= now) throw new FlowError("the ID token has expired");
+  const SKEW = 60_000;
+  if (typeof claims.exp !== "number" || claims.exp * 1000 + SKEW <= now) throw new FlowError("the ID token has expired");
+  if (typeof claims.iat !== "number" || claims.iat * 1000 - SKEW > now) throw new FlowError("the ID token has no issue time, or one in the future");
+  if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf * 1000 - SKEW > now)) throw new FlowError("the ID token is not valid yet");
   if (typeof claims.nonce !== "string" || !(await sameSecret(claims.nonce, o.nonce))) throw new FlowError("the ID token's nonce does not match");
   if (typeof claims.sub !== "string" || claims.sub === "") throw new FlowError("the ID token has no subject");
   return claims;
@@ -552,8 +638,12 @@ const UNAVAILABLE = refuse(503, "signin.unavailable", "This sign-in provider is 
 // invite, the code names them.
 export async function startFlow(
   env: KernelEnv,
-  o: { providerId: string; purpose: Purpose; appOrigin: string; userId?: string; inviteToken?: unknown },
+  o: { providerId: string; purpose: Purpose; appOrigin: string; ip?: string | null; userId?: string; inviteToken?: unknown },
 ): Promise<{ ok: true; url: string; cookie: string } | Refused> {
+  // Each start writes a row: at most START_MAX_PER_IP starts per address in
+  // the login window, and at most OPEN_FLOWS_MAX rows unexpired at once.
+  const limited = await limitByIp(env, "signin-start", o.ip, START_MAX_PER_IP);
+  if (!limited.ok) return limited;
   const row = await providerRow(env, o.providerId);
   if (!row || row.enabled !== 1) return refuse(404, "signin.unknown", "No sign-in provider with this id.");
   const db = await database(env);
@@ -582,10 +672,15 @@ export async function startFlow(
   const nonce = randomToken();
   const verifier = randomToken();
   const redirectUri = callbackUrl(o.appOrigin, p.id);
-  await db
-    .prepare("INSERT INTO signin_flows (id_hash, provider_id, purpose, state, nonce, verifier, redirect_uri, user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(await sha256(flowId), p.id, o.purpose, state, nonce, verifier, redirectUri, userId, new Date(Date.now() + FLOW_MINUTES * 60_000).toISOString())
+  const now = new Date();
+  const put = await db
+    .prepare(
+      `INSERT INTO signin_flows (id_hash, provider_id, purpose, state, nonce, verifier, redirect_uri, user_id, expires_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM signin_flows WHERE expires_at > ?) < ${OPEN_FLOWS_MAX}`,
+    )
+    .bind(await sha256(flowId), p.id, o.purpose, state, nonce, verifier, redirectUri, userId, new Date(now.getTime() + FLOW_MINUTES * 60_000).toISOString(), now.toISOString())
     .run();
+  if (put.meta.changes !== 1) return refuse(503, "signin.busy", "Too many sign-ins are under way. Try again in a few minutes.");
   const url = new URL(authorize);
   const scope = p.config.scopes ?? (p.config.kind === "oidc" ? "openid email" : "");
   url.searchParams.set("response_type", "code");
@@ -606,8 +701,6 @@ export async function startFlow(
 export type FlowEnd = { ok: true; purpose: Purpose; user: User } | { ok: false; purpose: Purpose | null; reason: "refused" | "taken" | "limited"; retryAfter?: number };
 
 export async function finishFlow(env: KernelEnv, o: { providerId: string; params: URLSearchParams; flowId: string | null; ip?: string | null; now?: number }): Promise<FlowEnd> {
-  const attempt = await beginAttempt(env, { ip: o.ip });
-  if (!attempt.ok) return { ok: false, purpose: null, reason: "limited", retryAfter: attempt.retryAfter };
   const db = await database(env);
   // Read and deleted at once: a callback with the same cookie again (a
   // replayed code) finds nothing.
@@ -618,7 +711,11 @@ export async function finishFlow(env: KernelEnv, o: { providerId: string; params
     console.error(`sign-in through ${o.providerId} refused: ${why}`);
     return { ok: false, purpose: flow?.purpose ?? null, reason: "refused" };
   };
+  // Without a live flow nothing is done, and nothing counts against the
+  // address's sign-in limit (a stranger's callbacks cannot use it up).
   if (!flow) return refused("no sign-in was started in this browser, or it expired or was used");
+  const attempt = await beginAttempt(env, { ip: o.ip });
+  if (!attempt.ok) return { ok: false, purpose: flow.purpose, reason: "limited", retryAfter: attempt.retryAfter };
   if (flow.provider_id !== o.providerId) return refused("the callback is for another provider");
   const state = o.params.get("state");
   if (state === null || !(await sameSecret(state, flow.state))) return refused("the state does not match");
@@ -651,7 +748,7 @@ export async function finishFlow(env: KernelEnv, o: { providerId: string; params
     return refused(err.message);
   }
   const emails = [...new Set(identity.emails.map(normalizeEmail).filter((e): e is string => e !== null))];
-  const end = await settle(env, flow, p.id, identity.subject, emails);
+  const end = await settle(env, flow, p, identity.subject, emails);
   if (!end.ok) return end.reason === "taken" ? (console.error(`sign-in through ${o.providerId}: the account is linked to someone else`), end) : refused(end.why);
   await attempt.succeeded();
   return { ok: true, purpose: flow.purpose, user: end.user };
@@ -660,22 +757,29 @@ export async function finishFlow(env: KernelEnv, o: { providerId: string; params
 type Settled = { ok: true; user: User } | { ok: false; reason: "refused"; why: string } | { ok: false; reason: "taken"; purpose: Purpose };
 
 // What the checked account means for the flow's purpose.
-async function settle(env: KernelEnv, flow: FlowRow, providerId: string, subject: string, emails: string[]): Promise<Settled> {
+async function settle(env: KernelEnv, flow: FlowRow, p: Provider, subject: string, emails: string[]): Promise<Settled> {
   const db = await database(env);
   const now = new Date().toISOString();
   const no = (why: string): Settled => ({ ok: false, reason: "refused", why });
-  const linkedTo = await db.prepare("SELECT user_id FROM user_logins WHERE provider_id = ? AND subject = ?").bind(providerId, subject).first<{ user_id: string }>();
+  const linkedTo = await db.prepare("SELECT user_id FROM user_logins WHERE provider_id = ? AND subject = ?").bind(p.id, subject).first<{ user_id: string }>();
   if (flow.purpose === "signin") {
-    // A linked account decides alone; a confirmed email only when the
-    // account is not linked to anyone.
+    // A linked account decides alone. A confirmed email only when the Owner
+    // trusts this provider's emails, the account is linked to nobody, and
+    // the person has no link to this provider (a link is never overridden
+    // by an email: another account with the same email is refused).
     let id = linkedTo?.user_id ?? null;
-    if (!id && emails.length) {
-      const found = (await db.prepare("SELECT id FROM users WHERE email IN (SELECT value FROM json_each(?))").bind(JSON.stringify(emails)).all<{ id: string }>()).results;
+    if (!id && emails.length && p.trustEmails) {
+      const found = (
+        await db
+          .prepare("SELECT id FROM users WHERE email IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM user_logins l WHERE l.user_id = users.id AND l.provider_id = ?)")
+          .bind(JSON.stringify(emails), p.id)
+          .all<{ id: string }>()
+      ).results;
       if (found.length > 1) return no("the account's emails belong to more than one person");
       id = found[0]?.id ?? null;
     }
     const user = id ? await getUser(env, id) : null;
-    if (!user) return no("nobody here has this account or its confirmed email");
+    if (!user) return no("nobody here has this account, or its confirmed email is not trusted or belongs to someone linked to another account");
     if (!user.active) return no("the person is disabled or has not joined");
     return { ok: true, user };
   }
@@ -684,31 +788,44 @@ async function settle(env: KernelEnv, flow: FlowRow, providerId: string, subject
   const email = emails[0] ?? null;
   // One link per provider and person: a new account replaces the old one.
   const link = [
-    db.prepare("DELETE FROM user_logins WHERE user_id = ? AND provider_id = ? AND subject <> ?").bind(userId, providerId, subject),
+    db.prepare("DELETE FROM user_logins WHERE user_id = ? AND provider_id = ? AND subject <> ?").bind(userId, p.id, subject),
     db
       .prepare("INSERT INTO user_logins (provider_id, subject, user_id, email, linked_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (provider_id, subject) DO UPDATE SET email = excluded.email WHERE user_logins.user_id = excluded.user_id")
-      .bind(providerId, subject, userId, email, now),
+      .bind(p.id, subject, userId, email, now),
   ];
   try {
     if (flow.purpose === "link") {
       const user = await getUser(env, userId);
       if (!user?.active) return no("the person is disabled");
       await db.batch(link);
+      // Told in the app, so a link made from a stolen session shows.
+      await notifyUsers(env, "core", [userId], {
+        title: `${p.label} was linked to your account`,
+        body: `Your ${p.label} account${email ? ` (${email})` : ""} can now sign you in. If you did not do this, remove it in your Profile and tell an Owner.`,
+        link: "#/profile",
+      });
     } else if (flow.purpose === "invite") {
       // The invite must still be open, checked in the batch: the link goes
       // in only with it, and the person joins.
       const open = "EXISTS (SELECT 1 FROM users WHERE id = ? AND joined_at IS NULL AND disabled_at IS NULL AND invite_hash IS NOT NULL AND invite_expires_at > ?)";
       const [, ins] = await db.batch([
         db.prepare(`DELETE FROM user_logins WHERE user_id = ? AND ${open}`).bind(userId, userId, now),
-        db.prepare(`INSERT INTO user_logins (provider_id, subject, user_id, email, linked_at) SELECT ?, ?, ?, ?, ? WHERE ${open}`).bind(providerId, subject, userId, email, now, userId, now),
+        db.prepare(`INSERT INTO user_logins (provider_id, subject, user_id, email, linked_at) SELECT ?, ?, ?, ?, ? WHERE ${open}`).bind(p.id, subject, userId, email, now, userId, now),
         db.prepare(`UPDATE users SET joined_at = ?, invite_hash = NULL, invite_expires_at = NULL WHERE id = ? AND joined_at IS NULL AND disabled_at IS NULL AND invite_hash IS NOT NULL AND invite_expires_at > ?`).bind(now, userId, now),
       ]);
       if (ins.meta.changes !== 1) return no("the invite is no longer open");
     } else {
-      // Recovery: an Owner who is not disabled. They have joined from now.
+      // Recovery: an Owner who is not disabled. They have joined from now;
+      // every session of theirs ends (the session this callback makes is
+      // the only one).
       const owner = await getUser(env, userId);
       if (!owner || owner.role !== "owner" || owner.disabled) return no("the Owner is disabled or gone");
-      await db.batch([db.prepare("UPDATE users SET joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ?").bind(now, userId), ...link]);
+      await db.batch([
+        db.prepare("UPDATE users SET joined_at = COALESCE(joined_at, ?), invite_hash = NULL, invite_expires_at = NULL WHERE id = ?").bind(now, userId),
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+        ...link,
+      ]);
+      await recovered(env, owner, `by linking their ${p.label} account`);
     }
   } catch (err) {
     if (/UNIQUE|PRIMARY/i.test(String(err))) return { ok: false, reason: "taken", purpose: flow.purpose };
@@ -723,9 +840,27 @@ async function settle(env: KernelEnv, flow: FlowRow, providerId: string, subject
 // Recovery with SETUP_TOKEN
 // ---------------------------------------------------------------------------
 
+// After a recovery: the other Owners are told in the app, and Activity has a
+// line for it, so a recovery nobody expected is seen.
+async function recovered(env: KernelEnv, owner: User, how: string): Promise<void> {
+  const others = (await listUsers(env, { roles: ["owner"] })).filter((u) => u.active && u.id !== owner.id).map((u) => u.id);
+  const title = `${owner.email}'s sign-in was reset with the setup token`;
+  const body = `${owner.email}'s sign-in was reset ${how}, and their other sessions were ended. If nobody expected this, the setup token may be known to someone else: change it, and check the Owner's account.`;
+  await notifyUsers(env, "core", others, { title: title.slice(0, 120), body, link: "#/team" });
+  const now = new Date().toISOString();
+  const db = await database(env);
+  await db
+    .prepare("INSERT INTO activity (id, plugin, title, item, state, done, total, message, started_by, started_at, updated_at, finished_at) VALUES (?, 'core', ?, NULL, 'done', NULL, NULL, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), title.slice(0, 200), `Reset ${how}.`, owner.id, now, now, now)
+    .run();
+}
+
 // The setup token resets an Owner's sign-in, so losing a provider account
-// never locks the workspace: a new password (which turns password sign-in
-// back on), or a provider to link. Under the login limits.
+// never locks the workspace: a new password, or a provider to link. Under
+// the login limits. A new password also turns password sign-in back on and
+// removes the Owner's provider links (the reason may be a provider account
+// someone else now holds). Either way the Owner's other sessions end and
+// the other Owners are told.
 export async function recover(
   env: KernelEnv,
   input: Record<string, unknown>,
@@ -741,7 +876,7 @@ export async function recover(
   const owner = await db.prepare("SELECT id FROM users WHERE email = ? AND role = 'owner' AND disabled_at IS NULL").bind(email).first<{ id: string }>();
   if (!owner) return refuse(404, "user.unknown", "No Owner with this email who is not disabled.");
   if (typeof input.provider === "string" && input.provider !== "") {
-    const started = await startFlow(env, { providerId: input.provider, purpose: "recover", appOrigin: from.appOrigin, userId: owner.id });
+    const started = await startFlow(env, { providerId: input.provider, purpose: "recover", appOrigin: from.appOrigin, ip: from.ip, userId: owner.id });
     if (started.ok) await attempt.succeeded();
     return started;
   }
@@ -756,7 +891,11 @@ export async function recover(
     db
       .prepare("INSERT INTO signin_settings (id, passwords, updated_at, updated_by) VALUES (1, 1, ?, ?) ON CONFLICT (id) DO UPDATE SET passwords = 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
       .bind(now, owner.id),
+    db.prepare("DELETE FROM user_logins WHERE user_id = ?").bind(owner.id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(owner.id),
   ]);
   await attempt.succeeded();
-  return { ok: true, user: (await getUser(env, owner.id))! };
+  const user = (await getUser(env, owner.id))!;
+  await recovered(env, user, "with a new password (their provider links were removed)");
+  return { ok: true, user };
 }

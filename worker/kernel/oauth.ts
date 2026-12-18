@@ -101,6 +101,39 @@ export function plainHttps(address: string): URL | null {
 // test-only rerouting of example hosts to local stand-ins (gateway.ts
 // testOrigin). A fixed User-Agent goes with every call: some providers
 // refuse a call without one. The answer's JSON, or {} when it is not JSON.
+// The answer's text, read only up to `max` bytes: the rest is never read
+// into memory (the stream is cancelled). An answer cut short does not parse
+// as JSON, so it counts as no answer.
+async function cappedText(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > max) {
+        parts.push(value.subarray(0, max - size));
+        size = max;
+        await reader.cancel();
+        break;
+      }
+      parts.push(value);
+      size += value.byteLength;
+    }
+  } catch {
+    // A broken stream: what was read is all there is.
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 export async function oauthCall(env: KernelEnv, address: string, init: { method: "GET" | "POST"; headers?: Headers; body?: string }, what = "its address"): Promise<{ status: number; body: Record<string, unknown> | unknown[] }> {
   const url = plainHttps(address);
   if (!url) throw new OAuthCallError(`${what} is not a plain https address`);
@@ -119,7 +152,7 @@ export async function oauthCall(env: KernelEnv, address: string, init: { method:
   } catch {
     throw new OAuthCallError(`${what} could not be reached`);
   }
-  const text = (await res.text()).slice(0, MAX_ANSWER);
+  const text = await cappedText(res, MAX_ANSWER);
   let body: Record<string, unknown> | unknown[] = {};
   try {
     const parsed = JSON.parse(text);
