@@ -42,6 +42,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { committedDigest, contractDigest } from "./gen-contract-digest.ts";
+import { siteOrigin } from "../worker/kernel/env.ts";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -192,15 +193,24 @@ export function readLocalConfig(path: string = join(ROOT, LOCAL_CONFIG)): { conf
   if (d.appDomain !== undefined && d.appDomain === d.publicDomain) problems.push(`${LOCAL_CONFIG}: appDomain and publicDomain must differ. The app host holds the sign-in cookie; the public host serves pages and forms, so they are kept apart.`);
   if (d.siteOrigins !== undefined) {
     const list = Array.isArray(d.siteOrigins) ? d.siteOrigins : [null];
-    for (const o of list) {
-      let ok = false;
-      try {
-        const u = new URL(String(o));
-        ok = typeof o === "string" && u.protocol === "https:" && u.origin === o;
-      } catch {}
-      if (!ok) problems.push(`${LOCAL_CONFIG}: siteOrigins must be a list of https origins with no path, such as ["https://example.com", "https://www.example.com"].`);
-    }
+    // The same parser the Worker reads SITE_ORIGINS with (env.ts siteOrigin).
+    for (const o of list) if (typeof o !== "string" || siteOrigin(o) !== o) problems.push(`${LOCAL_CONFIG}: siteOrigins must be a list of https origins, each https:// and a bare host name with no port, path or wildcard, such as ["https://example.com", "https://www.example.com"].`);
     if (d.publicDomain === undefined) problems.push(`${LOCAL_CONFIG}: siteOrigins needs a publicDomain.`);
+  }
+  // Never the main site (issue #374): the two hosts are subdomains of their
+  // own, never the bare domain, its www, or a host of the main site's origins.
+  for (const key of ["appDomain", "publicDomain"] as const) {
+    const h = d[key];
+    if (typeof h !== "string" || !host.test(h) || WORKERS_DEV.test(h)) continue;
+    if (h.split(".").length === 2) problems.push(`${LOCAL_CONFIG}: ${key} ${h} is a bare domain, usually the main website. Use a subdomain of its own, such as ${key === "appDomain" ? "crm" : "go"}.${h}; the deploy never changes the main site.`);
+    else if (h.startsWith("www.")) problems.push(`${LOCAL_CONFIG}: ${key} ${h} is a www host, usually the main website. Use a subdomain of its own, such as ${key === "appDomain" ? "crm" : "go"}.${h.slice(4)}; the deploy never changes the main site.`);
+  }
+  if (typeof d.publicDomain === "string" && host.test(d.publicDomain) && (d.siteOrigins === undefined || Array.isArray(d.siteOrigins))) {
+    const site = (Array.isArray(d.siteOrigins) ? d.siteOrigins : detectedSiteOrigins(d.publicDomain)).filter((o): o is string => typeof o === "string");
+    for (const key of ["appDomain", "publicDomain"] as const) {
+      const h = d[key];
+      if (typeof h === "string" && site.includes(`https://${h}`)) problems.push(`${LOCAL_CONFIG}: ${key} ${h} is one of the main site's origins (siteOrigins${d.siteOrigins === undefined ? ", detected" : ""}: ${site.join(", ")}). The two hosts are never the main site.`);
+    }
   }
   return { config: problems.length ? null : (d as unknown as LocalConfig), problems };
 }

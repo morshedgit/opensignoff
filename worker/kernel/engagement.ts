@@ -296,7 +296,8 @@ export async function trackedEmail(
 ): Promise<{ html: string; text: string }> {
   const origin = publicOrigin(env);
   if ((o.purpose !== "marketing" && !o.transactional) || !origin || !env.VAULT_KEY?.trim()) return { html: o.html, text: o.text };
-  const link = (path: string) => publicUrl(env, path) ?? `${origin}${path}`;
+  // origin is set (checked above), so publicUrl always makes the link.
+  const link = (path: string) => publicUrl(env, path)!;
   let out = { html: o.html, text: o.text };
   if (o.clicks) {
     try {

@@ -15,7 +15,7 @@ import { findAll, textContent, type VNode } from "../src/shell/vdom.ts";
 import { createFakeKernel } from "./fixtures/fake-kernel.ts";
 import { committedDigest, contractDigest, digestModule, GENERATED } from "./gen-contract-digest.ts";
 import { DEPLOY_CONFIG, parseDeployArgs, wranglerDeployArgs } from "./deploy.ts";
-import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, type AccountResources } from "./predeploy-check.ts";
+import { accountClashProblems, committedConfigProblems, configProblems, DEFAULT_NAMES, deployConfig, detectedSiteOrigins, digestProblems, environmentProblems, instanceNames, instanceRateLimitBase, LOCAL_CONFIG, localConfigProblems, localFileGitProblems, parseWranglerList, readLocalConfig, readWranglerConfig, ROOT, secretProblems, TEST_ONLY, type AccountResources } from "./predeploy-check.ts";
 import { startKernel, type Started } from "./harness.ts";
 
 const OTHER = "0".repeat(64);
@@ -485,6 +485,17 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     ["a siteOrigins entry with a path", { ...good, siteOrigins: ["https://example.com/x"] }, /siteOrigins must be a list of https origins/],
     ["a siteOrigins entry with http:", { ...good, siteOrigins: ["http://example.com"] }, /siteOrigins must be a list of https origins/],
     ["siteOrigins that is not a list", { ...good, siteOrigins: "https://example.com" }, /siteOrigins must be a list/],
+    ["a wildcard siteOrigins entry", { ...good, siteOrigins: ["https://*.example.com"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry with a semicolon", { ...good, siteOrigins: ["https://example.com;"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry with a port", { ...good, siteOrigins: ["https://example.com:8443"] }, /siteOrigins must be a list of https origins/],
+    ["a siteOrigins entry in capitals", { ...good, siteOrigins: ["https://Example.com"] }, /siteOrigins must be a list of https origins/],
+    ["a bare-domain publicDomain (the main site)", { appDomain: "crm.example.com", publicDomain: "example.com" }, /publicDomain example\.com is a bare domain/],
+    ["a bare-domain appDomain (the main site)", { appDomain: "example.com", publicDomain: "go.example.com" }, /appDomain example\.com is a bare domain/],
+    ["a www publicDomain", { appDomain: "crm.example.com", publicDomain: "www.example.com" }, /publicDomain www\.example\.com is a www host/],
+    ["a www appDomain", { appDomain: "www.shop.example.com", publicDomain: "go.shop.example.com" }, /appDomain www\.shop\.example\.com is a www host/],
+    ["an appDomain that is a given siteOrigins host", { ...good, siteOrigins: ["https://crm.example.com"] }, /appDomain crm\.example\.com is one of the main site's origins/],
+    ["a publicDomain that is a given siteOrigins host", { ...good, siteOrigins: ["https://go.example.com"] }, /publicDomain go\.example\.com is one of the main site's origins/],
+    ["an appDomain that is a detected siteOrigins host", { appDomain: "shop.example.com", publicDomain: "go.shop.example.com" }, /appDomain shop\.example\.com is one of the main site's origins \(siteOrigins, detected/],
     ["an appDomain with a scheme", { ...good, appDomain: "https://app.example.com" }, /appDomain must be a bare/],
     ["an appDomain with a path", { ...good, appDomain: "app.example.com/x" }, /appDomain must be a bare/],
     ["a wildcard appDomain", { ...good, appDomain: "*.example.com" }, /appDomain must be a bare/],
@@ -568,5 +579,15 @@ describe("instance names on the Cloudflare account (#124): the decision, from in
     assert.equal(parseWranglerList(""), null);
     assert.equal(parseWranglerList("Not logged in."), null);
     assert.equal(parseWranglerList("[nope"), null);
+  });
+});
+
+describe("the main site's origins detected from the public host (issue #374)", () => {
+  test("the parent domain and its www; none for a parent of one label", () => {
+    assert.deepEqual(detectedSiteOrigins("go.example.com"), ["https://example.com", "https://www.example.com"]);
+    assert.deepEqual(detectedSiteOrigins("go.shop.example.com"), ["https://shop.example.com", "https://www.shop.example.com"]);
+    assert.deepEqual(detectedSiteOrigins("go.example.co.uk"), ["https://example.co.uk", "https://www.example.co.uk"]);
+    assert.deepEqual(detectedSiteOrigins("example.com"), []);
+    assert.deepEqual(detectedSiteOrigins("localhost"), []);
   });
 });

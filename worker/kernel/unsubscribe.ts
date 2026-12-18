@@ -92,6 +92,6 @@ export async function handleUnsubscribe(request: Request, env: KernelEnv, token:
   }
   return page(
     "Unsubscribe",
-    `<p>Press Unsubscribe to stop marketing messages from us.</p>\n<form method="post" action="${escAttr(publicUrl(env, `${UNSUBSCRIBE_PATH}${token}`) ?? `${origin}${UNSUBSCRIBE_PATH}${token}`)}"><button type="submit">Unsubscribe</button></form>`,
+    `<p>Press Unsubscribe to stop marketing messages from us.</p>\n<form method="post" action="${escAttr(publicUrl(env, `${UNSUBSCRIBE_PATH}${token}`) ?? "")}"><button type="submit">Unsubscribe</button></form>`,
   );
 }

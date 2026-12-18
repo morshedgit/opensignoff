@@ -199,57 +199,99 @@ export const errorMessage = (err: unknown) => (err instanceof Error ? err.messag
 // the RPC hop from a Durable Object.
 export type Refusal = { ok: false; status: 400 | 403 | 404 | 409 | 422; error: string; errors?: unknown[] };
 
-// The public host's origin (PUBLIC_ORIGIN), https only (http for
-// localhost); null when unset or not usable.
-export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
-  const raw = env.PUBLIC_ORIGIN?.trim();
-  if (!raw) return null;
+// ---------------------------------------------------------------------------
+// Hosts and links (issue #374). One parser for every host the kernel reads
+// (APP_HOST, PUBLIC_ORIGIN, SITE_ORIGINS, the embedded OS_ names) and for
+// deploy.local.json (scripts/predeploy-check.ts imports it), so the same
+// value is never accepted in one place and refused in another.
+// ---------------------------------------------------------------------------
+
+const HOSTNAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+// A bare hostname (no scheme, port, path, wildcard or trailing dot),
+// lowercased, or null.
+export function bareHost(raw: string | undefined): string | null {
+  const h = raw?.trim().toLowerCase();
+  return h && h.length <= 253 && HOSTNAME.test(h) ? h : null;
+}
+
+export const isLocalHost = (host: string) => host === "localhost" || host.endsWith(".localhost");
+
+// The host of a public origin: https: with no path, query or credentials;
+// http: only for localhost (docs/embed.md section 4.5). Otherwise null.
+export function originHost(raw: string | undefined): string | null {
+  const s = raw?.trim();
+  if (!s) return null;
+  let u: URL;
   try {
-    const u = new URL(raw);
-    const local = u.hostname === "localhost" || u.hostname.endsWith(".localhost");
-    return u.protocol === "https:" || (u.protocol === "http:" && local) ? u.origin : null;
+    u = new URL(s);
   } catch {
     return null;
   }
+  if (u.username || u.password || u.search || u.hash || u.pathname !== "/") return null;
+  const host = bareHost(u.hostname);
+  if (!host) return null;
+  return u.protocol === "https:" || (u.protocol === "http:" && isLocalHost(host)) ? host : null;
 }
 
-// Issue #374: every link the kernel and plugins make to a public route (a
-// page, a form, a hook, a file, an unsubscribe, a share link) is made here,
-// on the public host. `path` starts with "/". Null when there is no usable
-// public origin: no link is made (fails closed).
+// The public host's origin (PUBLIC_ORIGIN), exactly as strict as the host
+// map's reading of it (originHost); null when unset or not usable.
+export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
+  const raw = env.PUBLIC_ORIGIN;
+  return originHost(raw) ? new URL(raw!.trim()).origin : null;
+}
+
+// A path a link may carry: starts with one "/" (never "//", which a browser
+// reads as another host).
+const linkPath = (path: unknown): path is string => typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
+
+// Every link the kernel and plugins make to a public route (a page, a form,
+// a hook, a file, an unsubscribe, a share link, a tracked link, the open
+// image) is made here, on the public host. Null when there is no usable
+// public origin or the path is not a path: no link is made (fails closed).
+// Plugins get the same through ctx.publicUrl (wrapper.ts).
 export function publicUrl(env: Pick<KernelEnv, "PUBLIC_ORIGIN">, path: string): string | null {
   const origin = publicOrigin(env);
-  return origin ? `${origin}${path}` : null;
+  return origin && linkPath(path) ? `${origin}${path}` : null;
 }
 
-// The app host's origin (APP_HOST), for a link into the app (an invite, a
-// sign-in callback): https, or http for a localhost name. Null when unset or
-// not a bare host name.
-export function appOrigin(env: Pick<KernelEnv, "APP_HOST">): string | null {
-  const h = env.APP_HOST?.trim().toLowerCase();
-  if (!h || h.length > 253 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(h)) return null;
-  const local = h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
+// The app host's origin (APP_HOST), for a link into the app (the inbox in an
+// MCP answer, a sign-in callback): https, or http for a localhost name.
+// APP_HOST has no port, so when `from` (the request being answered) is on
+// the app host, its own origin is used, port included: that is the local
+// dev server and the tests. Null when APP_HOST is unset or not a bare host.
+export function appOrigin(env: Pick<KernelEnv, "APP_HOST">, from?: Request | URL | string): string | null {
+  const h = bareHost(env.APP_HOST);
+  if (!h) return null;
+  if (from !== undefined) {
+    const u = new URL(typeof from === "string" ? from : from instanceof URL ? from.href : from.url);
+    if (u.hostname === h) return u.origin;
+  }
+  const local = isLocalHost(h) || h === "127.0.0.1";
   return `${local ? "http" : "https"}://${h}`;
 }
 
-export function appUrl(env: Pick<KernelEnv, "APP_HOST">, path: string): string | null {
-  const origin = appOrigin(env);
-  return origin ? `${origin}${path}` : null;
+export function appUrl(env: Pick<KernelEnv, "APP_HOST">, path: string, from?: Request | URL | string): string | null {
+  const origin = appOrigin(env, from);
+  return origin && linkPath(path) ? `${origin}${path}` : null;
 }
 
-// The main website's origins (SITE_ORIGINS): https only, no path; anything
-// else in the list is dropped.
+// One main-site origin (SITE_ORIGINS, deploy.local.json siteOrigins):
+// https:// and a bare host, nothing else (no port, path, wildcard or ";").
+// The origin, or null.
+export function siteOrigin(raw: string): string | null {
+  const m = /^https:\/\/([^/]+)$/.exec(raw.trim());
+  const host = m ? bareHost(m[1]) : null;
+  return host && host === m![1] ? `https://${host}` : null;
+}
+
+// The main website's origins (SITE_ORIGINS), which may frame the public
+// host's pages; anything else in the list is dropped.
 export function siteOrigins(env: Pick<KernelEnv, "SITE_ORIGINS">): string[] {
   const out: string[] = [];
   for (const raw of (env.SITE_ORIGINS ?? "").split(",")) {
-    const s = raw.trim();
-    if (!s) continue;
-    try {
-      const u = new URL(s);
-      if (u.protocol === "https:" && u.origin === s.replace(/\/$/, "") && !out.includes(u.origin)) out.push(u.origin);
-    } catch {
-      // Not an origin: dropped.
-    }
+    const o = siteOrigin(raw);
+    if (o && !out.includes(o)) out.push(o);
   }
   return out;
 }

@@ -24,6 +24,7 @@
 // the real kernel; scripts/embed.test.ts runs that wiring in workerd.
 import { Hono, type Context } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
+import { bareHost, originHost } from "./env.ts";
 
 export type Handler<E> = (request: Request, env: E, ctx: ExecutionContext) => Response | Promise<Response>;
 export type ScheduledHandler<E> = (controller: ScheduledController, env: E, ctx: ExecutionContext) => void | Promise<void>;
@@ -145,32 +146,9 @@ const errorText = (err: unknown) => (err instanceof Error ? `${err.name}: ${err.
 
 export type Hosts = { app: string | null; public: readonly string[] };
 
-const HOSTNAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
-
-// A bare hostname (no scheme, port, path or trailing dot), lowercased, or null.
-export function bareHost(raw: string | undefined): string | null {
-  const h = raw?.trim().toLowerCase();
-  return h && h.length <= 253 && HOSTNAME.test(h) ? h : null;
-}
-
-const isLocal = (host: string) => host === "localhost" || host.endsWith(".localhost");
-
-// The host of OS_PUBLIC_ORIGIN: https: with no path, query or credentials;
-// http: only for localhost (docs/embed.md section 4.5). Otherwise null.
-export function originHost(raw: string | undefined): string | null {
-  const s = raw?.trim();
-  if (!s) return null;
-  let u: URL;
-  try {
-    u = new URL(s);
-  } catch {
-    return null;
-  }
-  if (u.username || u.password || u.search || u.hash || u.pathname !== "/") return null;
-  const host = bareHost(u.hostname);
-  if (!host) return null;
-  return u.protocol === "https:" || (u.protocol === "http:" && isLocal(host)) ? host : null;
-}
+// The host parsers live in env.ts (one parser for every host the kernel
+// reads); re-exported for the embedded entry and the tests.
+export { bareHost, originHost };
 
 // The one reader of the two hosts (issue #374), for both modes: the app
 // host (a bare host name) and the public host (the host of the public

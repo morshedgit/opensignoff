@@ -24,7 +24,7 @@ import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/them
 import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
-import { errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
+import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
 import type { CallTiming, PluginPage } from "./supervisor.ts";
 import {
   acceptInvite,
@@ -550,7 +550,7 @@ route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
   const theme = (await readAppearance(c.env)).theme?.theme ?? null;
   const mode = c.req.query("mode");
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
-  const res = await experienceResponse({ origin: new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  const res = await experienceResponse({ origin: appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
   return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
 });
 

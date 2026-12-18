@@ -27,7 +27,7 @@
 // would make the check matter.
 import { createMcpHandler, isInputRequiredResult, Server, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { errorMessage, type KernelEnv } from "./env.ts";
+import { appOrigin, errorMessage, type KernelEnv } from "./env.ts";
 import type { Role } from "./identity.ts";
 import { mcpTokenUser } from "./mcp-tokens.ts";
 import { ToolError, UNTRUSTED_NOTE, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
@@ -121,7 +121,8 @@ export async function serveMcp(env: KernelEnv, request: Request): Promise<Respon
   const token = bearerToken(request.headers.get("authorization"));
   const found = token ? await mcpTokenUser(env, token) : null;
   if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>).", { "www-authenticate": 'Bearer realm="opensignoff", error="invalid_token"' });
-  const ctx: ToolContext = { env, user: found.user, origin: url.origin, mayApprove: found.mayApprove };
+  // Links into the app (the inbox, a preview) name the app host (issue #374).
+  const ctx: ToolContext = { env, user: found.user, origin: appOrigin(env, request) ?? url.origin, mayApprove: found.mayApprove };
   const codec = await approveCodec(env, found.user.id);
   const handler = createMcpHandler(() => buildServer(ctx, codec), { onerror: (err) => console.error(`mcp: ${err.message}`) });
   const res = await handler.fetch(request);

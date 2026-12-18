@@ -24,7 +24,7 @@
 // cookie. Authorization is read only for /_os/h/, by the kernel's key check.
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
-import { errorMessage, publicOrigin, siteOrigins, type KernelEnv } from "./env.ts";
+import { errorMessage, publicOrigin, publicUrl, siteOrigins, type KernelEnv } from "./env.ts";
 import { FILE_ID, FILE_NAME, fileHeaders, openPublicFile, PUBLIC_FILE_PATH } from "./media.ts";
 import { CLICK_TARGET, handleClick, handleOpen, OPEN_TARGET, openImageResponse } from "./engagement.ts";
 import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
@@ -185,7 +185,7 @@ publicApp.get("/*", async (c) => {
   // The stored document, exactly as approved, with only the render token
   // added to each form that posts to this page (forms.ts withTokens).
   const url = new URL(c.req.url);
-  return new Response(await withTokens(c.env, page.path, page.document, { url: `${origin}${url.pathname}${url.search}`, referrer: c.req.header("referer") ?? null }), { headers: pageHeaders(c.env) });
+  return new Response(await withTokens(c.env, page.path, page.document, { url: publicUrl(c.env, `${url.pathname}${url.search}`) ?? "", referrer: c.req.header("referer") ?? null }), { headers: pageHeaders(c.env) });
 });
 
 publicApp.notFound(() => notFound());
