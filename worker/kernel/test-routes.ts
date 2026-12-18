@@ -34,7 +34,7 @@ import { notifyTeamFor } from "./internal.ts";
 import { tidyActivity } from "./activity.ts";
 import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
-import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -755,6 +755,28 @@ app.post("/backups/rows/:table/clear", async (c) => {
   return c.json({ ok: true });
 });
 app.get("/backups/approvals",async (c) => c.json({ page: await approvalQueue(c.env).backupPage(0, 500) }));
+// Issue #394: the queue as a version before #394 left it (no schema version,
+// #164's two columns filled in), with no restart, so it stays so until the
+// queue starts again; its columns and version, after a restart when asked;
+// and the Durable Object versions the next backups record (null: the real ones).
+app.post("/approvals/old-shape", async (c) => {
+  await approvalQueue(c.env).oldShapeForTest();
+  return c.json(await approvalQueue(c.env).schemaForTest());
+});
+app.get("/backups/approvals/schema", async (c) => {
+  if (c.req.query("restart")) {
+    try {
+      await approvalQueue(c.env).restartForTest();
+    } catch {
+      // ctx.abort() ends the call with an error; the next call starts fresh.
+    }
+  }
+  return c.json(await approvalQueue(c.env).schemaForTest());
+});
+app.post("/backups/durable-versions", async (c) => {
+  durableVersionsSetForTest((await c.req.json<{ versions: { approvals: number; supervisor: number } | null }>()).versions);
+  return c.json({ ok: true });
+});
 // The live schema's tables, and how backups.ts places each.
 app.get("/backups/tables", async (c) => {
   const db = await database(c.env);

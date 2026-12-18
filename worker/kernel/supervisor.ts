@@ -30,6 +30,7 @@ import { answerOf, type InboundOutcome } from "./inbound-answer.ts";
 import type { InboundRequest } from "../../contract/v0/types.ts";
 import { callLimitMs, consentCallerOf, refusedCallError, STUB_CLASSES, type CallState, type ConsentCaller, type StubProps } from "./stubs.ts";
 import { releasePreview } from "./preview-cap.ts";
+import { migrateDurable, rebuildTable, type DurableMigration } from "./durable-schema.ts";
 import { PREVIEW_MADE_ID, PREVIEW_STUB_CLASSES, previewContactExists, previewFileExists, PREVIEW_TTL_MS, previewEffects, previewName, previewOp, previewTables, type PreviewEffect } from "./preview.ts";
 import { DESCRIBE_ENTRYPOINT, FACET_CLASS, WRAPPER_MODULE, WRAPPER_VERSION, wrapperSource, type ActionMeta, type DumpPage, type FacetApi, type PluginShape, type SchemaRow } from "./wrapper.ts";
 
@@ -47,6 +48,34 @@ export type SupervisorState = {
   uninstalled: { name: string; version: string; hash: string; uninstalled_at: string; delete_after: string } | null;
 };
 export const COMPAT_DATE = "2026-11-25";
+
+// Issue #394: the supervisor's own tables, versioned (durable-schema.ts).
+// Migration 1 brings any older shape to this one, by name (#27's
+// code_migrations among what an older one may lack). A later change is a new
+// migration at the end, never an ALTER when a column is missing.
+//   _os_versions (issue #7): every version that was installed, so a rollback
+//     can restore its code; backfilled from the current install.
+//     code_migrations (#27): the migrations its code was written for; NULL
+//     means the version's own list.
+//   _os_preview (issue #7): set only on a preview supervisor (preview.ts).
+//   _os_uninstalled (issue #166): set while an uninstalled plugin's database
+//     is kept; never while _os_install has a row.
+//   _os_code (issue #266): the installed version's compiled worker.ts.
+const SUPERVISOR_TABLES: [string, string][] = [
+  ["_os_install", "id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, bundle TEXT NOT NULL, hash TEXT NOT NULL, installed_at TEXT NOT NULL"],
+  ["_os_migrations", "name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL"],
+  ["_os_versions", "hash TEXT PRIMARY KEY, version TEXT NOT NULL, bundle TEXT NOT NULL, installed_at TEXT NOT NULL, code_migrations TEXT"],
+  ["_os_preview", "id INTEGER PRIMARY KEY CHECK (id = 1), preview_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL"],
+  ["_os_code", "id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, code TEXT NOT NULL"],
+  ["_os_uninstalled", "id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, uninstalled_at TEXT NOT NULL, delete_after TEXT NOT NULL"],
+];
+const SUPERVISOR_MIGRATIONS: readonly DurableMigration[] = [
+  (sql) => {
+    for (const [table, columns] of SUPERVISOR_TABLES) rebuildTable(sql, table, columns);
+    sql.exec("INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) SELECT hash, version, bundle, installed_at FROM _os_install");
+  },
+];
+export const SUPERVISOR_SCHEMA_VERSION = SUPERVISOR_MIGRATIONS.length;
 
 type InstalledRow = { name: string; version: string; bundle: string; hash: string; installed_at: string };
 
@@ -186,28 +215,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 
   #schema(): void {
-    this.ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS _os_install (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, bundle TEXT NOT NULL, hash TEXT NOT NULL, installed_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS _os_migrations (name TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL);
-      -- Issue #7: every version that was installed, so a rollback can restore
-      -- its code. Backfilled from the current install.
-      CREATE TABLE IF NOT EXISTS _os_versions (hash TEXT PRIMARY KEY, version TEXT NOT NULL, bundle TEXT NOT NULL, installed_at TEXT NOT NULL);
-      INSERT OR IGNORE INTO _os_versions (hash, version, bundle, installed_at) SELECT hash, version, bundle, installed_at FROM _os_install;
-      -- Issue #7: set only on a preview supervisor (preview.ts), before any
-      -- code is loaded. Never set on a supervisor that holds an install.
-      CREATE TABLE IF NOT EXISTS _os_preview (id INTEGER PRIMARY KEY CHECK (id = 1), preview_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
-      -- Issue #166: set while an uninstalled plugin's database is kept. The
-      -- facet, _os_migrations and _os_versions stay; the alarm deletes them
-      -- at delete_after. Never set while _os_install has a row.
-      -- Issue #266: the installed version's compiled worker.ts (a Compiled,
-      -- as JSON), written with _os_install, so no call runs the compiler.
-      CREATE TABLE IF NOT EXISTS _os_code (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, code TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS _os_uninstalled (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, version TEXT NOT NULL, hash TEXT NOT NULL, uninstalled_at TEXT NOT NULL, delete_after TEXT NOT NULL);
-    `);
-    // Issue #27: the migrations each kept version's code was written for.
-    // NULL means the version's own migration list.
-    const cols = new Set(this.ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(_os_versions)").toArray().map((c) => c.name));
-    if (!cols.has("code_migrations")) this.ctx.storage.sql.exec("ALTER TABLE _os_versions ADD COLUMN code_migrations TEXT");
+    migrateDurable(this.ctx.storage, SUPERVISOR_MIGRATIONS);
   }
 
   // The installed version's parsed manifest and the parts of every stub's

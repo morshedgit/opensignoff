@@ -260,6 +260,12 @@ describe("backups", () => {
 
     // A ticket still waiting: a restore withdraws it rather than resume it.
     pendingTicket = (await src.post("/test/approvals/leftover", { plugin: NOTES })).body.ticket.approvalId;
+    // Issue #394: the queue as a version before #394 left it: no schema
+    // version, and #164's two columns (unused since #239), filled in. It
+    // stays so until it starts again, so the backup is made from it.
+    const old = (await src.post("/test/approvals/old-shape", {})).body;
+    assert.equal(old.version, 0);
+    assert.ok(old.cols.includes("deferred_until") && old.cols.includes("deferred_lease"), JSON.stringify(old));
   });
 
   test("Settings, Backups is Owner only, and the key is shown once", async () => {
@@ -327,6 +333,10 @@ describe("backups", () => {
     for (const u of people) for (const k of ["pw_hash", "pw_salt", "invite_hash"]) if (u[k]) assert.ok(!text.includes(u[k]!), `${k} of ${u.email} is in the archive`);
     const sections = new Set(plain.flatMap((p) => [...readRecords(p)].map((r) => r.header.s)));
     for (const s of ["d1:vault", "d1:sessions", "d1:mcp_tokens", "d1:inbound_keys", "d1:login_attempts", "d1:workflow_runs"]) assert.ok(!sections.has(s), s);
+    // Issue #394: the tickets went in the old shape, at version 0.
+    const tickets = plain.flatMap((p) => [...readRecords(p)]).find((r) => r.header.s === "approvals")!;
+    assert.ok(tickets.header.cols.includes("deferred_until") && tickets.header.cols.includes("deferred_lease"), JSON.stringify(tickets.header.cols));
+    assert.deepEqual(manifest.durable, { approvals: 0, supervisor: 1 });
   });
 
   test("a dry run reads every part back; a restore over a non-empty workspace is refused", async () => {
@@ -366,6 +376,7 @@ describe("backups", () => {
     assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
     assert.equal(dry.report.counts.fileVersions, 2);
+    assert.equal(dry.report.checks.find((c: { name: string }) => c.name === "approvals").ok, true);
 
     // Every part is interrupted once after its tickets, plugin records,
     // plugin rows and file slices were written and before its D1 batch, as
@@ -452,6 +463,21 @@ describe("backups", () => {
     const restored = new Map<string, unknown[]>(now.rows.map((r: unknown[]) => [r[id] as string, r]));
     for (const r of before.rows as unknown[][]) assert.ok(restored.has(r[id] as string), `ticket ${r[id]} restored`);
     assert.equal(restored.get(pendingTicket)![state], "withdrawn");
+    // Issue #394: restored, then brought forward by the queue's migrations:
+    // the old columns are gone, and the counts and checksums above matched.
+    const shape = (await dst.get("/test/backups/approvals/schema")).body;
+    assert.equal(shape.version, 1);
+    assert.ok(!shape.cols.includes("deferred_until") && !shape.cols.includes("deferred_lease"), JSON.stringify(shape));
+    for (const r of before.rows as unknown[][]) {
+      const back = restored.get(r[id] as string)!;
+      for (const c of now.cols as string[]) if (c !== "state" && c !== "withdrawn_reason") assert.deepEqual(back[now.cols.indexOf(c)], r[before.cols.indexOf(c)], `ticket ${r[id]} ${c}`);
+    }
+    // The old-shaped queue itself migrates when it starts: version 1, the old
+    // columns gone, every ticket kept.
+    const migrated = (await src.get("/test/backups/approvals/schema?restart=1")).body;
+    assert.equal(migrated.version, 1);
+    assert.ok(!migrated.cols.includes("deferred_until") && !migrated.cols.includes("deferred_lease") && migrated.cols.includes("withdrawn_reason"), JSON.stringify(migrated));
+    assert.equal((await src.get("/test/backups/approvals")).body.page.rows.length, before.rows.length);
   });
 
   test("the Owner doing a restore stays signed in all through it, as themselves when the backup lacks their email", async () => {
@@ -785,6 +811,27 @@ describe("backups", () => {
 
   // Issue #353: the connection check runs before the place is approved, so
   // the plugin's transfer may only read during it.
+  test("a dry run of a backup whose approvals are newer than this version fails, as the restore would", async () => {
+    const k = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES } });
+    try {
+      const A = api(k);
+      const who = await A.setup("newer@example.com", "newer-password-1");
+      const key = (await A.post("/backups/key", {}, who)).body.key as string;
+      await r2Destination(k, A, who);
+      assert.equal((await k.post("/test/backups/durable-versions", { versions: { approvals: 99, supervisor: 1 } })).status, 200);
+      const run = await startAndDrive(k, A, who, "/backups/run", {});
+      assert.equal(run.state, "done", JSON.stringify(run));
+      const dry = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: run.backupId, key });
+      assert.equal(dry.state, "done", JSON.stringify(dry));
+      assert.equal(dry.report.ok, false, JSON.stringify(dry.report));
+      const check = dry.report.checks.find((c: { name: string }) => c.name === "approvals");
+      assert.equal(check.ok, false);
+      assert.match(check.detail, /newer than this version/);
+    } finally {
+      await k.stop();
+    }
+  });
+
   test("the connection check before a place is approved may only read: a PUT is refused and nothing is written", async () => {
     const writer = WRITER_WORKER.replace("__BASE__", `https://${STORE_HOST}/o/`);
     await install(src, owner.user.id, bundle({ name: "eager-dest", scopes: ["backup.destination"], actions: ["sql"], http: { allowedHosts: [STORE_HOST] }, worker: writer }));

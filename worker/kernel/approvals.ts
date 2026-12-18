@@ -26,6 +26,7 @@ import { endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApprova
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
+import { migrateDurable, rebuildTable, tableColumns } from "./durable-schema.ts";
 import { keptDataView, performUninstall, uninstallPayload, UNINSTALL_SCOPE, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
 import { updateLosses, worksWith } from "./uses.ts";
 
@@ -196,26 +197,26 @@ export type ApprovalSummaryRow = Pick<Approval, "approvalId" | "plugin" | "scope
 
 export type TicketParams = { approvalId: string; expiresAt: string };
 
+// Issue #394: the queue's table, versioned (durable-schema.ts). Migration 1
+// brings any older shape (the columns added one by one since issue #3, and
+// #164's deferred_until and deferred_lease, unused since #239) to this one,
+// by name; a later change is a new migration at the end. `table` is
+// "approvals", or a restore's staging table, which runs the same list.
+const APPROVALS_COLUMNS = `
+  id TEXT PRIMARY KEY, plugin TEXT NOT NULL, scope TEXT NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
+  state TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, comment TEXT, result TEXT,
+  expires_at TEXT, approver TEXT, requested_by TEXT, run_by TEXT, withdrawn_reason TEXT`;
+const APPROVALS_MIGRATIONS: readonly ((sql: SqlStorage, table: string) => void)[] = [
+  (sql, table) => rebuildTable(sql, table, APPROVALS_COLUMNS, (t) => [`CREATE INDEX IF NOT EXISTS "${t}_plugin" ON "${t}" (plugin, created_at)`]),
+];
+// The version a backup records for its tickets (backups.ts).
+export const APPROVALS_SCHEMA_VERSION = APPROVALS_MIGRATIONS.length;
+const RESTORE_STAGING = "_os_restore_approvals";
+
 export class ApprovalQueue extends DurableObject<KernelEnv> {
   constructor(ctx: DurableObjectState, env: KernelEnv) {
     super(ctx, env);
-    ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS approvals (
-        id TEXT PRIMARY KEY, plugin TEXT NOT NULL, scope TEXT NOT NULL, title TEXT NOT NULL, request TEXT NOT NULL,
-        state TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, comment TEXT, result TEXT
-      );
-      CREATE INDEX IF NOT EXISTS approvals_plugin ON approvals (plugin, created_at);
-    `);
-    // Columns added in issue #4 to the table issue #3 created.
-    const cols = new Set(ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(approvals)").toArray().map((c) => c.name));
-    if (!cols.has("expires_at")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN expires_at TEXT");
-    if (!cols.has("approver")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN approver TEXT");
-    // Issue #27: who asked for an ad-hoc sign-off.
-    if (!cols.has("requested_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN requested_by TEXT");
-    // Issue #52: who ran the plugin action that queued a gated send.
-    if (!cols.has("run_by")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN run_by TEXT");
-    // Issue #166: why the kernel withdrew a ticket.
-    if (!cols.has("withdrawn_reason")) ctx.storage.sql.exec("ALTER TABLE approvals ADD COLUMN withdrawn_reason TEXT");
+    migrateDurable(ctx.storage, APPROVALS_MIGRATIONS.map((m) => (sql: SqlStorage) => m(sql, "approvals")));
     this.backfillRequesters();
   }
 
@@ -236,10 +237,43 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     const raw = [...cursor.raw()];
     return { cols, rows: raw.map((r) => r.slice(1)), next: raw.length < limit ? null : (raw[raw.length - 1][0] as number) };
   }
-  restoreRows(cols: string[], rows: unknown[][]): number {
-    const known = new Set(this.ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(approvals)").toArray().map((c) => c.name));
+  // Issue #394: a backup's tickets in the backup's own shape (`version`, 0
+  // for a backup that recorded none), brought to this version's shape by the
+  // same migrations the queue runs, in a staging table dropped after. Throws
+  // what a restore would refuse; the dry run calls it too, so it never
+  // passes where the restore fails.
+  migrateRows(cols: string[], rows: unknown[][], version: number): { cols: string[]; rows: unknown[][] } {
+    if (version > APPROVALS_MIGRATIONS.length) throw new Error(`the approvals in the backup are from a newer version of opensignoff (their tables at version ${version}, this one has ${APPROVALS_MIGRATIONS.length})`);
+    const sql = this.ctx.storage.sql;
+    let out: { cols: string[]; rows: unknown[][] } = { cols: [], rows: [] };
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`DROP TABLE IF EXISTS "${RESTORE_STAGING}"`);
+      sql.exec(`CREATE TABLE "${RESTORE_STAGING}" (${cols.map((c) => `"${c.replaceAll('"', '""')}"`).join(", ")})`);
+      const insert = `INSERT INTO "${RESTORE_STAGING}" VALUES (${cols.map(() => "?").join(", ")})`;
+      for (const r of rows) sql.exec(insert, ...(r as SqlStorageValue[]));
+      for (let v = version; v < APPROVALS_MIGRATIONS.length; v++) APPROVALS_MIGRATIONS[v](sql, RESTORE_STAGING);
+      const cursor = sql.exec(`SELECT * FROM "${RESTORE_STAGING}" ORDER BY rowid`);
+      out = { cols: cursor.columnNames, rows: [...cursor.raw()] };
+      this.#checkColumns(out.cols);
+      sql.exec(`DROP TABLE "${RESTORE_STAGING}"`);
+    });
+    return out;
+  }
+  #checkColumns(cols: string[]): void {
+    const known = new Set(tableColumns(this.ctx.storage.sql, "approvals"));
     const bad = cols.find((c) => !known.has(c));
     if (bad) throw new Error(`the approvals in the backup have a column this version does not know: ${bad}`);
+  }
+  // The version the queue's table is at, for a backup's manifest (0: never
+  // versioned, as a queue before #394 that has not started again since).
+  schemaVersion(): number {
+    const sql = this.ctx.storage.sql;
+    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE name = '_os_schema'").toArray().length) return 0;
+    return sql.exec<{ version: number }>("SELECT version FROM _os_schema WHERE id = 1").toArray()[0]?.version ?? 0;
+  }
+  // Rows already in this version's shape (migrateRows).
+  restoreRows(cols: string[], rows: unknown[][]): number {
+    this.#checkColumns(cols);
     const stmt = `INSERT OR IGNORE INTO approvals (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
     let n = 0;
     this.ctx.storage.transactionSync(() => {
@@ -256,6 +290,18 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   // the constructor again, as after an eviction or a deploy.
   restartForTest(): void {
     this.ctx.abort("restart for test");
+  }
+  // Test routes only (issue #394): the queue as a version before #394 left
+  // it, with no schema version and #164's two columns, filled in.
+  oldShapeForTest(): void {
+    const sql = this.ctx.storage.sql;
+    sql.exec("DROP TABLE _os_schema");
+    sql.exec("ALTER TABLE approvals ADD COLUMN deferred_until TEXT");
+    sql.exec("ALTER TABLE approvals ADD COLUMN deferred_lease TEXT");
+    sql.exec("UPDATE approvals SET deferred_until = created_at, deferred_lease = 'old-lease'");
+  }
+  schemaForTest(): { cols: string[]; version: number } {
+    return { cols: tableColumns(this.ctx.storage.sql, "approvals"), version: this.schemaVersion() };
   }
 
   // Stores the ticket and starts its Workflow (expiry, notifications, telling
