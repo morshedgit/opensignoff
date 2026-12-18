@@ -22,7 +22,7 @@ import { saveContactByUser, type SavedContact } from "./contact-save.ts";
 import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, wrapFieldView } from "./contact-fields.ts";
-import { plugins } from "./env.ts";
+import { plugins, publicOrigin, publicUrl } from "./env.ts";
 import { CALL_LIMIT_MS } from "./stubs.ts";
 import { isLogCursor, LOG_ATTENTION_KINDS, readPluginLog } from "./events.ts";
 import { listUsers, normalizeEmail, type User } from "./identity.ts";
@@ -1140,14 +1140,14 @@ export const MCP_TOOLS: McpTool[] = [
     effect: "read",
     inputSchema: obj({}),
     handler: async (_a, ctx) => {
-      const origin = ctx.env.PUBLIC_ORIGIN?.trim() || null;
+      const origin = publicOrigin(ctx.env);
       const pages = await livePages(ctx.env);
       return {
         publicOrigin: origin,
         ...(origin ? {} : { note: "The public address of this workspace is not configured yet, so no page can be published." }),
         pages: pages.map((p) => ({
           path: p.path,
-          url: origin ? `${origin.replace(/\/$/, "")}${p.path}` : null,
+          url: publicUrl(ctx.env, p.path),
           title: untrustedText(p.title, "plugin"),
           plugin: p.plugin,
           publishedAt: p.publishedAt,

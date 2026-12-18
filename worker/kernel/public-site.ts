@@ -1,9 +1,8 @@
-// The public router (issue #77, docs/public.md sections 2, 3, 5 and 8). It is
-// mounted only in the `PublicSite` named entrypoint (worker/index.ts), which
-// the business site's Worker reaches through a service binding. The default
-// entrypoint (the admin shell, /api, /mcp) never serves these routes, and
-// this app has no /api, no /mcp, no shell files and no test routes, whatever
-// path the site forwards.
+// The public router (issue #77, docs/public.md sections 2, 3, 5 and 8). It
+// answers only on the public host: the host map (host-dispatch.ts, issue
+// #374) hands it the public family's routes there, in both modes. The app
+// host never reaches it, and this app has no /api, no /mcp, no shell files
+// and no test routes, whatever path it is given.
 //
 // - GET/HEAD <page path>   the published page at exactly that path, or 404
 // - GET/HEAD /_os/m/<id>/v<n>/<name>  a file version an approved page or email uses
@@ -25,7 +24,7 @@
 // cookie. Authorization is read only for /_os/h/, by the kernel's key check.
 import { Hono } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
-import { errorMessage, publicOrigin, type KernelEnv } from "./env.ts";
+import { errorMessage, publicOrigin, siteOrigins, type KernelEnv } from "./env.ts";
 import { FILE_ID, FILE_NAME, fileHeaders, openPublicFile, PUBLIC_FILE_PATH } from "./media.ts";
 import { CLICK_TARGET, handleClick, handleOpen, OPEN_TARGET, openImageResponse } from "./engagement.ts";
 import { FORM_PATH, handleFormPost, livePage, withTokens, type FormEnv } from "./forms.ts";
@@ -70,10 +69,12 @@ export { publicOrigin };
 // on the business site only. The headers keep it there: it cannot be framed
 // by another site, sends no referrer, and asks for no camera, microphone,
 // place or payment.
-export function pageHeaders(): Record<string, string> {
+// Issue #374: standalone, the main website (SITE_ORIGINS) may frame them
+// too, so a form can be embedded there.
+export function pageHeaders(env: Pick<KernelEnv, "SITE_ORIGINS"> = {}): Record<string, string> {
   return {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": "base-uri 'self'; frame-ancestors 'self'",
+    "content-security-policy": `base-uri 'self'; frame-ancestors ${["'self'", ...siteOrigins(env)].join(" ")}`,
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -184,7 +185,7 @@ publicApp.get("/*", async (c) => {
   // The stored document, exactly as approved, with only the render token
   // added to each form that posts to this page (forms.ts withTokens).
   const url = new URL(c.req.url);
-  return new Response(await withTokens(c.env, page.path, page.document, { url: `${origin}${url.pathname}${url.search}`, referrer: c.req.header("referer") ?? null }), { headers: pageHeaders() });
+  return new Response(await withTokens(c.env, page.path, page.document, { url: `${origin}${url.pathname}${url.search}`, referrer: c.req.header("referer") ?? null }), { headers: pageHeaders(c.env) });
 });
 
 publicApp.notFound(() => notFound());

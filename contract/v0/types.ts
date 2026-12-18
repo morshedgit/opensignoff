@@ -857,6 +857,13 @@ export interface PluginContext<S extends ScopeName> {
   readonly origin: Origin;
   // The signed-in user, when there is one.
   readonly actor?: { readonly userId: string; readonly role: "owner" | "marketer" | "staff" };
+  // Added since 0.7 (issue #374): the full address of `path` (which starts
+  // with "/") on the business's public host, where pages, forms, hooks and
+  // files are served, such as https://go.example.com/_os/h/<plugin>/<rest>.
+  // Every link a plugin shows or sends to a public route is made with it.
+  // Null when the workspace has no public address yet, or `path` does not
+  // start with a single "/".
+  publicUrl(path: string): string | null;
 }
 
 type Result = JsonValue | void | Promise<JsonValue | void>;

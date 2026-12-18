@@ -38,6 +38,14 @@ export interface KernelEnv {
   // no app route answers (fails closed).
   APP_HOST?: string;
   PUBLIC_ORIGIN?: string;
+  // Standalone only (issue #374): the business's main website, which
+  // opensignoff does not serve, as a comma-separated list of https origins
+  // (https://example.com,https://www.example.com). They may frame the public
+  // host's pages (a form embedded on the main site). Written by the deploy
+  // from deploy.local.json siteOrigins (detected from the public host when
+  // absent). Embedded, the site is the public host itself, so it is never
+  // mapped.
+  SITE_ORIGINS?: string;
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
   FAKE_CORE: DurableObjectNamespace<FakeCore>;
@@ -141,9 +149,13 @@ export const TEST_ENV_NAMES = [
   "TEST_BACKUP_PART_BYTES",
 ] as const satisfies readonly (keyof KernelEnv)[];
 
-// Every KernelEnv name is in exactly one of the two lists (tsc fails here
+// Standalone-only names (issue #374): read by the standalone Worker, never
+// mapped in embedded mode.
+export const STANDALONE_ENV_NAMES = ["SITE_ORIGINS"] as const satisfies readonly (keyof KernelEnv)[];
+
+// Every KernelEnv name is in exactly one of the lists (tsc fails here
 // otherwise), so a new binding has to be classified.
-type Listed = (typeof KERNEL_ENV_NAMES)[number] | (typeof TEST_ENV_NAMES)[number];
+type Listed = (typeof KERNEL_ENV_NAMES)[number] | (typeof TEST_ENV_NAMES)[number] | (typeof STANDALONE_ENV_NAMES)[number];
 const everyNameListed: [Exclude<keyof KernelEnv, Listed>] extends [never] ? true : never = true;
 void everyNameListed;
 
@@ -223,4 +235,21 @@ export function appOrigin(env: Pick<KernelEnv, "APP_HOST">): string | null {
 export function appUrl(env: Pick<KernelEnv, "APP_HOST">, path: string): string | null {
   const origin = appOrigin(env);
   return origin ? `${origin}${path}` : null;
+}
+
+// The main website's origins (SITE_ORIGINS): https only, no path; anything
+// else in the list is dropped.
+export function siteOrigins(env: Pick<KernelEnv, "SITE_ORIGINS">): string[] {
+  const out: string[] = [];
+  for (const raw of (env.SITE_ORIGINS ?? "").split(",")) {
+    const s = raw.trim();
+    if (!s) continue;
+    try {
+      const u = new URL(s);
+      if (u.protocol === "https:" && u.origin === s.replace(/\/$/, "") && !out.includes(u.origin)) out.push(u.origin);
+    } catch {
+      // Not an origin: dropped.
+    }
+  }
+  return out;
 }

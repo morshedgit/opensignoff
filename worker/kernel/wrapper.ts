@@ -66,6 +66,9 @@ export type ActionMeta = {
   // Issue #361: "same-deploy" for a call from code in the same deploy (no
   // key; the request's auth says key). The plugin does not see it.
   via?: "same-deploy";
+  // Issue #374: the public host's origin (env.ts publicOrigin), for
+  // ctx.publicUrl. Null or absent: ctx.publicUrl gives null.
+  publicOrigin?: string | null;
 };
 
 export function wrapperSource(pluginModule: string): string {
@@ -177,6 +180,7 @@ export class ${FACET_CLASS} extends DurableObject {
       plugin: Object.freeze({ ...meta.plugin }),
       origin: meta.origin,
       ...(meta.actor ? { actor: Object.freeze({ ...meta.actor }) } : {}),
+      publicUrl: (path) => (typeof meta.publicOrigin === "string" && typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? meta.publicOrigin + path : null),
     });
   }
 
