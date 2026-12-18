@@ -216,6 +216,10 @@ export type BackupManifest = {
   // Issue #351: false when the Owner left files out (Settings, Backups): the
   // file versions' rows are in it, their bytes are not. Absent means true.
   files?: boolean;
+  // Issue #394: the versions of the Durable Objects' own tables it was made
+  // at (durable-schema.ts). Absent: made before they were versioned (0). A
+  // restore brings the tickets forward through the same migrations.
+  durable?: { approvals: number; supervisor: number };
 };
 
 // ---------------------------------------------------------------------------

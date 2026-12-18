@@ -12,7 +12,7 @@
 // after each part, so a large workspace is exported across many
 // invocations, each inside the Worker's CPU, memory and subrequest limits,
 // and a step that dies is taken up again from the last part it saved.
-import { approvalQueue, CORE_REQUESTER } from "./approvals.ts";
+import { approvalQueue, APPROVALS_SCHEMA_VERSION, CORE_REQUESTER } from "./approvals.ts";
 import {
   addTally,
   BACKUP_FORMAT,
@@ -62,7 +62,7 @@ import { dropLoginsExcept, listUsers, moveLogins } from "./identity.ts";
 import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
 import { installedPlugins } from "./registry.ts";
 import { database, KERNEL_MIGRATIONS } from "./schema.ts";
-import type { SupervisorState } from "./supervisor.ts";
+import { SUPERVISOR_SCHEMA_VERSION, type SupervisorState } from "./supervisor.ts";
 import { notifyUsers } from "./team.ts";
 import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 
@@ -666,6 +666,9 @@ type Cursor = {
   skip?: string[];
   // A restore: the account of the Owner doing it, kept through the restore.
   keep?: { id: string; email: string } | null;
+  // A dry run: why the backup's tickets could not be brought to this
+  // version's shape (issue #394), the restore's own refusal.
+  refused?: string;
 };
 type RunRow = {
   id: string;
@@ -863,6 +866,8 @@ export async function startRestore(env: KernelEnv, input: unknown, userId: strin
   const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
   if (!dry || (JSON.parse(dry.report) as { ok?: boolean }).ok !== true) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
   if (JSON.stringify(manifest.schema) !== JSON.stringify(schemaNow())) throw new BackupInputError("This backup was made by another version of opensignoff (its database schema differs). Deploy that version to restore it.", 409, "backup.schema");
+  const refused = durableRefusal(manifest);
+  if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version to restore it.`, 409, "backup.schema");
   if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
   const e = await emptiness(env);
   if (!e.empty) throw new BackupInputError(`A restore goes only into an empty workspace, never over live data. This one has: ${e.found.join("; ")}.`, 409, "backup.not_empty");
@@ -1289,6 +1294,7 @@ async function writeManifest(w: Work): Promise<void> {
     parts: w.parts,
     missing,
     files: w.cursor.files !== false,
+    durable: durableVersionsForTest ?? { approvals: await approvalQueue(env).schemaVersion(), supervisor: SUPERVISOR_SCHEMA_VERSION },
   };
   // The key it was made for: the run's data key wrapped again for the
   // public key in the settings at the start of the run.
@@ -1380,7 +1386,21 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const dest = await runDestination(w);
   const m = await readManifest(w, dest);
   while (Date.now() < w.deadline && w.cursor.i < m.parts.length) {
-    tallyRecords(await readPart(w, dest, m, w.cursor.i + 1), w.tallies);
+    const plain = await readPart(w, dest, m, w.cursor.i + 1);
+    tallyRecords(plain, w.tallies);
+    // A dry run brings the tickets forward as the restore does (issue #394),
+    // so it never passes where the restore would fail.
+    if (!selfCheck && !w.cursor.refused) {
+      for (const { header, body } of readRecords(plain)) {
+        if (header.t !== "rows" || header.s !== "approvals") continue;
+        try {
+          await approvalQueue(w.env).migrateRows(header.cols, jsonBody<Cell[][]>(body).map((r) => r.map(valueOf)), durableOf(m).approvals);
+        } catch (err) {
+          w.cursor.refused = errorMessage(err);
+          break;
+        }
+      }
+    }
     w.cursor.i++;
     await save(w);
   }
@@ -1408,9 +1428,11 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const vault = m.vaultCheck === (await vaultCheck(w.env));
   const schema = JSON.stringify(m.schema) === JSON.stringify(schemaNow());
   const e = await emptiness(w.env);
+  const refused = durableRefusal(m) ?? w.cursor.refused;
   const checks = [
     { name: "parts", ok: true, detail: `all ${m.parts.length} parts are there, unchanged, and decrypt` },
     { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
+    { name: "approvals", ok: !refused, detail: refused ? `its approvals cannot be restored here: ${refused}` : "its approvals can be brought to this version's shape" },
     { name: "schema", ok: schema, detail: schema ? "made by this version of opensignoff" : "made by another version: deploy that version to restore it" },
     { name: "vaultKey", ok: vault, detail: vault ? "this deploy's VAULT_KEY is the one it was made with" : "this deploy's VAULT_KEY differs: the do-not-contact list and suppression lookups would not work; set the same VAULT_KEY" },
     {
@@ -1425,7 +1447,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     },
     { name: "empty", ok: e.empty, detail: e.empty ? "this workspace is empty, so it can be restored here" : `this workspace is not empty (${e.found.join("; ")}), so it cannot be restored here` },
   ];
-  await finish(w, { ok: ok && checks.slice(0, 2).every((c) => c.ok), canRestore: checks.every((c) => c.ok || c.name === "files"), backupId: m.backupId, createdAt: m.createdAt, counts: summary(m), checks, plugins: m.plugins });
+  await finish(w, { ok: ok && !refused, canRestore: checks.every((c) => c.ok || c.name === "files"), backupId: m.backupId, createdAt: m.createdAt, counts: summary(m), checks, plugins: m.plugins });
 }
 
 async function dryRunStep(w: Work): Promise<void> {
@@ -1516,7 +1538,7 @@ async function restoreStep(w: Work): Promise<void> {
   }
   while (w.cursor.stage === "load" && Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
-    const statements = await loadPart(w, plain, skip, w.cursor.i + 1, noBytes(m));
+    const statements = await loadPart(w, plain, skip, w.cursor.i + 1, noBytes(m), durableOf(m).approvals);
     if (interruptBefore(w.cursor.i + 1)) throw new TestInterrupt();
     w.cursor.i++;
     // The part's D1 rows and the cursor past it are one transaction: a part
@@ -1624,6 +1646,24 @@ function interruptBefore(part: number): boolean {
   return true;
 }
 
+// Issue #394: the versions of the Durable Objects' tables a backup was made
+// at (0 when it recorded none), and why this version cannot take them: only
+// a newer one is refused; an older one is brought forward by migrations.
+function durableOf(m: BackupManifest): { approvals: number; supervisor: number } {
+  return { approvals: m.durable?.approvals ?? 0, supervisor: m.durable?.supervisor ?? 0 };
+}
+function durableRefusal(m: BackupManifest): string | null {
+  const d = durableOf(m);
+  if (d.approvals > APPROVALS_SCHEMA_VERSION) return `its approvals are at version ${d.approvals}, newer than this version of opensignoff knows (${APPROVALS_SCHEMA_VERSION})`;
+  if (d.supervisor > SUPERVISOR_SCHEMA_VERSION) return `its plugin records are at version ${d.supervisor}, newer than this version of opensignoff knows (${SUPERVISOR_SCHEMA_VERSION})`;
+  return null;
+}
+// Test-only (test routes): the versions the next backups record.
+let durableVersionsForTest: { approvals: number; supervisor: number } | null = null;
+export function durableVersionsSetForTest(v: { approvals: number; supervisor: number } | null): void {
+  durableVersionsForTest = v;
+}
+
 async function approvalsTally(env: KernelEnv): Promise<Tally> {
   let t: Tally = { rows: 0, sum: "0" };
   let after = 0;
@@ -1686,7 +1726,7 @@ function noBytes(m: BackupManifest): (fileId: unknown, version: unknown) => bool
   return (fileId, version) => missing.has(`file:${fileId}:${version}`);
 }
 
-async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: number, absent: (fileId: unknown, version: unknown) => boolean = () => false): Promise<D1PreparedStatement[]> {
+async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: number, absent: (fileId: unknown, version: unknown) => boolean, approvalsVersion: number): Promise<D1PreparedStatement[]> {
   const env = w.env;
   const db = await database(env);
   const statements: D1PreparedStatement[] = [];
@@ -1719,9 +1759,13 @@ async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: num
         );
       }
     } else if (header.t === "rows" && header.s === "approvals") {
-      const rows = jsonBody<Cell[][]>(body).map((r) => settle("approvals", header.cols, r) as Cell[]);
+      // Issue #394: the tickets in the backup's own shape, brought to this
+      // version's by the queue's migrations, then settled and counted in
+      // that shape (the shape the check reads back).
+      const t = await approvalQueue(env).migrateRows(header.cols, jsonBody<Cell[][]>(body).map((r) => r.map(valueOf)), approvalsVersion);
+      const rows = t.rows.map((r) => settle("approvals", t.cols, r.map(cellOf)) as Cell[]);
       expect("approvals", rows);
-      await approvalQueue(env).restoreRows(header.cols, rows.map((r) => r.map(valueOf)));
+      await approvalQueue(env).restoreRows(t.cols, rows.map((r) => r.map(valueOf)));
     } else if (header.t === "plugin") {
       if (skip.has(header.name)) continue;
       const { state, schema } = jsonBody<{ state: SupervisorState; schema: { type: string; sql: string }[] }>(body);
