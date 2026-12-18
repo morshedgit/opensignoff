@@ -25,7 +25,7 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 ## 2. What `npm run deploy` does
 
 1. `npm test`, which builds the shell first. With `--skip-tests`: the build and both typechecks only.
-2. Writes `wrangler.deploy.json` (gitignored, removed when the script ends) next to `wrangler.jsonc`: the same config, with `workers_dev` true only when `--workers-dev` was passed. When `deploy.local.json` exists (section 4), it also adds the app domain route and the `PUBLIC_ORIGIN` var (when it has an `appDomain`) and, for an instance other than `opensignoff`, every account-wide name derived from it (section 4, "Instance"). Wrangler deploys from this file, so if Wrangler writes a provisioned D1 id back into its config, it lands there and not in git.
+2. Writes `wrangler.deploy.json` (gitignored, removed when the script ends) next to `wrangler.jsonc`: the same config, with `workers_dev` true only when `--workers-dev` was passed. When `deploy.local.json` exists (section 4), it also adds the two hosts as the Worker's custom domains and the `APP_HOST`, `PUBLIC_ORIGIN` and `SITE_ORIGINS` vars (section 8) and, for an instance other than `opensignoff`, every account-wide name derived from it (section 4, "Instance"). Wrangler deploys from this file, so if Wrangler writes a provisioned D1 id back into its config, it lands there and not in git.
 3. The pre-deploy checks (section 3) on `wrangler.jsonc`, on `wrangler.deploy.json` and on `dist/`. The script prints the instance's names: Worker, database, Workflows, rate-limit ids.
 4. For an instance other than `opensignoff`: read-only `wrangler d1 list --json` and `wrangler workflows list --json` (every page), refusing a clash (section 3). A failed lookup stops the deploy.
 5. `wrangler secret list`: stops when `VAULT_KEY` or `SETUP_TOKEN` is not set on the Worker, or when a secret is named like a test-only switch.
@@ -43,10 +43,10 @@ The shell and the kernel each bundle their own copy of `contract/v0`: the shell 
 
 - `SPIKE_ROUTES`, `FAKE_CORE_ON`, `TEST_TIME_SCALE`, `TEST_HTTP_ORIGINS`, `TEST_EMIT_LIMIT`, `TEST_CALL_LIMIT_MS` or `TEST_GATEWAY_TIMEOUT_MS` anywhere in the parsed config: as a var, a define, in an `env` section, or inside any string. They turn on routes that run caller-supplied code, the fake core, scaled time, redirected HTTP, a lowered emit limit and a lowered call time limit and a lowered gateway timeout. The kernel ignores all but the first unless `SPIKE_ROUTES` is `"1"`, but none belongs in a deploy.
 - `workers_dev` not `false` in `wrangler.jsonc`; in the deploy config, `workers_dev` not matching the `--workers-dev` flag; `preview_urls` not `false` in either.
-- `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`.
+- `secrets.required` without `VAULT_KEY` and `SETUP_TOKEN`; `assets.directory` not `./dist`; `assets` without `"binding": "ASSETS"` and `"run_worker_first": true` (files served before the Worker would reach the public host, issue #374).
 - `keep_vars` other than false (a var set in the dashboard, a test switch for example, would survive every deploy, and `wrangler secret list` does not show vars); any `env` section; `CLOUDFLARE_ENV` set in the environment (Wrangler would deploy that env section even though the script passes no `--env`).
-- In `wrangler.jsonc`: `routes`, `route`, `PUBLIC_ORIGIN` anywhere, any var at all (the allowlist `COMMITTED_VARS` is empty; a new var is added there in a reviewed change), a D1 `database_id`, or a `name`, D1 `database_name`, Workflow name or rate-limit `namespace_id` other than the default instance's (`opensignoff`, `opensignoff`, `approval-workflow`, `approval-ticket`, `plugin-workflow`, `event-delivery`, `7801`, `7802`; pinned as `DEFAULT_NAMES` in `scripts/predeploy-check.ts`).
-- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; the old `workerName` key (replaced by `instance`); a malformed `instance`; an `appDomain` without a `publicOrigin` or the reverse; a `publicOrigin` that is not `https:` with no path; a bad `appDomain`; `--workers-dev` together with an `appDomain`; an `instance` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
+- In `wrangler.jsonc`: `routes`, `route`, `APP_HOST`, `PUBLIC_ORIGIN` or `SITE_ORIGINS` anywhere, any var at all (the allowlist `COMMITTED_VARS` is empty; a new var is added there in a reviewed change), a D1 `database_id`, or a `name`, D1 `database_name`, Workflow name or rate-limit `namespace_id` other than the default instance's (`opensignoff`, `opensignoff`, `approval-workflow`, `approval-ticket`, `plugin-workflow`, `event-delivery`, `7801`, `7802`; pinned as `DEFAULT_NAMES` in `scripts/predeploy-check.ts`).
+- `deploy.local.json` (section 4) tracked by git or not ignored; unknown keys; the old `workerName` key (replaced by `instance`); a malformed `instance`; the old `publicOrigin` key (replaced by `publicDomain`, issue #374); an `appDomain` without a `publicDomain` or the reverse, or the two the same; a bad `appDomain` or `publicDomain`; a `siteOrigins` entry that is not an `https:` origin; `--workers-dev` together with a custom `appDomain`, a `*.workers.dev` `appDomain` without it, or `--workers-dev` with no `appDomain`; an `instance` other than `opensignoff` without `--new-worker`, or `--new-worker` without one.
 - With `--account`, and in every real deploy of an instance other than `opensignoff` (issue #124): a Workflow name of the instance that the account has under another Worker; the instance's database (`<instance>-db`) existing while no Workflow of the instance does, that is, before the instance was ever deployed. D1 does not say which Worker uses a database, so a database that is there before the first deploy may be another project's and is refused; a redeploy passes because the instance's own Workflows show the database is its own. Tests decide these refusals from injected data (`accountClashProblems`) and never call Cloudflare.
 - `contract/digest.ts` out of date with `contract/v0`; `dist/` missing; `dist/` without the current digest (a stale shell).
 
@@ -59,10 +59,10 @@ At deploy time, also a Worker secret named like a test-only switch, and a missin
 **`deploy.local.json`, never `wrangler.jsonc`.** The business domain must never be committed (CLAUDE.md section 7), so a route in `wrangler.jsonc` is refused. Settings for one install live in `deploy.local.json` in the repo root. It is gitignored and the pre-deploy check refuses it if git tracks it or does not ignore it. Every key is optional; without the file, or with `{}`, the deploy is exactly as before:
 
 ```json
-{ "instance": "opensignoff", "appDomain": "app.example.com", "publicOrigin": "https://example.com" }
+{ "instance": "opensignoff", "appDomain": "crm.example.com", "publicDomain": "go.example.com" }
 ```
 
-**App domain and origin.** `appDomain` and `publicOrigin` come together or not at all: both for a custom domain, neither for workers.dev or no public URL. One without the other is refused, because a custom domain without the site's origin, or an origin with no domain decision, is a half-finished setup that is easier to refuse than to explain. With both, `npm run deploy` writes `routes: [{ "pattern": "<appDomain>", "custom_domain": true }]` and the var `PUBLIC_ORIGIN` into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev` (the flag is refused while an `appDomain` is set). `publicOrigin` must be `https:` with no path. With neither, the Worker has no `PUBLIC_ORIGIN`: every page a plugin checks or asks to publish is then refused with `page.origin` ("The public address of this workspace is not configured yet ...") and no ticket is made (issue #76). Nothing else depends on it.
+**App host and public host (issue #374).** `appDomain` and `publicDomain` are two subdomains of the business's domain, and come together or not at all (section 8 says why there are two). With both, `npm run deploy` writes `routes` with exactly these two as `custom_domain` entries and the vars `APP_HOST`, `PUBLIC_ORIGIN` (`https://<publicDomain>`) and `SITE_ORIGINS` (the optional `siteOrigins`, or detected from `publicDomain`) into the temporary `wrangler.deploy.json`, and deploys without `--workers-dev`. The two must differ, and neither is the main site, which the deploy never touches. The old `publicOrigin` key (the main site, reached through a forward) is refused with a message. The app answers only on `APP_HOST` and fails closed without it, so a workers.dev deploy names its host: `{ "appDomain": "<instance>.<your-subdomain>.workers.dev" }` with `--workers-dev`, which writes `APP_HOST` only (no route, no public host). With no `publicDomain`, the Worker has no `PUBLIC_ORIGIN`: every page a plugin checks or asks to publish is then refused with `page.origin` ("The public address of this workspace is not configured yet ...") and no ticket is made (issue #76), and no public route answers.
 
 **Instance (issue #124).** Several installs can share one Cloudflare account. `instance` (1 to 40 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen; default `opensignoff`) names every account-wide resource of an install:
 
@@ -90,7 +90,7 @@ Secrets and Durable Object state belong to the Worker, so an instance other than
 
 Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the quoting and pipes used below (step 3) and the single-quoted JSON arguments in section 6. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
 
-These steps install the default instance, `opensignoff`. **For a second install on the same account** (issue #124): first create `deploy.local.json` with `{ "instance": "<instance>" }` (plus `appDomain` and `publicOrigin` for a custom domain), skip step 2 (the first deploy creates `<instance>-db`; a database that is already there is refused), add `--name <instance>` to both `secret put` commands in step 3 (without it they would overwrite the live `opensignoff` Worker's `VAULT_KEY` and `SETUP_TOKEN`), in step 4 run `npm run predeploy:check -- --workers-dev --account` and `npm run deploy -- --workers-dev --new-worker` (`--new-worker` goes on every deploy of that instance; `predeploy:check` does not take it). The URL is then `https://<instance>.<your-subdomain>.workers.dev`.
+These steps install the default instance, `opensignoff`. **For a second install on the same account** (issue #124): first create `deploy.local.json` with `{ "instance": "<instance>" }` (plus `appDomain` and `publicDomain` for your own domain, or `appDomain` set to `<instance>.<your-subdomain>.workers.dev` on workers.dev), skip step 2 (the first deploy creates `<instance>-db`; a database that is already there is refused), add `--name <instance>` to both `secret put` commands in step 3 (without it they would overwrite the live `opensignoff` Worker's `VAULT_KEY` and `SETUP_TOKEN`), in step 4 run `npm run predeploy:check -- --workers-dev --account` and `npm run deploy -- --workers-dev --new-worker` (`--new-worker` goes on every deploy of that instance; `predeploy:check` does not take it). The URL is then `https://<instance>.<your-subdomain>.workers.dev`.
 
 No password, setup token or MCP token is ever typed into a command line, so none ends up in the shell history. The setup token is generated and piped straight into Wrangler (step 3); passwords, the setup token and MCP tokens are typed into and shown by the shell's own pages (steps 6 to 8, issue #29); the MCP token for Claude Code is read with `read -rs` (nothing echoed) and unset (step 9).
 
@@ -130,7 +130,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    Optional: to keep a copy of `VAULT_KEY` (it encrypts the stored plugin credentials; if it is lost, those credentials must be entered again), generate it into a variable the same way as `SETUP_TOKEN`, print it once and store it in your password manager.
 
-4. Check and deploy.
+4. Check and deploy. With your own domain, put the two hosts in `deploy.local.json` (sections 4 and 8) and run both commands without `--workers-dev`. On workers.dev, the app answers only on its own host (issue #374), so first write that host into `deploy.local.json` (find your subdomain in the dashboard under Workers, or let the first `wrangler deploy` ask for one): `{ "appDomain": "opensignoff.<your-subdomain>.workers.dev" }`.
 
    ```sh
    npm run predeploy:check -- --workers-dev
@@ -263,53 +263,52 @@ Not verified, because nothing was deployed and no Cloudflare login was used:
 - Every step from 5 on, the claude.ai connector, and the post-deploy checks in section 6.
 - The shell's setup, sign-in, team, invite and token pages (steps 5 to 8, issue #29) in a real browser. `scripts/first-run.test.ts` runs that whole flow through the shell's renderer and HTTP client against the kernel in Wrangler's local runtime, without a browser.
 
-## 8. Connecting the business site (issue #79)
+## 8. Two hosts: the app host and the public host (issue #374)
 
-Published pages are served by the business's own site, not by opensignoff's address. The site's Worker forwards the requests opensignoff should answer, through a service binding to opensignoff's `PublicSite` entrypoint (design: docs/public.md section 3). Everything below uses placeholders: `example.com` is the business's site, `app.example.com` is opensignoff's address from `deploy.local.json` (section 4), and `opensignoff` is the deployed Worker's name. Both Workers must be in the same Cloudflare account.
+A standalone opensignoff Worker serves two subdomains of the business's domain and leaves the main website alone. Everything below uses placeholders: `example.com` is the business's main site, `crm.example.com` the app host and `go.example.com` the public host.
 
-1. **Deploy opensignoff with its public origin.** `deploy.local.json` carries `{ "appDomain": "app.example.com", "publicOrigin": "https://example.com" }` (section 4). Until `publicOrigin` is set, no page can be published. `PublicSite` has no route and no domain of its own: only a service binding reaches it.
+| Host | Serves | Never serves |
+|---|---|---|
+| App host, `appDomain` (`crm.example.com`) | the shell (`/` and `/_os/app/*`), sign-in, the kernel API (`/api/*`) and MCP (`/mcp`) | any public route: pages, forms, hooks, files and email links answer `404` |
+| Public host, `publicDomain` (`go.example.com`) | published pages, built-in form posts (`/_os/f/*`), calls to plugins and the bot-check token (`/_os/h/*`), files (`/_os/m/*`), share links (`/_os/s/*`), unsubscribe and one-click unsubscribe (`/_os/u/*`), tracked links (`/_os/c/*`), the open image (`/_os/o/*`), signed provider events (`/_os/p/*`) | the shell, the API and MCP (`404`); the sign-in cookie is dropped before any handler runs |
+| Any other host | nothing (`404`) | |
 
-2. **Copy the snippet into the site's repo.** `snippets/site-forward.ts` is one file with no imports. Wrap the site Worker's handler with it:
+**Why two hosts, not one.** The app host holds the sign-in cookie. Any script that ever runs on a public page (an uploaded SVG, a sanitizer bug, a pasted analytics snippet) would run on the app's origin, and could read the API and send approvals with the owner's cookie. On a separate host the browser keeps them apart: the cookie is `__Host-` (host-only, never sent to `go.example.com`), and every state-changing `/api` request must carry an `Origin` equal to the app's own, so a request from the public host, which is same-site but not same-origin, is refused with `403 csrf.origin` (`SameSite=Strict` alone would not stop it). Embedded mode keeps the same split by putting the app on its own host (docs/embed.md section 6).
 
-   ```ts
-   import { withSignoff } from "./site-forward.ts";
+**The host map.** One table, `HOST_MAP` in `worker/kernel/host-dispatch.ts`, assigns each route family to the app host or the public host. The dispatcher registers exactly those routes on each host and nothing else, for both modes: standalone, the two hosts are `APP_HOST` and `PUBLIC_ORIGIN`; embedded, the public host is the site's own host (docs/embed.md section 5.1). The Worker runs first for every request (`assets.run_worker_first`), so the shell's files are served through `ASSETS` on the app host only. Every link the kernel and plugins make to a public route is made by `publicUrl()` (`worker/kernel/env.ts`; plugins: `ctx.publicUrl(path)`), so it always names the public host.
 
-   export default withSignoff({
-     fetch: (request, env, ctx) => handleMySite(request, env, ctx), // the site's existing code
-   });
-   ```
+**Setting it up.**
 
-   For a site that is a Worker with static assets and no code of its own, the "existing code" is `env.ASSETS.fetch(request)`. If the site's handler is a `WorkerEntrypoint` class or a Hono app, pass an object with a `fetch(request, env, ctx)` method that calls it.
+1. Pick two subdomains of the business's domain, for example `crm.example.com` and `go.example.com`. The domain's zone must be in the same Cloudflare account.
+2. Put them in `deploy.local.json` (section 4): `{ "appDomain": "crm.example.com", "publicDomain": "go.example.com" }`.
+3. `npm run deploy`. It adds exactly these two as the Worker's custom domains (Cloudflare creates the DNS records and certificates) and writes `APP_HOST=crm.example.com`, `PUBLIC_ORIGIN=https://go.example.com` and `SITE_ORIGINS`. A deploy makes the Worker's custom domains exactly the listed ones, so the main site is never one of them and is never changed: no Worker, no route and no forward on `example.com`, and its static page views stay free.
+4. `SITE_ORIGINS` lists the main site's origins, which may frame the public host's pages (a form embedded on `example.com`). The deploy detects them from the public host (`go.example.com` gives `https://example.com` and `https://www.example.com`); set `"siteOrigins": ["https://shop.example.com"]` in `deploy.local.json` to name them yourself, or `[]` for none.
+5. Link to the public host from the main site: a page is at `https://go.example.com/<page path>`, a form's embed snippet (the Forms plugin) frames `https://go.example.com/forms/<slug>`, and a static page posts to Site hooks at `https://go.example.com/_os/h/site-hooks/<address>`.
 
-3. **Add the binding to the site's Wrangler config** (the site's repo, not this one):
+Post-deploy checks for the two hosts: `https://crm.example.com/` serves the shell and `https://crm.example.com/<page path>` is `404`; `https://go.example.com/` and `https://go.example.com/api/me` are `404`, `https://go.example.com/_os/app/index.html` is `404`, and a published page at `https://go.example.com/<page path>` carries exactly the headers of docs/public.md section 8.
 
-   ```jsonc
-   {
-     "services": [
-       { "binding": "SIGNOFF", "service": "opensignoff", "entrypoint": "PublicSite" }
-     ]
-   }
-   ```
+## 9. A site with its own Worker (issue #374)
 
-   `service` is the instance the opensignoff Worker was deployed as (`opensignoff` unless `deploy.local.json` names another `instance`). The type for the binding is `SIGNOFF: Fetcher`.
+A site that runs its own Worker in the same Cloudflare account calls a plugin's inbound action (Site hooks, for example) through a service binding to opensignoff's `Hooks` entrypoint, without a key. Only the caller declares the binding; opensignoff registers nothing. In the site's Wrangler config (the site's repo, not this one):
 
-4. **Put the site Worker on the business's Custom Domain.** In the site's Wrangler config:
+```jsonc
+{
+  "services": [
+    { "binding": "HOOKS", "service": "opensignoff", "entrypoint": "Hooks" }
+  ]
+}
+```
 
-   ```jsonc
-   { "routes": [{ "pattern": "example.com", "custom_domain": true }] }
-   ```
+`service` is the instance opensignoff was deployed as (`opensignoff` unless `deploy.local.json` names another `instance`). In the site's code:
 
-   Cloudflare creates the DNS record and certificate for the hostname. The site's zone must be in the same account. `www.example.com` needs its own entry if the site uses it.
+```ts
+const r = await env.HOOKS.call("site-hooks", "/contact-form", { email: "person@example.com" }, { idempotencyKey: "post-1", request });
+// request: the visitor's request the site is answering, so each visitor has their own limit.
+// r is { status, body, headers }: the answer a call with a key gets, receipt included.
+```
 
-5. **Deploy the site** (`npx wrangler deploy` in its repo), then run the post-deploy checks for the public side (docs/public.md section 12, items 1 and 6): `https://example.com/index.html`, `https://example.com/_astro/` files and `https://example.com//<page path>` must answer `404` from the site, and a published page fetched at `https://example.com/<page path>` must carry exactly the headers of docs/public.md section 8.
+`Hooks.call(plugin, path, body?, { method?, idempotencyKey?, request? })` is a thin wrapper over `callInbound` (issue #361, docs/kernel.md section 32): the same admission, the same per-visitor limits and the same answers. It has no `fetch` and no other method. Trust comes from holding the binding, which only a Worker in the same account can declare.
 
-**What the snippet does.**
+A site on another account or another host calls the public host over HTTPS instead: with a key (`Authorization: Bearer <key>`) from a server, or without one from a visitor's browser when an Owner allowed that site under Calls from outside, with the bot-check token from `https://go.example.com/_os/h/_token/<plugin>/<path>`.
 
-- Default (fallback) mode: the site runs first. Only when it answers `404` to a `GET` or `HEAD` does the request go to opensignoff, and if opensignoff answers `404` too the visitor gets the site's own `404`. The site's pages always win: a page published at `/login` is never served. A new page needs no change to the site.
-- `/_os/*` always goes to opensignoff, for every method: form posts and page images.
-- Prefix mode, only for a site that never answers `404` (a single-page app serving `index.html` for every path): `withSignoff(site, { prefix: "/p/" })` forwards every path under `/p/` before the site runs, with the path unchanged, so a page is published at `/p/holidays`. Pages outside the prefix are not served.
-- `Cookie` is deleted before forwarding, and `Authorization` too except on `/_os/h/` (a key for a plugin's calls from outside, issue #341), and every `Set-Cookie` is deleted from what comes back. The kernel ignores both on its own side as well (docs/public.md section 3).
-- A path containing `//` is never forwarded: through a binding the local runtime collapses `//` to `/`, which would serve one page at two URLs. Under `/_os/` or the prefix the snippet answers its own `404`; elsewhere the site's own answer stands.
-- Cost: every `404` the site answers for a `GET` or `HEAD` is one extra call to opensignoff (bots probing `/wp-login.php` included). A site that cares can answer its known-bad paths itself before the snippet runs.
-
-Verified locally by `scripts/site-snippet.test.ts` (a stand-in site wearing the real snippet, bound to a local opensignoff): the site's pages win, an unknown path falls through to a published page, `/_os/*` reaches opensignoff, no cookie crosses and `//` answers `404`. Not verified: the real binding, the Custom Domain and the checks in step 5 on Cloudflare.
+Verified locally: `scripts/hooks-entrypoint.test.ts` (a stand-in site Worker bound to a local opensignoff's `Hooks` through the dev registry: a keyless call gets exactly `callInbound`'s answer, refusals are the same, an idempotency key replays, one visitor flooding is refused while another gets in, and the binding has no `fetch`). `scripts/public-site.test.ts` (over HTTP on the two hosts: the public host serves no shell, API or MCP and ignores the sign-in cookie; the app host serves no public route; another host serves nothing; a state-changing API request from the public origin is refused). Not verified: the custom domains, the binding and the checks above on Cloudflare.

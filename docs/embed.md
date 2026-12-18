@@ -18,8 +18,8 @@ Example names used throughout: the business site is `example.com`, the admin app
 | Workers | opensignoff Worker plus the site's Worker | One: the site's Worker |
 | Repos | this repo (or a fork) plus the site's repo | The site's repo only; opensignoff is a built folder committed in it (`opensignoff/`) |
 | Deploy | `npm run deploy` here, then the site's deploy | The site's normal build and deploy (for example a push that Workers Builds deploys) |
-| Public pages | The site forwards to `PublicSite` through a service binding and `snippets/site-forward.ts` | Same Worker: the entry dispatches in code |
-| Admin app, `/api`, `/mcp` | `app.example.com` on the opensignoff Worker | `app.example.com` on the site's Worker |
+| Public pages | A public host of their own, `go.example.com`, on the opensignoff Worker; the main site is untouched (issue #374, docs/deploy.md section 8) | Same Worker: the entry dispatches in code, the public host being the site's own host |
+| Admin app, `/api`, `/mcp` | `crm.example.com` (the app host) on the opensignoff Worker | `app.example.com` on the site's Worker |
 | Who can use it | Any site that can hold a service binding | Astro sites on Workers with the Cloudflare adapter |
 
 Standalone stays and stays the default (section 10). Embedded mode reverses the 2026-12-04 decision "Service Binding from the business site Worker" for the sites that choose it, which is why it is owner question Q1.
@@ -78,7 +78,7 @@ How E5 builds it (`scripts/release.ts`): esbuild, already installed with Wrangle
 What is left out, at build time, not by a runtime switch:
 
 - the `/spike` and `/test` routes, `FakeCore`, the spike's `PluginHost`, `ApprovalWorkflow`, `CoreApi` and `DenyAllGateway`. They exist for this repo's tests. Leaving them out of the bundle is stronger than today's `SPIKE_ROUTES` gate, because no var on the site's Worker can turn them on;
-- `snippets/site-forward.ts` and the `PublicSite` entrypoint (standalone only).
+- the `Hooks` entrypoint (standalone only: an embedded site calls `callInbound` in-process).
 
 `config/required.json` is the single list that `add`, `sync` and `check` read. It is generated from the same source as this repo's `wrangler.jsonc`, minus the spike and test-only entries (`PLUGIN_HOST`, `FAKE_CORE`, `APPROVAL` and their classes), so the two cannot drift (`scripts/release.test.ts` maps it back and compares). In-Worker names carry `OS_`; account-wide names are templates on the #124 instance: `{instance}-db`, `{instance}-approval-ticket` and `{ratelimit+N}` (the instance's rate-limit base plus N). It carries both Durable Object forms, `exports` and `migrations` (tag `opensignoff-1`), for `add` to pick the site's one, and the list of classes `worker/classes.js` exports.
 
@@ -291,8 +291,8 @@ Shell on the app host: the shell is built with Astro `base: "/_os/app/"`, so its
 ### 5.2 What replaces `PUBLIC_ORIGIN` and the service binding
 
 - `PUBLIC_ORIGIN` becomes `OS_PUBLIC_ORIGIN`, set in the site's `wrangler.jsonc`. It plays the same role: the origin in every page CSP and every page URL, fail closed when unset or not `https:`. The kernel still never reads the public origin from `Host`.
-- The service binding and `snippets/site-forward.ts` are not needed: the site's own handler is a function call.
-- The `PublicSite` entrypoint's guard (a separate code path that has no `/api`) is replaced by two separate Hono apps chosen by host before any path is read. The public app is today's `servePublic` unchanged, mounted at `/_os/m/*`, `/_os/f/*`, `/_os/u/*` and `/_os/p/*` only (the site's paths never enter it, so a site error stays the site's). The admin app is the kernel API, `/mcp` and the shell, built afresh: not today's default app, which also carries the test-gated `/test` and `/spike` routes and an error handler that answers with the error's text. A route-table test per host (like `PUBLIC_ROUTES` and `API_ROUTES` today) sends every method to every path on each of the three host kinds and checks the table above, including `/api/me` and `/mcp` as `404` on the public host when the site has no such path (they are the site's paths there and never reach the kernel, so a site that serves its own `/api` keeps it) and `/` as the shell only on the app host.
+- No service binding is needed: the site's own handler is a function call.
+- Issue #374: the standalone Worker now runs through the same dispatcher and host map (`HOST_MAP`, docs/kernel.md section 36), with no site and its own public host; the old forward (`PublicSite` and its snippet) is gone. Two separate Hono apps are chosen by host before any path is read. The public app is today's `servePublic` unchanged, mounted at `/_os/m/*`, `/_os/f/*`, `/_os/u/*` and `/_os/p/*` only (the site's paths never enter it, so a site error stays the site's). The admin app is the kernel API, `/mcp` and the shell, built afresh: not today's default app, which also carries the test-gated `/test` and `/spike` routes and an error handler that answers with the error's text. A route-table test per host (like `PUBLIC_ROUTES` and `API_ROUTES` today) sends every method to every path on each of the three host kinds and checks the table above, including `/api/me` and `/mcp` as `404` on the public host when the site has no such path (they are the site's paths there and never reach the kernel, so a site that serves its own `/api` keeps it) and `/` as the shell only on the app host.
 
 ### 5.3 Why the admin app needs its own hostname
 
@@ -429,7 +429,7 @@ Dropped for this mode: the refusal of any `routes` (embedded mode checks what th
 
 Nothing in standalone mode changes because of this design:
 
-- This repo's `wrangler.jsonc`, `worker/index.ts` with its `PublicSite` entrypoint, `npm run deploy`, `deploy.local.json` (with #124's `instance`), the snippet, and every check in docs/deploy.md section 3.
+- This repo's `wrangler.jsonc`, `worker/index.ts`, `npm run deploy`, `deploy.local.json` (with #124's `instance`), and every check in docs/deploy.md section 3. (Issue #374 later moved standalone onto the same dispatcher, with an app host and a public host of its own.)
 - Binding, secret and var names stay unprefixed (`DB`, `VAULT_KEY`, `PUBLIC_ORIGIN`). The `OS_` mapping lives only in the package's embedded entry, so the live deploy keeps its secrets and state.
 - The kernel's modules are shared. New kernel code (the host dispatcher, the env mapping, the schema guard) is used by both modes where it makes sense: the schema guard helps standalone too.
 - Standalone remains the mode for sites that are not Astro, not on Cloudflare, or whose owner wants the kernel's secrets out of reach of the site's code (R1).

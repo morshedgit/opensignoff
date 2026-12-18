@@ -61,10 +61,14 @@ describe("forms: its actions", () => {
     assert.equal(schema.status, 400);
   });
 
-  test("formPreview shows the form's address as a path, with no site origin", async () => {
+  test("formPreview shows the form's full address on the public host, and the embed snippet frames it from there (issue #374)", async () => {
     const p = await t.act("formPreview", { id: ids.good });
-    assert.match(p.html, /\/forms\/newsletter/);
-    assert.doesNotMatch(p.html, /https:\/\/example\.com/);
+    assert.match(p.html, /https:\/\/example\.com\/forms\/newsletter/);
+    // The snippet (HTML-escaped in the panel): the frame's full address,
+    // and messages to and from the public host's origin only.
+    assert.match(p.html, /&lt;iframe src=&quot;https:\/\/example\.com\/forms\/newsletter&quot;/);
+    assert.match(p.html, /var O=&quot;https:\/\/example\.com&quot;\|\|location\.origin/);
+    assert.doesNotMatch(p.html, /postMessage\(\{osFormTheme:t\(\)\},location\.origin\)/);
   });
 
   test("publishForm makes a page ticket; nothing is live until an Owner approves", async () => {
