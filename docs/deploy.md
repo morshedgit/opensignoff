@@ -122,7 +122,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
    # VAULT_KEY: 32 random bytes, base64. Not shown anywhere.
    node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put VAULT_KEY
 
-   # SETUP_TOKEN: you need it once, in step 6. It is printed once; copy it to your password manager.
+   # SETUP_TOKEN: needed in step 6, and kept for good: it is also the recovery key that resets an Owner's sign-in (section 9). It is printed once; copy it to your password manager and keep it safe.
    T=$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('base64url'))"); echo "SETUP_TOKEN: $T"; printf %s "$T" | npx wrangler secret put SETUP_TOKEN; unset T
    ```
 
@@ -328,7 +328,7 @@ Each provider's callback address is the app host's own, shown in the form and in
 4. Register, copy the Client ID, and generate a client secret.
 5. In the app: Settings, Sign-in, GitHub. Keep the short name `github`, paste the Client ID and the secret, and add it.
 
-GitHub is plain OAuth 2.0, so the preset reads the account's id from `https://api.github.com/user` and its confirmed emails from `https://api.github.com/user/emails` (scopes `read:user user:email`). A person whose confirmed GitHub email is the one you invited signs in straight away; anyone else links GitHub from their Profile once.
+GitHub is plain OAuth 2.0, so the preset reads the account's id from `https://api.github.com/user` and its confirmed emails from `https://api.github.com/user/emails` (scopes `read:user user:email`). The preset trusts GitHub's confirmed emails ("Trust this provider's confirmed emails" is on): someone who has already joined (with a password) and whose confirmed GitHub email is the email you added can sign in with GitHub without linking it first. A person you invite who has not joined yet opens their invite link and picks **Join with GitHub**; anyone can also link GitHub from their Profile.
 
 **A Google client.**
 
@@ -338,8 +338,8 @@ GitHub is plain OAuth 2.0, so the preset reads the account's id from `https://ap
 4. Create, then copy the Client ID and the client secret.
 5. In the app: Settings, Sign-in, Google. Keep the short name `google`, paste both, and add it.
 
-Google is OpenID Connect (issuer `https://accounts.google.com`) and says whether an email is confirmed, so invited people whose Google email is the one you invited sign in straight away.
+Google is OpenID Connect (issuer `https://accounts.google.com`) and says whether an email is confirmed. The preset trusts it, so someone who has joined and whose Google email is the one you added can sign in with Google without linking it first; a person who has not joined yet picks **Join with Google** on their invite link.
 
-**Microsoft** (Entra ID): App registrations, New registration, platform Web, redirect URI `https://app.example.com/api/signin/microsoft/callback`; make a client secret under Certificates and secrets. In the preset, replace `TENANT-ID` in the issuer with the Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so each person links their Microsoft account from their Profile once.
+**Microsoft** (Entra ID): App registrations, New registration, platform Web, redirect URI `https://app.example.com/api/signin/microsoft/callback`; make a client secret under Certificates and secrets. In the preset, replace `TENANT-ID` in the issuer with the Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so the preset does not trust its emails: people pick **Join with Microsoft** on their invite link, or link Microsoft from their Profile once.
 
-**After adding one.** Sign out and check the sign-in page shows its button. Turn off "Allow password sign-in" only after every Owner has linked a provider from their Profile; the app refuses it before that. If an Owner loses their provider account: "Recover with the setup token" on the sign-in page, with `SETUP_TOKEN`, sets a new password (which turns password sign-in back on) or links another account.
+**After adding one.** Sign out and check the sign-in page shows its button. Turn off "Allow password sign-in" only after every Owner has linked a provider from their Profile; the app refuses it before that, and before turning it off it lists everyone else who has no linked provider: they are invited again (their sessions and MCP tokens end) and join with a provider through a new invite code from the Team page. Changing a provider's kind, an address or an account field ends every link to it and needs the client secret again. If an Owner loses their provider account: "Recover with the setup token" on the sign-in page, with `SETUP_TOKEN`, sets a new password (which turns password sign-in back on and removes that Owner's provider links) or links another account; either way that Owner's other sessions end, and the other Owners get a notification and an Activity line. If nobody expected a recovery, change `SETUP_TOKEN`.
