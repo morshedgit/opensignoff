@@ -12,8 +12,8 @@ import testRoutes from "./kernel/test-routes.ts";
 import kernelApi from "./kernel/api.ts";
 import { serveMcp } from "./kernel/mcp.ts";
 import { servePublic } from "./kernel/public-site.ts";
-import { bareHost, createDispatcher, hostsOf } from "./kernel/host-dispatch.ts";
-import { callInbound, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
+import { createDispatcher, hostKind, hostsOf } from "./kernel/host-dispatch.ts";
+import { callInboundFromSiteWorker, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
 import type { JsonValue } from "../contract/v0/types.ts";
 
 // Kernel classes for issue #3. They must be exported from the main module so
@@ -84,17 +84,18 @@ export class DenyAllGateway extends WorkerEntrypoint<Env> {
 // without a key. Only the caller declares the binding; this Worker registers
 // nothing:
 //
-//   "services": [{ "binding": "HOOKS", "service": "opensignoff", "entrypoint": "Hooks" }]
+//   "services": [{ "binding": "HOOKS", "service": "<this Worker's name>", "entrypoint": "Hooks" }]
 //   const r = await env.HOOKS.call("site-hooks", "/contact-form", { email }, { request, idempotencyKey });
 //
 // A thin wrapper over callInbound (issue #361): the same admission, the
-// same per-visitor limits (from options.request) and the same answers.
+// same per-visitor limits (from options.request) and the same answers; only
+// the plugin log says "via site-worker" instead of "via same-deploy".
 // Trust comes only from holding the binding, which only a Worker in this
 // account can declare. It has no method but `call`.
 // ---------------------------------------------------------------------------
 export class Hooks extends WorkerEntrypoint<Env> {
   call(plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer> {
-    return callInbound(this.env, plugin, path, body, options);
+    return callInboundFromSiteWorker(this.env, plugin, path, body, options);
   }
 }
 
@@ -316,8 +317,11 @@ app.onError((err, c) => c.json({ error: err instanceof Error ? `${err.name}: ${e
 // public host (PUBLIC_ORIGIN) serves pages, forms, hooks, files and email
 // links; any other host, and the other family on each host, is 404.
 const apiApp = new Hono<{ Bindings: KernelEnv }>().route("/api", kernelApi);
+const standaloneHosts = (env: Env) => hostsOf({ appHost: env.APP_HOST, publicOrigin: env.PUBLIC_ORIGIN });
+// Exported only for /test/public-loopback (kernel/test-routes.ts), which
+// sends one request through this dispatcher in-process with a test's env.
 export const standalone = createDispatcher<Env, KernelEnv>({
-  hosts: (env) => hostsOf({ appHost: env.APP_HOST, publicOrigin: env.PUBLIC_ORIGIN }),
+  hosts: standaloneHosts,
   kernelEnv: (env) => env,
   kernel: {
     api: (request, env, ctx) => apiApp.fetch(request, env, ctx),
@@ -327,7 +331,8 @@ export const standalone = createDispatcher<Env, KernelEnv>({
   },
 });
 
-// The test-gated /spike and /test routes, on the app host only.
+// The test-gated /spike and /test routes, on the app host only (read
+// through the host map's hostKind, as every other host decision is).
 const TEST_PATH = /^\/(?:spike|test)(?:\/|$)/;
 
 // Cron Triggers (wrangler.jsonc) call this every minute; the kernel's work is
@@ -335,7 +340,7 @@ const TEST_PATH = /^\/(?:spike|test)(?:\/|$)/;
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> {
     const url = new URL(request.url);
-    if (testMode(env) && TEST_PATH.test(url.pathname) && url.hostname === bareHost(env.APP_HOST)) return app.fetch(request, env, ctx);
+    if (testMode(env) && TEST_PATH.test(url.pathname) && hostKind(url, standaloneHosts(env)) === "app") return app.fetch(request, env, ctx);
     return standalone.fetch(request, env, ctx);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {

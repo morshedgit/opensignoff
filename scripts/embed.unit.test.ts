@@ -15,6 +15,7 @@ import {
   FOLD_PASSES,
   foldPath,
   foldPathCounted,
+  hostsOf,
   KERNEL_CRON,
   NOT_FOUND_TEXT,
   PUBLIC_HOST_ROUTES,
@@ -23,7 +24,7 @@ import {
   type LocalHosts,
   withLocalOrigin,
 } from "../worker/kernel/host-dispatch.ts";
-import { EMBED_PREFIX, embeddedKernelEnv, KERNEL_ENV_NAMES, TEST_ENV_NAMES } from "../worker/kernel/env.ts";
+import { appOrigin, appUrl, EMBED_PREFIX, embeddedKernelEnv, KERNEL_ENV_NAMES, publicOrigin, publicUrl, siteOrigin, TEST_ENV_NAMES } from "../worker/kernel/env.ts";
 import { PUBLIC_ROUTES } from "../worker/kernel/public-routes.ts";
 
 const UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -618,5 +619,42 @@ describe("the OS_ env mapping", () => {
     // Every one of them maps the env.
     const src = readFileSync(new URL("../worker/embed-classes.ts", import.meta.url), "utf8");
     assert.equal(src.match(/super\(ctx, embeddedKernelEnv\(env\)\);/g)?.length, embedded.length);
+  });
+});
+
+describe("links on each host (issue #374)", () => {
+  test("publicOrigin is exactly as strict as the host map's reading of the public origin", () => {
+    assert.equal(publicOrigin({ PUBLIC_ORIGIN: "https://go.example.com" }), "https://go.example.com");
+    assert.equal(publicOrigin({ PUBLIC_ORIGIN: " https://go.example.com/ " }), "https://go.example.com");
+    assert.equal(publicOrigin({ PUBLIC_ORIGIN: "http://go.localhost:8787" }), "http://go.localhost:8787");
+    for (const bad of ["http://go.example.com", "https://go.example.com/x", "https://go.example.com?x", "https://user@go.example.com", "https://*.example.com", "https://go.example.com.", "go.example.com", "", undefined]) {
+      assert.equal(publicOrigin({ PUBLIC_ORIGIN: bad }), null, String(bad));
+      assert.equal(hostsOf({ publicOrigin: bad }).public.length, 0, String(bad));
+    }
+  });
+
+  test("publicUrl: a path that starts with one /; null for //, no leading /, or no public origin", () => {
+    const env = { PUBLIC_ORIGIN: "https://go.example.com" };
+    assert.equal(publicUrl(env, "/forms/newsletter"), "https://go.example.com/forms/newsletter");
+    assert.equal(publicUrl(env, "//evil.example/x"), null);
+    assert.equal(publicUrl(env, "forms/newsletter"), null);
+    assert.equal(publicUrl({}, "/forms/newsletter"), null);
+  });
+
+  test("appOrigin and appUrl: https on the app host, http for localhost; the request's own origin (its port) when it is on the app host", () => {
+    assert.equal(appOrigin({ APP_HOST: "crm.example.com" }), "https://crm.example.com");
+    assert.equal(appUrl({ APP_HOST: "crm.example.com" }, "/api/auth/callback"), "https://crm.example.com/api/auth/callback");
+    assert.equal(appOrigin({ APP_HOST: "localhost" }), "http://localhost");
+    assert.equal(appOrigin({ APP_HOST: "127.0.0.1" }), "http://127.0.0.1");
+    assert.equal(appUrl({ APP_HOST: "localhost" }, "/x", "http://localhost:8787/api/me"), "http://localhost:8787/x");
+    assert.equal(appUrl({ APP_HOST: "127.0.0.1" }, "/x", new Request("http://127.0.0.1:61234/mcp")), "http://127.0.0.1:61234/x");
+    assert.equal(appUrl({ APP_HOST: "crm.example.com" }, "/x", new URL("https://go.example.com:444/y")), "https://crm.example.com/x", "another host's request never sets the origin");
+    assert.equal(appUrl({ APP_HOST: "crm.example.com" }, "//evil.example"), null);
+    for (const bad of [undefined, "", "crm.example.com:8443", "https://crm.example.com", "*.example.com"]) assert.equal(appOrigin({ APP_HOST: bad }), null, String(bad));
+  });
+
+  test("siteOrigin: https:// and a bare host only", () => {
+    assert.equal(siteOrigin("https://example.com"), "https://example.com");
+    for (const bad of ["https://*.example.com", "https://example.com;", "https://example.com/", "https://example.com:8443", "http://example.com", "https://Example.com", "*", "'self'"]) assert.equal(siteOrigin(bad), null, bad);
   });
 });

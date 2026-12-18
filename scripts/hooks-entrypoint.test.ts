@@ -16,7 +16,7 @@ import { after, before, describe, test } from "node:test";
 import { unstable_startWorker } from "wrangler";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { bundle } from "./kit.ts";
+import { api, bundle } from "./kit.ts";
 
 const NAME = `opensignoff-hooks-test-${process.pid}`;
 const registry = mkdtempSync(join(tmpdir(), "opensignoff-registry-"));
@@ -52,7 +52,8 @@ export default {
       return { status: 201, body: { got: req, origin: ctx.origin } };
     },
     runs(_input: any, ctx: any) {
-      return { n: ctx.sql.exec("SELECT count(*) AS n FROM runs").toArray()[0].n };
+      const links = ["/forms/newsletter", "//evil.example", "forms/newsletter", "", null, 5].map((p) => ctx.publicUrl(p));
+      return { n: ctx.sql.exec("SELECT count(*) AS n FROM runs").toArray()[0].n, links };
     },
   },
 };
@@ -155,6 +156,24 @@ describe("the Hooks entrypoint (issue #374)", () => {
     const other = await viaHooks({ plugin: own, path: "/v", visitor: b });
     assert.equal(other.status, 201, "another visitor still gets in");
     assert.notEqual(other.body.got.client, first.body.got.client);
+  });
+
+  test("the plugin log tells a call through the binding (via site-worker) from one in the same deploy (via same-deploy)", async () => {
+    await viaHooks({ plugin: name, path: "/logged-binding", body: { a: 1 } });
+    await viaCallInbound({ plugin: name, path: "/logged-direct", body: { a: 1 } });
+    const A = api(k);
+    const owner = await A.setup();
+    const log = (await A.get(`/plugins/${name}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
+    const binding = log.find((l) => l.kind === "inbound.call" && l.data.path === "/logged-binding");
+    const direct = log.find((l) => l.kind === "inbound.call" && l.data.path === "/logged-direct");
+    assert.equal(binding?.data.via, "site-worker", JSON.stringify(log));
+    assert.match(binding!.message, /your site's Worker through the Hooks binding/);
+    assert.equal(direct?.data.via, "same-deploy", JSON.stringify(log));
+  });
+
+  test("ctx.publicUrl: a path on the public host; null for //, a path without its leading /, or no string (issue #374)", async () => {
+    const r = (await k.post(`/test/plugins/${name}/actions/runs`, { input: {} })).body.result;
+    assert.deepEqual(r.links, ["https://go.example.com/forms/newsletter", null, null, null, null, null]);
   });
 
   test("the binding offers nothing but call: no fetch", async () => {

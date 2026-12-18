@@ -368,6 +368,17 @@ describe("site-hooks: an off hook", () => {
 });
 
 describe("site-hooks: the screens", () => {
+  test("a hook's screen shows its full address on the public host, the example call from there and the Hooks binding snippet (issue #374)", async () => {
+    const html = (await t.act("hookView", { id: ids.download })).html as string;
+    assert.match(panelOf(html, "Endpoint address"), /<pre>https:\/\/example\.com\/_os\/h\/site-hooks\/download-request<\/pre>/);
+    assert.doesNotMatch(panelOf(html, "Endpoint address"), /go\.example\.com|Replace/, "no placeholder when the workspace has a public address");
+    assert.match(panelOf(html, "Example call"), /curl -X POST https:\/\/example\.com\/_os\/h\/site-hooks\/download-request/);
+    const binding = panelOf(html, "Example call");
+    assert.match(binding, /&quot;binding&quot;: &quot;HOOKS&quot;, &quot;service&quot;: &quot;&lt;opensignoff Worker&gt;&quot;, &quot;entrypoint&quot;: &quot;Hooks&quot;/);
+    assert.match(binding, /Another name binds another workspace/);
+    assert.match(binding, /env\.HOOKS\.call\(&quot;site-hooks&quot;, &quot;\/download-request&quot;/);
+  });
+
   test("a hook's screen opens on plain words and the last 7 days, with every technical detail folded", async () => {
     const v = await t.act("hookView", { id: ids.download });
     const html: string = v.html;
