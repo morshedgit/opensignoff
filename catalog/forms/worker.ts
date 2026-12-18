@@ -15,8 +15,9 @@
 //   serves the page.
 // - Posts on its own pages (form.sent, which the publisher gets with
 //   gate.publish alone) are counted by path and time only, never by contact.
-// - Addresses are shown as paths on the business site (/forms/<address>):
-//   the plugin does not need to know the site's domain.
+// - Addresses are shown in full on the public host (ctx.publicUrl, issue
+//   #374, such as https://go.example.com/forms/<address>), and the embed
+//   snippet frames the form from there.
 import type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.publish" | "events.subscribe";

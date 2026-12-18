@@ -1228,7 +1228,10 @@ const signedFile = async (c: C): Promise<Response | null> => {
   const id = c.req.param("id")!;
   if (!(await fileUrlSignatureValid(c.env, id, exp ?? "", sig ?? ""))) return apiError(403, "file.signature", "This file link is not valid or has expired.");
   const f = await getFile(c.env, id);
-  if (!f || !RASTER_TYPES.includes(f.contentType)) return null;
+  // Issue #374: a signed address never goes on to the session check, so a
+  // page on another host of this site (which fetchSiteProblem lets through
+  // for signed addresses only) can never get a file served with the cookie.
+  if (!f || !RASTER_TYPES.includes(f.contentType)) return apiError(404, "file.unknown", "No such file.");
   // No CORS header (docs/embed.md section 5.3): a frame shows the image but
   // cannot read its pixels. An editor gets the bytes from the app over the
   // channel instead (opensignoff.readFile, issue #297).

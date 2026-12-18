@@ -1,6 +1,6 @@
 # Public pages and forms
 
-Two of the gate's three verbs face the public: **publish** (a plugin's page on the business site, served exactly as approved) and **receive** (a visitor's form post on that page). The third, **send**, is in docs/kernel.md section 21.
+Two of the gate's three verbs face the public: **publish** (a plugin's page on the public host, served exactly as approved) and **receive** (a visitor's form post on that page). The third, **send**, is in docs/kernel.md section 21.
 
 A plugin writes the page: its own HTML, CSS and scripts. The kernel freezes the whole document, an Owner approves it, and the public router serves that exact document. No plugin code runs on a public request.
 
@@ -17,7 +17,7 @@ Tests: `scripts/public-site.test.ts`, `scripts/slim-core.test.ts` (a page plugin
 
 ## 1. In short
 
-- A plugin with `gate.publish` calls `GATE.publish({ path, title, html, css?, form? })`. The card shows the whole page in a sandboxed frame. After an Owner's yes the page is live at `path` on the business site.
+- A plugin with `gate.publish` calls `GATE.publish({ path, title, html, css?, form? })`. The card shows the whole page in a sandboxed frame. After an Owner's yes the page is live at `path` on the public host.
 - A form on the page posts to `/_os/f<path>`. The kernel checks it, finds or makes the contact, records consent if the box was ticked, applies the page's keep rules, keeps the raw visit on the contact's timeline, and sends `form.sent` to the plugin that published the page and to every plugin holding `forms.read` (issue #276).
 - A plugin reacts in its `form.sent` handler. To email the visitor, it sends an item of an automation kind (`approval: { on: { event: "form.sent", filter } }`, docs/store.md section 9), approved once with its trigger (this page's path), to the contact of that post. Keep pages and automations in separate plugins: a pages plugin publishes, an automations plugin subscribes and names its trigger, and either can be replaced without the other.
 
@@ -62,7 +62,7 @@ The public router does not trust its caller: it drops `Cookie` and `Authorizatio
 
 ## 4. Page content
 
-A published page is the plugin's own document, scripts included. It is not sanitized: the Owner approves the exact document, and it is served only on the business site, never on the app's origin, so its scripts cannot reach the app, a session or the API.
+A published page is the plugin's own document, scripts included. It is not sanitized: the Owner approves the exact document, and it is served only on the public host, never on the app's origin, so its scripts cannot reach the app, a session or the API.
 
 Every page answer carries:
 
