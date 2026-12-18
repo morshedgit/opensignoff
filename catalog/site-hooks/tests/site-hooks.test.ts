@@ -317,15 +317,15 @@ describe("site-hooks: a call without a key", () => {
   });
 });
 
-// Issue #361: the site's own server code in the same deploy, in-process
-// through callInbound, without a key.
+// Issue #361: an in-process call through callInbound, without a key (the
+// Hooks entrypoint wraps it).
 async function sameSite(path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}): Promise<{ status: number; body: any }> {
-  const r = await t.k.post("/test/inbound/same-deploy", { plugin: "site-hooks", path, body, options, embedded: true });
+  const r = await t.k.post("/test/inbound/same-deploy", { plugin: "site-hooks", path, body, options });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 }
 
-describe("site-hooks: a call from the site's own code in the same deploy", () => {
+describe("site-hooks: an in-process call without a key", () => {
   test("needs no key, gets the receipt as a key call does, and the receipt's status", async () => {
     const r = await sameSite("/download-request", { your_email: "same-site@example.com", name: "Sam Example", newsletter: "on" }, { idempotencyKey: "same-site-1" });
     assert.equal(r.status, 200, JSON.stringify(r));
@@ -387,18 +387,17 @@ describe("site-hooks: the screens", () => {
     assert.match(html, /Automations in the Automations plugin can start each time someone sends <em>Download request<\/em>\. Or start them when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
     assert.match(panelOf(html, "Event for automations"), /emailTyped is false and the kernel sends no email because of it/);
     // Issue #361: the three kinds of caller, in plain words.
-    assert.match(html, /Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes\. Visitors&#39; browsers cannot: this hook takes calls from servers only\./);
+    assert.match(html, /Who can send to it: your site&#39;s own Worker, through a binding in the same Cloudflare account, with no key; another server, with a key an Owner makes\. Visitors&#39; browsers cannot: this hook takes calls from servers only\./);
     const signup = (await t.act("hookView", { id: ids.signup })).html as string;
     assert.match(signup, /with a key an Owner makes; and visitors&#39; browsers, without a key, only on the websites listed for this hook\. Each form on your site must carry a one-time pass that opensignoff gives the page, and a hidden field left empty/);
-    // Issue #368: the bot check, folded, with both ways to get a token.
+    // Issue #368: the bot check, folded, with how to get a token.
     assert.match(panelOf(signup, "Keys and allowed websites"), /Bot check/);
-    assert.match(panelOf(signup, "Example call"), /inboundFormToken\(env, &quot;site-hooks&quot;, &quot;\/tool-signup&quot;\)/);
     assert.match(panelOf(signup, "Example call"), /\/_os\/h\/_token\/site-hooks\/tool-signup/);
     assert.match(panelOf(signup, "Example call"), /name=&quot;_os_hp&quot;/);
     assert.doesNotMatch(panelOf(html, "Keys and allowed websites"), /Bot check/);
     for (const word of ["_os_t", "inboundFormToken"]) assert.ok(!signup.slice(0, signup.indexOf("<details")).includes(word), word);
-    assert.match(panelOf(html, "Keys and allowed websites"), /Same site/);
-    assert.match(panelOf(html, "Example call"), /callInbound\(env, &quot;site-hooks&quot;, &quot;\/download-request&quot;/);
+    assert.match(panelOf(html, "Keys and allowed websites"), /Site Worker/);
+    assert.doesNotMatch(html, /opensignoff\/worker|callInbound|inboundFormToken/);
     assert.doesNotMatch(html, /listening for/);
     assert.doesNotMatch(html, /consentChannel|consentPurpose/);
     assert.match(html, /class="state live"><i><\/i>Live/);

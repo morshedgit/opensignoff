@@ -1393,7 +1393,7 @@ const signedFile = async (c: C): Promise<Response | null> => {
   // page on another host of this site (which fetchSiteProblem lets through
   // for signed addresses only) can never get a file served with the cookie.
   if (!f || !RASTER_TYPES.includes(f.contentType)) return apiError(404, "file.unknown", "No such file.");
-  // No CORS header (docs/embed.md section 5.3): a frame shows the image but
+  // No CORS header: a frame shows the image but
   // cannot read its pixels. An editor gets the bytes from the app over the
   // channel instead (opensignoff.readFile, issue #297).
   return serveFile(c, id);

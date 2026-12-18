@@ -1,6 +1,3 @@
-# Icons are copied into the release package byte for byte (issue #216): LF on every platform.
-*.svg text eol=lf
-
 # Catalog bundles are data the kernel hashes and compares with installed plugins (issue #343): LF on every platform.
 catalog/** text eol=lf
 catalog/**/*.png binary

@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { Bundle } from "../../contract/v0/validate.ts";
 import { approvalQueue, decideApproval } from "./approvals.ts";
-import { EMBED_PREFIX, errorMessage, KERNEL_ENV_NAMES, plugins, publicOrigin, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
@@ -32,7 +32,6 @@ import { loadEvent } from "./events.ts";
 import { startFlowsFor } from "./flows.ts";
 import { notifyTeamFor } from "./internal.ts";
 import { tidyActivity } from "./activity.ts";
-import { callInbound as embeddedCallInbound, inboundFormToken as embeddedFormToken, opensignoff } from "../embed.ts";
 import { callInbound as kernelCallInbound, inboundFormToken, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
@@ -577,56 +576,22 @@ app.get("/forms/consents", async (c) => {
   return c.json({ consents: (await db.prepare("SELECT * FROM consents WHERE contact_id = ? ORDER BY given_at").bind(c.req.query("contactId") ?? "").all()).results });
 });
 
-// Issue #130: one request through the embedded-mode dispatcher
-// (worker/embed.ts) with the real kernel, a stand-in site and a stand-in
-// ASSETS binding, on any URL (host) given here. The site's env is this
-// Worker's kernel bindings under their OS_ names (issue #131) plus the hosts;
-// none of the plain names, so the kernel only works if the dispatcher maps
-// them. Answers what came back and what the stand-ins saw.
-app.post("/embed", async (c) => {
-  const { url, method = "GET", headers = {}, body, siteStatus = 200 } = await c.req.json<{ url: string; method?: string; headers?: Record<string, string>; body?: string; siteStatus?: number }>();
-  type Seen = { path: string; method: string; cookie: string | null; authorization: string | null };
-  const seen = (r: Request): Seen => ({ path: new URL(r.url).pathname, method: r.method, cookie: r.headers.get("cookie"), authorization: r.headers.get("authorization") });
-  const site: Seen[] = [];
-  const assets: Seen[] = [];
-  const prefixed: Record<string, unknown> = {};
-  for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) prefixed[EMBED_PREFIX + name] = c.env[name];
-  const env = {
-    ...prefixed,
-    OS_APP_HOST: "app.example.com",
-    OS_PUBLIC_ORIGIN: "https://example.com",
-    ASSETS: { fetch: async (r: Request) => (assets.push(seen(r)), new Response("shell file", { headers: { "content-type": "text/html" } })) } as unknown as Fetcher,
-  };
-  const os = opensignoff<typeof env>({ site: (r) => (site.push(seen(r)), new Response("site page", { status: siteStatus })) });
-  const res = await os.fetch(new Request(url, { method, headers, body }), env, c.executionCtx as unknown as ExecutionContext);
-  return c.json({ status: res.status, headers: [...res.headers], body: method === "HEAD" ? "" : await res.text(), site, assets });
-});
-
-// Issue #361: a call from code in the same deploy, as the site's own code
-// makes it. `embedded`: through opensignoff/worker's callInbound with the
-// site's OS_ env (the test switches are never mapped there); otherwise the
-// kernel's callInbound with this Worker's env, test limits included.
-// `visitor` makes the visitor's request the site passes as options.request.
+// Issue #361: an in-process call through the kernel's callInbound with this
+// Worker's env, test limits included (the Hooks entrypoint wraps the same
+// call). `visitor` makes the visitor's request passed as options.request.
 app.post("/inbound/same-deploy", async (c) => {
-  const { plugin, path, body, options: sent, embedded, visitor } = await c.req.json<{ plugin: string; path: string; body?: JsonValue; options?: Omit<CallInboundOptions, "request">; embedded?: boolean; visitor?: string }>();
+  const { plugin, path, body, options: sent, visitor } = await c.req.json<{ plugin: string; path: string; body?: JsonValue; options?: Omit<CallInboundOptions, "request">; visitor?: string }>();
   // `visitor`: the address of the visitor whose request the site answers.
   const options: CallInboundOptions = { ...sent, ...(visitor !== undefined ? { request: new Request("https://example.com/contact", { method: "POST", headers: { "cf-connecting-ip": visitor } }) } : {}) };
-  if (!embedded) return c.json(await kernelCallInbound(c.env, plugin, path, body, options));
-  const env: Record<string, unknown> = { OS_APP_HOST: "app.example.com", OS_PUBLIC_ORIGIN: "https://example.com" };
-  for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) env[EMBED_PREFIX + name] = c.env[name];
-  return c.json(await embeddedCallInbound(env, plugin, path, body, options));
+  return c.json(await kernelCallInbound(c.env, plugin, path, body, options));
 });
 
 // Issue #368: a token for a call without a key. `at`: made then (a test
-// back-dates it rather than wait 3 seconds); `embedded`: through
-// opensignoff/worker's inboundFormToken with the site's OS_ env.
+// back-dates it rather than wait 3 seconds).
 app.post("/inbound/token", async (c) => {
-  const { plugin, path, at, embedded } = await c.req.json<{ plugin: string; path: string; at?: number; embedded?: boolean }>();
+  const { plugin, path, at } = await c.req.json<{ plugin: string; path: string; at?: number }>();
   try {
-    if (!embedded) return c.json({ token: await inboundFormToken(c.env, plugin, path, at ?? Date.now()) });
-    const env: Record<string, unknown> = { OS_APP_HOST: "app.example.com", OS_PUBLIC_ORIGIN: "https://example.com" };
-    for (const name of KERNEL_ENV_NAMES) if (c.env[name] !== undefined) env[EMBED_PREFIX + name] = c.env[name];
-    return c.json({ token: await embeddedFormToken(env, plugin, path) });
+    return c.json({ token: await inboundFormToken(c.env, plugin, path, at ?? Date.now()) });
   } catch (err) {
     return c.json({ error: errorMessage(err) }, 400);
   }

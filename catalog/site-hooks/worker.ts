@@ -14,10 +14,11 @@
 // - A call with a key gets a receipt (receiptId, contactId, consent); a call
 //   without a key only { ok } or an error code, never whether the person was
 //   already known. GET /receipts/<id>, with a key, gives a receipt's status.
-// - 1.2 (issue #361): the site's own server code in the same deploy calls
-//   the hook in-process with callInbound, without a key. The kernel hands it
-//   in as a key call (auth.kind "key"), so it gets the receipt; the hook
-//   needs no change, only its screen and README name the three callers.
+// - 1.2 (issue #361): a call in-process, without a key, reaches the hook as
+//   a key call (auth.kind "key"), so it gets the receipt; the hook needs no
+//   change, only its screen and README name the three callers.
+// - 1.5 (issue #385): that caller is a site Worker through the Hooks
+//   binding; the screen and README no longer show opensignoff/worker.
 // - 1.3 (issue #368): a call from a browser, without a key, reaches the hook
 //   only with the core's one-time token and an empty honeypot; the kernel
 //   checks both and takes them out first. Only the screen and the README
@@ -349,7 +350,7 @@ function callers(h: Hook): string {
       : "visitors' browsers, without a key, only on the websites an Owner listed for Site hooks"
     : null;
   return (
-    "Who can send to it: your site itself, from its own server code when opensignoff is installed in the same site, with no key; another server, with a key an Owner makes" +
+    "Who can send to it: your site's own Worker, through a binding in the same Cloudflare account, with no key; another server, with a key an Owner makes" +
     (browsers
       ? `; and ${browsers}. Each form on your site must carry a one-time pass that opensignoff gives the page, and a hidden field left empty, so automated sign-ups are turned away before the hook runs.`
       : ". Visitors' browsers cannot: this hook takes calls from servers only.")
@@ -357,18 +358,17 @@ function callers(h: Hook): string {
 }
 
 // Issue #368: what a page's form must carry for a call without a key: the
-// core's one-time token (_os_t) and the empty honeypot (_os_hp). A page
-// served by the site's own code gets the token from inboundFormToken; a
-// static page fetches it from the core when it loads.
+// core's one-time token (_os_t) and the empty honeypot (_os_hp). The page
+// fetches the token from the core when the visitor first uses the form.
 function browserCall(h: Hook, extra: string, origin: string): string {
   const path = `/${h.slug || "your-address"}`;
   const url = `${origin}${BASE}${h.slug || "your-address"}`;
   const answer = `// Answers {"ok":true${extra}}, or {"error":"..."} with a 4xx status:\n// token.missing, token.too_fast (sent within 3 seconds), token.used (send again\n// with a new token), token.expired (after 2 hours), token.honeypot.${h.message ? "\n// Show message as text (element.textContent = answer.message), never as HTML." : ""}`;
   return (
     `// Every call from a browser carries a one-time token from opensignoff in the\n// field _os_t, and the hidden field _os_hp left empty (bots fill it in).\n\n` +
-    `// 1. A page your site's own server code renders (opensignoff in the same site):\nimport { inboundFormToken } from "opensignoff/worker";\nconst token = await inboundFormToken(env, "site-hooks", "${path}");\n// In the form:\n// <input type="hidden" name="_os_t" value="{token}">\n// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\n\n` +
-    `// 2. A static page: get a token when the visitor first focuses the form,\n// not on every page load.\nlet token;\nform.addEventListener("focusin", () => {\n  token = fetch("${origin}/_os/h/_token/site-hooks${path}").then((r) => r.json()).then((j) => j.token);\n}, { once: true });\n\n` +
-    `// Then, when the visitor sends the form:\nconst body = new FormData(form); // holds _os_hp, and _os_t on a page of type 1\nbody.set("_os_t", await token); // on a page of type 2\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\n${answer}`
+    `// In the form:\n// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">\n\n` +
+    `// Get a token when the visitor first focuses the form, not on every page load.\nlet token;\nform.addEventListener("focusin", () => {\n  token = fetch("${origin}/_os/h/_token/site-hooks${path}").then((r) => r.json()).then((j) => j.token);\n}, { once: true });\n\n` +
+    `// Then, when the visitor sends the form:\nconst body = new FormData(form); // holds _os_hp\nbody.set("_os_t", await token);\nconst answer = await (await fetch("${url}", { method: "POST", body })).json();\n${answer}`
   );
 }
 
@@ -395,14 +395,6 @@ function exampleCall(h: Hook, origin: string): string {
   const extra = [h.message ? `"message":"..."` : "", h.redirect ? `"redirect":"${h.redirect}"` : "", h.download ? `"download":{"url":"${origin}/_os/s/...","expiresAt":"...","name":"..."}` : ""].filter(Boolean).map((s) => `,${s}`).join("");
   if (h.publicCalls) return browserCall(h, extra, origin);
   return `curl -X POST ${url} \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: post-1" \\\n  -d '${JSON.stringify(sample)}'\n# Answers {"ok":true${extra},"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}${h.message ? "\n# Show message as text, never as HTML." : ""}\n# consent is recorded, not-given or not-recorded.\n# GET ${BASE}receipts/<receiptId> with the key gives its status.`;
-}
-
-// Issue #361: the site's own server code in the same deploy calls the hook
-// in-process, without a key.
-function sameSiteCall(h: Hook): string {
-  const sample: JsonObject = { [h.map.email]: "person@example.com", [h.map.name]: "Sam Example" };
-  if (h.consentText) sample[h.map.consent] = true;
-  return `// env: the Worker's own env, which an Astro page or endpoint imports\n// from the cloudflare:workers module.\nimport { callInbound } from "opensignoff/worker";\n\nconst r = await callInbound(env, "site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\n// request: the visitor's request your code is answering, so each visitor has their own limit.\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}\n// callInbound(env, "site-hooks", "/receipts/<receiptId>", undefined, { method: "GET" }) gives its status.`;
 }
 
 // Issue #374: a site with its own Worker in the same Cloudflare account
@@ -508,7 +500,7 @@ export default {
         fold(
           "Keys and allowed websites",
           pairs([
-            ["Same site", "Your site's own server code, when opensignoff is installed in the same site (embedded mode), calls <code>callInbound</code> from <code>opensignoff/worker</code>. No key: it never leaves the site, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],
+            ["Site Worker", "Your site's own Worker in the same Cloudflare account calls through a service binding to opensignoff's <code>Hooks</code> entrypoint (see Example call). No key: only a Worker in the account can declare the binding, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],
             ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],
             ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],
             ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],
@@ -535,7 +527,6 @@ export default {
         fold(
           "Example call",
           `<p>For a site developer.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre>${esc(exampleCall(h, origin ?? PLACEHOLDER_ORIGIN))}</pre>` +
-            `<p>From your site's own server code, when opensignoff is installed in the same site: no key, and the same answer as a call with a key.</p><pre>${esc(sameSiteCall(h))}</pre>` +
             `<p>From your site's own Worker in the same Cloudflare account, through a service binding: no key, and the same answer as a call with a key.</p><pre>${esc(bindingCall(h))}</pre>`,
         ),
       ].join("");

@@ -15,7 +15,5 @@ deploy.local.json
 jar
 cookies.txt
 *.cookies
-# The built package (npm run release, issue #132)
-dist-package/
 # The catalog as data for the Worker, written by scripts/catalog.ts (issue #343)
 worker/kernel/catalog-data.ts

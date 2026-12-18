@@ -1154,7 +1154,7 @@ export async function migrate(db: D1Database, migrations = KERNEL_MIGRATIONS): P
   await db.prepare("CREATE TABLE IF NOT EXISTS _kernel_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)").run();
   const applied = async () => new Set((await db.prepare("SELECT name FROM _kernel_migrations").all<{ name: string }>()).results.map((r) => r.name));
   const done = await applied();
-  // Issue #131 (docs/embed.md section 8): a recorded migration this code does
+  // Issue #131: a recorded migration this code does
   // not know means the database belongs to a newer kernel (the Worker was
   // rolled back; D1 was not). Stop before writing anything.
   const known = new Set(migrations.map((m) => m.name));

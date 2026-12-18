@@ -69,8 +69,8 @@ export { publicOrigin };
 // on the business site only. The headers keep it there: it cannot be framed
 // by another site, sends no referrer, and asks for no camera, microphone,
 // place or payment.
-// Issue #374: standalone, the main website (SITE_ORIGINS) may frame them
-// too, so a form can be embedded there.
+// Issue #374: the main website (SITE_ORIGINS) may frame them too, so a form
+// can be embedded there.
 export function pageHeaders(env: Pick<KernelEnv, "SITE_ORIGINS"> = {}): Record<string, string> {
   return {
     "content-type": "text/html; charset=utf-8",

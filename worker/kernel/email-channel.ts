@@ -1,5 +1,5 @@
 // The email channel: Cloudflare Email Service, the `send_email` binding
-// (EMAIL standalone, OS_EMAIL embedded), behind OutboundChannel.
+// EMAIL, behind OutboundChannel.
 // docs/kernel.md describes it.
 //
 // - The binding is the whole switch: without it, outboundChannel() has no

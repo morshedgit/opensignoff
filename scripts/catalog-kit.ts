@@ -1,6 +1,6 @@
 // The kit a catalog plugin's own tests use (catalog/<name>/tests/*.test.ts,
 // issue #343, docs/catalog.md). It is scripts/plugin-test-kit.ts with the
-// bundle read from catalog/<name>/ the way the release reads it
+// bundle read from catalog/<name>/ the way the Worker reads it
 // (scripts/catalog.ts), plus the catalog's own paths: the install an Owner
 // asks for on the Catalog tab, approved in the inbox, and a preview over MCP
 // as an AI client makes one. A catalog plugin is tested through the same

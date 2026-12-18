@@ -6,7 +6,7 @@ import { defineConfig } from "astro/config";
 // hand-written Worker (worker/index.ts) serves them through the ASSETS
 // binding (wrangler.jsonc, run_worker_first), on the app host only (the host
 // map, worker/kernel/host-dispatch.ts), with the shell's security headers
-// set in code. The embedded release builds the same base (scripts/release.ts).
+// set in code.
 // No Vite plugins and no adapter.
 export default defineConfig({
   output: "static",

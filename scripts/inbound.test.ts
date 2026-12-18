@@ -537,15 +537,15 @@ describe("bot protection for calls without a key (issue #368)", () => {
     assert.equal(refused.headers["access-control-allow-origin"], SITE);
   });
 
-  test("a page in the same deploy: inboundFormToken from opensignoff/worker makes a token that works once", async () => {
-    const r = await k.post("/test/inbound/token", { plugin: name, path: "page-form", embedded: true });
+  test("inboundFormToken makes a token that works once", async () => {
+    const r = await k.post("/test/inbound/token", { plugin: name, path: "page-form" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const fast = await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84");
     assert.deepEqual(fast.json, { error: "token.too_fast" });
     assert.equal((await sendWhenReady(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).status, 201);
     assert.equal((await send(`/_os/h/${name}/page-form`, { _os_t: r.body.token }, "198.51.100.84")).json.error, "token.used");
     for (const [plugin, path] of [["NotAPlugin", "/x"], [name, "/" + "x".repeat(600)]]) {
-      assert.equal((await k.post("/test/inbound/token", { plugin, path, embedded: true })).status, 400, `${plugin} ${path.slice(0, 20)}`);
+      assert.equal((await k.post("/test/inbound/token", { plugin, path })).status, 400, `${plugin} ${path.slice(0, 20)}`);
     }
   });
 
@@ -788,11 +788,11 @@ describe("preview_plugin simulates a call from outside against the sandbox", () 
 // the deploy cap refuses every later call.
 // ---------------------------------------------------------------------------
 
-// Issue #361: the site's own server code, in the same deploy, calls the
-// inbound action in-process through callInbound, without a key.
+// Issue #361: an in-process call to the inbound action through callInbound,
+// without a key (the Hooks entrypoint wraps it).
 type SameDeploy = { status: number; body: any; headers: Record<string, string> };
-async function sameDeploy(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, embedded = false, visitor?: string): Promise<SameDeploy> {
-  const r = await k.post("/test/inbound/same-deploy", { plugin, path, body, options, embedded, visitor });
+async function sameDeploy(plugin: string, path: string, body?: unknown, options: { method?: "GET" | "POST"; idempotencyKey?: string } = {}, visitor?: string): Promise<SameDeploy> {
+  const r = await k.post("/test/inbound/same-deploy", { plugin, path, body, options, visitor });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 }
@@ -806,24 +806,22 @@ describe("a call from code in the same deploy (issue #361)", () => {
     key = await newKey(name);
   });
 
-  test("needs no key and gets the answer a key call gets, through the embedded package and the kernel alike", async () => {
+  test("needs no key and gets the answer a key call gets", async () => {
     const keyed = await call(`/_os/h/${name}/orders/new?ref=spring`, postJson(key.secret, { item: "A1" }));
     assert.equal(keyed.status, 201, keyed.text);
-    for (const embedded of [false, true]) {
-      const r = await sameDeploy(name, "/orders/new?ref=spring", { item: "A1" }, {}, embedded);
-      assert.equal(r.status, 201, JSON.stringify(r));
-      assert.equal(r.headers["content-type"], "application/json; charset=utf-8");
-      // The same answer, but for who the kernel let in and the client.
-      const { auth, client, ...rest } = r.body.got;
-      const { auth: keyedAuth, client: _c, ...keyedRest } = keyed.json.got;
-      assert.deepEqual(rest, keyedRest);
-      assert.deepEqual(keyedAuth, { kind: "key", label: "Website" });
-      assert.deepEqual(auth, { kind: "key", label: "same-deploy" }, "a key call to the plugin, so it gets the receipt");
-      assert.equal(client, null, "no visitor request given");
-      assert.equal(r.body.origin, "inbound");
-      assert.equal(r.body.actor, null);
-      assert.deepEqual(r.body.env, keyed.json.env, "only the plugin's own scopes");
-    }
+    const r = await sameDeploy(name, "/orders/new?ref=spring", { item: "A1" });
+    assert.equal(r.status, 201, JSON.stringify(r));
+    assert.equal(r.headers["content-type"], "application/json; charset=utf-8");
+    // The same answer, but for who the kernel let in and the client.
+    const { auth, client, ...rest } = r.body.got;
+    const { auth: keyedAuth, client: _c, ...keyedRest } = keyed.json.got;
+    assert.deepEqual(rest, keyedRest);
+    assert.deepEqual(keyedAuth, { kind: "key", label: "Website" });
+    assert.deepEqual(auth, { kind: "key", label: "same-deploy" }, "a key call to the plugin, so it gets the receipt");
+    assert.equal(client, null, "no visitor request given");
+    assert.equal(r.body.origin, "inbound");
+    assert.equal(r.body.actor, null);
+    assert.deepEqual(r.body.env, keyed.json.env, "only the plugin's own scopes");
     const g = await sameDeploy(name, "", undefined, { method: "GET" });
     assert.equal(g.status, 201);
     assert.equal(g.body.got.method, "GET");
@@ -851,7 +849,7 @@ describe("a call from code in the same deploy (issue #361)", () => {
     const first = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
     assert.equal(first.status, 201);
     assert.equal(first.body.got.idempotencyKey, "site-order-1");
-    const again = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" }, true);
+    const again = await sameDeploy(name, "/pay", { amount: 5 }, { idempotencyKey: "site-order-1" });
     assert.equal(again.status, 201);
     assert.deepEqual(again.body, first.body);
     assert.equal(again.headers["idempotent-replayed"], "true");
@@ -944,18 +942,18 @@ describe("a call from code in the same deploy (issue #361)", () => {
     await install(hookBundle(site));
     const a = "198.51.100.80";
     const b = "198.51.100.81";
-    const first = await sameDeploy(site, "/v", {}, {}, false, a);
+    const first = await sameDeploy(site, "/v", {}, {}, a);
     assert.equal(first.status, 201, JSON.stringify(first));
     assert.match(first.body.got.client, /^[0-9a-f]{32}$/, "an HMAC of the visitor's address");
     assert.ok(!JSON.stringify(first.body).includes(a), "never the address");
-    const viaPackage = await sameDeploy(site, "/v", {}, {}, true, b);
-    assert.match(viaPackage.body.got.client, /^[0-9a-f]{32}$/);
-    assert.notEqual(viaPackage.body.got.client, first.body.got.client, "each visitor their own");
+    const second = await sameDeploy(site, "/v", {}, {}, b);
+    assert.match(second.body.got.client, /^[0-9a-f]{32}$/);
+    assert.notEqual(second.body.got.client, first.body.got.client, "each visitor their own");
     // At most 2 a minute per visitor (lowered for the test): the flood is
     // refused before the plugin runs, another visitor still gets in.
     let refused: SameDeploy | null = null;
     for (let i = 0; i < 6 && !refused; i++) {
-      const r = await sameDeploy(site, "/v", {}, {}, false, a);
+      const r = await sameDeploy(site, "/v", {}, {}, a);
       if (r.status === 429) refused = r;
       else assert.equal(r.status, 201);
     }
@@ -963,9 +961,9 @@ describe("a call from code in the same deploy (issue #361)", () => {
     assert.deepEqual(refused.body, { error: "rate_limited" });
     assert.ok(Number(refused.headers["retry-after"]) >= 1);
     const before = (await runs(site)).n;
-    assert.equal((await sameDeploy(site, "/v", {}, {}, false, a)).status, 429);
+    assert.equal((await sameDeploy(site, "/v", {}, {}, a)).status, 429);
     assert.equal((await runs(site)).n, before);
-    const other = await sameDeploy(site, "/v", {}, {}, false, "198.51.100.82");
+    const other = await sameDeploy(site, "/v", {}, {}, "198.51.100.82");
     assert.equal(other.status, 201, "another visitor still gets through");
     assert.equal((await runs(site)).n, before + 1);
   });

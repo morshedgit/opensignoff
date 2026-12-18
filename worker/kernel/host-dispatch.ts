@@ -1,85 +1,51 @@
-// The embedded-mode dispatcher (issue #130, docs/embed.md sections 4.4, 5.1
-// and 5.2): one Worker serves the business's site and opensignoff, and this
-// file decides, per request, which of them answers.
+// The Worker's dispatcher (issue #374): it decides, per request, which part
+// of the kernel answers.
 //
 // It chooses by hostname first and only then by path:
-//   - the app host (OS_APP_HOST): the admin app, a Hono app with the kernel
+//   - the app host (APP_HOST): the admin app, a Hono app with the kernel
 //     API under /api, the MCP server at /mcp and the shell's files at / and
-//     /_os/app/*. Anything else is a plain 404, never a site page;
-//   - the public host (the host of OS_PUBLIC_ORIGIN, and OS_PUBLIC_ALIASES):
-//     /_os/m/*, /_os/f/*, /_os/u/*, /_os/c/*, /_os/o/*, /_os/p/* and /_os/h/* go to the public app (the public router, with
-//     Cookie and Authorization deleted first, except Authorization on /_os/h/); any other /_os path is 404;
-//     everything else is the site's, and a site 404 for GET or HEAD of a
-//     valid page path asks the public router before it goes back;
-//   - the app host with a trailing dot: a plain 404 for everything;
-//   - any other host: the site only, with /_os paths 404.
+//     /_os/app/*. Anything else is a plain 404;
+//   - the public host (the host of PUBLIC_ORIGIN): the /_os/ prefixes of the
+//     host map go to the public router, with Cookie and Authorization
+//     deleted first (except Authorization on /_os/h/); any other /_os path is
+//     404; GET or HEAD of a valid page path asks the public router for a
+//     published page; everything else is 404;
+//   - the app host with a trailing dot, and any other host: a plain 404.
 //
 // The Host header is only ever compared with the configured hosts. Bad or
-// missing config fails closed: no admin app without a valid OS_APP_HOST (or
-// when it equals a public host), no public routes without a valid
-// OS_PUBLIC_ORIGIN.
+// missing config fails closed: no admin app without a valid APP_HOST (or
+// when it equals the public host), no public routes without a valid
+// PUBLIC_ORIGIN.
 //
 // This file imports no kernel module, so the route table is tested in plain
-// Node with stand-ins (scripts/embed.unit.test.ts). worker/embed.ts hands it
-// the real kernel; scripts/embed.test.ts runs that wiring in workerd.
+// Node with stand-ins (scripts/host-dispatch.unit.test.ts). worker/index.ts
+// hands it the real kernel.
 import { Hono, type Context } from "hono";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { bareHost, originHost } from "./env.ts";
 
 export type Handler<E> = (request: Request, env: E, ctx: ExecutionContext) => Response | Promise<Response>;
-export type ScheduledHandler<E> = (controller: ScheduledController, env: E, ctx: ExecutionContext) => void | Promise<void>;
 
-// The vars and the binding the dispatcher itself reads from the site's env.
-export type EmbedVars = {
-  OS_APP_HOST?: string;
-  OS_PUBLIC_ORIGIN?: string;
-  OS_PUBLIC_ALIASES?: string;
-  // The combined static assets (the site's and the shell's), with
-  // run_worker_first: true (docs/embed.md section 6).
-  ASSETS?: Fetcher;
-};
+// The binding the dispatcher itself reads: the built shell (wrangler.jsonc
+// assets, run_worker_first).
+export type DispatchEnv = { ASSETS?: Fetcher };
 
 // What the kernel provides. `api` is the kernel API with its paths under
-// /api, `public` the public router (today's servePublic), `cron` the kernel's
-// scheduled work.
-export type KernelHandlers<K> = {
-  api: Handler<K>;
-  mcp: Handler<K>;
-  public: Handler<K>;
-  cron: ScheduledHandler<K>;
+// /api, `public` the public router (servePublic).
+export type KernelHandlers<E> = {
+  api: Handler<E>;
+  mcp: Handler<E>;
+  public: Handler<E>;
 };
 
-// The local hosts under astro dev (docs/embed.md section 4.5): the site's
-// entry imports them from virtual:opensignoff/local, which is null in every
-// build. When given, they replace OS_APP_HOST and OS_PUBLIC_ORIGIN and go
-// through the same fail-closed checks.
-export type LocalHosts = { appHost: string; publicOrigin: string };
-
-export type DispatcherOptions<E, K> = {
-  // The site's own handler (embedded). Absent (standalone): no site, so
-  // any host that is neither the app host nor the public host gets 404,
-  // and the public host serves pages straight from the public router.
-  site?: Handler<E>;
-  // The two hosts from the env (hostsOf). Absent: the embedded OS_ vars
-  // (embedHosts, with the local option).
-  hosts?: (env: E) => Hosts;
-  local?: LocalHosts | null;
-  scheduled?: ScheduledHandler<E>;
-  kernel: KernelHandlers<K>;
-  // The env kernel code sees: the OS_ names mapped to the kernel's own
-  // (issue #131, env.ts embeddedKernelEnv). The site handler gets the site's
-  // env unchanged.
-  kernelEnv: (env: E) => K;
+export type DispatcherOptions<E> = {
+  // The two hosts from the env (hostsOf).
+  hosts: (env: E) => Hosts;
+  kernel: KernelHandlers<E>;
 };
 
-// The kernel's own cron expression (wrangler.jsonc triggers.crons). A site
-// cron never runs the kernel's work a second time in that minute.
-export const KERNEL_CRON = "* * * * *";
-
-// The shell's security headers, set in code on every shell answer, in both
-// modes (issue #374): this is the only place they are defined. In embedded
-// mode a _headers file in the combined output is the site's (docs/embed.md
-// section 5.3).
+// The shell's security headers, set in code on every shell answer (issue
+// #374): this is the only place they are defined.
 export const SHELL_HEADERS: Readonly<Record<string, string>> = {
   "content-security-policy":
     "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'",
@@ -88,7 +54,7 @@ export const SHELL_HEADERS: Readonly<Record<string, string>> = {
   "x-frame-options": "DENY",
 };
 
-// The shell is built with Astro base "/_os/app/" (docs/embed.md section 5.1).
+// The shell is built with Astro base "/_os/app/" (astro.config.mjs).
 export const SHELL_BASE = "/_os/app/";
 
 // The host map (issue #374): every route family the kernel serves, and the
@@ -97,13 +63,11 @@ export const SHELL_BASE = "/_os/app/";
 // an email reaches). Routing reads this table and nothing else: the
 // dispatcher registers exactly these routes on each host (a test compares
 // them with what Hono registered), and the other host answers them 404.
-// Published pages are the public host's too: there they come after the
-// site, when there is one (a site 404 for GET or HEAD of a valid page path
-// asks the public router), and straight from the router when there is none
-// (standalone).
+// Published pages are the public host's too, straight from the public
+// router (GET or HEAD of a valid page path).
 //
-// Standalone, the two hosts are two subdomains (crm.example.com and
-// go.example.com); embedded, the public host is the site's own host.
+// The two hosts are two subdomains, such as crm.example.com and
+// go.example.com.
 export type HostFamily = "app" | "public";
 export type HostRoute = { family: HostFamily; method: "ALL" | "GET"; path: string; serves: string };
 export const HOST_MAP: readonly HostRoute[] = [
@@ -129,7 +93,7 @@ export const ADMIN_HOST_ROUTES = HOST_MAP.filter((r) => r.family === "app");
 export const PUBLIC_HOST_ROUTES = HOST_MAP.filter((r) => r.family === "public");
 
 // The kernel's public paths on the public host (the route table above).
-// scripts/embed.unit.test.ts checks them against the public router's own
+// scripts/host-dispatch.unit.test.ts checks them against the public router's own
 // table (public-routes.ts).
 export const PUBLIC_PREFIXES: readonly string[] = PUBLIC_HOST_ROUTES.map((r) => r.path.replace(/\*$/, ""));
 
@@ -144,40 +108,27 @@ const errorText = (err: unknown) => (err instanceof Error ? `${err.name}: ${err.
 // Hosts
 // ---------------------------------------------------------------------------
 
-export type Hosts = { app: string | null; public: readonly string[] };
+export type Hosts = { app: string | null; public: string | null };
 
-// The host parsers live in env.ts (one parser for every host the kernel
-// reads); re-exported for the embedded entry and the tests.
-export { bareHost, originHost };
-
-// The one reader of the two hosts (issue #374), for both modes: the app
-// host (a bare host name) and the public host (the host of the public
-// origin) plus its aliases. Bad or missing values fail closed (null, []),
-// and the app host never shares a host with the public side (section 5.3).
-export function hostsOf(v: { appHost?: string; publicOrigin?: string; publicAliases?: string }): Hosts {
-  const main = originHost(v.publicOrigin);
-  const aliases = main ? (v.publicAliases ?? "").split(",").map((a) => bareHost(a)).filter((a): a is string => a !== null) : [];
-  const publicHosts = main ? [main, ...aliases] : [];
+// The one reader of the two hosts (issue #374): the app host (a bare host
+// name) and the public host (the host of the public origin). Bad or missing
+// values fail closed (null), and the app host is never the public host.
+export function hostsOf(v: { appHost?: string; publicOrigin?: string }): Hosts {
+  const pub = originHost(v.publicOrigin);
   const app = bareHost(v.appHost);
-  return { app: app && !publicHosts.includes(app) ? app : null, public: publicHosts };
-}
-
-// Embedded: the site's OS_ vars, or the local hosts under astro dev.
-export function embedHosts(vars: EmbedVars, local?: LocalHosts | null): Hosts {
-  if (local) return hostsOf({ appHost: local.appHost, publicOrigin: local.publicOrigin, publicAliases: vars.OS_PUBLIC_ALIASES });
-  return hostsOf({ appHost: vars.OS_APP_HOST, publicOrigin: vars.OS_PUBLIC_ORIGIN, publicAliases: vars.OS_PUBLIC_ALIASES });
+  return { app: app && app !== pub ? app : null, public: pub };
 }
 
 // "app-dot" is the app host written with a trailing dot (app.example.com.):
 // the same name in DNS, but not the admin app's origin, so it serves nothing
-// at all, not even the site (issue #139).
+// at all (issue #139).
 export type HostKind = "app" | "app-dot" | "public" | "other";
 
 export function hostKind(url: URL, hosts: Hosts): HostKind {
   const h = url.hostname.toLowerCase();
   if (hosts.app !== null && h === hosts.app) return "app";
   if (hosts.app !== null && h === `${hosts.app}.`) return "app-dot";
-  if (hosts.public.includes(h)) return "public";
+  if (hosts.public !== null && h === hosts.public) return "public";
   return "other";
 }
 
@@ -185,9 +136,9 @@ export function hostKind(url: URL, hosts: Hosts): HostKind {
 // Paths
 // ---------------------------------------------------------------------------
 
-// Under the kernel's reserved prefix, in any spelling a site or the assets
-// layer might decode or fold (case, %-escapes, repeated slashes): never
-// handed to the site.
+// Under the kernel's reserved prefix, in any spelling the assets layer or
+// a browser might decode or fold (case, %-escapes, repeated slashes): only
+// the host map's routes answer there.
 //
 // Each valid %XX is decoded on its own, so one bad escape elsewhere in the
 // path (`%ZZ`, a lone `%E0`) cannot stop `%5F` from folding to `_`, and the
@@ -200,7 +151,7 @@ export function hostKind(url: URL, hosts: Hosts): HostKind {
 // uncapped loop costs CPU that grows with the square of the path length. A
 // path that still holds a valid %XX after FOLD_PASSES passes is not a
 // spelling of anything legitimate: it folds to the reserved prefix (fails
-// closed: 404, the site is not called).
+// closed: 404).
 export const FOLD_PASSES = 6;
 const ESCAPE = /%[0-9a-fA-F]{2}/;
 const ESCAPES = /%[0-9a-fA-F]{2}/g;
@@ -219,18 +170,6 @@ export function foldPathCounted(pathname: string): { path: string; passes: numbe
 
 export function foldPath(pathname: string): string {
   return foldPathCounted(pathname).path;
-}
-
-// The kernel env under astro dev (docs/embed.md section 4.5): the mapped env,
-// plus the local public origin as PUBLIC_ORIGIN and the local app host as
-// APP_HOST when they pass the same checks as the hosts; otherwise the kernel
-// has none (fails closed).
-// With no local option the mapper is returned as it is.
-export function withLocalOrigin<E, K>(map: (env: E) => K, local: LocalHosts | null | undefined): (env: E) => K {
-  if (!local) return map;
-  const origin = originHost(local.publicOrigin) ? new URL(local.publicOrigin.trim()).origin : undefined;
-  const app = bareHost(local.appHost) ?? undefined;
-  return (env) => ({ ...map(env), APP_HOST: app, PUBLIC_ORIGIN: origin });
 }
 
 export function isReserved(pathname: string): boolean {
@@ -257,20 +196,17 @@ function stripCredentials(request: Request): Request {
 // The dispatcher
 // ---------------------------------------------------------------------------
 
-export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOptions<E, K>): {
+export function createDispatcher<E extends DispatchEnv>(options: DispatcherOptions<E>): {
   fetch(request: Request, env: E, ctx: ExecutionContext): Promise<Response>;
-  scheduled(controller: ScheduledController, env: E, ctx: ExecutionContext): Promise<void>;
   admin: Hono<{ Bindings: E }>;
   public: Hono<{ Bindings: E }>;
 } {
-  const { kernel, kernelEnv } = options;
-  const site: Handler<E> = options.site ?? (() => notFound());
-  const hostsFor = options.hosts ?? ((env: E) => embedHosts(env, options.local));
+  const { kernel, hosts: hostsFor } = options;
 
   // The public router, its cookies and credentials removed and any
   // Set-Cookie dropped from the answer (docs/public.md section 3).
   const askPublic = async (request: Request, env: E, ctx: ExecutionContext) => {
-    const res = await kernel.public(stripCredentials(request), kernelEnv(env), ctx);
+    const res = await kernel.public(stripCredentials(request), env, ctx);
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     return out;
@@ -281,7 +217,7 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
   type C = Context<{ Bindings: E }>;
   // Hono's own ExecutionContext type lags the Workers one; it is the same object.
   const ctxOf = (c: C) => c.executionCtx as unknown as ExecutionContext;
-  const toApi = (c: C) => kernel.api(c.req.raw, kernelEnv(c.env), ctxOf(c));
+  const toApi = (c: C) => kernel.api(c.req.raw, c.env, ctxOf(c));
   const shell = async (request: Request, env: E, path: string): Promise<Response> => {
     if (!SHELL_PATH.test(path)) return notFound();
     if (!env.ASSETS) {
@@ -305,7 +241,7 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
   };
   // Each app route of the host map, by what it serves.
   const appHandler = (r: HostRoute): ((c: C) => Response | Promise<Response>) => {
-    if (r.path === "/mcp") return (c) => kernel.mcp(c.req.raw, kernelEnv(c.env), ctxOf(c));
+    if (r.path === "/mcp") return (c) => kernel.mcp(c.req.raw, c.env, ctxOf(c));
     if (r.path.startsWith("/api")) return toApi;
     if (r.method === "ALL") return notAllowed;
     return (c) => shell(c.req.raw, c.env, r.path === "/" ? SHELL_BASE : new URL(c.req.url).pathname);
@@ -320,8 +256,7 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
     return failed();
   });
 
-  // The public app: the kernel's paths on the public host. Everything else
-  // on that host is the site's and never enters this app.
+  // The public app: the kernel's /_os/ paths on the public host.
   const pub = new Hono<{ Bindings: E }>();
   const toPublic = (c: C) => {
     // On the raw path: Hono matches a decoded one.
@@ -336,25 +271,23 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
     return failed();
   });
 
-  // The site, then for a 404 on GET or HEAD of a valid page path, the public
-  // router. The site's own 404 goes back when the router has no page, and
-  // when the router fails: a kernel error never replaces a site answer.
-  const siteWithPages = async (request: Request, env: E, ctx: ExecutionContext, pathname: string) => {
-    const mine = await site(request, env, ctx);
-    if (mine.status !== 404 || (request.method !== "GET" && request.method !== "HEAD") || pagePathProblem(pathname) !== null) return mine;
-    let theirs: Response;
+  // GET or HEAD of a valid page path asks the public router for a published
+  // page. Its 404, a failure or a throw is the plain 404: a kernel error
+  // never shows on a page address.
+  const pages = async (request: Request, env: E, ctx: ExecutionContext, pathname: string) => {
+    if ((request.method !== "GET" && request.method !== "HEAD") || pagePathProblem(pathname) !== null) return notFound();
+    let res: Response;
     try {
-      theirs = await askPublic(request, env, ctx);
+      res = await askPublic(request, env, ctx);
     } catch (err) {
       console.error(`opensignoff public: ${errorText(err)}`);
-      return mine;
+      return notFound();
     }
-    if (theirs.status === 404 || theirs.status >= 500) {
-      await theirs.body?.cancel();
-      return mine;
+    if (res.status === 404 || res.status >= 500) {
+      await res.body?.cancel();
+      return notFound();
     }
-    await mine.body?.cancel();
-    return theirs;
+    return res;
   };
 
   return {
@@ -366,22 +299,12 @@ export function createDispatcher<E extends EmbedVars, K>(options: DispatcherOpti
       try {
         kind = hostKind(url, hostsFor(env));
       } catch (err) {
-        console.error(`opensignoff: host check failed, serving the site only: ${errorText(err)}`);
+        console.error(`opensignoff: host check failed: ${errorText(err)}`);
       }
       if (kind === "app") return admin.fetch(request, env, ctx);
-      if (kind === "app-dot") return notFound();
-      if (isReserved(url.pathname)) return kind === "public" ? pub.fetch(request, env, ctx) : notFound();
-      return kind === "public" ? siteWithPages(request, env, ctx, url.pathname) : site(request, env, ctx);
-    },
-    async scheduled(controller, env, ctx) {
-      if (controller.cron === KERNEL_CRON) {
-        try {
-          await kernel.cron(controller, kernelEnv(env), ctx);
-        } catch (err) {
-          console.error(`opensignoff cron failed: ${errorText(err)}`);
-        }
-      }
-      if (options.scheduled) await options.scheduled(controller, env, ctx);
+      if (kind !== "public") return notFound();
+      if (isReserved(url.pathname)) return pub.fetch(request, env, ctx);
+      return pages(request, env, ctx, url.pathname);
     },
   };
 }

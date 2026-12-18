@@ -192,7 +192,7 @@ describe("saving from a file editor", () => {
     assert.match(lines, /saved version 2 of file/);
   });
 
-  test("a signed image address sends no CORS header, and no kernel code sets one (docs/embed.md section 5.3)", async () => {
+  test("a signed image address sends no CORS header, and no kernel code sets one", async () => {
     const f = await uploaded(PNG_A, "cors.png");
     const r = await A.post(`/plugins/${EDIT}/experiences/crop/call`, { op: "MEDIA.get", args: [f.id] }, owner);
     assert.equal(r.status, 200, JSON.stringify(r.body));

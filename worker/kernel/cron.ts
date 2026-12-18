@@ -1,7 +1,5 @@
-// The kernel's work on its Cron Trigger (wrangler.jsonc, every minute). Both
-// entries call it: the standalone Worker's scheduled handler (worker/index.ts)
-// on every cron, and the embedded dispatcher (worker/embed.ts) only on the
-// kernel's own expression (docs/embed.md section 4.4).
+// The kernel's work on its Cron Trigger (wrangler.jsonc, every minute),
+// called by the Worker's scheduled handler (worker/index.ts).
 //
 // It runs the plugin crons whose schedule matches (workflows.ts runCrons),
 // sends the next recipients of approved sends (sends.ts deliverSends), and

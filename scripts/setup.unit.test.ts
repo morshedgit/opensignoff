@@ -162,6 +162,7 @@ describe("npm run setup, first run", () => {
     assert.ok(!f.asked.some((q) => /OK\? \[Y\/n\]/.test(q)), "no Y/n for a suggestion in use");
     assert.ok(f.logs.includes("go.example.com already in use; choose other hosts."));
     assert.ok(f.logs.some((l) => l.includes("app.example.com already in use")));
+    assert.ok(f.logs.some((l) => l.includes("wildcard DNS record") && l.includes("Ctrl+C")), "a way out when every host resolves");
     assert.deepEqual(JSON.parse(readFileSync(f.path, "utf8")), { appDomain: "crm.example.com", publicDomain: "web.example.com" });
   });
 

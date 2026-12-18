@@ -6,7 +6,7 @@
 // nothing. The channel's own cases (fake binding, errors, footer) are in
 // scripts/email-channel.unit.test.ts.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, askMail, bundle, sendMail, type Mail, type Session } from "./kit.ts";
-import { parseJsonc } from "../package/lib/jsonc.js";
+import { readWranglerConfig } from "./predeploy-check.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -26,9 +26,9 @@ let contactId: string;
 let dir: string;
 
 // wrangler.jsonc with the email binding uncommented, paths made absolute.
-function configWithEmail(): string {
+async function configWithEmail(): Promise<string> {
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const c = parseJsonc(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
+  const c = (await readWranglerConfig(join(root, "wrangler.jsonc"))) as Record<string, any>;
   assert.equal(c.send_email, undefined, "wrangler.jsonc keeps the binding commented out");
   delete c.$schema;
   c.main = join(root, c.main);
@@ -40,7 +40,7 @@ function configWithEmail(): string {
 }
 
 before(async () => {
-  k = await startKernel({ fakeCore: false, config: configWithEmail() });
+  k = await startKernel({ fakeCore: false, config: await configWithEmail() });
   A = api(k);
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");

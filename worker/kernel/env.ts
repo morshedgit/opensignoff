@@ -31,20 +31,19 @@ export interface KernelEnv {
   // The two hosts (issue #374, the host map in host-dispatch.ts). APP_HOST:
   // the app host, a bare host name such as crm.example.com (the shell,
   // sign-in, the API, MCP). PUBLIC_ORIGIN: the public host's origin, such as
-  // https://go.example.com (pages, forms, hooks, files, email links);
-  // embedded, the site's own origin. Both are written into the deploy config
-  // from deploy.local.json, never committed. Unset PUBLIC_ORIGIN: no public
-  // route answers and no public link is made (publicUrl). Unset APP_HOST:
-  // no app route answers (fails closed).
+  // https://go.example.com (pages, forms, hooks, files, email links). Both
+  // are written into the deploy config from deploy.local.json, never
+  // committed. Unset PUBLIC_ORIGIN: no public route answers and no public
+  // link is made (publicUrl). Unset APP_HOST: no app route answers (fails
+  // closed).
   APP_HOST?: string;
   PUBLIC_ORIGIN?: string;
-  // Standalone only (issue #374): the business's main website, which
+  // Issue #374: the business's main website, which
   // opensignoff does not serve, as a comma-separated list of https origins
   // (https://example.com,https://www.example.com). They may frame the public
   // host's pages (a form embedded on the main site). Written by the deploy
   // from deploy.local.json siteOrigins (detected from the public host when
-  // absent). Embedded, the site is the public host itself, so it is never
-  // mapped.
+  // absent).
   SITE_ORIGINS?: string;
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
@@ -102,86 +101,6 @@ export interface KernelEnv {
 
 export const testMode = (env: { SPIKE_ROUTES?: string }) => env.SPIKE_ROUTES === "1";
 
-// Issue #131 (docs/embed.md section 4.3): embedded in a business's own Worker,
-// every binding, var and secret the kernel reads is named with this prefix in
-// the site's env (OS_DB, OS_VAULT_KEY, ...), because the site may already have
-// a DB or a SETUP_TOKEN of its own.
-export const EMBED_PREFIX = "OS_";
-
-// The one list of what the kernel reads from env outside tests, and so what
-// embedded mode maps. scripts/embed.unit.test.ts compares it with
-// wrangler.jsonc (bindings and secrets) plus APP_HOST and PUBLIC_ORIGIN, which a deploy
-// writes from deploy.local.json.
-export const KERNEL_ENV_NAMES = [
-  "LOADER",
-  "PLUGINS",
-  "APPROVAL_QUEUE",
-  "TICKETS",
-  "PLUGIN_WORKFLOWS",
-  "EVENT_DELIVERY",
-  "DB",
-  "FILES",
-  "BACKUP_BUCKET",
-  "VAULT_KEY",
-  "SETUP_TOKEN",
-  "APP_HOST",
-  "PUBLIC_ORIGIN",
-  "FORM_CLIENT_GATE",
-  "FORM_GATE",
-  "INBOUND_GATE",
-  "EMAIL",
-] as const satisfies readonly (keyof KernelEnv)[];
-
-// Test-only names. Never mapped, so embedded mode can never turn on the test
-// routes, FakeCore or a test limit, whatever the site's env holds.
-export const TEST_ENV_NAMES = [
-  "FAKE_CORE",
-  "FAKE_CORE_ON",
-  "SPIKE_ROUTES",
-  "TEST_HTTP_ORIGINS",
-  "TEST_EMIT_LIMIT",
-  "TEST_TIME_SCALE",
-  "TEST_APPROVALS_LIST_LIMIT",
-  "TEST_CALL_LIMIT_MS",
-  "TEST_GATEWAY_TIMEOUT_MS",
-  "TEST_FORM_LIMITS",
-  "TEST_INBOUND_LIMITS",
-  "TEST_BACKUP_PART_BYTES",
-] as const satisfies readonly (keyof KernelEnv)[];
-
-// Standalone-only names (issue #374): read by the standalone Worker, never
-// mapped in embedded mode.
-export const STANDALONE_ENV_NAMES = ["SITE_ORIGINS"] as const satisfies readonly (keyof KernelEnv)[];
-
-// Every KernelEnv name is in exactly one of the lists (tsc fails here
-// otherwise), so a new binding has to be classified.
-type Listed = (typeof KERNEL_ENV_NAMES)[number] | (typeof TEST_ENV_NAMES)[number] | (typeof STANDALONE_ENV_NAMES)[number];
-const everyNameListed: [Exclude<keyof KernelEnv, Listed>] extends [never] ? true : never = true;
-void everyNameListed;
-
-const mappedEnvs = new WeakMap<object, KernelEnv>();
-
-// The env kernel code sees in embedded mode, made from the site's env: each
-// name in KERNEL_ENV_NAMES from its OS_ name, and nothing else. A site's own
-// DB, SETUP_TOKEN or PUBLIC_ORIGIN is never read under the kernel's name, and
-// a missing OS_ name stays missing (the kernel fails closed: no setup without
-// OS_SETUP_TOKEN, no vault without OS_VAULT_KEY). Used by the embedded
-// dispatcher (worker/embed.ts) and the embedded classes
-// (worker/embed-classes.ts); the standalone Worker never calls it.
-export function embeddedKernelEnv(env: object): KernelEnv {
-  const known = mappedEnvs.get(env);
-  if (known) return known;
-  const from = env as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const name of KERNEL_ENV_NAMES) {
-    const value = from[EMBED_PREFIX + name];
-    if (value !== undefined) out[name] = value;
-  }
-  const mapped = Object.freeze(out) as unknown as KernelEnv;
-  mappedEnvs.set(env, mapped);
-  return mapped;
-}
-
 // Workers RPC maps `unknown` in return types to `never`, so kernel code calls
 // its own Durable Objects through this plain view of their methods.
 export type Remote<T> = { [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never };
@@ -201,7 +120,7 @@ export type Refusal = { ok: false; status: 400 | 403 | 404 | 409 | 422; error: s
 
 // ---------------------------------------------------------------------------
 // Hosts and links (issue #374). One parser for every host the kernel reads
-// (APP_HOST, PUBLIC_ORIGIN, SITE_ORIGINS, the embedded OS_ names) and for
+// (APP_HOST, PUBLIC_ORIGIN, SITE_ORIGINS) and for
 // deploy.local.json (scripts/predeploy-check.ts imports it), so the same
 // value is never accepted in one place and refused in another.
 // ---------------------------------------------------------------------------
@@ -218,7 +137,7 @@ export function bareHost(raw: string | undefined): string | null {
 export const isLocalHost = (host: string) => host === "localhost" || host.endsWith(".localhost");
 
 // The host of a public origin: https: with no path, query or credentials;
-// http: only for localhost (docs/embed.md section 4.5). Otherwise null.
+// http: only for localhost (local development). Otherwise null.
 export function originHost(raw: string | undefined): string | null {
   const s = raw?.trim();
   if (!s) return null;

@@ -52,8 +52,6 @@ visitor ──> example.com (the main site: not opensignoff; links to go.example
 
 **Links.** Every link the kernel and plugins make to a public route (emails, unsubscribe, share links, the Forms embed snippet, the Site hooks address) is made by `publicUrl()` (`worker/kernel/env.ts`; a plugin uses `ctx.publicUrl(path)`), on the public host.
 
-In embedded mode the kernel and the site are one Worker, and the same dispatcher and host map serve both families with the public host being the site's own host (docs/embed.md section 5).
-
 ## 3. The main site
 
 The main website stays as it is: no Worker, no route and no forward, so its static page views stay free. It links to pages on the public host, and may embed a form from it: the Forms plugin's snippet frames `https://go.example.com/forms/<slug>`, and pages allow framing by the main site's origins (`SITE_ORIGINS`, detected by the deploy from the public host: `https://example.com` and `https://www.example.com`). A site with its own Worker in the same account calls a plugin's inbound action through a service binding to the `Hooks` entrypoint, without a key (docs/deploy.md section 9); any other site calls the public host over HTTPS.
@@ -153,17 +151,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 
 **Bot protection for calls without a key (issue #368).** A call from a browser without a key gets the check a page's form gets (section 7), before it is counted or the plugin runs: a token the core issued, in the field `_os_t`, and the honeypot `_os_hp` left empty. Unlike the render token, which can be posted again within its 24 hours, this token is spent by its first call, is bound to the plugin and the path after `/_os/h/<plugin>`, and lasts 2 hours; the 3-second minimum is the same. A refusal is a plain code (`token.missing`, `token.invalid`, `token.expired`, `token.too_fast`, `token.honeypot`, all `400`; `token.used`, `409`), never a fake success, because the answer is the plugin's. The kernel takes both fields out before the plugin sees the call. The built-in forms are unchanged.
 
-A page the site's own server code renders (embedded mode) puts a token in its form:
-
-```ts
-import { env } from "cloudflare:workers";
-import { inboundFormToken } from "opensignoff/worker";
-const token = await inboundFormToken(env, "site-hooks", "/contact-form");
-// <input type="hidden" name="_os_t" value="{token}">
-// <input name="_os_hp" style="display:none" tabindex="-1" autocomplete="off">
-```
-
-A static page fetches one when the visitor first focuses the form, not on every page load (visitors who never touch the form then cost no token and no count against the token limits), from a website the plugin lists:
+A page fetches one when the visitor first focuses the form, not on every page load (visitors who never touch the form then cost no token and no count against the token limits), from a website the plugin lists:
 
 ```js
 let token;

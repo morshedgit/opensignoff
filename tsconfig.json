@@ -15,7 +15,7 @@
       "@opensignoff/contract/v0": ["./contract/v0/types.ts"]
     }
   },
-  "include": ["worker/**/*.ts", "scripts/fixtures/event-checkin/worker.ts", "scripts/fixtures/spike-probe/worker.ts", "catalog/*/worker.ts", "contract/**/*.ts", "package/**/*.ts"],
+  "include": ["worker/**/*.ts", "scripts/fixtures/event-checkin/worker.ts", "scripts/fixtures/spike-probe/worker.ts", "catalog/*/worker.ts", "contract/**/*.ts"],
   // A plugin's own tests are Node test scripts; tsconfig.plugin-tests.json
   // type-checks them with Node types (the Worker types lack node: modules).
   "exclude": ["**/tests/**"]
