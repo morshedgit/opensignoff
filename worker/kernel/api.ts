@@ -124,6 +124,24 @@ export function csrfProblem(req: Request): Response | null {
   return null;
 }
 
+// Issue #374: no request from another site, of any method. The public host
+// (and the main site) is same-site with the app host, so a browser sends
+// the SameSite=Strict session cookie with a request a page there makes,
+// GETs included. A browser says where a request came from in
+// Sec-Fetch-Site: same-origin and none (typed, a bookmark) pass, and so does
+// a request without the header (not a browser, or an old one; state-changing
+// requests still need the Origin check above). The one exception is a
+// signed file address (?exp=, ?sig=, issue #278): a sealed frame's image,
+// judged by its signature alone and sent with no cookie.
+const SIGNED_FILE = /^\/api\/files\/[^/]+$/;
+export function fetchSiteProblem(req: Request): Response | null {
+  const site = req.headers.get("sec-fetch-site");
+  if (site !== "same-site" && site !== "cross-site") return null;
+  const url = new URL(req.url);
+  if (req.method === "GET" && SIGNED_FILE.test(url.pathname) && (url.searchParams.has("sig") || url.searchParams.has("exp"))) return null;
+  return apiError(403, "csrf.site", "This request did not come from this site.");
+}
+
 export const api = new Hono<{ Bindings: KernelEnv; Variables: Vars }>();
 
 // Contract digest (docs/deploy.md section 1). Every answer carries the
@@ -143,7 +161,7 @@ api.use("*", async (c, next) => {
   // A database newer than this code: a plain 503, nothing written (issue #131).
   const ahead = await schemaRefusal(c.env);
   if (ahead) return ahead;
-  const refused = csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
+  const refused = fetchSiteProblem(c.req.raw) ?? csrfProblem(c.req.raw) ?? contractProblem(c.req.raw);
   if (refused) {
     refused.headers.set(CONTRACT_HEADER, CONTRACT_DIGEST);
     return refused;

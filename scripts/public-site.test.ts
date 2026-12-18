@@ -12,7 +12,7 @@ import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { ERROR_TEXT, NOT_FOUND_TEXT, pageHeaders, publicTarget, servePublic } from "../worker/kernel/public-site.ts";
-import { startKernel, type Started } from "./harness.ts";
+import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
 const ORIGIN = "https://example.com";
@@ -299,7 +299,7 @@ describe("the public host serves only the public router (issue #374)", () => {
     for (const p of ["/", "/api/me", "/mcp", pagePath, fp(pageImage)]) assert.equal(await other(p), 404, p);
   });
 
-  test("a state-changing API request from the public host's origin is refused, even with a valid session (same-site is not same-origin)", async () => {
+  test("a state-changing API request from another origin is refused, even with a valid session", async () => {
     const r = await k.request("POST", "/api/pages/unpublish", { body: { path: pagePath }, headers: { "content-type": "application/json", cookie: owner.cookie, origin: ORIGIN } });
     assert.equal(r.status, 403, JSON.stringify(r.body));
     assert.equal(r.body.error.code, "csrf.origin");
@@ -527,5 +527,74 @@ describe("servePublic without workerd", () => {
     } finally {
       console.error = orig;
     }
+  });
+});
+
+// Issue #374: a real same-site pair. The app host crm.example.test and the
+// public host go.example.test share example.test, so a browser sends the
+// app's SameSite=Strict cookie with a request a public page makes. Every
+// request goes over HTTP with the host's name, as a browser's would.
+describe("the app host refuses requests from its same-site public host (issue #374)", () => {
+  const APP = "crm.example.test";
+  const PUB = "https://go.example.test";
+  let s: Started;
+  let cookie = "";
+  const call = (method: string, path: string, headers: Record<string, string> = {}, body?: unknown): Promise<{ status: number; body: any; setCookie: string }> =>
+    new Promise((resolve, reject) => {
+      const data = body === undefined ? undefined : JSON.stringify(body);
+      const req = httpRequest({ host: s.url.hostname, port: s.url.port, path, method, headers: { ...headers, host: APP, ...(data ? { "content-type": "application/json" } : {}) } }, (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (text += c));
+        res.on("end", () => {
+          let parsed: any = text;
+          try {
+            parsed = JSON.parse(text);
+          } catch {}
+          resolve({ status: res.statusCode ?? 0, body: parsed, setCookie: String(res.headers["set-cookie"] ?? "") });
+        });
+      });
+      req.on("error", reject);
+      req.end(data);
+    });
+  before(async () => {
+    s = await startKernel({ vars: { APP_HOST: APP, PUBLIC_ORIGIN: PUB } });
+    const r = await call("POST", "/api/setup", { origin: `http://${APP}` }, { token: TEST_SECRETS.SETUP_TOKEN, email: "owner@example.test", name: "Owner", password: "owner-password-1" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    cookie = r.setCookie.split(";")[0];
+  });
+  after(async () => {
+    await s?.stop();
+  });
+
+  test("same-origin works; a GET a public-host page makes (Sec-Fetch-Site: same-site) is refused, cookie and all", async () => {
+    assert.equal((await call("GET", "/api/me", { cookie, "sec-fetch-site": "same-origin" })).status, 200);
+    assert.equal((await call("GET", "/api/me", { cookie })).status, 200, "no header: not a browser's request");
+    for (const site of ["same-site", "cross-site"]) {
+      const r = await call("GET", "/api/me", { cookie, "sec-fetch-site": site, origin: PUB });
+      assert.equal(r.status, 403, site);
+      assert.equal(r.body.error.code, "csrf.site", site);
+    }
+  });
+
+  test("a state-changing request from the public host's origin is refused (same-site is not same-origin)", async () => {
+    const r = await call("POST", "/api/users", { cookie, origin: PUB }, { email: "x@example.test", name: "X", role: "staff" });
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "csrf.origin");
+    const signed = await call("POST", "/api/users", { cookie, origin: PUB, "sec-fetch-site": "same-site" }, { email: "x@example.test", name: "X", role: "staff" });
+    assert.equal(signed.body.error.code, "csrf.site");
+  });
+});
+
+describe("page headers and the main site's origins (issue #374)", () => {
+  test("frame-ancestors is 'self' plus each listed main-site origin, and only well-formed ones", async () => {
+    const { siteOrigins } = await import("../worker/kernel/env.ts");
+    assert.equal(pageHeaders({})["content-security-policy"], "base-uri 'self'; frame-ancestors 'self'");
+    assert.equal(pageHeaders({ SITE_ORIGINS: "https://example.com,https://www.example.com" } as never)["content-security-policy"], "base-uri 'self'; frame-ancestors 'self' https://example.com https://www.example.com");
+    assert.deepEqual(
+      siteOrigins({ SITE_ORIGINS: " https://example.com , https://*.example.com,https://example.com;script-src *,http://example.net,https://example.org/x,https://example.org:8443,https://EXAMPLE.org,https://example.com,'self',*" }),
+      ["https://example.com"],
+    );
+    assert.equal(pageHeaders({ SITE_ORIGINS: "https://*.example.com,https://example.com; script-src *" } as never)["content-security-policy"], "base-uri 'self'; frame-ancestors 'self'");
   });
 });
