@@ -12,17 +12,20 @@
 //      account is used throughout (CLOUDFLARE_ACCOUNT_ID for every child).
 //   2. First run only (deploy.local.json has no appDomain): lists the
 //      account's zones and suggests crm.<zone> and go.<zone>, never the zone
-//      itself or www; with no zone, <instance>.<subdomain>.workers.dev.
+//      itself or www, and never a host that already resolves (Wrangler
+//      replaces an existing record without asking when stdout is not a TTY);
+//      with no zone, <instance>.<subdomain>.workers.dev.
 //      Writes deploy.local.json. A re-run asks nothing.
 //   3. `wrangler secret list`: VAULT_KEY and SETUP_TOKEN are generated here
 //      and piped into `wrangler secret put` only when missing; SETUP_TOKEN is
-//      printed once. Existing secrets are never replaced. Any answer other
+//      printed once, with a pause to save it. Existing secrets are never replaced. Any answer other
 //      than a list or "Worker not found" stops before anything is set.
 //   4. scripts/deploy.ts with the shell build only (no test suite): the same
 //      checks and `wrangler deploy`. Wrangler creates the D1 database and the
 //      R2 bucket by name when they are missing.
 //   5. The host checks, then the address to open.
 import { randomBytes } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,12 +33,12 @@ import { createInterface } from "node:readline/promises";
 import { deploy, type DeployArgs } from "./deploy.ts";
 import { checkLocalConfig, DEFAULT_INSTANCE, LOCAL_CONFIG, readLocalConfig, REQUIRED_SECRETS, ROOT, WORKERS_DEV, type LocalConfig } from "./predeploy-check.ts";
 
-export type WranglerResult = { status: number | null; out: string };
+export type WranglerResult = { status: number | null; stdout: string; stderr: string };
 export type Auth = { token: string } | { key: string; email: string };
 export type ApiAnswer = { success?: boolean; result?: unknown; errors?: { code?: number; message?: string }[] };
 
 export type SetupIo = {
-  // `capture`: stdout and stderr returned, nothing shown. `input`: piped to
+  // `capture`: stdout and stderr returned apart, nothing shown. `input`: piped to
   // stdin (secret values; never in argv). Otherwise the terminal is inherited.
   wrangler: (argv: string[], opts?: { capture?: boolean; input?: string }) => WranglerResult;
   api: (path: string, auth: Auth) => Promise<ApiAnswer>;
@@ -43,6 +46,10 @@ export type SetupIo = {
   log: (line: string) => void;
   deploy: (args: DeployArgs & { buildOnly: true }) => Promise<void>;
   status: (url: string) => Promise<number>;
+  // Whether a host name already resolves (an existing record). Wrangler
+  // replaces an existing DNS record without asking when stdout is not a TTY,
+  // so a host in use is never suggested or taken.
+  hostInUse: (host: string) => Promise<boolean>;
   wait: (ms: number) => Promise<void>;
   env: Record<string, string | undefined>;
   localPath: string;
@@ -74,12 +81,12 @@ export function suggestHosts(zone: string): { appDomain: string; publicDomain: s
 // no answer: nothing may be set on a guess, or an existing VAULT_KEY would be
 // replaced and every stored credential lost.
 export function missingSecrets(r: WranglerResult, worker: string): string[] | null {
-  const list = r.status === 0 ? jsonFrom(r.out) : null;
+  const list = r.status === 0 ? jsonFrom(r.stdout) : null;
   if (Array.isArray(list)) {
     const names = list.map((s) => (s as { name?: unknown }).name);
     return REQUIRED_SECRETS.filter((n) => !names.includes(n));
   }
-  if (r.status !== 0 && r.out.includes(`Worker "${worker}" not found.`)) return [...REQUIRED_SECRETS];
+  if (r.status !== 0 && r.stderr.includes(`Worker "${worker}" not found.`)) return [...REQUIRED_SECRETS];
   return null;
 }
 
@@ -119,14 +126,24 @@ export async function chooseHosts(io: SetupIo, zones: string[], workersSubdomain
       }
     }
   }
+  const inUse = async (hosts: string[]) => (await Promise.all(hosts.map(async (h) => ((await io.hostInUse(h)) ? [h] : [])))).flat();
   const s = suggestHosts(zone);
-  const yes = (await io.ask(`App at ${s.appDomain}, public pages at ${s.publicDomain}. OK? [Y/n] `)).trim().toLowerCase();
-  if (yes === "" || yes === "y" || yes === "yes") return s;
+  const taken = await inUse([s.appDomain, s.publicDomain]);
+  if (taken.length) io.log(`${taken.join(" and ")} already in use; choose other hosts.`);
+  else {
+    const yes = (await io.ask(`App at ${s.appDomain}, public pages at ${s.publicDomain}. OK? [Y/n] `)).trim().toLowerCase();
+    if (yes === "" || yes === "y" || yes === "yes") return s;
+  }
   for (;;) {
     const [appDomain, publicDomain, ...rest] = (await io.ask("Your two hosts, app then public (such as crm.example.com go.example.com): ")).trim().toLowerCase().split(/\s+/);
     const { problems } = checkLocalConfig({ appDomain, publicDomain });
-    if (appDomain && publicDomain && !rest.length && !problems.length) return { appDomain, publicDomain };
-    for (const p of problems.length ? problems : ["Type two host names separated by a space."]) io.log(`  ${p}`);
+    if (!appDomain || !publicDomain || rest.length) problems.push("Type two host names separated by a space.");
+    if (!problems.length) {
+      const used = await inUse([appDomain, publicDomain]);
+      if (!used.length) return { appDomain, publicDomain };
+      problems.push(`${used.join(" and ")} already in use; the deploy would replace it. Choose other hosts.`);
+    }
+    for (const p of problems) io.log(`  ${p}`);
   }
 }
 
@@ -165,7 +182,7 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
     // 1. Login and account.
     const whoami = () => {
       const r = io.wrangler(["whoami", "--json"], { capture: true });
-      const who = r.status === 0 ? (jsonFrom(r.out) as { accounts?: { id: string; name: string }[] } | null) : null;
+      const who = r.status === 0 ? (jsonFrom(r.stdout) as { accounts?: { id: string; name: string }[] } | null) : null;
       return who?.accounts ? who : null;
     };
     let who = whoami();
@@ -178,7 +195,7 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
     const accountId = await chooseAccount(io, who.accounts!);
     io.env.CLOUDFLARE_ACCOUNT_ID = accountId;
     const t = io.wrangler(["auth", "token", "--json"], { capture: true });
-    const tok = (t.status === 0 ? jsonFrom(t.out) : null) as { token?: string; key?: string; email?: string } | null;
+    const tok = (t.status === 0 ? jsonFrom(t.stdout) : null) as { token?: string; key?: string; email?: string } | null;
     const auth: Auth = tok?.token ? { token: tok.token } : tok?.key && tok.email ? { key: tok.key, email: tok.email } : stop("could not read the Cloudflare login.");
 
     // R2 must be enabled once per account; the deploy creates the bucket.
@@ -203,7 +220,7 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
 
   const workersDev = WORKERS_DEV.test(local.appDomain!);
   const newWorker = instance !== DEFAULT_INSTANCE;
-  let setupToken = false;
+  let setupToken = false; // set on this run
 
   // 3. Secrets: only the missing ones, never a replacement.
   if (!opts.dryRun) {
@@ -214,7 +231,8 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
       if (io.wrangler(["secret", "put", name, "--name", instance], { input: value }).status !== 0) stop(`could not set ${name}.`);
       if (name === "SETUP_TOKEN") {
         setupToken = true;
-        io.log(`\nSETUP_TOKEN: ${value}\nSave it in your password manager now. It creates the first Owner and recovers an Owner's sign-in; it is not shown again.\n`);
+        io.log(`\nSETUP_TOKEN: ${value}\nSave it in your password manager now. It creates the first Owner and recovers an Owner's sign-in; it is not shown again.`);
+        await io.ask("Saved it? Press Enter to deploy. ");
       }
     }
     if (!missing.length) io.log("Secrets already set; kept.");
@@ -227,7 +245,8 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
   // 5. Checks and the address.
   await checkHosts(io, local);
   io.log(`\nopensignoff is at https://${local.appDomain}/`);
-  io.log(setupToken ? `Create the first Owner at https://${local.appDomain}/#/setup with the SETUP_TOKEN above.` : "Updated. Your data and secrets were kept.");
+  if (!setupToken) io.log("Updated. Your data and secrets were kept.");
+  io.log(`If you have not created the first Owner yet: https://${local.appDomain}/#/setup with your SETUP_TOKEN.`);
 }
 
 function realIo(): SetupIo {
@@ -236,7 +255,7 @@ function realIo(): SetupIo {
     wrangler(argv, opts = {}) {
       const stdio = opts.capture ? "pipe" : opts.input !== undefined ? (["pipe", "inherit", "inherit"] as const) : "inherit";
       const r = spawnSync(process.execPath, [wranglerJs, ...argv], { cwd: ROOT, encoding: "utf8", stdio: stdio as never, input: opts.input });
-      return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+      return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
     },
     async api(path, auth) {
       const headers: Record<string, string> = "token" in auth ? { authorization: `Bearer ${auth.token}` } : { "x-auth-key": auth.key, "x-auth-email": auth.email };
@@ -259,6 +278,16 @@ function realIo(): SetupIo {
     deploy,
     async status(url) {
       return (await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000) })).status;
+    },
+    async hostInUse(host) {
+      // Any answer but "no such name" counts as in use: a guess never
+      // replaces someone's record.
+      try {
+        await lookup(host);
+        return true;
+      } catch (e) {
+        return (e as { code?: string }).code !== "ENOTFOUND";
+      }
     },
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
     env: process.env,

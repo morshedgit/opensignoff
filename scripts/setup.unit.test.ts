@@ -27,7 +27,7 @@ type Fake = {
 
 // A fake world. `secrets`: the Worker's secret names, or "absent" (no
 // Worker yet), or "error" (the list fails some other way).
-function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdomain?: string | null; secrets?: string[] | "absent" | "error"; answers?: string[]; r2?: ApiAnswer; accounts?: number } = {}): Fake {
+function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdomain?: string | null; secrets?: string[] | "absent" | "error"; answers?: string[]; r2?: ApiAnswer; accounts?: number; inUse?: string[] } = {}): Fake {
   const path = join(dir, `deploy-${n++}.local.json`);
   if (o.file !== undefined) writeFileSync(path, JSON.stringify(o.file));
   const calls: string[][] = [];
@@ -42,21 +42,22 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
     wrangler(argv, opts = {}): WranglerResult {
       calls.push(argv);
       const cmd = argv.slice(0, 2).join(" ");
-      if (cmd === "whoami --json") return loggedIn ? { status: 0, out: JSON.stringify({ loggedIn: true, accounts }) } : { status: 1, out: '{"loggedIn":false}' };
+      if (cmd === "whoami --json") return loggedIn ? { status: 0, stdout: JSON.stringify({ loggedIn: true, accounts }), stderr: "" } : { status: 1, stdout: '{"loggedIn":false}', stderr: "" };
       if (argv[0] === "login") {
         loggedIn = true;
-        return { status: 0, out: "" };
+        return { status: 0, stdout: "", stderr: "" };
       }
-      if (cmd === "auth token") return { status: 0, out: JSON.stringify({ type: "oauth", token: "placeholder" }) };
+      if (cmd === "auth token") return { status: 0, stdout: JSON.stringify({ type: "oauth", token: "placeholder" }), stderr: "" };
       if (cmd === "secret list") {
         const s = o.secrets ?? "absent";
-        if (s === "absent") return { status: 1, out: `X [ERROR] Worker "${argv[argv.indexOf("--name") + 1]}" not found.\n\nIf this is a new Worker, run \`wrangler deploy\` first to create it.` };
-        if (s === "error") return { status: 1, out: "X [ERROR] A request to the Cloudflare API failed. [code: 10000]" };
-        return { status: 0, out: JSON.stringify(s.map((name) => ({ name, type: "secret_text" }))) };
+        if (s === "absent") return { status: 1, stdout: "", stderr: `X [ERROR] Worker "${argv[argv.indexOf("--name") + 1]}" not found.\n\nIf this is a new Worker, run \`wrangler deploy\` first to create it.` };
+        if (s === "error") return { status: 1, stdout: "", stderr: "X [ERROR] A request to the Cloudflare API failed. [code: 10000]" };
+        // A warning on stderr after the JSON must not spoil the list.
+        return { status: 0, stdout: JSON.stringify(s.map((name) => ({ name, type: "secret_text" }))), stderr: "▲ [WARNING] something {odd}" };
       }
       if (cmd === "secret put") {
         inputs[argv[2]] = opts.input ?? "";
-        return { status: 0, out: "" };
+        return { status: 0, stdout: "", stderr: "" };
       }
       throw new Error(`unexpected wrangler ${argv.join(" ")}`);
     },
@@ -68,6 +69,7 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
     },
     async ask(q) {
       asked.push(q);
+      if (q.startsWith("Saved it?")) return "";
       const a = answers.shift();
       if (a === undefined) throw new Error(`unexpected question: ${q}`);
       return a;
@@ -81,6 +83,7 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
       if (url.endsWith("/spike/compile")) return 404;
       return 200;
     },
+    hostInUse: async (h) => (o.inUse ?? []).includes(h),
     wait: async () => {},
     env: {},
     localPath: path,
@@ -108,8 +111,9 @@ describe("npm run setup, first run", () => {
   test("one zone: confirms the suggestion, writes deploy.local.json, sets both secrets through stdin, prints SETUP_TOKEN once, deploys with the build only", async () => {
     const f = fake({ zones: ["example.com"], answers: [""] });
     await setup(f.io);
-    assert.equal(f.asked.length, 1);
+    assert.equal(f.asked.length, 2);
     assert.match(f.asked[0], /crm\.example\.com.*go\.example\.com/);
+    assert.match(f.asked[1], /^Saved it\?/, "a pause to save SETUP_TOKEN before the deploy output");
     assert.deepEqual(JSON.parse(readFileSync(f.path, "utf8")), { appDomain: "crm.example.com", publicDomain: "go.example.com" });
     assert.deepEqual(puts(f).sort(), ["SETUP_TOKEN", "VAULT_KEY"]);
     assert.equal(Buffer.from(f.inputs.VAULT_KEY, "base64").length, 32);
@@ -119,7 +123,7 @@ describe("npm run setup, first run", () => {
     assert.ok(!f.logs.some((l) => l.includes(f.inputs.VAULT_KEY)), "VAULT_KEY is never shown");
     assert.deepEqual(f.deploys, [{ workersDev: false, newWorker: false, dryRun: false, skipTests: true, buildOnly: true }]);
     assert.ok(f.logs.includes("Host checks passed."));
-    assert.ok(f.logs.some((l) => l.includes("https://crm.example.com/#/setup")));
+    assert.ok(f.logs.some((l) => l.includes("If you have not created the first Owner yet: https://crm.example.com/#/setup")));
     assert.equal(f.io.env.CLOUDFLARE_ACCOUNT_ID, "acc1");
   });
 
@@ -141,7 +145,7 @@ describe("npm run setup, first run", () => {
   test("no zone: the Worker's workers.dev host, deployed with --workers-dev; no workers.dev subdomain either stops before anything is set", async () => {
     const f = fake({ zones: [], subdomain: "example-sub" });
     await setup(f.io);
-    assert.equal(f.asked.length, 0);
+    assert.deepEqual(f.asked.filter((q) => !q.startsWith("Saved it?")), []);
     assert.deepEqual(JSON.parse(readFileSync(f.path, "utf8")), { appDomain: "opensignoff.example-sub.workers.dev" });
     assert.equal((f.deploys[0] as { workersDev: boolean }).workersDev, true);
 
@@ -150,6 +154,15 @@ describe("npm run setup, first run", () => {
     assert.equal(existsSync(g.path), false);
     assert.deepEqual(puts(g), []);
     assert.deepEqual(g.deploys, []);
+  });
+
+  test("a suggested host that already resolves is never offered: it is named, and typed hosts in use are refused too", async () => {
+    const f = fake({ zones: ["example.com"], inUse: ["go.example.com", "app.example.com"], answers: ["app.example.com web.example.com", "crm.example.com web.example.com"] });
+    await setup(f.io);
+    assert.ok(!f.asked.some((q) => /OK\? \[Y\/n\]/.test(q)), "no Y/n for a suggestion in use");
+    assert.ok(f.logs.includes("go.example.com already in use; choose other hosts."));
+    assert.ok(f.logs.some((l) => l.includes("app.example.com already in use")));
+    assert.deepEqual(JSON.parse(readFileSync(f.path, "utf8")), { appDomain: "crm.example.com", publicDomain: "web.example.com" });
   });
 
   test("an instance in deploy.local.json: its own Worker name for the secrets, and --new-worker", async () => {
@@ -179,6 +192,7 @@ describe("npm run setup, re-run", () => {
     assert.ok(!f.calls.some((c) => c[0] === "login"));
     assert.equal(f.deploys.length, 1);
     assert.ok(f.logs.some((l) => /kept/.test(l)));
+    assert.ok(f.logs.some((l) => l.includes("If you have not created the first Owner yet: https://crm.example.com/#/setup")), "the setup link on every run");
   });
 
   test("only a missing secret is set; the other is never replaced", async () => {
@@ -195,11 +209,11 @@ describe("npm run setup, re-run", () => {
   });
 
   test("missingSecrets: a list, Worker not found for this name, anything else is no answer", () => {
-    assert.deepEqual(missingSecrets({ status: 0, out: '[{"name":"VAULT_KEY"}]' }, "opensignoff"), ["SETUP_TOKEN"]);
-    assert.deepEqual(missingSecrets({ status: 1, out: 'Worker "opensignoff" not found.' }, "opensignoff"), ["VAULT_KEY", "SETUP_TOKEN"]);
-    assert.equal(missingSecrets({ status: 1, out: 'Worker "other" not found.' }, "opensignoff"), null);
-    assert.equal(missingSecrets({ status: 0, out: "not json" }, "opensignoff"), null);
-    assert.equal(missingSecrets({ status: 1, out: "Authentication error [code: 10000]" }, "opensignoff"), null);
+    assert.deepEqual(missingSecrets({ status: 0, stdout: '[{"name":"VAULT_KEY"}]', stderr: "▲ [WARNING] a note {x}" }, "opensignoff"), ["SETUP_TOKEN"]);
+    assert.deepEqual(missingSecrets({ status: 1, stdout: "", stderr: 'Worker "opensignoff" not found.' }, "opensignoff"), ["VAULT_KEY", "SETUP_TOKEN"]);
+    assert.equal(missingSecrets({ status: 1, stdout: "", stderr: 'Worker "other" not found.' }, "opensignoff"), null);
+    assert.equal(missingSecrets({ status: 0, stdout: "not json", stderr: "" }, "opensignoff"), null);
+    assert.equal(missingSecrets({ status: 1, stdout: "", stderr: "Authentication error [code: 10000]" }, "opensignoff"), null);
   });
 });
 

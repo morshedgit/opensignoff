@@ -20,7 +20,7 @@ git clone --branch vX.Y.Z https://github.com/morshedgit/opensignoff.git
 cd opensignoff && npm ci && npm run setup
 ```
 
-It asks one question, the domain (`crm.example.com` for the app, `go.example.com` for public pages), then deploys and prints the address. To update: `git fetch --tags && git checkout <newer tag>`, then `npm run setup` again. Details: [docs/deploy.md](docs/deploy.md).
+It asks only what it cannot detect, usually just to confirm the domain (`crm.example.com` for the app, `go.example.com` for public pages), then deploys and prints the address. To update: `git fetch --tags && git checkout <newer tag>`, then `npm run setup` again. Details: [docs/deploy.md](docs/deploy.md).
 
 ## License
 
