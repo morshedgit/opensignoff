@@ -70,7 +70,13 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
     async api(path) {
       if (path.includes("/r2/buckets")) return o.r2 ?? { success: true, result: [] };
       if (path.startsWith("/zones?")) return { success: true, result: (o.zones ?? []).map((name) => ({ name })) };
-      if (path.endsWith("/workers/scripts")) return o.workers === "error" ? { success: false, errors: [{ code: 10000, message: "Authentication error" }] } : { success: true, result: (o.workers ?? []).map((id) => ({ id })) };
+      if (path.includes("/workers/workers?")) {
+        // Two Workers a page, so every test with names reads several pages.
+        if (o.workers === "error") return { success: false, errors: [{ code: 10000, message: "Authentication error" }] };
+        const all = o.workers ?? [];
+        const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
+        return { success: true, result: all.slice((page - 1) * 2, page * 2).map((name) => ({ id: `id-${name}`, name })), result_info: { total_pages: Math.max(1, Math.ceil(all.length / 2)) } };
+      }
       if (path.endsWith("/workers/subdomain")) return o.subdomain ? { success: true, result: { subdomain: o.subdomain } } : { success: false, errors: [{ code: 10007, message: "not found" }] };
       throw new Error(`unexpected api ${path}`);
     },
@@ -145,6 +151,7 @@ describe("npm run setup, first run", () => {
     assert.deepEqual(puts(f).sort(), ["SETUP_TOKEN", "VAULT_KEY"]);
     for (const c of f.calls.filter((c) => c[0] === "secret")) assert.equal(c[c.indexOf("--name") + 1], "example-crm", "the secrets go to the new name, never opensignoff");
     assert.ok(isVaultKey(f.inputs.VAULT_KEY), "a new key, base64 of 32 bytes");
+    assert.ok(f.logs.includes("  A new vault key was made."), "Enter and a paste that did not land are told apart");
     assert.ok(f.inputs.SETUP_TOKEN.length >= 32);
     for (const c of f.calls) for (const v of Object.values(f.inputs)) assert.ok(!c.includes(v), "no secret value in argv");
     assert.deepEqual(f.logs.filter((l) => l.includes(f.inputs.SETUP_TOKEN)), [`SETUP_TOKEN: ${f.inputs.SETUP_TOKEN}`]);
@@ -160,6 +167,7 @@ describe("npm run setup, first run", () => {
     const f = fake({ zones: ["example.com"], answers: ["", "", "y", "not-a-key", ` ${KEY} `] });
     await setup(f.io);
     assert.equal(f.inputs.VAULT_KEY, KEY);
+    assert.ok(f.logs.includes("  Using the pasted vault key."));
     assert.ok(f.logs.some((l) => l.includes("That is not a vault key")));
     assert.equal(f.asked.filter(isVault).length, 2);
     assert.deepEqual(f.logs.filter((l) => l.includes(KEY)), [`VAULT_KEY: ${KEY}`]);
@@ -167,7 +175,7 @@ describe("npm run setup, first run", () => {
   });
 
   test("the name: a Worker the account has is never suggested or taken; an invalid name is asked again; a typed name wins", async () => {
-    const f = fake({ zones: ["example.com"], workers: ["example-crm", "opensignoff"], answers: ["", "", "Bad_Name", "opensignoff", "example-signoff", "", ""] });
+    const f = fake({ zones: ["example.com"], workers: ["example-a", "example-b", "opensignoff", "example-crm"], answers: ["", "", "Bad_Name", "opensignoff", "example-signoff", "", ""] });
     await setup(f.io);
     assert.ok(f.logs.includes("A Worker named example-crm already exists on this account."));
     assert.ok(!f.asked.some((q) => q.includes("[example-crm]")));

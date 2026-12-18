@@ -43,7 +43,7 @@ import { checkLocalConfig, DEFAULT_INSTANCE, INSTANCE_PATTERN, LOCAL_CONFIG, rea
 
 export type WranglerResult = { status: number | null; stdout: string; stderr: string };
 export type Auth = { token: string } | { key: string; email: string };
-export type ApiAnswer = { success?: boolean; result?: unknown; errors?: { code?: number; message?: string }[] };
+export type ApiAnswer = { success?: boolean; result?: unknown; result_info?: { total_pages?: number }; errors?: { code?: number; message?: string }[] };
 
 // `hidden`: nothing typed is shown (a vault key). `pause`: the wait to save
 // the secrets, where Ctrl+C (pressed to copy) must not stop setup.
@@ -171,8 +171,14 @@ export async function chooseInstance(io: SetupIo, workers: string[], suggestion:
 async function chooseVaultKey(io: SetupIo): Promise<string> {
   for (;;) {
     const key = (await io.ask("Moving from another install? Paste its vault key, or press Enter for a new one: ", { hidden: true })).trim();
-    if (!key) return secretValue("VAULT_KEY");
-    if (isVaultKey(key)) return key;
+    if (!key) {
+      io.log("  A new vault key was made.");
+      return secretValue("VAULT_KEY");
+    }
+    if (isVaultKey(key)) {
+      io.log("  Using the pasted vault key.");
+      return key;
+    }
     io.log("  That is not a vault key (base64 of 32 bytes). Paste it again, or press Enter for a new one.");
   }
 }
@@ -275,9 +281,16 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
       if (!zones.length && !sub) stop("this account has no domain and no workers.dev subdomain yet. Add a domain to Cloudflare, or open Workers & Pages in the dashboard once to pick a workers.dev subdomain, then run npm run setup again.");
       const name = async (suggestion: string | null) => {
         if (local.instance) return local.instance;
-        const w = await io.api(`/accounts/${accountId}/workers/scripts`, auth);
-        if (!w.success || !Array.isArray(w.result)) stop("could not list the Workers on this Cloudflare account, so the name could not be checked.");
-        return chooseInstance(io, (w.result as { id?: string }[]).map((s) => String(s.id)), suggestion);
+        // Every page of the account's Workers (GET .../workers/workers);
+        // anything but a list stops, as a name not seen would pass as free.
+        const workers: string[] = [];
+        for (let page = 1, pages = 1; page <= pages; page++) {
+          const w = await io.api(`/accounts/${accountId}/workers/workers?per_page=100&page=${page}`, auth);
+          if (!w.success || !Array.isArray(w.result)) stop("could not list the Workers on this Cloudflare account, so the name could not be checked.");
+          workers.push(...(w.result as { name?: string }[]).map((x) => String(x.name)));
+          pages = w.result_info?.total_pages ?? 1;
+        }
+        return chooseInstance(io, workers, suggestion);
       };
       let hosts: LocalConfig;
       let instance: string;
