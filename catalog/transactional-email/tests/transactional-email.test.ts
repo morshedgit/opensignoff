@@ -1,0 +1,300 @@
+// The catalog plugin transactional-email (docs/catalog.md, issue #407): the
+// bundle validates, previews in the sandbox and installs from the catalog.
+// Then, as the issue's "done when": a triggered email written with a
+// per-contact field and approved once sends each tagged contact their own
+// email; a contact without marketing consent still gets it; a hard-bounced
+// address does not; the per-person limit applies. Also: once per person
+// however often the trigger fires, a contact without the detail is held, an
+// email to a list, and the refusals. Sample data is made up.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { validateBundle } from "../../../contract/v0/validate.ts";
+import { catalogTestKernel, type CatalogTestKernel } from "../../../scripts/catalog-kit.ts";
+import { bundle } from "../../../scripts/kit.ts";
+
+let t: CatalogTestKernel;
+const ids: Record<string, string> = {};
+const n = process.pid % 1000;
+const ORIGIN = "https://example.com";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const TAG = `booked-${n}`;
+const LINK = (who: string) => `https://example.com/booking/${who}-${n}`;
+
+async function save(kind: string, name: string, data: Record<string, unknown>): Promise<string> {
+  const r = await t.A.post(`/store/${kind}`, { name, data }, t.owner);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const id = r.body.thing?.id ?? r.body.id;
+  assert.equal(typeof id, "string", JSON.stringify(r.body));
+  return id;
+}
+function refused(r: { status: number; body: any }, words: RegExp) {
+  assert.equal(r.status, 500, JSON.stringify(r.body));
+  assert.equal(r.body.error.code, "action.failed");
+  assert.match(r.body.error.message, words);
+}
+// The emails the test channel was given for one address, as the kernel sent
+// them: message (subject), text and html with the footer, and purpose.
+async function mailTo(email: string): Promise<any[]> {
+  return (await t.sent()).filter((m) => m.to === email);
+}
+async function people(item: string): Promise<{ email: string; result: string; why: string }[]> {
+  return (await t.act("messagePeople", { id: item })).rows;
+}
+async function rowFor(item: string, email: string, result: string) {
+  return t.until(`${email} ${result} on ${item}`, async () => (await people(item)).find((r) => r.email === email && r.result === result));
+}
+// A contact with no marketing consent, its personal link set through the
+// plugin's contact action, then (optionally) tagged.
+async function person(key: string, o: { link?: boolean; tag?: boolean } = {}) {
+  const email = `${key}${n}@example.com`;
+  ids[key] = await t.saveContact({ name: `${key[0].toUpperCase()}${key.slice(1)} Example`, email });
+  if (o.link !== false) await t.act("setDetails", { contactId: ids[key], link: LINK(key), code: `C-${key}` }, t.owner);
+  if (o.tag) await t.saveContact({ email, tags: [TAG] });
+  return email;
+}
+async function approveItem(action: string, item: string) {
+  const r = await t.act(action, { id: item }, t.owner);
+  assert.equal(typeof r.approvalId, "string", JSON.stringify(r));
+  const d = await t.decide(r.approvalId, "approve");
+  assert.equal(d.status, 200, JSON.stringify(d.body));
+  return r.approvalId as string;
+}
+
+before(async () => {
+  t = await catalogTestKernel("transactional-email", { vars: { PUBLIC_ORIGIN: ORIGIN } });
+  await t.installFromCatalog();
+});
+
+after(async () => {
+  await t?.stop();
+});
+
+describe("transactional-email: the bundle", () => {
+  test("validates against the contract", () => {
+    assert.deepEqual(validateBundle(t.bundle).errors, []);
+  });
+
+  test("previews in the sandbox, with nothing real touched", async () => {
+    const p = await t.preview();
+    assert.equal(p.plugin, "transactional-email");
+    assert.deepEqual(p.ui.map((x) => x.id), ["overview", "preview"]);
+  });
+
+  test("installed from the catalog, it follows the catalog", async () => {
+    const r = await t.A.get("/catalog", t.owner);
+    assert.equal(r.body.plugins.find((x: { name: string }) => x.name === "transactional-email").state, "catalog");
+  });
+});
+
+describe("transactional-email: refusals", () => {
+  test("a personal link that is not a web address is refused, and Staff may not set details", async () => {
+    const c = await t.saveContact({ email: `refuse${n}@example.com` });
+    refused(await t.tryAct("setDetails", { contactId: c, link: "javascript:alert(1)" }, t.owner), /must be a web address starting with https:\/\//);
+    assert.equal((await t.tryAct("setDetails", { contactId: c, link: LINK("refuse") })).status, 403);
+  });
+
+  test("a message with a merge field nobody has is refused at the ask", async () => {
+    const item = await save("transactional-email.message", "Typo", { trigger: { event: "crm.contact.tagged", filter: TAG }, subject: "Hi", text: "Your coupon: {{coupon}}" });
+    refused(await t.tryAct("askMessage", { id: item }, t.owner), /\{\{coupon\}\} is not a merge field/);
+  });
+});
+
+describe("transactional-email: a triggered email, each person their own link", () => {
+  before(async () => {
+    await person("ann");
+    ids.item = await save("transactional-email.message", "Booking link", {
+      trigger: { event: "crm.contact.tagged", filter: TAG },
+      subject: "Your booking, {{first_name|there}}",
+      text: "Hi {{first_name|there}},\n\nHere is your booking: {{link}}\nYour code is {{code}}.",
+    });
+    ids.approval = await approveItem("askMessage", ids.item);
+  });
+
+  test("the card says transactional, and its samples show a real person's own link", async () => {
+    const card = (await t.A.get(`/approvals/${ids.approval}`, t.owner)).body.approval;
+    assert.equal(card.payload.purpose, "transactional");
+    const res = await fetch(new URL(`/api/approvals/${ids.approval}/samples`, t.k.url), { headers: { cookie: t.owner.cookie } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /Transactional email/);
+    assert.match(html, /without checking marketing consent, so it must not carry promotions/);
+    assert.ok(html.includes(LINK("ann")), "Ann's own link in the samples");
+  });
+
+  test("tagging a contact with no marketing consent sends them their own email", async () => {
+    const ann = `ann${n}@example.com`;
+    await t.saveContact({ email: ann, tags: [TAG] });
+    const bob = await person("bob", { tag: true });
+    const [a] = await t.until("Ann's email", async () => { const m = await mailTo(ann); return m.length ? m : null; });
+    const [b] = await t.until("Bob's email", async () => { const m = await mailTo(bob); return m.length ? m : null; });
+    assert.equal(a.message.subject, "Your booking, Ann");
+    assert.equal(a.purpose, "transactional");
+    assert.ok(a.text.includes(LINK("ann")) && a.text.includes("C-ann"), a.text);
+    assert.ok(!a.text.includes(LINK("bob")), "Ann does not get Bob's link");
+    assert.ok(b.text.includes(LINK("bob")), b.text);
+    assert.ok(a.html.includes(`href="${LINK("ann")}"`), "the link is a link in the HTML made from the text");
+    await rowFor(ids.item, ann, "Sent");
+  });
+
+  test("a person gets it once, however often the trigger fires", async () => {
+    const ann = `ann${n}@example.com`;
+    const c = await t.mcp();
+    const off = await t.tool(c, "save_contact", { email: ann, removeTags: [TAG] });
+    assert.equal(off.isError, false, JSON.stringify(off.value));
+    await t.saveContact({ email: ann, tags: [TAG] });
+    // A later positive, so the negative cannot pass only because delivery lagged.
+    const carl = await person("carl", { tag: true });
+    await t.until("Carl's email", async () => (await mailTo(carl)).length === 1);
+    assert.equal((await mailTo(ann)).length, 1, "Ann still has one email");
+    assert.equal((await people(ids.item)).filter((r) => r.email === ann).length, 1);
+  });
+
+  test("an event the item's filter does not take leaves no row, even for a contact missing the link", async () => {
+    const other = `other${n}@example.com`;
+    await t.saveContact({ email: other, tags: [`other-${n}`] });
+    const jo = await person("jo", { tag: true });
+    await t.until("Jo's email", async () => (await mailTo(jo)).length === 1);
+    assert.equal((await people(ids.item)).filter((r) => r.email === other).length, 0);
+  });
+
+  test("a contact without the personal link is held, not sent a blank", async () => {
+    const erin = await person("erin", { link: false, tag: true });
+    const row = await rowFor(ids.item, erin, "Held");
+    assert.match(row.why, /needs \{\{link\}\}, \{\{code\}\}, which this person does not have/);
+    const fred = await person("fred", { tag: true });
+    await t.until("Fred's email", async () => (await mailTo(fred)).length === 1);
+    assert.deepEqual(await mailTo(erin), []);
+  });
+
+  test("a hard-bounced address does not get it", async () => {
+    const dana = `dana${n}@example.com`;
+    assert.equal((await t.k.post("/test/suppressions/add", { channel: "email", address: dana, reason: "hard_bounce" })).status, 200);
+    await person("dana", { tag: true });
+    const row = await rowFor(ids.item, dana, "Skipped");
+    assert.match(row.why, /bounced permanently/, "the kernel's reason is kept");
+    const gail = await person("gail", { tag: true });
+    await t.until("Gail's email", async () => (await mailTo(gail)).length === 1);
+    assert.deepEqual(await mailTo(dana), []);
+  });
+});
+
+describe("transactional-email: an email to a list", () => {
+  test("Send now mails each approved person their own email, once", async () => {
+    const hana = await person("hana");
+    const item = await save("transactional-email.listMessage", "Your code", { audience: [ids.hana], subject: "Your code", text: "Your code is {{code}}. Details: {{details|none yet}}." });
+    refused(await t.tryAct("sendList", { id: item }, t.owner), /not approved yet/);
+    const approvalId = await approveItem("askList", item);
+    const r = await t.act("sendList", { id: item }, t.owner);
+    assert.match(r.message, /^1 sent\./);
+    const [m] = await t.until("Hana's email", async () => { const x = await mailTo(hana); return x.length ? x : null; });
+    assert.ok(m.text.includes("Your code is C-hana. Details: none yet."), m.text);
+    assert.equal(m.purpose, "transactional");
+    assert.match((await t.act("sendList", { id: item }, t.owner)).message, /Everyone it was approved for has it/);
+    const res = await fetch(new URL(`/api/approvals/${approvalId}/samples`, t.k.url), { headers: { cookie: t.owner.cookie } });
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes("Your code is C-hana."), "the list's samples show Hana's own code");
+  });
+});
+
+describe("transactional-email: an email to a list the kernel queued, then ended", () => {
+  // Review of #411: for a list, the kernel's unsent list decides, not the plugin's row.
+  test("a send queued at the daily limit that the kernel later fails goes out on the next Send now", async () => {
+    const lee = await person("lee");
+    const item = await save("transactional-email.listMessage", "Your code again", { audience: [ids.lee], subject: "Your code", text: "Your code is {{code}}." });
+    const approvalId = await approveItem("askList", item);
+    assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1 }, t.owner)).status, 200);
+    try {
+      assert.match((await t.act("sendList", { id: item }, t.owner)).message, /1 waiting for tomorrow's daily limit/);
+      await rowFor(item, lee, "Waiting");
+      // Due now, with room, but the channel fails: the kernel ends it as failed.
+      assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1000 }, t.owner)).status, 200);
+      await t.k.post("/test/fake-core/channel-fails", { on: true });
+      await t.k.post(`/test/sends/${approvalId}/due`, {});
+      await t.k.post("/test/sends/run", {});
+      const kernel = (await t.k.get(`/test/sends/${approvalId}`)).body.sends as { status: string }[];
+      assert.deepEqual(kernel.map((x) => x.status), ["failed"]);
+    } finally {
+      await t.k.post("/test/fake-core/channel-fails", { on: false });
+      assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1000 }, t.owner)).status, 200);
+    }
+    assert.deepEqual(await mailTo(lee), []);
+    assert.match((await t.act("sendList", { id: item }, t.owner)).message, /^1 sent\./);
+    const [m] = await t.until("Lee's email", async () => { const x = await mailTo(lee); return x.length ? x : null; });
+    assert.ok(m.text.includes("Your code is C-lee."), m.text);
+    await rowFor(item, lee, "Sent");
+  });
+});
+
+describe("transactional-email: a form sent on a page", () => {
+  test("a post on the trigger's page sends the person their email; a post on another page does not", async () => {
+    const PAGE = `/sign-up-${n}`;
+    const OTHER = `/other-${n}`;
+    // Another plugin publishes the pages, as a pages plugin would.
+    const inst = await t.k.post("/test/plugins/install", { bundle: bundle({ name: "pages-p", scopes: ["gate.publish"] }) });
+    assert.equal(inst.status, 202, JSON.stringify(inst.body));
+    assert.equal((await t.decide(inst.body.ticket.approvalId, "approve")).status, 200);
+    for (const path of [PAGE, OTHER]) {
+      const html = `<form method="post" action="/_os/f${path}"><input name="email" type="email"><button>Send</button></form>`;
+      const r = await t.k.post("/test/plugins/pages-p/actions/call", { input: { o: { binding: "GATE", method: "publish", args: [{ path, title: "Sign up", html }] } } });
+      assert.equal(r.body.result?.ok, true, JSON.stringify(r.body));
+      assert.equal((await t.decide(r.body.result.value.approvalId, "approve")).status, 200);
+    }
+    const item = await save("transactional-email.message", "Thanks for signing up", { trigger: { event: "form.sent", filter: PAGE }, subject: "We got your form", text: "Thanks {{first_name|there}}, we got your form." });
+    await approveItem("askMessage", item);
+    const pub = async (path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
+      const r = (await t.k.post("/test/public-loopback", { path, method: o.method ?? "GET", headers: o.headers ?? {}, body: o.body })).body;
+      return { status: r.status as number, text: atob(r.body as string) };
+    };
+    const tokens: Record<string, string> = {};
+    for (const path of [PAGE, OTHER]) {
+      const page = await pub(path);
+      assert.equal(page.status, 200);
+      tokens[path] = /name="_os_t" value="([^"]+)"/.exec(page.text)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    }
+    await sleep(3100);
+    const post = (path: string, email: string) =>
+      pub(`/_os/f${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: tokens[path], email }).toString() });
+    const other = `form-other${n}@example.com`;
+    const signer = `form-sign${n}@example.com`;
+    assert.ok([200, 303].includes((await post(OTHER, other)).status));
+    assert.ok([200, 303].includes((await post(PAGE, signer)).status));
+    const [m] = await t.until("the signer's email", async () => { const x = await mailTo(signer); return x.length ? x : null; });
+    assert.equal(m.message.subject, "We got your form");
+    assert.equal(m.purpose, "transactional");
+    assert.deepEqual(await mailTo(other), []);
+    assert.equal((await people(item)).filter((r) => r.email === other).length, 0);
+  });
+});
+
+describe("transactional-email: the per-person daily limit", () => {
+  test("applies to transactional email: over it, the email is skipped and logged", async () => {
+    // A second triggered email on the same tag: one tag sends both, so one person gets two.
+    const second = await save("transactional-email.message", "Booking code", { trigger: { event: "crm.contact.tagged", filter: TAG }, subject: "Your code", text: "Your code is {{code}}." });
+    await approveItem("askMessage", second);
+    assert.equal((await t.A.post("/settings/sending", { perPersonDaily: 1 }, t.owner)).status, 200);
+    try {
+      const ivy = await person("ivy", { tag: true });
+      const skipped = await t.until("one of Ivy's two emails skipped", async () => {
+        const rows = [...(await people(ids.item)), ...(await people(second))].filter((r) => r.email === ivy);
+        return rows.length === 2 && rows.some((r) => r.result === "Sent") ? rows.find((r) => r.result === "Skipped") : null;
+      });
+      assert.match(skipped.why, /already sent 1 email/i);
+      assert.equal((await mailTo(ivy)).length, 1);
+      assert.ok((await t.log()).some((l) => l.kind === "send.ceiling"), "the plugin's log says so");
+    } finally {
+      assert.equal((await t.A.post("/settings/sending", { perPersonDaily: 20 }, t.owner)).status, 200);
+    }
+  });
+});
+
+// Last: this item fires on every later personal-link change, so it would
+// add emails to the people of the tests above.
+describe("transactional-email: a personal link set triggers its email", () => {
+  test("Set personal details fires crm.contact.field_changed, and the person gets their new link", async () => {
+    const item = await save("transactional-email.message", "Your link is ready", { trigger: { event: "crm.contact.field_changed", filter: "transactional-email.link" }, subject: "Your link is ready", text: "Open it here: {{link}}" });
+    await approveItem("askMessage", item);
+    const kim = await person("kim");
+    const [m] = await t.until("Kim's email", async () => { const x = await mailTo(kim); return x.length ? x : null; });
+    assert.ok(m.text.includes(`Open it here: ${LINK("kim")}`), m.text);
+  });
+});

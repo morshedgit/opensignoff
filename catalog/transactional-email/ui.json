@@ -1,0 +1,40 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "components": [
+        {
+          "type": "StatCard",
+          "id": "stat-sent",
+          "label": "Transactional emails sent",
+          "source": "stats",
+          "field": "sent",
+          "format": "number"
+        },
+        {
+          "type": "StatCard",
+          "id": "stat-held",
+          "label": "Held (a detail missing, skipped or failed)",
+          "source": "stats",
+          "field": "held",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "title": "Samples",
+      "components": [
+        {
+          "type": "View",
+          "id": "samples",
+          "title": "The email as people get it",
+          "source": "samples",
+          "height": 900
+        }
+      ]
+    }
+  ]
+}
