@@ -33,7 +33,7 @@ import type { KernelEnv } from "./env.ts";
 import { sha256 } from "./env.ts";
 import { b64, beginAttempt, getUser, normalizeEmail, passwordProblem, randomToken, refuse, sameSecret, storePassword, unb64, type Refused, type User } from "./identity.ts";
 import { OAuthCallError, oauthCall, plainHttps, tokenRequest } from "./oauth.ts";
-import { checkSecret, deleteSecret, putSecret, readSecret, VaultInputError } from "./vault.ts";
+import { checkSecret, deleteSecret, listSecrets, putSecret, readSecret, VaultInputError } from "./vault.ts";
 
 export type ProviderKind = "oidc" | "oauth2";
 export type ProviderConfig = {
@@ -200,9 +200,7 @@ async function providerRow(env: KernelEnv, id: string): Promise<ProviderRow | nu
 export async function listProviders(env: KernelEnv): Promise<(Provider & { secretSet: boolean; linked: number })[]> {
   const db = await database(env);
   const rows = (await db.prepare("SELECT p.*, (SELECT COUNT(*) FROM user_logins l WHERE l.provider_id = p.id) AS linked FROM signin_providers p ORDER BY p.label, p.id").all<ProviderRow & { linked: number }>()).results;
-  const secrets = new Set(
-    (await db.prepare("SELECT name FROM vault WHERE plugin = ? AND name LIKE 'signin:%'").bind(VAULT_OWNER).all<{ name: string }>()).results.map((r) => r.name),
-  );
+  const secrets = new Set((await listSecrets(env, VAULT_OWNER)).map((s) => s.name));
   return rows.map((r) => ({ ...toProvider(r), secretSet: secrets.has(vaultName(r.id)), linked: r.linked }));
 }
 
