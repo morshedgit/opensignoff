@@ -95,7 +95,7 @@ describe("the package tree", () => {
     const control = join(work, "control");
     await bundleWorker({ index: "worker/index.ts" }, control, { release: false });
     const found = scanForTestCode(control).map((f) => f.replace(/^[^:]+: /, ""));
-    for (const what of ["the /spike routes", "the /test routes", "FakeCore", "the class PluginHost", "the class ApprovalWorkflow", "the class CoreApi", "the class DenyAllGateway", "the class PublicSite"]) {
+    for (const what of ["the /spike routes", "the /test routes", "FakeCore", "the class PluginHost", "the class ApprovalWorkflow", "the class CoreApi", "the class DenyAllGateway"]) {
       assert.ok(found.includes(what), `the control bundle should show ${what}; found ${found.join(", ")}`);
     }
   });
@@ -190,7 +190,7 @@ describe("config/required.json", () => {
     assert.deepEqual([...js].sort(), req.classes);
     assert.deepEqual([...dts].sort(), req.classes);
     for (const c of [...req.durable_objects.bindings.map((b: any) => b.class_name), ...req.workflows.map((w: any) => w.class_name)]) assert.ok(req.classes.includes(c), c);
-    for (const c of ["PluginHost", "FakeCore", "ApprovalWorkflow", "CoreApi", "DenyAllGateway", "PublicSite"]) assert.ok(!req.classes.includes(c), c);
+    for (const c of ["PluginHost", "FakeCore", "ApprovalWorkflow", "CoreApi", "DenyAllGateway"]) assert.ok(!req.classes.includes(c), c);
   });
 });
 

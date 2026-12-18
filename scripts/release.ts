@@ -28,7 +28,7 @@
 //   LICENSE, THIRD-PARTY-LICENSES.txt
 //
 // Left out at build time, not by a runtime switch: worker/index.ts (the
-// standalone entry with the /spike routes, the spike classes and PublicSite),
+// standalone entry with the /spike routes, the spike classes and the Hooks entrypoint),
 // the /test routes (kernel/test-routes.ts) and FakeCore (kernel/fake-core.ts
 // and kernel/fake-core-access.ts, both
 // replaced by a module whose switch is always off). The build fails when
@@ -77,7 +77,7 @@ export const FORBIDDEN_TEXT: [string, RegExp][] = [
   ["the /test routes", /["'`]\/test["'`/]/],
   ["the test routes' paths", /\/fake-core\/|\/api-routes|\/embed["'`]/],
   ["FakeCore", /FakeCore|fake-core|FAKE_CORE\b/],
-  ...["PluginHost", "ApprovalWorkflow", "CoreApi", "DenyAllGateway", "PublicSite"].map((c): [string, RegExp] => [`the class ${c}`, new RegExp(`\\b${c}\\b`)]),
+  ...["PluginHost", "ApprovalWorkflow", "CoreApi", "DenyAllGateway"].map((c): [string, RegExp] => [`the class ${c}`, new RegExp(`\\b${c}\\b`)]),
 ];
 
 const toPosix = (p: string) => p.split(sep).join("/");
