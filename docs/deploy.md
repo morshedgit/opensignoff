@@ -4,6 +4,7 @@ How opensignoff goes to Cloudflare, what stops a bad deploy, and the exact comma
 
 | Path | What it is |
 |------|------------|
+| `scripts/setup.ts` | `npm run setup`: install or update with one command (section 5) |
 | `scripts/deploy.ts` | `npm run deploy`: tests, checks, `wrangler deploy` |
 | `scripts/predeploy-check.ts` | `npm run predeploy:check`: the checks alone, no Cloudflare login needed |
 | `scripts/gen-contract-digest.ts` | Writes `contract/digest.ts`, the digest of `contract/v0` |
@@ -87,6 +88,25 @@ Secrets and Durable Object state belong to the Worker, so an instance other than
 **Secrets.** Wrangler refuses the first deploy of a Worker whose `secrets.required` are not set, and `wrangler secret put` for a Worker that does not exist yet creates an empty placeholder Worker of that name to hold them. So the secrets are set first (step 3), then the deploy replaces the placeholder.
 
 ## 5. First deploy: the owner's commands
+
+**One command (issue #384).** From a fresh clone of a release tag (section 11):
+
+```sh
+npm ci
+npm run setup
+```
+
+`npm run setup` (`scripts/setup.ts`):
+
+1. Logs in to Cloudflare (`wrangler login`) when `wrangler whoami` says it is not; with several accounts it asks which, once.
+2. First run only: lists the account's domains (zones) and suggests `crm.<domain>` for the app and `go.<domain>` for public pages, never the domain itself, `www` (the checks of section 3) or a host that already resolves (Wrangler replaces an existing DNS record without asking when its output is not a terminal). Enter accepts; `n` takes two host names of your own. With no domain on the account it uses `<instance>.<your-subdomain>.workers.dev` (no public pages). It writes `deploy.local.json`.
+3. Sets `VAULT_KEY` and `SETUP_TOKEN` only when the Worker lacks them, generated locally and piped into `wrangler secret put` (never in a command line or a file). `SETUP_TOKEN` is printed once, and setup waits for Enter so you save it before the deploy output. A secret that is already set is never replaced, and a secret list that fails for any reason other than "Worker not found" stops before anything is set.
+4. Runs `npm run deploy` (section 2) with the shell build instead of the test suite: a release tag was tested before it was made. Wrangler creates the D1 database and the R2 bucket by name when they are missing; R2 must be enabled on the account once (setup says so when it is not).
+5. Checks the hosts (the app's `/` is `200`, `/api/me` `401`, `/spike/compile` `404`; the public host's `/api/me` `404`), retrying for about three minutes while a new certificate is issued, and prints the address with the setup link (`/#/setup`, for the first Owner). Continue at step 6 below.
+
+**Update:** `git fetch --tags && git checkout <newer tag>` (or `git pull` on `main`), then `npm run setup` again. It asks nothing, keeps `deploy.local.json`, the secrets and the data, and deploys. `npm run setup -- --dry-run` makes no Cloudflare call: it needs `deploy.local.json` and builds and bundles only.
+
+The steps below are what setup runs, by hand.
 
 Written for **Git Bash** on Windows (or a macOS or Linux terminal), from the repo root. Windows PowerShell 5.1 breaks the quoting and pipes used below (step 3) and the single-quoted JSON arguments in section 6. Steps 1, 2 and 4 can ask questions (login, the workers.dev subdomain). If a question does not appear in Git Bash's own window (mintty), Wrangler may have taken a default answer without asking; run that command again from Windows Terminal with a Git Bash tab.
 
@@ -342,3 +362,14 @@ Google is OpenID Connect (issuer `https://accounts.google.com`) and says whether
 **Microsoft** (Entra ID): App registrations, New registration, platform Web, redirect URI `https://app.example.com/api/signin/microsoft/callback`; make a client secret under Certificates and secrets. In the preset, replace `TENANT-ID` in the issuer with the Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so the preset does not trust its emails: people pick **Join with Microsoft** on their invite link, or link Microsoft from their Profile once.
 
 **After adding one.** Sign out and check the sign-in page shows its button. Turn off "Allow password sign-in" only after every Owner has linked a provider from their Profile; the app refuses it before that, and before turning it off it lists everyone else who has no linked provider: they are invited again (their sessions and MCP tokens end) and join with a provider through a new invite code from the Team page. Changing a provider's kind, an address or an account field ends every link to it and needs the client secret again. If an Owner loses their provider account: "Recover with the setup token" on the sign-in page, with `SETUP_TOKEN`, sets a new password (which turns password sign-in back on and removes that Owner's provider links) or links another account; either way that Owner's other sessions end, and the other Owners get a notification and an Activity line. If nobody expected a recovery, change `SETUP_TOKEN`.
+
+## 11. Releases (issue #384)
+
+A release is an annotated tag `vX.Y.Z` on a commit of `main`: the merge of the pull request that sets `version` in `package.json`. A clone of the tag is the whole install (section 5).
+
+```sh
+git tag -a v0.23.0 -m "opensignoff v0.23.0" <merge commit on main>
+git push origin v0.23.0
+```
+
+Tags up to `v0.22.0` are embedded-mode package trees on the `release` branch, not source: do not install from them. `npm run release -- --commit` makes such a package tag under the same name and is removed with embedded mode (#385); do not use it for a release.

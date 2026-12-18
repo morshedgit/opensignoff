@@ -11,6 +11,17 @@ Open-source, AI-first alternative to GoHighLevel for small businesses. A slim ke
 - **Your AI writes the plugins.** opensignoff exposes an MCP server. Your AI client describes, generates and installs plugins through it, and orchestrates work across them.
 - **Human sign-off.** Anything that publishes, sends, spends or installs waits in an approval queue.
 
+## Install
+
+You need git, Node 22.18 or later, and a Cloudflare account on Workers Paid. `vX.Y.Z` is the newest release tag.
+
+```sh
+git clone --branch vX.Y.Z https://github.com/morshedgit/opensignoff.git
+cd opensignoff && npm ci && npm run setup
+```
+
+It asks only what it cannot detect, usually just to confirm the domain (`crm.example.com` for the app, `go.example.com` for public pages), then deploys and prints the address. To update: `git fetch --tags && git checkout <newer tag>`, then `npm run setup` again. Details: [docs/deploy.md](docs/deploy.md).
+
 ## License
 
 [AGPL-3.0](LICENSE)
