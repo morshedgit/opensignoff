@@ -536,14 +536,15 @@ describe("the local option", () => {
     }
   });
 
-  test("withLocalOrigin: the local origin becomes PUBLIC_ORIGIN; a bad one leaves it undefined; no local keeps the mapper (issue #142)", () => {
+  test("withLocalOrigin: the local origin becomes PUBLIC_ORIGIN and the local app host APP_HOST; a bad one leaves it undefined; no local keeps the mapper (issue #142)", () => {
     const map = (env: { a: number }) => ({ a: env.a, PUBLIC_ORIGIN: "https://deploy.example.com" });
     assert.equal(withLocalOrigin(map, null), map);
     assert.equal(withLocalOrigin(map, undefined), map);
-    assert.deepEqual(withLocalOrigin(map, LOCAL)({ a: 1 }), { a: 1, PUBLIC_ORIGIN: "http://localhost:4321" });
+    assert.deepEqual(withLocalOrigin(map, LOCAL)({ a: 1 }), { a: 1, APP_HOST: "app.localhost", PUBLIC_ORIGIN: "http://localhost:4321" });
+    assert.equal(withLocalOrigin(map, { appHost: "app.localhost:4321", publicOrigin: "http://localhost:4321" })({ a: 3 }).APP_HOST, undefined);
     for (const publicOrigin of ["http://localhost:4321/x", "http://example.com", "not a url", ""]) {
       const env = withLocalOrigin(map, { appHost: "app.localhost", publicOrigin })({ a: 2 });
-      assert.deepEqual(env, { a: 2, PUBLIC_ORIGIN: undefined }, publicOrigin);
+      assert.deepEqual(env, { a: 2, APP_HOST: "app.localhost", PUBLIC_ORIGIN: undefined }, publicOrigin);
       assert.ok("PUBLIC_ORIGIN" in env);
     }
   });
@@ -582,7 +583,7 @@ describe("the OS_ env mapping", () => {
     assert.deepEqual(env, { PUBLIC_ORIGIN: "https://example.com" });
   });
 
-  test("KERNEL_ENV_NAMES is wrangler.jsonc's kernel bindings and secrets, plus PUBLIC_ORIGIN from the deploy config", () => {
+  test("KERNEL_ENV_NAMES is wrangler.jsonc's kernel bindings and secrets, plus APP_HOST and PUBLIC_ORIGIN from the deploy config", () => {
     const c = wrangler();
     // Standalone-only: the spike's classes and the test fake. Classify any
     // new binding here or in KERNEL_ENV_NAMES.
@@ -606,7 +607,7 @@ describe("the OS_ env mapping", () => {
     // BACKUP_BUCKET (issue #351) is commented out too: the Owner makes the
     // bucket and turns it on.
     assert.match(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"), /^\s*\/\/ , \{ "binding": "BACKUP_BUCKET", "bucket_name": "opensignoff-backups" \}$/m);
-    assert.deepEqual([...KERNEL_ENV_NAMES].sort(), [...names.filter((n) => !STANDALONE_ONLY.includes(n) && n !== "EMAIL"), "PUBLIC_ORIGIN", "EMAIL", "BACKUP_BUCKET"].sort());
+    assert.deepEqual([...KERNEL_ENV_NAMES].sort(), [...names.filter((n) => !STANDALONE_ONLY.includes(n) && n !== "EMAIL"), "APP_HOST", "PUBLIC_ORIGIN", "EMAIL", "BACKUP_BUCKET"].sort());
     // No test-only name is ever mapped.
     for (const n of TEST_ENV_NAMES) assert.ok(!(KERNEL_ENV_NAMES as readonly string[]).includes(n), n);
     // The binding `--backup-bucket` writes reaches the kernel as BACKUP_BUCKET.

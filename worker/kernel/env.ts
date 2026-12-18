@@ -28,9 +28,15 @@ export interface KernelEnv {
   // SETUP_TOKEN: one-time token that lets the first Owner sign up.
   VAULT_KEY?: string;
   SETUP_TOKEN?: string;
-  // The business's public origin, such as https://example.com (docs/public.md
-  // section 10). Written into the deploy config from deploy.local.json, never
-  // committed. Unset: pages cannot be checked or published (pages.ts).
+  // The two hosts (issue #374, the host map in host-dispatch.ts). APP_HOST:
+  // the app host, a bare host name such as crm.example.com (the shell,
+  // sign-in, the API, MCP). PUBLIC_ORIGIN: the public host's origin, such as
+  // https://go.example.com (pages, forms, hooks, files, email links);
+  // embedded, the site's own origin. Both are written into the deploy config
+  // from deploy.local.json, never committed. Unset PUBLIC_ORIGIN: no public
+  // route answers and no public link is made (publicUrl). Unset APP_HOST:
+  // no app route answers (fails closed).
+  APP_HOST?: string;
   PUBLIC_ORIGIN?: string;
   // Test fake for the core CRM, events, workflows and notify delivery. See
   // fake-core.ts. Replaced by the real modules in later issues.
@@ -96,7 +102,7 @@ export const EMBED_PREFIX = "OS_";
 
 // The one list of what the kernel reads from env outside tests, and so what
 // embedded mode maps. scripts/embed.unit.test.ts compares it with
-// wrangler.jsonc (bindings and secrets) plus PUBLIC_ORIGIN, which a deploy
+// wrangler.jsonc (bindings and secrets) plus APP_HOST and PUBLIC_ORIGIN, which a deploy
 // writes from deploy.local.json.
 export const KERNEL_ENV_NAMES = [
   "LOADER",
@@ -110,6 +116,7 @@ export const KERNEL_ENV_NAMES = [
   "BACKUP_BUCKET",
   "VAULT_KEY",
   "SETUP_TOKEN",
+  "APP_HOST",
   "PUBLIC_ORIGIN",
   "FORM_CLIENT_GATE",
   "FORM_GATE",
@@ -180,7 +187,7 @@ export const errorMessage = (err: unknown) => (err instanceof Error ? err.messag
 // the RPC hop from a Durable Object.
 export type Refusal = { ok: false; status: 400 | 403 | 404 | 409 | 422; error: string; errors?: unknown[] };
 
-// The business site's own origin (PUBLIC_ORIGIN), https only (http for
+// The public host's origin (PUBLIC_ORIGIN), https only (http for
 // localhost); null when unset or not usable.
 export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | null {
   const raw = env.PUBLIC_ORIGIN?.trim();
@@ -192,4 +199,28 @@ export function publicOrigin(env: Pick<KernelEnv, "PUBLIC_ORIGIN">): string | nu
   } catch {
     return null;
   }
+}
+
+// Issue #374: every link the kernel and plugins make to a public route (a
+// page, a form, a hook, a file, an unsubscribe, a share link) is made here,
+// on the public host. `path` starts with "/". Null when there is no usable
+// public origin: no link is made (fails closed).
+export function publicUrl(env: Pick<KernelEnv, "PUBLIC_ORIGIN">, path: string): string | null {
+  const origin = publicOrigin(env);
+  return origin ? `${origin}${path}` : null;
+}
+
+// The app host's origin (APP_HOST), for a link into the app (an invite, a
+// sign-in callback): https, or http for a localhost name. Null when unset or
+// not a bare host name.
+export function appOrigin(env: Pick<KernelEnv, "APP_HOST">): string | null {
+  const h = env.APP_HOST?.trim().toLowerCase();
+  if (!h || h.length > 253 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(h)) return null;
+  const local = h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
+  return `${local ? "http" : "https"}://${h}`;
+}
+
+export function appUrl(env: Pick<KernelEnv, "APP_HOST">, path: string): string | null {
+  const origin = appOrigin(env);
+  return origin ? `${origin}${path}` : null;
 }
