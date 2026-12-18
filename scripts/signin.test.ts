@@ -6,7 +6,7 @@
 // through the test-only TEST_HTTP_ORIGINS. scripts/signin.unit.test.ts covers
 // every check of the flow in Node.
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
@@ -24,6 +24,30 @@ let claims: (nonce: string) => Record<string, unknown>;
 const tokenForms: URLSearchParams[] = [];
 
 const b64url = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
+
+// A request with the headers a browser sends. Node's fetch sets
+// Sec-Fetch-Mode to "cors" whatever is passed, so this goes through
+// node:http, which sends them as given.
+function browse(method: string, path: string, headers: Record<string, string>): Promise<{ status: number; body: any; headers: Headers }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(new URL(path, k.url), { method, headers }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (text += c));
+      res.on("end", () => {
+        const h = new Headers();
+        for (const [name, value] of Object.entries(res.headers)) for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) h.append(name, v);
+        let body: unknown = text;
+        try {
+          body = JSON.parse(text);
+        } catch {}
+        resolve({ status: res.statusCode!, body, headers: h });
+      });
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
 async function idToken(c: Record<string, unknown>): Promise<string> {
   const h = b64url(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" }));
   const p = b64url(JSON.stringify(c));
@@ -86,7 +110,7 @@ async function through(start: { path: string; body?: unknown; session?: Session 
   // As a browser comes back from the provider's site: a cross-site,
   // top-level navigation (issue #374's Sec-Fetch-Site check lets exactly this
   // through to the callback).
-  const cb = await k.request("GET", `${back.pathname}?${params}`, { headers: { cookie: flow, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } });
+  const cb = await browse("GET", `${back.pathname}?${params}`, { cookie: flow, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" });
   return { start: s, url, cb };
 }
 
@@ -136,11 +160,11 @@ describe("sign-in through a provider, in the Worker", () => {
     // From another site, only a top-level navigation reaches the callback:
     // a fetch, an image or a frame is refused like any other /api request.
     for (const mode of ["cors", "no-cors", "nested-navigate"]) {
-      const r = await k.request("GET", "/api/signin/example/callback?code=c&state=s", { headers: { cookie: cookieOf(ok.start, "__Host-os_signin")!, "sec-fetch-site": "cross-site", "sec-fetch-mode": mode } });
+      const r = await browse("GET", "/api/signin/example/callback?code=c&state=s", { cookie: cookieOf(ok.start, "__Host-os_signin")!, "sec-fetch-site": "cross-site", "sec-fetch-mode": mode });
       assert.equal(r.status, 403, mode);
-      assert.equal((await r.json()).error.code, "csrf.site", mode);
+      assert.equal(r.body.error.code, "csrf.site", mode);
     }
-    const posted = await k.request("POST", "/api/signin/example/callback", { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } });
+    const posted = await browse("POST", "/api/signin/example/callback", { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" });
     assert.equal(posted.status, 403, "only a GET");
     const before = claims;
     claims = (n) => ({ ...before(n), sub: "stranger", email: "stranger@example.test" });
