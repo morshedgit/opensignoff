@@ -56,7 +56,7 @@ before(async () => {
   k = await startKernel({ vars: { TEST_HTTP_ORIGINS: JSON.stringify({ "id.example.com": origin }) } });
   A = api(k);
   owner = await A.setup();
-  claims = (n) => ({ iss: ISSUER, aud: CLIENT, sub: "sub-1", email: "member@example.test", email_verified: true, nonce: n, exp: Math.floor(Date.now() / 1000) + 300 });
+  claims = (n) => ({ iss: ISSUER, aud: CLIENT, sub: "sub-1", email: "member@example.test", email_verified: true, nonce: n, exp: Math.floor(Date.now() / 1000) + 300, iat: Math.floor(Date.now() / 1000) });
 });
 
 after(async () => {
@@ -89,7 +89,7 @@ async function through(start: { path: string; body?: unknown; session?: Session 
 
 describe("sign-in through a provider, in the Worker", () => {
   test("an Owner adds a provider; its secret is never sent back; the sign-in page lists it", async () => {
-    const add = await A.post("/settings/signin/providers", { id: "example", label: "Example ID", config: { kind: "oidc", issuer: ISSUER }, clientId: CLIENT, clientSecret: "the-secret" }, owner);
+    const add = await A.post("/settings/signin/providers", { id: "example", label: "Example ID", config: { kind: "oidc", issuer: ISSUER }, clientId: CLIENT, clientSecret: "the-secret", trustEmails: true }, owner);
     assert.equal(add.status, 201, JSON.stringify(add.body));
     assert.equal(add.body.provider.callbackUrl, `${k.url.origin}/api/signin/example/callback`);
     const settings = await A.get("/settings/signin", owner);
@@ -97,6 +97,8 @@ describe("sign-in through a provider, in the Worker", () => {
     assert.ok(!JSON.stringify(settings.body).includes("the-secret"));
     assert.ok(settings.body.presets.some((p: { id: string }) => p.id === "github"));
     assert.equal(settings.body.callbackPattern, `${k.url.origin}/api/signin/{id}/callback`);
+    // With password sign-in off, nobody linked yet would have a way in.
+    assert.deepEqual(settings.body.strandedIfOff.map((u: { email: string }) => u.email), ["owner@example.test"]);
     const page = await A.get("/signin/providers");
     assert.deepEqual(page.body, { passwords: true, providers: [{ id: "example", label: "Example ID" }] });
   });
@@ -158,6 +160,10 @@ describe("sign-in through a provider, in the Worker", () => {
     const rec = await A.post("/signin/recover", { token: TEST_SECRETS.SETUP_TOKEN, email: "owner@example.test", password: "a recovered password" });
     assert.equal(rec.status, 200, JSON.stringify(rec.body));
     assert.ok(cookieOf(rec, "__Host-os_session"));
+    // Recovery ended every other session of the Owner and removed their link.
+    assert.equal((await A.get("/me", owner)).status, 401);
+    owner = { cookie: cookieOf(rec, "__Host-os_session")!, user: owner.user };
+    assert.deepEqual((await A.get("/me/signin", owner)).body.logins, []);
     assert.equal((await A.post("/login", { email: "owner@example.test", password: "a recovered password" })).status, 200);
     claims = before;
   });

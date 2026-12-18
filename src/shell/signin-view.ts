@@ -210,7 +210,7 @@ export class SigninViews {
       h(
         "p",
         { class: "muted" },
-        "For an Owner who cannot sign in. You need the setup token that was set on the server with wrangler secret put SETUP_TOKEN. Set a new password (this also turns password sign-in back on), or link a provider account.",
+        "For an Owner who cannot sign in. You need the setup token that was set on the server with wrangler secret put SETUP_TOKEN. Set a new password (this also turns password sign-in back on and removes your provider links), or link a provider account. Either way your other sessions end and the other Owners are told.",
       ),
       statusBox(state, "Could not recover the sign-in."),
       hOn(

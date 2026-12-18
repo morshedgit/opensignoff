@@ -68,9 +68,9 @@ describe("sign-in providers in the app", () => {
   test("Settings, Sign-in: one form from the kernel's fields; the secret is sent once and never shown", async () => {
     const settings: SigninSettings = {
       passwords: true,
-      providers: [{ id: "google", label: "Google", config: { kind: "oidc", issuer: "https://accounts.google.com" }, clientId: "cid", enabled: true, secretSet: true, linked: 2, callbackUrl: "https://app.example.com/api/signin/google/callback" }],
+      providers: [{ id: "google", label: "Google", config: { kind: "oidc", issuer: "https://accounts.google.com" }, clientId: "cid", trustEmails: true, enabled: true, secretSet: true, linked: 2, callbackUrl: "https://app.example.com/api/signin/google/callback" }],
       presets: [
-        { id: "github", label: "GitHub", note: "Make an OAuth app.", config: { kind: "oauth2", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id" } },
+        { id: "github", label: "GitHub", trustEmails: true, note: "Make an OAuth app.", config: { kind: "oauth2", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id" } },
       ],
       fields: [
         { key: "issuer", kinds: ["oidc"], label: "Issuer address", help: "", required: true },
@@ -80,6 +80,7 @@ describe("sign-in providers in the app", () => {
         { key: "subjectField", kinds: ["oauth2"], label: "Account id field", help: "", required: true },
       ],
       callbackPattern: "https://app.example.com/api/signin/{id}/callback",
+      strandedIfOff: [{ id: "u2", name: "Sam", email: "sam@example.com", role: "staff" }],
     };
     const added: unknown[] = [];
     const client = {
@@ -99,18 +100,74 @@ describe("sign-in providers in the app", () => {
     assert.equal(byId(form, "f-signin-provider-issuer"), undefined);
     assert.equal(byId(form, "f-signin-provider-tokenUrl")!.attrs.value, "https://a.example.com/token");
     assert.equal(byId(form, "f-signin-provider-clientSecret")!.attrs.type, "password");
+    // Trusting the confirmed emails starts as the preset says.
+    assert.equal(byId(form, "f-signin-provider-trustEmails")!.attrs.checked, "");
     await form.on.submit!(
-      { label: "GitHub", id: "github", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id", clientId: "gh", clientSecret: "s3cret" },
+      { label: "GitHub", id: "github", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id", clientId: "gh", clientSecret: "s3cret", trustEmails: true },
       {},
     );
     assert.deepEqual(added, [
-      { label: "GitHub", clientId: "gh", id: "github", clientSecret: "s3cret", config: { kind: "oauth2", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id" } },
+      { label: "GitHub", clientId: "gh", id: "github", trustEmails: true, clientSecret: "s3cret", config: { kind: "oauth2", authorizeUrl: "https://a.example.com/auth", tokenUrl: "https://a.example.com/token", userUrl: "https://a.example.com/user", subjectField: "id" } },
     ]);
     page = await view.settings(owner);
     assert.ok(!textContent(page).includes("s3cret"));
     assert.match(textContent(page), /GitHub is added/);
     // Not an Owner: nothing to see.
     assert.match(textContent(await view.settings({ ...owner, role: "marketer" })), /Only an Owner/);
+  });
+
+  test("turning password sign-in off first names the people it would leave with no way in", async () => {
+    let passwords = true;
+    const calls: boolean[] = [];
+    const strandedIfOff = [{ id: "u2", name: "Sam", email: "sam@example.com", role: "staff" }];
+    const client = {
+      signinSettings: async () => ({ passwords, providers: [], presets: [], fields: [], callbackPattern: "https://app.example.com/api/signin/{id}/callback", strandedIfOff }),
+      setPasswordSignin: async (on: boolean) => (calls.push(on), (passwords = on), { passwords: on }),
+    } as unknown as KernelClient;
+    const view = new SigninViews({ client, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });
+    let page = await view.settings(owner);
+    await byId(page, "password-switch-button")!.on.click!();
+    assert.deepEqual(calls, [], "nothing changes before the confirmation");
+    page = await view.settings(owner);
+    assert.match(textContent(byId(page, "passwords-off-people")!), /Sam \(sam@example\.com\), staff/);
+    assert.match(textContent(byId(page, "passwords-off-confirm")!), /invited again/);
+    await byId(page, "passwords-off-cancel")!.on.click!();
+    page = await view.settings(owner);
+    assert.equal(byId(page, "passwords-off-confirm"), undefined);
+    await byId(page, "password-switch-button")!.on.click!();
+    page = await view.settings(owner);
+    await byId(page, "passwords-off-now")!.on.click!();
+    assert.deepEqual(calls, [false]);
+    page = await view.settings(owner);
+    assert.match(textContent(page), /Password sign-in is turned off\./);
+  });
+
+  test("the #/recover screen: the setup token sets a new password and signs in, or opens a provider to link", async () => {
+    const calls: unknown[] = [];
+    const signedIn: string[] = [];
+    let answer: unknown = { user: owner };
+    const client = {
+      signinOptions: async () => ({ passwords: false, providers: [{ id: "google", label: "Google" }] }),
+      recoverSignin: async (input: unknown) => (calls.push(input), answer),
+    } as unknown as KernelClient;
+    const left: string[] = [];
+    const view = new SigninViews({ client, onChange: () => {}, leave: (u) => void left.push(u), onSignedIn: (u, to) => void signedIn.push(`${u.email} ${to}`) });
+    let page = await view.recover();
+    const form = byId(page, "form-recover")!;
+    assert.ok(byId(page, "f-recover-password"));
+    // Missing parts are named, and nothing is sent.
+    await form.on.submit!({ token: "", email: "", password: "" }, {});
+    page = await view.recover();
+    assert.match(textContent(page), /Enter the setup token\..*Enter the Owner's email\..*Enter a new password, or choose a provider to link\./);
+    assert.deepEqual(calls, []);
+    await byId(page, "form-recover")!.on.submit!({ token: " tok ", email: "owner@example.com", password: "a new password 22" }, {});
+    assert.deepEqual(calls, [{ token: "tok", email: "owner@example.com", password: "a new password 22" }]);
+    assert.deepEqual(signedIn, ["owner@example.com #/"]);
+    answer = { url: "https://id.example.com/authorize?r=1" };
+    page = await view.recover();
+    await byId(page, "form-recover")!.on.submit!({ token: "tok", email: "owner@example.com", provider: "google", password: "" }, {});
+    assert.deepEqual(calls.at(-1), { token: "tok", email: "owner@example.com", provider: "google" });
+    assert.deepEqual(left, ["https://id.example.com/authorize?r=1"]);
   });
 
   test("Profile lists the linked providers, links another and shows the kernel's refusal to remove the last way in", async () => {

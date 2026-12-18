@@ -2043,6 +2043,7 @@
    ["label", "TEXT", 1, null, 0, 0],
    ["config", "TEXT", 1, null, 0, 0],
    ["client_id", "TEXT", 1, null, 0, 0],
+   ["trust_emails", "INTEGER", 1, null, 0, 0],
    ["enabled", "INTEGER", 1, null, 0, 0],
    ["updated_at", "TEXT", 1, null, 0, 0],
    ["updated_by", "TEXT", 1, null, 0, 0]
@@ -2060,7 +2061,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE signin_providers(id TEXT PRIMARY KEY,label TEXT NOT NULL,config TEXT NOT NULL,client_id TEXT NOT NULL,enabled INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
+  "sql": "CREATE TABLE signin_providers(id TEXT PRIMARY KEY,label TEXT NOT NULL,config TEXT NOT NULL,client_id TEXT NOT NULL,trust_emails INTEGER NOT NULL,enabled INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL)"
  },
  "signin_settings": {
   "columns": [
