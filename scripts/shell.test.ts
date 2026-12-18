@@ -3136,6 +3136,61 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(page, (e) => e.attrs.id === "form-backup-stop-r1").length, 0, "no Stop once it ended");
   });
 
+  test("Settings, Backups: the restore card has Dry run, Restore and Restore over this workspace, which asks first and names the safety backup (issue #400)", async () => {
+    const calls: unknown[][] = [];
+    const client = clientFor("owner", {
+      getBackups: async () => ({
+        key: { set: true, createdAt: "2026-12-10T00:00:00Z" },
+        schedule: { enabled: false, frequency: "daily", day: 0, time: "03:00", timeZone: "UTC" },
+        retention: { daily: 7, weekly: 4, monthly: 12, yearly: 3 },
+        destination: { kind: "r2", plugin: null, target: "main", hosts: [], state: "active", approvalId: "a1", approvedAt: "2026-12-10T00:00:00Z" },
+        next: null,
+        available: { r2: true, plugins: [] },
+        lastGood: null,
+        missedAt: null,
+        selfCheck: null,
+        runs: [
+          {
+            id: "d1", kind: "dryrun", backupId: "bk-1", trigger: "manual", state: "done", stage: "done", parts: 0, bytes: 0, selfCheck: false, error: null, startedAt: "2026-12-16T03:00:00Z", finishedAt: "2026-12-16T03:01:00Z",
+            report: { ok: true, canRestore: true, kind: "over", replaces: { contacts: 5 }, keeps: { doNotContact: 2, suppressions: 1 }, checks: [] },
+          },
+        ],
+        backups: [],
+        changes: [],
+      }),
+      listBackupsAtDestination: async () => [{ id: "bk-1" }],
+      startBackupDryRun: async (...a: unknown[]) => (calls.push(["dryrun", ...a]), { runId: "d2" }),
+      startRestore: async (...a: unknown[]) => (calls.push(["restore", ...a]), { runId: "bk-safe", safetyBackupId: "bk-safe" }),
+    });
+    const shell = new Shell(client, () => {}, FORMAT);
+    let page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(page), /Restore over this workspace only\. It replaces what is here now \(contacts 5\) and keeps the do-not-contact list and suppressions \(doNotContact 2, suppressions 1\)/);
+    await byId(page, "form-backup-list").on.submit!({});
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.equal(findAll(page, (e) => e.attrs.id === "f-restore-go").length, 0, "no checkbox");
+    assert.deepEqual(["backup-restore-dryrun", "backup-restore-empty", "backup-restore-over"].map((id) => textContent(byId(page, id))), ["Dry run", "Restore", "Restore over this workspace"]);
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "dryrun" });
+    assert.deepEqual(calls, [["dryrun", "bk-1", "osbk1_k"]]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-restore")), /The dry run started/, "the answer is next to the card");
+    // Restore over asks first, and starts nothing until confirmed.
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "over" });
+    page = await shell.render(parseHash("#/settings/backups"));
+    const confirm = textContent(byId(page, "backup-restore-confirm"));
+    assert.match(confirm, /Restore bk-1 over this workspace\?/);
+    assert.match(confirm, /First a safety backup of everything in this workspace now is made at this deploy's own backup storage, in the folder main, sealed with the key you typed, and checked/);
+    assert.match(confirm, /do-not-contact list and suppressions here are kept/);
+    assert.equal(calls.length, 1);
+    await byId(page, "form-backup-restore-over").on.submit!({});
+    assert.deepEqual(calls[1], ["restore", "bk-1", "osbk1_k", true]);
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-status-restore")), /The safety backup bk-safe is being made\. Once it is made and checked, the restore over this workspace starts/);
+    assert.equal(findAll(page, (e) => e.attrs.id === "backup-restore-confirm").length, 0);
+    // Restore into an empty workspace: no confirmation step, no `over`.
+    await byId(page, "form-backup-restore").on.submit!({ backupId: "bk-1", key: "osbk1_k", action: "restore" });
+    assert.deepEqual(calls[2], ["restore", "bk-1", "osbk1_k"]);
+  });
+
   test("an approvable kind's sender field offers the senders the user may use (issue #258)", async () => {
     const kind = { name: "event-checkin.mail", title: "Mail", plural: "Mails", owner: "event-checkin", approval: { sender: "from" }, fields: [{ name: "subject", title: "Subject", type: "text" }, { name: "from", title: "From", type: "text" }] };
     const senders = [

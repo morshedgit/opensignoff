@@ -915,6 +915,21 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     });
     return out;
   }
+  // Issue #400: a restore over the workspace removes this plugin before the
+  // load: its calls end, and its install, versions, kept data and database
+  // go, as if it had never been here. The restore puts back what the backup
+  // holds of it.
+  async clearForRestore(): Promise<void> {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      this.#calls.clear();
+      this.ctx.facets.abort(FACET, new Error("replaced by a restore"));
+      this.ctx.facets.delete(FACET);
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      this.#schema();
+      this.#loaded = null;
+    });
+  }
   // `marker` names the record: one already loaded is not loaded again.
   async restoreRows(table: string, cols: string[], rows: unknown[][], marker: string): Promise<void> {
     await this.#facet().osLoad(null, table, cols, rows, marker);

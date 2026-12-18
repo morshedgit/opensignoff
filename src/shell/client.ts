@@ -270,6 +270,15 @@ export type BackupReport = {
   readonly retention?: string;
   // A restore: whether the backup held the files, and how many have no contents.
   readonly files?: { readonly included: boolean; readonly missing: number };
+  // Issue #400: a dry run says which restore it would be ("empty": into an
+  // empty workspace; "over": only over this one), and for "over" what it
+  // replaces and keeps; a restore over says its safety backup.
+  readonly kind?: "empty" | "over";
+  readonly replaces?: Readonly<Record<string, number>>;
+  readonly keeps?: Readonly<Record<string, number>>;
+  readonly safetyBackup?: string | null;
+  // A safety backup: the restore it started.
+  readonly restore?: string | null;
 };
 export type BackupFrequency = "daily" | "weekly" | "monthly";
 export type BackupNextPlace = {
@@ -896,7 +905,9 @@ export interface KernelClient {
   startBackup(): Promise<{ runId: string }>;
   listBackupsAtDestination(): Promise<readonly { readonly id: string }[]>;
   startBackupDryRun(backupId: string, key: string): Promise<{ runId: string }>;
-  startRestore(backupId: string, key: string): Promise<{ runId: string }>;
+  // `over` (issue #400): restore over this workspace, after a safety backup
+  // (the run started; the restore follows it).
+  startRestore(backupId: string, key: string, over?: boolean): Promise<{ runId: string; safetyBackupId?: string }>;
   getBackupRun(id: string): Promise<BackupRun>;
   stopBackupRun(id: string): Promise<BackupRun>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>> & Partial<Record<SendingSwitchName, boolean>>): Promise<SendingLimits>;
@@ -1339,8 +1350,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async startBackupDryRun(backupId, key) {
       return call<{ runId: string }>("POST", "/backups/dry-run", { backupId, key });
     },
-    async startRestore(backupId, key) {
-      return call<{ runId: string }>("POST", "/backups/restore", { backupId, key });
+    async startRestore(backupId, key, over) {
+      return call<{ runId: string; safetyBackupId?: string }>("POST", "/backups/restore", { backupId, key, ...(over ? { over: true } : {}) });
     },
     async getBackupRun(id) {
       return (await call<{ run: BackupRun }>("GET", `/backups/runs/${encodeURIComponent(id)}`)).run;
