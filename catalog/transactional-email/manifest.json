@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "transactional-email",
   "displayName": "Transactional Email",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Email each person their own message (a link, a code or details from their contact) when a trigger fires or to a list you choose, once per person, after one approval. Transactional: no marketing consent needed, so no promotions.",
   "author": {
     "name": "opensignoff catalog",
@@ -173,7 +173,7 @@
             "type": "text",
             "required": true,
             "max": 200,
-            "description": "Merge fields: {{first_name}}, {{name}}, {{email}}, {{phone}}, and the person's own {{link}}, {{code}} and {{details}}. A fallback: {{first_name|there}}."
+            "description": "Merge fields: {{first_name}}, {{name}}, {{email}}, {{phone}}, the person's own {{link}}, {{code}} and {{details}}, and {{event.<name>}}, a value the trigger's event carries (such as a website hook's {{event.link}}). A fallback: {{first_name|there}}."
           },
           {
             "name": "text",

@@ -158,7 +158,7 @@
         "crm.contacts.read"
       ],
       "own": "gate.publish",
-      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context, emailTyped }; the answers are what the visitor typed, context is the visit as it came (url with its query string, referrer, path, at, emailSend), and emailTyped says whether the contact's email address is the one typed in this post. When it is false (a phone-only post, or one that matched a contact by phone whose address is not the one typed), the post causes no email to the contact: GATE.send is refused under an item triggered by the post or by an event the post caused (the contact's tags and fields the form wrote, and what handlers did about them), and a flow started by such an event skips its email steps and still runs its other steps. The same holds while the post is still being recorded.",
+      "description": "A visitor sent a form on a published page. Any plugin holding forms.read and crm.contacts.read gets it; the plugin that published the page gets the posts on its own pages with gate.publish alone. The payload is { contactId, path, answers, context, emailTyped, data }; the answers are what the visitor typed, data the same answers as the event's values (each as text, added since 0.7 by issue #416; an answer whose name is not a value name, or longer than 1,000 characters, is only in answers), context is the visit as it came (url with its query string, referrer, path, at, emailSend), and emailTyped says whether the contact's email address is the one typed in this post. When it is false (a phone-only post, or one that matched a contact by phone whose address is not the one typed), the post causes no email to the contact: GATE.send is refused under an item triggered by the post or by an event the post caused (the contact's tags and fields the form wrote, and what handlers did about them), and a flow started by such an event skips its email steps and still runs its other steps. The same holds while the post is still being recorded.",
       "trigger": {
         "contact": "contactId",
         "fields": [
@@ -169,7 +169,10 @@
         ],
         "any": "someone sends any form on your site",
         "some": "someone sends the form on {}",
-        "emittedBy": "the core, when a visitor sends a form on a published page"
+        "emittedBy": "the core, when a visitor sends a form on a published page",
+        "data": {
+          "*": "text"
+        }
       }
     },
     {

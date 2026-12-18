@@ -21,6 +21,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 import { hasHidden, HIDDEN_CLASS } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 import { ICON_FILES, iconProblems } from "./icon.ts";
+import { eventDataDeclProblem, type EventDataDecl } from "./event-data.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
@@ -270,7 +271,7 @@ export const triggerField = (on: TriggerDecl): string => ("field" in on ? on.fie
 // An event a plugin declares. `contact` (issue #308): the payload property
 // holding the id of the contact the event is about; with it the event is in
 // the trigger catalogue, so it can fire an automation.
-export type EmittedEventDecl = { type: string; description?: string; payloadSchema?: Record<string, unknown>; readScopes?: string[]; contact?: string };
+export type EmittedEventDecl = { type: string; description?: string; payloadSchema?: Record<string, unknown>; readScopes?: string[]; contact?: string; data?: EventDataDecl };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
@@ -992,6 +993,15 @@ function checkManifest(m: Manifest, add: Add): void {
     // it must be a boolean.
     const typed = (e.payloadSchema as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties?.emailTyped;
     if (typed !== undefined && typed?.type !== "boolean") add("manifest.event-email-typed", F, `/events/emits/${i}/payloadSchema/properties/emailTyped`, `emailTyped must be a boolean: false means the person gave no email address in this event, so nothing it causes is emailed`);
+    // Issue #416 (added since 0.7): `data` in the payload is the kernel's
+    // word too: the declared values, checked at every emit. The payload's
+    // own schema may not declare it, and its names and types are checked.
+    const dataProp = (e.payloadSchema as { properties?: Record<string, unknown> } | undefined)?.properties?.data;
+    if (dataProp !== undefined) add("manifest.event-data", F, `/events/emits/${i}/payloadSchema/properties/data`, `data is where the event's declared values go: declare them in the event's data (name to text, url or number), not in payloadSchema`);
+    if (e.data !== undefined) {
+      const problem = eventDataDeclProblem(e.data);
+      if (problem) add("manifest.event-data", F, `/events/emits/${i}/data`, problem);
+    }
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -1542,14 +1552,16 @@ export function eventReadScopes(type: string, emitters: readonly Manifest[]): st
 export type TriggerField = { name: string; type: "string" | "number" | "boolean"; list?: boolean };
 // A core row's words: `any` for the filter "*", `some` with {} standing for
 // the filter's values ("the tag "vip" is added to a contact").
-export type CoreTrigger = { contact: string; fields: TriggerField[]; any: string; some?: string; emittedBy: string };
-export type TriggerEntry = { type: string; requires: string[]; own?: string; contact: string; fields: TriggerField[]; emitter: string };
+export type CoreTrigger = { contact: string; fields: TriggerField[]; any: string; some?: string; emittedBy: string; data?: EventDataDecl };
+// - `data` (issue #416): the named values the event carries in its
+//   payload's `data`, name to type; "*" stands for any name (form.sent).
+export type TriggerEntry = { type: string; requires: string[]; own?: string; contact: string; fields: TriggerField[]; emitter: string; data?: EventDataDecl };
 
 // The catalogue row of `type`, or null when it cannot fire a trigger.
 // `emitters`: the installed manifests (a plugin row comes from its emitter).
 export function triggerEntry(type: string, emitters: readonly Manifest[]): TriggerEntry | null {
   const core = CORE_EVENTS.find((e) => e.type === type);
-  if (core) return core.trigger ? { type, requires: core.requires, ...(core.own ? { own: core.own } : {}), contact: core.trigger.contact, fields: core.trigger.fields, emitter: "core" } : null;
+  if (core) return core.trigger ? { type, requires: core.requires, ...(core.own ? { own: core.own } : {}), contact: core.trigger.contact, fields: core.trigger.fields, emitter: "core", ...(core.trigger.data ? { data: core.trigger.data } : {}) } : null;
   const emitter = emitters.find((m) => type.startsWith(`${m.name}.`));
   const decl = emitter?.events?.emits?.find((e) => e.type === type);
   if (!emitter || !decl || decl.contact === undefined) return null;
@@ -1560,7 +1572,7 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
     const t = p?.type === "integer" ? "number" : p?.type;
     if (t === "string" || t === "number" || t === "boolean") fields.push({ name, type: t });
   }
-  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name };
+  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name, ...(decl.data ? { data: decl.data } : {}) };
 }
 
 // Issue #309: what a send card says about link tracking, frozen at the

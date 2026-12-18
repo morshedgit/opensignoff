@@ -238,12 +238,12 @@ describe("transactional-email: a form sent on a page", () => {
     assert.equal(inst.status, 202, JSON.stringify(inst.body));
     assert.equal((await t.decide(inst.body.ticket.approvalId, "approve")).status, 200);
     for (const path of [PAGE, OTHER]) {
-      const html = `<form method="post" action="/_os/f${path}"><input name="email" type="email"><button>Send</button></form>`;
+      const html = `<form method="post" action="/_os/f${path}"><input name="email" type="email"><input name="topic"><button>Send</button></form>`;
       const r = await t.k.post("/test/plugins/pages-p/actions/call", { input: { o: { binding: "GATE", method: "publish", args: [{ path, title: "Sign up", html }] } } });
       assert.equal(r.body.result?.ok, true, JSON.stringify(r.body));
       assert.equal((await t.decide(r.body.result.value.approvalId, "approve")).status, 200);
     }
-    const item = await save("transactional-email.message", "Thanks for signing up", { trigger: { event: "form.sent", filter: PAGE }, subject: "We got your form", text: "Thanks {{first_name|there}}, we got your form." });
+    const item = await save("transactional-email.message", "Thanks for signing up", { trigger: { event: "form.sent", filter: PAGE }, subject: "We got your form", text: "Thanks {{first_name|there}}, we got your form about {{event.topic}}." });
     await approveItem("askMessage", item);
     const pub = async (path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
       const r = (await t.k.post("/test/public-loopback", { path, method: o.method ?? "GET", headers: o.headers ?? {}, body: o.body })).body;
@@ -257,7 +257,7 @@ describe("transactional-email: a form sent on a page", () => {
     }
     await sleep(3100);
     const post = (path: string, email: string) =>
-      pub(`/_os/f${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: tokens[path], email }).toString() });
+      pub(`/_os/f${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ _os_t: tokens[path], email, topic: "https://example.net/not-a-link" }).toString() });
     const other = `form-other${n}@example.com`;
     const signer = `form-sign${n}@example.com`;
     assert.ok([200, 303].includes((await post(OTHER, other)).status));
@@ -265,6 +265,9 @@ describe("transactional-email: a form sent on a page", () => {
     const [m] = await t.until("the signer's email", async () => { const x = await mailTo(signer); return x.length ? x : null; });
     assert.equal(m.message.subject, "We got your form");
     assert.equal(m.purpose, "transactional");
+    // Issue #416: the answer is the event's value, as text: in the email, never a link.
+    assert.ok(m.text.includes("we got your form about https://example.net/not-a-link."), m.text);
+    assert.ok(m.html.includes("https://example.net/not-a-link") && !m.html.includes('href="https://example.net'), m.html);
     assert.deepEqual(await mailTo(other), []);
     assert.equal((await people(item)).filter((r) => r.email === other).length, 0);
   });
@@ -288,6 +291,89 @@ describe("transactional-email: the per-person daily limit", () => {
     } finally {
       assert.equal((await t.A.post("/settings/sending", { perPersonDaily: 20 }, t.owner)).status, 200);
     }
+  });
+});
+
+// Issue #416: a website hook passes a link on with its event, and the
+// triggered email sends that person their own link.
+describe("transactional-email: values from the event, through a website hook", () => {
+  const HOOK = `Link ready ${n}`;
+  let key = "";
+  let item = "";
+  const hookCall = async (body: Record<string, unknown>) => {
+    const r = (await t.k.post("/test/public-loopback", { path: "/_os/h/site-hooks/link-ready", method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}`, "cf-connecting-ip": "198.51.100.7" }, body: JSON.stringify(body) })).body;
+    const text = Buffer.from(r.body, "base64").toString("utf8");
+    return { status: r.status as number, json: JSON.parse(text) };
+  };
+  const contactsWith = async (email: string) => ((await t.A.get(`/contacts?text=${encodeURIComponent(email)}`, t.owner)).body.contacts as { email: string }[]).filter((c) => c.email === email);
+
+  before(async () => {
+    const r = await t.A.post("/catalog/site-hooks/request", {}, t.owner);
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal((await t.decide(r.body.ticket.approvalId, "approve")).status, 200);
+    const k = await t.A.post("/plugins/site-hooks/inbound/keys", { label: "Website" }, t.owner);
+    assert.equal(k.status, 201, JSON.stringify(k.body));
+    key = k.body.secret;
+    const h = await t.A.post("/store/site-hooks.hook", { name: HOOK, data: { status: "Live", slug: "link-ready", access: "With a key, from your site's server", linkField: "download_url", codeField: "order" } }, t.owner);
+    assert.equal(h.status, 201, JSON.stringify(h.body));
+    item = await save("transactional-email.message", "Your download", {
+      trigger: { event: "site-hooks.received", filter: { hook: HOOK } },
+      subject: "Your download, {{first_name|there}}",
+      text: "Hi {{first_name|there}},\n\nYour download: {{event.link}}\nCode: {{event.code|no code}}",
+      html: '<p>Hi {{first_name|there}}, <a href="{{event.link}}">your download</a>. Code: {{event.code|none}}</p>',
+    });
+  });
+
+  test("a name the event does not carry, or text as a link's address, is refused at the ask", async () => {
+    const typo = await save("transactional-email.message", "Typo", { trigger: { event: "site-hooks.received", filter: { hook: HOOK } }, subject: "Hi", text: "Your coupon: {{event.coupon}}" });
+    refused(await t.tryAct("askMessage", { id: typo }, t.owner), /\{\{event\.coupon\}\} is not a value the event site-hooks\.received carries\. It carries \{\{event\.link\}\} \(a web address\)/);
+    const textLink = await save("transactional-email.message", "Text link", { trigger: { event: "site-hooks.received", filter: { hook: HOOK } }, subject: "Hi", text: "Code {{event.code}}", html: '<a href="{{event.code}}">open</a>' });
+    refused(await t.tryAct("askMessage", { id: textLink }, t.owner), /\{\{event\.code\}\} is text, so it cannot be a link's or an image's address/);
+    const tagged = await save("transactional-email.message", "Tag value", { trigger: { event: "crm.contact.tagged", filter: TAG }, subject: "Hi", text: "{{event.link}}" });
+    refused(await t.tryAct("askMessage", { id: tagged }, t.owner), /the event crm\.contact\.tagged carries no values/);
+    const list = await save("transactional-email.listMessage", "List value", { audience: [ids.ann], subject: "Hi", text: "{{event.link}}" });
+    refused(await t.tryAct("askList", { id: list }, t.owner), /\{\{event\.link\}\} is not a merge field/);
+  });
+
+  test("the card lists the event values the message uses", async () => {
+    const approvalId = await approveItem("askMessage", item);
+    const res = await fetch(new URL(`/api/approvals/${approvalId}/samples`, t.k.url), { headers: { cookie: t.owner.cookie } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /Uses values from the event that sends it: \{\{event\.link\}\}/);
+  });
+
+  test("a site calls the hook with an email and a link: that person gets their own link", async () => {
+    const pat = `pat${n}@example.com`;
+    const link = `https://example.com/files/pat-${n}?sig=a1&b=2`;
+    const r = await hookCall({ email: pat, name: "Pat Example", download_url: link });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const [m] = await t.until("Pat's email", async () => { const x = await mailTo(pat); return x.length ? x : null; });
+    assert.equal(m.message.subject, "Your download, Pat");
+    assert.ok(m.text.includes(`Your download: ${link}`), m.text);
+    assert.ok(m.text.includes("Code: no code"), m.text);
+    assert.ok(m.html.includes(`href="${link.replace(/&/g, "&amp;")}"`), m.html);
+    await rowFor(item, pat, "Sent");
+  });
+
+  test("negative: a link that is not a web address is refused, and nobody is saved", async () => {
+    const quinn = `quinn${n}@example.com`;
+    const r = await hookCall({ email: quinn, download_url: "javascript:alert(1)" });
+    assert.equal(r.status, 400, JSON.stringify(r.json));
+    assert.equal(r.json.error, "invalid_link");
+    assert.deepEqual(await contactsWith(quinn), []);
+  });
+
+  test("negative: a call without the link holds the email for that person, and a later call with it sends it", async () => {
+    const rae = `rae${n}@example.com`;
+    assert.equal((await hookCall({ email: rae })).status, 200);
+    const row = await rowFor(item, rae, "Held");
+    assert.match(row.why, /needs \{\{event\.link\}\}, which the event did not carry/);
+    assert.deepEqual(await mailTo(rae), []);
+    const link = `https://example.com/files/rae-${n}`;
+    assert.equal((await hookCall({ email: rae, download_url: link })).status, 200);
+    const [m] = await t.until("Rae's email", async () => { const x = await mailTo(rae); return x.length ? x : null; });
+    assert.ok(m.text.includes(link), m.text);
   });
 });
 

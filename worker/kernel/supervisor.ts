@@ -1185,7 +1185,7 @@ type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<
 export type PluginPage = { name: string; version: string; displayName: string; scopes: string[]; icon: string | null; ui: unknown };
 
 // The parts of a stub's props that come from the manifest alone.
-type StubBase = Pick<StubProps, "plugin" | "http" | "emits" | "workflows" | "emitSchemas">;
+type StubBase = Pick<StubProps, "plugin" | "http" | "emits" | "workflows" | "emitSchemas" | "emitData">;
 function stubBase(manifest: Manifest): StubBase {
   return {
     plugin: manifest.name,
@@ -1193,6 +1193,7 @@ function stubBase(manifest: Manifest): StubBase {
     emits: (manifest.events?.emits ?? []).map((e) => e.type),
     workflows: (manifest.workflows ?? []) as StubProps["workflows"],
     emitSchemas: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.payloadSchema !== undefined).map((e) => [e.type, e.payloadSchema])),
+    emitData: Object.fromEntries((manifest.events?.emits ?? []).filter((e) => e.data !== undefined).map((e) => [e.type, e.data!])),
   };
 }
 

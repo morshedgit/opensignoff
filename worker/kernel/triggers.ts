@@ -181,7 +181,7 @@ export async function triggerCatalogue(env: KernelEnv, m: Manifest): Promise<Tri
     const entry = triggerEntry(type, emitters);
     if (!entry) continue;
     if (entry.requires.some((s) => !held.includes(s)) && !holdsOwnScope(held, type)) continue;
-    out.push({ event: type, label: triggerText({ event: type, filter: "*" }), fields: entry.fields.map((f) => ({ name: f.name, type: f.type })), emitter: entry.emitter });
+    out.push({ event: type, label: triggerText({ event: type, filter: "*" }), fields: entry.fields.map((f) => ({ name: f.name, type: f.type })), emitter: entry.emitter, ...(entry.data ? { data: { ...entry.data } } : {}) });
   }
   return out;
 }

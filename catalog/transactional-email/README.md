@@ -9,6 +9,16 @@ There are two kinds of message, both under Operations:
 
 Each person gets a message once, however often the trigger fires for them. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
 
+## Values from the event (1.1)
+
+A triggered email can also use a value that comes with the event that sends it: `{{event.<name>}}`. A Site hooks hook can pass on a link, a code and details the site sends for the person (`{{event.link}}`, `{{event.code}}`, `{{event.details}}`), and a form sent on your site carries each answer by its name (`{{event.company}}`, as text). So a site that prepares a link for someone, even days later, calls its hook with their email and the link, and the person gets their own link.
+
+- Each value has a type its event declares: text, a web address or a number. Only a web address value may be a link's or an image's address (`<a href="{{event.link}}">`); text is never made a link, in the HTML made from the text either. Every value is escaped.
+- Asking for approval refuses a name the trigger's event does not carry, and text used as a link's address. The samples on the approval card list the values the message uses, with example values in their place.
+- An event that does not carry a value the message needs (and no fallback, such as `{{event.code|none}}`) holds the email for that person; the People list says why, and the next event for them tries again.
+- The values come from whoever caused the event (your website, or a visitor who sent a form), not from the contact, and are not kept on the contact.
+- Each person still gets a triggered email once: a second hook call with a new link for someone who already has the email sends nothing. Use a new message (or a new trigger name) for a new round.
+
 ## What transactional means here
 
 Transactional email is a message a person needs about their own matter: a booking confirmation, their link or code, their receipt, a change to their appointment, the download they asked for. It is sent **without checking marketing consent**, so it must carry no promotions: no offers, no discounts, no "you may also like", no newsletter content. Anything promotional belongs in Campaigns or Automations, which send only to people who agreed to marketing email. The approval card says the purpose plainly ("Transactional"), and so do the samples.

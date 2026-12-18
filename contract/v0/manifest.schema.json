@@ -230,6 +230,19 @@
               "contact": {
                 "description": "Added since 0.7 (issue #308): the payload property holding the id of the contact this event is about, a required string property of payloadSchema. With it the event is in the trigger catalogue: another plugin's automation holding readScopes (which must then include crm.contacts.read) can name it as its trigger, filtered by the payload's top-level string, number and boolean properties.",
                 "$ref": "#/$defs/identifier"
+              },
+              "data": {
+                "description": "Added since 0.7 (issue #416): the named values this event carries in its payload's data property, each \"text\", \"url\" (an http or https address) or \"number\". The kernel checks them at every emit; a declared value may be left out. Another plugin's item can then use them, for example a triggered email's {{event.<name>}}.",
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 20,
+                "additionalProperties": {
+                  "enum": [
+                    "text",
+                    "url",
+                    "number"
+                  ]
+                }
               }
             }
           }
