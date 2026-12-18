@@ -1394,8 +1394,10 @@
     "sql": null
    }
   ],
-  "foreignKeys": [],
-  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0)"
+  "foreignKeys": [
+   ["users", "user_id", "id"]
+  ],
+  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0)"
  },
  "media_settings": {
   "columns": [
@@ -1443,8 +1445,10 @@
     "sql": null
    }
   ],
-  "foreignKeys": [],
-  "sql": "CREATE TABLE notifications(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,link TEXT,created_at TEXT NOT NULL,read_at TEXT)"
+  "foreignKeys": [
+   ["users", "user_id", "id"]
+  ],
+  "sql": "CREATE TABLE notifications(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),source TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,link TEXT,created_at TEXT NOT NULL,read_at TEXT)"
  },
  "plugin_log": {
   "columns": [
@@ -1991,8 +1995,10 @@
     "sql": null
    }
   ],
-  "foreignKeys": [],
-  "sql": "CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL)"
+  "foreignKeys": [
+   ["users", "user_id", "id"]
+  ],
+  "sql": "CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),created_at TEXT NOT NULL,expires_at TEXT NOT NULL)"
  },
  "signin_flows": {
   "columns": [

@@ -37,7 +37,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
       `CREATE TABLE sessions (
         token_hash TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id),
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL
       )`,
@@ -58,7 +58,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       // decide through it (mcp-approve.ts). Off unless an Owner turns it on.
       `CREATE TABLE mcp_tokens (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id),
         token_hash TEXT NOT NULL UNIQUE,
         label TEXT NOT NULL,
         created_by TEXT NOT NULL,
@@ -327,7 +327,7 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       // In-app notifications to workspace users (core.notify team).
       `CREATE TABLE notifications (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id),
         source TEXT NOT NULL,
         title TEXT NOT NULL,
         body TEXT NOT NULL,
