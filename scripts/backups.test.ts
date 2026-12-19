@@ -1,7 +1,7 @@
 // Issue #351: backups (worker/kernel/backups.ts, docs/kernel.md section 34).
 // Two kernels with the same VAULT_KEY: `src` holds a workspace and backs it
 // up; `dst` starts empty and restores it. A third kernel with another
-// VAULT_KEY is refused. The archive is opened here, in Node, with the key the
+// VAULT_KEY restores it too, taking the key over (issue #392). The archive is opened here, in Node, with the key the
 // Owner was shown, to prove no secret is in it. A destination plugin stores
 // the parts on a local server standing in for a storage service.
 import assert from "node:assert/strict";
@@ -9,7 +9,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
-import { gunzip, open, openManifest, readBackupKey, readHeader, readRecords, unwrapKey, type BackupManifest } from "../worker/kernel/backup-format.ts";
+import { fromB64url, gunzip, open, openManifest, readBackupKey, readHeader, readRecords, sealManifest, unwrapKey, type BackupManifest } from "../worker/kernel/backup-format.ts";
+import { keyCheck } from "../worker/kernel/key-ring.ts";
+import { addressFingerprint } from "../worker/kernel/suppression.ts";
+import { signUnsubscribe } from "../worker/kernel/unsubscribe.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { api, bundle, type Session } from "./kit.ts";
 
@@ -40,6 +43,8 @@ let dstOwner: Session;
 let backupKey = "";
 
 const PART_BYTES = "65536";
+// The VAULT_KEY of `other`, a deploy a backup moves to (issue #392).
+const OTHER_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString("base64");
 const OWNER_PASSWORD = "owner-password-1";
 const CONTACT_EMAIL = "kept.person@example.com";
 const GONE_EMAIL = "gone.person@example.com";
@@ -95,7 +100,7 @@ before(async () => {
   [src, dst, other, spare, bare] = await Promise.all([
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
-    startKernel({ r2: ["BACKUP_BUCKET"], vars, secrets: { VAULT_KEY: Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString("base64") } }),
+    startKernel({ r2: ["BACKUP_BUCKET"], vars, secrets: { VAULT_KEY: OTHER_KEY } }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
     startKernel({ r2: ["BACKUP_BUCKET"], vars }),
   ]);
@@ -523,16 +528,174 @@ describe("backups", () => {
     assert.equal(people.length, (await src.get("/test/backups/rows/users")).body.rows.length + 1);
   });
 
-  test("a backup made with another VAULT_KEY is refused, and a changed or missing part is found", async () => {
+  test("a backup restores into a deploy with another VAULT_KEY: it takes the key over, the stop lists and old links keep working, new writes use its own key (issue #392)", async () => {
+    // Everything this test sees from the deploys: API bodies, the runs'
+    // rows, the stored objects and the kernels' log lines. No vault key may
+    // be in any of them, in any spelling.
+    const seen: string[] = [];
+    const note = <T>(r: T): T => (seen.push(JSON.stringify(r)), r);
+    const logs: string[] = [];
+    const out = process.stdout.write.bind(process.stdout);
+    const err = process.stderr.write.bind(process.stderr);
+    process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => (logs.push(String(chunk)), out(chunk as string, ...(rest as []))) ) as typeof process.stdout.write;
+    process.stderr.write = ((chunk: unknown, ...rest: unknown[]) => (logs.push(String(chunk)), err(chunk as string, ...(rest as []))) ) as typeof process.stderr.write;
+    const THIRD_KEY = Buffer.from(Array.from({ length: 32 }, (_, i) => 90 + i)).toString("base64");
+    let third: Started | undefined;
+    // A deploy of its own, so `other` stays empty for the tests after.
+    const moved = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES, PUBLIC_ORIGIN: "https://example.com" }, secrets: { VAULT_KEY: OTHER_KEY } });
+    const M = api(moved);
+    // A known line, to show the kernel's logs reach `logs` at all.
+    const MARK = `log-control-${process.pid}`;
+    try {
+      assert.equal((await moved.post("/test/log", { line: MARK })).status, 200);
+      const otherOwner = await M.setup("other@example.com", "other-password-1");
+      await r2Destination(moved, M, otherOwner);
+      await copyBucket(src, moved, `main/${firstBackup}/`);
+      const manifestKey = `main/${firstBackup}/manifest.json`;
+      const original = await object(moved, manifestKey);
+
+      // The archive holds the source's key only sealed under the backup key:
+      // not in any object as stored, not in the manifest as read; the
+      // sealed field opens, with the data key, to the source's ring.
+      const { header, manifest } = await openArchive(moved, "main", firstBackup, backupKey);
+      assert.equal(typeof manifest.vaultKeys, "string");
+      const raw = await unwrapKey(header.key, (await readBackupKey(backupKey)).privateKey, header.publicKey, firstBackup);
+      assert.deepEqual(JSON.parse(Buffer.from(await open(raw, firstBackup, "vault-keys", fromB64url(manifest.vaultKeys!))).toString()), [TEST_SECRETS.VAULT_KEY]);
+      seen.push(JSON.stringify(manifest), JSON.stringify(header));
+      for (const o of await bucket(moved, `main/${firstBackup}/`)) seen.push((await object(moved, o.key)).toString("latin1"));
+      // Without the backup key there is no way in: another key is refused.
+      const wrong = note(await M.post("/backups/dry-run", { backupId: firstBackup, key: `osbk1_${Buffer.alloc(32, 9).toString("base64url")}` }, otherOwner));
+      assert.equal(wrong.status, 400, JSON.stringify(wrong.body));
+      assert.equal(wrong.body.error.code, "backup.key");
+
+      // A backup made before #392 carries no key: with another VAULT_KEY it
+      // is refused, by the dry run and the restore alike.
+      const { vaultKeys: _gone, ...older } = manifest;
+      await putObject(moved, manifestKey, await sealManifest(raw, { backupId: firstBackup, createdAt: header.createdAt, publicKey: header.publicKey, key: header.key }, older as BackupManifest));
+      const olderDry = note(await startAndDrive(moved, M, otherOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey }));
+      const olderCheck = olderDry.report.checks.find((c: { name: string }) => c.name === "vaultKey");
+      assert.equal(olderCheck.ok, false);
+      assert.match(olderCheck.detail, /does not carry its vault key/);
+      assert.equal(olderDry.report.canRestore, false);
+      const refused = note(await M.post("/backups/restore", { backupId: firstBackup, key: backupKey }, otherOwner));
+      assert.equal(refused.body.error.code, "backup.vault_key", JSON.stringify(refused.body));
+      await putObject(moved, manifestKey, original);
+
+      // The backup as made: the dry run says the key is taken over.
+      const dry = note(await startAndDrive(moved, M, otherOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey }));
+      const check = dry.report.checks.find((c: { name: string }) => c.name === "vaultKey");
+      assert.equal(check.ok, true, JSON.stringify(check));
+      assert.match(check.detail, /^vault key: taken over from the backup/);
+      assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+      assert.equal(dry.report.kind, "empty");
+      const started = note(await M.post("/backups/restore", { backupId: firstBackup, key: backupKey }, otherOwner));
+      assert.equal(started.status, 200, JSON.stringify(started.body));
+      await drive(moved);
+      const done = note(await runOf(M, otherOwner, started.body.runId));
+      assert.equal(done.state, "done", JSON.stringify(done));
+      assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
+      assert.equal(done.report.vaultKey, "taken over");
+
+      // The key is kept in this deploy's vault, sealed under its own
+      // VAULT_KEY; a credential connected now is sealed under its own key.
+      assert.equal((await moved.post(`/test/plugins/${NOTES}/credentials`, { name: "partner-key", secret: PLUGIN_SECRET })).status, 200);
+      const vault = (await moved.get("/test/vault/rows")).body.rows as { plugin: string; name: string; iv: string; ciphertext: string; key_version: number }[];
+      seen.push(JSON.stringify(vault));
+      const unseal = async (key: string, r: (typeof vault)[number]) => {
+        const k = await crypto.subtle.importKey("raw", Buffer.from(key, "base64"), "AES-GCM", false, ["decrypt"]);
+        return Buffer.from(await crypto.subtle.decrypt({ name: "AES-GCM", iv: Buffer.from(r.iv, "base64"), additionalData: new TextEncoder().encode(`opensignoff-vault-v${r.key_version}\n${r.plugin}\n${r.name}`) }, k, Buffer.from(r.ciphertext, "base64"))).toString();
+      };
+      const ring = vault.filter((r) => r.plugin === "_kernel" && r.name.startsWith("vault-key:"));
+      assert.deepEqual(ring.map((r) => r.name), [`vault-key:${await keyCheck(TEST_SECRETS.VAULT_KEY)}`]);
+      assert.equal(await unseal(OTHER_KEY, ring[0]), TEST_SECRETS.VAULT_KEY);
+      assert.equal(await unseal(OTHER_KEY, vault.find((r) => r.plugin === NOTES && r.name === "partner-key")!), PLUGIN_SECRET);
+
+      // The stop lists keep working for every restored entry: the deleted
+      // person's address (only its fingerprint under the old key is kept)
+      // and the bounced address.
+      const listed = note(await M.post("/do-not-contact/check", { address: GONE_EMAIL }, otherOwner));
+      assert.deepEqual(listed.body.entries.map((e: { listed: boolean }) => e.listed), [true], JSON.stringify(listed.body));
+      const back = note(await M.post("/contacts", { name: "Back Again", email: GONE_EMAIL }, otherOwner));
+      assert.equal(back.status, 201, JSON.stringify(back.body));
+      const backConsent = note(await M.get(`/contacts/${back.body.contact.id}/consent`, otherOwner));
+      assert.equal(backConsent.body.consent.marketing.email.status, "do_not_contact", JSON.stringify(backConsent.body));
+      const bounced = note(await M.get(`/suppressions?address=${encodeURIComponent(SUPPRESSED)}`, otherOwner));
+      assert.deepEqual(bounced.body.suppressions.map((x: { reason: string }) => x.reason), ["hard_bounce"]);
+      const bouncedContact = note(await M.post("/contacts", { name: "Bounced", email: SUPPRESSED }, otherOwner));
+      assert.equal(bouncedContact.status, 201, JSON.stringify(bouncedContact.body));
+      const stops = note(await M.get(`/contacts/${bouncedContact.body.contact.id}/consent`, otherOwner));
+      assert.deepEqual(stops.body.stops.email.suppressions.map((x: { reason: string }) => x.reason), ["hard_bounce"]);
+      // A new bounce for it puts back nothing new: the old entry stands.
+      assert.equal((await moved.post("/test/suppressions/add", { channel: "email", address: SUPPRESSED, reason: "hard_bounce" })).body.added, false);
+      // A new entry is keyed by this deploy's own key.
+      const fresh = "fresh.bounce@example.com";
+      assert.equal((await moved.post("/test/suppressions/add", { channel: "email", address: fresh, reason: "hard_bounce" })).body.added, true);
+      const rows = (await moved.get("/test/backups/rows/suppressions")).body.rows as { address: string | null; fingerprint: string }[];
+      assert.equal(rows.length, (await src.get("/test/backups/rows/suppressions")).body.rows.length + 1, "no second entry for the restored address");
+      assert.equal(rows.find((r) => r.address === fresh)!.fingerprint, await addressFingerprint({ VAULT_KEY: OTHER_KEY }, "email", fresh));
+      assert.equal(rows.find((r) => r.address === SUPPRESSED)!.fingerprint, await addressFingerprint({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, "email", SUPPRESSED));
+
+      // An unsubscribe link in an email the old deploy sent still works; a
+      // link signed with a key this deploy never had does nothing.
+      const unsubscribe = async (key: string) => {
+        const token = await signUnsubscribe({ VAULT_KEY: key }, contactId, "email");
+        const r = (await moved.post("/test/public-loopback", { path: `/_os/u/${token}`, method: "POST", headers: {}, body: "" })).body;
+        assert.equal(r.status, 200, JSON.stringify(r));
+      };
+      const emailConsent = async () => note(await M.get(`/contacts/${contactId}/consent`, otherOwner)).body.consent.marketing.email;
+      assert.equal((await emailConsent()).basis, "express");
+      await unsubscribe(Buffer.alloc(32, 3).toString("base64"));
+      assert.equal((await emailConsent()).basis, "express", "a forged link withdraws nothing");
+      await unsubscribe(TEST_SECRETS.VAULT_KEY);
+      assert.equal((await emailConsent()).status, "withdrawn", "the old deploy's link withdrew consent");
+
+      // A backup made here carries both keys, so a third deploy restored
+      // from it keeps the entries keyed by the first one.
+      const key2 = note(await M.post("/backups/key", {}, otherOwner));
+      assert.equal(key2.status, 200, JSON.stringify(key2.body));
+      const made = note(await startAndDrive(moved, M, otherOwner, "/backups/run", {}));
+      assert.equal(made.state, "done", JSON.stringify(made));
+      const second = await openArchive(moved, "main", made.backupId, key2.body.key);
+      const raw2 = await unwrapKey(second.header.key, (await readBackupKey(key2.body.key)).privateKey, second.header.publicKey, made.backupId);
+      assert.deepEqual(JSON.parse(Buffer.from(await open(raw2, made.backupId, "vault-keys", fromB64url(second.manifest.vaultKeys!))).toString()), [OTHER_KEY, TEST_SECRETS.VAULT_KEY]);
+      seen.push(JSON.stringify(second.manifest));
+      for (const o of await bucket(moved, `main/${made.backupId}/`)) seen.push((await object(moved, o.key)).toString("latin1"));
+      third = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES, PUBLIC_ORIGIN: "https://example.com" }, secrets: { VAULT_KEY: THIRD_KEY } });
+      const T = api(third);
+      const thirdOwner = await T.setup("third@example.com", "third-password-1");
+      await r2Destination(third, T, thirdOwner);
+      await copyBucket(moved, third, `main/${made.backupId}/`);
+      const dry3 = note(await startAndDrive(third, T, thirdOwner, "/backups/dry-run", { backupId: made.backupId, key: key2.body.key }));
+      assert.equal(dry3.report.canRestore, true, JSON.stringify(dry3.report.checks));
+      const started3 = note(await T.post("/backups/restore", { backupId: made.backupId, key: key2.body.key }, thirdOwner));
+      assert.equal(started3.status, 200, JSON.stringify(started3.body));
+      await drive(third);
+      const done3 = note(await runOf(T, thirdOwner, started3.body.runId));
+      assert.equal(done3.report.ok, true, JSON.stringify(done3.report));
+      const listed3 = note(await T.post("/do-not-contact/check", { address: GONE_EMAIL }, thirdOwner));
+      assert.deepEqual(listed3.body.entries.map((e: { listed: boolean }) => e.listed), [true], JSON.stringify(listed3.body));
+      const bounced3 = note(await T.get(`/suppressions?address=${encodeURIComponent(fresh)}`, thirdOwner));
+      assert.deepEqual(bounced3.body.suppressions.map((x: { reason: string }) => x.reason), ["hard_bounce"]);
+      for (const k of [moved, third!]) seen.push(JSON.stringify((await k.get("/test/backups/rows/backup_runs")).body));
+    } finally {
+      process.stdout.write = out;
+      process.stderr.write = err;
+      await Promise.all([third?.stop(), moved.stop()]);
+    }
+    assert.ok(logs.some((l) => l.includes(MARK)), "the kernel's log lines were captured");
+    // No key in plain text anywhere: base64, base64url or hex.
+    const haystack = [...seen, ...logs].join("\n");
+    assert.ok(haystack.length > 10_000, "the test saw the responses, objects and logs");
+    for (const key of [TEST_SECRETS.VAULT_KEY, OTHER_KEY, THIRD_KEY]) {
+      const b = Buffer.from(key, "base64");
+      for (const spelling of [key, b.toString("base64url"), b.toString("hex")]) assert.ok(!haystack.includes(spelling), `a vault key is in plain text (${spelling.slice(0, 4)}...)`);
+    }
+  });
+
+  test("a changed or missing part is found", async () => {
     const otherOwner = await O.setup("other@example.com", "other-password-1");
     await r2Destination(other, O, otherOwner);
     await copyBucket(src, other, `main/${firstBackup}/`);
-    const dry = await startAndDrive(other, O, otherOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
-    assert.equal(dry.report.checks.find((c: { name: string }) => c.name === "vaultKey").ok, false);
-    assert.equal(dry.report.canRestore, false);
-    const r = await O.post("/backups/restore", { backupId: firstBackup, key: backupKey }, otherOwner);
-    assert.equal(r.body.error.code, "backup.vault_key", JSON.stringify(r.body));
-
     // A part changed: the dry run fails and says which.
     const names = (await openArchive(other, "main", firstBackup, backupKey)).manifest.parts.map((p) => `main/${firstBackup}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`);
     const part = names[1];

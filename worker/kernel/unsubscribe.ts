@@ -20,6 +20,7 @@
 import { withdrawFor, type Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
+import { underAnyKey } from "./key-ring.ts";
 const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 import { publicOrigin, publicUrl } from "./env.ts";
 
@@ -33,13 +34,14 @@ export async function signUnsubscribe(env: Pick<KernelEnv, "VAULT_KEY">, contact
   return `v1.${channel}.${contactId}.${b64url(sig)}`;
 }
 
-export async function verifyUnsubscribe(env: Pick<KernelEnv, "VAULT_KEY">, token: string): Promise<{ contactId: string; channel: Channel } | null> {
+// A link signed under a key taken over from a backup still works (issue #392).
+export async function verifyUnsubscribe(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, token: string): Promise<{ contactId: string; channel: Channel } | null> {
   const m = token.length <= 200 ? TOKEN_RE.exec(token) : null;
   if (!m) return null;
   const sig = unb64url(m[3]);
   if (!sig) return null;
   const channel = m[1] as Channel;
-  return (await crypto.subtle.verify("HMAC", await derivedKey(env, LABEL), sig, message(channel, m[2]))) ? { contactId: m[2], channel } : null;
+  return (await underAnyKey(env, async (e) => crypto.subtle.verify("HMAC", await derivedKey(e, LABEL), sig, message(channel, m[2])))) ? { contactId: m[2], channel } : null;
 }
 
 // For the email channel (#156) and any later channel: the link to put in a

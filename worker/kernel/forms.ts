@@ -27,6 +27,7 @@ import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
 import { contactFieldProblem } from "../../contract/v0/validate.ts";
 import { insertTickedBox } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
+import { keyFor } from "./key-ring.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { recordContactEvent } from "./contact-events.ts";
 import { emitEvent, releasingHeld, type Cause } from "./events.ts";
@@ -62,22 +63,14 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
 
 const TOKEN_LABEL = "opensignoff-form-token-v1";
 const CLIENT_LABEL = "opensignoff-form-client-v1";
-const keyCache = new Map<string, Promise<CryptoKey>>();
-
+// Under this deploy's own key. A link that outlives a move (unsubscribe,
+// click, open) is checked through underAnyKey (key-ring.ts), so it also
+// passes under a key taken over from a backup (issue #392); a form token
+// (24 hours) is checked under this deploy's key only, before any D1 read.
 export function derivedKey(env: Pick<KernelEnv, "VAULT_KEY">, label: string): Promise<CryptoKey> {
   const secret = env.VAULT_KEY?.trim();
   if (!secret) return Promise.reject(new Error("the vault key (VAULT_KEY) is not configured; nothing can be signed"));
-  const cacheKey = `${label}\n${secret}`;
-  let p = keyCache.get(cacheKey);
-  if (!p) {
-    p = (async () => {
-      const base = await crypto.subtle.importKey("raw", unb64(secret), "HKDF", false, ["deriveKey"]);
-      return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode(label) }, base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"]);
-    })();
-    p.catch(() => keyCache.delete(cacheKey));
-    keyCache.set(cacheKey, p);
-  }
-  return p;
+  return keyFor(secret, label);
 }
 
 export const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

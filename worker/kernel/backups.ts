@@ -59,8 +59,8 @@ import {
 } from "./backup-format.ts";
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { deleteContact } from "./deletion.ts";
-import { fingerprint } from "./do-not-contact.ts";
-import { derivedKey } from "./forms.ts";
+import { fingerprints } from "./do-not-contact.ts";
+import { isVaultKey, keyCheck, ringChecks, ringKeys, takeOver } from "./key-ring.ts";
 import { dropLoginsExcept, listUsers, moveLogins } from "./identity.ts";
 import { forgetInbound } from "./inbound.ts";
 import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
@@ -661,10 +661,50 @@ async function openRunKey(env: KernelEnv, runId: string, sealed: string): Promis
 }
 
 // A check of VAULT_KEY that does not reveal it: the do-not-contact list and
-// the suppression lookups are keyed by it, so a restore needs the same key.
+// the suppression lookups are keyed by it.
 export async function vaultCheck(env: KernelEnv): Promise<string> {
-  const k = await derivedKey(env, "opensignoff-backup-vault-check-v1");
-  return hex(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("check"))).slice(0, 32);
+  const secret = env.VAULT_KEY?.trim();
+  if (!secret) throw new Error("the vault key (VAULT_KEY) is not configured");
+  return keyCheck(secret);
+}
+
+// Issue #392: the keys a backup carries (vaultKeys), sealed under its data
+// key on their own, so the manifest as read holds none.
+async function sealVaultKeys(env: KernelEnv, raw: Uint8Array, backupId: string): Promise<string> {
+  return b64url(await seal(raw, backupId, "vault-keys", new TextEncoder().encode(JSON.stringify(await ringKeys(env)))));
+}
+
+// Issue #392: what a restore of this backup does about the vault key, the
+// same for the dry run and the restore. `keys`: those the backup carries
+// that this deploy's ring (key-ring.ts) lacks, taken over when the restore
+// starts; none when it was made with this deploy's key or one taken over
+// before. Refused: a backup made with another key that carries none (made
+// before #392), or keys that do not open or are not the ones it was made with.
+// The keys never go in a message, a cursor or a report.
+type KeyPlan = { ok: true; keys: string[]; takenOver: boolean } | { ok: false; why: string };
+async function vaultKeyPlan(env: KernelEnv, m: BackupManifest, raw: Uint8Array): Promise<KeyPlan> {
+  const here = await ringChecks(env);
+  if (!m.vaultKeys) {
+    return here.includes(m.vaultCheck)
+      ? { ok: true, keys: [], takenOver: m.vaultCheck !== here[0] }
+      : { ok: false, why: "this deploy's VAULT_KEY is not the one the backup was made with, and the backup does not carry its vault key (it was made before backups carried it). The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first" };
+  }
+  let keys: unknown;
+  try {
+    keys = JSON.parse(new TextDecoder().decode(await open(raw, m.backupId, "vault-keys", fromB64url(m.vaultKeys))));
+  } catch {
+    return { ok: false, why: "the vault keys it carries do not decrypt: the manifest was changed, or belongs to another backup" };
+  }
+  if (!Array.isArray(keys) || !keys.length || !keys.every(isVaultKey)) return { ok: false, why: "the vault keys it carries are not vault keys" };
+  if ((await keyCheck(keys[0])) !== m.vaultCheck) return { ok: false, why: "the vault keys it carries are not the ones it was made with" };
+  const missing: string[] = [];
+  for (const k of keys as string[]) if (!here.includes(await keyCheck(k))) missing.push(k.trim());
+  return { ok: true, keys: missing, takenOver: m.vaultCheck !== here[0] };
+}
+function vaultKeyWords(p: KeyPlan): string {
+  if (!p.ok) return p.why;
+  if (!p.takenOver) return "this deploy's VAULT_KEY is the one it was made with";
+  return "vault key: taken over from the backup. It was made with another VAULT_KEY; the restore keeps that key in this deploy's vault, sealed under this deploy's own VAULT_KEY, so the do-not-contact list, suppressions and links in emails already sent keep working, and everything new is signed with this deploy's key";
 }
 
 const schemaNow = () => KERNEL_MIGRATIONS.map((m) => m.name);
@@ -1029,12 +1069,13 @@ async function dryRunPassedHere(env: KernelEnv, backupId: string): Promise<boole
 // D1 migrations and Durable Object tables this version has or can bring it
 // forward from (a backup from a newer version is refused), a dry run of the
 // same backup passed in the last 24 hours, and the same VAULT_KEY.
-async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupManifest): Promise<void> {
+async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupManifest, raw: Uint8Array): Promise<void> {
   const db = await database(env);
   const refused = schemaRefusal(manifest) ?? durableRefusal(manifest);
   if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version or a newer one to restore it.`, 409, "backup.schema");
   if (!(await dryRunPassedHere(env, backupId))) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
-  if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
+  const keys = await vaultKeyPlan(env, manifest, raw);
+  if (!keys.ok) throw new BackupInputError(`This backup cannot be restored here: ${keys.why}.`, 409, "backup.vault_key");
 }
 
 // Issue #400: the safety backup to restore first, or null. A restore over
@@ -1091,7 +1132,7 @@ async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, p
     // parts lost, its place gone): an Owner's explicit "anyway", logged.
     if (i.anyway !== true) throw new BackupInputError(`This backup cannot be restored yet: ${pendingWords(pending)}. If that safety backup cannot be restored any more, restore this one anyway: withdrawals of consent and deletions on request made since the backup of that earlier restore may be lost.`, 409, "backup.restore_safety_first");
   }
-  await restoreGate(env, backupId, manifest);
+  await restoreGate(env, backupId, manifest, raw);
   if (i.over !== true) {
     const e = await emptiness(env);
     if (!e.empty) throw new BackupInputError(`This workspace is not empty (${e.found.join("; ")}). Restore into an empty workspace, or choose Restore over this workspace: it first makes a safety backup of what is here, then replaces it.`, 409, "backup.not_empty");
@@ -1540,6 +1581,7 @@ async function writeManifest(w: Work): Promise<void> {
     trigger: w.row.trigger as BackupManifest["trigger"],
     schema: [...schemaNow(), ...schemaExtraForTest],
     vaultCheck: await vaultCheck(env),
+    vaultKeys: await sealVaultKeys(env, w.raw, w.row.backup_id),
     sections: w.tallies,
     plugins: Object.keys(w.tallies).filter((k) => /^plugin:[^:]+$/.test(k)).map((k) => k.slice(7)),
     parts: w.parts,
@@ -1737,7 +1779,8 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     await save(w);
     return;
   }
-  const vault = m.vaultCheck === (await vaultCheck(w.env));
+  const keyPlan = await vaultKeyPlan(w.env, m, w.raw);
+  const vault = keyPlan.ok;
   const schemaNo = schemaRefusal(m) ?? (w.cursor.stagingRefused ? `its data could not be brought to this version's shape: ${w.cursor.stagingRefused}` : null);
   const schema = !schemaNo;
   const e = await emptiness(w.env);
@@ -1754,7 +1797,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
     { name: "approvals", ok: !refused, detail: refused ? `its approvals cannot be restored here: ${refused}` : "its approvals can be brought to this version's shape" },
     { name: "schema", ok: schema, detail: schemaNo ? `${schemaNo}: deploy that version or a newer one to restore it` : schemaWords(m) },
-    { name: "vaultKey", ok: vault, detail: vault ? "this deploy's VAULT_KEY is the one it was made with" : "this deploy's VAULT_KEY differs: the do-not-contact list and suppression lookups would not work; set the same VAULT_KEY" },
+    { name: "vaultKey", ok: vault, detail: vaultKeyWords(keyPlan) },
     {
       name: "files",
       ok: m.files !== false && missing.length === 0,
@@ -1870,6 +1913,12 @@ async function restoreStep(w: Work): Promise<void> {
     // passwords: they keep theirs, on the backup's account with their email
     // if there is one (see loadPart), and everyone else is invited again.
     const keep = w.row.started_by ? await db.prepare("SELECT id, email FROM users WHERE id = ?").bind(w.row.started_by).first<{ id: string; email: string }>() : null;
+    // Issue #392: the backup's vault keys this deploy lacks go into its key
+    // ring before any row is loaded, so every lookup and link of the
+    // restored data works from the first part on. Safe to repeat.
+    const keys = await vaultKeyPlan(env, m, w.raw);
+    if (!keys.ok) throw new Error(keys.why);
+    await takeOver(env, keys.keys, { userId: w.row.started_by ?? CORE_REQUESTER });
     const keepId = keep?.id ?? "";
     // What is here already (the destination plugins' rows, the restorer's
     // account), so the check after the load can add it to what the backup
@@ -1967,7 +2016,9 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   if (files.missing) recreate.unshift(files.included ? `${files.missing} file versions were missing when the backup was made; they show as missing. Upload them again if you have them.` : `Files were not included in this backup: ${files.missing} file versions show as missing. Upload the ones you need again.`);
   const safety = w.cursor.safety ?? null;
   const reapplied = r ? { withdrawals: r.withdrawals, withoutContact: r.withoutContact, deletions: r.deletions } : null;
-  await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, counts, files, keptHere: w.cursor.keptHere ?? {}, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
+  // Issue #392: whether the backup was made with another vault key, now in this deploy's ring.
+  const vaultKey = m.vaultCheck === (await vaultCheck(env)) ? "same" : "taken over";
+  await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
   const undo = safety ? ` The safety backup ${safety} holds this workspace as it was before.` : "";
   const again = reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "";
   await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched.${again}${undo} Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ.${again}${undo} See Settings, Backups.`);
@@ -2051,7 +2102,9 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
       const listed = new Set((await db.prepare("SELECT fingerprint FROM do_not_contact WHERE channel = 'email' AND added_at > ?").bind(m.createdAt).all<{ fingerprint: string }>()).results.map((x) => x.fingerprint));
       const page = listed.size ? (await db.prepare("SELECT rowid AS r, id, email FROM contacts WHERE rowid > ? AND email IS NOT NULL ORDER BY rowid LIMIT ?").bind(c.after, PAGE_ROWS).all<{ r: number; id: string; email: string }>()).results : [];
       const batch: string[] = [];
-      for (const p of page) if (listed.has((await fingerprint(env, "email", p.email)) ?? "")) batch.push(p.id);
+      // Issue #392: an entry made under any key of the ring.
+      const keys = await ringKeys(env);
+      for (const p of page) if ((await fingerprints(env, "email", p.email, keys)).some((f) => listed.has(f))) batch.push(p.id);
       Object.assign(c, { batch, i: 0, after: page.length ? page[page.length - 1].r : c.after, t: page.length < PAGE_ROWS ? 2 : 1 });
       await save(w);
     }

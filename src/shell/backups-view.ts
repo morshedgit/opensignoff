@@ -393,7 +393,7 @@ export class BackupsView {
       h(
         "ul",
         { class: "muted" },
-        h("li", {}, "Restore: into an empty workspace (a new deploy with the same VAULT_KEY and version, or this one with nothing in it yet)."),
+        h("li", {}, "Restore: into an empty workspace (a new deploy, or this one with nothing in it yet). The backup key is the only key it needs: a new deploy takes over the vault key the backup was made with."),
         h("li", {}, "Restore over this workspace: first makes a safety backup of everything here now, then replaces it with the backup. The do-not-contact list and suppressions here are kept."),
       ),
       v.destination?.state === "active"

@@ -67,6 +67,7 @@ import { errorMessage, publicOrigin, publicUrl, type KernelEnv } from "./env.ts"
 import { emitCoreEvent, parseLineage } from "./events.ts";
 import { isControlPath } from "./public-routes.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
+import { underAnyKey } from "./key-ring.ts";
 import { database } from "./schema.ts";
 
 export const CLICK_PATH = "/_os/c/";
@@ -125,7 +126,7 @@ export async function signClick(env: Pick<KernelEnv, "VAULT_KEY">, sendId: strin
 
 // The send and link a token names, or null: not in the token's shape, a
 // signature that does not check out, or past its last day.
-export async function verifyClick(env: Pick<KernelEnv, "VAULT_KEY">, token: string, now = Date.now()): Promise<{ sendId: string; index: number } | null> {
+export async function verifyClick(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, token: string, now = Date.now()): Promise<{ sendId: string; index: number } | null> {
   const m = token.length <= 80 ? TOKEN_RE.exec(token) : null;
   if (!m) return null;
   const id = canonical16(m[1]);
@@ -134,7 +135,7 @@ export async function verifyClick(env: Pick<KernelEnv, "VAULT_KEY">, token: stri
   const sendId = bytesUuid(id);
   const index = Number(m[2]);
   const lastDay = Number(m[3]);
-  if (!same16(await mac(env, sendId, index, lastDay), sig)) return null;
+  if (!(await underAnyKey(env, async (e) => same16(await mac(e, sendId, index, lastDay), sig)))) return null;
   if (Math.floor(now / DAY_MS) > lastDay) return null;
   return { sendId, index };
 }
@@ -156,7 +157,7 @@ export async function signOpen(env: Pick<KernelEnv, "VAULT_KEY">, sendId: string
 
 // The send an open token names, or null: not in the token's shape, a
 // signature that does not check out, or past its last day.
-export async function verifyOpen(env: Pick<KernelEnv, "VAULT_KEY">, token: string, now = Date.now()): Promise<string | null> {
+export async function verifyOpen(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, token: string, now = Date.now()): Promise<string | null> {
   const m = token.length <= 80 ? OPEN_RE.exec(token) : null;
   if (!m) return null;
   const id = canonical16(m[1]);
@@ -164,7 +165,7 @@ export async function verifyOpen(env: Pick<KernelEnv, "VAULT_KEY">, token: strin
   if (!id || !sig) return null;
   const sendId = bytesUuid(id);
   const lastDay = Number(m[2]);
-  if (!same16(await sign16(env, OPEN_LABEL, openMessage(sendId, lastDay)), sig)) return null;
+  if (!(await underAnyKey(env, async (e) => same16(await sign16(e, OPEN_LABEL, openMessage(sendId, lastDay)), sig)))) return null;
   if (Math.floor(now / DAY_MS) > lastDay) return null;
   return sendId;
 }
