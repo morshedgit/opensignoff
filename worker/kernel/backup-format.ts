@@ -132,10 +132,13 @@ export async function unwrapKey(wrapped: WrappedKey, privateKey: CryptoKey, owne
 }
 
 const aesKey = (raw: Uint8Array) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-const partAad = (backupId: string, index: number | "manifest") => enc.encode(`opensignoff-backup|v${BACKUP_FORMAT}|${backupId}|${index}`);
+// "vault-keys": the vault keys a backup carries (issue #392), sealed on
+// their own inside the manifest.
+type Sealed = number | "manifest" | "vault-keys";
+const partAad = (backupId: string, index: Sealed) => enc.encode(`opensignoff-backup|v${BACKUP_FORMAT}|${backupId}|${index}`);
 
 // One sealed blob: the IV, then the AES-GCM ciphertext with its tag.
-export async function seal(raw: Uint8Array, backupId: string, index: number | "manifest", plain: Uint8Array): Promise<Uint8Array> {
+export async function seal(raw: Uint8Array, backupId: string, index: Sealed, plain: Uint8Array): Promise<Uint8Array> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: partAad(backupId, index) }, await aesKey(raw), plain));
   const out = new Uint8Array(12 + ct.length);
@@ -144,12 +147,12 @@ export async function seal(raw: Uint8Array, backupId: string, index: number | "m
   return out;
 }
 
-export async function open(raw: Uint8Array, backupId: string, index: number | "manifest", sealed: Uint8Array): Promise<Uint8Array> {
+export async function open(raw: Uint8Array, backupId: string, index: Sealed, sealed: Uint8Array): Promise<Uint8Array> {
   if (sealed.length < 28) throw new Error(`part ${index} is too short`);
   try {
     return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData: partAad(backupId, index) }, await aesKey(raw), sealed.subarray(12)));
   } catch {
-    throw new Error(index === "manifest" ? "the manifest does not decrypt: it was changed, or belongs to another backup" : `part ${index} does not decrypt: it was changed, moved, or belongs to another backup`);
+    throw new Error(index === "manifest" ? "the manifest does not decrypt: it was changed, or belongs to another backup" : index === "vault-keys" ? "the vault keys in the manifest do not decrypt: they were changed, or belong to another backup" : `part ${index} does not decrypt: it was changed, moved, or belongs to another backup`);
   }
 }
 
@@ -205,8 +208,15 @@ export type BackupManifest = {
   // same or the first of its own (issue #403: brought forward through the rest).
   schema: string[];
   // A check of VAULT_KEY (HKDF, never the key): the do-not-contact list and
-  // the suppression lookups are keyed by it, so a restore needs the same.
+  // the suppression lookups are keyed by it.
   vaultCheck: string;
+  // Issue #392: every key the deploy read its data with (its VAULT_KEY
+  // first, then those it took over from earlier restores, key-ring.ts), as
+  // JSON, sealed again under the data key on its own ("vault-keys"), base64url;
+  // so the manifest as read holds no key. A restore into a deploy with
+  // another VAULT_KEY takes them over. Absent: made before #392, and such a
+  // backup restores only where VAULT_KEY is the same.
+  vaultKeys?: string;
   // Each section: "d1:<table>", "approvals", "plugin:<name>:<table>",
   // "plugin:<name>" (its install record), "file:<id>:<version>".
   sections: Record<SectionKey, Tally>;

@@ -123,6 +123,31 @@ export async function replaceValue(env: KernelEnv, plugin: string, name: string,
   return r.meta.changes > 0;
 }
 
+// Every value of one owner whose name starts with `prefix` (the key ring,
+// key-ring.ts), in the order they were stored. A row that does not decrypt
+// under this deploy's key is left out and logged by name, never by value.
+export async function readValuesNamed(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, plugin: string, prefix: string): Promise<string[]> {
+  const db = await database(env);
+  const rows = (
+    await db
+      .prepare("SELECT name, iv, ciphertext, key_version FROM vault WHERE plugin = ? AND substr(name, 1, ?) = ? ORDER BY updated_at, name")
+      .bind(plugin, prefix.length, prefix)
+      .all<{ name: string; iv: string; ciphertext: string; key_version: number }>()
+  ).results;
+  if (!rows.length) return [];
+  const key = await vaultKey(env);
+  const out: string[] = [];
+  for (const row of rows) {
+    try {
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, row.name, row.key_version) }, key, unb64(row.ciphertext));
+      out.push(new TextDecoder().decode(pt));
+    } catch {
+      console.error(`opensignoff: vault entry ${row.name} of ${plugin} could not be decrypted with this deploy's VAULT_KEY; it is ignored`);
+    }
+  }
+  return out;
+}
+
 export async function deleteSecret(env: KernelEnv, plugin: string, name: string): Promise<boolean> {
   const db = await database(env);
   return (await db.prepare("DELETE FROM vault WHERE plugin = ? AND name = ?").bind(plugin, name).run()).meta.changes > 0;

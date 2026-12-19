@@ -39,6 +39,7 @@ import { MESSAGE_ID_MAX, recordProviderEngagement, type ProviderEngagement } fro
 import { withdrawFor, type Channel } from "./consent.ts";
 import { errorMessage, type KernelEnv } from "./env.ts";
 import { derivedKey, readCapped } from "./forms.ts";
+import { ringKeys } from "./key-ring.ts";
 import { normalizeEmail } from "./identity.ts";
 import { database } from "./schema.ts";
 import { deleteSecret, listSecrets, putSecret, readSecret } from "./vault.ts";
@@ -58,6 +59,15 @@ export async function addressFingerprint(env: Pick<KernelEnv, "VAULT_KEY">, chan
   const sig = await crypto.subtle.sign("HMAC", await derivedKey(env, FINGERPRINT_LABEL), new TextEncoder().encode(`${channel}\n${address}`));
   return hex(sig);
 }
+
+// Issue #392: the address's fingerprint under each key of the vault key
+// ring (key-ring.ts), this deploy's own first. An entry a restore brought
+// from a deploy with another VAULT_KEY is found by the fingerprint under
+// that key. `keys`: the ring, when the caller read it once for many lookups.
+export async function addressFingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, keys?: string[]): Promise<string[]> {
+  return Promise.all((keys ?? (await ringKeys(env))).map((k) => addressFingerprint({ VAULT_KEY: k }, channel, address)));
+}
+const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
 
 // The kernel's words for a send the list forbids.
 export function suppressedText(reason: SuppressionReason, _channel: Channel): string {
@@ -80,12 +90,12 @@ export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">
 async function entriesInForce(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string): Promise<{ id: string; reason: SuppressionReason; created_at: string }[]> {
   const a = normalizeAddress(channel, address);
   if (!a) return [];
-  const fp = await addressFingerprint(env, channel, a);
+  const fps = await addressFingerprints(env, channel, a);
   const db = await database(env);
   return (
     await db
-      .prepare("SELECT id, reason, created_at FROM suppressions WHERE channel = ? AND fingerprint = ? AND removed_at IS NULL")
-      .bind(channel, fp)
+      .prepare(`SELECT id, reason, created_at FROM suppressions WHERE channel = ? AND fingerprint IN (${marks(fps.length)}) AND removed_at IS NULL`)
+      .bind(channel, ...fps)
       .all<{ id: string; reason: SuppressionReason; created_at: string }>()
   ).results;
 }
@@ -105,8 +115,15 @@ export async function suppressionsFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, 
 export async function addSuppression(env: KernelEnv, o: { channel: Channel; address: string; reason: SuppressionReason; source: string }, now = Date.now()): Promise<boolean> {
   const address = normalizeAddress(o.channel, o.address);
   if (!address) throw new Error("the address does not normalize");
-  const fp = await addressFingerprint(env, o.channel, address);
   const db = await database(env);
+  // An entry for the address under a key taken over from a backup (issue
+  // #392) is the one put back, so the address never gets a second entry.
+  const fps = await addressFingerprints(env, o.channel, address);
+  const held = await db
+    .prepare(`SELECT fingerprint FROM suppressions WHERE channel = ? AND reason = ? AND fingerprint IN (${marks(fps.length)}) ORDER BY removed_at IS NULL DESC, created_at LIMIT 1`)
+    .bind(o.channel, o.reason, ...fps)
+    .first<{ fingerprint: string }>();
+  const fp = held?.fingerprint ?? fps[0];
   const at = new Date(now).toISOString();
   const r = await db
     .prepare(
@@ -152,8 +169,9 @@ export async function listSuppressions(env: KernelEnv, o: { address?: string } =
   if (o.address !== undefined) {
     const a = normalizeAddress("email", o.address);
     if (!a) return [];
-    where += " AND s.fingerprint = ?";
-    binds.push(await addressFingerprint(env, "email", a));
+    const fps = await addressFingerprints(env, "email", a);
+    where += ` AND s.fingerprint IN (${marks(fps.length)})`;
+    binds.push(...fps);
   }
   const rows = (
     await db

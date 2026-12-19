@@ -28,6 +28,7 @@ import type { HttpConfig } from "./gateway.ts";
 import { gatewayResponse } from "./gateway.ts";
 import type { KernelEnv } from "./env.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
+import { underAnyKey } from "./key-ring.ts";
 import { database } from "./schema.ts";
 
 // Plain fields (no parameter properties), so Node's type stripping can load
@@ -730,7 +731,7 @@ export async function signFileUrl(env: Pick<KernelEnv, "VAULT_KEY">, id: string,
 }
 
 // True only for a well-formed, unexpired signature over this id.
-export async function fileUrlSignatureValid(env: Pick<KernelEnv, "VAULT_KEY">, id: string, exp: string, sig: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<boolean> {
+export async function fileUrlSignatureValid(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, id: string, exp: string, sig: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<boolean> {
   if (!FILE_ID.test(id) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return false;
   const at = Number(exp);
   if (at <= nowSeconds || at > nowSeconds + SIGNED_URL_SECONDS + 60) return false;
@@ -738,7 +739,7 @@ export async function fileUrlSignatureValid(env: Pick<KernelEnv, "VAULT_KEY">, i
   // Only the one spelling the kernel writes: a last character that differs
   // only in its unused bits is another address for the same bytes.
   if (!bytes || b64url(bytes) !== sig) return false;
-  return crypto.subtle.verify("HMAC", await derivedKey(env, FILE_URL_LABEL), bytes, fileUrlMessage(id, at));
+  return underAnyKey(env, async (e) => crypto.subtle.verify("HMAC", await derivedKey(e, FILE_URL_LABEL), bytes, fileUrlMessage(id, at)));
 }
 
 // A View's html with each plain previewUrl of a raster image signed. A

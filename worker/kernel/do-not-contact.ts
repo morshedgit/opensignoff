@@ -25,34 +25,39 @@
 import type { Channel } from "./consent.ts";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
-import { addressFingerprint, normalizeAddress } from "./suppression.ts";
+import { addressFingerprints, normalizeAddress } from "./suppression.ts";
 
-// The fingerprint of an address, or null when it does not normalize.
-export async function fingerprint(env: Pick<KernelEnv, "VAULT_KEY">, channel: Channel, value: string): Promise<string | null> {
+// An address's fingerprint under each key of the vault key ring
+// (key-ring.ts), this deploy's own first; empty when it does not normalize.
+// An entry a restore brought from a deploy with another VAULT_KEY is found
+// by the fingerprint under that key. `keys`: the ring, read once by the caller.
+export async function fingerprints(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string, keys?: string[]): Promise<string[]> {
   const a = normalizeAddress(channel, value);
-  return a === null ? null : addressFingerprint(env, channel, a);
+  return a === null ? [] : addressFingerprints(env, channel, a, keys);
 }
+const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
 
 // The statements that list an address, for the deletion's D1 batch.
 export async function listStatements(db: D1Database, env: Pick<KernelEnv, "DB" | "VAULT_KEY">, addresses: { channel: Channel; value: string | null }[], at: string): Promise<D1PreparedStatement[]> {
   const out: D1PreparedStatement[] = [];
   for (const a of addresses) {
-    const fp = a.value === null ? null : await fingerprint(env, a.channel, a.value);
-    if (fp === null) continue;
-    out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fp, a.channel, at));
+    const fps = a.value === null ? [] : await fingerprints(env, a.channel, a.value);
+    if (!fps.length) continue;
+    out.push(db.prepare("INSERT OR IGNORE INTO do_not_contact (fingerprint, channel, added_at) VALUES (?, ?, ?)").bind(fps[0], a.channel, at));
     // The suppression list keeps its entries for the address (they still
-    // stop sends), without the plain address (issue #162 left it clearable).
-    out.push(db.prepare("UPDATE suppressions SET address = NULL WHERE channel = ? AND fingerprint = ?").bind(a.channel, fp));
+    // stop sends), without the plain address (issue #162 left it clearable),
+    // under whichever key of the ring they were made.
+    out.push(db.prepare(`UPDATE suppressions SET address = NULL WHERE channel = ? AND fingerprint IN (${marks(fps.length)})`).bind(a.channel, ...fps));
   }
   return out;
 }
 
 // When the address is listed, the time it was listed; null otherwise.
 export async function listedAt(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string | null): Promise<string | null> {
-  const fp = value === null ? null : await fingerprint(env, channel, value);
-  if (fp === null) return null;
+  const fps = value === null ? [] : await fingerprints(env, channel, value);
+  if (!fps.length) return null;
   const db = await database(env);
-  const r = await db.prepare("SELECT added_at FROM do_not_contact WHERE channel = ? AND fingerprint = ?").bind(channel, fp).first<{ added_at: string }>();
+  const r = await db.prepare(`SELECT added_at FROM do_not_contact WHERE channel = ? AND fingerprint IN (${marks(fps.length)}) ORDER BY added_at LIMIT 1`).bind(channel, ...fps).first<{ added_at: string }>();
   return r?.added_at ?? null;
 }
 
@@ -83,14 +88,16 @@ export async function checkAddress(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, add
 export async function removeAddress(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, address: unknown, by: { userId: string }): Promise<ListedEntry[]> {
   const value = addressInput(address);
   const channel: Channel = "email";
-  const fp = (await fingerprint(env, channel, value))!;
+  // Issue #392: under every key of the ring, so an entry a restore brought
+  // is lifted too.
+  const fps = await fingerprints(env, channel, value);
   const db = await database(env);
-  const row = await db.prepare("SELECT added_at FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel).first<{ added_at: string }>();
+  const row = await db.prepare(`SELECT fingerprint, added_at FROM do_not_contact WHERE channel = ? AND fingerprint IN (${marks(fps.length)}) ORDER BY added_at LIMIT 1`).bind(channel, ...fps).first<{ fingerprint: string; added_at: string }>();
   if (!row) return [];
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [
-    db.prepare("DELETE FROM do_not_contact WHERE fingerprint = ? AND channel = ?").bind(fp, channel),
-    db.prepare("INSERT INTO do_not_contact_removals (id, fingerprint, channel, listed_at, removed_by, removed_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), fp, channel, row.added_at, by.userId, now),
+    db.prepare(`DELETE FROM do_not_contact WHERE channel = ? AND fingerprint IN (${marks(fps.length)})`).bind(channel, ...fps),
+    db.prepare("INSERT INTO do_not_contact_removals (id, fingerprint, channel, listed_at, removed_by, removed_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), row.fingerprint, channel, row.added_at, by.userId, now),
   ];
   // Removing the entry grants no consent to anyone: every contact now
   // holding the address gets a withdrawal (source core, at this time) for
