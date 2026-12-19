@@ -10,7 +10,7 @@ import { errorMessage, plugins, publicOrigin, type KernelEnv } from "./env.ts";
 import { fakeCore } from "./fake-core.ts";
 import { requestInstall, requestUpgrade } from "./install.ts";
 import { api, API_ROUTES } from "./api.ts";
-import { database } from "./schema.ts";
+import { database, KERNEL_MIGRATIONS, migrate } from "./schema.ts";
 import { removeFile } from "./media.ts";
 import { sweepVersions, versionGuard } from "./media-use.ts";
 import { fromBase64, removeVersion, saveVersion, uploadBase64 } from "./media.ts";
@@ -34,7 +34,7 @@ import { notifyTeamFor } from "./internal.ts";
 import { tidyActivity } from "./activity.ts";
 import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
-import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -819,6 +819,44 @@ app.post("/backups/durable-versions", async (c) => {
   durableVersionsSetForTest((await c.req.json<{ versions: { approvals: number; supervisor: number } | null }>()).versions);
   return c.json({ ok: true });
 });
+// Issue #403: the D1 migrations the next backups say they were made at
+// beyond this version's (a backup from a newer version), and a test-only
+// migration that rewrites data on a backed-up table, added to this kernel's
+// list and run on its database as a live upgrade runs it (its backups made
+// before are then one migration behind).
+app.post("/backups/schema-extra", async (c) => {
+  schemaExtraSetForTest((await c.req.json<{ names: string[] }>()).names);
+  return c.json({ ok: true });
+});
+const TEST_MIGRATION = {
+  name: "9000_test_contact_note",
+  statements: ["ALTER TABLE contacts ADD COLUMN test_note TEXT", "UPDATE contacts SET test_note = 'migrated ' || id"],
+};
+app.post("/kernel/test-migration", async (c) => {
+  if (!KERNEL_MIGRATIONS.some((m) => m.name === TEST_MIGRATION.name)) KERNEL_MIGRATIONS.push(TEST_MIGRATION);
+  await migrate(c.env.DB);
+  return c.json({ migrations: KERNEL_MIGRATIONS.map((m) => m.name) });
+});
+// Issue #403: every kernel migration run in the restore's scratch database,
+// its schema next to D1's, then wiped; and the tables it holds now.
+app.get("/backups/staging/schema", async (c) => {
+  const stub = c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore"));
+  await stub.migrate("schema-check", KERNEL_MIGRATIONS.map((m) => ({ name: m.name, statements: [...m.statements] })), true);
+  const staged = await stub.schemaForTest();
+  await stub.wipe("schema-check");
+  const d1 = (await (await database(c.env)).prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('_kernel_migrations', 'd1_migrations') ORDER BY type, name").all<{ type: string; name: string; tbl_name: string; sql: string | null }>()).results;
+  return c.json({ staged, d1 });
+});
+// A wipe names its run: a late one from another run leaves the rows.
+app.post("/backups/staging/wipe-check", async (c) => {
+  const stub = c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore"));
+  await stub.migrate("run-now", KERNEL_MIGRATIONS.slice(0, 1).map((m) => ({ name: m.name, statements: [...m.statements] })), true);
+  const late = await stub.wipe("run-ended");
+  const kept = (await stub.tablesForTest()).length;
+  const own = await stub.wipe("run-now");
+  return c.json({ late, kept, own, left: (await stub.tablesForTest()).length });
+});
+app.get("/backups/staging/tables", async (c) => c.json({ tables: await c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore")).tablesForTest() }));
 // The live schema's tables, and how backups.ts places each.
 app.get("/backups/tables", async (c) => {
   const db = await database(c.env);

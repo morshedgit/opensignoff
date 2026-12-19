@@ -4,11 +4,14 @@ import type { EventParams } from "./events.ts";
 import type { PluginWorkflowParams } from "./workflows.ts";
 import type { FakeCore } from "./fake-core.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
+import type { RestoreStaging } from "./restore-staging.ts";
 
 export interface KernelEnv {
   LOADER: WorkerLoader;
   PLUGINS: DurableObjectNamespace<PluginSupervisor>;
   APPROVAL_QUEUE: DurableObjectNamespace<ApprovalQueue>;
+  // Issue #403: where a restore brings an older backup's rows forward.
+  RESTORE_STAGING: DurableObjectNamespace<RestoreStaging>;
   // Workflows (workflows.ts): one per approval ticket, plugin workflow
   // runs, event delivery.
   TICKETS: Workflow<TicketParams>;

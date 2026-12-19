@@ -48,12 +48,16 @@
       // and a fake core used only until the real CRM, events and notify exist.
       { "name": "PLUGINS", "class_name": "PluginSupervisor" },
       { "name": "APPROVAL_QUEUE", "class_name": "ApprovalQueue" },
-      { "name": "FAKE_CORE", "class_name": "FakeCore" }
+      { "name": "FAKE_CORE", "class_name": "FakeCore" },
+      // Issue #403: the scratch database where a restore brings an older
+      // backup's D1 rows forward through the migrations it did not have.
+      { "name": "RESTORE_STAGING", "class_name": "RestoreStaging" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["PluginHost"] },
-    { "tag": "v2", "new_sqlite_classes": ["PluginSupervisor", "ApprovalQueue", "FakeCore"] }
+    { "tag": "v2", "new_sqlite_classes": ["PluginSupervisor", "ApprovalQueue", "FakeCore"] },
+    { "tag": "v3", "new_sqlite_classes": ["RestoreStaging"] }
   ],
   "workflows": [
     {

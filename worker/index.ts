@@ -22,6 +22,7 @@ import type { JsonValue } from "../contract/v0/types.ts";
 export { PluginSupervisor } from "./kernel/supervisor.ts";
 export { ApprovalQueue } from "./kernel/approvals.ts";
 export { FakeCore } from "./kernel/fake-core.ts";
+export { RestoreStaging } from "./kernel/restore-staging.ts";
 export { EventWorkflow, PluginWorkflow, TicketWorkflow } from "./kernel/workflows.ts";
 import { runKernelCron } from "./kernel/cron.ts";
 export { ActivityStub, ApprovalsStub, CrmStub, EventsStub, HttpStub, GateStub, MediaStub, StoreStub, WorkflowsStub } from "./kernel/stubs.ts";

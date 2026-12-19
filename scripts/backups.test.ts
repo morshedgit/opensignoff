@@ -856,6 +856,96 @@ describe("backups", () => {
     }
   });
 
+  test("a backup made one D1 migration behind restores over the workspace brought forward by that migration; one from a newer version is refused (issue #403)", async () => {
+    const k = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES } });
+    try {
+      const A = api(k);
+      const who = await A.setup("forward@example.com", "forward-password-1");
+      const key = (await A.post("/backups/key", {}, who)).body.key as string;
+      await r2Destination(k, A, who);
+      // The scratch database takes every kernel migration as D1 does: the
+      // same tables, indexes and triggers, with the same CREATE text.
+      const shapes = (await k.get("/test/backups/staging/schema")).body as { staged: unknown[]; d1: unknown[] };
+      assert.ok(shapes.d1.length > 50, JSON.stringify(shapes.d1.length));
+      assert.deepEqual(shapes.staged, shapes.d1);
+      assert.deepEqual((await k.get("/test/backups/staging/tables")).body.tables, [], "wiped after");
+      // A wipe from a run that ended leaves the next run's rows.
+      const wipes = (await k.post("/test/backups/staging/wipe-check", {})).body as { late: boolean; kept: number; own: boolean; left: number };
+      assert.equal(wipes.late, false);
+      assert.ok(wipes.kept > 10, JSON.stringify(wipes));
+      assert.deepEqual([wipes.own, wipes.left], [true, 0]);
+
+      const ids: string[] = [];
+      for (const n of ["Ada", "Grace", "Linus"]) {
+        const r = await A.post("/contacts", { name: `${n} Before`, email: `${n.toLowerCase()}.before@example.com` }, who);
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        ids.push(r.body.contact.id);
+      }
+      const old = await startAndDrive(k, A, who, "/backups/run", {});
+      assert.equal(old.state, "done", JSON.stringify(old));
+      const { manifest } = await openArchive(k, "main", old.backupId, key);
+      assert.ok(!manifest.schema.includes("9000_test_contact_note"));
+
+      const before = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: old.backupId, key });
+      assert.equal(before.report.ok, true, JSON.stringify(before.report.checks));
+      // This deploy upgrades: one migration more, which adds a column and
+      // writes it on every contact. A contact made after the backup.
+      const upgraded = (await k.post("/test/kernel/test-migration", {})).body.migrations as string[];
+      assert.deepEqual(upgraded, [...manifest.schema, "9000_test_contact_note"]);
+      const later = await A.post("/contacts", { name: "Only Later", email: "only.later@example.com" }, who);
+      assert.equal(later.status, 201, JSON.stringify(later.body));
+
+      // A dry run made before the upgrade does not count for a restore after it.
+      const stale = await A.post("/backups/restore", { backupId: old.backupId, key, over: true }, who);
+      assert.equal(stale.body.error?.code, "backup.dry_run_first", JSON.stringify(stale.body));
+      const dry = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: old.backupId, key });
+      assert.equal(dry.state, "done", JSON.stringify(dry));
+      assert.equal(dry.report.ok, true, JSON.stringify(dry.report.checks));
+      assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+      assert.equal(dry.report.kind, "over");
+      assert.match(dry.report.checks.find((c: { name: string }) => c.name === "schema").detail, /older version of opensignoff.*the 1 database migration it did not have/);
+      assert.deepEqual((await k.get("/test/backups/staging/tables")).body.tables, [], "the dry run wiped its scratch rows");
+
+      const started = await A.post("/backups/restore", { backupId: old.backupId, key, over: true }, who);
+      assert.equal(started.status, 200, JSON.stringify(started.body));
+      // Every part is read twice (an interruption after each): staged once.
+      const runs = (await drive(k, { interruptEachPart: true })).runs;
+      const restore = runs.find((r) => r.kind === "restore");
+      assert.ok(restore, JSON.stringify(runs));
+      const done = await runOf(A, who, restore.id);
+      assert.equal(done.state, "done", JSON.stringify(done));
+      assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
+      assert.deepEqual(done.report.differences, []);
+      assert.equal(done.report.counts.contacts, 3);
+      // The backup's contacts, in this version's shape, with the data the
+      // migration writes; the contact made after the backup is gone.
+      const contacts = (await k.get("/test/backups/rows/contacts")).body.rows as { id: string; test_note: string | null }[];
+      assert.deepEqual(contacts.map((c) => c.id).sort(), [...ids].sort());
+      for (const c of contacts) assert.equal(c.test_note, `migrated ${c.id}`);
+      assert.deepEqual((await k.get("/test/backups/staging/tables")).body.tables, [], "the restore wiped its scratch rows");
+      assert.equal((await A.get(`/contacts/${ids[0]}`, who)).status, 200);
+
+      // A backup that says it was made at a migration this version does not
+      // know: refused by the dry run, and by the restore before anything.
+      await k.post("/test/backups/schema-extra", { names: ["9999_from_the_future"] });
+      const newer = await startAndDrive(k, A, who, "/backups/run", {});
+      await k.post("/test/backups/schema-extra", { names: [] });
+      assert.equal(newer.state, "done", JSON.stringify(newer));
+      const refused = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: newer.backupId, key });
+      assert.equal(refused.report.ok, false, JSON.stringify(refused.report));
+      assert.equal(refused.report.canRestore, false);
+      assert.match(refused.report.checks.find((c: { name: string }) => c.name === "schema").detail, /newer version of opensignoff.*9999_from_the_future/);
+      for (const over of [false, true]) {
+        const r = await A.post("/backups/restore", { backupId: newer.backupId, key, over }, who);
+        assert.equal(r.status, 409, JSON.stringify(r.body));
+        assert.equal(r.body.error.code, "backup.schema");
+        assert.match(r.body.error.message, /newer version/);
+      }
+    } finally {
+      await k.stop();
+    }
+  });
+
   test("the connection check before a place is approved may only read: a PUT is refused and nothing is written", async () => {
     const writer = WRITER_WORKER.replace("__BASE__", `https://${STORE_HOST}/o/`);
     await install(src, owner.user.id, bundle({ name: "eager-dest", scopes: ["backup.destination"], actions: ["sql"], http: { allowedHosts: [STORE_HOST] }, worker: writer }));

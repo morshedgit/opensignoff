@@ -131,7 +131,7 @@ export const BACKED_UP_TABLES: readonly string[] = [
 // Every other D1 table, and why it is left out. A test checks that the two
 // lists name every table of the schema, so a new table must be placed.
 export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
-  _kernel_migrations: "this deploy's own record of its schema; a restore needs the same schema",
+  _kernel_migrations: "this deploy's own record of its schema; a backup's manifest lists the migrations it was made at",
   vault: "secrets: plugins' keys and provider secrets are connected again after a restore",
   inbound_keys: "keys for calls from outside: their secrets are in the vault, so they are made again",
   mcp_tokens: "MCP tokens: each person makes a new one",
@@ -669,12 +669,71 @@ export async function vaultCheck(env: KernelEnv): Promise<string> {
 
 const schemaNow = () => KERNEL_MIGRATIONS.map((m) => m.name);
 
+// Issue #403: a backup made at the same D1 migrations as this version, or at
+// the first of them (an older version), can be restored here; the older one
+// is brought forward through the rest (see staging). Refused: one with a
+// migration this version does not know (a newer version), or out of order.
+function schemaRefusal(m: BackupManifest): string | null {
+  const now = schemaNow();
+  const unknown = m.schema.filter((n) => !now.includes(n));
+  if (unknown.length) return `it was made by a newer version of opensignoff (its database has migrations this version does not know: ${unknown.join(", ")})`;
+  if (!m.schema.length || m.schema.some((n, i) => now[i] !== n)) return "its database migrations are not the ones this version of opensignoff has, in order";
+  return null;
+}
+// The migrations this version has that the backup was not made at.
+function migrationsBehind(m: BackupManifest): number {
+  return schemaNow().length - m.schema.length;
+}
+function schemaWords(m: BackupManifest): string {
+  const n = migrationsBehind(m);
+  return n ? `made by an older version of opensignoff: its data is brought to this version's shape by the ${n} database ${n === 1 ? "migration" : "migrations"} it did not have` : "made by this version of opensignoff";
+}
+
+// Issue #403: the scratch database where an older backup's D1 rows are
+// brought forward (restore-staging.ts). One run at a time uses it.
+const staging = (env: KernelEnv) => env.RESTORE_STAGING.get(env.RESTORE_STAGING.idFromName("restore"));
+const migrationList = (list: typeof KERNEL_MIGRATIONS) => list.map((m) => ({ name: m.name, statements: [...m.statements] }));
+// The scratch database made as the backup's own migrations made D1.
+async function stagingOpen(w: Work, m: BackupManifest): Promise<void> {
+  await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS.slice(0, m.schema.length)), true);
+}
+// The backup's D1 rows of one part, into the scratch database as they are.
+async function stagePart(w: Work, plain: Uint8Array, part: number): Promise<void> {
+  let record = 0;
+  for (const { header, body } of readRecords(plain)) {
+    record++;
+    if (header.t !== "rows" || !header.s.startsWith("d1:")) continue;
+    await staging(w.env).stage(w.row.id, `${part}:${record}`, header.s.slice(3), header.cols, jsonBody<Cell[][]>(body).map((r) => r.map(valueOf)));
+  }
+}
+// Every row of the backup is in the scratch database, then the migrations
+// it did not have run there, as on a live upgrade.
+// Counted once, before any of those migrations ran (`counted`).
+async function stagingForward(w: Work, m: BackupManifest): Promise<void> {
+  if (!w.cursor.counted) {
+    const tables = Object.keys(m.sections).filter((k) => k.startsWith("d1:")).map((k) => k.slice(3));
+    const counts = await staging(w.env).counts(w.row.id, tables);
+    const short = tables.filter((t) => counts[t] !== m.sections[`d1:${t}`].rows);
+    if (short.length) throw new Error(`the backup's rows did not all go into the scratch database: ${short.map((t) => `${t} ${counts[t]} of ${m.sections[`d1:${t}`].rows}`).join(", ")}`);
+    w.cursor.counted = true;
+    await save(w);
+  }
+  await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS), false);
+}
+// A dry run's or restore's scratch rows go when it ends.
+async function stagingWipe(env: KernelEnv, row: Pick<RunRow, "id" | "kind">): Promise<void> {
+  if (row.kind === "backup") return;
+  await staging(env)
+    .wipe(row.id)
+    .catch((err: unknown) => console.error(`could not wipe the restore's scratch database: ${errorMessage(err)}`));
+}
+
 // ---------------------------------------------------------------------------
 // Runs
 // ---------------------------------------------------------------------------
 
 type Kind = "backup" | "dryrun" | "restore";
-type Stage = "d1" | "approvals" | "plugins" | "files" | "manifest" | "verify" | "retention" | "empty" | "prepare" | "load" | "check" | "reapply" | "done";
+type Stage = "d1" | "approvals" | "plugins" | "files" | "manifest" | "verify" | "retention" | "empty" | "prepare" | "load" | "forward" | "copy" | "check" | "reapply" | "done";
 type Cursor = {
   stage: Stage;
   i: number;
@@ -725,6 +784,12 @@ type Cursor = {
   // A restore: the backup's rows left out because a row with the same key
   // was here, per section.
   keptHere?: Record<string, number>;
+  // Issue #403: a dry run or restore of a backup made at fewer D1
+  // migrations: its D1 rows go through the scratch database (staging).
+  // A dry run: why they could not be brought to this version's shape.
+  staged?: boolean;
+  counted?: boolean;
+  stagingRefused?: string;
 };
 type RunRow = {
   id: string;
@@ -949,18 +1014,26 @@ async function replacedHere(env: KernelEnv, keep: string[]): Promise<{ replaces:
   };
 }
 
-// What every restore checks before it starts, the dry run's checks too:
-// a dry run of the same backup passed in the last 24 hours, the same
-// schema, Durable Object tables it can bring forward, and the same
-// VAULT_KEY.
-async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupManifest): Promise<void> {
+// A dry run of the backup passed in the last 24 hours, at this version's D1
+// migrations: one made by another version (before an upgrade) did not bring
+// the backup through these migrations, so it does not count.
+async function dryRunPassedHere(env: KernelEnv, backupId: string): Promise<boolean> {
   const db = await database(env);
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
-  if (!dry || (JSON.parse(dry.report) as { ok?: boolean }).ok !== true) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
-  if (JSON.stringify(manifest.schema) !== JSON.stringify(schemaNow())) throw new BackupInputError("This backup was made by another version of opensignoff (its database schema differs). Deploy that version to restore it.", 409, "backup.schema");
-  const refused = durableRefusal(manifest);
-  if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version to restore it.`, 409, "backup.schema");
+  const report = dry ? (JSON.parse(dry.report) as { ok?: boolean; schema?: string[] }) : null;
+  return report?.ok === true && JSON.stringify(report.schema) === JSON.stringify(schemaNow());
+}
+
+// What every restore checks before it starts, the dry run's checks too:
+// D1 migrations and Durable Object tables this version has or can bring it
+// forward from (a backup from a newer version is refused), a dry run of the
+// same backup passed in the last 24 hours, and the same VAULT_KEY.
+async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupManifest): Promise<void> {
+  const db = await database(env);
+  const refused = schemaRefusal(manifest) ?? durableRefusal(manifest);
+  if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version or a newer one to restore it.`, 409, "backup.schema");
+  if (!(await dryRunPassedHere(env, backupId))) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
   if (manifest.vaultCheck !== (await vaultCheck(env))) throw new BackupInputError("This deploy's VAULT_KEY is not the one the backup was made with. The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first.", 409, "backup.vault_key");
 }
 
@@ -1148,6 +1221,9 @@ async function finish(w: Work, report: unknown): Promise<void> {
     .bind(JSON.stringify(w.cursor), JSON.stringify(w.tallies), JSON.stringify(w.parts), JSON.stringify(report), new Date().toISOString(), new Date().toISOString(), w.row.id, w.lease)
     .run();
   if (!r.meta.changes) throw new LeaseLost();
+  // Only the step that held the run: one that lost it leaves the scratch
+  // database to the step that took over.
+  await stagingWipe(w.env, w.row);
 }
 
 const RUN_WORDS: Record<Kind, string> = { backup: "A backup", dryrun: "A backup dry run", restore: "A restore from a backup" };
@@ -1172,6 +1248,7 @@ async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boole
     .bind(error.slice(0, 1000), new Date().toISOString(), new Date().toISOString(), row.id)
     .run();
   if (!ended.meta.changes) return false;
+  await stagingWipe(env, row);
   if (row.kind === "backup") {
     if (row.trigger === "scheduled") await db.prepare("UPDATE backup_settings SET missed_at = ? WHERE id = 1").bind(row.started_at).run();
     // Parts written before the manifest are of no use: they go (and if this
@@ -1461,7 +1538,7 @@ async function writeManifest(w: Work): Promise<void> {
     createdAt: w.row.started_at,
     finishedAt: new Date().toISOString(),
     trigger: w.row.trigger as BackupManifest["trigger"],
-    schema: schemaNow(),
+    schema: [...schemaNow(), ...schemaExtraForTest],
     vaultCheck: await vaultCheck(env),
     sections: w.tallies,
     plugins: Object.keys(w.tallies).filter((k) => /^plugin:[^:]+$/.test(k)).map((k) => k.slice(7)),
@@ -1493,6 +1570,15 @@ async function finishBackup(w: Work): Promise<void> {
   const report = { ok: true, parts: parts.length, bytes: parts.reduce((n, p) => n + p.bytes, 0) };
   const then = w.cursor.then;
   if (!then) return finish(w, report);
+  // Issue #403: this version changed while the safety backup was made (a
+  // deploy with another migration list): the dry run no longer stands for
+  // what the restore would do, so it does not start and nothing is emptied.
+  if (!(await dryRunPassedHere(w.env, then.backupId))) {
+    const why = "opensignoff was updated while the safety backup was made, so the dry run of the backup no longer counts";
+    await finish(w, { ...report, restore: null, restoreRefused: why });
+    await tellOwners(w.env, "The restore did not start", `${why}. The restore over this workspace did not start, and nothing was removed. Run a dry run of ${then.backupId} again, then restore it. See Settings, Backups.`);
+    return;
+  }
   // Issue #400: the safety backup is made, listed and its self-check passed:
   // the restore over this workspace starts, in the same batch that ends this
   // run, so no other run comes between them.
@@ -1586,9 +1672,24 @@ function summary(m: BackupManifest): Record<string, number> {
 async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const dest = await runDestination(w);
   const m = await readManifest(w, dest);
+  // Issue #403: an older backup's D1 rows are brought forward as the restore
+  // brings them (staging), so it never passes where the restore would fail.
+  const stage = !selfCheck && !schemaRefusal(m) && migrationsBehind(m) > 0;
+  if (stage && !w.cursor.staged) {
+    await stagingOpen(w, m);
+    w.cursor.staged = true;
+    await save(w);
+  }
   while (Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
     tallyRecords(plain, w.tallies);
+    if (stage && !w.cursor.stagingRefused) {
+      try {
+        await stagePart(w, plain, w.cursor.i + 1);
+      } catch (err) {
+        w.cursor.stagingRefused = errorMessage(err);
+      }
+    }
     // A dry run brings the tickets forward as the restore does (issue #394),
     // so it never passes where the restore would fail.
     if (!selfCheck && !w.cursor.refused) {
@@ -1606,6 +1707,13 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     await save(w);
   }
   if (w.cursor.i < m.parts.length) return;
+  if (stage && !w.cursor.stagingRefused) {
+    try {
+      await stagingForward(w, m);
+    } catch (err) {
+      w.cursor.stagingRefused = errorMessage(err);
+    }
+  }
   const diff = differences(m.sections, w.tallies);
   const missing = m.missing ?? [];
   const ok = diff.length === 0;
@@ -1630,7 +1738,8 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     return;
   }
   const vault = m.vaultCheck === (await vaultCheck(w.env));
-  const schema = JSON.stringify(m.schema) === JSON.stringify(schemaNow());
+  const schemaNo = schemaRefusal(m) ?? (w.cursor.stagingRefused ? `its data could not be brought to this version's shape: ${w.cursor.stagingRefused}` : null);
+  const schema = !schemaNo;
   const e = await emptiness(w.env);
   const refused = durableRefusal(m) ?? w.cursor.refused;
   // Issue #400: which restore this would be. Into an empty workspace; or
@@ -1644,7 +1753,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     { name: "parts", ok: true, detail: `all ${m.parts.length} parts are there, unchanged, and decrypt` },
     { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
     { name: "approvals", ok: !refused, detail: refused ? `its approvals cannot be restored here: ${refused}` : "its approvals can be brought to this version's shape" },
-    { name: "schema", ok: schema, detail: schema ? "made by this version of opensignoff" : "made by another version: deploy that version to restore it" },
+    { name: "schema", ok: schema, detail: schemaNo ? `${schemaNo}: deploy that version or a newer one to restore it` : schemaWords(m) },
     { name: "vaultKey", ok: vault, detail: vault ? "this deploy's VAULT_KEY is the one it was made with" : "this deploy's VAULT_KEY differs: the do-not-contact list and suppression lookups would not work; set the same VAULT_KEY" },
     {
       name: "files",
@@ -1668,12 +1777,15 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     { name: "pending", ok: !blocked, detail: blocked ? `not yet: ${pendingWords(blocked)}` : "no earlier restore over this workspace is left unfinished" },
   ];
   await finish(w, {
-    ok: ok && !refused,
+    ok: ok && !refused && schema,
     canRestore: checks.every((c) => c.ok || c.name === "files"),
     kind: over ? "over" : "empty",
     ...(over ? { replaces: over.replaces, keeps: over.keeps } : {}),
     backupId: m.backupId,
     createdAt: m.createdAt,
+    // Issue #403: the migrations this dry run checked against; a restore
+    // needs a dry run made at its own.
+    schema: schemaNow(),
     counts: summary(m),
     checks,
     plugins: m.plugins,
@@ -1768,12 +1880,18 @@ async function restoreStep(w: Work): Promise<void> {
     // Issue #400: what is here keeps its place; the load leaves out the
     // backup's rows with the same keys (these tables and tickets only).
     const present = Object.keys(w.tallies).filter((k) => k.startsWith("d1:") && k !== "d1:users").map((k) => k.slice(3));
-    w.cursor = { ...w.cursor, stage: "load", i: 0, keep, present, tickets: tickets.ids, keptHere: {} };
+    // Issue #403: a backup made at fewer D1 migrations: its D1 rows go into
+    // a scratch database shaped by its own migrations, the rest run there,
+    // and the rows come out in this version's shape (forward, copy).
+    const staged = migrationsBehind(m) > 0;
+    if (staged) await stagingOpen(w, m);
+    w.cursor = { ...w.cursor, stage: "load", i: 0, keep, present, tickets: tickets.ids, keptHere: {}, staged };
     await db.batch([leaseGuard(db, w), ...dropOtherAccounts(db, keepId), await saveStatement(w)]);
   }
   while (w.cursor.stage === "load" && Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
-    const statements = await loadPart(w, plain, skip, w.cursor.i + 1, noBytes(m), durableOf(m).approvals);
+    if (w.cursor.staged) await stagePart(w, plain, w.cursor.i + 1);
+    const statements = await loadPart(w, plain, skip, w.cursor.i + 1, noBytes(m), durableOf(m).approvals, w.cursor.staged === true);
     if (interruptBefore(w.cursor.i + 1)) throw new TestInterrupt();
     w.cursor.i++;
     // The part's D1 rows and the cursor past it are one transaction: a part
@@ -1787,8 +1905,34 @@ async function restoreStep(w: Work): Promise<void> {
     }
   }
   if (w.cursor.stage === "load" && w.cursor.i >= m.parts.length) {
-    w.cursor = { ...w.cursor, stage: "check", i: 0 };
+    w.cursor = { ...w.cursor, stage: w.cursor.staged ? "forward" : "check", i: 0 };
     await db.batch([leaseGuard(db, w), await saveStatement(w)]);
+  }
+  if (w.cursor.stage === "forward" && Date.now() < w.deadline) {
+    await stagingForward(w, m);
+    w.cursor = { ...w.cursor, stage: "copy", t: 0, after: 0 };
+    await save(w);
+  }
+  // The brought-forward rows, a page at a time in the order a restore writes
+  // the tables, each page in one batch with the cursor past it.
+  while (w.cursor.stage === "copy" && Date.now() < w.deadline) {
+    const table = BACKED_UP_TABLES[w.cursor.t ?? 0];
+    if (table === undefined) {
+      // Not fatal: finish wipes again.
+      await stagingWipe(env, w.row);
+      w.cursor = { ...w.cursor, stage: "check", t: 0, after: 0 };
+      await db.batch([leaseGuard(db, w), await saveStatement(w)]);
+      break;
+    }
+    const page = await staging(env).page(w.row.id, table, w.cursor.after, PAGE_ROWS, PAGE_BYTES);
+    const statements = page.rows.length ? await d1Rows(w, db, table, page.cols, page.rows.map((r) => r.map(cellOf)), skip, noBytes(m)) : [];
+    w.cursor = page.next === null ? { ...w.cursor, t: (w.cursor.t ?? 0) + 1, after: 0 } : { ...w.cursor, after: page.next };
+    try {
+      await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
+    } catch (err) {
+      if (!(await holdsRun(w))) throw new LeaseLost();
+      throw err;
+    }
   }
   if (w.cursor.stage === "check" && Date.now() < w.deadline) {
     const actual = await readBack(env, m, skip);
@@ -2003,6 +2147,12 @@ function durableRefusal(m: BackupManifest): string | null {
   if (d.supervisor > SUPERVISOR_SCHEMA_VERSION) return `its plugin records are at version ${d.supervisor}, newer than this version of opensignoff knows (${SUPERVISOR_SCHEMA_VERSION})`;
   return null;
 }
+// Test-only (test routes): migrations the next backups say they were made
+// at beyond this version's own (issue #403: a backup from a newer version).
+let schemaExtraForTest: string[] = [];
+export function schemaExtraSetForTest(names: string[]): void {
+  schemaExtraForTest = names;
+}
 // Test-only (test routes): the versions the next backups record.
 let durableVersionsForTest: { approvals: number; supervisor: number } | null = null;
 export function durableVersionsSetForTest(v: { approvals: number; supervisor: number } | null): void {
@@ -2210,7 +2360,41 @@ function noBytes(m: BackupManifest): (fileId: unknown, version: unknown) => bool
   return (fileId, version) => missing.has(`file:${fileId}:${version}`);
 }
 
-async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: number, absent: (fileId: unknown, version: unknown) => boolean, approvalsVersion: number): Promise<D1PreparedStatement[]> {
+// The statements that write one table's rows of a backup in this version's
+// shape, what a restore makes of them first (settled, the restoring Owner's
+// login, missing files marked, plugins left as they are, rows here before
+// the load keeping their place), and their tally for the check.
+async function d1Rows(w: Work, db: D1Database, table: string, cols: string[], cells: Cell[][], skip: Set<string>, absent: (fileId: unknown, version: unknown) => boolean): Promise<D1PreparedStatement[]> {
+  if (!BACKED_UP_TABLES.includes(table)) throw new Error(`the backup holds a table this version does not restore: ${table}`);
+  const statements: D1PreparedStatement[] = [];
+  let rows = cells.map((r) => settle(table, cols, r) as Cell[]);
+  if (table === "users") statements.push(...(await keepLogin(w, db, cols, rows)));
+  // A version without its bytes is marked missing, never left pointing at
+  // an object that is not there.
+  if (table === "file_versions") {
+    const [fi, vi, mi] = ["file_id", "version", "missing_since"].map((c) => cols.indexOf(c));
+    const at = new Date().toISOString();
+    if (mi >= 0) rows = rows.map((r) => (absent(r[fi], r[vi]) && r[mi] === null ? r.map((c, i) => (i === mi ? at : c)) : r) as Cell[]);
+  }
+  // A plugin left as it is here keeps its own records (and catalog record).
+  if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r) => !skip.has(r[cols.indexOf("name")] as string));
+  // Issue #400: a row here before the load keeps its place.
+  if (w.cursor.present?.includes(table)) rows = await withoutPresent(w, db, table, cols, rows);
+  const section = `d1:${table}`;
+  w.tallies[section] = addTally(w.tallies[section], (table === "users" ? rows.map((r) => stripUser(cols, r)) : rows).map(rowHash));
+  // As many rows a statement as 100 bound values allow.
+  const per = Math.max(1, Math.floor(100 / cols.length));
+  const list = cols.map(quote).join(", ");
+  for (let i = 0; i < rows.length; i += per) {
+    const chunk = rows.slice(i, i + per);
+    statements.push(db.prepare(`INSERT INTO ${quote(table)} (${list}) VALUES ${chunk.map(() => `(${cols.map(() => "?").join(", ")})`).join(", ")}`).bind(...chunk.flat().map((c) => valueOf(c))));
+  }
+  return statements;
+}
+
+// `staged` (issue #403): the part's D1 rows went into the scratch database
+// (stagePart), so they are left out here.
+async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: number, absent: (fileId: unknown, version: unknown) => boolean, approvalsVersion: number, staged: boolean): Promise<D1PreparedStatement[]> {
   const env = w.env;
   const db = await database(env);
   const statements: D1PreparedStatement[] = [];
@@ -2219,31 +2403,7 @@ async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: num
   for (const { header, body } of readRecords(plain)) {
     record++;
     if (header.t === "rows" && header.s.startsWith("d1:")) {
-      const table = header.s.slice(3);
-      if (!BACKED_UP_TABLES.includes(table)) throw new Error(`the backup holds a table this version does not restore: ${table}`);
-      let rows = jsonBody<Cell[][]>(body).map((r) => settle(table, header.cols, r) as Cell[]);
-      if (table === "users") statements.push(...(await keepLogin(w, db, header.cols, rows)));
-      // A version without its bytes is marked missing, never left pointing at
-      // an object that is not there.
-      if (table === "file_versions") {
-        const [fi, vi, mi] = ["file_id", "version", "missing_since"].map((c) => header.cols.indexOf(c));
-        const at = new Date().toISOString();
-        if (mi >= 0) rows = rows.map((r) => (absent(r[fi], r[vi]) && r[mi] === null ? r.map((c, i) => (i === mi ? at : c)) : r) as Cell[]);
-      }
-      // A plugin left as it is here keeps its own records (and catalog record).
-      if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r) => !skip.has(r[header.cols.indexOf("name")] as string));
-      // Issue #400: a row here before the load keeps its place.
-      if (w.cursor.present?.includes(table)) rows = await withoutPresent(w, db, table, header.cols, rows);
-      expect(header.s, table === "users" ? rows.map((r) => stripUser(header.cols, r)) : rows);
-      // As many rows a statement as 100 bound values allow.
-      const per = Math.max(1, Math.floor(100 / header.cols.length));
-      const cols = header.cols.map(quote).join(", ");
-      for (let i = 0; i < rows.length; i += per) {
-        const chunk = rows.slice(i, i + per);
-        statements.push(
-          db.prepare(`INSERT INTO ${quote(table)} (${cols}) VALUES ${chunk.map(() => `(${header.cols.map(() => "?").join(", ")})`).join(", ")}`).bind(...chunk.flat().map((c) => valueOf(c))),
-        );
-      }
+      if (!staged) statements.push(...(await d1Rows(w, db, header.s.slice(3), header.cols, jsonBody<Cell[][]>(body), skip, absent)));
     } else if (header.t === "rows" && header.s === "approvals") {
       // Issue #394: the tickets in the backup's own shape, brought to this
       // version's by the queue's migrations, then settled and counted in
