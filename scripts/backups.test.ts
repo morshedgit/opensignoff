@@ -544,7 +544,10 @@ describe("backups", () => {
     // A deploy of its own, so `other` stays empty for the tests after.
     const moved = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES, PUBLIC_ORIGIN: "https://example.com" }, secrets: { VAULT_KEY: OTHER_KEY } });
     const M = api(moved);
+    // A known line, to show the kernel's logs reach `logs` at all.
+    const MARK = `log-control-${process.pid}`;
     try {
+      assert.equal((await moved.post("/test/log", { line: MARK })).status, 200);
       const otherOwner = await M.setup("other@example.com", "other-password-1");
       await r2Destination(moved, M, otherOwner);
       await copyBucket(src, moved, `main/${firstBackup}/`);
@@ -679,6 +682,7 @@ describe("backups", () => {
       process.stderr.write = err;
       await Promise.all([third?.stop(), moved.stop()]);
     }
+    assert.ok(logs.some((l) => l.includes(MARK)), "the kernel's log lines were captured");
     // No key in plain text anywhere: base64, base64url or hex.
     const haystack = [...seen, ...logs].join("\n");
     assert.ok(haystack.length > 10_000, "the test saw the responses, objects and logs");

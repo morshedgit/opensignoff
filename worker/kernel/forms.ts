@@ -27,7 +27,7 @@ import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
 import { contactFieldProblem } from "../../contract/v0/validate.ts";
 import { insertTickedBox } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
-import { keyFor, underAnyKey } from "./key-ring.ts";
+import { keyFor } from "./key-ring.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { recordContactEvent } from "./contact-events.ts";
 import { emitEvent, releasingHeld, type Cause } from "./events.ts";
@@ -63,9 +63,10 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
 
 const TOKEN_LABEL = "opensignoff-form-token-v1";
 const CLIENT_LABEL = "opensignoff-form-client-v1";
-// Under this deploy's own key. A check of something signed goes through
-// underAnyKey (key-ring.ts), so it also passes under a key taken over from
-// a backup (issue #392).
+// Under this deploy's own key. A link that outlives a move (unsubscribe,
+// click, open) is checked through underAnyKey (key-ring.ts), so it also
+// passes under a key taken over from a backup (issue #392); a form token
+// (24 hours) is checked under this deploy's key only, before any D1 read.
 export function derivedKey(env: Pick<KernelEnv, "VAULT_KEY">, label: string): Promise<CryptoKey> {
   const secret = env.VAULT_KEY?.trim();
   if (!secret) return Promise.reject(new Error("the vault key (VAULT_KEY) is not configured; nothing can be signed"));
@@ -93,13 +94,13 @@ export async function signToken(env: Pick<KernelEnv, "VAULT_KEY">, path: string,
   return `v1.${at}.${b64url(sig)}`;
 }
 
-export async function verifyToken(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, path: string, token: string | undefined): Promise<number | null> {
+export async function verifyToken(env: Pick<KernelEnv, "VAULT_KEY">, path: string, token: string | undefined): Promise<number | null> {
   const m = token === undefined ? null : /^v1\.(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(token);
   if (!m) return null;
   const sig = unb64url(m[2]);
   if (!sig) return null;
   const at = Number(m[1]);
-  return (await underAnyKey(env, async (e) => crypto.subtle.verify("HMAC", await derivedKey(e, TOKEN_LABEL), sig, tokenMessage(path, at)))) ? at : null;
+  return (await crypto.subtle.verify("HMAC", await derivedKey(env, TOKEN_LABEL), sig, tokenMessage(path, at))) ? at : null;
 }
 
 // Issue #368: the token for a call without a key to a plugin's inbound
@@ -114,7 +115,7 @@ export async function signCallToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: s
   return `${nonce}.${await signToken(env, callScope(plugin, path, nonce), at)}`;
 }
 
-export async function verifyCallToken(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, plugin: string, path: string, token: string): Promise<{ nonce: string; at: number } | null> {
+export async function verifyCallToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin: string, path: string, token: string): Promise<{ nonce: string; at: number } | null> {
   const m = /^([A-Za-z0-9_-]{22})\.(v1\..+)$/.exec(token);
   if (!m) return null;
   const at = await verifyToken(env, callScope(plugin, path, m[1]), m[2]);

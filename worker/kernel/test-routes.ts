@@ -126,6 +126,14 @@ app.post("/plugins/:name/backup/:op", async (c) => {
   }
 });
 
+// Issue #392: one log line, so a test that reads the kernel's logs can show
+// it does see them.
+app.post("/log", async (c) => {
+  const { line } = await c.req.json<{ line: string }>();
+  console.error(String(line).slice(0, 200));
+  return c.json({ ok: true });
+});
+
 // The vault's raw rows, to check what is stored at rest.
 app.get("/vault/rows", async (c) => {
   const db = await database(c.env);

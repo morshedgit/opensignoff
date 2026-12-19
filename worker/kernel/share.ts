@@ -21,7 +21,6 @@
 //   download), but `no-store`, so no cache outlives the link.
 import { SHARE_LINK_MINUTES } from "../../contract/v0/validate.ts";
 import { b64url, derivedKey, unb64url } from "./forms.ts";
-import { underAnyKey } from "./key-ring.ts";
 import type { KernelEnv } from "./env.ts";
 import { FILE_ID, fileHeaders } from "./media.ts";
 import { database } from "./schema.ts";
@@ -42,7 +41,7 @@ export async function signShare(env: Pick<KernelEnv, "VAULT_KEY">, t: ShareToken
 
 // The token's parts when it is well formed, signed by this deploy, and not
 // expired (nor more than the link's life ahead); null otherwise.
-export async function verifyShare(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, token: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<ShareToken | null> {
+export async function verifyShare(env: Pick<KernelEnv, "VAULT_KEY">, token: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<ShareToken | null> {
   const parts = token.split(".");
   if (parts.length !== 5) return null;
   const [approvalId, fileId, v, e, sig] = parts;
@@ -53,7 +52,7 @@ export async function verifyShare(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1D
   const bytes = unb64url(sig);
   // Only the one spelling the kernel writes.
   if (!bytes || b64url(bytes) !== sig) return null;
-  const ok = await underAnyKey(env, async (e) => crypto.subtle.verify("HMAC", await derivedKey(e, SHARE_LABEL), bytes, message(approvalId, fileId, version, exp)));
+  const ok = await crypto.subtle.verify("HMAC", await derivedKey(env, SHARE_LABEL), bytes, message(approvalId, fileId, version, exp));
   return ok ? { approvalId, fileId, version, exp } : null;
 }
 
