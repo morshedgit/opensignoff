@@ -35,7 +35,8 @@ import { tidyActivity } from "./activity.ts";
 import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest,
-  exportHookForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+  exportHookForTest,
+  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -703,7 +704,6 @@ app.post("/backups/drive", async (c) => {
   }
   return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
 });
-// Issue #400: the next step of whatever run is going fails with this message.
 // Issue #427: statements run in D1 as they are, in one batch.
 app.post("/sql", async (c) => {
   const { sql } = await c.req.json<{ sql: string[] }>();
@@ -711,14 +711,21 @@ app.post("/sql", async (c) => {
   await db.batch(sql.map((q) => db.prepare(q)));
   return c.json({ ok: true });
 });
+// Issue #427: the restore's read of the workspace takes at most `n` calls
+// a step (null: the usual budget).
+app.post("/backups/read-back-calls", async (c) => {
+  readBackCallsForTest((await c.req.json<{ n: number | null }>()).n);
+  return c.json({ ok: true });
+});
 // Issue #427: a write while the next backup reads the workspace.
 app.post("/backups/export-hook", async (c) => {
   exportHookForTest((await c.req.json<{ hooks: { table: string; rows?: number; sql: string[] }[] }>()).hooks);
   return c.json({ ok: true });
 });
+// Issue #400: the next step of whatever run is going fails with this message.
 app.post("/backups/fail-next", async (c) => {
-  const { message } = await c.req.json<{ message: string | null }>();
-  failNextStepForTest(message);
+  const { message, times, final } = await c.req.json<{ message: string | null; times?: number; final?: boolean }>();
+  failNextStepForTest(message, { times, final });
   return c.json({ ok: true });
 });
 // Issue #400: `n` finished dry runs, newer than every run here (what weeks

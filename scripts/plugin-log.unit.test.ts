@@ -96,11 +96,14 @@ test("pruning drops old routine lines, keeps attention lines far longer, and sto
     { at: ago(LOG_ROUTINE_DAYS + 5), kind: "event.cut", message: "old cut" },
     { at: ago(LOG_ROUTINE_DAYS + 5), kind: "workflow.failed", message: "old failure" },
     { at: ago(LOG_ATTENTION_DAYS + 5), kind: "workflow.failed", message: "ancient failure" },
+    // Issue #427: a page taken down is kept however old (a restore reads it).
+    { at: ago(LOG_ROUTINE_DAYS + 10), kind: "page.unpublished", message: "page down 40 days ago" },
+    { at: ago(LOG_ATTENTION_DAYS + 10), kind: "page.unpublished", message: "page down a year ago" },
   ]);
   const names = async () => (await readPluginLog(env, "event-checkin")).log.map((l) => l.message).sort();
   assert.equal(await prunePluginLog(env, now, 1), 1, "at most the batch size per run");
-  assert.equal((await names()).length, 5);
+  assert.equal((await names()).length, 7);
   assert.equal(await prunePluginLog(env, now), 2, "the rest of the old routine lines, then the ancient failure");
-  assert.deepEqual(await names(), ["old cut", "old failure", "recent routine"]);
+  assert.deepEqual(await names(), ["old cut", "old failure", "page down 40 days ago", "page down a year ago", "recent routine"]);
   assert.equal(await prunePluginLog(env, now), 0);
 });

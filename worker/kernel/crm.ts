@@ -232,7 +232,9 @@ export async function addContact(env: KernelEnv, source: string, input: ContactI
 // again on the row as it is now, a few times at most, so neither write is
 // lost.
 const STALE_TRIES = 5;
-export const isStale = (err: unknown) => /malformed JSON/i.test(String(err));
+// The guard fails with a JSON path error that names it, so no other error
+// is taken for it.
+export const isStale = (err: unknown) => /the contact changed/.test(String(err));
 export async function onceMore<T>(write: () => Promise<T>): Promise<T> {
   let unique = false;
   for (let attempt = 1; ; attempt++) {
@@ -256,7 +258,7 @@ export async function onceMore<T>(write: () => Promise<T>): Promise<T> {
 // runs the write again on the row as it is now.
 export function unchanged(db: D1Database, row: { id: string; name: string | null; email: string | null; phone: string | null; notes: string | null; tags: string }): D1PreparedStatement {
   return db
-    .prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM contacts WHERE id = ? AND name IS ? AND email IS ? AND phone IS ? AND notes IS ? AND tags = ?) THEN 1 ELSE json('the contact changed') END AS ok")
+    .prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM contacts WHERE id = ? AND name IS ? AND email IS ? AND phone IS ? AND notes IS ? AND tags = ?) THEN 1 ELSE json_extract('{}', 'the contact changed') END AS ok")
     .bind(row.id, row.name, row.email, row.phone, row.notes, row.tags);
 }
 

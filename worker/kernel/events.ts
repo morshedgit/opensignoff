@@ -239,6 +239,10 @@ export async function failingPlugins(env: KernelEnv, now = Date.now()): Promise<
 // 30 days of them is enough to answer "what happened to this run"; the
 // attention lines are rare and each explains a problem, so they stay a year.
 export const LOG_ROUTINE_DAYS = 30;
+// Issue #427: lines kept as long as the log is: a restore over the workspace
+// reads them to know which pages were taken down after a backup was made
+// (backups.ts stoppedSince), however old that backup is. They are few.
+export const LOG_KEPT_KINDS: readonly string[] = ["page.unpublished"];
 export const LOG_ATTENTION_DAYS = 365;
 // Plugin-written text in a log line (a failed step's error) is cut to this
 // many characters when it is written. Working assumption: long enough for an
@@ -297,16 +301,17 @@ export const LOG_PRUNE_BATCH = 1000;
 export async function prunePluginLog(env: KernelEnv, at: Date = new Date(), limit = LOG_PRUNE_BATCH): Promise<number> {
   const db = await database(env);
   const day = 86_400_000;
-  const keep = LOG_ATTENTION_KINDS.map(() => "?").join(", ");
+  const keep = [...LOG_ATTENTION_KINDS, ...LOG_KEPT_KINDS];
+  const kept = LOG_KEPT_KINDS.map(() => "?").join(", ");
   const routine = await db
-    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep}) AND at <= ? LIMIT ?)`)
-    .bind(...LOG_ATTENTION_KINDS, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit)
+    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep.map(() => "?").join(", ")}) AND at <= ? LIMIT ?)`)
+    .bind(...keep, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit)
     .run();
   const left = limit - routine.meta.changes;
   if (left <= 0) return routine.meta.changes;
   const old = await db
-    .prepare("DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE at <= ? LIMIT ?)")
-    .bind(new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left)
+    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${kept}) AND at <= ? LIMIT ?)`)
+    .bind(...LOG_KEPT_KINDS, new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left)
     .run();
   return routine.meta.changes + old.meta.changes;
 }

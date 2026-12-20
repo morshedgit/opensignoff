@@ -1239,8 +1239,14 @@ export async function releaseRun(env: KernelEnv, runId: string, token: string): 
 
 // Test-only (test routes): the next step throws this.
 let failNextStep: string | null = null;
-export function failNextStepForTest(message: string | null): void {
+// Issue #427: `times` steps fail in a row; `final` (the default) ends the
+// run at the first, else each is a plain error a later step tries again.
+let failTimes = 0;
+let failFinal = true;
+export function failNextStepForTest(message: string | null, o: { times?: number; final?: boolean } = {}): void {
   failNextStep = message;
+  failTimes = message ? (o.times ?? 1) : 0;
+  failFinal = o.final ?? true;
 }
 
 // Called every minute by the cron, and at once after a start. `stale`
@@ -1261,8 +1267,8 @@ export async function stepBackups(env: KernelEnv, stale?: string): Promise<void>
   try {
     if (failNextStep) {
       const message = failNextStep;
-      failNextStep = null;
-      throw new FinalError(message);
+      if (--failTimes <= 0) failNextStep = null;
+      throw failFinal ? new FinalError(message) : new Error(message);
     }
     if (!r.data_key) throw new Error("the run's key is gone");
     w.raw = await openRunKey(env, r.id, r.data_key);
@@ -2534,6 +2540,11 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
 // (`rb`), until the step's deadline or READ_BACK_CALLS calls: null when it
 // is not done (the cursor holds where it got to, saved with the step).
 const READ_BACK_CALLS = 200;
+// Test-only: a smaller budget, so a small workspace's read takes many steps.
+let readBackCalls = READ_BACK_CALLS;
+export function readBackCallsForTest(n: number | null): void {
+  readBackCalls = n ?? READ_BACK_CALLS;
+}
 const READ_BACK_FILES = 50;
 type ReadJob = { d1: string } | { plugin: string; table: string } | { files: string[] };
 function readJobs(m: BackupManifest | null, skip: Set<string>): ReadJob[] {
@@ -2552,7 +2563,7 @@ async function readBackStep(w: Work, m: BackupManifest | null, skip: Set<string>
   const out = rb.out;
   let calls = 0;
   while (rb.i < jobs.length) {
-    if (Date.now() >= w.deadline || calls >= READ_BACK_CALLS) return null;
+    if (Date.now() >= w.deadline || calls >= readBackCalls) return null;
     const job = jobs[rb.i];
     let next: number | null = null;
     if ("d1" in job) {

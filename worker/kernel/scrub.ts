@@ -19,8 +19,9 @@ export type Needles = { id: string; email: string | null; phones: readonly strin
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Characters that may be part of an email address on its left (its local
-// part) and on its right (its domain).
-const BEFORE_EMAIL = "(?<![A-Za-z0-9._%+\\-!#$&*/=?^{|}~])";
+// part: anything the kernel's own address check allows, identity.ts EMAIL,
+// so also ', ` and letters outside ASCII) and on its right (its domain).
+const BEFORE_EMAIL = '(?<![^\\s@<>()[\\]\\\\,;:"])';
 const AFTER_EMAIL = "(?![A-Za-z0-9_\\-@]|\\.[A-Za-z0-9])";
 
 type Matcher = { re: RegExp; digits: string | null };

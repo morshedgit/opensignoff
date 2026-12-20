@@ -26,9 +26,10 @@ async function sql(...statements: string[]) {
 async function rows(table: string) {
   return (await k.get(`/test/backups/rows/${table}`)).body.rows as Record<string, unknown>[];
 }
-async function drive() {
+async function drive(): Promise<{ steps: number }> {
   const r = await k.post("/test/backups/drive", {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
 }
 async function run(id: string) {
   return (await A.get(`/backups/runs/${id}`, owner)).body.run;
@@ -136,7 +137,16 @@ describe("a backup made while the workspace changes, restored over it", () => {
     assert.deepEqual(dry.report.staysStopped, { approvals: 0, pages: 0, approvalIds: [], paths: [] });
     const started = await A.post("/backups/restore", { backupId: safety, key, over: true }, owner);
     assert.equal(started.status, 200, JSON.stringify(started.body));
-    await drive();
+    // The restore's reads of the whole workspace take 3 calls a step here,
+    // so they go on over many steps from where each stopped.
+    assert.equal((await k.post("/test/backups/read-back-calls", { n: 3 })).status, 200);
+    let steps = 0;
+    try {
+      steps = (await drive()).steps;
+    } finally {
+      await k.post("/test/backups/read-back-calls", { n: null });
+    }
+    assert.ok(steps >= 20, `the reads took ${steps} steps`);
     const restore = (await rows("backup_runs")).filter((r) => r.kind === "restore").at(-1)!;
     const done = await run(String(restore.id));
     assert.equal(done.state, "done", JSON.stringify(done));
@@ -145,6 +155,18 @@ describe("a backup made while the workspace changes, restored over it", () => {
     assert.deepEqual(states, { "kept-on": "active", "stopped-later": "withdrawn", "added-after": "active" });
     assert.deepEqual((await rows("published_pages")).map((r) => r.path).sort(), ["/added-after", "/still-live"]);
     assert.ok((await rows("contacts")).some((r) => r.id === "late-contact"));
+  });
+});
+
+describe("a step that fails", () => {
+  test("a plain error is tried again by the next steps and the run goes on; the third in a row ends it", async () => {
+    assert.equal((await k.post("/test/backups/fail-next", { message: "the store did not answer", times: 2, final: false })).status, 200);
+    const ok = await startAndDrive("/backups/run", {});
+    assert.equal(ok.state, "done", JSON.stringify(ok));
+    assert.equal((await k.post("/test/backups/fail-next", { message: "the store did not answer", times: 3, final: false })).status, 200);
+    const failed = await startAndDrive("/backups/run", {});
+    assert.equal(failed.state, "failed", JSON.stringify(failed));
+    assert.match(failed.error, /the store did not answer/);
   });
 });
 
@@ -176,5 +198,11 @@ describe("while a restore runs, nothing writes", () => {
     assert.equal(await pub("/_os/h/some-plugin/hook", "GET"), 503);
     // A page is still served (here: none is live at this path).
     assert.equal(await pub("/no-such-page", "GET"), 404);
+  });
+
+  test("the Owner can still stop the run", async () => {
+    const r = await A.post("/backups/runs/restore-held/stop", {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await run("restore-held")).state, "failed");
   });
 });

@@ -180,3 +180,27 @@ describe("the Hooks entrypoint (issue #374)", () => {
     assert.ok(body.error, "fetch on the Hooks binding fails");
   });
 });
+
+// Issue #427: while a restore runs, the entrypoint answers 503 and the
+// plugin never runs.
+describe("the Hooks entrypoint while a restore runs", () => {
+  let name: string;
+  const at = new Date().toISOString();
+  before(async () => {
+    name = uniqueName();
+    await install(hookBundle(name));
+    const r = await k.post("/test/sql", { sql: [`INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, selfcheck, started_at, updated_at, place) VALUES ('hooks-restore', 'restore', 'none', 'manual', 'running', 'load', '{"stage":"load","i":0,"after":0}', '{}', '[]', 0, '${at}', '${at}', '{}')`] });
+    assert.equal(r.status, 200);
+  });
+  after(async () => {
+    await k.post("/test/sql", { sql: ["UPDATE backup_runs SET state = 'failed', finished_at = updated_at WHERE id = 'hooks-restore'"] });
+  });
+
+  test("a call is refused with a 503 and a plain message, and the action does not run", async () => {
+    const before = await runs(name);
+    const a = await viaHooks({ plugin: name, path: "/orders/new", body: { item: "A1" } });
+    assert.equal(a.status, 503, JSON.stringify(a));
+    assert.match(a.body.message, /being restored from a backup/);
+    assert.equal(await runs(name), before);
+  });
+});

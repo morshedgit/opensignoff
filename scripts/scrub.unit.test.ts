@@ -13,6 +13,11 @@ test("an email matches only as a whole address, in any case, before a sentence's
   assert.equal(scrubText("ANN@Example.COM, then", ms, M), `${M}, then`);
   assert.equal(scrubText("<ann@example.com>", ms, M), `<${M}>`);
   for (const other of ["joann@example.com", "jo.ann@example.com", "ann@example.com.au", "ann@example.com-shop.net", "x+ann@example.com"]) assert.equal(scrubText(other, ms, M), other, other);
+  // Issue #427: whatever the kernel accepts before the @ (identity.ts), such
+  // as an apostrophe, a backtick or a letter outside ASCII, is part of
+  // another address.
+  for (const other of ["o'ann@example.com", "`ann@example.com", "éann@example.com", "jo-ann@example.com"]) assert.equal(scrubText(other, ms, M), other, other);
+  assert.equal(scrubText("(ann@example.com) \"ann@example.com\" to:ann@example.com", ms, M), `(${M}) "${M}" to:${M}`);
 });
 
 test("a phone number matches only with no digit on either side, in each of its forms", () => {
