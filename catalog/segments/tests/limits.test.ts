@@ -56,19 +56,27 @@ describe("segments: every action stays under the kernel call limit", () => {
     assert.ok(k.calls() <= KERNEL_CALLS_PER_PLUGIN_CALL, `${k.calls()} calls`);
   });
 
-  test("the people of a segment of 900 show the first 400; lists of segments read the first 400", async () => {
+  test("the people of a segment of 900 show the first 400 and say so; lists of segments read the first 400 and say so", async () => {
     const seg = await loadCatalogWorker("segments");
     const things = new Map<string, Thing>();
     const k = countingCtx("segments", fakes(things, 0));
     const big = await k.ctx.env.STORE.save(KIND, { name: "Rule", data: { tags: "vip", contactIds: [] } });
     k.reset();
     const people = await seg.actions.segmentPeople({ id: big.id }, k.ctx);
-    assert.equal(people.rows.length, 400);
+    assert.equal(people.rows.length, 401, "400 people and a last row that says the table is cut");
+    assert.equal(people.rows[400].name, "Showing the first 400 of 900 people.");
+    assert.equal(people.note, "Showing the first 400 of 900 people.");
     assert.ok(k.calls() <= KERNEL_CALLS_PER_PLUGIN_CALL, `${k.calls()} calls`);
     for (let i = 0; i < 700; i++) things.set(`l-${i}`, { id: `l-${i}`, kind: KIND, name: `List ${i}`, data: { contactIds: ["c-1"] }, updatedAt: "" });
     k.reset();
     const listed = await seg.actions.listSegments({}, k.ctx);
     assert.equal(listed.rows.length, 400);
+    assert.equal(listed.note, "Counts the first 400 segments; there are more.");
+    k.reset();
+    const stats = await seg.actions.segmentStats({}, k.ctx);
+    assert.equal(stats.segments, 400);
+    assert.equal(stats.note, "Counts the first 400 segments; there are more.");
+    assert.ok(k.calls() <= KERNEL_CALLS_PER_PLUGIN_CALL, `${k.calls()} calls`);
     assert.ok(k.calls() <= KERNEL_CALLS_PER_PLUGIN_CALL, `${k.calls()} calls`);
   });
 });

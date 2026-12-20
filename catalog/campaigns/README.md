@@ -6,7 +6,7 @@ It reads templates from the `templates` plugin (`templates.template`) and segmen
 
 ## Skipped people and names (5.7)
 
-A person the kernel skips (no marketing consent, unsubscribed, a suppressed address) is not tried again, and once everyone approved was sent or skipped the campaign moves to Sent and shows "Sent to X, skipped Y". A name with a web address or a host name in it (which a visitor could type on a form) is left out of the email, and a subject takes a merged value only when it looks like a name. Long lists stay under the 500 kernel calls one action may make: the recipients list shows the first 400.
+A person the kernel skips (no marketing consent, unsubscribed, a suppressed address) is not tried again (a send the kernel cancelled, as when no email channel is set up, is tried again on the next Send), and once everyone approved was sent or skipped the campaign moves to Sent and shows "Sent to X, skipped Y". A name with a web address or a host name in it (which a visitor could type on a form) is left out of the email, and a subject takes a merged value only when it looks like a name. Long lists stay under the 500 kernel calls one action may make: the recipients list shows the first 400 and its last row says how many there are, and the counts read the first 400 campaigns and say there are more.
 
 ## Permissions
 - `store.write`: keeps campaigns as items in the store and reads the linked templates and segments.

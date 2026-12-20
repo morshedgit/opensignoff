@@ -207,7 +207,7 @@ describe("the flow checks", () => {
       assert.equal(r.text, "Hi there", name);
       assert.equal(r.html, "<p>Hi there</p>", name);
     }
-    for (const name of ["Ann O'Brien", "Zoë Ågren-Lund", "J.R.R. Tolkien", "Анна Петрова", "李 小龙"]) {
+    for (const name of ["Ann O'Brien", "Zoë Ågren-Lund", "J.R.R. Tolkien", "Анна Петрова", "李 小龙", "J.Smith", "A.Khan", "Mohd.Ali", "Mary St.Clair", "Dr.Ann Lee"]) {
       const r = renderFlowEmail(e, { name, fields: { "shop.note": "VIP" } });
       assert.equal(r.subject, `Thanks, ${name.split(" ")[0]} (VIP)`, name);
       assert.equal(r.text, `Hi ${name}`, name);

@@ -4,7 +4,7 @@ Groups of contacts. A segment holds the people you list by email, plus, when you
 
 ## Limits (4.3.1)
 
-One action may make 500 kernel calls, so emails are looked up at most 400 at a time (a longer list is refused with that number), the people list shows the first 400, and lists of segments read the first 400.
+One action may make 500 kernel calls, so emails are looked up at most 400 at a time (a longer list is refused with that number), the people list shows the first 400 and its last row says how many there are, and the lists and counts of segments read the first 400 and say there are more.
 
 ## Permissions
 - `store.write`: to save segments (name, description, listed people, rules) and change who is listed.

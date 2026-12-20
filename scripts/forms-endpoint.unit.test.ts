@@ -8,7 +8,8 @@
 // forms and landing-pages tests.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { BODY_MAX_BYTES, FORM_LIMITS, handleFormPost, linkInName, MAX_AGE_MS, MAX_NAMES, MIN_AGE_MS, REFUSALS, signToken, VALUE_MAX_CHARS, type FormEnv, type RefusalCode } from "../worker/kernel/forms.ts";
+import { BODY_MAX_BYTES, FORM_LIMITS, handleFormPost, MAX_AGE_MS, MAX_NAMES, MIN_AGE_MS, REFUSALS, signToken, VALUE_MAX_CHARS, type FormEnv, type RefusalCode } from "../worker/kernel/forms.ts";
+import { linkLike } from "../contract/v0/flow.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
 import { TEST_SECRETS } from "./harness.ts";
@@ -154,7 +155,7 @@ describe("the form endpoint: refusals that read the page and the counters", () =
   });
 
   test("names that are names pass the web address check", () => {
-    for (const name of ["Ann O'Brien", "J.R.R. Tolkien", "Dr. Ann Lee", "Zoë Ågren-Lund", "Анна", "李 小龙", "Ann (Nails)"]) assert.equal(linkInName(name), false, name);
-    for (const name of ["http://x", "www.x", "example.com", "Ann example.org", "evil.example/login"]) assert.equal(linkInName(name), true, name);
+    for (const name of ["Ann O'Brien", "J.R.R. Tolkien", "Dr. Ann Lee", "Zoë Ågren-Lund", "Анна", "李 小龙", "Ann (Nails)", "J.Smith", "A.Khan", "Mohd.Ali", "Mary St.Clair", "Dr.Ann Lee"]) assert.equal(linkLike(name), false, name);
+    for (const name of ["http://x", "www.x", "example.com", "Ann example.org", "evil.example/login"]) assert.equal(linkLike(name), true, name);
   });
 });

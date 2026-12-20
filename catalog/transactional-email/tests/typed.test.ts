@@ -43,6 +43,16 @@ test("a name that is a name fills the subject and the text; one that is not name
   assert.ok(!odd.html.includes("<b>"), odd.html);
 });
 
+// Names written with a dot are names: a host needs lower-case letters after
+// the dot (issue #428 review).
+test("names with a dot fill the subject and the text", async () => {
+  for (const name of ["J.Smith", "A.Khan", "Mohd.Ali", "Mary St.Clair", "Dr.Ann Lee"]) {
+    const m = await sendTo(name, { subject: "Thanks, {{name|friend}}", text: "Hi {{name|there}}" });
+    assert.equal(m.subject, `Thanks, ${name}`, name);
+    assert.equal(m.text, `Hi ${name}`, name);
+  }
+});
+
 test("the subject's own words are kept around a name-like name", async () => {
   const m = await sendTo("Ann", { subject: "{{first_name}}: order #12 (ready)", text: "Hi" });
   assert.equal(m.subject, "Ann: order #12 (ready)");

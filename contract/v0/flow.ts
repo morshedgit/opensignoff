@@ -433,10 +433,13 @@ export function stepWords(s: FlowStep<FlowTemplateRef>): string {
 export const exitWords = (x: FlowExit): string => `the person ${eventWords(x.event)}${x.thisFlow ? (x.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)") : ""} [event ${x.event}]`;
 
 // Issue #428 (F-03): a contact's name may be what a visitor typed. A web
-// address or a host name in it ("://", "www.", or a letter or digit, a dot
-// and two letters, such as example.com), the same rule as the public form's.
+// address or a host name in it: "://", "www.", or a letter or digit, a dot
+// and two lower-case letters (example.com). Lower case, so names written
+// with a dot (J.Smith, Mary St.Clair, Dr.Ann Lee) pass; "evil.Com" passes
+// too. The public form refuses a name by this rule (worker/kernel/forms.ts),
+// and the catalog's email plugins keep an identical copy.
 export function linkLike(s: string): boolean {
-  return /:\/\/|www\./i.test(s) || /[\p{L}\p{N}]\.\p{L}{2,}/u.test(s);
+  return /:\/\/|www\./i.test(s) || /[\p{L}\p{N}]\.\p{Ll}{2,}/u.test(s);
 }
 // Looks like a person's name: letters, digits, spaces and . ' ’ - , only,
 // and nothing link-like.

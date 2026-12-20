@@ -46,24 +46,28 @@ function fakes(things: Map<string, Thing>, status: (id: string) => Status | null
 const campaign = (id: string, audience: string[], status = "asked"): Thing => ({ id, kind: KIND, name: "Spring", data: { subject: "Spring news", html: "<p>Hi {{first_name|there}}</p>", text: "Hi {{first_name|there}}", audience, status }, updatedAt: "" });
 
 describe("campaigns: every action stays under the kernel call limit", () => {
-  test("the recipients of a campaign of 600 show the first 400", async () => {
+  test("the recipients of a campaign of 600 show the first 400 and say so", async () => {
     const w = await loadCatalogWorker("campaigns");
     const ids = Array.from({ length: 600 }, (_, i) => `p${i}`);
     const things = new Map([["c1", campaign("c1", ids)]]);
     const f = fakes(things, () => ({ state: "active", unsent: ids, sent: 0, recipients: 600, from: "" }), () => ({ status: "sent" }));
     const k = countingCtx("campaigns", f.env);
     const r = await w.actions.campaignRecipients({ id: "c1" }, k.ctx);
-    assert.equal(r.rows.length, 400);
+    assert.equal(r.rows.length, 401, "400 people and a last row that says the table is cut");
+    assert.equal(r.rows[400].name, "Showing the first 400 of 600 people.");
+    assert.equal(r.note, "Showing the first 400 of 600 people.");
     assert.ok(k.calls() <= KERNEL_CALLS_PER_PLUGIN_CALL, `${k.calls()} calls`);
   });
 
-  test("the stats over 700 campaigns read the first 400", async () => {
+  test("the stats over 700 campaigns read the first 400 and say so", async () => {
     const w = await loadCatalogWorker("campaigns");
     const things = new Map<string, Thing>();
     for (let i = 0; i < 700; i++) things.set(`c${i}`, campaign(`c${i}`, ["p1"], "draft"));
     const f = fakes(things, () => ({ state: "pending", unsent: ["p1"], sent: 0, recipients: 1, from: "" }), () => ({ status: "sent" }));
     const k = countingCtx("campaigns", f.env);
-    await w.actions.campaignStats({}, k.ctx);
+    const stats = await w.actions.campaignStats({}, k.ctx);
+    assert.equal(stats.campaigns, 400);
+    assert.equal(stats.note, "Counts the first 400 campaigns; there are more.");
     assert.ok(k.calls() <= KERNEL_CALLS_PER_PLUGIN_CALL, `${k.calls()} calls`);
   });
 });
@@ -105,6 +109,45 @@ describe("campaigns: a skipped person is settled (issue #428, F-14)", () => {
   });
 });
 
+describe("campaigns: a cancelled send is not settled (issue #428 review)", () => {
+  test("the kernel cancels a send when no email channel resolves; the next Send tries that person again", async () => {
+    const w = await loadCatalogWorker("campaigns");
+    const things = new Map([["c1", campaign("c1", ["ann"])]]);
+    const unsent = new Set(["ann"]);
+    let sent = 0;
+    let channel = false;
+    const tries: string[] = [];
+    const f = fakes(
+      things,
+      () => ({ state: "active", unsent: [...unsent], sent, recipients: 1, from: "" }),
+      (to) => {
+        tries.push(to);
+        if (!channel) return { status: "cancelled", reason: "No email channel is set up." };
+        unsent.delete(to);
+        sent++;
+        return { status: "sent" };
+      },
+    );
+    const k = countingCtx("campaigns", f.env);
+    await w.actions.sendCampaign({ id: "c1" }, k.ctx);
+    await w.actions.sendBatch({ id: "c1", handle: "h-1" }, k.ctx);
+    assert.deepEqual(tries, ["ann"]);
+    assert.notEqual(things.get("c1")!.data.status, "sent", "not settled: the card stays where it was");
+    const rows = (await w.actions.campaignRecipients({ id: "c1" }, k.ctx)).rows;
+    assert.equal(rows[0].result, "Cancelled, tried again on the next Send");
+
+    channel = true;
+    // The run above is finished; a new one gets its own handle.
+    f.env.ACTIVITY.start = () => "h-2";
+    const again = await w.actions.sendCampaign({ id: "c1" }, k.ctx);
+    assert.equal(again.started, "h-2", JSON.stringify(again));
+    assert.match(again.message, /Sending to 1 person/);
+    await w.actions.sendBatch({ id: "c1", handle: "h-2" }, k.ctx);
+    assert.deepEqual(tries, ["ann", "ann"]);
+    assert.equal(things.get("c1")!.data.status, "sent");
+  });
+});
+
 describe("campaigns: names a visitor typed (issue #428, F-03)", () => {
   const sendOne = async (name: string, data: Record<string, unknown>) => {
     const w = await loadCatalogWorker("campaigns");
@@ -122,6 +165,14 @@ describe("campaigns: names a visitor typed (issue #428, F-03)", () => {
     const m = await sendOne("Ann O'Brien", { subject: "Hi {{first_name|there}}", html: "<p title='{{name}}'>Hi {{name}}</p>" });
     assert.equal(m.subject, "Hi Ann");
     assert.equal(m.html, "<p title='Ann O&#39;Brien'>Hi Ann O&#39;Brien</p>");
+  });
+
+  test("names written with a dot are kept in the subject and the email", async () => {
+    for (const name of ["J.Smith", "A.Khan", "Mohd.Ali", "Mary St.Clair", "Dr.Ann Lee"]) {
+      const m = await sendOne(name, { subject: "Hi {{name|there}}", html: "<p>Hi {{name|there}}</p>" });
+      assert.equal(m.subject, `Hi ${name}`, name);
+      assert.equal(m.html, `<p>Hi ${name}</p>`, name);
+    }
   });
 
   test("a name with a web address is left out everywhere; a name that is not name-like is left out of the subject", async () => {

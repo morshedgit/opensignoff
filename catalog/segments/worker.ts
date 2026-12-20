@@ -74,17 +74,23 @@ async function members(ctx: Ctx, seg: StoredThing): Promise<string[]> {
   return [...ids];
 }
 
-async function allSegments(ctx: Ctx): Promise<StoredThing[]> {
+// The segments, at most MAX_SEGMENTS; `cut` says there were more.
+async function allSegments(ctx: Ctx): Promise<{ segs: StoredThing[]; cut: boolean }> {
   const out: StoredThing[] = [];
   let after: string | undefined = undefined;
+  let more = false;
   for (;;) {
     const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });
     out.push(...page.things);
+    more = !!page.next;
     if (!page.next || out.length >= MAX_SEGMENTS) break;
     after = page.next;
   }
-  return out.slice(0, MAX_SEGMENTS);
+  return { segs: out.slice(0, MAX_SEGMENTS), cut: more || out.length > MAX_SEGMENTS };
 }
+const segmentsCut = `Counts the first ${MAX_SEGMENTS} segments; there are more.`;
+// The last row of a table cut at its limit, so the person sees it.
+const cutRow = (shown: number, of: number) => ({ name: `Showing the first ${shown} of ${of} people.`, email: "", how: "", tags: "" });
 
 async function getSeg(ctx: Ctx, id: string): Promise<StoredThing> {
   const s = await ctx.env.STORE.get(KIND, id);
@@ -155,7 +161,7 @@ export default {
       return { message: `${input.mode === "add" ? "Added" : "Took off"} ${changed} ${changed === 1 ? "person" : "people"}. "${str(seg.name)}" has ${count} now.` + (notFound.length ? ` Not in your contacts: ${notFound.slice(0, 10).join(", ")}.` : "") };
     },
     async segmentStats(_input: Record<string, never>, ctx: Ctx) {
-      const segs = await allSegments(ctx);
+      const { segs, cut } = await allSegments(ctx);
       const everyone = new Set<string>();
       let largest = "";
       let max = -1;
@@ -164,30 +170,36 @@ export default {
         ids.forEach((id) => everyone.add(id));
         if (ids.length > max) { max = ids.length; largest = `${str(s.name) || "Untitled"} (${ids.length})`; }
       }
-      return { segments: segs.length, people: everyone.size, largest: largest || "None yet" };
+      return { segments: segs.length, people: everyone.size, largest: largest || "None yet", ...(cut ? { note: segmentsCut } : {}) };
     },
 
     async listSegments(_input: Record<string, never>, ctx: Ctx) {
       const rows = [];
-      for (const s of await allSegments(ctx)) {
+      const { segs, cut } = await allSegments(ctx);
+      for (const s of segs) {
         const ids = await members(ctx, s);
         rows.push({ id: s.id, name: str(s.name) || "Untitled", members: ids.length, listed: strList(s.data.contactIds).length, rules: describeRules(s), updatedAt: s.updatedAt });
       }
-      return { rows };
+      return { rows, ...(cut ? { note: segmentsCut } : {}) };
     },
     async segmentMembers(input: { segmentId: string }, ctx: Ctx) {
       const ids = await members(ctx, await getSeg(ctx, input.segmentId));
       return { count: ids.length, ids };
     },
-    async segmentPeople(input: { id: string }, ctx: Ctx) {
+    async segmentPeople(input: { id: string }, ctx: Ctx): Promise<JsonObject> {
       const seg = await getSeg(ctx, input.id);
       const listed = new Set(strList(seg.data.contactIds));
-      const ids = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x))).slice(0, MAX_PEOPLE_SHOWN);
+      const all = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x)));
+      const ids = all.slice(0, MAX_PEOPLE_SHOWN);
       const rows: JsonObject[] = [];
       for (const id of ids) {
         const c = await ctx.env.CRM.getContact(id);
         if (!c) continue;
         rows.push({ contactId: id, name: c.name ? c.name.text : "(no name)", email: c.email ?? c.phone ?? "", how: listed.has(id) ? "Listed" : "By rule", tags: c.tags.join(", ") });
+      }
+      if (all.length > ids.length) {
+        rows.push(cutRow(ids.length, all.length));
+        return { rows, note: `Showing the first ${ids.length} of ${all.length} people.` };
       }
       return { rows };
     },

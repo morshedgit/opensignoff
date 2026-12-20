@@ -31,9 +31,10 @@ const MAX_RECIPIENTS = 2000;
 // The most kernel calls one loop in an action makes, under the 500 a call.
 const MAX_CALLS_LOOP = 400;
 // Looks like a person's name: letters, digits, spaces and . ' ’ - , only,
-// and no host name in it (a letter or digit, a dot, then two letters).
+// and no host name in it (a letter or digit, a dot, then two lower-case
+// letters; the same rule as contract/v0/flow.ts linkLike, kept identical).
 const NAME_CHARS = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'\u2019-]*$/u;
-const HOST_LIKE = /[\p{L}\p{N}]\.\p{L}{2,}/u;
+const HOST_LIKE = /[\p{L}\p{N}]\.\p{Ll}{2,}/u;
 // A web address or a host name: "://", "www.", or a host such as example.com.
 const linkLike = (s: string): boolean => /:\/\/|www\./i.test(s) || HOST_LIKE.test(s);
 const nameLike = (s: string): boolean => s.length <= 100 && NAME_CHARS.test(s) && !linkLike(s);
@@ -110,16 +111,19 @@ async function getCampaign(ctx: Ctx, id: string): Promise<StoredThing> {
 }
 const emailOf = (c: StoredThing): Email => ({ subject: str(c.data.subject), html: str(c.data.html), text: str(c.data.text) });
 
-async function allCampaigns(ctx: Ctx): Promise<StoredThing[]> {
+// The campaigns, at most MAX_CALLS_LOOP; `cut` says there were more.
+async function allCampaigns(ctx: Ctx): Promise<{ all: StoredThing[]; cut: boolean }> {
   const out: StoredThing[] = [];
   let after: string | undefined = undefined;
+  let more = false;
   for (;;) {
     const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });
     out.push(...page.things);
+    more = !!page.next;
     if (!page.next || out.length >= MAX_CALLS_LOOP) break;
     after = page.next;
   }
-  return out.slice(0, MAX_CALLS_LOOP);
+  return { all: out.slice(0, MAX_CALLS_LOOP), cut: more || out.length > MAX_CALLS_LOOP };
 }
 
 // --- send runs (own database) ---------------------------------------------
@@ -130,10 +134,12 @@ function getRun(ctx: Ctx, handle: string): Run | null {
 function openRun(ctx: Ctx, item: string): Run | null {
   return (ctx.sql.exec<Run>("SELECT * FROM runs WHERE item = ? AND finished = 0 ORDER BY started_at DESC LIMIT 1", item).toArray()[0] as Run | undefined) ?? null;
 }
-// The people of a campaign the kernel skipped (or cancelled) in any run:
-// settled, never tried again (issue 428).
+// The people of a campaign the kernel skipped in any run (no consent,
+// unsubscribed, a suppressed address): settled, never tried again (issue
+// 428). A cancelled send is not settled: the kernel cancels when no email
+// channel resolves, so that person is tried again on the next Send.
 function skippedOf(ctx: Ctx, item: string): Set<string> {
-  return new Set(ctx.sql.exec<{ contact: string }>("SELECT DISTINCT a.contact FROM attempts a JOIN runs r ON r.handle = a.handle WHERE r.item = ? AND a.status IN ('skipped', 'cancelled')", item).toArray().map((r) => r.contact as string));
+  return new Set(ctx.sql.exec<{ contact: string }>("SELECT DISTINCT a.contact FROM attempts a JOIN runs r ON r.handle = a.handle WHERE r.item = ? AND a.status = 'skipped'", item).toArray().map((r) => r.contact as string));
 }
 // What is left to try: the approved people not sent and not settled.
 const toTry = (unsent: readonly string[], skipped: Set<string>) => unsent.filter((id) => !skipped.has(id));
@@ -434,23 +440,30 @@ export default {
     },
     async campaignRecipients(input: { id: string }, ctx: Ctx): Promise<JsonObject> {
       const c = await getCampaign(ctx, input.id);
-      const ids = strList(c.data.audience).slice(0, MAX_CALLS_LOOP);
+      const audience = strList(c.data.audience);
+      const ids = audience.slice(0, MAX_CALLS_LOOP);
       const s = await ctx.env.GATE.status(c.id);
       const unsent = new Set(s?.unsent ?? []);
       const tried = new Map<string, string>();
       for (const r of ctx.sql.exec<{ contact: string; status: string }>("SELECT a.contact, a.status FROM attempts a JOIN runs r ON r.handle = a.handle WHERE r.item = ? ORDER BY r.started_at", c.id).toArray()) tried.set(r.contact, r.status);
-      const words: Record<string, string> = { sent: "Sent", queued: "Sending", skipped: "Skipped", cancelled: "Skipped", failed: "Failed", unknown: "Unknown" };
+      const words: Record<string, string> = { sent: "Sent", queued: "Sending", skipped: "Skipped", cancelled: "Cancelled, tried again on the next Send", failed: "Failed", unknown: "Unknown" };
       const rows: JsonObject[] = [];
       for (const id of ids) {
         const p = await ctx.env.CRM.getContact(id);
         const result = !s ? "Not asked yet" : !unsent.has(id) ? (words[tried.get(id) ?? "sent"] ?? "Sent") : s.state === "pending" ? "Waiting for approval" : (words[tried.get(id) ?? ""] ?? "Not sent yet");
         rows.push({ contactId: id, name: p?.name ? p.name.text : "(deleted contact)", email: p?.email ?? "", result });
       }
+      if (audience.length > ids.length) {
+        // The last row says the table is cut, so the person sees it.
+        const note = `Showing the first ${ids.length} of ${audience.length} people.`;
+        rows.push({ name: note, email: "", result: "" });
+        return { rows, note };
+      }
       return { rows };
     },
     async campaignStats(_input: Record<string, never>, ctx: Ctx) {
       let drafts = 0, waiting = 0, emailsSent = 0;
-      const all = await allCampaigns(ctx);
+      const { all, cut } = await allCampaigns(ctx);
       for (const c of all) {
         const st = str(c.data.status) || "draft";
         if (st === "draft" || st === "ready") drafts++;
@@ -461,7 +474,7 @@ export default {
       const engRows = ctx.sql.exec<{ kind: string; n: number }>("SELECT kind, COUNT(*) AS n FROM engagement GROUP BY kind").toArray();
       const eng: Record<string, number> = {};
       for (const r of engRows) eng[r.kind as string] = (r.n as number) ?? 0;
-      return { campaigns: all.length, drafts, waiting, emailsSent, clicks: eng.clicked ?? 0, delivered: eng.delivered ?? 0, bounced: eng.bounced ?? 0 };
+      return { campaigns: all.length, drafts, waiting, emailsSent, clicks: eng.clicked ?? 0, delivered: eng.delivered ?? 0, bounced: eng.bounced ?? 0, ...(cut ? { note: `Counts the first ${MAX_CALLS_LOOP} campaigns; there are more.` } : {}) };
     },
     async campaignEngagement(input: { id: string }, ctx: Ctx): Promise<JsonObject> {
       const c = await getCampaign(ctx, input.id);
@@ -567,7 +580,7 @@ export default {
   },
   async approvalDecided(decision, ctx: Ctx) {
     if (decision.state === "pending" || decision.state === "approved") return; // saving would end an approval
-    for (const c of await allCampaigns(ctx)) {
+    for (const c of (await allCampaigns(ctx)).all) {
       const st = await ctx.env.GATE.status(c.id);
       if (!st || st.approvalId !== decision.approvalId) continue;
       await ctx.env.STORE.save(KIND, { id: c.id, data: { status: laneFor(decision.state) } });

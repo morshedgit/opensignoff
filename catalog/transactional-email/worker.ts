@@ -45,9 +45,10 @@ const OWN_FIELDS = ["link", "code", "details"];
 // The contact's own values, which a visitor may have typed (issue 428).
 const TYPED = new Set(["first_name", "name", "email", "phone"]);
 // Looks like a person's name: letters, digits, spaces and . ' ’ - , only,
-// and no host name in it (a letter or digit, a dot, then two letters).
+// and no host name in it (a letter or digit, a dot, then two lower-case
+// letters; the same rule as contract/v0/flow.ts linkLike, kept identical).
 const NAME_CHARS = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'\u2019-]*$/u;
-const HOST_LIKE = /[\p{L}\p{N}]\.\p{L}{2,}/u;
+const HOST_LIKE = /[\p{L}\p{N}]\.\p{Ll}{2,}/u;
 // A web address or a host name: "://", "www.", or a host such as example.com.
 const linkLike = (s: string): boolean => /:\/\/|www\./i.test(s) || HOST_LIKE.test(s);
 const nameLike = (s: string): boolean => s.length <= 100 && NAME_CHARS.test(s) && !linkLike(s);
