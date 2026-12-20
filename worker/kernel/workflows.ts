@@ -157,7 +157,9 @@ const SWEEP_AFTER_MS = 5 * 60_000;
 const NOT_RUNNING = ["errored", "terminated", "complete", "unknown"];
 export async function sweepTickets(env: KernelEnv, now = Date.now()): Promise<string[]> {
   const restarted: string[] = [];
-  for (const t of await approvalQueue(env).pendingBefore(new Date(now - SWEEP_AFTER_MS).toISOString(), SWEEP_TICKETS)) {
+  // A different SWEEP_TICKETS of them each sweep (one every 10 minutes).
+  const turn = Math.floor(now / (10 * 60_000));
+  for (const t of await approvalQueue(env).pendingBefore(new Date(now - SWEEP_AFTER_MS).toISOString(), SWEEP_TICKETS, turn)) {
     try {
       let instance: WorkflowInstance | null = null;
       try {

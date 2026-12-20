@@ -4,8 +4,8 @@
 // message, so nothing lands in a table the restore has emptied or is
 // loading, and the safety backup holds the workspace as it was:
 // - the API: every request but GET, HEAD and OPTIONS, except signing in
-//   (with a password or a provider) and out, and the backup routes (the
-//   Owner follows the restore and can stop it);
+//   with a password and out, and stopping a run (the Owner follows the
+//   restore on the Backups screen and can stop it);
 // - MCP: every request but GET (an AI client's tools read and write
 //   through the same POST);
 // - the public host: forms, the unsubscribe, provider events and calls from
@@ -30,8 +30,10 @@ export const RESTORE_CODE = "restore.running";
 const RETRY_AFTER = "300";
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
-// API paths that stay open: sign-in and sign-out, and the backup routes.
-const API_OPEN = [/^\/api\/login$/, /^\/api\/logout$/, /^\/api\/signin\//, /^\/api\/backups(\/|$)/];
+// API paths that stay open: sign-in and sign-out, and stopping a run.
+// Signing in with a password writes only sessions and login attempts, which
+// no backup holds; a provider's sign-in can add a user, so it waits.
+const API_OPEN = [/^\/api\/login$/, /^\/api\/logout$/, /^\/api\/backups\/runs\/[^/]+\/stop$/];
 
 export type GuardedFamily = "api" | "mcp" | "public";
 

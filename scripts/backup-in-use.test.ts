@@ -59,6 +59,7 @@ after(async () => {
 describe("a backup made while the workspace changes, restored over it", () => {
   let backupId = "";
   let tagged = "";
+  let safety = "";
 
   before(async () => {
     const c = await A.post("/contacts", { name: "Tagged Person", email: "tagged@example.com" }, owner);
@@ -83,8 +84,10 @@ describe("a backup made while the workspace changes, restored over it", () => {
     const made = await startAndDrive("/backups/run", { selfCheck: true });
     assert.equal(made.state, "done", JSON.stringify(made));
     backupId = made.backupId;
-    // After the backup: one approval withdrawn, one page taken down.
-    await sql("UPDATE item_approvals SET state = 'withdrawn', reason = 'by hand', ended_at = '2026-12-02T00:00:00.000Z' WHERE id = 'stopped-later'", "DELETE FROM published_pages WHERE path = '/taken-down'");
+    // After the backup: one approval withdrawn, one page taken down, and
+    // an approval and a page the backup does not have.
+    await sql(`UPDATE item_approvals SET state = 'withdrawn', reason = 'by hand', ended_at = '${new Date().toISOString()}' WHERE id = 'stopped-later'`, approval("added-after", "active"), page("/added-after"));
+    assert.equal((await A.post("/pages/unpublish", { path: "/taken-down" }, owner)).status, 200);
   });
 
   test("the backup's self-check loaded its rows and says what it left out", async () => {
@@ -124,6 +127,24 @@ describe("a backup made while the workspace changes, restored over it", () => {
     const states = Object.fromEntries((await rows("item_approvals")).filter((r) => String(r.id).match(/kept-on|stopped-later/)).map((r) => [r.id, r.state]));
     assert.deepEqual(states, { "kept-on": "active", "stopped-later": "withdrawn" });
     assert.deepEqual((await rows("published_pages")).map((r) => r.path), ["/still-live"]);
+    safety = String(done.report.safetyBackup);
+  });
+
+  test("restoring the safety backup goes back: what the backup did not have comes back as it was", async () => {
+    const dry = await startAndDrive("/backups/dry-run", { backupId: safety, key });
+    assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
+    assert.deepEqual(dry.report.staysStopped, { approvals: 0, pages: 0, approvalIds: [], paths: [] });
+    const started = await A.post("/backups/restore", { backupId: safety, key, over: true }, owner);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    await drive();
+    const restore = (await rows("backup_runs")).filter((r) => r.kind === "restore").at(-1)!;
+    const done = await run(String(restore.id));
+    assert.equal(done.state, "done", JSON.stringify(done));
+    assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
+    const states = Object.fromEntries((await rows("item_approvals")).filter((r) => String(r.id).match(/kept-on|stopped-later|added-after/)).map((r) => [r.id, r.state]));
+    assert.deepEqual(states, { "kept-on": "active", "stopped-later": "withdrawn", "added-after": "active" });
+    assert.deepEqual((await rows("published_pages")).map((r) => r.path).sort(), ["/added-after", "/still-live"]);
+    assert.ok((await rows("contacts")).some((r) => r.id === "late-contact"));
   });
 });
 
@@ -135,7 +156,7 @@ describe("while a restore runs, nothing writes", () => {
     await sql("UPDATE backup_runs SET state = 'failed', finished_at = updated_at WHERE id = 'restore-held'");
   });
 
-  test("the API refuses a write with a 503 and a plain message; reads, sign-in and the backup routes go on", async () => {
+  test("the API refuses a write with a 503 and a plain message; reads, sign-in and the backup screen go on", async () => {
     const refused = await A.post("/contacts", { name: "During", email: "during@example.com" }, owner);
     assert.equal(refused.status, 503, JSON.stringify(refused.body));
     assert.equal(refused.body.error.code, "restore.running");
@@ -143,6 +164,7 @@ describe("while a restore runs, nothing writes", () => {
     assert.equal((await A.get("/contacts", owner)).status, 200);
     assert.equal((await A.post("/login", { email: "owner@example.com", password: "owner-password-1" })).status, 200);
     assert.equal((await A.get("/backups", owner)).status, 200);
+    assert.equal((await A.post("/backups/settings", { includeFiles: false }, owner)).status, 503);
     assert.ok(!(await rows("contacts")).some((r) => r.email === "during@example.com"));
   });
 

@@ -159,4 +159,17 @@ describe("one failed step never ends a ticket's Workflow (issue #427, F-08)", ()
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     await until("approvalDecided", async () => (await logOf(name)).filter((w) => w === "decided approved").length === 2);
   });
+
+  test("with more pending tickets than one sweep looks at, a stopped one is still found by a later sweep", async () => {
+    for (let i = 0; i < 26; i++) await act(name, "ask");
+    const { approvalId } = await act(name, "ask");
+    await until("the ticket's Workflow", async () => ["waiting", "running"].includes((await k.get(`/test/tickets/${approvalId}/status`)).body.status));
+    assert.equal((await k.post(`/test/tickets/${approvalId}/terminate`, {})).status, 200);
+    await until("the Workflow to end", async () => (await k.get(`/test/tickets/${approvalId}/status`)).body.status === "terminated");
+    // At least 27 wait, so it takes two sweeps of 25 at most (one every 10 minutes).
+    const later = Date.now() + 10 * 60_000;
+    const found: string[] = [];
+    for (let turn = 0; turn < 2; turn++) found.push(...((await k.post("/test/tickets/sweep", { now: later + turn * 10 * 60_000 })).body.restarted as string[]));
+    assert.ok(found.includes(approvalId), JSON.stringify(found));
+  });
 });

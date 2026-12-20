@@ -851,13 +851,16 @@ type Cursor = {
   // Issue #427: the backup's rows the scratch database left out (a parent
   // missing, a key twice), for the report.
   leftOut?: LeftOut;
-  // Issue #427: a restore over this workspace: the send approvals active
-  // and the pages live here before it (read before anything was removed).
-  // A backup's approval not active then is loaded withdrawn, and its page
-  // not live then is not put back (`stopped` counts and lists them).
+  // Issue #427: a restore over this workspace: what was stopped here after
+  // the backup was made, read before anything was removed: the send
+  // approvals here that are no longer active (`ended`) and the pages taken
+  // down (`down`, from the plugin log, and not live again). A backup's
+  // approval active in it and ended here is loaded withdrawn, and its page
+  // taken down here is not put back (`stopped` counts and lists them); an
+  // approval or a page this workspace never had is loaded as it is.
   // `asItWas`: the backup is the safety backup of an unfinished restore
   // over this workspace, which undoes it: loaded as it is.
-  before?: { active: string[]; live: string[] };
+  before?: Before;
   // Issue #427: a read back of the workspace in progress (readBackStep),
   // and the failed steps since the last one that ended well.
   rb?: { i: number; after: number; out: Tallies };
@@ -868,6 +871,21 @@ type Cursor = {
 // What a restore over this workspace keeps stopped: counts, and the first
 // STOPPED_LISTED of each.
 type Stopped = { approvals: number; pages: number; approvalIds: string[]; paths: string[] };
+type Before = { ended: string[]; down: string[] };
+// At most this many of each are kept in the cursor (newest first).
+const BEFORE_MAX = 2000;
+
+// Issue #427: what was stopped here after a backup made at `since`.
+async function stoppedSince(db: D1Database, since: string): Promise<Before> {
+  const ended = (await db.prepare("SELECT id FROM item_approvals WHERE state <> 'active' AND approved_at IS NOT NULL AND (ended_at IS NULL OR ended_at >= ?) ORDER BY ended_at DESC LIMIT ?").bind(since, BEFORE_MAX).all<{ id: string }>()).results.map((r) => r.id);
+  const down = (
+    await db
+      .prepare("SELECT DISTINCT json_extract(l.data, '$.path') AS path FROM plugin_log l WHERE l.kind = 'page.unpublished' AND l.at >= ? AND NOT EXISTS (SELECT 1 FROM published_pages p WHERE p.path = json_extract(l.data, '$.path')) LIMIT ?")
+      .bind(since, BEFORE_MAX)
+      .all<{ path: string | null }>()
+  ).results.flatMap((r) => (typeof r.path === "string" ? [r.path] : []));
+  return { ended, down };
+}
 const STOPPED_LISTED = 20;
 const STOPPED_REASON = "Stopped here after the backup was made, so the restore did not make it active again. Ask again if it is still needed.";
 type RunRow = {
@@ -1818,7 +1836,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
       }
     }
     // Issue #427: what a restore over this workspace would keep stopped.
-    if (!selfCheck) await stoppedHere(w, plain);
+    if (!selfCheck) await stoppedHere(w, m, plain);
     w.cursor.i++;
     await save(w);
   }
@@ -1921,31 +1939,32 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   });
 }
 
-// Issue #427 (dry run): the backup's send approvals that are active in it
-// and not active here, and its pages that are not live here, counted into
-// the cursor (`stopped`) part by part: a restore over this workspace loads
-// them withdrawn and down (keepStopped).
-async function stoppedHere(w: Work, plain: Uint8Array): Promise<void> {
+// Issue #427 (dry run): the backup's send approvals active in it and ended
+// here after it was made, and its pages taken down here after it, counted
+// into the cursor (`stopped`) part by part: a restore over this workspace
+// loads them withdrawn and down (keepStopped).
+async function stoppedHere(w: Work, m: BackupManifest, plain: Uint8Array): Promise<void> {
   const db = await database(w.env);
+  const before = (w.cursor.before ??= await stoppedSince(db, m.createdAt));
+  const ended = new Set(before.ended);
+  const down = new Set(before.down);
   const st = (w.cursor.stopped ??= { approvals: 0, pages: 0, approvalIds: [], paths: [] });
   for (const { header, body } of readRecords(plain)) {
     if (header.t !== "rows" || (header.s !== "d1:item_approvals" && header.s !== "d1:published_pages")) continue;
     const rows = jsonBody<Cell[][]>(body);
-    const pages = header.s === "d1:published_pages";
-    const keys = pages ? rows.map((r) => String(valueOf(r[header.cols.indexOf("path")]))) : rows.filter((r) => valueOf(r[header.cols.indexOf("state")]) === "active").map((r) => String(valueOf(r[header.cols.indexOf("id")])));
-    for (let i = 0; i < keys.length; i += 100) {
-      const chunk = keys.slice(i, i + 100);
-      const sql = pages ? `SELECT path AS k FROM published_pages WHERE path IN (${chunk.map(() => "?").join(", ")})` : `SELECT id AS k FROM item_approvals WHERE state = 'active' AND id IN (${chunk.map(() => "?").join(", ")})`;
-      const here = new Set((await db.prepare(sql).bind(...chunk).all<{ k: string }>()).results.map((r) => r.k));
-      for (const k of chunk) {
-        if (here.has(k)) continue;
-        if (pages) {
-          st.pages++;
-          if (st.paths.length < STOPPED_LISTED) st.paths.push(k);
-        } else {
-          st.approvals++;
-          if (st.approvalIds.length < STOPPED_LISTED) st.approvalIds.push(k);
-        }
+    if (header.s === "d1:published_pages") {
+      for (const r of rows) {
+        const path = String(valueOf(r[header.cols.indexOf("path")]));
+        if (!down.has(path)) continue;
+        st.pages++;
+        if (st.paths.length < STOPPED_LISTED) st.paths.push(path);
+      }
+    } else {
+      for (const r of rows) {
+        const id = String(valueOf(r[header.cols.indexOf("id")]));
+        if (valueOf(r[header.cols.indexOf("state")]) !== "active" || !ended.has(id)) continue;
+        st.approvals++;
+        if (st.approvalIds.length < STOPPED_LISTED) st.approvalIds.push(id);
       }
     }
   }
@@ -2459,11 +2478,8 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
   while (c.stage === "empty" && Date.now() < w.deadline) {
     if (c.i === 0) {
       // Issue #427: what is active and live here, before anything goes.
-      if (!c.asItWas && !c.before) {
-        const active = (await db.prepare("SELECT id FROM item_approvals WHERE state = 'active'").all<{ id: string }>()).results.map((r) => r.id);
-        const live = (await db.prepare("SELECT path FROM published_pages").all<{ path: string }>()).results.map((r) => r.path);
-        c.before = { active, live };
-      }
+      // Saved below, before the next pass removes anything.
+      if (!c.asItWas && !c.before) c.before = await stoppedSince(db, m.createdAt);
       const keep = (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
       const names = new Set<string>([
         ...(await db.prepare("SELECT name FROM plugins").all<{ name: string }>()).results.map((r) => r.name),
@@ -2587,27 +2603,27 @@ function noBytes(m: BackupManifest): (fileId: unknown, version: unknown) => bool
 }
 
 // Issue #427: a restore over this workspace. A send approval active in the
-// backup and not active here before the restore is loaded withdrawn (its
-// sends and automations stay stopped); a page live in the backup and not
-// live here before is not put back. Both are counted for the report.
-function keepStopped(w: Work, table: string, cols: string[], rows: Cell[][], before: { active: string[]; live: string[] }): Cell[][] {
+// backup and ended here after it was made is loaded withdrawn (its sends
+// and automations stay stopped); a page live in the backup and taken down
+// here after it is not put back. Both are counted for the report.
+function keepStopped(w: Work, table: string, cols: string[], rows: Cell[][], before: Before): Cell[][] {
   const st = (w.cursor.stopped ??= { approvals: 0, pages: 0, approvalIds: [], paths: [] });
   if (table === "item_approvals") {
-    const [id, state, reason, ended] = ["id", "state", "reason", "ended_at"].map((c) => cols.indexOf(c));
-    const active = new Set(before.active);
+    const [id, state, reason, endedAt] = ["id", "state", "reason", "ended_at"].map((c) => cols.indexOf(c));
+    const ended = new Set(before.ended);
     const at = new Date().toISOString();
     return rows.map((r) => {
-      if (r[state] !== "active" || active.has(r[id] as string)) return r;
+      if (r[state] !== "active" || !ended.has(r[id] as string)) return r;
       st.approvals++;
       if (st.approvalIds.length < STOPPED_LISTED) st.approvalIds.push(String(r[id]));
-      return r.map((c, i) => (i === state ? "withdrawn" : i === reason ? STOPPED_REASON : i === ended ? at : c)) as Cell[];
+      return r.map((c, i) => (i === state ? "withdrawn" : i === reason ? STOPPED_REASON : i === endedAt ? at : c)) as Cell[];
     });
   }
   if (table === "published_pages") {
     const path = cols.indexOf("path");
-    const live = new Set(before.live);
+    const down = new Set(before.down);
     return rows.filter((r) => {
-      if (live.has(r[path] as string)) return true;
+      if (!down.has(r[path] as string)) return true;
       st.pages++;
       if (st.paths.length < STOPPED_LISTED) st.paths.push(String(r[path]));
       return false;

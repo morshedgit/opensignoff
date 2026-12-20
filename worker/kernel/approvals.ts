@@ -458,11 +458,20 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
 
   // Issue #427: pending tickets asked for before `before`, oldest first, for
   // the sweep that starts their Workflow again when it is not running.
-  pendingBefore(before: string, limit: number): { id: string; expiresAt: string }[] {
-    return this.ctx.storage.sql
-      .exec<{ id: string; expires_at: string }>("SELECT id, expires_at FROM approvals WHERE state = 'pending' AND created_at < ? ORDER BY created_at, id LIMIT ?", before, limit)
-      .toArray()
-      .map((r) => ({ id: r.id, expiresAt: r.expires_at }));
+  // `turn` picks which `limit` of them, in turn, so every one is looked at
+  // over enough sweeps however many wait.
+  pendingBefore(before: string, limit: number, turn = 0): { id: string; expiresAt: string }[] {
+    const sql = this.ctx.storage.sql;
+    const n = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE state = 'pending' AND created_at < ?", before).one().n;
+    if (n === 0) return [];
+    const from = n <= limit ? 0 : (turn * limit) % n;
+    const page = (offset: number, count: number) =>
+      sql
+        .exec<{ id: string; expires_at: string }>("SELECT id, expires_at FROM approvals WHERE state = 'pending' AND created_at < ? ORDER BY created_at, id LIMIT ? OFFSET ?", before, count, offset)
+        .toArray()
+        .map((r) => ({ id: r.id, expiresAt: r.expires_at }));
+    const first = page(from, limit);
+    return first.length < limit && from > 0 ? [...first, ...page(0, Math.min(limit - first.length, from))] : first;
   }
 
   // One pending ticket the kernel closes: the item it asks to approve was
