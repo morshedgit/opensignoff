@@ -315,6 +315,13 @@ export const THANKS_HEADERS = {
 
 const thanks = (path: string | null) => (path ? new Response(null, { status: 303, headers: { location: path, "cache-control": "no-store" } }) : new Response(THANKS_HTML, { headers: THANKS_HEADERS }));
 
+// Issue #428 (F-03): the typed name goes into emails a business sends (a
+// thank-you to the typed address), so a name that holds a web address or a
+// host name is refused: a form must not carry someone's link to whatever
+// address they type. "://", "www." or a letter or digit, a dot and two
+// letters (example.com, evil.example/login).
+export const linkInName = (name: string): boolean => /:\/\/|www\./i.test(name) || /[\p{L}\p{N}]\.\p{L}{2,}/u.test(name);
+
 // ---------------------------------------------------------------------------
 // The endpoint
 // ---------------------------------------------------------------------------
@@ -419,6 +426,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   else if (email !== "" && !normalizeEmail(email)) problems.push("Email: fill in a valid email address.");
   const name = (answers.name ?? "").trim();
   if (name.length > 200 || /[\r\n\t]/.test(name)) problems.push("Name: one line of at most 200 characters.");
+  else if (linkInName(name)) problems.push("Name: write your name without a web address.");
   if (problems.length) return refuse("form.invalid", problems.map((p) => `- ${p}\n`).join(""));
   // Issue #323: the post is the root of its own writes. Its form.sent id is
   // minted now, and every event its contact write, timeline entry and keep

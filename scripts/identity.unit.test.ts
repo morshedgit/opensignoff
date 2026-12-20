@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { b64, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
+import { b64, beginAttempt, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_EMAIL_AND_IP, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate, SchemaAheadError, SchemaBehindError, schemaRefusal, SCHEMA_AHEAD_TEXT, SCHEMA_BEHIND_TEXT } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { createMcpToken, mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
@@ -306,7 +306,7 @@ describe("login limit: a refused attempt is not recorded (issue #35)", () => {
     await insertUser(db, { id: "u1", email: "blocked@example.test", role: "staff", password: "staff-password-1" });
     await insertUser(db, { id: "u2", email: "other@example.test", role: "staff", password: "staff-password-2" });
     const office = { ip: "198.51.100.7" };
-    for (let i = 0; i < LOGIN_MAX_PER_EMAIL; i++) assert.equal((await checkLogin(env, { email: "blocked@example.test", password: "wrong" }, office)).ok, false);
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP; i++) assert.equal((await checkLogin(env, { email: "blocked@example.test", password: "wrong" }, office)).ok, false);
     const before = count(db);
     for (let i = 0; i < LOGIN_MAX_PER_IP + 10; i++) {
       const r = await checkLogin(env, { email: "blocked@example.test", password: "wrong" }, office);
@@ -331,9 +331,62 @@ describe("login limit: a refused attempt is not recorded (issue #35)", () => {
     assert.equal(count(db), before, "the refused attempt left no email row");
     // Without the removal each refused attempt would leave an email row, and
     // the email would be blocked by its own limit for everyone.
-    for (let i = 0; i < LOGIN_MAX_PER_EMAIL + 2; i++) assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, ip)).ok === false, true);
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP + 2; i++) assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, ip)).ok === false, true);
     assert.equal(count(db), before, "repeated refusals left no email rows");
     assert.equal((await checkLogin(env, { email: "u1@example.test", password: "staff-password-1" }, { ip: "198.51.100.9" })).ok, true, "and the email is not penalised");
+  });
+});
+
+// Issue #428 (F-04): failures counted per email alone let anyone who knows
+// an Owner's email block their password sign-in. The tight limit is per email
+// and address together; the email alone has a much higher ceiling.
+describe("login limit: per email and address, with a ceiling for the email (issue #428)", () => {
+  const owner = { id: "o1", email: "owner@example.test", role: "owner", password: "owner-password-1" } as const;
+
+  test("negative: failed guesses for an Owner's email from one address do not block the Owner at another", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, owner);
+    const stranger = { ip: "203.0.113.5" };
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP; i++) assert.equal((await checkLogin(env, { email: owner.email, password: "wrong" }, stranger)).ok, false);
+    const blocked = await checkLogin(env, { email: owner.email, password: owner.password }, stranger);
+    assert.equal(!blocked.ok && blocked.status, 429, "the stranger's address is blocked for this email");
+    assert.equal((await checkLogin(env, { email: owner.email, password: owner.password }, { ip: "198.51.100.20" })).ok, true, "the Owner signs in from elsewhere");
+    // One /64 is one address: the stranger's other IPv6 addresses in it count together.
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP; i++) await checkLogin(env, { email: owner.email, password: "wrong" }, { ip: `2001:db8:1:2::${i + 1}` });
+    const same64 = await checkLogin(env, { email: owner.email, password: owner.password }, { ip: "2001:db8:1:2::ff" });
+    assert.equal(!same64.ok && same64.status, 429);
+  });
+
+  test("negative: guesses spread over many addresses stop at the email's ceiling, and a refused pair writes nothing toward it", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, owner);
+    assert.ok(LOGIN_MAX_PER_EMAIL >= 10 * LOGIN_MAX_PER_EMAIL_AND_IP, "much higher than the pair's");
+    // A blocked pair retrying writes no email rows.
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP + 20; i++) await checkLogin(env, { email: owner.email, password: "wrong" }, { ip: "203.0.113.1" });
+    const rows = () => (db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE key LIKE 'email:%'").get() as { n: number }).n;
+    assert.equal(rows(), LOGIN_MAX_PER_EMAIL_AND_IP);
+    let ip = 0;
+    // Each a failed attempt (begun, never succeeded), with no KDF to wait for.
+    while (rows() < LOGIN_MAX_PER_EMAIL) assert.equal((await beginAttempt(env, { email: owner.email, ip: `198.51.100.${++ip}` })).ok, true);
+    const r = await checkLogin(env, { email: owner.email, password: owner.password }, { ip: "192.0.2.77" });
+    assert.equal(!r.ok && r.status, 429, "at the ceiling the email waits, from any address");
+  });
+
+  test("a success clears the pair and the email; with no client address the pair limit still applies", async () => {
+    const db = fakeD1();
+    const env = { DB: db } as any;
+    await database(env);
+    await insertUser(db, owner);
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP - 1; i++) await checkLogin(env, { email: owner.email, password: "wrong" }, { ip: "203.0.113.9" });
+    assert.equal((await checkLogin(env, { email: owner.email, password: owner.password }, { ip: "203.0.113.9" })).ok, true);
+    assert.equal((db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE key LIKE 'email%'").get() as { n: number }).n, 0);
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL_AND_IP; i++) await checkLogin(env, { email: owner.email, password: "wrong" });
+    const r = await checkLogin(env, { email: owner.email, password: owner.password });
+    assert.equal(!r.ok && r.status, 429);
   });
 });
 

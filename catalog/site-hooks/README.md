@@ -51,6 +51,10 @@ A hook can pass values your site sends for the person on with its event, for an 
 - Only a hook called with a key, or from your site's Worker, passes values on: from a browser anyone could put their own link or words in an email sent because of the event. A hook that takes calls without a key and names values to pass on is not ready to take calls until one of the two changes.
 - The values also stay on the contact's timeline with the rest of the answers.
 
+## Contacts already there (1.7)
+
+A call without the hook's key (from a browser) never changes a contact that is already there beyond its tags: it does not fill an empty name or phone, since anyone can make such a call with someone else's address. A call with the key fills an empty name or phone, never a stored one.
+
 ## Starting automations
 - **Each time a hook is sent, through the Automations plugin.** An automation whose trigger is a website hook (`site-hooks.received`, filtered by the hook's trigger name) starts on every submission, under the automation's own rules for running again. A call with a phone number only starts it too, and the kernel sends no email because of it (the event says `emailTyped: false`); the automation's other steps still run.
 - **Through the hook's tags, as an alternative.** An approved automation whose trigger is a tag being added (`crm.contact.tagged`) starts when a hook adds that tag. It fires only when the tag is new to the person: someone who already has the tag does not start it again. Tags are added only when the person typed an email address: a call with a phone number only (or matched by phone) adds no tags, so no tag starts an automation, and changes nothing on a contact it matches by phone, not even an empty name; it still saves a new contact by phone, puts the answers on the timeline and emits `site-hooks.received` with `emailTyped: false`.

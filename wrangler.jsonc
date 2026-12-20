@@ -26,10 +26,8 @@
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "opensignoff-files" }
     // Issue #351: the built-in backup destination (docs/kernel.md section
-    // 34, docs/deploy.md). Off by default; to use it, create a bucket and
-    // uncomment, with the bucket's name. It must be in the same Cloudflare
-    // account: a Worker binding cannot reach another account's bucket.
-    // , { "binding": "BACKUP_BUCKET", "bucket_name": "opensignoff-backups" }
+    // 34) is never committed here: "backupBucket": true in deploy.local.json
+    // adds it to the deploy (issue #428, docs/deploy.md).
   ],
   // Issue #406: OAuth sign-in for MCP clients (worker/kernel/mcp-oauth.ts,
   // docs/mcp.md section 2). @cloudflare/workers-oauth-provider keeps its

@@ -9,6 +9,8 @@
 //                               deploy.local.json; builds and bundles only
 //
 // Steps:
+//   0. A warning when the checkout is not a release tag as tagged
+//      (treeWarning, issue #428).
 //   1. `wrangler whoami --json`; `wrangler login` when not logged in. One
 //      account is used throughout (CLOUDFLARE_ACCOUNT_ID for every child).
 //   2. First run only (deploy.local.json has no appDomain): lists the
@@ -63,9 +65,24 @@ export type SetupIo = {
   // so a host in use is never suggested or taken.
   hostInUse: (host: string) => Promise<boolean>;
   wait: (ms: number) => Promise<void>;
+  // A git command in the repo, captured (issue #428: is this a clean tag?).
+  git: (argv: string[]) => WranglerResult;
   env: Record<string, string | undefined>;
   localPath: string;
 };
+
+// Issue #428: setup deploys whatever is checked out, with no test run, so it
+// warns when that is not a release tag as tagged: HEAD on no tag, or a
+// tracked file changed (untracked files, such as deploy.local.json, do not
+// count). A warning only: a fork or a fix of your own is yours to deploy.
+export function treeWarning(io: Pick<SetupIo, "git">): string | null {
+  const tag = io.git(["describe", "--tags", "--exact-match", "HEAD"]);
+  const changed = io.git(["status", "--porcelain", "--untracked-files=no"]);
+  if (changed.status !== 0) return "Warning: could not check the checkout with git. Setup deploys what is here, untested.";
+  const why = [...(tag.status !== 0 ? ["is not a release tag"] : []), ...(changed.stdout.trim() ? ["has changed files"] : [])];
+  if (!why.length) return null;
+  return `Warning: this checkout ${why.join(" and ")}. Setup deploys what is here without running the tests: only a release tag was tested. To update, back up first (Settings, Backups), then: git fetch --tags && git checkout <newer tag> && npm ci && npm run setup.`;
+}
 
 export class SetupError extends Error {}
 const stop = (message: string): never => {
@@ -251,6 +268,8 @@ export async function setup(io: SetupIo, opts: { dryRun?: boolean } = {}): Promi
   const read = readLocalConfig(io.localPath);
   if (read.problems.length) stop(read.problems.join("\n  "));
   let local: LocalConfig = read.config ?? {};
+  const tree = treeWarning(io);
+  if (tree) io.log(tree);
 
   if (opts.dryRun) {
     if (!local.appDomain) stop(`--dry-run makes no Cloudflare call, so it needs ${LOCAL_CONFIG} with appDomain (such as { "appDomain": "crm.example.com", "publicDomain": "go.example.com" }).`);
@@ -470,6 +489,10 @@ function realIo(): SetupIo {
       }
     },
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    git(argv) {
+      const r = spawnSync("git", argv, { cwd: ROOT, encoding: "utf8", stdio: "pipe" });
+      return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+    },
     env: process.env,
     localPath: join(ROOT, LOCAL_CONFIG),
   };

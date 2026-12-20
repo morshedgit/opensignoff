@@ -30,6 +30,14 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const EVENT_WORDS: Record<string, string> = { "form.sent": "sent a form", "email.clicked": "clicked an email link", "email.opened": "opened an email", "email.delivered": "got an email", "email.bounced": "had an email bounce", "crm.contact.created": "was added as a contact", "crm.contact.tagged": "got a tag", "crm.contact.untagged": "lost a tag", "crm.contact.field_changed": "had a field change" };
 const eventWords = (k: string) => EVENT_WORDS[k] ?? "did " + k.replace(/[._]/g, " ");
 const splitEmails = (s: string) => s.split(/[\s,;]+/).map((e) => e.trim()).filter((e) => e.length > 0);
+// One plugin call may make 500 kernel calls on Cloudflare (docs/loader.md,
+// PLUGIN_LIMITS); past that it fails. Every loop of kernel calls in one
+// action stays under these, with room for the few calls around it (issue
+// #428): the emails looked up one by one, the segments read with their
+// members, and the people shown with their details.
+const MAX_EMAILS = 400;
+const MAX_SEGMENTS = 400;
+const MAX_PEOPLE_SHOWN = 400;
 
 function describeRules(seg: StoredThing): string {
   const parts: string[] = [];
@@ -72,10 +80,10 @@ async function allSegments(ctx: Ctx): Promise<StoredThing[]> {
   for (;;) {
     const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });
     out.push(...page.things);
-    if (!page.next || out.length >= 500) break;
+    if (!page.next || out.length >= MAX_SEGMENTS) break;
     after = page.next;
   }
-  return out;
+  return out.slice(0, MAX_SEGMENTS);
 }
 
 async function getSeg(ctx: Ctx, id: string): Promise<StoredThing> {
@@ -98,7 +106,9 @@ async function findSeg(ctx: Ctx, ref: string): Promise<StoredThing> {
 async function idsFor(ctx: Ctx, emails: string[]) {
   const found: string[] = [];
   const notFound: string[] = [];
-  for (const e of emails.slice(0, 1000)) {
+  const unique = [...new Set(emails.map((e) => e.toLowerCase()))];
+  if (unique.length > MAX_EMAILS) throw new Error(`That is ${unique.length} emails; add at most ${MAX_EMAILS} at a time, then the rest in another go.`);
+  for (const e of unique) {
     const r = await ctx.env.CRM.findContacts({ email: e, limit: 1 });
     if (r.length > 0) found.push(r[0].id);
     else notFound.push(e);
@@ -172,7 +182,7 @@ export default {
     async segmentPeople(input: { id: string }, ctx: Ctx) {
       const seg = await getSeg(ctx, input.id);
       const listed = new Set(strList(seg.data.contactIds));
-      const ids = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x))).slice(0, 500);
+      const ids = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x))).slice(0, MAX_PEOPLE_SHOWN);
       const rows: JsonObject[] = [];
       for (const id of ids) {
         const c = await ctx.env.CRM.getContact(id);

@@ -447,7 +447,7 @@
       "effect": "write",
       "requiresApproval": false,
       "title": "Keep its own things in your store",
-      "consent": "Make, change and delete things of its own kinds in your store. It cannot change what other plugins made. Saving sends and publishes nothing."
+      "consent": "Make, change and delete things of its own kinds in your store. It cannot change what other plugins made. Saving sends and publishes nothing. Includes reading everything in your store, also what other plugins keep there."
     },
     {
       "name": "gate.send",

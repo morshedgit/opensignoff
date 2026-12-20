@@ -645,16 +645,34 @@ route("POST", "/plugins/:name/queries", ANY_ROLE, async (c) => {
   return c.json({ results, contacts }, 200, { "server-timing": serverTiming(parts, cold) });
 });
 
-// A document for one of the app's sandboxed frames: a plugin's View, on its
-// page or below a thing's editor. The CSP runs no script, gives no same-origin access
-// and sends no form; images, styles and fonts load from any address.
+// A document for one of the app's sandboxed frames. The CSP runs no script,
+// gives no same-origin access and sends no form; images, styles and fonts
+// load from any address. Used for an email's own HTML (a flow's frozen
+// email), which is shown as it will go out.
 export const SEALED_FRAME_CSP = "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
-function sealedFrame(document: string): Response {
+// Issue #428 (F-09): a plugin's View (on its page, below a thing's editor, a
+// kind's slot, an approval's samples) is HTML the plugin writes from what it
+// may read, at the moment it is shown. Anything it loads leaves the app: an
+// image address could carry contact data to a host no card names. So it
+// loads images and fonts only from the workspace's files on the app's own
+// origin (`/api/files/`, signed for a View, issue #278), the public file
+// route an email or page links (`<public origin>/_os/m/`, which serves only
+// what an approval made public, so an address there reaches only this
+// Worker) and `data:`, and styles only inline or as `data:`.
+export const viewFrameCsp = (origin: string, pub: string | null): string => {
+  const files = `${origin}/api/files/${pub ? ` ${pub}/_os/m/` : ""} data:`;
+  return `sandbox; default-src 'none'; img-src ${files}; style-src 'unsafe-inline' data:; font-src ${files}; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`;
+};
+// The theme sample (GET /api/theme/sample): the kernel's own HTML from a
+// validated theme, with the theme's fonts from the one font host the app
+// allows (host-dispatch.ts).
+const THEME_SAMPLE_CSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+function sealedFrame(document: string, csp: string): Response {
   return new Response(document, {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",
-      "content-security-policy": SEALED_FRAME_CSP,
+      "content-security-policy": csp,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     },
@@ -690,7 +708,7 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
   // adds ?mode= to the frame's address; only the three known words count.
   const mode = c.req.query("mode");
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
-  return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`);
+  return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`, viewFrameCsp(appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, publicOrigin(c.env)));
 }
 
 // A View that is one of the plugin's display slots (a kind's list.empty or
@@ -879,8 +897,8 @@ route("GET", "/theme/sample", ANY_ROLE, (c) => {
   } catch {
     theme = null;
   }
-  if (!theme) return sealedFrame("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><p>This theme cannot be shown.</p></body></html>");
-  return sealedFrame(themeSample(theme));
+  if (!theme) return sealedFrame("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><p>This theme cannot be shown.</p></body></html>", THEME_SAMPLE_CSP);
+  return sealedFrame(themeSample(theme), THEME_SAMPLE_CSP);
 });
 
 // What the kernel did about a plugin, in plain English (for example an

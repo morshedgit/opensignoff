@@ -15,7 +15,9 @@ import { fakeD1 } from "./fake-d1.ts";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
 
-const CSP = "sandbox; default-src 'none'; img-src * data:; style-src * data: 'unsafe-inline'; font-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+// Issue #428 (F-09): a View loads images and fonts only from the app's own
+// file route and data:, and styles only inline or as data:.
+const CSP = () => `sandbox; default-src 'none'; img-src ${k.url.origin}/api/files/ data:; style-src 'unsafe-inline' data:; font-src ${k.url.origin}/api/files/ data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`;
 const SAVED = `<!DOCTYPE html><html><head><style>p { color: #0a7; }</style></head><body><p>Hello <img src="https://example.com/logo.png"></p></body></html>`;
 
 let k: Started;
@@ -84,7 +86,7 @@ async function getThing(kind: string, id: string) {
 
 const frame = (r: { status: number; headers: Headers }) => {
   assert.equal(r.status, 200);
-  assert.equal(r.headers.get("content-security-policy"), CSP);
+  assert.equal(r.headers.get("content-security-policy"), CSP());
   assert.equal(r.headers.get("content-type"), "text/html; charset=utf-8");
   assert.equal(r.headers.get("x-content-type-options"), "nosniff");
   assert.equal(r.headers.get("referrer-policy"), "no-referrer");
@@ -144,6 +146,25 @@ describe("a thing's main view on its screen", () => {
     assert.match((await A.get("/plugins/letters/views/sample", staff)).body, /No letter/);
     assert.equal((await A.get(`/store/letters.tag/${tagId}/view`, owner)).status, 404);
     assert.equal((await A.get(`/store/letters.letter/no-such-id/view`, owner)).status, 404);
+  });
+
+  // Issue #428 (F-09): the plugin can read contacts and write any image
+  // address into its View; the frame's CSP keeps every load on this Worker,
+  // so no address carries data to a host no card names.
+  test("a View's frame loads nothing from another host: no wildcard and no outside host in its CSP", async () => {
+    for (const path of [`/store/letters.letter/${letterId}/view`, "/plugins/letters/views/sample"]) {
+      const r = await A.get(path, staff);
+      frame(r);
+      const csp = r.headers.get("content-security-policy")!;
+      assert.ok(!csp.includes("*"), csp);
+      assert.ok(!csp.includes("example.com"), csp);
+      for (const d of csp.split(";").map((x) => x.trim()).filter((x) => /^(img|font|style)-src /.test(x))) {
+        for (const src of d.split(/\s+/).slice(1)) assert.ok(src === "data:" || src === "'unsafe-inline'" || src === `${k.url.origin}/api/files/`, `${d}: ${src}`);
+      }
+    }
+    // The HTML still holds the outside image as the plugin wrote it; the
+    // browser does not load it.
+    assert.match((await A.get(`/store/letters.letter/${letterId}/view`, staff)).body, /https:\/\/example\.com\/logo\.png/);
   });
 
   test("get_thing links to the thing's screen when its kind has a detail.view", async () => {

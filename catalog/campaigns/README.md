@@ -4,6 +4,10 @@ Email one segment with one template. Prepare copies the template's subject, HTML
 
 It reads templates from the `templates` plugin (`templates.template`) and segments from the `segments` plugin (`segments.segment`). Its manifest lists both as required (`uses`); it can be installed before them, and works once they are installed too.
 
+## Skipped people and names (5.7)
+
+A person the kernel skips (no marketing consent, unsubscribed, a suppressed address) is not tried again, and once everyone approved was sent or skipped the campaign moves to Sent and shows "Sent to X, skipped Y". A name with a web address or a host name in it (which a visitor could type on a form) is left out of the email, and a subject takes a merged value only when it looks like a name. Long lists stay under the 500 kernel calls one action may make: the recipients list shows the first 400.
+
 ## Permissions
 - `store.write`: keeps campaigns as items in the store and reads the linked templates and segments.
 - `crm.contacts.read`: finds a segment's members and fills merge fields (`{{first_name}}`, `{{name}}`, `{{email}}`) for each person.

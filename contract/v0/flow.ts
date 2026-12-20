@@ -432,16 +432,33 @@ export function stepWords(s: FlowStep<FlowTemplateRef>): string {
 
 export const exitWords = (x: FlowExit): string => `the person ${eventWords(x.event)}${x.thisFlow ? (x.event.startsWith("email.") ? " (an email of this flow)" : " (about this flow)") : ""} [event ${x.event}]`;
 
+// Issue #428 (F-03): a contact's name may be what a visitor typed. A web
+// address or a host name in it ("://", "www.", or a letter or digit, a dot
+// and two letters, such as example.com), the same rule as the public form's.
+export function linkLike(s: string): boolean {
+  return /:\/\/|www\./i.test(s) || /[\p{L}\p{N}]\.\p{L}{2,}/u.test(s);
+}
+// Looks like a person's name: letters, digits, spaces and . ' ’ - , only,
+// and nothing link-like.
+export function nameLike(s: string): boolean {
+  return s.length <= 100 && /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'\u2019-]*$/u.test(s) && !linkLike(s);
+}
+
 // The email as it goes to one person: each placeholder filled with the
 // contact's details (HTML-escaped in the html), or its fallback, or nothing.
+// A contact's values may be what a visitor typed (issue #428): a name with a
+// web address or a host name in it is left out everywhere, and the subject
+// takes a value only when it looks like a name (else its fallback, or
+// nothing).
 export function renderFlowEmail(
   e: FlowEmail,
   contact: { name: string | null; email?: string | null; phone?: string | null; fields?: Readonly<Record<string, FlowValue>> },
 ): FlowEmail {
   const clean = (s: string | null | undefined) => (s ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 200);
-  const name = clean(contact.name).slice(0, 100);
+  const typed = clean(contact.name).slice(0, 100);
+  const name = linkLike(typed) ? "" : typed;
   const first = name.split(" ")[0] ?? "";
-  const fill = (t: string, esc: boolean) =>
+  const fill = (t: string, esc: boolean, subject = false) =>
     t.replace(PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
       let raw = "";
       if (which === "name") raw = name;
@@ -452,8 +469,8 @@ export function renderFlowEmail(
         const fv = contact.fields[which.slice(6)];
         raw = fv === undefined || fv === null ? "" : clean(String(fv));
       }
-      const v = raw || (fallback ?? "").trim();
+      const v = (subject && raw && !nameLike(raw) ? "" : raw) || (fallback ?? "").trim();
       return esc ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v;
     });
-  return { subject: fill(e.subject, false), html: fill(e.html, true), text: fill(e.text, false) };
+  return { subject: fill(e.subject, false, true), html: fill(e.html, true), text: fill(e.text, false) };
 }
