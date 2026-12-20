@@ -680,6 +680,20 @@ describe("approval inbox", () => {
     assert.match(textContent(view), /followUp: wait 24 hours, then run sendThanks/);
   });
 
+  // Issue #428 (F-10): store.write brings store.read, which reads every
+  // plugin's things; its one line on the card says so.
+  test("an install with store.write says it can also read everything in the store", () => {
+    const next = readExampleBundle("event-checkin");
+    const m = JSON.parse(next["manifest.json"]);
+    m.scopes = [...m.scopes.filter((s: string) => !s.startsWith("store.")), "store.write"];
+    next["manifest.json"] = JSON.stringify(m);
+    const items = findAll(bundleView(null, next), (e) => e.attrs.class === "scope").map(textContent);
+    const line = items.find((i) => i.includes("store.write"));
+    assert.ok(line, items.join("\n"));
+    assert.match(line!, /Includes reading everything in your store, also what other plugins keep there\./);
+    assert.ok(!items.some((i) => i.includes("store.read")), "the implied read is folded into the write's line");
+  });
+
   test("an invalid bundle is flagged", () => {
     const next = readExampleBundle("event-checkin");
     next["schema.sql"] = "CREATE TABLE x (y);";

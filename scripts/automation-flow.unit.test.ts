@@ -196,6 +196,29 @@ describe("the flow checks", () => {
     assert.equal(renderFlowEmail(mail("x"), { name: null }).text, "Hi there, x");
   });
 
+  // Issue #428 (F-03): a contact's name may be what a visitor typed on a
+  // public form. A link in it never rides in the email; a subject takes only
+  // a value that looks like a name.
+  test("a name holding a web address or a host name is left out; the subject takes only name-like values", () => {
+    const e = { subject: "Thanks, {{first_name|friend}} ({{field.shop.note|}})", html: "<p>Hi {{name|there}}</p>", text: "Hi {{name|there}}" };
+    for (const name of ["https://evil.example/login", "www.evil.example", "visit evil.example now", "Ann evil.example"]) {
+      const r = renderFlowEmail(e, { name });
+      assert.equal(r.subject, "Thanks, friend ()", name);
+      assert.equal(r.text, "Hi there", name);
+      assert.equal(r.html, "<p>Hi there</p>", name);
+    }
+    for (const name of ["Ann O'Brien", "Zoë Ågren-Lund", "J.R.R. Tolkien", "Анна Петрова", "李 小龙", "J.Smith", "A.Khan", "Mohd.Ali", "Mary St.Clair", "Dr.Ann Lee"]) {
+      const r = renderFlowEmail(e, { name, fields: { "shop.note": "VIP" } });
+      assert.equal(r.subject, `Thanks, ${name.split(" ")[0]} (VIP)`, name);
+      assert.equal(r.text, `Hi ${name}`, name);
+    }
+    // A field in a subject only when it looks like a name; in the text as it is.
+    const odd = renderFlowEmail({ subject: "Re: {{field.shop.note|your order}}", html: "", text: "{{field.shop.note}}" }, { name: null, fields: { "shop.note": "see evil.example/x" } });
+    assert.equal(odd.subject, "Re: your order");
+    assert.equal(odd.text, "see evil.example/x");
+    assert.equal(renderFlowEmail({ subject: "{{name}}", html: "", text: "" }, { name: "Ann <b>Lee</b>" }).subject, "", "not name-like: no fallback, nothing");
+  });
+
   test("tag steps, compound conditions, core fields, range ops, reentry and extended placeholders", async () => {
     const f: Flow = {
       reentry: "once",

@@ -224,7 +224,9 @@ describe("auth: the MCP endpoint needs a workspace user's token", () => {
 // ---------------------------------------------------------------------------
 
 const OWNER_ONLY = ["request_install", "request_upgrade", "rollback_plugin", "request_uninstall", "get_plugin_log"];
-const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval", "upload_file"];
+// Issue #428 (F-17): with the tools that change the store, ask for a send
+// and take a page down, none of which waits for a sign-off.
+const NOT_STAFF = ["preview_plugin", "preview_call_action", "request_approval", "upload_file", "save_thing", "delete_thing", "request_send_approval", "unpublish_page"];
 
 describe("roles: tools act as the token's user", () => {
   test("an owner lists every tool; staff do not see Owner-only or Marketer tools", async () => {
@@ -246,6 +248,10 @@ describe("roles: tools act as the token's user", () => {
     await fails(c, "get_plugin_log", { plugin: "event-checkin" }, "auth.forbidden");
     await fails(c, "preview_plugin", { bundle: exampleBundle() }, "auth.forbidden");
     await fails(c, "request_approval", { title: "x", items: [{ kind: "text", label: "a", text: "b" }], approver: { email: "owner@example.test" } }, "auth.forbidden");
+    await fails(c, "save_thing", { kind: "nobody.note", name: "x", data: {} }, "auth.forbidden");
+    await fails(c, "delete_thing", { kind: "nobody.note", id: "x" }, "auth.forbidden");
+    await fails(c, "request_send_approval", { id: "x" }, "auth.forbidden");
+    await fails(c, "unpublish_page", { path: "/x" }, "auth.forbidden");
     assert.equal((await allTickets()).length, before, "no ticket was created");
   });
 

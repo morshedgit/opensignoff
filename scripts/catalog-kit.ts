@@ -7,6 +7,7 @@
 // kernel API as any plugin: it may use nothing a generated plugin couldn't.
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
@@ -87,4 +88,62 @@ export async function catalogTestKernel(name: string, opts: { timeScale?: number
       await t.stop();
     },
   };
+}
+
+// Issue #428 (F-13): a plugin call may make 500 kernel calls on Cloudflare
+// (PLUGIN_LIMITS.subRequests), and local workerd does not enforce it, so a
+// test runs one action of a catalog plugin's worker.ts in plain Node against
+// this context: each binding method is a fake the test gives, every call to
+// one is counted, and the 501st throws, as Cloudflare would fail the call.
+// ctx.sql is node:sqlite with the plugin's migrations applied. The worker is
+// loaded with loadCatalogWorker (a dynamic import, so the type check of the
+// tests does not pull in the worker's own types).
+export const KERNEL_CALLS_PER_PLUGIN_CALL = 500;
+type Fakes = Record<string, Record<string, (...args: any[]) => unknown>>;
+export function countingCtx(name: string, fakes: Fakes, limit = KERNEL_CALLS_PER_PLUGIN_CALL) {
+  let calls = 0;
+  const db = new DatabaseSync(":memory:");
+  const bundle = catalogBundle(name);
+  for (const file of Object.keys(bundle).filter((f) => f.startsWith("migrations/")).sort()) db.exec(bundle[file]);
+  const rows = (query: string, args: unknown[]) => {
+    const st = db.prepare(query);
+    return st.columns().length > 0 ? (st.all(...(args as never[])) as Record<string, unknown>[]) : (st.run(...(args as never[])), []);
+  };
+  const sql = {
+    exec(query: string, ...args: unknown[]) {
+      const out = rows(query, args);
+      return {
+        toArray: () => out,
+        one: () => {
+          if (out.length !== 1) throw new Error(`expected one row, got ${out.length}`);
+          return out[0];
+        },
+        [Symbol.iterator]: () => out[Symbol.iterator](),
+      };
+    },
+  };
+  const env: Record<string, unknown> = {};
+  for (const [binding, methods] of Object.entries(fakes)) {
+    env[binding] = new Proxy(
+      {},
+      {
+        get(_t, method) {
+          if (method === "then" || typeof method !== "string") return undefined;
+          const fn = methods[method];
+          if (!fn) throw new Error(`${binding}.${method} has no fake in this test`);
+          return async (...args: unknown[]) => {
+            calls++;
+            if (calls > limit) throw new Error(`more than ${limit} kernel calls in one plugin call`);
+            return fn(...args);
+          };
+        },
+      },
+    );
+  }
+  return { ctx: { env, sql } as any, calls: () => calls, reset: () => void (calls = 0), db };
+}
+
+export async function loadCatalogWorker(name: string): Promise<{ actions: Record<string, (input: any, ctx: any) => Promise<any>> }> {
+  const url = new URL(`../${CATALOG_DIR}/${name}/worker.ts`, import.meta.url).href;
+  return (await import(url)).default;
 }

@@ -304,6 +304,23 @@ describe("site-hooks: a call without a key", () => {
     assert.equal(await runs(), calls + 1, "only the call with a fresh token reached the hook");
   });
 
+  // Issue #428 (F-03): anyone can make this call with someone else's address,
+  // so it never fills a detail of a contact already there; a key call does.
+  test("negative: it never fills an empty name or phone of a contact already there; a call with the key does", async () => {
+    const known = await t.saveContact({ email: "known.empty@example.com" });
+    const before = (await t.contact(known)).contact;
+    const r = await browser("/tool-signup", { email: "known.empty@example.com", name: "https://evil.example.com/login", phone: "+12025550191" });
+    assert.equal(r.status, 200, r.text);
+    const after = (await t.contact(known)).contact;
+    assert.equal(after.name, before.name);
+    assert.equal(after.phone, before.phone);
+    const k = await keyed("/download-request", { your_email: "known.empty@example.com", name: "Kay Example", tel: "+12025550192" });
+    assert.equal(k.status, 200, k.text);
+    const filled = (await t.contact(known)).contact;
+    assert.equal(filled.name?.text ?? filled.name, "Kay Example");
+    assert.equal(filled.phone, "+12025550192");
+  });
+
   test("negative: a hook that takes keys only refuses it, and so does a website the hook does not list", async () => {
     const before = (await contactByEmail("blocked@example.com")).length;
     const r = await browser("/download-request", { your_email: "blocked@example.com" });

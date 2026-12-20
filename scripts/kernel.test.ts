@@ -562,6 +562,27 @@ describe("roles: every route declares who may call it", () => {
     }
   });
 
+  // Issue #428 (F-17): every access list, not only the Owner's: a role not on
+  // a route's list is refused before the handler runs.
+  test("negative: every route with an access list answers 403 to each role not on it", async () => {
+    const ALL = ["owner", "marketer", "staff"];
+    const limited = routes.filter((r) => Array.isArray(r.access) && ALL.some((role) => !r.access.includes(role)));
+    const sessions = { owner, marketer, staff } as Record<string, typeof owner>;
+    for (const r of routes) if (Array.isArray(r.access)) for (const role of r.access) assert.ok(ALL.includes(role), `${r.method} ${r.path}: unknown role ${role}`);
+    const ownerMarketer = limited.filter((r) => r.access.length === 2 && r.access.includes("owner") && r.access.includes("marketer")).map((r) => `${r.method} ${r.path}`);
+    for (const known of ["POST /pages/unpublish", "POST /store/:kind", "POST /store/:kind/:id", "POST /store/:kind/:id/delete"]) assert.ok(ownerMarketer.includes(known), `${known} is for Owners and Marketers: ${ownerMarketer.join(", ")}`);
+    let checked = 0;
+    for (const r of limited) {
+      for (const role of ALL.filter((x) => !r.access.includes(x))) {
+        const res = await A.call(r.method, concrete(r.path), { session: sessions[role], body: {} });
+        assert.equal(res.status, 403, `${r.method} ${r.path} as ${role}: ${JSON.stringify(res.body)}`);
+        assert.equal(res.body.error.code, "auth.forbidden", `${r.method} ${r.path} as ${role}`);
+        checked++;
+      }
+    }
+    assert.ok(checked > limited.length, "Staff, at least, is refused on every list");
+  });
+
   test("an unknown /api route is 404", async () => {
     const r = await A.get("/nothing-here", owner);
     assert.equal(r.status, 404);

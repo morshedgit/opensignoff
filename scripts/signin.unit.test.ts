@@ -6,7 +6,7 @@
 // routes and the redirects in a Worker.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { acceptInvite, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, ipGroup, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
+import { acceptInvite, beginAttempt, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, ipGroup, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
 import { createMcpGrant, createMcpToken, mcpTokenUser, tokenRowUser } from "../worker/kernel/mcp-tokens.ts";
 import { listNotifications } from "../worker/kernel/team.ts";
 import {
@@ -401,6 +401,25 @@ describe("sign-in providers: the flow's checks", () => {
 });
 
 describe("sign-in providers: the password switch and recovery", () => {
+  // Issue #428 (F-04): anyone can fail password sign-ins for the Owner's
+  // email; that must not block the recovery. The token is checked first,
+  // under the client address's limit only.
+  test("recovery works while the Owner's email is blocked by failed sign-ins; wrong tokens are limited per address", async () => {
+    for (let i = 0; i < LOGIN_MAX_PER_EMAIL; i++) assert.equal((await beginAttempt(env, { email: "owner@example.com", ip: `198.51.100.${(i % 250) + 1}` })).ok, true);
+    const blocked = await checkLogin(env, { email: "owner@example.com", password: "owner password 1" }, { ip: "192.0.2.10" });
+    assert.ok(!blocked.ok && blocked.status === 429, "the email is at its ceiling");
+    const r = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 22" }, { request: APP, ip: "192.0.2.10" });
+    assert.ok(r.ok && "user" in r && r.user.id === owner.id, JSON.stringify(r));
+    // Guessing the token: limited per address, before the token is checked.
+    const guesser = { request: APP, ip: "203.0.113.66" };
+    for (let i = 0; i < LOGIN_MAX_PER_IP; i++) {
+      const w = await recover(env, { token: `guess-${i}`, email: "owner@example.com", password: "a new password 22" }, guesser);
+      assert.ok(!w.ok && w.code === "setup.token", JSON.stringify(w));
+    }
+    const late = await recover(env, { token: SETUP, email: "owner@example.com", password: "a new password 23" }, guesser);
+    assert.ok(!late.ok && late.status === 429, "even the right token waits at that address");
+  });
+
   test("password sign-in can be turned off only when every Owner has a link, and the guards hold after", async () => {
     await oidc();
     await assert.rejects(setPasswords(env, owner, false), /Every Owner needs a linked sign-in provider/);

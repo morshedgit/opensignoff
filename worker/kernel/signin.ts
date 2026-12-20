@@ -944,7 +944,11 @@ export async function recover(
 ): Promise<{ ok: true; user: User } | { ok: true; url: string; cookie: string } | Refused> {
   if (!env.SETUP_TOKEN) return refuse(503, "setup.unavailable", "Setup is not configured on this server.");
   const email = normalizeEmail(input.email);
-  const attempt = await beginAttempt(env, { ip: from.ip, email });
+  // Issue #428: only the client address counts before the token is checked,
+  // so guesses at the token are limited, while failed password sign-ins for
+  // the Owner's email (anyone can send those) never block the recovery. The
+  // token is the stronger secret: once it matches, no email limit applies.
+  const attempt = await beginAttempt(env, { ip: from.ip });
   if (!attempt.ok) return attempt;
   if (typeof input.token !== "string" || !(await sameSecret(input.token, env.SETUP_TOKEN))) return refuse(403, "setup.token", "The setup token is not valid.");
   if (!email) return refuse(400, "input.invalid", "A valid email is required.");

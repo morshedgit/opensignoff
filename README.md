@@ -20,7 +20,7 @@ git clone --branch vX.Y.Z https://github.com/morshedgit/opensignoff.git
 cd opensignoff && npm ci && npm run setup
 ```
 
-The first run asks a few questions, each with a default that Enter accepts: the hosts (`crm.example.com` for the app, `go.example.com` for public pages), the Worker name (`example-crm`), whether to send email through Cloudflare Email Service, and a vault key (paste the old one when moving from another install). It shows `SETUP_TOKEN` and `VAULT_KEY` once to save, then deploys and prints the address. To update: `git fetch --tags && git checkout <newer tag>`, then `npm run setup` again. Details: [docs/deploy.md](docs/deploy.md).
+The first run asks a few questions, each with a default that Enter accepts: the hosts (`crm.example.com` for the app, `go.example.com` for public pages), the Worker name (`example-crm`), whether to send email through Cloudflare Email Service, and a vault key (paste the old one when moving from another install). It shows `SETUP_TOKEN` and `VAULT_KEY` once to save, then deploys and prints the address. To update: back up first (Settings, Backups), then `git fetch --tags && git checkout <newer tag> && npm ci && npm run setup`. An older tag does not run on a database a newer one has moved on (every request answers 503), so going back means restoring that backup. Setup warns when the checkout is not a release tag as tagged. Details: [docs/deploy.md](docs/deploy.md).
 
 ## License
 

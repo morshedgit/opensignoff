@@ -32,7 +32,7 @@ type Fake = {
 // Worker yet), or "error" (the list fails some other way). `workers`: the
 // account's Worker names, or "error". The pause to save the secrets answers
 // itself.
-function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdomain?: string | null; secrets?: string[] | "absent" | "error"; answers?: string[]; r2?: ApiAnswer; accounts?: number; inUse?: string[]; workers?: string[] | "error"; noTotalPages?: boolean } = {}): Fake {
+function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdomain?: string | null; secrets?: string[] | "absent" | "error"; answers?: string[]; r2?: ApiAnswer; accounts?: number; inUse?: string[]; workers?: string[] | "error"; noTotalPages?: boolean; tree?: { tag?: boolean; changed?: string; broken?: boolean } } = {}): Fake {
   const path = join(dir, `deploy-${n++}.local.json`);
   if (o.file !== undefined) writeFileSync(path, JSON.stringify(o.file));
   const calls: string[][] = [];
@@ -101,6 +101,13 @@ function fake(o: { file?: unknown; loggedIn?: boolean; zones?: string[]; subdoma
     },
     hostInUse: async (h) => (o.inUse ?? []).includes(h),
     wait: async () => {},
+    // A clean release tag unless `tree` says otherwise.
+    git(argv) {
+      if (o.tree?.broken) return { status: 128, stdout: "", stderr: "fatal: not a git repository" };
+      if (argv[0] === "describe") return o.tree?.tag === false ? { status: 128, stdout: "", stderr: "fatal: no tag exactly matches" } : { status: 0, stdout: "v1.0.0\n", stderr: "" };
+      if (argv[0] === "status") return { status: 0, stdout: o.tree?.changed ?? "", stderr: "" };
+      throw new Error(`unexpected git ${argv.join(" ")}`);
+    },
     env: {},
     localPath: path,
   };
@@ -274,6 +281,30 @@ describe("npm run setup, re-run", () => {
       assert.equal((f.deploys[0] as { newWorker: boolean }).newWorker, "instance" in file, "a file with hosts and no instance stays opensignoff");
       assert.ok(f.logs.some((l) => /kept/.test(l)));
       assert.ok(f.logs.some((l) => l.includes("If you have not created the first Owner yet: https://crm.example.com/#/setup")), "the setup link on every run");
+    }
+  });
+
+  // Issue #428: setup deploys untested, so a checkout that is not a release
+  // tag as tagged gets a warning (and still deploys); a clean tag gets none.
+  test("warns when the checkout is not a clean release tag, and says to back up and run npm ci; a clean tag gets no warning", async () => {
+    const file = { appDomain: "crm.example.com", publicDomain: "go.example.com" };
+    const warned = (f: Fake) => f.logs.filter((l) => l.startsWith("Warning:"));
+    const clean = fake({ file, secrets: ["SETUP_TOKEN", "VAULT_KEY"] });
+    await setup(clean.io);
+    assert.deepEqual(warned(clean), []);
+    for (const [tree, words] of [
+      [{ tag: false }, /is not a release tag\./],
+      [{ changed: " M worker/kernel/api.ts\n" }, /has changed files\./],
+      [{ tag: false, changed: " M package.json\n" }, /is not a release tag and has changed files\./],
+      [{ broken: true }, /could not check the checkout/],
+    ] as const) {
+      const f = fake({ file, secrets: ["SETUP_TOKEN", "VAULT_KEY"], tree });
+      await setup(f.io);
+      const w = warned(f);
+      assert.equal(w.length, 1, JSON.stringify(f.logs));
+      assert.match(w[0], words);
+      if (!("broken" in tree)) assert.match(w[0], /back up first \(Settings, Backups\), then: git fetch --tags && git checkout <newer tag> && npm ci && npm run setup/);
+      assert.equal(f.deploys.length, 1, "a warning only");
     }
   });
 

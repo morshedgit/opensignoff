@@ -21,6 +21,12 @@
 // address; a text value is never made a link. A value the event did not
 // carry, with no fallback, holds the email as a missing detail does. The ask
 // refuses a name the event does not declare.
+// 1.2 (issue 428): a contact's name, email and phone may be what a visitor
+// typed on a public form, so they are treated like an event's text: never
+// made a link in the HTML made from the text, a name with a web address or a
+// host name in it is left out, and a subject takes them only when they look
+// like a name, and an event's value only when it holds no web address (else
+// its fallback, or nothing).
 import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger, EventValueType } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "crm.fields.write" | "forms.read" | "events.subscribe";
@@ -36,6 +42,16 @@ const MERGE = /\{\{\s*((?:event\.)?[A-Za-z_][A-Za-z0-9_-]*)\s*(?:\|([^}]*))?\}\}
 const EVENT_PREFIX = "event.";
 const FIELDS = ["first_name", "name", "email", "phone", "link", "code", "details"];
 const OWN_FIELDS = ["link", "code", "details"];
+// The contact's own values, which a visitor may have typed (issue 428).
+const TYPED = new Set(["first_name", "name", "email", "phone"]);
+// Looks like a person's name: letters, digits, spaces and . ' ’ - , only,
+// and no host name in it (a letter or digit, a dot, then two lower-case
+// letters; the same rule as contract/v0/flow.ts linkLike, kept identical).
+const NAME_CHARS = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'\u2019-]*$/u;
+const HOST_LIKE = /[\p{L}\p{N}]\.\p{Ll}{2,}/u;
+// A web address or a host name: "://", "www.", or a host such as example.com.
+const linkLike = (s: string): boolean => /:\/\/|www\./i.test(s) || HOST_LIKE.test(s);
+const nameLike = (s: string): boolean => s.length <= 100 && NAME_CHARS.test(s) && !linkLike(s);
 
 function plain(v: unknown): unknown {
   if (v && typeof v === "object" && !Array.isArray(v)) {
@@ -117,11 +133,22 @@ function unknownFields(e: Email, triggered: boolean): string[] {
 // Fills in one text; `missing` collects fields used with no value and no
 // fallback. In HTML, an event value at the start of a link's address must be
 // a web address (else it is missing), and one inside an address is encoded.
-// `hold`, when given, replaces each event value of type text with a marker
-// (for htmlFromText, so a visitor's words never become a link).
-function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Set<string>, hold?: string[]): string {
+// `hold`, when given, replaces each event value of type text and each of the
+// contact's own values with a marker (for htmlFromText, so a visitor's words
+// never become a link). In a subject (`subject`), a contact's typed detail
+// that does not look like a name, or an event value with a web address in
+// it, gives way to its fallback, or to nothing (issue 428).
+function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Set<string>, hold?: string[], subject = false): string {
   return s.replace(MERGE, (_m, k: string, fb: string | undefined, at: number) => {
     const fallback = (fb ?? "").trim();
+    if (subject) {
+      // A contact's typed details only when they look like a name; an
+      // event's value (whoever caused the event typed it) when it holds no
+      // web address or host name. The owner's own details are kept.
+      const fromEvent = k.startsWith(EVENT_PREFIX);
+      const raw = fromEvent ? (ev.values[k.slice(EVENT_PREFIX.length)] ?? "").trim() : (p[k] ?? "").trim();
+      if (raw && (fromEvent ? linkLike(raw) : TYPED.has(k) && !nameLike(raw))) return fallback;
+    }
     if (k.startsWith(EVENT_PREFIX)) {
       const name = k.slice(EVENT_PREFIX.length);
       let val = (ev.values[name] ?? "").trim() || fallback;
@@ -139,8 +166,13 @@ function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Se
       }
       return html ? esc(val) : val;
     }
-    const val = (p[k] ?? "").trim() || fallback;
+    const own = (p[k] ?? "").trim();
+    const val = own || fallback;
     if (!val) missing.add(k);
+    if (hold && own && TYPED.has(k)) {
+      hold.push(val);
+      return `\uE000${hold.length - 1}\uE001`;
+    }
     return html ? esc(val) : val;
   });
 }
@@ -166,7 +198,7 @@ function htmlFromText(text: string): string {
 }
 function render(e: Email, p: Person, ev: EventValues = NO_EVENT): { email: Email; missing: string[] } {
   const missing = new Set<string>();
-  const subject = merge(e.subject, p, ev, false, missing).replace(/\s+/g, " ").trim();
+  const subject = merge(e.subject, p, ev, false, missing, undefined, true).replace(/\s+/g, " ").trim();
   const text = merge(e.text, p, ev, false, missing);
   let html: string;
   if (e.html.trim()) html = merge(e.html, p, ev, true, missing);
@@ -184,7 +216,10 @@ const emailOf = (t: StoredThing): Email => ({ subject: str(t.data.subject), html
 async function person(ctx: Ctx, id: string): Promise<Person | null> {
   const c = await ctx.env.CRM.getContact(id);
   if (!c) return null;
-  const name = c.name ? c.name.text.trim() : "";
+  // A name with a web address or a host name in it (typed as a name on a
+  // public form) is left out, as if the person had none.
+  const typed = c.name ? c.name.text.trim() : "";
+  const name = linkLike(typed) ? "" : typed;
   const own = (await ctx.env.CRM.getContactFields(id)) ?? {};
   const p: Person = { first_name: name.split(/\s+/)[0] ?? "", name, email: c.email ?? "", phone: c.phone ?? "" };
   for (const f of OWN_FIELDS) p[f] = own[f] === undefined ? "" : String(own[f]);

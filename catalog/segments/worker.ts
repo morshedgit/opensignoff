@@ -30,6 +30,14 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const EVENT_WORDS: Record<string, string> = { "form.sent": "sent a form", "email.clicked": "clicked an email link", "email.opened": "opened an email", "email.delivered": "got an email", "email.bounced": "had an email bounce", "crm.contact.created": "was added as a contact", "crm.contact.tagged": "got a tag", "crm.contact.untagged": "lost a tag", "crm.contact.field_changed": "had a field change" };
 const eventWords = (k: string) => EVENT_WORDS[k] ?? "did " + k.replace(/[._]/g, " ");
 const splitEmails = (s: string) => s.split(/[\s,;]+/).map((e) => e.trim()).filter((e) => e.length > 0);
+// One plugin call may make 500 kernel calls on Cloudflare (docs/loader.md,
+// PLUGIN_LIMITS); past that it fails. Every loop of kernel calls in one
+// action stays under these, with room for the few calls around it (issue
+// #428): the emails looked up one by one, the segments read with their
+// members, and the people shown with their details.
+const MAX_EMAILS = 400;
+const MAX_SEGMENTS = 400;
+const MAX_PEOPLE_SHOWN = 400;
 
 function describeRules(seg: StoredThing): string {
   const parts: string[] = [];
@@ -66,17 +74,23 @@ async function members(ctx: Ctx, seg: StoredThing): Promise<string[]> {
   return [...ids];
 }
 
-async function allSegments(ctx: Ctx): Promise<StoredThing[]> {
+// The segments, at most MAX_SEGMENTS; `cut` says there were more.
+async function allSegments(ctx: Ctx): Promise<{ segs: StoredThing[]; cut: boolean }> {
   const out: StoredThing[] = [];
   let after: string | undefined = undefined;
+  let more = false;
   for (;;) {
     const page = await ctx.env.STORE.list(KIND, { after, limit: 100 });
     out.push(...page.things);
-    if (!page.next || out.length >= 500) break;
+    more = !!page.next;
+    if (!page.next || out.length >= MAX_SEGMENTS) break;
     after = page.next;
   }
-  return out;
+  return { segs: out.slice(0, MAX_SEGMENTS), cut: more || out.length > MAX_SEGMENTS };
 }
+const segmentsCut = `Counts the first ${MAX_SEGMENTS} segments; there are more.`;
+// The last row of a table cut at its limit, so the person sees it.
+const cutRow = (shown: number, of: number) => ({ name: `Showing the first ${shown} of ${of} people.`, email: "", how: "", tags: "" });
 
 async function getSeg(ctx: Ctx, id: string): Promise<StoredThing> {
   const s = await ctx.env.STORE.get(KIND, id);
@@ -98,7 +112,9 @@ async function findSeg(ctx: Ctx, ref: string): Promise<StoredThing> {
 async function idsFor(ctx: Ctx, emails: string[]) {
   const found: string[] = [];
   const notFound: string[] = [];
-  for (const e of emails.slice(0, 1000)) {
+  const unique = [...new Set(emails.map((e) => e.toLowerCase()))];
+  if (unique.length > MAX_EMAILS) throw new Error(`That is ${unique.length} emails; add at most ${MAX_EMAILS} at a time, then the rest in another go.`);
+  for (const e of unique) {
     const r = await ctx.env.CRM.findContacts({ email: e, limit: 1 });
     if (r.length > 0) found.push(r[0].id);
     else notFound.push(e);
@@ -145,7 +161,7 @@ export default {
       return { message: `${input.mode === "add" ? "Added" : "Took off"} ${changed} ${changed === 1 ? "person" : "people"}. "${str(seg.name)}" has ${count} now.` + (notFound.length ? ` Not in your contacts: ${notFound.slice(0, 10).join(", ")}.` : "") };
     },
     async segmentStats(_input: Record<string, never>, ctx: Ctx) {
-      const segs = await allSegments(ctx);
+      const { segs, cut } = await allSegments(ctx);
       const everyone = new Set<string>();
       let largest = "";
       let max = -1;
@@ -154,30 +170,36 @@ export default {
         ids.forEach((id) => everyone.add(id));
         if (ids.length > max) { max = ids.length; largest = `${str(s.name) || "Untitled"} (${ids.length})`; }
       }
-      return { segments: segs.length, people: everyone.size, largest: largest || "None yet" };
+      return { segments: segs.length, people: everyone.size, largest: largest || "None yet", ...(cut ? { note: segmentsCut } : {}) };
     },
 
     async listSegments(_input: Record<string, never>, ctx: Ctx) {
       const rows = [];
-      for (const s of await allSegments(ctx)) {
+      const { segs, cut } = await allSegments(ctx);
+      for (const s of segs) {
         const ids = await members(ctx, s);
         rows.push({ id: s.id, name: str(s.name) || "Untitled", members: ids.length, listed: strList(s.data.contactIds).length, rules: describeRules(s), updatedAt: s.updatedAt });
       }
-      return { rows };
+      return { rows, ...(cut ? { note: segmentsCut } : {}) };
     },
     async segmentMembers(input: { segmentId: string }, ctx: Ctx) {
       const ids = await members(ctx, await getSeg(ctx, input.segmentId));
       return { count: ids.length, ids };
     },
-    async segmentPeople(input: { id: string }, ctx: Ctx) {
+    async segmentPeople(input: { id: string }, ctx: Ctx): Promise<JsonObject> {
       const seg = await getSeg(ctx, input.id);
       const listed = new Set(strList(seg.data.contactIds));
-      const ids = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x))).slice(0, 500);
+      const all = (await members(ctx, seg)).sort((x, y) => Number(listed.has(y)) - Number(listed.has(x)));
+      const ids = all.slice(0, MAX_PEOPLE_SHOWN);
       const rows: JsonObject[] = [];
       for (const id of ids) {
         const c = await ctx.env.CRM.getContact(id);
         if (!c) continue;
         rows.push({ contactId: id, name: c.name ? c.name.text : "(no name)", email: c.email ?? c.phone ?? "", how: listed.has(id) ? "Listed" : "By rule", tags: c.tags.join(", ") });
+      }
+      if (all.length > ids.length) {
+        rows.push(cutRow(ids.length, all.length));
+        return { rows, note: `Showing the first ${ids.length} of ${all.length} people.` };
       }
       return { rows };
     },

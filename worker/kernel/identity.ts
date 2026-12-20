@@ -246,17 +246,23 @@ export async function reissueInvite(env: KernelEnv, userId: string): Promise<{ o
 const DUMMY_SALT = new Uint8Array(16);
 
 // Login rate limit. Every sign-in attempt is first recorded under the
-// submitted email and under the client IP (Cloudflare's cf-connecting-ip),
-// each stored as a SHA-256 so the table holds no emails or addresses. The
-// insert happens only while the key has fewer than its limit of rows in the
-// window, in one statement, so parallel guesses cannot all slip through. A
-// successful sign-in removes the email's rows and its own IP row, so only
-// failures count. The email key is used whether or not the email exists, so
-// a 429 says nothing about which emails have accounts. The refusal happens
-// before the KDF, so a flood of guesses costs no PBKDF2 work. purgeExpired
-// deletes rows older than the window.
+// submitted email and the client address together (Cloudflare's
+// cf-connecting-ip, an IPv6 address by its /64, ipGroup), under the email
+// alone and under the client IP, each stored as a SHA-256 so the table holds
+// no emails or addresses. The insert happens only while the key has fewer
+// than its limit of rows in the window, in one statement, so parallel
+// guesses cannot all slip through. Issue #428: the tight limit is the pair's,
+// so someone who knows an Owner's email cannot lock the Owner out from
+// another address; the email alone has a much higher ceiling, which only
+// guesses spread over many addresses reach. A successful sign-in removes the
+// pair's and the email's rows and its own IP row, so only failures count.
+// The email keys are used whether or not the email exists, so a 429 says
+// nothing about which emails have accounts. The refusal happens before the
+// KDF, so a flood of guesses costs no PBKDF2 work. purgeExpired deletes rows
+// older than the window.
 export const LOGIN_WINDOW_MINUTES = 15;
-export const LOGIN_MAX_PER_EMAIL = 5;
+export const LOGIN_MAX_PER_EMAIL_AND_IP = 5;
+export const LOGIN_MAX_PER_EMAIL = 100;
 export const LOGIN_MAX_PER_IP = 30;
 const WINDOW_MS = LOGIN_WINDOW_MINUTES * 60_000;
 
@@ -282,37 +288,40 @@ const tooMany = (retryAfter: number): Refused => ({
 // One sign-in attempt under the login limits, recorded before any work (the
 // rules above checkLogin). `succeeded` removes what a successful attempt
 // recorded, so only failures count. Used by a password sign-in, a provider's
-// callback and SETUP_TOKEN recovery (issue #375).
+// callback and SETUP_TOKEN recovery (issue #375; recovery counts only the IP
+// before the token is checked, issue #428).
 export type Attempted = { ok: true; succeeded: () => Promise<void> };
 export async function beginAttempt(env: KernelEnv, from: { ip?: string | null; email?: string | null }): Promise<Attempted | Refused> {
   const db = await database(env);
   const now = Date.now();
   const ipKey = from.ip ? `ip:${await sha256(from.ip)}` : null;
   const emailKey = from.email ? `email:${await sha256(from.email)}` : null;
-  // The email key first, then the IP key. A refused attempt is not recorded
-  // under either key: an email already blocked refuses before the IP row is
-  // written, and an IP refusal removes the email row just written. So retries
-  // against a blocked email cannot use up the IP's limit for others behind
-  // the same address.
-  let emailAttempt: number | null = null;
-  if (emailKey) {
-    const a = await recordAttempt(db, emailKey, LOGIN_MAX_PER_EMAIL, now);
-    if (!a.ok) return tooMany(a.retryAfter);
-    emailAttempt = a.id;
-  }
-  let ipAttempt: number | null = null;
-  if (ipKey) {
-    const a = await recordAttempt(db, ipKey, LOGIN_MAX_PER_IP, now);
+  // With no client address (never on Cloudflare), the pair is the email with
+  // an empty address: the tight limit still applies.
+  const pairKey = from.email ? `emailip:${await sha256(`${from.email}\n${from.ip ? ipGroup(from.ip) : ""}`)}` : null;
+  // The pair, the email alone, then the IP, each with its limit. A refused
+  // attempt is recorded under none of them: a later key's refusal removes
+  // the rows just written. So retries against a blocked pair cannot use up
+  // the email's ceiling, and retries against a blocked email cannot use up
+  // the IP's limit for others behind the same address.
+  const written: number[] = [];
+  const undo = async () => {
+    for (const id of written) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(id).run();
+  };
+  for (const [key, max] of [[pairKey, LOGIN_MAX_PER_EMAIL_AND_IP], [emailKey, LOGIN_MAX_PER_EMAIL], [ipKey, LOGIN_MAX_PER_IP]] as const) {
+    if (!key) continue;
+    const a = await recordAttempt(db, key, max, now);
     if (!a.ok) {
-      if (emailAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(emailAttempt).run();
+      await undo();
       return tooMany(a.retryAfter);
     }
-    ipAttempt = a.id;
+    written.push(a.id);
   }
+  const ipAttempt = ipKey ? written[written.length - 1] : null;
   return {
     ok: true,
     succeeded: async () => {
-      if (emailKey) await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(emailKey).run();
+      for (const key of [pairKey, emailKey]) if (key) await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(key).run();
       if (ipAttempt !== null) await db.prepare("DELETE FROM login_attempts WHERE id = ?").bind(ipAttempt).run();
     },
   };

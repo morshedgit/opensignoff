@@ -85,10 +85,18 @@ export const DEFAULT_NAMES = {
 // alone is the Worker's workers.dev host and there is no public host.
 // email (issue #398): true adds the Cloudflare Email Service binding
 // (EMAIL_BINDING) to the deploy; wrangler.jsonc is never edited for it.
-export type LocalConfig = { instance?: string; appDomain?: string; publicDomain?: string; siteOrigins?: string[]; email?: boolean };
+// backupBucket (issue #428): true adds the built-in backup destination, an R2
+// bucket bound as BACKUP_BUCKET (backupBucketName), the same way.
+export type LocalConfig = { instance?: string; appDomain?: string; publicDomain?: string; siteOrigins?: string[]; email?: boolean; backupBucket?: boolean };
 
 // The kernel's email channel binding (worker/kernel/email-channel.ts).
 export const EMAIL_BINDING = { name: "EMAIL" };
+
+// The built-in backup destination's bucket (worker/kernel/backups.ts):
+// <instance>-backups (opensignoff-backups for the default instance), next to
+// the files bucket. Wrangler creates it on the deploy when it is missing.
+export const BACKUP_BINDING = "BACKUP_BUCKET";
+export const backupBucketName = (instance: string = DEFAULT_INSTANCE): string => `${instance}-backups`;
 
 export const WORKERS_DEV = /\.workers\.dev$/;
 
@@ -196,9 +204,10 @@ export function checkLocalConfig(data: unknown): { config: LocalConfig | null; p
   for (const k of Object.keys(d)) {
     if (k === "workerName") problems.push(`${LOCAL_CONFIG}: workerName was replaced by "instance" (issue #124), which names the Worker, the database, the Workflows and the rate limits together. Rename the key.`);
     else if (k === "publicOrigin") problems.push(`${LOCAL_CONFIG}: publicOrigin was replaced by "publicDomain" (issue #374): the public host is a subdomain of its own, such as go.example.com, added to this Worker as a custom domain. It is never the main site, which this deploy does not change.`);
-    else if (!["instance", "appDomain", "publicDomain", "siteOrigins", "email"].includes(k)) problems.push(`${LOCAL_CONFIG}: unknown key ${k}.`);
+    else if (!["instance", "appDomain", "publicDomain", "siteOrigins", "email", "backupBucket"].includes(k)) problems.push(`${LOCAL_CONFIG}: unknown key ${k}.`);
   }
   if (d.email !== undefined && typeof d.email !== "boolean") problems.push(`${LOCAL_CONFIG}: email must be true or false.`);
+  if (d.backupBucket !== undefined && typeof d.backupBucket !== "boolean") problems.push(`${LOCAL_CONFIG}: backupBucket must be true or false.`);
   if (d.instance !== undefined && (typeof d.instance !== "string" || !INSTANCE_PATTERN.test(d.instance))) problems.push(`${LOCAL_CONFIG}: instance must be 1 to 40 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen, such as "example-signoff".`);
   const host = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
   const onWorkersDev = typeof d.appDomain === "string" && WORKERS_DEV.test(d.appDomain);
@@ -342,7 +351,8 @@ export function secretProblems(names: readonly string[]): string[] {
 // two hosts (issue #374) as the Worker's only Custom Domains (a deploy
 // removes any other), with the APP_HOST, PUBLIC_ORIGIN and SITE_ORIGINS vars;
 // a workers.dev appDomain gives APP_HOST only; and every account-wide name
-// from its instance (instanceNames); with email true, the email binding.
+// from its instance (instanceNames); with email true, the email binding;
+// with backupBucket true, the backup bucket (never renamed to the files one).
 // With no file, or the default instance and no domain, the result is exactly
 // what it always was.
 export function deployConfig(raw: Record<string, unknown>, opts: CheckOptions = {}, local: LocalConfig | null = null): Record<string, unknown> {
@@ -374,6 +384,8 @@ export function deployConfig(raw: Record<string, unknown>, opts: CheckOptions = 
     config.workflows = ((config.workflows as { binding: string }[] | undefined) ?? []).map((w) => ({ ...w, name: names.workflows[w.binding] }));
     config.ratelimits = ((config.ratelimits as { name: string }[] | undefined) ?? []).map((l) => ({ ...l, namespace_id: names.ratelimits[l.name] }));
   }
+  // After the instance's names, so it keeps its own name.
+  if (local?.backupBucket === true) config.r2_buckets = [...((config.r2_buckets as unknown[] | undefined) ?? []), { binding: BACKUP_BINDING, bucket_name: backupBucketName(instance) }];
   return config;
 }
 

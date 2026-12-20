@@ -340,6 +340,28 @@ describe("deploy.local.json (docs/public.md section 10)", () => {
     assert.match(read({ ...good, email: "yes" }).problems.join("\n"), /email must be true or false/);
   });
 
+  test('"backupBucket": true adds the backup bucket BACKUP_BUCKET next to the files bucket, with its own name for a named instance; the committed config keeps one bucket (#428)', async () => {
+    const raw = await readWranglerConfig();
+    assert.equal(JSON.stringify(raw.r2_buckets), JSON.stringify([{ binding: "FILES", bucket_name: "opensignoff-files" }]), "wrangler.jsonc carries the files bucket only");
+    assert.deepEqual(committedConfigProblems(raw), []);
+    const on = read({ ...good, backupBucket: true });
+    assert.deepEqual(on.problems, []);
+    assert.deepEqual(deployConfig(raw, {}, on.config).r2_buckets, [
+      { binding: "FILES", bucket_name: "opensignoff-files" },
+      { binding: "BACKUP_BUCKET", bucket_name: "opensignoff-backups" },
+    ]);
+    const named = read({ ...good, instance: "studio-a", backupBucket: true });
+    assert.deepEqual(named.problems, []);
+    assert.deepEqual(deployConfig(raw, {}, named.config).r2_buckets, [
+      { binding: "FILES", bucket_name: "studio-a-files" },
+      { binding: "BACKUP_BUCKET", bucket_name: "studio-a-backups" },
+    ]);
+    for (const off of [{ ...good, backupBucket: false }, good]) assert.deepEqual(deployConfig(raw, {}, read(off).config).r2_buckets, [{ binding: "FILES", bucket_name: "opensignoff-files" }]);
+    assert.match(read({ ...good, backupBucket: "yes" }).problems.join("\n"), /backupBucket must be true or false/);
+    // The old way, uncommenting a second bucket in wrangler.jsonc, is refused.
+    assert.match(committedConfigProblems({ ...raw, r2_buckets: [...(raw.r2_buckets as unknown[]), { binding: "BACKUP_BUCKET", bucket_name: "opensignoff-backups" }] }).join("\n"), /r2_buckets must hold exactly one bucket/);
+  });
+
   test("an example.com file puts the two hosts and the vars in the deploy config and keeps the name; the main site is not one of them (#374)", async () => {
     const raw = await readWranglerConfig();
     const { config: local, problems } = read(good);

@@ -24,6 +24,7 @@
 // No plugin code runs on a public request.
 import { formValues } from "../../contract/v0/event-data.ts";
 import type { KeepRule, VisitContext } from "../../contract/v0/types.ts";
+import { linkLike } from "../../contract/v0/flow.ts";
 import { contactFieldProblem } from "../../contract/v0/validate.ts";
 import { insertTickedBox } from "./consent.ts";
 import { getOwnFields, setOwnFields } from "./contact-fields.ts";
@@ -315,6 +316,7 @@ export const THANKS_HEADERS = {
 
 const thanks = (path: string | null) => (path ? new Response(null, { status: 303, headers: { location: path, "cache-control": "no-store" } }) : new Response(THANKS_HTML, { headers: THANKS_HEADERS }));
 
+
 // ---------------------------------------------------------------------------
 // The endpoint
 // ---------------------------------------------------------------------------
@@ -419,6 +421,11 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
   else if (email !== "" && !normalizeEmail(email)) problems.push("Email: fill in a valid email address.");
   const name = (answers.name ?? "").trim();
   if (name.length > 200 || /[\r\n\t]/.test(name)) problems.push("Name: one line of at most 200 characters.");
+  // Issue #428 (F-03): the typed name goes into emails a business sends (a
+  // thank-you to the typed address), so a name with a web address or a host
+  // name in it is refused (contract/v0/flow.ts linkLike, the rule the
+  // emails use).
+  else if (linkLike(name)) problems.push("Name: write your name without a web address.");
   if (problems.length) return refuse("form.invalid", problems.map((p) => `- ${p}\n`).join(""));
   // Issue #323: the post is the root of its own writes. Its form.sent id is
   // minted now, and every event its contact write, timeline entry and keep

@@ -9,6 +9,10 @@ There are two kinds of message, both under Operations:
 
 A triggered email goes once each time its trigger fires for a person: each tag added, form sent or hook call sends its own email, and the same event delivered twice sends one. An email to a list goes to each person once. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
 
+## Names a visitor typed (1.2)
+
+A contact's name, email and phone may be what a visitor typed on a public form, so they are filled in as text and never made a link in the HTML made from the text. A name with a web address or a host name in it is left out, as if the person had none: the fallback is used, or the email is held. In a subject, a contact's name, email or phone is used only when it looks like a name (letters, digits, spaces and `. ' - ,`), and a value from the event only when it holds no web address or host name; otherwise its fallback, or nothing.
+
 ## Values from the event (1.1)
 
 A triggered email can also use a value that comes with the event that sends it: `{{event.<name>}}`. A Site hooks hook can pass on a link, a code and details the site sends for the person (`{{event.link}}`, `{{event.code}}`, `{{event.details}}`), and a form sent on your site carries each answer by its name (`{{event.company}}`, as text). So a site that prepares a link for someone, even days later, calls its hook with their email and the link, and the person gets their own link.

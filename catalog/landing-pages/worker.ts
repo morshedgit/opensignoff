@@ -8,6 +8,11 @@
 //   (first) and utm_campaign (latest) on the contact through form.keep.
 // The followups table from 3.0 stays (applied migrations never change); it
 // is only emptied now.
+// 4.6 (issue 428): the address a page went live at is kept from the
+// kernel's answer (publishedPath), and a take-down uses it, not the editable
+// path; the status changes only after the kernel's answer; and while a page
+// is live, a publish at another address is refused (take it down first),
+// since the store's editor cannot lock the field.
 import type { Plugin, PluginContext, StoredThing, JsonObject } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.publish" | "crm.contacts.read" | "events.subscribe" | "crm.fields.write";
@@ -129,8 +134,9 @@ export default {
         if (!p) continue;
         const path = str(p.data.path);
         const n = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM posts WHERE path = ? AND at >= ?", path, week).one().n as number) ?? 0;
+        const live = str(p.data.publishedPath);
         cards[id] = { html: glanceCard(glance(str(p.data.html), str(p.data.title) || str(p.name)), [
-          { label: "Address", value: path },
+          { label: "Address", value: live && live !== path ? `${live} (live; path changed to ${path})` : path },
           { label: "Status", value: words[str(p.data.status)] ?? "Draft" },
           { label: "Sign-ups", value: plain(p.data.hasForm) === true ? `${n} this week` : "" },
         ]) };
@@ -165,6 +171,8 @@ export default {
       const title = str(p.data.title);
       const html = str(p.data.html);
       if (!path || !title || !html) throw new Error("The page needs a path, a title and its HTML.");
+      const live = str(p.data.publishedPath);
+      if (live && live !== path) throw new Error(`This page is live at ${live}. Take it down before you publish it at ${path}, or set its path back to ${live}.`);
       const req: { path: string; title: string; html: string; form?: { consentText?: string; tags?: string[]; thanksPath?: string; keep?: { param: string; field: string; keep: "first" | "latest" }[] } } = { path, title, html };
       if (plain(p.data.hasForm) === true) {
         const form: NonNullable<typeof req.form> = {
@@ -187,9 +195,14 @@ export default {
     },
     async unpublishPage(input: { id: string }, ctx: Ctx) {
       const p = await getPage(ctx, input.id);
-      const removed = await ctx.env.GATE.unpublish(str(p.data.path));
-      await ctx.env.STORE.save(KIND, { id: p.id, data: { status: "taken_down" } });
-      return { message: removed ? `Took ${str(p.data.path)} down.` : "It was not live." };
+      // The address it went live at, whatever the path field says now.
+      const live = str(p.data.publishedPath);
+      if (!live) return { message: "It was not live." };
+      const removed = await ctx.env.GATE.unpublish(live);
+      // Not there any more either way (removed now, or taken down elsewhere,
+      // such as on the Pages screen): the page is no longer live.
+      await ctx.env.STORE.save(KIND, { id: p.id, data: { status: "taken_down", publishedPath: null } });
+      return { message: removed ? `Took ${live} down.` : `${live} was not live any more.` };
     },
     async pageEmpty(_input: Record<string, never>, _ctx: Ctx) {
       return {
@@ -216,11 +229,22 @@ export default {
     for (const p of await allPages(ctx)) {
       if (str(p.data.approvalId) !== decision.approvalId) continue;
       let status = "draft";
+      let publishedPath: string | null = null;
       if (decision.state === "approved") {
-        const v = plain(decision.result) as { ok?: boolean } | undefined;
-        status = v && v.ok === false ? "draft" : "live";
+        // The kernel's answer names the address that went live.
+        const v = plain(decision.result) as { ok?: boolean; path?: unknown } | undefined;
+        if (v && v.ok === true && typeof v.path === "string") {
+          status = "live";
+          publishedPath = v.path;
+        }
       } else if (decision.state === "rejected") status = "rejected";
-      await ctx.env.STORE.save(KIND, { id: p.id, data: { status } });
+      // A page that was live and was not published again stays live where it was.
+      const was = str(p.data.publishedPath);
+      if (!publishedPath && was) {
+        status = "live";
+        publishedPath = was;
+      }
+      await ctx.env.STORE.save(KIND, { id: p.id, data: { status, publishedPath } });
       return;
     }
   },

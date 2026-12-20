@@ -125,6 +125,9 @@ describe("a theme plugin", () => {
     const r = await A.get(sample(OCEAN), staff);
     assert.equal(r.status, 200);
     assert.match(r.headers.get("content-security-policy") ?? "", /^sandbox; default-src 'none'/);
+    // Issue #428 (F-09): no wildcard; the theme's fonts only from the one
+    // font host the app allows.
+    assert.equal(r.headers.get("content-security-policy"), "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
     assert.match(String(r.body), /Light[\s\S]*Dark/);
     assert.match(String(r.body), /#0b5cad/);
     const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "#cccccc" } } };

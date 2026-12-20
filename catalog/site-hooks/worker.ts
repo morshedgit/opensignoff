@@ -274,10 +274,13 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
     data[x.name] = v;
   }
 
-  // Save or update the contact. A call from a website never changes a stored
-  // email or name: for a typed email only, it adds tags and fills a name or phone that is empty. A
-  // phone that already belongs to another person is left out, so a typed
-  // email never takes over someone else's contact through their phone.
+  // Save or update the contact. A call never changes a stored email or name:
+  // for a typed email only, it adds tags, and a call with the hook's key also
+  // fills a name or phone that is empty. A call without the key (from a
+  // public page, so anyone could make it with any address) never fills a
+  // detail of a contact that is already there (1.7, issue 428). A phone that
+  // already belongs to another person is left out, so a typed email never
+  // takes over someone else's contact through their phone.
   // Tags only for a typed email (the contact found or made by it): a tag
   // can start an automation that emails, and a phone-only call must not.
   const tags = emailTyped ? h.tags : [];
@@ -295,8 +298,8 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
         if (!emailTyped) return { contact: known, created: false };
         const up: { id: string; tags?: string[]; name?: string; phone?: string } = { id: known.id };
         if (tags.length) up.tags = tags;
-        if (name && !known.name) up.name = name;
-        if (withPhone && !known.phone) up.phone = phone;
+        if (keyed && name && !known.name) up.name = name;
+        if (keyed && withPhone && !known.phone) up.phone = phone;
         return ctx.env.CRM.upsertContact(up);
       }
       return ctx.env.CRM.upsertContact({ ...(email ? { email } : { phone }), ...(email && withPhone ? { phone } : {}), ...(name ? { name } : {}), ...(tags.length ? { tags } : {}) });
