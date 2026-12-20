@@ -142,12 +142,42 @@ function emitLimit(env: KernelEnv): number {
   return EMIT_LIMIT_PER_MINUTE;
 }
 
+// A line of a failing kind (FAILING_KINDS) also tells the Owners, once a
+// day per plugin (failureNotice).
 export async function pluginLog(env: KernelEnv, plugin: string, kind: string, message: string, data?: unknown): Promise<void> {
   const db = await database(env);
   await db
     .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(crypto.randomUUID(), plugin, new Date().toISOString(), kind, message, data === undefined ? null : JSON.stringify(data))
     .run();
+  if ((FAILING_KINDS as readonly string[]).includes(kind)) await failureNotice(env, plugin, message);
+}
+
+// Issue #427: when a plugin's automation fails (a workflow, an approved
+// action, an event handler, a cron, its approvalDecided handler, a flow),
+// the Owners get one notice, at most once a day per plugin, so a plugin that
+// fails on every form post does not flood them. The claim is one guarded
+// INSERT of a routine log line, so two failures at once send one notice.
+// The notice's text is the kernel's own sentence (`message`); what the
+// plugin wrote stays in the log line's details. A notice that cannot be
+// sent never fails what logged the line.
+export const FAILURE_NOTICE_KIND = "failure.notified";
+async function failureNotice(env: KernelEnv, plugin: string, message: string): Promise<void> {
+  try {
+    const db = await database(env);
+    const now = Date.now();
+    const claimed = await db
+      .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) SELECT ?, ?, ?, ?, ?, NULL WHERE NOT EXISTS (SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = ? AND at > ?)")
+      .bind(crypto.randomUUID(), plugin, new Date(now).toISOString(), FAILURE_NOTICE_KIND, `The Owners were told that plugin ${plugin} is failing. They are told again at most once a day.`, plugin, FAILURE_NOTICE_KIND, new Date(now - FAILING_WINDOW_MS).toISOString())
+      .run();
+    if (!claimed.meta.changes) return;
+    await notifyTeam(env, "core", {
+      title: `Plugin ${plugin} is failing`.slice(0, 120),
+      body: `${message} Open Plugins, ${plugin}, to see its log. You are told about this plugin at most once a day.`.slice(0, 2000),
+    });
+  } catch (err) {
+    console.error(`could not tell the Owners that plugin ${plugin} is failing: ${errorMessage(err)}`);
+  }
 }
 
 // One log line per (plugin, kind, data): a refusal met again when an event
@@ -170,13 +200,31 @@ export async function logOnce(env: KernelEnv, plugin: string, kind: string, mess
 // data it keeps about the deleted contact may remain. So is a call from
 // outside the plugin's inbound action failed or did not answer in time
 // (issue #341).
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed", "internal.failed", "internal.limit"] as const;
+// Issue #427: so are the failures of a plugin's automations (FAILING_KINDS).
+export const LOG_ATTENTION_KINDS = [
+  "event.cut",
+  "workflow.failed",
+  "approval.failed",
+  "contact.deletion.unconfirmed",
+  "inbound.failed",
+  "internal.failed",
+  "internal.limit",
+  "event.failed",
+  "cron.failed",
+  "approval.handler_failed",
+  "flow.failed",
+  "flow.start_failed",
+] as const;
 
 // Issue #270: a plugin is "failing" on the Plugins grid while its log has a
 // failed workflow run or a failed approved action from the last day.
 // Working assumption: a day is long enough for an Owner to see the badge
 // and short enough that it clears once the plugin works again.
-export const FAILING_KINDS = ["workflow.failed", "approval.failed"] as const;
+// Issue #427: also a handler that failed an event after its retries, a cron
+// that failed, an approvalDecided handler that failed, and a flow that
+// failed or could not start for a contact. Each of these lines tells the
+// Owners too, once a day per plugin (pluginLog).
+export const FAILING_KINDS = ["workflow.failed", "approval.failed", "event.failed", "cron.failed", "approval.handler_failed", "flow.failed", "flow.start_failed"] as const;
 export const FAILING_WINDOW_MS = 24 * 60 * 60 * 1000;
 export async function failingPlugins(env: KernelEnv, now = Date.now()): Promise<Set<string>> {
   const db = await database(env);
@@ -191,6 +239,10 @@ export async function failingPlugins(env: KernelEnv, now = Date.now()): Promise<
 // 30 days of them is enough to answer "what happened to this run"; the
 // attention lines are rare and each explains a problem, so they stay a year.
 export const LOG_ROUTINE_DAYS = 30;
+// Issue #427: lines kept as long as the log is: a restore over the workspace
+// reads them to know which pages were taken down after a backup was made
+// (backups.ts stoppedSince), however old that backup is. They are few.
+export const LOG_KEPT_KINDS: readonly string[] = ["page.unpublished"];
 export const LOG_ATTENTION_DAYS = 365;
 // Plugin-written text in a log line (a failed step's error) is cut to this
 // many characters when it is written. Working assumption: long enough for an
@@ -249,16 +301,17 @@ export const LOG_PRUNE_BATCH = 1000;
 export async function prunePluginLog(env: KernelEnv, at: Date = new Date(), limit = LOG_PRUNE_BATCH): Promise<number> {
   const db = await database(env);
   const day = 86_400_000;
-  const keep = LOG_ATTENTION_KINDS.map(() => "?").join(", ");
+  const keep = [...LOG_ATTENTION_KINDS, ...LOG_KEPT_KINDS];
+  const kept = LOG_KEPT_KINDS.map(() => "?").join(", ");
   const routine = await db
-    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep}) AND at <= ? LIMIT ?)`)
-    .bind(...LOG_ATTENTION_KINDS, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit)
+    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${keep.map(() => "?").join(", ")}) AND at <= ? LIMIT ?)`)
+    .bind(...keep, new Date(at.getTime() - LOG_ROUTINE_DAYS * day).toISOString(), limit)
     .run();
   const left = limit - routine.meta.changes;
   if (left <= 0) return routine.meta.changes;
   const old = await db
-    .prepare("DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE at <= ? LIMIT ?)")
-    .bind(new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left)
+    .prepare(`DELETE FROM plugin_log WHERE id IN (SELECT id FROM plugin_log WHERE kind NOT IN (${kept}) AND at <= ? LIMIT ?)`)
+    .bind(...LOG_KEPT_KINDS, new Date(at.getTime() - LOG_ATTENTION_DAYS * day).toISOString(), left)
     .run();
   return routine.meta.changes + old.meta.changes;
 }

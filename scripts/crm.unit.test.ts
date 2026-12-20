@@ -7,7 +7,7 @@
 // contact's stored address (both issue #214).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AddressKept, saveContact, upsertContact, type AddressChange, type AddressGuard } from "../worker/kernel/crm.ts";
+import { AddressKept, publicFormContact, saveContact, upsertContact, type AddressChange, type AddressGuard } from "../worker/kernel/crm.ts";
 import { WRITE_EVENT_LIMIT_PER_MINUTE } from "../worker/kernel/events.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1, type D1Like } from "./fake-d1.ts";
@@ -137,4 +137,59 @@ test("past the write budget, a write's event is cut and so are the events that f
   const cuts = (await db.prepare("SELECT message FROM plugin_log WHERE plugin = 'a' AND kind = 'event.cut'").all()).results as { message: string }[];
   assert.equal(cuts.length, 1, "the follower is not logged again");
   assert.match(cuts[0].message, /made more than 1000 CRM writes in a minute/);
+});
+
+// Issue #427 (F-11): two writers add a tag to the same contact at once.
+// Each reads the contact, merges its tag in, and writes; the later write must
+// not put back the list it read before the other's tag was there. The test
+// lets the second writer in between the first one's read and its write.
+async function racedTagAdd(db: D1Like, first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<void> {
+  const prepare = db.prepare.bind(db);
+  let raced = false;
+  db.prepare = (sql: string) => {
+    const stmt = prepare(sql);
+    if (!raced && sql.startsWith("SELECT * FROM contacts WHERE email")) {
+      raced = true;
+      return {
+        ...stmt,
+        bind: (...a: unknown[]) => {
+          const bound = stmt.bind(...a);
+          return {
+            ...bound,
+            // The first writer's read, then the second writer's whole write.
+            first: async () => {
+              const row = await bound.first();
+              db.prepare = prepare;
+              await second();
+              return row;
+            },
+          };
+        },
+      };
+    }
+    return stmt;
+  };
+  await first();
+  assert.ok(raced, "the race was simulated");
+}
+const tagsOf = async (db: D1Like, email: string) => {
+  const row = (await db.prepare("SELECT id, tags FROM contacts WHERE email = ?").bind(email).first()) as { id: string; tags: string };
+  const index = ((await db.prepare("SELECT tag FROM contact_tags WHERE contact_id = ? ORDER BY tag").bind(row.id).all()).results as { tag: string }[]).map((r) => r.tag);
+  return { tags: (JSON.parse(row.tags) as string[]).sort(), index };
+};
+
+test("two tag adds to one contact at once keep both tags, on the contact and in the tag index (issue #427)", async () => {
+  const db = fakeD1();
+  const env = { DB: db, EVENT_DELIVERY: { create: async () => {} } } as any;
+  await upsertContact(env, "a", { email: "both@example.com", tags: ["first"] });
+  await racedTagAdd(db, () => upsertContact(env, "a", { email: "both@example.com", tags: ["from-a"] }), () => upsertContact(env, "b", { email: "both@example.com", tags: ["from-b"] }));
+  assert.deepEqual(await tagsOf(db, "both@example.com"), { tags: ["first", "from-a", "from-b"], index: ["first", "from-a", "from-b"] });
+});
+
+test("a form post's tag and a plugin's tag added at once are both kept (issue #427)", async () => {
+  const db = fakeD1();
+  const env = { DB: db, EVENT_DELIVERY: { create: async () => {} } } as any;
+  await upsertContact(env, "a", { email: "form@example.com" });
+  await racedTagAdd(db, () => publicFormContact(env, "forms", { email: "form@example.com", tags: ["signed-up"] }), () => upsertContact(env, "b", { email: "form@example.com", tags: ["from-b"] }));
+  assert.deepEqual(await tagsOf(db, "form@example.com"), { tags: ["from-b", "signed-up"], index: ["from-b", "signed-up"] });
 });

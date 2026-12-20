@@ -34,9 +34,20 @@ import type { FlowOutcome } from "./flow-walk.ts";
 
 export { isWaitTimeout };
 
-// Steps that cause effects (send a notification, run a plugin action) are
-// not retried after a failure: a retry could repeat the effect.
+// Steps that cause effects (run a plugin action) are not retried after a
+// failure: a retry could repeat the effect.
 const ONCE: WorkflowStepConfig = { retries: { limit: 0, delay: 1000 } };
+// Issue #427: a step whose effect is all or nothing (one guarded UPDATE, one
+// batch of notices) is safe to repeat, so a passing D1 error is tried again
+// a few times before the step fails.
+const SAFE_AGAIN: WorkflowStepConfig = { retries: { limit: 3, delay: 1000, backoff: "exponential" } };
+
+// Test-only (test routes): the next notices to approvers fail this many
+// times, as a D1 error would (issue #427).
+let noticeFailures = 0;
+export function failTicketNoticesForTest(n: number): void {
+  noticeFailures = n;
+}
 
 const waitMs = (until: string) => Math.max(1000, Math.min(MAX_WAIT_MS, Date.parse(until) - Date.now()));
 
@@ -56,45 +67,63 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
     const { approvalId } = event.payload;
     const queue = approvalQueue(this.env);
 
-    await step.do("notify approvers", ONCE, async () => {
-      const a = await queue.get(approvalId);
-      if (!a || a.state !== "pending") return 0;
-      // Owners, and for a send a Marketer may decide (issue #165) the active
-      // Marketers too.
-      const roles: Role[] = MARKETER_SCOPES.includes(a.scope) ? ["owner", "marketer"] : ["owner"];
-      const to = a.approver
-        ? [a.approver.userId]
-        : (await listUsers(this.env, { roles }))
-            .filter((u) => u.active)
-            .map((u) => u.id);
-      // Kernel-written text only: the plugin name (validated) and the scope.
-      // The plugin's own title is shown in the inbox, labelled as the
-      // plugin's.
-      return notifyUsers(this.env, "core", to, {
-        // A ticket a workspace user asked for over MCP has plugin "core".
-        // The requester is named the way the inbox card names them (issue
-        // #31): by email, or the user id if the user is gone, with hidden
-        // characters shown. Plain text; nothing the user typed as a name.
-        title: a.plugin === CORE_REQUESTER ? await adHocTitle(this.env, a.requestedBy?.userId) : `Sign-off requested by plugin ${a.plugin}`,
-        body: `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
-        link: "#/approvals",
+    // Issue #427: a notice that cannot be written, even after the retries,
+    // never ends the ticket's Workflow: the ticket still waits in the inbox,
+    // expires, and its plugin is told. The notices go in one batch, so a
+    // retry never doubles them.
+    try {
+      await step.do("notify approvers", SAFE_AGAIN, async () => {
+        if (noticeFailures > 0) {
+          noticeFailures--;
+          throw new Error("D1_ERROR: the notices could not be written (test)");
+        }
+        const a = await queue.get(approvalId);
+        if (!a || a.state !== "pending") return 0;
+        // Owners, and for a send a Marketer may decide (issue #165) the active
+        // Marketers too.
+        const roles: Role[] = MARKETER_SCOPES.includes(a.scope) ? ["owner", "marketer"] : ["owner"];
+        const to = a.approver
+          ? [a.approver.userId]
+          : (await listUsers(this.env, { roles }))
+              .filter((u) => u.active)
+              .map((u) => u.id);
+        // Kernel-written text only: the plugin name (validated) and the scope.
+        // The plugin's own title is shown in the inbox, labelled as the
+        // plugin's.
+        return notifyUsers(this.env, "core", to, {
+          // A ticket a workspace user asked for over MCP has plugin "core".
+          // The requester is named the way the inbox card names them (issue
+          // #31): by email, or the user id if the user is gone, with hidden
+          // characters shown. Plain text; nothing the user typed as a name.
+          title: a.plugin === CORE_REQUESTER ? await adHocTitle(this.env, a.requestedBy?.userId) : `Sign-off requested by plugin ${a.plugin}`,
+          body: `Permission used: ${a.scope}. Open the approval inbox to see exactly what it asks for.`,
+          link: "#/approvals",
+        });
       });
-    });
+    } catch (err) {
+      console.error(`ticket ${approvalId}: the approvers could not be told: ${errorMessage(err)}`);
+    }
 
     // Computed inside a step so a replay of run() uses the same value.
     const timeout = await step.do("wait time", async () => waitMs(event.payload.expiresAt));
-    try {
-      await step.waitForEvent("wait for decision", { type: "decided", timeout });
-    } catch (err) {
-      if (!isWaitTimeout(err)) throw err;
-      await step.do("expire", async () => (await queue.expire(approvalId)).changed);
+    // A ticket decided before the wait (a Workflow restarted by the sweep
+    // below, issue #427) does not wait for a signal already sent.
+    const open = await step.do("still pending", async () => (await queue.get(approvalId))?.state === "pending");
+    if (open) {
+      try {
+        await step.waitForEvent("wait for decision", { type: "decided", timeout });
+      } catch (err) {
+        if (!isWaitTimeout(err)) throw err;
+        await step.do("expire", async () => (await queue.expire(approvalId)).changed);
+      }
     }
 
     // The queue's state decides what happens next, never the event payload.
     const state = await step.do("read outcome", async () => (await queue.get(approvalId))?.state ?? "missing");
 
-    // An item approval whose ticket ended without a yes ends too.
-    await step.do("end send", ONCE, async () => {
+    // An item approval whose ticket ended without a yes ends too. One
+    // guarded UPDATE, so safe to try again.
+    await step.do("end send", SAFE_AGAIN, async () => {
       const a = await queue.get(approvalId);
       if (a) await endGateTicket(this.env, a);
       return true;
@@ -106,11 +135,50 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
       try {
         return { called: await plugins(this.env, a.plugin).approvalDecided(toStatus(a)) };
       } catch (err) {
+        // Issue #427: a failing handler is an attention line, and the
+        // Owners are told (pluginLog). The step is not retried, so the line
+        // is written once.
+        await runLog(this.env, a.plugin, "approval.handler_failed", `The plugin's approvalDecided handler failed for sign-off ${approvalId} (${a.state}), so it was not told of the decision. The error is in the details.`, { approvalId, state: a.state, error: pluginText(errorMessage(err)) });
         return { called: false, error: errorMessage(err) };
       }
     });
     return { state };
   }
+}
+
+// Issue #427: a pending ticket whose Workflow is not running (it failed,
+// was stopped, or was never there) would never notify, expire or tell its
+// plugin. The cron starts it again: the restarted Workflow notifies the
+// approvers, and waits only while the ticket is pending. Tickets asked for
+// in the last few minutes are left alone (their Workflow may still be
+// starting), and at most SWEEP_TICKETS are looked at per run, oldest first.
+export const SWEEP_TICKETS = 25;
+const SWEEP_AFTER_MS = 5 * 60_000;
+const NOT_RUNNING = ["errored", "terminated", "complete", "unknown"];
+export async function sweepTickets(env: KernelEnv, now = Date.now()): Promise<string[]> {
+  const restarted: string[] = [];
+  // A different SWEEP_TICKETS of them each sweep (one every 10 minutes).
+  const turn = Math.floor(now / (10 * 60_000));
+  for (const t of await approvalQueue(env).pendingBefore(new Date(now - SWEEP_AFTER_MS).toISOString(), SWEEP_TICKETS, turn)) {
+    try {
+      let instance: WorkflowInstance | null = null;
+      try {
+        instance = await env.TICKETS.get(t.id);
+      } catch {
+        instance = null;
+      }
+      if (!instance) {
+        await env.TICKETS.create({ id: t.id, params: { approvalId: t.id, expiresAt: t.expiresAt } });
+      } else if (NOT_RUNNING.includes((await instance.status()).status)) {
+        await instance.restart();
+      } else continue;
+      restarted.push(t.id);
+      console.error(`ticket ${t.id} was pending with no running Workflow; it was started again`);
+    } catch (err) {
+      console.error(`ticket ${t.id}: its Workflow could not be started again: ${errorMessage(err)}`);
+    }
+  }
+  return restarted;
 }
 
 // ---------------------------------------------------------------------------
@@ -402,6 +470,7 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
     });
     const delivered: string[] = [];
     const failed: string[] = [];
+    const errors: Record<string, string> = {};
     // Plugins whose handler ran to the end (deliverEvent answers false when
     // the plugin no longer subscribes): a contact deletion counts only these
     // as confirmed (issue #163).
@@ -413,9 +482,18 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
         const r = await step.do(`deliver to ${name}`, { retries: { limit: 2, delay: 1000, backoff: "constant" } }, async () => (await plugins(this.env, name).deliverEvent(ev)).delivered);
         if (r) delivered.push(name);
         if (r) handled.push(name);
-      } catch {
+      } catch (err) {
         failed.push(name);
+        errors[name] = errorMessage(err);
       }
+    }
+    // Issue #427: a handler that failed after its retries is an attention
+    // line in its plugin's log, and the Owners are told (pluginLog).
+    if (failed.length) {
+      await step.do("log failed handlers", async () => {
+        for (const name of failed) await runLog(this.env, name, "event.failed", `The plugin's handler of event ${ev.event.type} failed three times, so it did not handle this event. The error is in the details.`, { eventId: ev.event.eventId, type: ev.event.type, error: pluginText(errors[name] ?? "") });
+        return failed.length;
+      });
     }
     if (ev.event.type === CONTACT_DELETED_EVENT) {
       const deletionId = (ev.event.payload.value as { deletionId?: unknown }).deletionId;
@@ -448,6 +526,8 @@ export async function runCrons(env: KernelEnv, at: Date): Promise<{ plugin: stri
         out.push({ plugin: p.name, cron: c.name, ok: true });
       } catch (err) {
         out.push({ plugin: p.name, cron: c.name, ok: false, error: errorMessage(err) });
+        // Issue #427: an attention line, and the Owners are told.
+        await runLog(env, p.name, "cron.failed", `Cron ${c.name} failed. The error is in the details.`, { cron: c.name, error: pluginText(errorMessage(err)) });
       }
     }
   }

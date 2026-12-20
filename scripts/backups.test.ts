@@ -385,6 +385,8 @@ describe("backups", () => {
     assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
     assert.equal(dry.report.kind, "empty");
     assert.equal(dry.report.counts.fileVersions, 2);
+    // Issue #427: the full workspace's rows all load (none left out).
+    assert.deepEqual(dry.report.leftOut, { orphans: {}, repeats: {} });
     assert.equal(dry.report.checks.find((c: { name: string }) => c.name === "approvals").ok, true);
 
     // Every part is interrupted once after its tickets, plugin records,
@@ -1142,10 +1144,13 @@ describe("backups", () => {
       assert.equal(dry.report.ok, true, JSON.stringify(dry.report));
       assert.equal(dry.report.kind, "empty", JSON.stringify(dry.report.checks));
       assert.equal(dry.report.canRestore, true, JSON.stringify(dry.report.checks));
+      // Issue #427: a backup of a quiet workspace loads with nothing left out.
+      assert.deepEqual(dry.report.leftOut, { orphans: {}, repeats: {} });
       const restore = await startAndDrive(k, A, who, "/backups/restore", { backupId: run.backupId, key });
       assert.equal(restore.state, "done", JSON.stringify(restore));
       assert.equal(restore.report.ok, true, JSON.stringify(restore.report.differences));
       assert.deepEqual(restore.report.differences, []);
+      assert.deepEqual(restore.report.leftOut, { orphans: {}, repeats: {} });
       // The rows here kept their place, and the backup's copies were left out.
       assert.equal(restore.report.keptHere["d1:users"], 1, JSON.stringify(restore.report.keptHere));
       assert.equal(restore.report.keptHere["d1:suppressions"], 1, JSON.stringify(restore.report.keptHere));

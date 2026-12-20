@@ -6,7 +6,7 @@
 // workspace or, confirmed, over this one after a safety backup (issue
 // #400), and what to set up again. The kernel enforces every rule; this
 // screen says them plainly.
-import { KernelApiError, type BackupNextPlace, type BackupOverview, type BackupRun, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { KernelApiError, type BackupNextPlace, type BackupOverview, type BackupRun, type BackupStopped, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -352,7 +352,14 @@ export class BackupsView {
               : `Restore over this workspace only. It replaces what is here now (${counted(rep.replaces)}) and keeps the do-not-contact list and suppressions (${counted(rep.keeps)}).`,
           )
         : null,
+      r.kind === "dryrun" && rep.staysStopped && (rep.staysStopped.approvals || rep.staysStopped.pages)
+        ? h("p", { class: "backup-stays-stopped" }, `Stays stopped, as stopped here after the backup was made: ${stoppedWords(rep.staysStopped)}.`)
+        : null,
       r.kind === "restore" && rep.safetyBackup ? h("p", {}, `Restored over this workspace. The safety backup ${rep.safetyBackup} holds it as it was before; restore it with the same key to go back.`) : null,
+      r.kind === "restore" && rep.stopped && (rep.stopped.approvals || rep.stopped.pages) ? h("p", { class: "backup-stays-stopped" }, `Kept stopped, as stopped here after the backup: ${stoppedWords(rep.stopped)}.`) : null,
+      r.kind === "restore" && rep.leftOut && Object.keys({ ...rep.leftOut.orphans, ...rep.leftOut.repeats }).length
+        ? h("p", { class: "muted" }, `Left out of the backup, as written while it was being made: ${Object.entries(rep.leftOut.orphans).map(([t, n]) => `${n} rows of ${t.replace(/_/g, " ")} whose record is not in it`).concat(Object.entries(rep.leftOut.repeats).map(([t, n]) => `${n} repeated rows of ${t.replace(/_/g, " ")}`)).join(", ")}.`)
+        : null,
       r.kind === "restore" && rep.reapplied
         ? h("p", {}, `Applied again, as made here after the backup: ${rep.reapplied.withdrawals} withdrawals of consent and ${rep.reapplied.deletions} deletions on request${rep.reapplied.withoutContact ? ` (${rep.reapplied.withoutContact} withdrawals were for contacts not in the backup)` : ""}.`)
         : null,
@@ -660,4 +667,12 @@ function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// Issue #427: the send approvals and pages a restore over keeps stopped.
+function stoppedWords(st: BackupStopped): string {
+  const parts: string[] = [];
+  if (st.approvals) parts.push(`${st.approvals} send ${st.approvals === 1 ? "approval" : "approvals"} (${st.approvalIds.join(", ")}${st.approvals > st.approvalIds.length ? ", ..." : ""}) come back withdrawn`);
+  if (st.pages) parts.push(`${st.pages} ${st.pages === 1 ? "page" : "pages"} (${st.paths.join(", ")}${st.pages > st.paths.length ? ", ..." : ""}) stay down`);
+  return parts.join("; ");
 }

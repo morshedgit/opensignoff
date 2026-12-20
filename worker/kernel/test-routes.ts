@@ -16,7 +16,7 @@ import { sweepVersions, versionGuard } from "./media-use.ts";
 import { fromBase64, removeVersion, saveVersion, uploadBase64 } from "./media.ts";
 import { b64, hashPassword, unb64 } from "./identity.ts";
 import { putSecret } from "./vault.ts";
-import { runStatus } from "./workflows.ts";
+import { failTicketNoticesForTest, runStatus, sweepTickets } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
 import { publicApp, PUBLIC_ROUTES } from "./public-site.ts";
@@ -34,7 +34,9 @@ import { notifyTeamFor } from "./internal.ts";
 import { tidyActivity } from "./activity.ts";
 import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboundOptions } from "./inbound.ts";
 import type { JsonValue } from "../../contract/v0/types.ts";
-import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest,
+  exportHookForTest,
+  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -306,6 +308,24 @@ app.get("/workflow-row/:id", async (c) => {
 // Calls the queue's expiry directly, as the ticket's Workflow does when its
 // wait times out, to test the guard on its own.
 app.post("/approvals/:id/expire", async (c) => c.json(await approvalQueue(c.env).expire(c.req.param("id"))));
+
+// Issue #427: the next notices to approvers fail `n` times; a ticket's
+// Workflow ended (terminated) as one that failed would be; the sweep that
+// starts it again, at `now`.
+app.post("/tickets/fail-notices", async (c) => {
+  const { n } = await c.req.json<{ n: number }>();
+  failTicketNoticesForTest(n);
+  return c.json({ ok: true });
+});
+app.post("/tickets/:id/terminate", async (c) => {
+  await (await c.env.TICKETS.get(c.req.param("id"))).terminate();
+  return c.json({ ok: true });
+});
+app.get("/tickets/:id/status", async (c) => c.json(await (await c.env.TICKETS.get(c.req.param("id"))).status()));
+app.post("/tickets/sweep", async (c) => {
+  const { now } = await c.req.json<{ now?: number }>().catch(() => ({}) as { now?: number });
+  return c.json({ restarted: await sweepTickets(c.env, now) });
+});
 
 // Moves a ticket's expiry into the past.
 app.post("/approvals/:id/backdate", async (c) => {
@@ -684,10 +704,28 @@ app.post("/backups/drive", async (c) => {
   }
   return c.json({ steps, runs: (await db.prepare("SELECT id, kind, state, phase, error, report, parts FROM backup_runs ORDER BY started_at DESC LIMIT 5").all()).results });
 });
+// Issue #427: statements run in D1 as they are, in one batch.
+app.post("/sql", async (c) => {
+  const { sql } = await c.req.json<{ sql: string[] }>();
+  const db = await database(c.env);
+  await db.batch(sql.map((q) => db.prepare(q)));
+  return c.json({ ok: true });
+});
+// Issue #427: the restore's read of the workspace takes at most `n` calls
+// a step (null: the usual budget).
+app.post("/backups/read-back-calls", async (c) => {
+  readBackCallsForTest((await c.req.json<{ n: number | null }>()).n);
+  return c.json({ ok: true });
+});
+// Issue #427: a write while the next backup reads the workspace.
+app.post("/backups/export-hook", async (c) => {
+  exportHookForTest((await c.req.json<{ hooks: { table: string; rows?: number; sql: string[] }[] }>()).hooks);
+  return c.json({ ok: true });
+});
 // Issue #400: the next step of whatever run is going fails with this message.
 app.post("/backups/fail-next", async (c) => {
-  const { message } = await c.req.json<{ message: string | null }>();
-  failNextStepForTest(message);
+  const { message, times, final } = await c.req.json<{ message: string | null; times?: number; final?: boolean }>();
+  failNextStepForTest(message, { times, final });
   return c.json({ ok: true });
 });
 // Issue #400: `n` finished dry runs, newer than every run here (what weeks

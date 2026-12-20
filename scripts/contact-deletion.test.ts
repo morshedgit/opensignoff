@@ -142,10 +142,10 @@ describe("contact deletion on request", () => {
     for (const t of ["contacts", "timeline", "events", "plugin_log", "notifications", "do_not_contact", "sends", "item_audience"]) assert.ok(scan.tables.includes(t), `the scan covers ${t}`);
     assert.deepEqual(scan.hits, [], JSON.stringify(scan.hits));
     // The contact's random id stays only in the crm.contact.deleted event,
-    // which plugins need to find their own rows, and in the plugin's own email
-    // item (its audience field): the plugin's data, which it deletes when told.
+    // which plugins need to find their own rows. The plugin's own email item
+    // (its audience field) is in the store, which is swept too (issue #427).
     const ids = (await k.post("/test/scan", { needles: [contactId] })).body.hits;
-    assert.deepEqual(ids.map((h: { table: string; column: string; n: number }) => `${h.table}.${h.column}:${h.n}`), ["events.payload:1", "things.data:1"], JSON.stringify(ids));
+    assert.deepEqual(ids.map((h: { table: string; column: string; n: number }) => `${h.table}.${h.column}:${h.n}`), ["events.payload:1"], JSON.stringify(ids));
     // The suppression entry stays in force, keyed by its fingerprint only.
     const sup = (await A.get(`/suppressions?address=${encodeURIComponent(EMAIL)}`, owner)).body.suppressions;
     assert.equal(sup.length, 1, JSON.stringify(sup));
@@ -206,6 +206,79 @@ describe("contact deletion on request", () => {
     await consent(c.contact.id);
     const now = (await A.get(`/contacts/${c.contact.id}/consent`, owner)).body.consent.marketing;
     assert.equal(now.email.valid, true);
+  });
+});
+
+// Issue #427 (F-01): the contact's id, email and phone are matched as whole
+// values, so another contact whose address or number contains this one's is
+// left exactly as it was, and the store is swept too.
+describe("a deletion touches only the deleted contact's own address and number", () => {
+  const p = `overlap-${process.pid % 1000}`;
+  const call = caller(p);
+  const ANN = "ann@example.com";
+  const JOANN = "joann@example.com";
+  const ANN_AU = "ann@example.com.au";
+  let ann = "";
+  let joann = "";
+  let untouched = "";
+  let mentioned = "";
+  let item = "";
+  let toAnn = "";
+  let toJoann = "";
+  let prose = "";
+  const history = async (id: string) => (await A.get(`/contacts/${id}`, owner)).body.history as { kind: string; summary: { text: string }; data: { value: unknown } | null }[];
+
+  before(async () => {
+    await install(bundle({ name: p, scopes: SCOPES, mail: true }));
+    ann = (await call("CRM", "upsertContact", [{ email: ANN, phone: "5551234", name: "Ann" }])).contact.id;
+    joann = (await call("CRM", "upsertContact", [{ email: JOANN, phone: "55512345", name: "Joann" }])).contact.id;
+    await call("CRM", "upsertContact", [{ email: ANN_AU, name: "Ann in Australia" }]);
+    await consent(joann);
+    untouched = (await call("CRM", "appendHistory", [joann, { kind: "note.other", summary: `Call ${JOANN}, ${ANN_AU} or 55512345.`, data: { email: JOANN, phone: 55512345, also: ANN_AU, text: `ask ${JOANN}` } }])).id;
+    mentioned = (await call("CRM", "appendHistory", [joann, { kind: "note.ann", summary: `Met ${ANN}. Then 5551234 called.`, data: { who: ANN, n: 5551234, upper: ANN.toUpperCase() } }])).id;
+    item = (await call("STORE", "save", [`${p}.mail`, { name: `Call ${ANN} about the refund`, data: { subject: "Refund", html: "<p>Refund</p>", text: `Call ${ANN} about the refund, not ${JOANN}.`, to: [joann] } }])).id;
+    toAnn = (await askMail(call, p, email([ann], "Hello Ann."))).approvalId;
+    toJoann = (await askMail(call, p, email([joann], `Hello ${JOANN}.`))).approvalId;
+    prose = (await askMail(call, p, email([joann], `Ask ${ANN} for the keys.`))).approvalId;
+    const r = await A.post(`/contacts/${ann}/delete`, {}, owner);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+
+  test("another contact whose address or number contains the deleted one's keeps its history as it was", async () => {
+    const h = await history(joann);
+    const one = h.find((e) => e.kind === "note.other")!;
+    assert.equal(one.summary.text, `Call ${JOANN}, ${ANN_AU} or 55512345.`);
+    assert.deepEqual(one.data?.value, { email: JOANN, phone: 55512345, also: ANN_AU, text: `ask ${JOANN}` });
+    assert.ok(untouched);
+    const c = (await A.get(`/contacts/${joann}`, owner)).body.contact;
+    assert.deepEqual([c.email, c.phone], [JOANN, "55512345"]);
+  });
+
+  test("a mention of the deleted contact's own address and number is replaced, in text and in JSON, in any case", async () => {
+    const h = await history(joann);
+    const two = h.find((e) => e.kind === "note.ann")!;
+    assert.equal(two.summary.text, "Met [deleted contact]. Then [deleted contact] called.");
+    assert.deepEqual(two.data?.value, { who: "[deleted contact]", n: "[deleted contact]", upper: "[deleted contact]" });
+    assert.ok(mentioned);
+  });
+
+  test("a store item that mentions the deleted contact is swept, and gets a new revision", async () => {
+    const t = await call("STORE", "get", [`${p}.mail`, item]);
+    assert.equal(t.name, "Call [deleted contact] about the refund");
+    assert.equal(t.data.text, `Call [deleted contact] about the refund, not ${JOANN}.`);
+    assert.deepEqual(t.data.to, [joann]);
+    assert.equal(t.revision, 2);
+  });
+
+  test("only the tickets that name the deleted contact are withdrawn; one that mentions it in its text is rewritten", async () => {
+    const state = async (id: string) => (await k.get(`/test/approvals/${id}`)).body;
+    assert.equal((await state(toAnn)).state, "withdrawn");
+    const j = await state(toJoann);
+    assert.equal(j.state, "pending");
+    assert.ok(JSON.stringify(j).includes(`Hello ${JOANN}.`), JSON.stringify(j));
+    const pr = await state(prose);
+    assert.equal(pr.state, "pending");
+    assert.ok(!JSON.stringify(pr).includes(`Ask ${ANN} `) && JSON.stringify(pr).includes("Ask [deleted contact] for the keys."), JSON.stringify(pr));
   });
 });
 
