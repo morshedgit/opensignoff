@@ -283,7 +283,15 @@ export type BackupReport = {
   readonly reapplied?: { readonly withdrawals: number; readonly withoutContact: number; readonly deletions: number } | null;
   // A safety backup: the restore it started.
   readonly restore?: string | null;
+  // Issue #427: a dry run over this workspace: the backup's send approvals
+  // and pages stopped here after it, which stay stopped; a restore over:
+  // the ones it kept stopped.
+  readonly staysStopped?: BackupStopped;
+  readonly stopped?: BackupStopped;
+  // Issue #427: rows of the backup the load left out, per table.
+  readonly leftOut?: { readonly orphans: Readonly<Record<string, number>>; readonly repeats: Readonly<Record<string, number>> };
 };
+export type BackupStopped = { readonly approvals: number; readonly pages: number; readonly approvalIds: readonly string[]; readonly paths: readonly string[] };
 export type BackupFrequency = "daily" | "weekly" | "monthly";
 export type BackupNextPlace = {
   readonly kind: "r2" | "plugin";

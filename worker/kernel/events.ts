@@ -142,12 +142,42 @@ function emitLimit(env: KernelEnv): number {
   return EMIT_LIMIT_PER_MINUTE;
 }
 
+// A line of a failing kind (FAILING_KINDS) also tells the Owners, once a
+// day per plugin (failureNotice).
 export async function pluginLog(env: KernelEnv, plugin: string, kind: string, message: string, data?: unknown): Promise<void> {
   const db = await database(env);
   await db
     .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(crypto.randomUUID(), plugin, new Date().toISOString(), kind, message, data === undefined ? null : JSON.stringify(data))
     .run();
+  if ((FAILING_KINDS as readonly string[]).includes(kind)) await failureNotice(env, plugin, message);
+}
+
+// Issue #427: when a plugin's automation fails (a workflow, an approved
+// action, an event handler, a cron, its approvalDecided handler, a flow),
+// the Owners get one notice, at most once a day per plugin, so a plugin that
+// fails on every form post does not flood them. The claim is one guarded
+// INSERT of a routine log line, so two failures at once send one notice.
+// The notice's text is the kernel's own sentence (`message`); what the
+// plugin wrote stays in the log line's details. A notice that cannot be
+// sent never fails what logged the line.
+export const FAILURE_NOTICE_KIND = "failure.notified";
+async function failureNotice(env: KernelEnv, plugin: string, message: string): Promise<void> {
+  try {
+    const db = await database(env);
+    const now = Date.now();
+    const claimed = await db
+      .prepare("INSERT INTO plugin_log (id, plugin, at, kind, message, data) SELECT ?, ?, ?, ?, ?, NULL WHERE NOT EXISTS (SELECT 1 FROM plugin_log WHERE plugin = ? AND kind = ? AND at > ?)")
+      .bind(crypto.randomUUID(), plugin, new Date(now).toISOString(), FAILURE_NOTICE_KIND, `The Owners were told that plugin ${plugin} is failing. They are told again at most once a day.`, plugin, FAILURE_NOTICE_KIND, new Date(now - FAILING_WINDOW_MS).toISOString())
+      .run();
+    if (!claimed.meta.changes) return;
+    await notifyTeam(env, "core", {
+      title: `Plugin ${plugin} is failing`.slice(0, 120),
+      body: `${message} Open Plugins, ${plugin}, to see its log. You are told about this plugin at most once a day.`.slice(0, 2000),
+    });
+  } catch (err) {
+    console.error(`could not tell the Owners that plugin ${plugin} is failing: ${errorMessage(err)}`);
+  }
 }
 
 // One log line per (plugin, kind, data): a refusal met again when an event
@@ -170,13 +200,31 @@ export async function logOnce(env: KernelEnv, plugin: string, kind: string, mess
 // data it keeps about the deleted contact may remain. So is a call from
 // outside the plugin's inbound action failed or did not answer in time
 // (issue #341).
-export const LOG_ATTENTION_KINDS = ["event.cut", "workflow.failed", "approval.failed", "contact.deletion.unconfirmed", "inbound.failed", "internal.failed", "internal.limit"] as const;
+// Issue #427: so are the failures of a plugin's automations (FAILING_KINDS).
+export const LOG_ATTENTION_KINDS = [
+  "event.cut",
+  "workflow.failed",
+  "approval.failed",
+  "contact.deletion.unconfirmed",
+  "inbound.failed",
+  "internal.failed",
+  "internal.limit",
+  "event.failed",
+  "cron.failed",
+  "approval.handler_failed",
+  "flow.failed",
+  "flow.start_failed",
+] as const;
 
 // Issue #270: a plugin is "failing" on the Plugins grid while its log has a
 // failed workflow run or a failed approved action from the last day.
 // Working assumption: a day is long enough for an Owner to see the badge
 // and short enough that it clears once the plugin works again.
-export const FAILING_KINDS = ["workflow.failed", "approval.failed"] as const;
+// Issue #427: also a handler that failed an event after its retries, a cron
+// that failed, an approvalDecided handler that failed, and a flow that
+// failed or could not start for a contact. Each of these lines tells the
+// Owners too, once a day per plugin (pluginLog).
+export const FAILING_KINDS = ["workflow.failed", "approval.failed", "event.failed", "cron.failed", "approval.handler_failed", "flow.failed", "flow.start_failed"] as const;
 export const FAILING_WINDOW_MS = 24 * 60 * 60 * 1000;
 export async function failingPlugins(env: KernelEnv, now = Date.now()): Promise<Set<string>> {
   const db = await database(env);

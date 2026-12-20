@@ -4,6 +4,14 @@
 // migrations it did not have run on them, the same statements a live
 // upgrade runs on D1 (schema.ts), and the restore reads the result out.
 //
+// Issue #427: every dry run, self-check and restore loads a backup here, not
+// only an older one, because a backup taken while the workspace was in use
+// can hold rows that do not load as they are: a row that refers to a
+// contact made after the contacts were read (its parent is not in the
+// backup), or one key twice (a row deleted and written again while its
+// table was read). Such rows are left out here and counted (`leftOut`), so
+// the rows that come out always load, and the dry run says how many.
+//
 // One run at a time uses it (backups.ts runs one run at a time). It holds a
 // workspace's rows unencrypted, so a run wipes it when it ends, and the next
 // run's first call wipes whatever an earlier one left.
@@ -17,6 +25,10 @@ type Value = string | number | null | ArrayBuffer;
 const RUN = "_os_staging_run";
 const APPLIED = "_os_staging_migrations";
 const MARKS = "_os_staging_marks";
+// Rows left out, per table and why ("orphan" or "repeat").
+const LEFT = "_os_staging_left";
+
+export type LeftOut = { orphans: Record<string, number>; repeats: Record<string, number> };
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -45,6 +57,7 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
       sql.exec(`CREATE TABLE ${RUN} (id INTEGER PRIMARY KEY CHECK (id = 1), run TEXT NOT NULL)`);
       sql.exec(`CREATE TABLE ${APPLIED} (name TEXT PRIMARY KEY)`);
       sql.exec(`CREATE TABLE ${MARKS} (mark TEXT PRIMARY KEY)`);
+      sql.exec(`CREATE TABLE ${LEFT} (tbl TEXT NOT NULL, why TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (tbl, why))`);
       sql.exec(`INSERT INTO ${RUN} (id, run) VALUES (1, ?)`, run);
     }
     this.#own(run);
@@ -63,18 +76,71 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
   }
 
   // Puts one record's rows into `table` as they are, once: `mark` names the
-  // record, so a part read again after an interruption adds nothing.
+  // record, so a part read again after an interruption adds nothing. A row
+  // whose primary key or a unique key is already here (a repeat), or that
+  // refers to a row that is not (an orphan, when the database checks
+  // foreign keys as it loads), is left out and counted.
   stage(run: string, mark: string, table: string, cols: string[], rows: Value[][]): boolean {
     this.#own(run);
     const sql = this.#sql();
     if (sql.exec(`SELECT 1 FROM ${MARKS} WHERE mark = ?`, mark).toArray().length) return false;
     if (table.startsWith("_os_staging") || !this.#tables().includes(table)) throw new Error(`the backup holds a table its own version of opensignoff did not have: ${table}`);
-    const insert = `INSERT INTO ${quote(table)} (${cols.map(quote).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
+    const insert = `INSERT OR IGNORE INTO ${quote(table)} (${cols.map(quote).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`;
     this.ctx.storage.transactionSync(() => {
-      for (const r of rows) sql.exec(insert, ...r);
+      let repeats = 0;
+      let orphans = 0;
+      for (const r of rows) {
+        try {
+          if (sql.exec(insert, ...r).rowsWritten === 0) repeats++;
+        } catch (err) {
+          if (!/FOREIGN KEY/i.test(String(err))) throw err;
+          orphans++;
+        }
+      }
+      this.#left(table, "repeat", repeats);
+      this.#left(table, "orphan", orphans);
       sql.exec(`INSERT INTO ${MARKS} (mark) VALUES (?)`, mark);
     });
     return true;
+  }
+
+  // Once every row is in, before the migrations run: rows that refer to a
+  // row that is not here are deleted and counted as orphans (whether or not
+  // the load checked foreign keys), again until none is left, as deleting
+  // one can leave another without its parent.
+  dropOrphans(run: string): number {
+    this.#own(run);
+    const sql = this.#sql();
+    let total = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (let round = 0; round < 10; round++) {
+        let n = 0;
+        for (const t of this.#tables().filter((x) => !x.startsWith("_os_staging"))) {
+          for (const fk of sql.exec<{ table: string; from: string; to: string | null }>(`SELECT "table", "from", "to" FROM pragma_foreign_key_list(?)`, t).toArray()) {
+            const to = fk.to ?? sql.exec<{ name: string }>("SELECT name FROM pragma_table_info(?) WHERE pk = 1", fk.table).toArray()[0]?.name ?? "rowid";
+            const gone = sql.exec(`DELETE FROM ${quote(t)} WHERE ${quote(fk.from)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${quote(fk.table)} p WHERE p.${quote(to)} = ${quote(t)}.${quote(fk.from)})`).rowsWritten;
+            this.#left(t, "orphan", gone);
+            n += gone;
+          }
+        }
+        total += n;
+        if (n === 0) break;
+      }
+    });
+    return total;
+  }
+
+  // What was left out, per table.
+  leftOut(run: string): LeftOut {
+    this.#own(run);
+    const out: LeftOut = { orphans: {}, repeats: {} };
+    if (!this.#tables().includes(LEFT)) return out;
+    for (const r of this.#sql().exec<{ tbl: string; why: string; n: number }>(`SELECT tbl, why, n FROM ${LEFT} WHERE n > 0 ORDER BY tbl`).toArray()) (r.why === "orphan" ? out.orphans : out.repeats)[r.tbl] = r.n;
+    return out;
+  }
+
+  #left(table: string, why: "orphan" | "repeat", n: number): void {
+    if (n > 0) this.#sql().exec(`INSERT INTO ${LEFT} (tbl, why, n) VALUES (?, ?, ?) ON CONFLICT (tbl, why) DO UPDATE SET n = n + excluded.n`, table, why, n);
   }
 
   // Rows per table, for the check before the migrations run.

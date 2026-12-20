@@ -7,7 +7,9 @@
 // old plugin log lines (events.ts prunePluginLog), ended form counter windows
 // (forms.ts purgeFormCounters), the sending counters of days that have
 // ended, tracked email links past their last day (engagement.ts pruneLinks),
-// and plugin activity that stopped reporting (activity.ts).
+// plugin activity that stopped reporting (activity.ts), and every ten
+// minutes starts again the Workflow of a pending ticket that has none
+// running (workflows.ts sweepTickets).
 import type { KernelEnv } from "./env.ts";
 import { pruneLinks } from "./engagement.ts";
 import { prunePluginLog } from "./events.ts";
@@ -16,17 +18,18 @@ import { purgeInboundAnswers } from "./inbound.ts";
 import { purgeExpired } from "./identity.ts";
 import { purgeSendCounters } from "./send-limits.ts";
 import { deliverSends } from "./sends.ts";
-import { runCrons } from "./workflows.ts";
+import { runCrons, sweepTickets } from "./workflows.ts";
 import { tidyActivity } from "./activity.ts";
 import { sweepVersions } from "./media-use.ts";
-import { backupCron, restoreRunning } from "./backups.ts";
+import { backupCron } from "./backups.ts";
+import { restoreMode } from "./restore-guard.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
   // Issue #351: while a restore runs, nothing else does: no plugin crons, no
   // sends, no tidying, so the restored data is compared with the backup as
-  // it was loaded.
+  // it was loaded. Issue #427: from the safety backup on (restoreMode).
   ctx.waitUntil(
-    restoreRunning(env)
+    restoreMode(env)
       .catch(() => false)
       .then((restoring) => {
         if (!restoring) runKernelJobs(controller, env, ctx);
@@ -55,4 +58,7 @@ function runKernelJobs(controller: ScheduledController, env: KernelEnv, ctx: Exe
   ctx.waitUntil(tidyActivity(env).catch((err) => console.error(`activity tidy failed: ${err}`)));
   // Issue #297: old file versions nothing pins any more.
   ctx.waitUntil(sweepVersions(env).catch((err) => console.error(`file version sweep failed: ${err}`)));
+  // Issue #427: pending tickets whose Workflow is not running, every ten
+  // minutes.
+  if (new Date(controller.scheduledTime).getUTCMinutes() % 10 === 0) ctx.waitUntil(sweepTickets(env).catch((err) => console.error(`ticket sweep failed: ${err}`)));
 }

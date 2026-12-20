@@ -15,6 +15,7 @@ import { serveOAuth } from "./kernel/mcp-oauth.ts";
 import { servePublic } from "./kernel/public-site.ts";
 import { createDispatcher, hostKind, hostsOf } from "./kernel/host-dispatch.ts";
 import { callInboundFromSiteWorker, type CallInboundAnswer, type CallInboundOptions } from "./kernel/inbound.ts";
+import { restoreMode, RESTORE_MODE_TEXT, restoreRefusal } from "./kernel/restore-guard.ts";
 import type { JsonValue } from "../contract/v0/types.ts";
 
 // Kernel classes for issue #3. They must be exported from the main module so
@@ -96,7 +97,9 @@ export class DenyAllGateway extends WorkerEntrypoint<Env> {
 // account can declare. It has no method but `call`.
 // ---------------------------------------------------------------------------
 export class Hooks extends WorkerEntrypoint<Env> {
-  call(plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer> {
+  async call(plugin: string, path: string, body?: JsonValue, options?: CallInboundOptions): Promise<CallInboundAnswer> {
+    // Issue #427: no call while a restore runs (kernel/restore-guard.ts).
+    if (await restoreMode(this.env).catch(() => false)) return { status: 503, body: { error: "restore_running", message: RESTORE_MODE_TEXT }, headers: { "retry-after": "300" } };
     return callInboundFromSiteWorker(this.env, plugin, path, body, options);
   }
 }
@@ -323,11 +326,14 @@ const standaloneHosts = (env: Env) => hostsOf({ appHost: env.APP_HOST, publicOri
 // sends one request through this dispatcher in-process with a test's env.
 export const standalone = createDispatcher<Env>({
   hosts: standaloneHosts,
+  // Issue #427: while a restore runs, what would write is refused with a 503
+  // (kernel/restore-guard.ts); OAuth writes only sign-in state, which no
+  // backup holds.
   kernel: {
-    api: (request, env, ctx) => apiApp.fetch(request, env, ctx),
-    mcp: (request, env) => serveMcp(env, request),
+    api: async (request, env, ctx) => (await restoreRefusal(env, "api", request)) ?? apiApp.fetch(request, env, ctx),
+    mcp: async (request, env) => (await restoreRefusal(env, "mcp", request)) ?? serveMcp(env, request),
     oauth: (request, env, ctx) => serveOAuth(env, request, ctx),
-    public: servePublic,
+    public: async (request, env, ctx) => (await restoreRefusal(env, "public", request)) ?? servePublic(request, env, ctx),
   },
 });
 

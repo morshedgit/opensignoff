@@ -22,6 +22,7 @@ export { shellLookups } from "./approval-view.ts";
 import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
+import { matchers, namesContact, prefilterTerms, scrubStored, scrubText, type Needles } from "./scrub.ts";
 import { endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
@@ -455,6 +456,15 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
       .map((r) => r.id);
   }
 
+  // Issue #427: pending tickets asked for before `before`, oldest first, for
+  // the sweep that starts their Workflow again when it is not running.
+  pendingBefore(before: string, limit: number): { id: string; expiresAt: string }[] {
+    return this.ctx.storage.sql
+      .exec<{ id: string; expires_at: string }>("SELECT id, expires_at FROM approvals WHERE state = 'pending' AND created_at < ? ORDER BY created_at, id LIMIT ?", before, limit)
+      .toArray()
+      .map((r) => ({ id: r.id, expiresAt: r.expires_at }));
+  }
+
   // One pending ticket the kernel closes: the item it asks to approve was
   // changed or deleted (sends.ts). True when it was still pending.
   withdrawOne(id: string, reason: string): boolean {
@@ -462,55 +472,63 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   }
 
   // Issue #163: a contact was deleted on request. Every ticket that holds its
-  // data loses it, and every such ticket still pending is withdrawn first, so
-  // nothing is ever performed from altered content.
+  // data loses it, matched as whole values only (issue #427, scrub.ts), so a
+  // ticket that mentions another contact whose address contains this one's
+  // is left as it is.
+  // - A pending ticket that names the contact is withdrawn first, so nothing
+  //   is performed for a person who is gone: its request holds the contact's
+  //   id, or its email or a form of its phone as a whole value (a send
+  //   card's sample, a recipient field). A pending ticket that only mentions
+  //   the address inside longer text stays pending with the text rewritten;
+  //   its card's digest changes, so a decision made on the card shown before
+  //   is refused and the approver sees the marker.
   // - A send card's sample of recipients has the contact's entry replaced:
   //   its id and email become the marker, its name null.
-  // - Then every ticket's title, request, comment and result has each of
-  //   `needles` (the contact id, its email and phone, exactly as stored)
-  //   replaced by the marker. None of them, nor the marker, holds a quote or
-  //   a backslash, so the stored JSON stays valid.
+  // - Every ticket's title, request, comment and result has the contact's
+  //   id, email and phone replaced by the marker; the JSON columns are
+  //   rewritten value by value, so they stay valid JSON.
   // Returns the ids withdrawn and how many tickets were changed.
-  forgetContact(contactId: string, needles: string[], marker: string, reason: string): { withdrawn: string[]; scrubbed: number } {
+  forgetContact(needles: Needles, marker: string, reason: string): { withdrawn: string[]; scrubbed: number } {
     const sql = this.ctx.storage.sql;
-    const terms = needles.filter((n) => n !== "");
-    const match = terms.map(() => "(instr(title, ?) > 0 OR instr(request, ?) > 0 OR instr(COALESCE(comment, ''), ?) > 0 OR instr(COALESCE(result, ''), ?) > 0)").join(" OR ");
-    const args = terms.flatMap((t) => [t, t, t, t]);
-    if (!match) return { withdrawn: [], scrubbed: 0 };
-    const ids = sql.exec<{ id: string }>(`SELECT id FROM approvals WHERE ${match}`, ...args).toArray().map((r) => r.id);
-    if (ids.length === 0) return { withdrawn: [], scrubbed: 0 };
+    const terms = prefilterTerms(needles);
+    if (terms.length === 0) return { withdrawn: [], scrubbed: 0 };
+    const cols = ["title", "request", "comment", "result"];
+    const match = cols.flatMap((c) => terms.map(() => `instr(lower(COALESCE(${c}, '')), ?) > 0`)).join(" OR ");
+    const rows = sql
+      .exec<{ id: string; state: string; title: string; request: string; comment: string | null; result: string | null }>(`SELECT id, state, title, request, comment, result FROM approvals WHERE ${match}`, ...cols.flatMap(() => terms))
+      .toArray();
+    const ms = matchers(needles);
     const now = new Date().toISOString();
     const withdrawn: string[] = [];
-    // One ticket at a time: no statement binds more than a few values, and
-    // the object runs these with no await in between, so no decision lands
+    let scrubbed = 0;
+    // One ticket at a time, with no await in between, so no decision lands
     // half way.
-    for (const id of ids) {
-      if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, id).rowsWritten > 0) withdrawn.push(id);
-      // A send card's sample of recipients.
-      sql.exec(
-        `UPDATE approvals SET request = json_set(request, '$.sample', (SELECT json_group_array(CASE WHEN json_extract(s.value, '$.contactId') = ? THEN json_object('contactId', ?, 'name', NULL, 'email', ?) ELSE json(s.value) END) FROM json_each(request, '$.sample') s))
-          WHERE id = ? AND json_type(request, '$.sample') = 'array'`,
-        contactId,
-        marker,
-        marker,
-        id,
-      );
-      for (const t of terms) {
-        sql.exec(
-          "UPDATE approvals SET title = replace(title, ?, ?), request = replace(request, ?, ?), comment = CASE WHEN comment IS NULL THEN NULL ELSE replace(comment, ?, ?) END, result = CASE WHEN result IS NULL THEN NULL ELSE replace(result, ?, ?) END WHERE id = ?",
-          t,
-          marker,
-          t,
-          marker,
-          t,
-          marker,
-          t,
-          marker,
-          id,
-        );
+    for (const r of rows) {
+      let request: unknown;
+      try {
+        request = JSON.parse(r.request);
+      } catch {
+        request = r.request;
       }
+      if (r.state === "pending" && namesContact(request, needles)) {
+        if (sql.exec("UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE id = ? AND state = 'pending'", now, reason, r.id).rowsWritten > 0) withdrawn.push(r.id);
+      }
+      // A send card's sample of recipients.
+      if (request && typeof request === "object" && Array.isArray((request as { sample?: unknown }).sample)) {
+        const q = request as { sample: unknown[] };
+        q.sample = q.sample.map((e) => (e && typeof e === "object" && (e as { contactId?: unknown }).contactId === needles.id ? { ...(e as object), contactId: marker, name: null, email: marker } : e));
+      }
+      const next = {
+        title: scrubText(r.title, ms, marker),
+        request: scrubStored(typeof request === "string" ? request : JSON.stringify(request), ms, marker)!,
+        comment: r.comment === null ? null : scrubText(r.comment, ms, marker),
+        result: scrubStored(r.result, ms, marker),
+      };
+      if (next.title === r.title && next.request === r.request && next.comment === r.comment && next.result === r.result) continue;
+      sql.exec("UPDATE approvals SET title = ?, request = ?, comment = ?, result = ? WHERE id = ?", next.title, next.request, next.comment, next.result, r.id);
+      scrubbed++;
     }
-    return { withdrawn, scrubbed: ids.length };
+    return { withdrawn, scrubbed };
   }
 
   setResult(id: string, result: NonNullable<Approval["result"]>): Approval | null {

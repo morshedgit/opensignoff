@@ -23,6 +23,7 @@
 // mapped onto a page. No cookie is read or logged, and no response sets a
 // cookie. Authorization is read only for /_os/h/, by the kernel's key check.
 import { Hono } from "hono";
+import { restoreMode } from "./restore-guard.ts";
 import { pagePathProblem } from "../../contract/v0/validate.ts";
 import { errorMessage, publicOrigin, publicUrl, siteOrigins, type KernelEnv } from "./env.ts";
 import { FILE_ID, FILE_NAME, fileHeaders, openPublicFile, PUBLIC_FILE_PATH } from "./media.ts";
@@ -143,7 +144,10 @@ publicApp.post("/_os/u/:token", (c) => unsubscribe(c));
 publicApp.get("/_os/c/:token", async (c) => {
   const m = CLICK_TARGET.exec(new URL(c.req.url).pathname);
   if (!m || !publicOrigin(c.env)) return notFound();
-  return (await handleClick(c.env, m[1], { record: c.req.raw.method === "GET" })) ?? notFound();
+  // Issue #427: while a restore runs, the link still works but records
+  // nothing (restore-guard.ts).
+  const record = c.req.raw.method === "GET" && !(await restoreMode(c.env).catch(() => false));
+  return (await handleClick(c.env, m[1], { record })) ?? notFound();
 });
 
 // Issue #335: the open image. The same transparent image whatever the
@@ -151,7 +155,7 @@ publicApp.get("/_os/c/:token", async (c) => {
 // nothing; only a valid GET records. HEAD records nothing.
 publicApp.get("/_os/o/:token", async (c) => {
   const m = OPEN_TARGET.exec(new URL(c.req.url).pathname);
-  if (m && c.req.raw.method === "GET" && publicOrigin(c.env)) await handleOpen(c.env, m[1]);
+  if (m && c.req.raw.method === "GET" && publicOrigin(c.env) && !(await restoreMode(c.env).catch(() => false))) await handleOpen(c.env, m[1]);
   return openImageResponse();
 });
 

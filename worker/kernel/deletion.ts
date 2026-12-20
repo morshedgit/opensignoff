@@ -9,11 +9,14 @@
 //    consent records, its contact field values and tag rows
 //    (issue #168), and replaces its id, email and phone in
 //    every other kernel table that can hold them (other contacts' timeline
-//    entries, events, the plugin log, notifications, workflow outcomes) with
-//    a neutral marker; an event whose payload names the contact gets a
-//    payload of only the marker;
-// 3. in the approval queue, withdraws every pending ticket that holds the
-//    contact's data and removes that data from every ticket, decided or not;
+//    entries, events, the plugin log, notifications, workflow outcomes,
+//    activity, and the store's items, issue #427) with a neutral marker,
+//    matching whole values only (scrub.ts), so another contact whose
+//    address or number contains this one's is never touched; an event whose
+//    payload names the contact gets a payload of only the marker;
+// 3. in the approval queue, withdraws every pending ticket that names the
+//    contact (its id, or its email or phone as a whole value of the
+//    request) and removes its data from every ticket, decided or not;
 // 4. records the deletion with no personal detail (who, when, counts) and,
 //    per plugin that could hold the contact's data, whether it confirmed;
 // 5. emits the core event crm.contact.deleted ({ contactId, deletionId,
@@ -28,6 +31,7 @@ import { errorMessage, type KernelEnv } from "./env.ts";
 import { emitEvent, pluginLog, subscribersOf } from "./events.ts";
 import { installedPlugins, keptPluginData } from "./registry.ts";
 import { database } from "./schema.ts";
+import { matchers, prefilterTerms, scrubStored, scrubText, type Needles } from "./scrub.ts";
 
 export const CONTACT_DELETED_EVENT = "crm.contact.deleted";
 // What replaces the contact's id, email and phone wherever they stay
@@ -85,18 +89,12 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   const timelineEntries = await counts("timeline");
   const consentRecords = await counts("contact_consents");
 
-  // The text the contact can still be found by elsewhere. The name is not
-  // swept: a short name would match unrelated text (docs/kernel.md section 20).
-  // The phone in every form it may have been written in (issue #183).
-  const phoneNeedles = contact.phone === null ? [] : [contact.phone, ...phoneForms(contact.phone)];
-  // Longest first: the short form of a number is inside its long forms.
-  const needles = [...new Set([contact.id, contact.email, ...phoneNeedles].filter((n): n is string => n !== null && n !== ""))].sort((a, b) => b.length - a.length);
-  const sweep = (table: string, cols: string[]) =>
-    needles.map((n) =>
-      db
-        .prepare(`UPDATE ${table} SET ${cols.map((c) => `${c} = CASE WHEN ${c} IS NULL THEN NULL ELSE replace(${c}, ?1, ?2) END`).join(", ")} WHERE ${cols.map((c) => `instr(COALESCE(${c}, ''), ?1) > 0`).join(" OR ")}`)
-        .bind(n, DELETED_MARKER),
-    );
+  // The text the contact can still be found by elsewhere, as whole values
+  // (scrub.ts). The name is not swept: a short name would match unrelated
+  // text (docs/kernel.md section 20). The phone in every form it may have
+  // been written in (issue #183).
+  const needles: Needles = { id: contact.id, email: contact.email, phones: contact.phone === null ? [] : [contact.phone, ...phoneForms(contact.phone)] };
+  const rewrites = await sweepStatements(db, needles, now);
   await db.batch([
     ...listing,
     db.prepare("DELETE FROM timeline WHERE contact_id = ?").bind(contact.id),
@@ -108,13 +106,9 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     db.prepare("DELETE FROM contacts WHERE id = ?").bind(contact.id),
     // An event about the contact keeps only the marker.
     db.prepare("UPDATE events SET payload = ? WHERE instr(payload, ?) > 0").bind(JSON.stringify({ deletedContact: DELETED_MARKER }), contact.id),
-    ...sweep("timeline", ["summary", "data"]),
-    ...sweep("contact_field_values", ["text_value"]),
-    ...sweep("events", ["payload"]),
-    ...sweep("plugin_log", ["message", "data"]),
-    ...sweep("notifications", ["title", "body"]),
-    ...sweep("workflow_runs", ["outcome"]),
-    ...sweep("activity", ["title", "message"]),
+    ...rewrites.slice(0, SWEEP_IN_BATCH),
+    // A store link to the contact itself (issue #427).
+    db.prepare("DELETE FROM thing_links WHERE to_id = ?").bind(contact.id),
     // The contact leaves every approval's frozen list (its address with it)
     // and every email to it goes, sent or queued, so nothing waiting or
     // approved later reaches it.
@@ -132,6 +126,16 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
     ...expected.map((e) => db.prepare("INSERT INTO contact_deletion_plugins (deletion_id, plugin, status, updated_at) VALUES (?, ?, ?, ?)").bind(id, e.plugin, e.status, now)),
   ]);
 
+  // Rows past what one batch takes, then whatever another writer put in
+  // meanwhile (each rewrite is guarded on the text it read, so a row that
+  // changed is read again here), each in batches of SWEEP_IN_BATCH.
+  let later = rewrites.slice(SWEEP_IN_BATCH);
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < later.length; i += SWEEP_IN_BATCH) await db.batch(later.slice(i, i + SWEEP_IN_BATCH));
+    later = await sweepStatements(db, needles, now);
+    if (later.length === 0) break;
+  }
+
   // The approval queue. The contact is gone from D1, so no new ticket can
   // name it (prepareContactMessage refuses an unknown contact).
   let approvalsWithdrawn = 0;
@@ -139,7 +143,7 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   let warning: string | undefined;
   try {
     const reason = `The contact this request was about was deleted on request (deletion ${id}), so it was withdrawn and nothing was performed.`;
-    const r = await approvalQueue(env).forgetContact(contact.id, needles, DELETED_MARKER, reason);
+    const r = await approvalQueue(env).forgetContact(needles, DELETED_MARKER, reason);
     approvalsWithdrawn = r.withdrawn.length;
     approvalsCleaned = r.scrubbed;
     for (const t of r.withdrawn) await signalTicket(env, t);
@@ -174,6 +178,53 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
   }
   const done = (await getDeletion(env, id))!;
   return warning ? { ...done, warning } : done;
+}
+
+// Issue #427: where a deleted contact's id, email and phone may still be
+// written, and which columns hold JSON (rewritten value by value, so they
+// stay valid JSON). A store item that changes gets a new revision, so a
+// stale save of it is refused rather than writing the address back.
+const SWEPT: readonly { table: string; text: string[]; json: string[]; revision?: boolean }[] = [
+  { table: "timeline", text: ["summary"], json: ["data"] },
+  { table: "contact_field_values", text: ["text_value"], json: [] },
+  { table: "events", text: [], json: ["payload"] },
+  { table: "plugin_log", text: ["message"], json: ["data"] },
+  { table: "notifications", text: ["title", "body"], json: [] },
+  { table: "workflow_runs", text: [], json: ["outcome"] },
+  { table: "activity", text: ["title", "message"], json: [] },
+  { table: "things", text: ["name"], json: ["data"], revision: true },
+];
+// Rewrites in the deletion's own batch; more go in batches after it.
+const SWEEP_IN_BATCH = 400;
+
+// The statements that rewrite every row still holding the contact's id,
+// email or phone as a whole value: rows are found by a plain substring
+// check in SQL, then matched exactly here (D1 has no regular expressions),
+// and each is written back only if it still holds what was read.
+async function sweepStatements(db: D1Database, needles: Needles, now: string): Promise<D1PreparedStatement[]> {
+  const ms = matchers(needles);
+  const terms = prefilterTerms(needles);
+  if (terms.length === 0) return [];
+  const out: D1PreparedStatement[] = [];
+  for (const t of SWEPT) {
+    const cols = [...t.text, ...t.json];
+    const where = cols.flatMap((c) => terms.map(() => `instr(lower(COALESCE(${c}, '')), ?) > 0`)).join(" OR ");
+    const rows = (await db.prepare(`SELECT rowid AS _r, ${cols.join(", ")} FROM ${t.table} WHERE ${where}`).bind(...cols.flatMap(() => terms)).all<Record<string, string | null | number>>()).results;
+    for (const r of rows) {
+      const next = cols.map((c) => {
+        const v = r[c] === null || r[c] === undefined ? null : String(r[c]);
+        return v === null ? null : t.json.includes(c) ? scrubStored(v, ms, DELETED_MARKER) : scrubText(v, ms, DELETED_MARKER);
+      });
+      if (next.every((v, i) => v === (r[cols[i]] === null ? null : String(r[cols[i]])))) continue;
+      const set = [...cols.map((c) => `${c} = ?`), ...(t.revision ? ["revision = revision + 1", "updated_at = ?"] : [])].join(", ");
+      out.push(
+        db
+          .prepare(`UPDATE ${t.table} SET ${set} WHERE rowid = ? AND ${cols.map((c) => `${c} IS ?`).join(" AND ")}`)
+          .bind(...next, ...(t.revision ? [now] : []), r._r, ...cols.map((c) => r[c] ?? null)),
+      );
+    }
+  }
+  return out;
 }
 
 async function logSafe(env: KernelEnv, plugin: string, kind: string, message: string, data: unknown): Promise<void> {

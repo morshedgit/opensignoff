@@ -4,7 +4,7 @@
 // kernel's own check at delivery time, which does not rely on it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, LINEAGE_MAX, lineageRefusal, MAX_HOPS, withPair, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, releasingHeld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
+import { EMIT_LIMIT_PER_MINUTE, ENGAGEMENT_EVENT_LIMIT_PER_MINUTE, LOG_ATTENTION_KINDS, ENGAGEMENT_LOW_PRIORITY_LIMIT, emitEvent, FAILING_KINDS, LINEAGE_MAX, lineageRefusal, MAX_HOPS, withPair, FAILING_WINDOW_MS, failingPlugins, mayReceiveNow, noticeWithheld, releasingHeld, subscribersOf, WRITE_EVENT_LIMIT_PER_MINUTE, type Cause } from "../worker/kernel/events.ts";
 import { installedPlugins, register } from "../worker/kernel/registry.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
@@ -200,7 +200,9 @@ test("failingPlugins: a failed run or approved action in the last day; registry 
   await line("old", "workflow.failed", now - FAILING_WINDOW_MS - 60_000);
   await line("cut", "event.cut", now - 60_000);
   assert.deepEqual([...(await failingPlugins(env, now))].sort(), ["ap", "wf"]);
-  assert.deepEqual([...FAILING_KINDS], ["workflow.failed", "approval.failed"]);
+  assert.deepEqual([...FAILING_KINDS], ["workflow.failed", "approval.failed", "event.failed", "cron.failed", "approval.handler_failed", "flow.failed", "flow.start_failed"]);
+  // Issue #427: every failing kind is also an attention kind.
+  for (const k of FAILING_KINDS) assert.ok((LOG_ATTENTION_KINDS as readonly string[]).includes(k), k);
 
   await register(env, manifest("with-icon", [], []), new Date(now).toISOString(), "image/svg+xml");
   await register(env, manifest("plain", [], []), new Date(now).toISOString());

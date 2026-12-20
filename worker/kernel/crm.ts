@@ -226,14 +226,38 @@ export async function addContact(env: KernelEnv, source: string, input: ContactI
 }
 
 // A write that lost a race for a new address hits the UNIQUE index: run it
-// once more, and it now finds the row the other writer made.
-async function onceMore<T>(write: () => Promise<T>): Promise<T> {
-  try {
-    return await write();
-  } catch (err) {
-    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
-    return write();
+// once more, and it now finds the row the other writer made. A write whose
+// contact changed between its read and its write (issue #427: another
+// writer got in first) is refused by its guard (unchanged below) and runs
+// again on the row as it is now, a few times at most, so neither write is
+// lost.
+const STALE_TRIES = 5;
+export const isStale = (err: unknown) => /malformed JSON/i.test(String(err));
+export async function onceMore<T>(write: () => Promise<T>): Promise<T> {
+  let unique = false;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write();
+    } catch (err) {
+      if (err instanceof CrmInputError) throw err;
+      if (isStale(err)) {
+        if (attempt < STALE_TRIES) continue;
+        throw new Error("the contact kept changing while it was being written; try again");
+      }
+      if (unique || !/UNIQUE/i.test(String(err))) throw err;
+      unique = true;
+    }
   }
+}
+
+// Issue #427 (lost updates): the first statement of a batch that changes a
+// contact read before it. It fails the batch (and so nothing in it is
+// written) unless the contact is still exactly as it was read; onceMore then
+// runs the write again on the row as it is now.
+export function unchanged(db: D1Database, row: { id: string; name: string | null; email: string | null; phone: string | null; notes: string | null; tags: string }): D1PreparedStatement {
+  return db
+    .prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM contacts WHERE id = ? AND name IS ? AND email IS ? AND phone IS ? AND notes IS ? AND tags = ?) THEN 1 ELSE json('the contact changed') END AS ok")
+    .bind(row.id, row.name, row.email, row.phone, row.notes, row.tags);
 }
 
 // The same write for one contact named by its id (issue #218, the contact's
@@ -322,6 +346,7 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   // An upsert that changes nothing writes nothing and raises no event.
   if (fields.length === 0) return { contact: before, created: false, changed: false, fields, before, matched };
   await db.batch([
+    unchanged(db, existing),
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id),
     ...(next.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []),
   ]);
@@ -347,15 +372,11 @@ export type PublicContactResult = { contactId: string; created: boolean; differe
 // `cause`: the post's own, rooted at its form.sent event (forms.ts), so
 // every event this write raises names the post as its root (issue #323).
 export async function publicFormContact(env: KernelEnv, plugin: string, input: PublicContactInput, cause: Cause | null = null): Promise<PublicContactResult> {
-  try {
-    return await publicFormContactOnce(env, plugin, input, cause);
-  } catch (err) {
-    // Two posts creating the same new contact at once: the loser's INSERT
-    // hits the UNIQUE index; once more, it now matches, and so writes no
-    // identifier.
-    if (err instanceof CrmInputError || !/UNIQUE/i.test(String(err))) throw err;
-    return publicFormContactOnce(env, plugin, input, cause);
-  }
+  // Two posts creating the same new contact at once: the loser's INSERT
+  // hits the UNIQUE index; once more, it now matches, and so writes no
+  // identifier. A contact changed by another writer meanwhile: again, on
+  // the row as it is now (onceMore).
+  return onceMore(() => publicFormContactOnce(env, plugin, input, cause));
 }
 
 async function publicFormContactOnce(env: KernelEnv, plugin: string, input: PublicContactInput, cause: Cause | null): Promise<PublicContactResult> {
@@ -394,6 +415,7 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
   if (nextName !== existing.name || mergedTags !== existing.tags) {
     // Only the name (when empty) and the tags; never email or phone.
     await db.batch([
+      unchanged(db, existing),
       db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id),
       ...(mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []),
     ]);

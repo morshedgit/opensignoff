@@ -66,6 +66,7 @@ import { forgetInbound } from "./inbound.ts";
 import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
 import { installedPlugins } from "./registry.ts";
 import { database, KERNEL_MIGRATIONS } from "./schema.ts";
+import type { LeftOut } from "./restore-staging.ts";
 import { SUPERVISOR_SCHEMA_VERSION, type SupervisorState } from "./supervisor.ts";
 import { notifyUsers } from "./team.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
@@ -748,21 +749,38 @@ async function stagePart(w: Work, plain: Uint8Array, part: number): Promise<void
 }
 // Every row of the backup is in the scratch database, then the migrations
 // it did not have run there, as on a live upgrade.
-// Counted once, before any of those migrations ran (`counted`).
+// Counted once, before any of those migrations ran (`counted`): every row
+// of the backup is there or was left out (issue #427: a row whose parent is
+// not in the backup, or a key that came twice), and what was left out is
+// kept for the report (`leftOut`).
 async function stagingForward(w: Work, m: BackupManifest): Promise<void> {
   if (!w.cursor.counted) {
+    await staging(w.env).dropOrphans(w.row.id);
     const tables = Object.keys(m.sections).filter((k) => k.startsWith("d1:")).map((k) => k.slice(3));
     const counts = await staging(w.env).counts(w.row.id, tables);
-    const short = tables.filter((t) => counts[t] !== m.sections[`d1:${t}`].rows);
-    if (short.length) throw new Error(`the backup's rows did not all go into the scratch database: ${short.map((t) => `${t} ${counts[t]} of ${m.sections[`d1:${t}`].rows}`).join(", ")}`);
+    const left = await staging(w.env).leftOut(w.row.id);
+    const out = (t: string) => (left.orphans[t] ?? 0) + (left.repeats[t] ?? 0);
+    const short = tables.filter((t) => counts[t] + out(t) !== m.sections[`d1:${t}`].rows);
+    if (short.length) throw new Error(`the backup's rows did not all go into the scratch database: ${short.map((t) => `${t} ${counts[t]} of ${m.sections[`d1:${t}`].rows}${out(t) ? ` (${out(t)} left out)` : ""}`).join(", ")}`);
     w.cursor.counted = true;
+    w.cursor.leftOut = left;
     await save(w);
   }
   await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS), false);
 }
-// A dry run's or restore's scratch rows go when it ends.
+
+// Issue #427: what the load left out, in plain words, or null.
+function leftOutWords(left: LeftOut | undefined): string | null {
+  if (!left) return null;
+  const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
+  const list = (r: Record<string, number>) => Object.entries(r).map(([t, n]) => `${n} in ${t.replace(/_/g, " ")}`).join(", ");
+  const parts: string[] = [];
+  if (sum(left.orphans)) parts.push(`${sum(left.orphans)} rows refer to a record that is not in the backup (written while it was being made) and are left out (${list(left.orphans)})`);
+  if (sum(left.repeats)) parts.push(`${sum(left.repeats)} rows repeat a key already in the backup (changed while it was being made) and are left out (${list(left.repeats)})`);
+  return parts.length ? parts.join("; ") : null;
+}
+// A run's scratch rows go when it ends (a backup's are its self-check's).
 async function stagingWipe(env: KernelEnv, row: Pick<RunRow, "id" | "kind">): Promise<void> {
-  if (row.kind === "backup") return;
   await staging(env)
     .wipe(row.id)
     .catch((err: unknown) => console.error(`could not wipe the restore's scratch database: ${errorMessage(err)}`));
@@ -803,7 +821,7 @@ type Cursor = {
   // A safety backup (issue #400): the restore over this workspace that
   // starts once it is made and its self-check passed, with that restore's
   // data key sealed for the restore's run id.
-  then?: { restoreId: string; backupId: string; place: Place; key: string };
+  then?: { restoreId: string; backupId: string; place: Place; key: string; asItWas?: boolean };
   // A restore over this workspace: the safety backup made before it, with
   // its data key (sealed for the restore's run id) and place, so the stop
   // records made here after the backup can be put back (STOP_ROWS).
@@ -830,7 +848,28 @@ type Cursor = {
   staged?: boolean;
   counted?: boolean;
   stagingRefused?: string;
+  // Issue #427: the backup's rows the scratch database left out (a parent
+  // missing, a key twice), for the report.
+  leftOut?: LeftOut;
+  // Issue #427: a restore over this workspace: the send approvals active
+  // and the pages live here before it (read before anything was removed).
+  // A backup's approval not active then is loaded withdrawn, and its page
+  // not live then is not put back (`stopped` counts and lists them).
+  // `asItWas`: the backup is the safety backup of an unfinished restore
+  // over this workspace, which undoes it: loaded as it is.
+  before?: { active: string[]; live: string[] };
+  // Issue #427: a read back of the workspace in progress (readBackStep),
+  // and the failed steps since the last one that ended well.
+  rb?: { i: number; after: number; out: Tallies };
+  retries?: number;
+  asItWas?: boolean;
+  stopped?: Stopped;
 };
+// What a restore over this workspace keeps stopped: counts, and the first
+// STOPPED_LISTED of each.
+type Stopped = { approvals: number; pages: number; approvalIds: string[]; paths: string[] };
+const STOPPED_LISTED = 20;
+const STOPPED_REASON = "Stopped here after the backup was made, so the restore did not make it active again. Ask again if it is still needed.";
 type RunRow = {
   id: string;
   kind: Kind;
@@ -903,10 +942,6 @@ async function running(env: KernelEnv): Promise<RunRow | null> {
   return db.prepare("SELECT * FROM backup_runs WHERE state = 'running' ORDER BY started_at LIMIT 1").first<RunRow>();
 }
 
-export async function restoreRunning(env: KernelEnv): Promise<boolean> {
-  const db = await database(env);
-  return (await db.prepare("SELECT 1 FROM backup_runs WHERE state = 'running' AND kind = 'restore' LIMIT 1").first()) !== null;
-}
 
 async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trigger: string; cursor: Cursor; dataKey: Uint8Array | null; selfcheck: boolean; startedBy: string | null; tallies?: Tallies; place: Place }): Promise<string> {
   const db = await database(env);
@@ -1144,7 +1179,9 @@ async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, p
   const { raw: safetyKey } = await newDataKey(publicKey, safetyId);
   // Files always go in: without them, restoring the safety backup could not
   // undo the restore.
-  const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw) };
+  // Issue #427: restoring the safety backup of an unfinished restore puts
+  // the workspace back as it was, stopped items included.
+  const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw), ...(pending?.backupId === backupId ? { asItWas: true } : {}) };
   const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at });
   return { backupId, runId, safetyBackupId: safetyId };
 }
@@ -1160,6 +1197,9 @@ type Work = { env: KernelEnv; row: RunRow; cursor: Cursor; tallies: Tallies; par
 
 // The step lost the run: it stops without writing anything.
 class LeaseLost extends Error {}
+// Issue #427: an error no later step can mend ends the run at once.
+class FinalError extends Error {}
+const STEP_RETRIES = 2;
 // Test-only: an interruption, as if the isolate died mid-step (no fail(),
 // the lease left to run out). See interruptForTest.
 export class TestInterrupt extends Error {}
@@ -1204,14 +1244,17 @@ export async function stepBackups(env: KernelEnv, stale?: string): Promise<void>
     if (failNextStep) {
       const message = failNextStep;
       failNextStep = null;
-      throw new Error(message);
+      throw new FinalError(message);
     }
     if (!r.data_key) throw new Error("the run's key is gone");
     w.raw = await openRunKey(env, r.id, r.data_key);
     if (r.kind === "backup") await backupStep(w);
     else if (r.kind === "dryrun") await dryRunStep(w);
     else await restoreStep(w);
-    if (w.cursor.stage !== "done") await save(w);
+    if (w.cursor.stage !== "done") {
+      delete w.cursor.retries;
+      await save(w);
+    }
   } catch (err) {
     if (err instanceof LeaseLost) return;
     // Test-only: the lease is given back so the next test step can claim it.
@@ -1222,6 +1265,17 @@ export async function stepBackups(env: KernelEnv, stale?: string): Promise<void>
     // A step that lost the run (taken over after its lease ran out, or
     // stopped) never ends it: the step that holds it goes on.
     if (!(await holdsRun(w))) return;
+    // Issue #427: a failed step (a destination or D1 call that failed once)
+    // is tried again from what the run saved, by the next STEP_RETRIES
+    // steps, before the run ends as failed. Each step saves only what it
+    // finished, so a step tried again repeats nothing.
+    const tries = (JSON.parse(r.cursor) as Cursor).retries ?? 0;
+    if (!(err instanceof FinalError) && tries < STEP_RETRIES) {
+      const db = await database(env);
+      await db.prepare("UPDATE backup_runs SET cursor = json_set(cursor, '$.retries', ?), lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?").bind(tries + 1, r.id, lease).run();
+      console.error(`backup run ${r.id}: step failed (try ${tries + 1} of ${STEP_RETRIES + 1}): ${errorMessage(err)}`);
+      return;
+    }
     await fail(w, errorMessage(err));
     return;
   }
@@ -1372,9 +1426,9 @@ async function tellOwners(env: KernelEnv, title: string, body: string): Promise<
 
 const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
-async function d1Page(env: KernelEnv, table: string, after: number): Promise<{ cols: string[]; rows: unknown[][]; next: number | null }> {
+async function d1Page(env: KernelEnv, table: string, after: number, limit = PAGE_ROWS): Promise<{ cols: string[]; rows: unknown[][]; next: number | null }> {
   const db = await database(env);
-  const raw = (await db.prepare(`SELECT rowid AS _os_rowid, * FROM ${quote(table)} WHERE rowid > ? ORDER BY rowid LIMIT ?`).bind(after, PAGE_ROWS).raw({ columnNames: true })) as unknown as unknown[][];
+  const raw = (await db.prepare(`SELECT rowid AS _os_rowid, * FROM ${quote(table)} WHERE rowid > ? ORDER BY rowid LIMIT ?`).bind(after, limit).raw({ columnNames: true })) as unknown as unknown[][];
   const [names, ...rows] = raw as [string[], ...unknown[][]];
   const cols = (names ?? []).slice(1);
   let size = 0;
@@ -1387,7 +1441,16 @@ async function d1Page(env: KernelEnv, table: string, after: number): Promise<{ c
     for (const v of r) size += typeof v === "string" ? v.length * 2 : 8;
     if (size >= PAGE_BYTES) break;
   }
-  return { cols, rows: out, next: out.length < PAGE_ROWS && size < PAGE_BYTES ? null : last };
+  return { cols, rows: out, next: out.length < limit && size < PAGE_BYTES ? null : last };
+}
+
+// Test-only (issue #427): a write while a backup reads the workspace. After
+// the export reads its first page of a hook's `table` (`rows` rows a page
+// for that page), its `sql` runs once in D1.
+type ExportHook = { table: string; rows?: number; sql: string[] };
+let exportHooks: ExportHook[] = [];
+export function exportHookForTest(hooks: ExportHook[]): void {
+  exportHooks = hooks;
 }
 
 function addRows(writer: PartWriter, tallies: Tallies, section: string, cols: string[], rows: unknown[][]): void {
@@ -1486,7 +1549,13 @@ async function nextRecords(env: KernelEnv, c: Cursor, tallies: Tallies, writer: 
   if (c.stage === "d1") {
     const table = BACKED_UP_TABLES[c.i];
     if (table === undefined) return void Object.assign(c, { stage: "approvals", i: 0, after: 0 });
-    const page = await d1Page(env, table, c.after);
+    const hook = exportHooks.find((h) => h.table === table);
+    const page = await d1Page(env, table, c.after, hook?.rows);
+    if (hook) {
+      exportHooks = exportHooks.filter((h) => h !== hook);
+      const db = await database(env);
+      await db.batch(hook.sql.map((q) => db.prepare(q)));
+    }
     addRows(writer, tallies, `d1:${table}`, page.cols, page.rows);
     tallies[`d1:${table}`] ??= { rows: 0, sum: "0" };
     if (page.next === null) Object.assign(c, { i: c.i + 1, after: 0 });
@@ -1627,7 +1696,7 @@ async function finishBackup(w: Work): Promise<void> {
   w.cursor.stage = "done";
   const db = await database(w.env);
   const now = new Date().toISOString();
-  const cursor: Cursor = { stage: "empty", i: 0, after: 0, safety: w.row.backup_id, undo: { key: await sealRunKey(w.env, then.restoreId, w.raw), place: JSON.parse(w.row.place!) as Place } };
+  const cursor: Cursor = { stage: "empty", i: 0, after: 0, safety: w.row.backup_id, undo: { key: await sealRunKey(w.env, then.restoreId, w.raw), place: JSON.parse(w.row.place!) as Place }, ...(then.asItWas ? { asItWas: true } : {}) };
   // The guard first: a run stopped (or taken over) meanwhile starts nothing.
   const [, ended] = await db.batch([
     leaseGuard(db, w),
@@ -1716,7 +1785,10 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const m = await readManifest(w, dest);
   // Issue #403: an older backup's D1 rows are brought forward as the restore
   // brings them (staging), so it never passes where the restore would fail.
-  const stage = !selfCheck && !schemaRefusal(m) && migrationsBehind(m) > 0;
+  // Issue #427: every backup's rows are loaded there, by the dry run and the
+  // self-check alike, as every restore loads them: a backup that would not
+  // load is never listed as verified, and what the load leaves out is said.
+  const stage = !schemaRefusal(m);
   if (stage && !w.cursor.staged) {
     await stagingOpen(w, m);
     w.cursor.staged = true;
@@ -1745,6 +1817,8 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
         }
       }
     }
+    // Issue #427: what a restore over this workspace would keep stopped.
+    if (!selfCheck) await stoppedHere(w, plain);
     w.cursor.i++;
     await save(w);
   }
@@ -1756,12 +1830,17 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
       w.cursor.stagingRefused = errorMessage(err);
     }
   }
+  // The scratch rows go now; what was left out is kept in the cursor.
+  if (stage) await stagingWipe(w.env, w.row);
   const diff = differences(m.sections, w.tallies);
+  // A self-check whose backup could not be loaded fails (issue #427).
+  if (selfCheck && w.cursor.stagingRefused) diff.push(`its rows could not be loaded into a scratch database: ${w.cursor.stagingRefused}`);
   const missing = m.missing ?? [];
   const ok = diff.length === 0;
+  const left = leftOutWords(w.cursor.leftOut);
   const db = await database(w.env);
   if (selfCheck) {
-    const message = ok ? `Read back all ${m.parts.length} parts of ${m.backupId}; every count and checksum matched${missing.length ? `; ${missing.length} file versions were missing from storage when it was made` : ""}.` : `${diff.length} sections did not match: ${diff.slice(0, 5).join("; ")}`;
+    const message = ok ? `Read back and loaded all ${m.parts.length} parts of ${m.backupId}; every count and checksum matched${missing.length ? `; ${missing.length} file versions were missing from storage when it was made` : ""}${left ? `; ${left}` : ""}.` : `${diff.length} sections did not match: ${diff.slice(0, 5).join("; ")}`;
     await db.prepare("UPDATE backup_settings SET selfcheck_at = ?, selfcheck_backup = ?, selfcheck_ok = ?, selfcheck_message = ? WHERE id = 1").bind(new Date().toISOString(), m.backupId, ok ? 1 : 0, message).run();
     if (!ok) {
       // A backup that failed its check is not good: retention waits for a
@@ -1795,6 +1874,8 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const checks = [
     { name: "parts", ok: true, detail: `all ${m.parts.length} parts are there, unchanged, and decrypt` },
     { name: "counts", ok, detail: ok ? "every count and checksum matches the manifest" : diff.slice(0, 20).join("; ") },
+    // Issue #427: rows the load leaves out do not stop a restore.
+    { name: "rows", ok: true, detail: left ?? "every row loads" },
     { name: "approvals", ok: !refused, detail: refused ? `its approvals cannot be restored here: ${refused}` : "its approvals can be brought to this version's shape" },
     { name: "schema", ok: schema, detail: schemaNo ? `${schemaNo}: deploy that version or a newer one to restore it` : schemaWords(m) },
     { name: "vaultKey", ok: vault, detail: vaultKeyWords(keyPlan) },
@@ -1824,15 +1905,50 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     canRestore: checks.every((c) => c.ok || c.name === "files"),
     kind: over ? "over" : "empty",
     ...(over ? { replaces: over.replaces, keeps: over.keeps } : {}),
+    // Issue #427: over this workspace, what was stopped here after the
+    // backup stays stopped (none when it is the safety backup that undoes an
+    // unfinished restore: that one is put back as it was).
+    ...(over ? { staysStopped: pending?.backupId === m.backupId ? { approvals: 0, pages: 0, approvalIds: [], paths: [] } : (w.cursor.stopped ?? { approvals: 0, pages: 0, approvalIds: [], paths: [] }) } : {}),
     backupId: m.backupId,
     createdAt: m.createdAt,
     // Issue #403: the migrations this dry run checked against; a restore
     // needs a dry run made at its own.
     schema: schemaNow(),
     counts: summary(m),
+    leftOut: w.cursor.leftOut ?? { orphans: {}, repeats: {} },
     checks,
     plugins: m.plugins,
   });
+}
+
+// Issue #427 (dry run): the backup's send approvals that are active in it
+// and not active here, and its pages that are not live here, counted into
+// the cursor (`stopped`) part by part: a restore over this workspace loads
+// them withdrawn and down (keepStopped).
+async function stoppedHere(w: Work, plain: Uint8Array): Promise<void> {
+  const db = await database(w.env);
+  const st = (w.cursor.stopped ??= { approvals: 0, pages: 0, approvalIds: [], paths: [] });
+  for (const { header, body } of readRecords(plain)) {
+    if (header.t !== "rows" || (header.s !== "d1:item_approvals" && header.s !== "d1:published_pages")) continue;
+    const rows = jsonBody<Cell[][]>(body);
+    const pages = header.s === "d1:published_pages";
+    const keys = pages ? rows.map((r) => String(valueOf(r[header.cols.indexOf("path")]))) : rows.filter((r) => valueOf(r[header.cols.indexOf("state")]) === "active").map((r) => String(valueOf(r[header.cols.indexOf("id")])));
+    for (let i = 0; i < keys.length; i += 100) {
+      const chunk = keys.slice(i, i + 100);
+      const sql = pages ? `SELECT path AS k FROM published_pages WHERE path IN (${chunk.map(() => "?").join(", ")})` : `SELECT id AS k FROM item_approvals WHERE state = 'active' AND id IN (${chunk.map(() => "?").join(", ")})`;
+      const here = new Set((await db.prepare(sql).bind(...chunk).all<{ k: string }>()).results.map((r) => r.k));
+      for (const k of chunk) {
+        if (here.has(k)) continue;
+        if (pages) {
+          st.pages++;
+          if (st.paths.length < STOPPED_LISTED) st.paths.push(k);
+        } else {
+          st.approvals++;
+          if (st.approvalIds.length < STOPPED_LISTED) st.approvalIds.push(k);
+        }
+      }
+    }
+  }
 }
 
 async function dryRunStep(w: Work): Promise<void> {
@@ -1906,7 +2022,9 @@ async function restoreStep(w: Work): Promise<void> {
   if (w.cursor.stage === "empty") await emptyStep(w, m);
   if (w.cursor.stage === "empty") return;
   const skip = new Set(w.cursor.skip ?? []);
-  if (w.cursor.stage === "prepare") {
+  // Issue #427: what is here already is read over as many steps as it takes.
+  const here = w.cursor.stage === "prepare" ? await readBackStep(w, null, skip) : null;
+  if (w.cursor.stage === "prepare" && here) {
     // The people of the backup come in next to the Owner doing the restore,
     // whose account and sign-in stay all through it (so they can follow it
     // and stop it, and are never locked out if it fails). A backup holds no
@@ -1924,16 +2042,18 @@ async function restoreStep(w: Work): Promise<void> {
     // account), so the check after the load can add it to what the backup
     // holds; the notices the batch below deletes count as none.
     const tickets = await approvalsHere(env);
-    w.tallies = { ...(await readBack(env, null, skip)), "approvals:before": tickets.tally };
+    w.tallies = { ...here, "approvals:before": tickets.tally };
     delete w.tallies["d1:notifications"];
     // Issue #400: what is here keeps its place; the load leaves out the
     // backup's rows with the same keys (these tables and tickets only).
     const present = Object.keys(w.tallies).filter((k) => k.startsWith("d1:") && k !== "d1:users").map((k) => k.slice(3));
-    // Issue #403: a backup made at fewer D1 migrations: its D1 rows go into
-    // a scratch database shaped by its own migrations, the rest run there,
-    // and the rows come out in this version's shape (forward, copy).
-    const staged = migrationsBehind(m) > 0;
-    if (staged) await stagingOpen(w, m);
+    // Issue #403: a backup's D1 rows go into a scratch database shaped by
+    // its own migrations, the ones it did not have run there, and the rows
+    // come out in this version's shape (forward, copy). Issue #427: every
+    // backup's, so a row whose parent is not in it, or a key it holds twice,
+    // is left out there and counted, never failing the load into D1.
+    const staged = true;
+    await stagingOpen(w, m);
     w.cursor = { ...w.cursor, stage: "load", i: 0, keep, present, tickets: tickets.ids, keptHere: {}, staged };
     await db.batch([leaseGuard(db, w), ...dropOtherAccounts(db, keepId), await saveStatement(w)]);
   }
@@ -1983,8 +2103,8 @@ async function restoreStep(w: Work): Promise<void> {
       throw err;
     }
   }
-  if (w.cursor.stage === "check" && Date.now() < w.deadline) {
-    const actual = await readBack(env, m, skip);
+  const actual = w.cursor.stage === "check" && Date.now() < w.deadline ? await readBackStep(w, m, skip) : null;
+  if (w.cursor.stage === "check" && actual) {
     const expected = w.tallies;
     const diff = differences(expected, actual, (k) => !k.startsWith("approvals"));
     // The tickets that were here plus the restored ones (a sum adds up).
@@ -2018,9 +2138,14 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   const reapplied = r ? { withdrawals: r.withdrawals, withoutContact: r.withoutContact, deletions: r.deletions } : null;
   // Issue #392: whether the backup was made with another vault key, now in this deploy's ring.
   const vaultKey = m.vaultCheck === (await vaultCheck(env)) ? "same" : "taken over";
-  await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
+  const leftOut = w.cursor.leftOut ?? { orphans: {}, repeats: {} };
+  const stopped = w.cursor.stopped ?? { approvals: 0, pages: 0, approvalIds: [], paths: [] };
+  await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, leftOut, stopped, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
   const undo = safety ? ` The safety backup ${safety} holds this workspace as it was before.` : "";
-  const again = reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "";
+  const again =
+    (reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "") +
+    (stopped.approvals || stopped.pages ? ` ${stopped.approvals} send approvals and ${stopped.pages} pages stopped here after the backup stay stopped.` : "") +
+    (leftOutWords(leftOut) ? ` From the backup, ${leftOutWords(leftOut)}.` : "");
   await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched.${again}${undo} Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ.${again}${undo} See Settings, Backups.`);
 }
 
@@ -2032,6 +2157,17 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
 // list after the backup was made are deleted again through the kernel's
 // deletion. Each piece is checked as it is done: what failed is a line of
 // the report, so the run keeps counts, not lists.
+// Which of these values `table`.`col` holds, 90 at a time.
+async function idsThere(db: D1Database, table: string, col: string, values: unknown[]): Promise<Set<unknown>> {
+  const out = new Set<unknown>();
+  const list = [...new Set(values)];
+  for (let i = 0; i < list.length; i += 90) {
+    const chunk = list.slice(i, i + 90);
+    for (const row of (await db.prepare(`SELECT ${quote(col)} AS v FROM ${quote(table)} WHERE ${quote(col)} IN (${chunk.map(() => "?").join(", ")})`).bind(...chunk).all<{ v: unknown }>()).results) out.add(row.v);
+  }
+  return out;
+}
+
 async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
   const env = w.env;
   const db = await database(env);
@@ -2067,9 +2203,12 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
         const rows = jsonBody<Cell[][]>(body).filter((row) => stop(header.cols, row));
         const id = header.cols.indexOf("id");
         const contact = header.cols.indexOf("contact_id");
+        // Issue #427: looked up a group at a time, not a row at a time.
+        const there = await idsThere(db, table, "id", rows.map((row) => valueOf(row[id])));
+        const contacts = contact >= 0 ? await idsThere(db, "contacts", "id", rows.map((row) => valueOf(row[contact]))) : null;
         for (const row of rows) {
-          if (await db.prepare(`SELECT 1 AS x FROM ${quote(table)} WHERE id = ?`).bind(valueOf(row[id])).first()) continue;
-          if (contact >= 0 && !(await db.prepare("SELECT 1 AS x FROM contacts WHERE id = ?").bind(valueOf(row[contact])).first())) {
+          if (there.has(valueOf(row[id]))) continue;
+          if (contacts && !contacts.has(valueOf(row[contact]))) {
             r.withoutContact++;
             continue;
           }
@@ -2084,7 +2223,11 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
       // then each is checked.
       await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
       const lines = r.failures.length;
-      for (const x of put) if (!(await db.prepare(`SELECT 1 AS x FROM ${quote(x.table)} WHERE id = ?`).bind(x.id).first())) failed(`a stop record made here after the backup (${x.table} ${String(x.id)}) was not put back`);
+      for (const table of new Set(put.map((x) => x.table))) {
+        const ids = put.filter((x) => x.table === table).map((x) => x.id);
+        const back = await idsThere(db, table, "id", ids);
+        for (const x of ids) if (!back.has(x)) failed(`a stop record made here after the backup (${table} ${String(x)}) was not put back`);
+      }
       if (r.failures.length > lines) await save(w);
     } else if ((c.batch ?? []).length > c.i) {
       // The kernel's own deletion, done again: the contact and what refers
@@ -2315,6 +2458,12 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
   const c = w.cursor;
   while (c.stage === "empty" && Date.now() < w.deadline) {
     if (c.i === 0) {
+      // Issue #427: what is active and live here, before anything goes.
+      if (!c.asItWas && !c.before) {
+        const active = (await db.prepare("SELECT id FROM item_approvals WHERE state = 'active'").all<{ id: string }>()).results.map((r) => r.id);
+        const live = (await db.prepare("SELECT path FROM published_pages").all<{ path: string }>()).results.map((r) => r.path);
+        c.before = { active, live };
+      }
       const keep = (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
       const names = new Set<string>([
         ...(await db.prepare("SELECT name FROM plugins").all<{ name: string }>()).results.map((r) => r.name),
@@ -2363,40 +2512,64 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
 }
 
 // The tallies of the restored tables, read back: D1 tables, and with a
-// manifest, each restored plugin's tables. Without one, what is here before
-// the load (the destination plugins' rows in D1).
-async function readBack(env: KernelEnv, m: BackupManifest | null, skip: Set<string>): Promise<Tallies> {
-  const out: Tallies = {};
-  for (const table of BACKED_UP_TABLES) {
-    let after = 0;
-    for (;;) {
-      const page = await d1Page(env, table, after);
-      if (page.rows.length) out[`d1:${table}`] = addTally(out[`d1:${table}`], page.rows.map((r) => rowHash(r.map(cellOf))));
-      if (page.next === null) break;
-      after = page.next;
-    }
-  }
-  if (!m) return out;
-  for (const name of m.plugins.filter((p) => !skip.has(p))) {
-    const tables = Object.keys(m.sections).filter((k) => k.startsWith(`plugin:${name}:`)).map((k) => k.slice(`plugin:${name}:`.length));
-    for (const table of tables) {
-      let after = 0;
-      for (;;) {
-        const page = await plugins(env, name).backupDump(table, after, PAGE_ROWS, PAGE_BYTES);
-        if (page.rows.length) out[`plugin:${name}:${table}`] = addTally(out[`plugin:${name}:${table}`], page.rows.map((r) => rowHash(r.map(cellOf))));
-        if (page.next === null) break;
-        after = page.next;
+// manifest, each restored plugin's tables and its file versions. Without
+// one, what is here before the load (the destination plugins' rows in D1).
+// Issue #427: a page or a group of files at a time, from the run's cursor
+// (`rb`), until the step's deadline or READ_BACK_CALLS calls: null when it
+// is not done (the cursor holds where it got to, saved with the step).
+const READ_BACK_CALLS = 200;
+const READ_BACK_FILES = 50;
+type ReadJob = { d1: string } | { plugin: string; table: string } | { files: string[] };
+function readJobs(m: BackupManifest | null, skip: Set<string>): ReadJob[] {
+  const jobs: ReadJob[] = BACKED_UP_TABLES.map((d1) => ({ d1 }));
+  if (!m) return jobs;
+  for (const name of m.plugins.filter((p) => !skip.has(p)))
+    for (const k of Object.keys(m.sections).filter((k) => k.startsWith(`plugin:${name}:`))) jobs.push({ plugin: name, table: k.slice(`plugin:${name}:`.length) });
+  const files = Object.keys(m.sections).filter((k) => k.startsWith("file:"));
+  for (let i = 0; i < files.length; i += READ_BACK_FILES) jobs.push({ files: files.slice(i, i + READ_BACK_FILES) });
+  return jobs;
+}
+async function readBackStep(w: Work, m: BackupManifest | null, skip: Set<string>): Promise<Tallies | null> {
+  const env = w.env;
+  const jobs = readJobs(m, skip);
+  const rb = (w.cursor.rb ??= { i: 0, after: 0, out: {} });
+  const out = rb.out;
+  let calls = 0;
+  while (rb.i < jobs.length) {
+    if (Date.now() >= w.deadline || calls >= READ_BACK_CALLS) return null;
+    const job = jobs[rb.i];
+    let next: number | null = null;
+    if ("d1" in job) {
+      const page = await d1Page(env, job.d1, rb.after);
+      calls++;
+      if (page.rows.length) out[`d1:${job.d1}`] = addTally(out[`d1:${job.d1}`], page.rows.map((r) => rowHash(r.map(cellOf))));
+      next = page.next;
+    } else if ("plugin" in job) {
+      const page = await plugins(env, job.plugin).backupDump(job.table, rb.after, PAGE_ROWS, PAGE_BYTES);
+      calls++;
+      const k = `plugin:${job.plugin}:${job.table}`;
+      if (page.rows.length) out[k] = addTally(out[k], page.rows.map((r) => rowHash(r.map(cellOf))));
+      next = page.next;
+    } else {
+      const db = await database(env);
+      const pairs = job.files.map((k) => k.split(":"));
+      const found = (await db.prepare(`SELECT file_id, version, object_key FROM file_versions WHERE ${pairs.map(() => "(file_id = ? AND version = ?)").join(" OR ")}`).bind(...pairs.flatMap(([, id, v]) => [id, Number(v)])).all<{ file_id: string; version: number; object_key: string }>()).results;
+      calls++;
+      const keys = new Map(found.map((f) => [`file:${f.file_id}:${f.version}`, f.object_key]));
+      for (const k of job.files) {
+        const key = keys.get(k);
+        const head = key && env.FILES ? await env.FILES.head(key) : null;
+        calls++;
+        // Files are compared by their size (their bytes were checked when read).
+        if (head) out[k] = { ...(m!.sections[k] as Tally), bytes: head.size };
       }
     }
+    if (next === null) {
+      rb.i++;
+      rb.after = 0;
+    } else rb.after = next;
   }
-  for (const k of Object.keys(m.sections).filter((k) => k.startsWith("file:"))) {
-    const [, id, v] = k.split(":");
-    const db = await database(env);
-    const f = await db.prepare("SELECT object_key FROM file_versions WHERE file_id = ? AND version = ?").bind(id, Number(v)).first<{ object_key: string }>();
-    const head = f && env.FILES ? await env.FILES.head(f.object_key) : null;
-    // Files are compared by their size (their bytes were checked when read).
-    if (head) out[k] = { ...(m.sections[k] as Tally), bytes: head.size };
-  }
+  delete w.cursor.rb;
   return out;
 }
 
@@ -2411,6 +2584,36 @@ function noBytes(m: BackupManifest): (fileId: unknown, version: unknown) => bool
   if (m.files === false) return () => true;
   const missing = new Set((m as { missing?: string[] }).missing ?? []);
   return (fileId, version) => missing.has(`file:${fileId}:${version}`);
+}
+
+// Issue #427: a restore over this workspace. A send approval active in the
+// backup and not active here before the restore is loaded withdrawn (its
+// sends and automations stay stopped); a page live in the backup and not
+// live here before is not put back. Both are counted for the report.
+function keepStopped(w: Work, table: string, cols: string[], rows: Cell[][], before: { active: string[]; live: string[] }): Cell[][] {
+  const st = (w.cursor.stopped ??= { approvals: 0, pages: 0, approvalIds: [], paths: [] });
+  if (table === "item_approvals") {
+    const [id, state, reason, ended] = ["id", "state", "reason", "ended_at"].map((c) => cols.indexOf(c));
+    const active = new Set(before.active);
+    const at = new Date().toISOString();
+    return rows.map((r) => {
+      if (r[state] !== "active" || active.has(r[id] as string)) return r;
+      st.approvals++;
+      if (st.approvalIds.length < STOPPED_LISTED) st.approvalIds.push(String(r[id]));
+      return r.map((c, i) => (i === state ? "withdrawn" : i === reason ? STOPPED_REASON : i === ended ? at : c)) as Cell[];
+    });
+  }
+  if (table === "published_pages") {
+    const path = cols.indexOf("path");
+    const live = new Set(before.live);
+    return rows.filter((r) => {
+      if (live.has(r[path] as string)) return true;
+      st.pages++;
+      if (st.paths.length < STOPPED_LISTED) st.paths.push(String(r[path]));
+      return false;
+    });
+  }
+  return rows;
 }
 
 // The statements that write one table's rows of a backup in this version's
@@ -2431,6 +2634,9 @@ async function d1Rows(w: Work, db: D1Database, table: string, cols: string[], ce
   }
   // A plugin left as it is here keeps its own records (and catalog record).
   if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r) => !skip.has(r[cols.indexOf("name")] as string));
+  // Issue #427: over this workspace, what was stopped here after the backup
+  // stays stopped.
+  if (w.cursor.before) rows = keepStopped(w, table, cols, rows, w.cursor.before);
   // Issue #400: a row here before the load keeps its place.
   if (w.cursor.present?.includes(table)) rows = await withoutPresent(w, db, table, cols, rows);
   const section = `d1:${table}`;

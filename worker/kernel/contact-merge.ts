@@ -21,7 +21,8 @@
 //   agreement `keep` gave for its own address stays as it is. An agreement
 //   never moves: a merge never creates consent. Form consent records of
 //   `other` go with it.
-// One D1 batch, so it happens whole or not at all. Then one timeline entry
+// One D1 batch, so it happens whole or not at all, and only while both
+// contacts are as they were read (issue #427). Then one timeline entry
 // on `keep`, crm.contact.updated for it, and its contact events (issue
 // #308): the tags and the fields it gained. No event is raised for the
 // other contact.
@@ -47,6 +48,12 @@ export type MergeResult = { contact: Contact; merged: { id: string; name: string
 export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unknown, by: MergeBy): Promise<MergeResult> {
   if (typeof otherId !== "string" || otherId === "") throw new MergeInputError("other must be the id of the contact to merge into this one.");
   if (otherId === keepId) throw new MergeInputError("A contact cannot be merged with itself.");
+  // Issue #427: either contact changed by another writer between the reads
+  // and the batch: the batch writes nothing and the merge runs again.
+  return crm.onceMore(() => mergeOnce(env, keepId, otherId, by));
+}
+
+async function mergeOnce(env: KernelEnv, keepId: string, otherId: string, by: MergeBy): Promise<MergeResult> {
   const db = await database(env);
   const keep = await db.prepare("SELECT id, name, email, phone, notes, tags FROM contacts WHERE id = ?").bind(keepId).first<Row>();
   const other = await db.prepare("SELECT id, name, email, phone, notes, tags FROM contacts WHERE id = ?").bind(otherId).first<Row>();
@@ -69,6 +76,8 @@ export async function mergeContacts(env: KernelEnv, keepId: string, otherId: unk
   const keepTags = JSON.parse(keep.tags) as string[];
   const MERGED = "The contact was merged into another after this was approved, so its email was not sent.";
   const r = await db.batch([
+    crm.unchanged(db, keep),
+    crm.unchanged(db, other),
     db.prepare("UPDATE timeline SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     db.prepare("UPDATE contact_consents SET contact_id = ? WHERE contact_id = ? AND basis = 'withdrawn'").bind(keep.id, other.id),
     ...(takesStoppedAddress
