@@ -23,6 +23,10 @@ export type GatewayResponse = {
   status: number;
   headers: Record<string, string>;
   body: { kind: "untrusted_text"; text: string; source: "http" };
+  // Issue #442: set when the answer was over the limit and only its first
+  // `bodyLimit` bytes are in `body` (gatewayFetch with `over: "cut"`).
+  bodyCut?: true;
+  bodyLimit?: number;
 };
 
 // Headers the plugin may not set: auth is the gateway's job, and the test
@@ -152,17 +156,94 @@ export function setCredentialHeader(headers: Headers, credential: string, header
   }
 }
 
+// Issue #442: the most of a text answer the gateway reads for HTTP.get and
+// HTTP.send, in bytes. 8 MiB: above what any plugin here reads (the
+// latest-posts feed, at most 2 MiB of characters, is at most 6 MiB of
+// UTF-8), and small against a Worker's 128 MB while the bytes, the decoded
+// text and its copy to the plugin are held at once. An approved send keeps
+// the answer in its result, stored as JSON in a Durable Object row of at
+// most 2 MB, where escaping can make a character six, so it keeps the first
+// SEND_ANSWER_MAX_BYTES (256 KiB, at most 1.5 MiB as JSON). HTTP.transfer
+// reads at most TRANSFER_MAX_BYTES.
+export const GATEWAY_ANSWER_MAX_BYTES = 8 * 1024 * 1024;
+export const SEND_ANSWER_MAX_BYTES = 256 * 1024;
+
+// An answer over the limit: not read past it, the stream cancelled.
+export class AnswerTooLarge extends Error {
+  readonly host: string;
+  readonly max: number;
+  constructor(host: string, max: number) {
+    super(`${host} answered with more than ${sizeText(max)}, which is more than the gateway reads`);
+    this.name = "AnswerTooLarge";
+    this.host = host;
+    this.max = max;
+  }
+}
+export const sizeText = (n: number): string => (n >= 1024 * 1024 ? `${n / 1024 / 1024} MiB` : n >= 1024 ? `${n / 1024} KiB` : `${n} bytes`);
+
+// The answer's bytes, read only up to `max`: the stream is cancelled at the
+// first byte past it (`over`, with the bytes read up to `max`). Unless
+// `keepStart`, an over-limit Content-Length is refused before reading, with
+// no bytes. A broken or timed-out stream throws, as res.text() would.
+export async function readAtMost(res: Response, max: number, keepStart = false): Promise<{ bytes: Uint8Array; over: boolean }> {
+  const length = Number(res.headers.get("content-length"));
+  if (!keepStart && res.headers.has("content-length") && Number.isFinite(length) && length > max) {
+    await res.body?.cancel().catch(() => {});
+    return { bytes: new Uint8Array(), over: true };
+  }
+  if (!res.body) return { bytes: new Uint8Array(), over: false };
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  let over = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.byteLength > max) {
+      parts.push(value.subarray(0, max - size));
+      size = max;
+      over = true;
+      await reader.cancel().catch(() => {});
+      break;
+    }
+    parts.push(value);
+    size += value.byteLength;
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    bytes.set(p, at);
+    at += p.byteLength;
+  }
+  return { bytes, over };
+}
+
+// The whole answer as text, or AnswerTooLarge past `max` bytes.
+async function answerText(res: Response, url: string, max: number): Promise<string> {
+  const { bytes, over } = await readAtMost(res, max);
+  if (over) throw new AnswerTooLarge(new URL(url).host, max);
+  return new TextDecoder().decode(bytes);
+}
+
 // Sends a request. It is prepared (checked and normalized) first; when
 // `expected` is given (a stored http.write request), the prepared request must
-// equal it, so what is sent is exactly what was approved.
-export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env)): Promise<GatewayResponse> {
-  const { res } = await gatewayResponse(env, plugin, http, req, expected, timeoutMs);
+// equal it, so what is sent is exactly what was approved. The answer is read
+// up to `maxBytes`; past it the call fails with AnswerTooLarge, or with
+// `over: "cut"` (an approved send, which has already happened) the first
+// `maxBytes` are kept and the answer is marked bodyCut.
+export type AnswerLimit = { maxBytes?: number; over?: "throw" | "cut" };
+export async function gatewayFetch(env: KernelEnv, plugin: string, http: HttpConfig | null, req: GatewayRequest, expected?: PreparedRequest, timeoutMs: number = gatewayTimeoutMs(env), limit: AnswerLimit = {}): Promise<GatewayResponse> {
+  const { res, url } = await gatewayResponse(env, plugin, http, req, expected, timeoutMs);
+  const max = limit.maxBytes ?? GATEWAY_ANSWER_MAX_BYTES;
   const out: Record<string, string> = {};
-  const text = await res.text();
   res.headers.forEach((v, k) => {
     if (k !== "set-cookie") out[k] = v;
   });
-  return { status: res.status, headers: out, body: { kind: "untrusted_text", text, source: "http" } };
+  if (limit.over !== "cut") return { status: res.status, headers: out, body: { kind: "untrusted_text", text: await answerText(res, url, max), source: "http" } };
+  const { bytes, over } = await readAtMost(res, max, true);
+  // A character split at the cut decodes as U+FFFD.
+  const text = new TextDecoder().decode(bytes);
+  return { status: res.status, headers: out, body: { kind: "untrusted_text", text, source: "http" }, ...(over ? { bodyCut: true as const, bodyLimit: max } : {}) };
 }
 
 // The checks and the send, with the answer as it came: gatewayFetch reads it
@@ -183,17 +264,17 @@ export async function gatewayTransfer(env: KernelEnv, plugin: string, http: Http
   else throw new Error("body must be text or bytes");
   const size = typeof body === "string" ? body.length * 3 : (body?.length ?? 0);
   if (size > TRANSFER_MAX_BYTES) throw new Error(`a transfer body is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
-  const { res } = await gatewayResponse(env, plugin, http, { url: req.url, method: req.method, headers: req.headers, credential: req.credential }, undefined, gatewayTimeoutMs(env), body);
+  const { res, url } = await gatewayResponse(env, plugin, http, { url: req.url, method: req.method, headers: req.headers, credential: req.credential }, undefined, gatewayTimeoutMs(env), body);
   const headers: Record<string, string> = {};
   res.headers.forEach((v, k) => {
     if (k !== "set-cookie") headers[k] = v;
   });
   if (req.response === "bytes") {
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.length > TRANSFER_MAX_BYTES) throw new Error(`a transfer answer is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
+    const { bytes, over } = await readAtMost(res, TRANSFER_MAX_BYTES);
+    if (over) throw new Error(`a transfer answer is at most ${TRANSFER_MAX_BYTES / 1024 / 1024} MiB`);
     return { status: res.status, headers, bytes };
   }
-  return { status: res.status, headers, body: { kind: "untrusted_text", text: await res.text(), source: "http" } };
+  return { status: res.status, headers, body: { kind: "untrusted_text", text: await answerText(res, url, TRANSFER_MAX_BYTES), source: "http" } };
 }
 
 // Issue #353: a credential of kind s3-sigv4. The vault holds the access key

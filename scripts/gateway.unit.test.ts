@@ -116,3 +116,82 @@ test("TEST_GATEWAY_TIMEOUT_MS lowers the gateway timeout but never raises it", a
   assert.equal(gatewayTimeoutMs({ TEST_GATEWAY_TIMEOUT_MS: "1000" }), GATEWAY_TIMEOUT_MS);
   for (const bad of ["0", "-5", "abc", ""]) assert.equal(gatewayTimeoutMs({ SPIKE_ROUTES: "1", TEST_GATEWAY_TIMEOUT_MS: bad }), GATEWAY_TIMEOUT_MS, bad);
 });
+
+// Issue #442: the gateway reads a text answer only up to a fixed size and
+// fails clearly past it, without reading the rest into memory.
+test("gatewayFetch reads at most GATEWAY_ANSWER_MAX_BYTES of an answer and fails clearly past it", async () => {
+  const { createServer } = await import("node:http");
+  const { gatewayFetch, gatewayTransfer, readAtMost, AnswerTooLarge, GATEWAY_ANSWER_MAX_BYTES, TRANSFER_MAX_BYTES } = await import("../worker/kernel/gateway.ts");
+  assert.equal(GATEWAY_ANSWER_MAX_BYTES, 8 * 1024 * 1024);
+  let sentPastLimit = 0;
+  const server = createServer((req, res) => {
+    // Streamed (chunked, no Content-Length) in 64 KiB pieces.
+    const stream = (total: number) => {
+      const piece = Buffer.alloc(64 * 1024, "a");
+      let sent = 0;
+      const more = () => {
+        while (sent < total) {
+          const n = Math.min(piece.length, total - sent);
+          sent += n;
+          if (sent > GATEWAY_ANSWER_MAX_BYTES) sentPastLimit = sent;
+          if (!res.write(n === piece.length ? piece : piece.subarray(0, n))) return void res.once("drain", more);
+        }
+        res.end();
+      };
+      res.on("close", () => (sent = total));
+      more();
+    };
+    if (req.url === "/exact") stream(GATEWAY_ANSWER_MAX_BYTES);
+    else if (req.url === "/over") stream(64 * 1024 * 1024);
+    else if (req.url === "/declared") {
+      res.setHeader("content-length", String(GATEWAY_ANSWER_MAX_BYTES + 1));
+      res.end("short");
+    } else res.end("é ok");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const env = { SPIKE_ROUTES: "1", TEST_HTTP_ORIGINS: JSON.stringify({ "api.example.com": `http://127.0.0.1:${port}` }) } as never;
+  const cfg = { allowedHosts: ["api.example.com"], credentials: [] };
+  const get = (path: string, max?: number, over?: "cut") => gatewayFetch(env, "p", cfg, { url: `https://api.example.com${path}`, method: "GET" }, undefined, 10_000, { maxBytes: max, over });
+  try {
+    assert.equal((await get("/small")).body.text, "é ok", "UTF-8 decoded");
+    assert.equal((await get("/exact")).body.text.length, GATEWAY_ANSWER_MAX_BYTES, "exactly the limit is read");
+    for (const path of ["/over", "/declared"]) {
+      await assert.rejects(get(path), (err: unknown) => {
+        assert.ok(err instanceof AnswerTooLarge, path);
+        assert.equal(err.message, "api.example.com answered with more than 8 MiB, which is more than the gateway reads");
+        return true;
+      });
+    }
+    assert.ok(sentPastLimit < 32 * 1024 * 1024, `the rest of the answer was not read (${sentPastLimit} bytes sent)`);
+    // A lower limit (an approved send's).
+    await assert.rejects(get("/small", 3), /more than 3 bytes/);
+    await assert.rejects(get("/exact", 256 * 1024), /api\.example\.com answered with more than 256 KiB/);
+    // Cut (an approved send's answer): the first bytes kept and marked, a
+    // split character decoded as U+FFFD, also past a declared length.
+    const cut = await get("/small", 1, "cut");
+    assert.equal(cut.body.text, "\uFFFD");
+    assert.equal(cut.bodyCut, true);
+    assert.equal(cut.bodyLimit, 1);
+    const whole = await get("/small", 64, "cut");
+    assert.equal(whole.body.text, "é ok");
+    assert.equal(whole.bodyCut, undefined);
+    const declared = await get("/declared", 3, "cut");
+    assert.equal(declared.body.text, "sho");
+    assert.equal(declared.bodyCut, true);
+    // HTTP.transfer's text answer has its own, larger limit.
+    const t = await gatewayTransfer(env, "p", cfg, { url: "https://api.example.com/exact", method: "GET" });
+    assert.equal(t.body!.text.length, GATEWAY_ANSWER_MAX_BYTES);
+    assert.ok(TRANSFER_MAX_BYTES > GATEWAY_ANSWER_MAX_BYTES);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+  // The reader itself: bytes up to the limit, `over` past it.
+  const body = (s: string, headers?: Record<string, string>) => new Response(s, { headers });
+  assert.deepEqual(await readAtMost(body("abc"), 3), { bytes: new TextEncoder().encode("abc"), over: false });
+  const cut = await readAtMost(body("abcd"), 3);
+  assert.equal(cut.over, true);
+  assert.equal(new TextDecoder().decode(cut.bytes), "abc");
+  assert.deepEqual(await readAtMost(body("ab", { "content-length": "99" }), 3), { bytes: new Uint8Array(), over: true });
+});

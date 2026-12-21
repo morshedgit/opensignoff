@@ -25,11 +25,12 @@ const title = `An approved action of plugin ${name} did not go through`;
 
 before(async () => {
   target = createServer((req, res) => {
-    const m = /^\/s(\d+)/.exec(req.url ?? "");
-    const status = m ? Number(m[1]) : 200;
+    // Issue #442: an answer larger than an approved send keeps.
+    const m = /^\/(s|big)(\d+)/.exec(req.url ?? "");
+    const status = m ? Number(m[2]) : 200;
     res.statusCode = status;
     if (status >= 300 && status < 400) res.setHeader("location", "https://elsewhere.test/");
-    res.end(UPSTREAM_TEXT);
+    res.end(m?.[1] === "big" ? "x".repeat(300 * 1024) : UPSTREAM_TEXT);
   });
   await new Promise<void>((r) => target.listen(0, "127.0.0.1", () => r()));
   const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`;
@@ -106,6 +107,29 @@ describe("an approved send the partner answers with an error status", () => {
     assert.match(a.failure.reason, /^api\.partner\.test answered 404\. /);
     assert.equal((await logLines()).length, 2);
     for (const s of [owner, owner2, staff]) assert.equal((await notices(s)).length, 1, `${s.user.email} was notified twice`);
+  });
+
+  // Issue #442: an answer over 256 KiB is kept cut; the status decides.
+  test("a 200 with an answer over 256 KiB is a send that went, its answer kept cut", async () => {
+    const id = await queue(staff, "/big200");
+    const a = await approve(owner, id);
+    assert.equal(a.failure, undefined);
+    const v = (await k.get(`/test/approvals/${id}`)).body.result.value;
+    assert.equal(v.ok, true);
+    assert.equal(v.status, 200);
+    assert.equal(v.bodyCut, true);
+    assert.equal(v.bodyLimit, 256 * 1024);
+    assert.equal(v.body.text.length, 256 * 1024);
+  });
+
+  test("a 503 with an answer over 256 KiB fails with its status", async () => {
+    const id = await queue(staff, "/big503");
+    const a = await approve(owner, id);
+    assert.equal(a.failure.reason, "api.partner.test answered 503. The request reached it but was not accepted; check there before asking again.");
+    const v = (await k.get(`/test/approvals/${id}`)).body.result.value;
+    assert.equal(v.ok, false);
+    assert.equal(v.status, 503);
+    assert.equal(v.bodyCut, true);
   });
 
   test("a 200 still succeeds, with no failure and no log line", async () => {

@@ -7,7 +7,7 @@
 // the credential's header. The vault keeps all of it in one row, encrypted;
 // the plugin never sees any of it. Generic: nothing here knows a provider.
 import type { OAuth2Decl } from "../../contract/v0/validate.ts";
-import { gatewayTimeoutMs, normalizeHost, testOrigin } from "./gateway.ts";
+import { gatewayTimeoutMs, normalizeHost, readAtMost, testOrigin } from "./gateway.ts";
 import type { KernelEnv } from "./env.ts";
 import { checkSecret, readSecretRow, replaceValue, VaultInputError } from "./vault.ts";
 
@@ -105,33 +105,12 @@ export function plainHttps(address: string): URL | null {
 // into memory (the stream is cancelled). An answer cut short does not parse
 // as JSON, so it counts as no answer.
 async function cappedText(res: Response, max: number): Promise<string> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let size = 0;
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (size + value.byteLength > max) {
-        parts.push(value.subarray(0, max - size));
-        size = max;
-        await reader.cancel();
-        break;
-      }
-      parts.push(value);
-      size += value.byteLength;
-    }
+    return new TextDecoder().decode((await readAtMost(res, max)).bytes);
   } catch {
-    // A broken stream: what was read is all there is.
+    // A broken stream: no answer.
+    return "";
   }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.byteLength;
-  }
-  return new TextDecoder().decode(all);
 }
 
 export async function oauthCall(env: KernelEnv, address: string, init: { method: "GET" | "POST"; headers?: Headers; body?: string }, what = "its address"): Promise<{ status: number; body: Record<string, unknown> | unknown[] }> {

@@ -38,7 +38,7 @@
 //   approval (sends.ts): stale, another call in flight, or the provider
 //   failed.
 import { HIDDEN_CLASS } from "../../contract/v0/hidden.ts";
-import { LIST_ITEMS_MAX, type ListItem } from "../../contract/v0/flow.ts";
+import { LIST_ITEMS_MAX, SCRIPT_ADDRESS, type ListItem } from "../../contract/v0/flow.ts";
 import type { ListProviderDecl, Manifest } from "../../contract/v0/validate.ts";
 import { errorMessage, plugins, sha256, type KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
@@ -82,21 +82,28 @@ const HIDDEN = new RegExp(HIDDEN_CLASS, "gu");
 // A list's text, as plain text that can never become a link: hidden
 // characters out, spaces folded, and every web address in it replaced by
 // "[link removed]", so neither the email nor its link tracking makes one
-// of it: "scheme://..." and "http:/\..." forms, "//host", "www.",
+// of it: "scheme://..." and "http:/\..." forms (a browser reads a
+// backslash in an address as "/"), "//host", "\\host", "/\host" and "\/host"
+// (whatever follows, hex and decimal number hosts included), "www.",
 // "name@host", an IPv4 address, and a bare host (labels joined by a full
 // stop, including the ideographic and full-width ones, ending in a label
-// of at least two letters), with or without a port and a path. "Version
-// 2.0" and "Mr. Smith" stay; so does "e.g.".
+// of at least two letters): of three labels or more, with or without a
+// port and a path ("a.b.example"), or of two with a port or a path
+// ("evil.example/login"). Two labels alone stay (issue #442): "Node.js",
+// "ASP.NET" and "Vue.js" read as names, and no list of real endings tells
+// them from a host. "Version 2.0" and "Mr. Smith" stay; so does "e.g.".
 const DOT = "[.\u3002\uFF0E\uFF61]";
+const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
 const ADDRESSES = new RegExp(
   [
-    "[a-z][a-z0-9+.-]*:\\/\\/\\S*",
-    "https?:[\\/\\\\]\\S*",
-    "\\/\\/\\S+",
+    "[a-z][a-z0-9+.-]*:[\\/\\\\]{2}\\S*",
+    "(?:https?|ftp|wss?|file):[\\/\\\\]\\S*",
+    "[\\/\\\\]{2}\\S+",
     "\\bwww" + DOT + "\\S*",
     "[^\\s@]+@[^\\s@]+" + DOT + "[^\\s@]+",
     "(?<![\\w.])\\d{1,3}(?:" + DOT + "\\d{1,3}){3}(?::\\d+)?(?:[\\/?#]\\S*)?",
-    "(?<![\\w@.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?" + DOT + ")+[a-z]{2,}(?![\\w-])(?::\\d+)?(?:[\\/?#]\\S*)?",
+    "(?<![\\w@.-])(?:" + LABEL + DOT + "){2,}[a-z]{2,}(?![\\w-])(?::\\d+)?(?:[\\/?#]\\S*)?",
+    "(?<![\\w@.-])" + LABEL + DOT + "[a-z]{2,}(?![\\w-])(?::\\d+(?:[\\/?#]\\S*)?|\\/\\S*)",
   ].join("|"),
   "giu",
 );
@@ -148,8 +155,9 @@ export function checkItems(result: unknown, decl: ListProviderDecl): ListItem[] 
         break;
       }
       if (f.type === "text") {
-        // A script or data address anywhere in a text leaves the item out.
-        if (/(?:java|vb)script\s*:|data\s*:/i.test(v.replace(HIDDEN, ""))) {
+        // A script or data address anywhere in a text leaves the item out
+        // (SCRIPT_ADDRESS; "Big data: trends" stays).
+        if (SCRIPT_ADDRESS.test(v.replace(HIDDEN, ""))) {
           ok = false;
           break;
         }

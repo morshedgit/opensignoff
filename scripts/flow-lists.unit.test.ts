@@ -125,6 +125,19 @@ describe("where a list's value may go in the html (issue #436)", () => {
     assert.equal(inertText("vbscript:x"), "");
     assert.equal(inertText("mailto:a"), "mailto :a");
     assert.equal(inertText("//evil.example.com"), "/ /evil.example.com");
+    // Issue #442: a browser reads a backslash in an address as "/".
+    assert.equal(inertText("\\\\evil.example.com"), "\\ \\evil.example.com");
+    assert.equal(inertText("/\\evil.example.com"), "/ \\evil.example.com");
+    assert.equal(inertText("\\/evil.example.com"), "\\ /evil.example.com");
+    assert.equal(inertText(" \\\\0x5db8d822\\x"), " \\ \\0x5db8d822\\x");
+    // Issue #442: "data:" only as an address, with a media type or none.
+    assert.equal(inertText("Big data: trends"), "Big data: trends");
+    assert.equal(inertText("data: text/html,x"), "");
+    assert.equal(inertText("see data:,x"), "");
+    assert.equal(inertText("data:;base64,eA=="), "");
+    assert.equal(inertText("\u0001data:text/html,x"), "", "a control character before it");
+    assert.equal(inertText("(data:text/html,x)"), "");
+    assert.equal(inertText("Metadata: text/plain"), "Metadata: text/plain");
     assert.equal(inertText("Update: new hours"), "Update: new hours");
     // Even placed in an href by a scanner mistake, the value is no link.
     const html = '{{#list.shop.events}}<p>{{item.title}}</p>{{/list.shop.events}}';
@@ -136,6 +149,21 @@ describe("where a list's value may go in the html (issue #436)", () => {
     const out = withLists(html, { [REF]: [{ title: "Hi", url: "javascript:alert(1)" }] }, true);
     assert.equal(out, '<a title="" href="">Hi</a><style></style>');
     assert.equal(withLists(html, { [REF]: [{ title: "Hi", url: "https://example.com/a" }] }, true), '<a title="" href="https://example.com/a">Hi</a><style></style>');
+  });
+
+  // Issue #442: inside <svg> and <math> a browser reads tags in <style> and
+  // <title>, which the scan takes as raw text.
+  test("an html part with a list section may not hold <svg> or <math>", () => {
+    assert.match(refusal('<svg><style><a title="</style>" href="{{item.title}}"></a></style></svg>'), /may not hold <svg>/);
+    assert.match(refusal("<SVG/onload=x>{{item.title}}</SVG>"), /may not hold <svg>/);
+    assert.match(refusal("<math><title>{{item.title}}</title></math>"), /may not hold <math>/);
+    assert.match(refusal("<p>{{item.title}}</p><Math></Math>"), /may not hold <math>/);
+    assert.equal(refusal("<p>{{item.title}}</p><p>svg and math</p>"), "", "the words are fine");
+    // Without a list section the part may hold them.
+    assert.deepEqual(emailProblems({ subject: "s", html: '<svg viewBox="0 0 1 1"></svg><math></math>', text: "t" }, "/e"), []);
+    // At send, such a part gets no value anywhere.
+    const html = '{{#list.shop.events}}<svg><style><a title="</style>" href="{{item.url}}">{{item.title}}</a></style></svg>{{/list.shop.events}}';
+    assert.equal(withLists(html, { [REF]: [{ title: "Hi", url: "https://example.com/a" }] }, true), '<svg><style><a title="</style>" href=""></a></style></svg>');
   });
 });
 
@@ -218,7 +246,18 @@ describe("what a provider gives, checked (issue #436)", () => {
       ["ftp://files.example.com/a", "[link removed]"],
       ["A plain title: 10:30, a/b", "A plain title: 10:30, a/b"],
       ["Log in at evil.example.com/login", "Log in at [link removed]"],
-      ["EVIL.COM", "[link removed]"],
+      ["EVIL.COM/x", "[link removed]"],
+      // Issue #442: two labels alone read as a name; with a path, a port,
+      // "www." or a third label they are an address.
+      ["Node.js tips", "Node.js tips"],
+      ["ASP.NET guide", "ASP.NET guide"],
+      ["Vue.js vs React", "Vue.js vs React"],
+      ["Node.js? Yes.", "Node.js? Yes."],
+      ["see evil.example/login", "see [link removed]"],
+      ["evil.example:8443", "[link removed]"],
+      ["www.evil.com", "[link removed]"],
+      ["a.b.example", "[link removed]"],
+      ["go to shop.evil.example now", "go to [link removed] now"],
       ["xn--80ak6aa92e.com/login", "[link removed]"],
       ["evil\u3002example\u3002com/x", "[link removed]"],
       ["evil\uFF0Eexample\uFF61com", "[link removed]"],
@@ -226,6 +265,19 @@ describe("what a provider gives, checked (issue #436)", () => {
       ["see 192.168.1.1/admin now", "see [link removed] now"],
       ["http:/\\evil.example.com/a", "[link removed]"],
       ["//evil.example.com/x", "[link removed]"],
+      // Issue #442: a browser reads a backslash in an address as "/", and a
+      // host may be a number.
+      ["\\\\evil.example.com\\x", "[link removed]"],
+      ["go \\\\0x5db8d822\\x now", "go [link removed] now"],
+      ["\\\\1572395042", "[link removed]"],
+      ["//1572395042/x", "[link removed]"],
+      ["//0x5db8d822", "[link removed]"],
+      ["/\\0x5db8d822", "[link removed]"],
+      ["\\/evil", "[link removed]"],
+      ["https:\\\\evil.example.com", "[link removed]"],
+      ["ftp:\\0x5db8d822", "[link removed]"],
+      ["wss:/evil.example.com", "[link removed]"],
+      ["a\\b and c/d", "a\\b and c/d"],
       ["Version 2.0 released", "Version 2.0 released"],
       ["Mr. Smith arrives", "Mr. Smith arrives"],
       ["e.g. this one", "e.g. this one"],
@@ -253,7 +305,14 @@ describe("what a provider gives, checked (issue #436)", () => {
       assert.deepEqual(checkItems({ items: [{ title: "x", url: bad }] }, DECL), [], `url ${JSON.stringify(bad).slice(0, 60)}`);
       assert.deepEqual(checkItems({ items: [{ title: "x", url: "https://example.com/a", image: bad }] }, DECL), [], `image ${JSON.stringify(bad).slice(0, 60)}`);
     }
-    for (const scripted of ["click javascript:alert(1)", "data:text/html,x", "VBScript: x"]) assert.deepEqual(checkItems({ items: [{ title: scripted, url: "https://example.com/a" }] }, DECL), [], scripted);
+    for (const scripted of ["click javascript:alert(1)", "data:text/html,x", "VBScript: x", "see DATA:image/svg+xml;base64,PHN2Zz4=", "data:,x", "\tdata:;base64,eA==", "\u0001data:text/html,x"]) assert.deepEqual(checkItems({ items: [{ title: scripted, url: "https://example.com/a" }] }, DECL), [], scripted);
+    // Issue #442: "data:" in prose is not an address; the item stays, also
+    // through the fill.
+    for (const prose of ["Big data: trends", "Metadata: what it is", "Data : the new oil"]) {
+      const kept = checkItems({ items: [{ title: prose, url: "https://example.com/a" }] }, DECL)!;
+      assert.deepEqual(kept.map((x) => x.title), [prose], prose);
+      assert.equal(withLists("{{#list.shop.events}}<p>{{item.title}}</p>{{/list.shop.events}}", { [REF]: kept }, true), `<p>${prose}</p>`, prose);
+    }
     for (const wrong of [42, true, ["a"], { a: 1 }]) assert.deepEqual(checkItems({ items: [{ title: wrong, url: "https://example.com/a" }] }, DECL), [], JSON.stringify(wrong));
     assert.deepEqual(checkItems({ items: ["a string", null, 7, [1]] }, DECL), [], "items that are not objects");
     // Another host is fine for the kernel (a provider's own rule may be stricter).

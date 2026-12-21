@@ -310,13 +310,16 @@ export function itemPlaces(html: string): ItemPlace[] {
 // `places`: where each sits in the html (itemPlaces).
 // Issue #436: what makes an html part that shows a list unsafe to read the
 // way itemPlaces does, whatever the items: comment forms browsers read in
-// more than one way ("--!>", "<!-->", "<!--->"), or a raw-text element
-// (script, style, ...) that is never closed. A message, or null.
+// more than one way ("--!>", "<!-->", "<!--->"), a raw-text element
+// (script, style, ...) that is never closed, or <svg> or <math> (issue
+// #442: inside them a browser reads tags in <style> and <title>, which the
+// scan takes as raw text). A message, or null.
 export function listHtmlProblem(html: string): string | null {
   if (/--!>|<!-->|<!--->/.test(html)) return 'an html part with a list section may not hold "--!>", "<!-->" or "<!--->"';
   const lower = html.toLowerCase();
   for (const m of html.matchAll(/<([a-zA-Z][^\s/>]*)/g)) {
     const name = m[1].toLowerCase();
+    if (name === "svg" || name === "math") return `an html part with a list section may not hold <${name}>`;
     if (!RAW_TEXT.has(name)) continue;
     const gt = html.indexOf(">", m.index!);
     if (gt < 0 || !new RegExp(`</${name}(?=[\\s/>])`, "i").test(lower.slice(gt))) return `an html part with a list section must close every <${name}> with </${name}>`;
@@ -720,9 +723,19 @@ export function renderFlowEmail(
   return { subject: fill(e.subject, false, true), html: withLists(e.html, lists, true, (t) => fill(t, true)), text: withLists(e.text, lists, false, (t) => fill(t, false)) };
 }
 
+// Issue #442: a script address anywhere in a list's text: "javascript:" or
+// "vbscript:", or "data:" with a media type ("data:text/html,...") or none
+// ("data:,x", "data:;base64,..."), where a scheme can start (not after a
+// letter, a digit, "+", "." or "-", so a control character before it does
+// not hide it). Prose such as "Big data: trends" is not one.
+export const SCRIPT_ADDRESS = /(?:java|vb)script\s*:|(?<![a-z0-9+.-])data\s*:\s*(?:[a-z]+\/[\w.+-]+|[;,])/i;
+
 export function inertText(v: string): string {
-  if (/(?:java|vb)script\s*:|data\s*:/i.test(v)) return "";
-  return v.replace(/^(\s*[a-z][a-z0-9+.-]*):(?=\S)/i, "$1 :").replace(/^(\s*)\/\//, "$1/ /");
+  if (SCRIPT_ADDRESS.test(v)) return "";
+  // A leading scheme gets a space before its colon; a leading "//", "\\",
+  // "/\" or "\/" (a browser reads a backslash in an address as "/") gets a
+  // space between the two.
+  return v.replace(/^(\s*[a-z][a-z0-9+.-]*):(?=\S)/i, "$1 :").replace(/^(\s*)([\\/])([\\/])/, "$1$2 $3");
 }
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -737,7 +750,9 @@ export function withLists(t: string, lists: Readonly<Record<string, readonly Lis
   // The html checked again where each value goes (the ask refused the
   // rest): nothing outside text and a whole href or src value, and there
   // only an https address.
-  const places = esc ? new Map(itemPlaces(t).map((p) => [p.at, p.where])) : null;
+  // A part the ask would refuse whole (listHtmlProblem) gets no value
+  // anywhere.
+  const places = esc ? new Map(listHtmlProblem(t) ? [] : itemPlaces(t).map((p) => [p.at, p.where])) : null;
   const one = (inner: string, from: number, item: ListItem) => {
     let out = "";
     let last = 0;
