@@ -712,7 +712,7 @@ export type KindRelated = { readonly title: string; readonly source: string; rea
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 // Issue #324: `approval`, an approvable item's latest approval (null when
 // never asked), for the header on its screen.
-export type ThingApproval = { readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced" };
+export type ThingApproval = { readonly state: "pending" | "active" | "rejected" | "expired" | "withdrawn" | "changed" | "replaced"; readonly approvalId?: string };
 export type ThingRead = { thing: ThingInfo; links: { field: string; id: string; kind: string; name: unknown }[]; linkedFrom: { id: string; kind: string; field: string }[]; refs?: ThingRefs; approval?: ThingApproval | null };
 // Issue #288: what the kernel resolved for the things it answered with: each
 // image's file (a raster image still kept; one not here is gone), the names

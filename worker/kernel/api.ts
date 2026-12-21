@@ -1114,7 +1114,7 @@ route("GET", "/catalog", ANY_ROLE, async (c) => {
   const owner = c.get("user").role === "owner";
   const entries = await catalogEntries(c.env);
   // What may be asked for is an Owner's business, as installs are.
-  return c.json({ plugins: entries.map((e) => (owner ? e : { ...e, offer: null, blocked: null })) });
+  return c.json({ plugins: entries.map((e) => (owner ? e : { ...e, offer: null, blocked: null, waitingId: null })) });
 });
 
 route("GET", "/catalog/:name/icon", ANY_ROLE, async (c) => {
