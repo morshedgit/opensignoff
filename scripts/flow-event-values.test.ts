@@ -1,7 +1,8 @@
 // Issue #460: a flow email filled with the values of the event that started
 // the run, end to end on a kernel. The plugin "evf-p" emits "evf-p.booked"
-// about a contact, declaring the values topic (text), link (url) and seats
-// (number), and keeps a flow on that event.
+// about a contact, declaring the values topic (text), link (url), seats
+// (number) and ref (text, one it makes itself: ownValues), and keeps a flow
+// on that event.
 // - refused at the ask: a name the event does not declare, a url in the
 //   html's text, a text as a link's address; nothing queued;
 // - the card (and the app's view of it) and the approve summary name each
@@ -9,11 +10,14 @@
 // - a text value goes in as plain text with its web address removed, the
 //   subject on one line; a url is the link's address, tracked; both reach
 //   the email after a wait too (the run keeps the event);
-// - an event without the url drops the link and keeps its text.
+// - an event without the url drops the link and keeps its text;
+// - A2: the event is one a visitor can cause, so a subject may show only
+//   the value the plugin makes itself (ref); topic in a subject is refused
+//   at the ask, and the install card names ref.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { approvalProblems, itemSendParts } from "../src/shell/approvals.ts";
+import { approvalProblems, bundleView, itemSendParts } from "../src/shell/approvals.ts";
 import { textContent } from "../src/shell/vdom.ts";
 import type { Flow } from "../contract/v0/flow.ts";
 import { startKernel, type Started } from "./harness.ts";
@@ -38,7 +42,9 @@ function plugin(): Record<string, string> {
         payloadSchema: { type: "object", required: ["contactId"], properties: { contactId: { type: "string" } } },
         readScopes: ["crm.contacts.read"],
         contact: "contactId",
-        data: { topic: "text", link: "url", seats: "number" },
+        data: { topic: "text", link: "url", seats: "number", ref: "text" },
+        // The booking reference the plugin makes itself: a subject may show it.
+        ownValues: ["ref"],
       },
     ],
   };
@@ -131,7 +137,8 @@ describe("flow emails with the starting event's values (issue #460)", () => {
 
   test("refused at the ask: an undeclared name, a url in text, a text as an address; nothing queued", async () => {
     const cases: [string, string, RegExp][] = [
-      ["Hi", "<p>{{event.coupon}}</p>", /\{\{event\.coupon\}\} is not a value the event evf-p\.booked carries; it carries \{\{event\.topic\}\} \(text\), \{\{event\.link\}\} \(url\), \{\{event\.seats\}\} \(number\)/],
+      ["Hi", "<p>{{event.coupon}}</p>", /\{\{event\.coupon\}\} is not a value the event evf-p\.booked carries; it carries \{\{event\.topic\}\} \(text\), \{\{event\.link\}\} \(url\), \{\{event\.seats\}\} \(number\), \{\{event\.ref\}\} \(text\)/],
+      ["About {{event.topic}}", "<p>x</p>", /\{\{event\.topic\}\} cannot go in the subject: whoever caused the evf-p\.booked event \(a website visitor, for example\) may have typed it.*ownValues/],
       ["Hi", "<p>Go to {{event.link}}</p>", /\{\{event\.link\}\} is a web address; in the html it may stand only as the whole quoted href/],
       ["Hi", '<a href="{{event.topic}}">x</a>', /\{\{event\.topic\}\} is text, so it cannot be a link's or an image's address/],
       ["{{event.link}}", "<p>x</p>", /cannot go in the subject/],
@@ -145,18 +152,24 @@ describe("flow emails with the starting event's values (issue #460)", () => {
     }
   });
 
+  test("the install card names the values the plugin makes itself", () => {
+    const view = textContent(bundleView(null, plugin()));
+    assert.ok(view.includes("Event values it makes itself") && view.includes("evf-p.booked: values this plugin makes itself: ref"), view);
+  });
+
   test("the card names each value in plain words and says who typed them", async () => {
-    const first = await template("About {{event.topic|your booking}}", HTML, TEXT);
-    const later = await template("Reminder: {{event.topic}}", '<p>Still on for {{event.topic|it}}? <a href="{{event.link}}">Open</a></p>', "Still on for {{event.topic|it}}? {{event.link}}");
+    const first = await template("About {{event.ref|your booking}}", HTML, TEXT);
+    const later = await template("Reminder: {{event.ref}}", '<p>Still on for {{event.topic|it}}? <a href="{{event.link}}">Open</a></p>', "Still on for {{event.topic|it}}? {{event.link}}");
     const { r } = await ask({ steps: [{ id: "first", send: { template: first }, next: "pause" }, { id: "pause", wait: "1 day", next: "again" }, { id: "again", send: { template: later }, next: "done" }, { id: "done", end: true }] });
     assert.equal(r.ok, true, JSON.stringify(r));
     approvalId = r.value.approvalId;
     const c = await card(approvalId);
-    assert.deepEqual(c.payload.flow.events, { topic: "text", link: "url", seats: "number" });
+    assert.deepEqual(c.payload.flow.events, { topic: "text", link: "url", seats: "number", ref: "text" });
+    assert.deepEqual(c.payload.flow.ownValues, ["ref"]);
     assert.deepEqual(approvalProblems(c), []);
     const parts = itemSendParts(approvalId, c.payload);
     const view = [parts.lead, ...parts.panels].map((p) => textContent(p)).join("\n");
-    for (const words of ["Values from the event that started the run", "{{event.topic}}: the text the event carries as topic", "{{event.link}}: the link the event carries as link", "{{event.seats}}: the number the event carries as seats", "Whoever caused the event typed them"]) assert.ok(view.includes(words), `${words}\n---\n${view}`);
+    for (const words of ["Values from the event that started the run", "{{event.topic}}: the text the event carries as topic", "{{event.link}}: the link the event carries as link", "{{event.seats}}: the number the event carries as seats", "{{event.ref}}: the text the event carries as ref (made by the plugin that emits the event, so a subject may use it)", "Whoever caused the event (a website visitor, for example) typed them"]) assert.ok(view.includes(words), `${words}\n---\n${view}`);
     // A wrong shape is not shown as if it were fine.
     assert.match(approvalProblems({ ...c, payload: { ...c.payload, flow: { ...c.payload.flow, events: { topic: "text" } } } }).join("\n"), /event values its emails use/);
     const d = await A.post(`/approvals/${approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(c.payload) }, owner);
@@ -167,12 +180,12 @@ describe("flow emails with the starting event's values (issue #460)", () => {
     const to = `ev1-${process.pid % 1000}@example.com`;
     const contactId = await contact(to);
     await sleep(1100);
-    await stubOk("EVENTS", "emit", [EVENT, { contactId, data: { topic: "Tom's <b>party</b>\nsee https://evil.example.com/x", link: "https://example.com/b/1?x=1&y=2", seats: 4 } }]);
+    await stubOk("EVENTS", "emit", [EVENT, { contactId, data: { topic: "Tom's <b>party</b>\nsee https://evil.example.com/x", link: "https://example.com/b/1?x=1&y=2", seats: 4, ref: "B-1042" } }]);
     const [one, two] = await until("both emails", async () => {
       const got = await mails(to);
       return got.length >= 2 ? got : null;
     });
-    assert.equal(one.subject, "About Tom's <b>party</b> see [link removed]", "one line, the address removed");
+    assert.equal(one.subject, "About B-1042", "the plugin's own value; the typed topic never");
     assert.ok(one.html.includes("about Tom&#39;s &#60;b&#62;party&#60;/b&#62; see [link removed].") && !one.html.includes("evil"), one.html);
     assert.ok(one.html.includes("<p>Seats: 4</p>"), one.html);
     const href = /<a href="([^"]+)">See your booking/.exec(one.html)![1];
@@ -182,7 +195,7 @@ describe("flow emails with the starting event's values (issue #460)", () => {
     assert.equal(new Map(r.headers as [string, string][]).get("location"), "https://example.com/b/1?x=1&y=2");
     assert.ok(one.text.includes("About Tom's <b>party</b> see [link removed].") && one.text.includes("Seats: 4"), one.text);
     // After the wait: the same values, from the event the run keeps.
-    assert.equal(two.subject, "Reminder: Tom's <b>party</b> see [link removed]");
+    assert.equal(two.subject, "Reminder: B-1042");
     assert.ok(/Still on for Tom&#39;s &#60;b&#62;party&#60;\/b&#62; see \[link removed\]\? <a href="[^"]+\/_os\/c\/[^"]+">Open<\/a>/.test(two.html), two.html);
   });
 
@@ -195,6 +208,7 @@ describe("flow emails with the starting event's values (issue #460)", () => {
       return got.length >= 1 ? got : null;
     });
     assert.ok(one.html.startsWith("<p>Hi Ann, about Pottery.</p><p>See your booking</p><p>Seats: some</p>"), one.html);
+    assert.equal(one.subject, "About your booking", "no ref: the fallback");
     assert.ok(one.text.includes("See it: (no link)"), one.text);
   });
 

@@ -1272,19 +1272,21 @@ function eventsProblem(f: Record<string, unknown>): string | null {
   if (!used.length && f.events === undefined) return null;
   const ev = f.events;
   if (!isObj(ev) || Object.keys(ev).sort().join() !== used.join() || !Object.values(ev).every((t) => isStr(t) && EVENT_TYPES.has(t))) return "The event values its emails use are not in a known shape.";
+  if (f.ownValues !== undefined && !(Array.isArray(f.ownValues) && f.ownValues.every((n) => isStr(n) && Object.hasOwn(ev, n)))) return "The event values a subject may show are not in a known shape.";
   return null;
 }
 
 // Issue #460: the values of the trigger's event the emails fill in, each in
 // plain words, and what the approval covers (eventValuesCardText).
-function eventsView(approvalId: string, events: unknown, event: string): VNode | null {
+function eventsView(approvalId: string, events: unknown, event: string, ownValues?: unknown): VNode | null {
   if (!isObj(events) || !Object.keys(events).length) return null;
+  const own = Array.isArray(ownValues) ? ownValues.filter(isStr) : [];
   return h(
     "div",
     { class: "flow-events", id: `flow-events-${approvalId}` },
     h("h4", {}, "Values from the event that started the run"),
     h("p", { class: "notice" }, eventValuesCardText(event)),
-    h("ul", {}, Object.entries(events).map(([name, type]) => h("li", {}, one(eventValueWords(name, type as "text" | "url" | "number"))))),
+    h("ul", {}, Object.entries(events).map(([name, type]) => h("li", {}, one(eventValueWords(name, type as "text" | "url" | "number", own.includes(name)))))),
   );
 }
 
@@ -1350,13 +1352,13 @@ function listsView(approvalId: string, flow: FrozenFlowSteps, lists: unknown, pr
   );
 }
 
-function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown, events?: unknown, event?: string): VNode {
+function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown, events?: unknown, event?: string, ownValues?: unknown): VNode {
   return h(
     "div",
     { class: "flow", id: `flow-${approvalId}` },
     h("h4", {}, `The flow, step by step (${count(flow.steps.length, "step")})`),
     listsView(approvalId, flow, lists, listsPreview),
-    event ? eventsView(approvalId, events, event) : null,
+    event ? eventsView(approvalId, events, event, ownValues) : null,
     byPlugin(
       "the step names and every email",
       h(
@@ -1589,7 +1591,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
-    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined) : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined, flow.ownValues) : null,
     filesView(approvalId, p.files),
   );
   const warnings = h(
@@ -2284,6 +2286,41 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
                 c.widenedRoles.includes(a.name) ? h("span", { class: "badge state-rejected" }, " now open to more roles") : null,
               ),
             ),
+        ),
+      ),
+    );
+  }
+
+  // Issue #460: the values of its events it says it makes itself, which
+  // other plugins' flow emails may then show in a subject.
+  const ownOf = (b: BundleFiles | null) => {
+    try {
+      return ((JSON.parse(b?.["manifest.json"] ?? "{}") as { events?: { emits?: { type?: unknown; ownValues?: unknown }[] } }).events?.emits ?? []).flatMap((e) => (isStr(e.type) && Array.isArray(e.ownValues) && e.ownValues.length ? [{ type: e.type, own: e.ownValues.filter(isStr) }] : []));
+    } catch {
+      return [];
+    }
+  };
+  const ownNow = ownOf(next);
+  if (ownNow.length) {
+    const before = ownOf(installed);
+    sections.push(
+      h(
+        "section",
+        { class: "consent", id: "own-values" },
+        h("h3", {}, "Event values it makes itself"),
+        h("p", { class: "muted" }, "The plugin says it makes these values itself, so no visitor typed them. Other plugins' automation emails may show them in a subject line; every other value its events carry is treated as typed by whoever caused the event."),
+        h(
+          "ul",
+          {},
+          ownNow.map((e) =>
+            h(
+              "li",
+              {},
+              h("code", {}, reveal(e.type, { newlines: false })),
+              `: values this plugin makes itself: ${e.own.join(", ")}`,
+              installed && e.own.some((n) => !before.find((b) => b.type === e.type)?.own.includes(n)) ? h("span", { class: "badge state-rejected" }, " newly marked as its own") : null,
+            ),
+          ),
         ),
       ),
     );

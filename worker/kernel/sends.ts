@@ -29,7 +29,7 @@
 // link tracking on (issue #309, engagement.ts), its links then go through
 // the kernel's click redirect; with open tracking on (issue #335), the HTML
 // part gets the kernel's open image.
-import { emailProblems, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
+import { emailProblems, eventOwnValues, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
 import { isWebAddress, type EventValueType } from "../../contract/v0/event-data.ts";
 import { cleanText, declaredList, httpsAddress, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
@@ -214,7 +214,9 @@ export type ItemTicket = {
 // Issue #460: `events`, the type of each value of the trigger's event the
 // emails use ({{event.<name>}}), as its declaration gave it at the ask. A
 // send checks each value against it, whatever the emitter declares later.
-export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number; lists?: FrozenList[]; events?: Record<string, EventValueType> };
+// `ownValues`: those a subject may show (eventOwnValues): for an event a
+// visitor can cause, the ones the emitting plugin makes itself.
+export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number; lists?: FrozenList[]; events?: Record<string, EventValueType>; ownValues?: string[] };
 
 // Issue #350: what a gate.share ticket stores. `share` are the files the
 // item's share fields named, each at the version current at the ask (also in
@@ -398,10 +400,12 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     // Issue #460: each event value the emails use is one the trigger's event
     // declares (as GATE.triggers() gives it), in a place its type may take.
     if (eventUses(frozen).size) {
-      const decl = on ? (await catalogueRow(env, on.event, m!))?.data : undefined;
-      const wrongEvents = eventValueProblems(frozen, on?.event ?? "(no trigger)", decl);
+      const row = on ? await catalogueRow(env, on.event, m!) : null;
+      const event = on?.event ?? "(no trigger)";
+      const wrongEvents = eventValueProblems(frozen, event, row?.data, row?.ownValues);
       if (wrongEvents.length) notValid(wrongEvents);
-      flow.events = eventValueTypes(frozen, decl);
+      flow.events = eventValueTypes(frozen, row?.data);
+      flow.ownValues = eventOwnValues(frozen, event, row?.ownValues);
     }
     if (lists.length) {
       flow.lists = lists;
@@ -1121,8 +1125,12 @@ async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Pro
 // written, a url only as an http or https address without a user name or
 // password (httpsAddress, as a list's url). Anything else is left
 // out, so the email takes the fallback.
+// A value goes in a subject only when the ask froze it as one a subject may
+// show (FrozenFlow.ownValues).
 function runEventValues(flow: string | null, ev: ChainEvent | null): EventValues {
-  const types = flow ? (JSON.parse(flow) as FrozenFlow).events : undefined;
+  const frozen = flow ? (JSON.parse(flow) as FrozenFlow) : null;
+  const types = frozen?.events;
+  const own = new Set(frozen?.ownValues ?? []);
   if (!types || !ev) return {};
   let data: unknown;
   try {
@@ -1131,12 +1139,13 @@ function runEventValues(flow: string | null, ev: ChainEvent | null): EventValues
     return {};
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return {};
-  const out: Record<string, { type: EventValueType; value: string }> = {};
+  const out: Record<string, { type: EventValueType; value: string; own?: boolean }> = {};
   for (const [name, type] of Object.entries(types)) {
     const v = Object.hasOwn(data, name) ? (data as Record<string, unknown>)[name] : undefined;
     if (type === "number" && typeof v === "number" && Number.isFinite(v)) out[name] = { type, value: String(v) };
     else if (type === "url" && typeof v === "string" && isWebAddress(v) && httpsAddress(v, true)) out[name] = { type, value: httpsAddress(v, true)! };
     else if (type === "text" && typeof v === "string" && cleanText(v)) out[name] = { type, value: cleanText(v) };
+    if (out[name] && own.has(name)) out[name].own = true;
   }
   return out;
 }

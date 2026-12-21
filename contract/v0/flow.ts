@@ -398,9 +398,14 @@ export function eventUses(flow: FrozenFlowSteps): Map<string, EventUse> {
 // Issue #460: what is wrong with the event values a flow's emails use, given
 // what the trigger's event declares (GATE.triggers() data; "*": any name;
 // undefined: none): a name it does not declare, a url anywhere but a whole
-// href or src or the plain-text part, a text or number as an href or src.
-// A place no value may take is emailProblems'.
-export function eventValueProblems(flow: FrozenFlowSteps, event: string, decl: EventDataDecl | undefined): FlowProblem[] {
+// href or src or the plain-text part, a text or number as an href or src,
+// and, for an event a visitor can cause (eventMayCarryVisitorText), a value
+// in a subject that the emitting plugin does not make itself (`own`, its
+// events.emits[].ownValues): a subject is shown before the email is opened,
+// so it carries nothing a visitor typed. A place no value may take is
+// emailProblems'.
+export function eventValueProblems(flow: FrozenFlowSteps, event: string, decl: EventDataDecl | undefined, own: readonly string[] = []): FlowProblem[] {
+  const visitor = eventMayCarryVisitorText(event);
   const out: FlowProblem[] = [];
   const offered = Object.entries(decl ?? {}).filter(([n]) => n !== "*").map(([n, t]) => `{{event.${n}}} (${t})`);
   for (const [name, u] of eventUses(flow)) {
@@ -412,8 +417,18 @@ export function eventValueProblems(flow: FrozenFlowSteps, event: string, decl: E
       if (u.subject) out.push({ path: u.at, message: `${ph} is a web address, so it cannot go in the subject; put it in a link's href (or the plain-text part)` });
       if (u.places.some((p) => p.where === "text")) out.push({ path: u.at, message: `${ph} is a web address; in the html it may stand only as the whole quoted href of <a> or <area> or src of <img>` });
     } else if (u.places.some((p) => p.where === "href" || p.where === "src")) out.push({ path: u.at, message: `${ph} is ${type === "text" ? "text" : "a number"}, so it cannot be a link's or an image's address; only a url value can` });
+    if (type && type !== "url" && u.subject && visitor && !own.includes(name))
+      out.push({ path: u.at, message: `${ph} cannot go in the subject: whoever caused the ${event} event (a website visitor, for example) may have typed it, and a subject is read before the email is opened. A subject may use only a value the emitting plugin makes itself (its manifest's events.emits[].ownValues); put this one in the html or the text` });
   }
   return out;
+}
+
+// Issue #460: the values the emails use that may go in a subject, as the ask
+// freezes them: for an event a visitor can cause, those the emitting plugin
+// makes itself (`own`); for any other event, every one.
+export function eventOwnValues(flow: FrozenFlowSteps, event: string, own: readonly string[] = []): string[] {
+  const visitor = eventMayCarryVisitorText(event);
+  return [...eventUses(flow).keys()].filter((n) => !visitor || own.includes(n)).sort();
 }
 
 // Issue #460: the type of each event value the emails use, as the ask
@@ -427,11 +442,14 @@ export function eventValueTypes(flow: FrozenFlowSteps, decl: EventDataDecl | und
   return out;
 }
 
-// Issue #460: the card's plain words for one event value an email uses, and
-// for all of them.
-export const eventValueWords = (name: string, type: EventValueType): string => `{{event.${name}}}: ${type === "url" ? "the link" : type === "number" ? "the number" : "the text"} the event carries as ${name}`;
+// Issue #460: the card's plain words for one event value an email uses
+// (`own`: one the emitting plugin makes itself, which a subject may use),
+// and for all of them.
+export const eventValueWords = (name: string, type: EventValueType, own = false): string => `{{event.${name}}}: ${type === "url" ? "the link" : type === "number" ? "the number" : "the text"} the event carries as ${name}${own ? " (made by the plugin that emits the event, so a subject may use it)" : ""}`;
 export function eventValuesCardText(eventType: string): string {
-  const visitor = eventMayCarryVisitorText(eventType) ? " Whoever caused the event typed them (a website visitor, for example), not your business." : " opensignoff writes this event from its own records.";
+  const visitor = eventMayCarryVisitorText(eventType)
+    ? " Whoever caused the event (a website visitor, for example) typed them, not your business, except those marked as made by the plugin that emits it; only those may go in a subject."
+    : " opensignoff writes this event from its own records.";
   return `Some emails below fill in values the ${eventType} event carries, from the event that started each person's run, so a later step has them too. You approve where they go, not the values: new values need no new sign-off.${visitor} A text or a number goes in as plain text (in the subject, on one line), with any web address in it removed; a link only where the email puts a link's or an image's address, and only an http or https address; a link whose value is missing is left out, its text kept.`;
 }
 
@@ -821,7 +839,9 @@ export function renderFlowEmail(
 // its type as frozen at the ask (FrozenFlow.events in the kernel) and as the
 // kernel checked it: a text through cleanText (one line, no web address), a
 // url an http or https address, a number as text.
-export type EventValues = Readonly<Record<string, { type: EventValueType; value: string }>>;
+// `own`: a value the subject may show (FrozenFlow.ownValues in the kernel);
+// a subject never shows any other.
+export type EventValues = Readonly<Record<string, { type: EventValueType; value: string; own?: boolean }>>;
 
 // One event value as it goes in at `where` (unescaped): a place in the html
 // (itemPlaces), "plain" (the plain-text part) or "subject". A text or number
@@ -835,6 +855,7 @@ function eventValue(events: EventValues, name: string, fallback: string | undefi
   if (where === "bad") return "";
   if (where === "href" || where === "src") return e?.type === "url" && isWebAddress(e.value) ? e.value : isWebAddress(fb) ? fb : "";
   if (e?.type === "url") return where === "plain" && isWebAddress(e.value) ? e.value : fb;
+  if (where === "subject" && !e?.own) return fb;
   const v = e ? inertText(e.value.replace(/\s+/g, " ").trim()) : "";
   return v || fb;
 }

@@ -51,6 +51,19 @@ export function eventDataDeclProblem(decl: unknown): string | null {
   return null;
 }
 
+// Issue #460 (added since 0.7): the declared values the emitting plugin
+// makes itself (events.emits[].ownValues), not typed by whoever caused the
+// event: a flow email's subject may use only these from an event a visitor
+// can cause. What is wrong with the list, or null. The core's form.sent
+// declares none: its answers are always the visitor's.
+export function ownValuesProblem(decl: EventDataDecl | undefined, own: unknown): string | null {
+  if (!Array.isArray(own) || own.length === 0 || own.some((n) => typeof n !== "string")) return "ownValues must be a list of the names of values in the event's data";
+  if (!decl) return "ownValues names values of the event's data, but the event declares no data";
+  if (new Set(own).size !== own.length) return "ownValues names a value twice";
+  for (const n of own as string[]) if (n === "*" || !Object.hasOwn(decl, n)) return `ownValues names ${JSON.stringify(n.slice(0, 64))}, which is not a value in the event's data`;
+  return null;
+}
+
 // What is wrong with the values an event carries, or null. A declared value
 // may be left out; an undeclared one is refused.
 export function eventDataProblem(decl: EventDataDecl, data: unknown): string | null {

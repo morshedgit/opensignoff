@@ -21,7 +21,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 import { hasHidden, HIDDEN_CLASS } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 import { ICON_FILES, iconProblems } from "./icon.ts";
-import { eventDataDeclProblem, type EventDataDecl } from "./event-data.ts";
+import { eventDataDeclProblem, ownValuesProblem, type EventDataDecl } from "./event-data.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
 // accepts. Nothing has shipped, so there is no older version to carry.
@@ -289,7 +289,8 @@ export const triggerField = (on: TriggerDecl): string => ("field" in on ? on.fie
 // An event a plugin declares. `contact` (issue #308): the payload property
 // holding the id of the contact the event is about; with it the event is in
 // the trigger catalogue, so it can fire an automation.
-export type EmittedEventDecl = { type: string; description?: string; payloadSchema?: Record<string, unknown>; readScopes?: string[]; contact?: string; data?: EventDataDecl };
+// Issue #460: `ownValues`, the values of `data` the plugin makes itself.
+export type EmittedEventDecl = { type: string; description?: string; payloadSchema?: Record<string, unknown>; readScopes?: string[]; contact?: string; data?: EventDataDecl; ownValues?: string[] };
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
@@ -1089,6 +1090,10 @@ function checkManifest(m: Manifest, add: Add): void {
       const problem = eventDataDeclProblem(e.data);
       if (problem) add("manifest.event-data", F, `/events/emits/${i}/data`, problem);
     }
+    if (e.ownValues !== undefined) {
+      const problem = ownValuesProblem(e.data, e.ownValues);
+      if (problem) add("manifest.event-data", F, `/events/emits/${i}/ownValues`, problem);
+    }
   }
   if ((m.events?.emits ?? []).length > 0) needScope("events.emit", "/events/emits", "events.emits");
   if ((m.events?.subscribes ?? []).length > 0) needScope("events.subscribe", "/events/subscribes", "events.subscribes");
@@ -1665,7 +1670,9 @@ export type TriggerField = { name: string; type: "string" | "number" | "boolean"
 export type CoreTrigger = { contact: string; fields: TriggerField[]; any: string; some?: string; emittedBy: string; data?: EventDataDecl };
 // - `data` (issue #416): the named values the event carries in its
 //   payload's `data`, name to type; "*" stands for any name (form.sent).
-export type TriggerEntry = { type: string; requires: string[]; own?: string; contact: string; fields: TriggerField[]; emitter: string; data?: EventDataDecl };
+// - `ownValues` (issue #460): the values of `data` the emitting plugin
+//   makes itself (never on a core row).
+export type TriggerEntry = { type: string; requires: string[]; own?: string; contact: string; fields: TriggerField[]; emitter: string; data?: EventDataDecl; ownValues?: string[] };
 
 // The catalogue row of `type`, or null when it cannot fire a trigger.
 // `emitters`: the installed manifests (a plugin row comes from its emitter).
@@ -1682,7 +1689,7 @@ export function triggerEntry(type: string, emitters: readonly Manifest[]): Trigg
     const t = p?.type === "integer" ? "number" : p?.type;
     if (t === "string" || t === "number" || t === "boolean") fields.push({ name, type: t });
   }
-  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name, ...(decl.data ? { data: decl.data } : {}) };
+  return { type, requires: decl.readScopes ?? [], contact: decl.contact, fields, emitter: emitter.name, ...(decl.data ? { data: decl.data } : {}), ...(decl.data && decl.ownValues ? { ownValues: decl.ownValues.filter((n) => Object.hasOwn(decl.data!, n) && n !== "*") } : {}) };
 }
 
 // Issue #309: what a send card says about link tracking, frozen at the

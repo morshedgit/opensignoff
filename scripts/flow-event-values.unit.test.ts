@@ -4,8 +4,10 @@
 // lists.ts cleanText), and the card's words. Every address is on example.com.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { emailProblems, eventUses, eventValueProblems, eventValuesCardText, eventValueTypes, eventValueWords, flowProblems, renderFlowEmail, withLists, type EventValues, type FrozenFlowSteps } from "../contract/v0/flow.ts";
+import { emailProblems, eventOwnValues, eventUses, eventValueProblems, eventValuesCardText, eventValueTypes, eventValueWords, flowProblems, renderFlowEmail, withLists, type EventValues, type FrozenFlowSteps } from "../contract/v0/flow.ts";
 import { cleanText, httpsAddress } from "../worker/kernel/lists.ts";
+import { validateBundle } from "../contract/v0/validate.ts";
+import { bundle } from "./kit.ts";
 
 const HTML = '<p>Hi {{first_name|there}}, about {{event.topic|your request}}.</p><p><a href="{{event.link}}">Open it</a> or <a href="https://example.com/help">get help</a>.</p><p>Seats: {{event.seats|some}}</p>';
 const TEXT = "Hi {{first_name|there}}, about {{event.topic|your request}}.\nOpen it: {{event.link}}\nSeats: {{event.seats|some}}";
@@ -15,7 +17,7 @@ const flowOf = (...emails: { subject: string; html: string; text: string }[]): F
   steps: [...emails.map((e, i) => ({ id: `s${i}`, send: { template: `t${i}`, ...e }, next: i + 1 < emails.length ? `s${i + 1}` : "done" })), { id: "done", end: true as const }],
 });
 const values = (v: Record<string, string | number>): EventValues =>
-  Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { type: DECL[k as keyof typeof DECL], value: DECL[k as keyof typeof DECL] === "text" ? cleanText(String(x)) : String(x) }]));
+  Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { type: DECL[k as keyof typeof DECL], value: DECL[k as keyof typeof DECL] === "text" ? cleanText(String(x)) : String(x), own: true }]));
 
 describe("the template rules", () => {
   test("{{event.<name>}} is a placeholder in the subject, the html and the text, with a fallback", () => {
@@ -40,7 +42,7 @@ describe("the template rules", () => {
 
 describe("the ask's checks against the event's declaration", () => {
   test("declared names pass; their types are frozen", () => {
-    assert.deepEqual(eventValueProblems(flowOf(EMAIL), "shop.booked", DECL), []);
+    assert.deepEqual(eventValueProblems(flowOf(EMAIL), "shop.booked", DECL, ["topic"]), []);
     assert.deepEqual(eventValueTypes(flowOf(EMAIL), DECL), { topic: "text", link: "url", seats: "number" });
     assert.deepEqual(eventValueTypes(flowOf({ subject: "s", html: "<p>{{event.anything}}</p>", text: "t" }), { "*": "text" }), { anything: "text" });
   });
@@ -59,6 +61,26 @@ describe("the ask's checks against the event's declaration", () => {
     assert.match(msgs({ subject: "s", html: '<a href="{{event.topic}}">x</a>', text: "t" }), /is text, so it cannot be a link's or an image's address/);
     assert.match(msgs({ subject: "s", html: '<img src="{{event.seats}}" alt="">', text: "t" }), /is a number, so it cannot/);
     assert.equal(msgs({ subject: "s", html: "<p>x</p>", text: "Go to {{event.link}}" }), "", "a url in the plain-text part is the link");
+  });
+
+  test("an event a visitor can cause: only the emitter's own values may go in a subject (issue #460, A2)", () => {
+    const f = flowOf(EMAIL);
+    assert.deepEqual(eventValueProblems(f, "shop.booked", DECL, ["link"]).map((p) => p.message), [
+      "{{event.topic}} cannot go in the subject: whoever caused the shop.booked event (a website visitor, for example) may have typed it, and a subject is read before the email is opened. A subject may use only a value the emitting plugin makes itself (its manifest's events.emits[].ownValues); put this one in the html or the text",
+    ]);
+    assert.match(eventValueProblems(f, "form.sent", { "*": "text" }).map((p) => p.message).join("\n"), /\{\{event\.topic\}\} cannot go in the subject: whoever caused the form\.sent event/);
+    assert.deepEqual(eventValueProblems(f, "shop.booked", DECL, ["topic"]), [], "an own value may");
+    assert.deepEqual(eventValueProblems(f, "crm.contact.tagged", DECL), [], "an event no visitor causes is unchanged");
+    assert.deepEqual(eventValueProblems(flowOf({ subject: "s", html: HTML, text: TEXT }), "shop.booked", DECL), [], "the body takes any declared value");
+    assert.deepEqual(eventOwnValues(f, "shop.booked", ["topic", "nope"]), ["topic"]);
+    assert.deepEqual(eventOwnValues(f, "crm.contact.tagged"), ["link", "seats", "topic"]);
+  });
+
+  test("at send a subject never shows a value not frozen as the emitter's own", () => {
+    const r = renderFlowEmail(EMAIL, { name: null }, {}, { topic: { type: "text", value: "Typed by someone" } });
+    assert.equal(r.subject, "About your request", "the fallback, never the value");
+    assert.ok(r.html.includes("about Typed by someone."), "the body still has it");
+    assert.equal(renderFlowEmail(EMAIL, { name: null }, {}, { topic: { type: "text", value: "Pottery", own: true } }).subject, "About Pottery");
   });
 
   test("eventUses finds each name once, with where it stands", () => {
@@ -111,7 +133,7 @@ describe("the fill", () => {
   });
 
   test("values are put in once and never read again", () => {
-    const r = renderFlowEmail({ subject: "{{event.topic}}", html: "<p>{{event.topic}} {{first_name}}</p>", text: "{{event.topic}}" }, { name: "{{event.topic}}" }, {}, { topic: { type: "text", value: "{{email}} {{event.topic}}" } });
+    const r = renderFlowEmail({ subject: "{{event.topic}}", html: "<p>{{event.topic}} {{first_name}}</p>", text: "{{event.topic}}" }, { name: "{{event.topic}}" }, {}, { topic: { type: "text", value: "{{email}} {{event.topic}}", own: true } });
     assert.equal(r.subject, "{{email}} {{event.topic}}");
     assert.equal(r.html, "<p>{{email}} {{event.topic}} </p>");
   });
@@ -136,8 +158,23 @@ describe("the card's words", () => {
   test("each value in plain words, and who typed them", () => {
     assert.equal(eventValueWords("link", "url"), "{{event.link}}: the link the event carries as link");
     assert.equal(eventValueWords("topic", "text"), "{{event.topic}}: the text the event carries as topic");
-    assert.match(eventValuesCardText("shop.booked"), /Whoever caused the event typed them/);
-    assert.match(eventValuesCardText("form.sent"), /Whoever caused the event typed them/);
+    assert.equal(eventValueWords("ref", "text", true), "{{event.ref}}: the text the event carries as ref (made by the plugin that emits the event, so a subject may use it)");
+    assert.match(eventValuesCardText("shop.booked"), /Whoever caused the event \(a website visitor, for example\) typed them.*only those may go in a subject/);
+    assert.match(eventValuesCardText("form.sent"), /Whoever caused the event/);
     assert.doesNotMatch(eventValuesCardText("crm.contact.tagged"), /Whoever caused/);
+  });
+});
+
+describe("the manifest's ownValues (issue #460)", () => {
+  const withEvent = (extra: Record<string, unknown>) =>
+    bundle({ name: "own-v", scopes: ["events.emit"], events: { emits: [{ type: "own-v.booked", description: "A booking.", payloadSchema: { type: "object", properties: { contactId: { type: "string" } }, required: ["contactId"] }, readScopes: ["crm.contacts.read"], contact: "contactId", data: { link: "url", note: "text" }, ...extra }] } });
+  const errs = (b: Record<string, string>) => validateBundle(b).errors.map((e) => `${e.code} ${e.path} ${e.message}`).join("\n");
+  test("a subset of the event's data passes", () => {
+    assert.equal(errs(withEvent({ ownValues: ["link"] })), "");
+  });
+  test("a value the data does not declare, a repeat, or no data at all is refused", () => {
+    assert.match(errs(withEvent({ ownValues: ["link", "code"] })), /manifest\.event-data \/events\/emits\/0\/ownValues ownValues names "code", which is not a value in the event's data/);
+    assert.match(errs(withEvent({ ownValues: ["link", "link"] })), /schema\.uniqueItems \/events\/emits\/0\/ownValues/);
+    assert.match(errs(withEvent({ data: undefined, ownValues: ["link"] })), /manifest\.event-data .*declares no data/);
   });
 });
