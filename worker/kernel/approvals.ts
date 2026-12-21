@@ -410,6 +410,13 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
     return this.ctx.storage.sql.exec<{ plugin: string }>("SELECT DISTINCT plugin FROM approvals WHERE state = 'pending' AND scope = ?", scope).toArray().map((r) => r.plugin);
   }
 
+  // The newest pending ticket of this scope for each plugin, by plugin name
+  // (issue #444: a link about one ticket opens that ticket).
+  pendingTickets(scope: string): Map<string, string> {
+    const rows = this.ctx.storage.sql.exec<{ plugin: string; id: string }>("SELECT plugin, id FROM approvals WHERE state = 'pending' AND scope = ? ORDER BY created_at ASC, rowid ASC", scope).toArray();
+    return new Map(rows.map((r) => [r.plugin, r.id]));
+  }
+
   // Moves a pending ticket to a decision. `changed` is false when the ticket
   // was no longer pending (decided or expired): the caller must then perform
   // nothing. A ticket past its expiry cannot be decided even if its Workflow

@@ -576,6 +576,8 @@ export type CatalogPlugin = {
   readonly offer: "install" | "upgrade" | null;
   readonly blocked: string | null;
   readonly waiting: boolean;
+  // Issue #444: its pending ticket, for a link straight to it.
+  readonly waitingId?: string | null;
   // Issue #349.
   readonly uses: readonly WorksWithEntry[];
   readonly usedBy: readonly { readonly plugin: string; readonly displayName: string; readonly required: boolean; readonly installed: boolean }[];
