@@ -88,6 +88,15 @@ describe("transactional-email: the bundle", () => {
     const r = await t.A.get("/catalog", t.owner);
     assert.equal(r.body.plugins.find((x: { name: string }) => x.name === "transactional-email").state, "catalog");
   });
+
+  // Issue #455: the sent and held counts show above both kinds' lists.
+  test("its sent and held counts are both kinds' stats, under their menu entries", async () => {
+    const kinds = (await t.A.get("/kinds", t.owner)).body.kinds as { name: string; stats?: string[] }[];
+    for (const name of ["transactional-email.message", "transactional-email.listMessage"]) assert.deepEqual(kinds.find((x) => x.name === name)?.stats, ["stat-sent", "stat-held"], name);
+    const s = await t.act<{ sent: number; held: number }>("stats", {});
+    assert.equal(typeof s.sent, "number");
+    assert.equal(typeof s.held, "number");
+  });
 });
 
 describe("transactional-email: refusals", () => {

@@ -1118,6 +1118,48 @@ describe("pages manage the plugin (issue #287)", () => {
     assert.deepEqual(warned(mutate((p) => intoAction(p, STATS, "void ctx.env.STORE.list('other.reminder');"))), []);
   });
 
+  // Issue #455: a kind held in a module-level constant is seen too, for a
+  // StatCard and a View alike; a name declared twice is not trusted.
+  test("a StatCard or a View that reads the plugin's own kind through a module-level constant is a warning", () => {
+    const viaConst = (p: Parts) => {
+      worker(p, `const REMINDERS = "event-checkin.reminder";`);
+      intoAction(p, STATS, "void ctx.env.STORE.list(REMINDERS, { limit: 10 });");
+    };
+    assert.deepEqual(warned(mutate(viaConst)), [`ui.page-reads-kind: The StatCard "today" on the page "front-desk" shows the kind "reminder" through visitStats. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.`]);
+    const view = mutate((p) => {
+      viaConst(p);
+      p.ui.pages[0].components = [{ type: "View", id: "board", title: "Board", source: "visitStats" }];
+    });
+    assert.deepEqual(validateBundle(view).errors, []);
+    assert.deepEqual(warned(view), [`ui.page-reads-kind: The View "board" on the page "front-desk" shows the kind "reminder" through visitStats. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.`]);
+    // Declared again inside a function, or held in a let, or another
+    // plugin's kind: not seen as this plugin's kind.
+    assert.deepEqual(warned(mutate((p) => (viaConst(p), worker(p, `function shadow() { const REMINDERS = "x"; return REMINDERS; }`)))), []);
+    assert.deepEqual(warned(mutate((p) => (worker(p, `let REMINDERS = "event-checkin.reminder";`), intoAction(p, STATS, "void ctx.env.STORE.list(REMINDERS);")))), []);
+    assert.deepEqual(warned(mutate((p) => (worker(p, `const REMINDERS = "other.reminder";`), intoAction(p, STATS, "void ctx.env.STORE.list(REMINDERS);")))), []);
+    // A constant inside a function is not module-level.
+    assert.deepEqual(warned(mutate((p) => intoAction(p, STATS, `const REMINDERS = "event-checkin.reminder"; void ctx.env.STORE.list(REMINDERS);`))), []);
+  });
+
+  // Issue #455: a component a kind or its approval names is the kind's own
+  // place, whatever its type, as a slot View is; one nothing names still warns.
+  test("a StatCard a kind names in its stats is not counted; the same card on the page that no kind names is", () => {
+    const reads = (p: Parts) => intoAction(p, STATS, "void ctx.env.STORE.list('event-checkin.reminder');");
+    const named = mutate((p) => {
+      reads(p);
+      p.manifest.store.kinds[0].stats = ["today"];
+    });
+    assert.deepEqual(validateBundle(named).errors, []);
+    assert.deepEqual(warned(named), []);
+    const another = mutate((p) => {
+      reads(p);
+      p.manifest.store.kinds[0].stats = ["today"];
+      p.ui.pages[0].components.push({ type: "StatCard", id: "today-again", label: "Visitors today", source: "visitStats", field: "today", format: "number" });
+    });
+    assert.deepEqual(validateBundle(another).errors, []);
+    assert.deepEqual(warned(another), [`ui.page-reads-kind: The StatCard "today-again" on the page "front-desk" shows the kind "reminder" through visitStats. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.`]);
+  });
+
   test("no warning for a settings page that only calls the plugin's own non-store actions, beside actions that do use the store", () => {
     const b = mutate((p) =>
       p.ui.pages.push({

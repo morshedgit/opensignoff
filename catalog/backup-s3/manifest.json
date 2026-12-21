@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "backup-s3",
   "displayName": "Backup to S3-compatible storage",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase. The core signs each request; the plugin never sees your keys.",
   "author": {
     "name": "opensignoff catalog",

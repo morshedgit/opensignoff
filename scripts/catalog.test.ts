@@ -180,8 +180,8 @@ describe("the catalog on a kernel", () => {
     assert.deepEqual(r.value.catalog, { plugin: "templates", mode: "install" });
     const card = (await t.approvals()).find((a) => a.approvalId === r.value.approvalId);
     assert.equal(card.payload.kind, "plugin_install");
-    assert.match(await titleOf(r.value.approvalId), /^Install Email Templates 4\.5\.0 from the catalog$/);
-    assert.deepEqual(card.payload.catalog, { version: "4.5.0", replacesOwn: false, basedOn: null });
+    assert.match(await titleOf(r.value.approvalId), /^Install Email Templates 4\.6\.0 from the catalog$/);
+    assert.deepEqual(card.payload.catalog, { version: "4.6.0", replacesOwn: false, basedOn: null });
     // Nothing is installed until a yes; a second request waits for the first.
     assert.equal((await entry("templates")).state, "available");
     assert.equal((await entry("templates")).waiting, true);
@@ -194,7 +194,7 @@ describe("the catalog on a kernel", () => {
     await t.decide(r.value.approvalId, "approve");
     const e = await entry("templates");
     assert.equal(e.state, "catalog");
-    assert.equal(e.installedVersion, "4.5.0");
+    assert.equal(e.installedVersion, "4.6.0");
     // Staff over MCP: no offer, and request_install is an Owner's.
     const s = await t.mcp(t.staff);
     const sl = await t.tool(s, "list_catalog");

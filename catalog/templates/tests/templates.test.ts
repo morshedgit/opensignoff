@@ -46,6 +46,13 @@ describe("templates: the bundle", () => {
     assert.equal(e.state, "catalog");
     assert.equal(e.offer, null);
   });
+
+  // Issue #455: the count of templates shows above the kind's list.
+  test("its count of templates is the kind's stat, under its menu entry", async () => {
+    const k = (await t.A.get("/kinds", t.owner)).body.kinds.find((x: { name: string }) => x.name === "templates.template");
+    assert.deepEqual(k.stats, ["stat-templates"]);
+    assert.equal(typeof (await t.act<{ total: number }>("templateStats", {})).total, "number");
+  });
 });
 
 describe("templates: its actions", () => {

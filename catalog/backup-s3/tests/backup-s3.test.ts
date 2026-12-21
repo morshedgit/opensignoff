@@ -249,6 +249,8 @@ describe("backup-s3", () => {
     assert.ok(validateBundle(withHeader).errors.some((e) => e.code === "manifest.credential-kind"));
     const p = await t.preview();
     assert.equal(p.plugin, "backup-s3");
+    // Its one page is setup and status, so it is under Settings (issue #455).
+    assert.deepEqual(JSON.parse(t.bundle["ui.json"]).pages.map((x: { id: string; settings?: boolean }) => [x.id, x.settings]), [["overview", true]]);
     const approval = await t.installFromCatalog();
     assert.equal(approval.state, "approved");
     // Before any upload the screen says how to set it up, in plain words.
