@@ -73,7 +73,7 @@ Components:
 | `Form` | The command `action` with the field values | One input per field. Required fields and options are checked before sending; the kernel checks the `inputSchema` again. On failure the kernel's message is shown and the typed values are kept. With `groups`, the fields no group names come first, then each group under its title as a panel, closed unless `open` or it holds a required field. |
 | `DataTable` | The query `source` with `{}` | `rows` as a table, `pageSize` rows a page |
 | `Kanban` | The query `source`; `move` with `{ id, to }` | One lane per `lanes` entry; each card has a "Move to" control |
-| `StatCard` | The query `source` | `field` of the result, with `format` |
+| `StatCard` | The query `source` | `field` of the result, with `format`; the result's `note` string, if any, under it (`.stat-note`, issue #433), as on Home and above a kind's list |
 | `View` | `GET /api/plugins/<name>/views/<id>` | The plugin's HTML as it wrote it, in a sandboxed frame, under a line naming the plugin (docs/store.md section 7) |
 | `Summary` | The query `source` | One to five of its fields as labelled facts in a row, at full width (issue #260) |
 | `Section` | Nothing itself | A titled panel at full width that folds, closed unless `open`, with the plugin's `summary` on its closed line; inside it, its components as on a page. A Section in a Section is an error box. |

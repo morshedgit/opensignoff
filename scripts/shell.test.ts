@@ -308,6 +308,16 @@ describe("event-checkin round trip", () => {
     assert.deepEqual(filled, []);
   });
 
+  test("a StatCard on a plugin page shows its result's note under the figure (issue #433)", async () => {
+    const client = { runQueries: async (_p: string, sources: string[]) => Object.fromEntries(sources.map((s) => [s, { ok: true, result: s === "visitStats" ? { today: 400, note: "Counts the first 400 visits; there are more." } : { rows: [] } }])) } as any;
+    const filled: VNode[] = [];
+    const view = new PluginView({ client, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: studioUi() }, onChange() {}, format: FORMAT, fill: (n) => filled.push(n) });
+    await view.render("front-desk");
+    await new Promise((r) => setTimeout(r, 0));
+    const stat = filled.find((n) => (n as any).attrs.id === "stat-today")!;
+    assert.equal(textContent(stat), "Visitors today400Counts the first 400 visits; there are more.");
+  });
+
   test("a page with more queries than one request takes goes in several, side by side (issue #266)", async () => {
     const n = QUERY_BATCH + 5;
     const ui = { contractVersion: "0.7", pages: [{ id: "many", title: "Many", components: Array.from({ length: n }, (_, i) => ({ type: "StatCard", id: `s${i}`, label: `S${i}`, source: `q${i}`, field: "n" })) }] };
@@ -3128,7 +3138,8 @@ describe("sidebar and Home (issue #154)", () => {
         selfCheck: null,
         runs: [
           running ? run({}) : run({ state: "failed", error: "an Owner stopped it." }),
-          run({ id: "r0", kind: "restore", state: "done", report: { ok: true, recreate: ["x"], reinvite: [{ id: "u2", name: "Sam <i>", email: "sam@example.com", role: "staff" }] } }),
+          run({ id: "r0", kind: "restore", state: "done", report: { ok: true, recreate: ["x"], reinvite: [{ id: "u2", name: "Sam <i>", email: "sam@example.com", role: "staff" }], stopped: { approvals: 0, pages: 0, approvalIds: [], paths: [], capped: { approvals: true, pages: false, max: 2000 } } } }),
+          run({ id: "r8", kind: "dryrun", state: "done", report: { ok: true, checks: [], staysStopped: { approvals: 1, pages: 0, approvalIds: ["a1"], paths: [], capped: { approvals: true, pages: true, max: 2000 } } } }),
           run({ id: "r9", kind: "restore", state: "failed", error: "an Owner stopped it.", safetyBackup: "bk-safe-1" }),
         ],
         backups: [],
@@ -3143,6 +3154,12 @@ describe("sidebar and Home (issue #154)", () => {
     const shell = new Shell(client, () => {}, FORMAT);
     let page = await shell.render(parseHash("#/settings/backups"));
     assert.match(textContent(byId(page, "backup-reinvite")), /Sam <i> \(sam@example\.com\), staff/);
+    // Issue #433: the cap on what stays stopped is said, even with none found.
+    const capped = findAll(page, (e) => e.attrs.class === "notice warn backup-stopped-capped").map(textContent);
+    assert.deepEqual(capped.sort(), [
+      "Only the newest 2,000 send approvals ended and pages taken down here after the backup were looked at, as there were more: older ones come back as the backup has them.",
+      "Only the newest 2,000 send approvals ended here after the backup were looked at, as there were more: older ones come back as the backup has them.",
+    ]);
     // Issue #400: a restore over that did not finish says how to undo it.
     assert.match(textContent(byId(page, "backup-run-undo-r9")), /may be partly emptied or replaced.*The safety backup bk-safe-1 holds it as it was: run a dry run of it, then Restore over this workspace with the same key/);
     assert.doesNotMatch(JSON.stringify(page), /BACKUP_BUCKET|R2 bucket/, "plain words, no binding names");
@@ -3557,6 +3574,28 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(home, (e) => /^home-card-/.test(e.attrs.id ?? "")).length, 1, "only the card marked home, only from a valid ui.json");
     // The installed plugins moved to #/plugins.
     assert.equal(parseHash("#/plugins").kind, "plugins");
+  });
+
+  test("a card whose result has a note shows it under the figure, as text with hidden characters shown (issue #433)", async () => {
+    const note = "Counts the first 400 <b>campaigns</b>;\nthere are more.";
+    const home = await new Shell(clientFor("owner", { runAction: async () => ({ n: 400, note }) }), () => {}, FORMAT).render(parseHash("#/"));
+    const card = byId(home, "home-card-event-checkin-booked");
+    assert.match(textContent(card), /<i>Booked<\/i> today400Counts the first 400 <b>campaigns<\/b>;<U\+000A>there are more\.$/);
+    assert.equal(findAll(card, (e) => e.tag === "b").length, 0);
+    assert.equal(findAll(card, (e) => e.attrs.class === "muted stat-note").length, 1);
+    // No note, an empty one or one that is not text: nothing under the figure.
+    for (const result of [{ n: 1 }, { n: 1, note: " " }, { n: 1, note: 5 }]) {
+      const plain = byId(await new Shell(clientFor("owner", { runAction: async () => result }), () => {}, FORMAT).render(parseHash("#/")), "home-card-event-checkin-booked");
+      assert.equal(findAll(plain, (e) => e.attrs.class === "muted stat-note").length, 0, JSON.stringify(result));
+    }
+    // A long note is cut.
+    const long = byId(await new Shell(clientFor("owner", { runAction: async () => ({ n: 1, note: "x".repeat(500) }) }), () => {}, FORMAT).render(parseHash("#/")), "home-card-event-checkin-booked");
+    assert.equal(textContent(findAll(long, (e) => e.attrs.class === "muted stat-note")[0]).length, 200);
+    // Cut by characters: an emoji is never split in two.
+    const emoji = byId(await new Shell(clientFor("owner", { runAction: async () => ({ n: 1, note: "\u{1F600}".repeat(300) }) }), () => {}, FORMAT).render(parseHash("#/")), "home-card-event-checkin-booked");
+    const cut = textContent(findAll(emoji, (e) => e.attrs.class === "muted stat-note")[0]);
+    assert.equal(Array.from(cut).length, 200);
+    assert.doesNotMatch(cut, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, "no lone surrogate");
   });
 
   test("a card that fails shows its error and the other cards still show", async () => {

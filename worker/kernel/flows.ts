@@ -38,6 +38,7 @@ import { approvalHolds, sendFlowStep, type FlowRunRef, type FrozenFlow } from ".
 import { triggerContact } from "./triggers.ts";
 import { activeSuppression } from "./suppression.ts";
 import { testSleepMs } from "./time.ts";
+import { isRestoreStop } from "./restore-guard.ts";
 
 export type FlowRunParams = { flowRun: string };
 
@@ -234,6 +235,10 @@ export async function runFlow(env: KernelEnv, event: WorkflowEvent<FlowRunParams
     const out = await runFlowSteps(env, id, step);
     settled = true;
     return out;
+  } catch (err) {
+    // Issue #433: stopped by a restore, the run writes nothing more.
+    if (isRestoreStop(err)) settled = true;
+    throw err;
   } finally {
     if (!settled) {
       try {
@@ -265,6 +270,7 @@ async function runFlowSteps(env: KernelEnv, id: string, step: WorkflowStep): Pro
   try {
     out = await walk();
   } catch (err) {
+    if (isRestoreStop(err)) throw err;
     out = { outcome: "exited", step: "", reason: "the run failed before it finished", sent: 0 };
     await step.do("record failure", async () => {
       await log(env, run.plugin, "flow.failed", "A flow failed for a contact before it finished, so it stopped. The error is in the details.", { run: id, item: run.item_id, error: errorMessage(err).slice(0, 500) });

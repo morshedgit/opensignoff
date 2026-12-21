@@ -21,7 +21,7 @@ let staff: Session;
 before(async () => {
   // The per-plugin event rate limit is lowered to 20 a minute for the rate
   // limit test (test-only override, events.ts).
-  k = await startKernel({ vars: { TEST_EMIT_LIMIT: "20" } });
+  k = await startKernel({ vars: { TEST_EMIT_LIMIT: "20", TEST_RESTORE_WAIT_MS: "1000" } });
   A = api(k);
   owner = await A.setup();
   await setBusiness(A, owner); // every email carries it
@@ -1054,5 +1054,78 @@ describe("core events from CRM writes", () => {
     await sleep(2000);
     assert.equal(await count("crm.contact.created"), 1);
     assert.equal(await count("crm.contact.updated"), 1, "the write that changed nothing raised no event");
+  });
+});
+
+// Issue #433: while a restore or its safety backup runs, a Workflow step
+// waits (here 1 second a look, TEST_RESTORE_WAIT_MS) and writes nothing; a
+// run whose safety backup ended with no restore goes on. An instance that
+// started before the last restore that removed data
+// (backup_settings.restore_removed_at) stops, but for an approval ticket. The
+// restore is held open by a run row, as backup-in-use.test.ts does.
+describe("workflows and a restore (issue #433)", () => {
+  const p = uniqueName("wfr");
+  const writer = uniqueName("wfw");
+  const runRow = (id: string, trigger: string, kind: string) => {
+    const at = new Date().toISOString();
+    return `INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, selfcheck, started_at, updated_at, place) VALUES ('${id}', '${kind}', 'none', '${trigger}', 'running', 'd1', '{}', '{}', '[]', 0, '${at}', '${at}', '{}')`;
+  };
+  async function sql(...statements: string[]) {
+    const r = await k.post("/test/sql", { sql: statements });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  }
+  const lines = async () => (await A.get(`/plugins/${p}/log`, owner)).body.log as { kind: string; message: string; data: any }[];
+  before(async () => {
+    await install(flowBundle(p, { subscribes: ["crm.contact.created"], extraScopes: ["crm.contacts.read"] }));
+    await install(bundle({ name: writer, scopes: ["crm.contacts.write"] }));
+  });
+
+  test("while a safety backup runs, a step waits and writes nothing; when it ends with no restore, the run and an event's delivery go on", async () => {
+    const id = await startFlow(p, "during-1", { name: "slow" });
+    await until("sleeping", async () => (await runOf(p, id)).state === "waiting");
+    await sql(runRow("wf-safety", "safety", "backup"));
+    const email = `during-${Date.now()}@example.test`;
+    try {
+      await sleep(5000);
+      assert.ok(!(await logOf(p)).includes("mark:during-1:workflow"), "the step after the sleep waits");
+      assert.equal((await runOf(p, id)).outcome, undefined, "the kernel's record of the run was not written");
+      // An event raised meanwhile waits too.
+      await stubOk(writer, "CRM", "upsertContact", [{ email }]);
+      await sleep(2500);
+      assert.ok(!(await logOf(p)).includes(`by:crm.contact.created:${writer}`), "no handler ran yet");
+      assert.ok(!(await lines()).some((l) => /failed|stopped/.test(l.kind)), "no failure line");
+    } finally {
+      // The safety backup fails: no restore follows, nothing was removed.
+      await sql("UPDATE backup_runs SET state = 'failed', finished_at = updated_at WHERE id = 'wf-safety'");
+    }
+    assert.deepEqual((await doneRun(p, id)).outcome, { outcome: "complete" });
+    assert.ok((await logOf(p)).includes("mark:during-1:workflow"));
+    await until("the event delivered", async () => (await logOf(p)).includes(`by:crm.contact.created:${writer}`));
+  });
+
+  test("after a restore removed data: an older run stops with a plain line, a ticket still ends, and a keyed workflow starts again", async () => {
+    const old = await startFlow(p, "before-1", { name: "slow" });
+    const keyed = await act(p, "start", { s: "k-restore", o: { name: "long", key: "visit-restore" } });
+    await act(p, "ask", { s: "ticket-restore" });
+    const approvalId = await pendingAsk(p, "ticket-restore");
+    await until("sleeping", async () => (await runOf(p, old)).state === "waiting");
+    // As a restore over this workspace marks the moment it starts emptying it.
+    await sql("INSERT OR IGNORE INTO backup_settings (id) VALUES (1)", `UPDATE backup_settings SET restore_removed_at = '${new Date().toISOString()}' WHERE id = 1`);
+    const done = await doneRun(p, old);
+    assert.equal(done.outcome.outcome, "stopped", JSON.stringify(done));
+    assert.equal(done.outcome.step, null);
+    assert.match(done.outcome.reason, /restored from a backup after it started/);
+    assert.ok(!(await logOf(p)).includes("mark:before-1:workflow"));
+    const line = (await lines()).find((l) => l.data?.instanceId === old && l.kind === "workflow.stopped");
+    assert.equal(line?.message, "Workflow slow stopped, because the workspace was restored from a backup after it started.");
+    // The ticket started before it, and its Workflow still tells the plugin.
+    assert.equal((await decide(approvalId, "approve")).status, 200);
+    await until("approvalDecided", async () => (await logOf(p)).includes(`decided:${approvalId}:approved:approval`));
+    // The same key names a new run.
+    const again = await act(p, "start", { s: "k-restore", o: { name: "long", key: "visit-restore" } });
+    assert.notEqual(again.value.instanceId, keyed.value.instanceId);
+    await until("the new run waiting", async () => (await runOf(p, again.value.instanceId)).state === "waiting");
+    const same = await act(p, "start", { s: "k-restore", o: { name: "long", key: "visit-restore" } });
+    assert.equal(same.value.instanceId, again.value.instanceId, "and stays one run until the next restore");
   });
 });

@@ -6,7 +6,7 @@
 // plugins' or people's text: shown as text, hidden characters as markers.
 import { type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingApproval, type ThingInfo, type ThingList, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
-import { errorBox, errorMessage, errorMessages, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, statNote, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
@@ -385,7 +385,7 @@ export class StoreView {
         const label = h("small", { class: "muted" }, one(d.label));
         if (!o || !o.ok) return h("div", { class: "card stat", id: `kind-stat-${d.id}` }, label, errorBox("Could not load this figure.", [o ? errorMessage(o.error) : "The kernel gave no answer."]));
         const obj = o.result && typeof o.result === "object" ? (o.result as Record<string, unknown>) : {};
-        return h("div", { class: "card stat", id: `kind-stat-${d.id}` }, label, h("p", { class: "stat-value" }, one(formatValue(obj[d.field], d.format, this.#o.format))));
+        return h("div", { class: "card stat", id: `kind-stat-${d.id}` }, label, h("p", { class: "stat-value" }, one(formatValue(obj[d.field], d.format, this.#o.format))), statNote(obj));
       }),
     );
   }

@@ -291,7 +291,9 @@ export type BackupReport = {
   // Issue #427: rows of the backup the load left out, per table.
   readonly leftOut?: { readonly orphans: Readonly<Record<string, number>>; readonly repeats: Readonly<Record<string, number>> };
 };
-export type BackupStopped = { readonly approvals: number; readonly pages: number; readonly approvalIds: readonly string[]; readonly paths: readonly string[] };
+// `capped` (issue #433): only the newest `max` approvals ended, or pages
+// taken down, here after the backup were looked at, as there were more.
+export type BackupStopped = { readonly approvals: number; readonly pages: number; readonly approvalIds: readonly string[]; readonly paths: readonly string[]; readonly capped?: { readonly approvals: boolean; readonly pages: boolean; readonly max: number } };
 export type BackupFrequency = "daily" | "weekly" | "monthly";
 export type BackupNextPlace = {
   readonly kind: "r2" | "plugin";

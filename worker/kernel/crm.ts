@@ -228,13 +228,10 @@ export async function addContact(env: KernelEnv, source: string, input: ContactI
 // A write that lost a race for a new address hits the UNIQUE index: run it
 // once more, and it now finds the row the other writer made. A write whose
 // contact changed between its read and its write (issue #427: another
-// writer got in first) is refused by its guard (unchanged below) and runs
-// again on the row as it is now, a few times at most, so neither write is
-// lost.
+// writer got in first) is refused by its guard (guardedBatch below) and
+// runs again on the row as it is now, a few times at most, so neither write
+// is lost.
 const STALE_TRIES = 5;
-// The guard fails with a JSON path error that names it, so no other error
-// is taken for it.
-export const isStale = (err: unknown) => /the contact changed/.test(String(err));
 export async function onceMore<T>(write: () => Promise<T>): Promise<T> {
   let unique = false;
   for (let attempt = 1; ; attempt++) {
@@ -242,7 +239,7 @@ export async function onceMore<T>(write: () => Promise<T>): Promise<T> {
       return await write();
     } catch (err) {
       if (err instanceof CrmInputError) throw err;
-      if (isStale(err)) {
+      if (err instanceof ContactStale) {
         if (attempt < STALE_TRIES) continue;
         throw new Error("the contact kept changing while it was being written; try again");
       }
@@ -252,14 +249,43 @@ export async function onceMore<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-// Issue #427 (lost updates): the first statement of a batch that changes a
-// contact read before it. It fails the batch (and so nothing in it is
-// written) unless the contact is still exactly as it was read; onceMore then
-// runs the write again on the row as it is now.
-export function unchanged(db: D1Database, row: { id: string; name: string | null; email: string | null; phone: string | null; notes: string | null; tags: string }): D1PreparedStatement {
-  return db
-    .prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM contacts WHERE id = ? AND name IS ? AND email IS ? AND phone IS ? AND notes IS ? AND tags = ?) THEN 1 ELSE json_extract('{}', 'the contact changed') END AS ok")
-    .bind(row.id, row.name, row.email, row.phone, row.notes, row.tags);
+// Issue #427 (lost updates): a batch that changes contacts read before it
+// starts with one guard per contact, which fails the batch (and so nothing
+// in it is written) unless the contact is still exactly as it was read.
+// When the batch fails, the contacts are read again (issue #433, as
+// backups.ts does with holdsRun): one that changed, or is gone, makes it
+// ContactStale, and onceMore runs the write again on the row as it is now;
+// otherwise the batch's own error is thrown as it is. What the error says is
+// never looked at. The guards come first, so the batch's results keep their
+// places after them.
+type GuardRow = { id: string; name: string | null; email: string | null; phone: string | null; notes: string | null; tags: string };
+export class ContactStale extends Error {
+  constructor() {
+    super("the contact changed while it was being written");
+  }
+}
+function unchanged(db: D1Database, row: GuardRow): D1PreparedStatement {
+  return db.prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM contacts WHERE id = ? AND name IS ? AND email IS ? AND phone IS ? AND notes IS ? AND tags = ?) THEN 1 ELSE json('contact changed') END AS ok").bind(row.id, row.name, row.email, row.phone, row.notes, row.tags);
+}
+async function stillAsRead(db: D1Database, row: GuardRow): Promise<boolean> {
+  const now = await db.prepare("SELECT id, name, email, phone, notes, tags FROM contacts WHERE id = ?").bind(row.id).first<GuardRow>();
+  return !!now && now.name === row.name && now.email === row.email && now.phone === row.phone && now.notes === row.notes && now.tags === row.tags;
+}
+export async function guardedBatch(db: D1Database, rows: readonly GuardRow[], statements: D1PreparedStatement[]): Promise<D1Result[]> {
+  try {
+    return await db.batch([...rows.map((r) => unchanged(db, r)), ...statements]);
+  } catch (err) {
+    // A read that fails too says nothing about the contact: the batch's own
+    // error is the one passed on.
+    let stale = false;
+    try {
+      for (const r of rows) if (!(await stillAsRead(db, r))) stale = true;
+    } catch {
+      throw err;
+    }
+    if (stale) throw new ContactStale();
+    throw err;
+  }
 }
 
 // The same write for one contact named by its id (issue #218, the contact's
@@ -347,8 +373,7 @@ async function upsertContactOnce(env: KernelEnv, source: string, input: ContactI
   const before = toContact(existing);
   // An upsert that changes nothing writes nothing and raises no event.
   if (fields.length === 0) return { contact: before, created: false, changed: false, fields, before, matched };
-  await db.batch([
-    unchanged(db, existing),
+  await guardedBatch(db, [existing], [
     db.prepare("UPDATE contacts SET name = ?, email = ?, phone = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?").bind(next.name, next.email, next.phone, next.notes, next.tags, now, existing.id),
     ...(next.tags !== existing.tags ? tagStatements(db, existing.id, mergedTags) : []),
   ]);
@@ -416,8 +441,7 @@ async function publicFormContactOnce(env: KernelEnv, plugin: string, input: Publ
   const mergedTags = JSON.stringify(mergedList);
   if (nextName !== existing.name || mergedTags !== existing.tags) {
     // Only the name (when empty) and the tags; never email or phone.
-    await db.batch([
-      unchanged(db, existing),
+    await guardedBatch(db, [existing], [
       db.prepare("UPDATE contacts SET name = ?, tags = ?, updated_at = ? WHERE id = ?").bind(nextName, mergedTags, now, existing.id),
       ...(mergedTags !== existing.tags ? tagStatements(db, existing.id, mergedList) : []),
     ]);

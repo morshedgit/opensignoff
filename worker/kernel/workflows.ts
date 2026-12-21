@@ -25,6 +25,7 @@ import { loadEvent, pluginLog, pluginText, noticeWithheld, recordEcho, subscribe
 import { getUser, listUsers, type Role } from "./identity.ts";
 import { notifyUsers } from "./team.ts";
 import { installedPlugins } from "./registry.ts";
+import { guardSteps, isRestoreStop, lastRestoreRemoval } from "./restore-guard.ts";
 import { database } from "./schema.ts";
 import { cronMatches, isWaitTimeout, MAX_WAIT_MS, parseDuration, sleepFromMs, sleepFromProblem, testSleepMs } from "./time.ts";
 import { endGateTicket } from "./sends.ts";
@@ -63,7 +64,11 @@ async function adHocTitle(env: KernelEnv, userId: string | undefined): Promise<s
 }
 
 export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> {
-  async run(event: WorkflowEvent<TicketParams>, step: WorkflowStep): Promise<{ state: string }> {
+  async run(event: WorkflowEvent<TicketParams>, unguarded: WorkflowStep): Promise<{ state: string }> {
+    // Issue #433: a step waits while a restore runs. A ticket goes on after
+    // one (each step reads the ticket, and a restore withdraws the tickets
+    // it brings back), so it is left out of the rule for older instances.
+    const step = guardSteps(this.env, event, unguarded, { after: false });
     const { approvalId } = event.payload;
     const queue = approvalQueue(this.env);
 
@@ -101,6 +106,7 @@ export class TicketWorkflow extends WorkflowEntrypoint<KernelEnv, TicketParams> 
         });
       });
     } catch (err) {
+      if (isRestoreStop(err)) throw err;
       console.error(`ticket ${approvalId}: the approvers could not be told: ${errorMessage(err)}`);
     }
 
@@ -211,7 +217,9 @@ async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unkn
     .run();
 }
 
-export type RunOutput = { outcome: "complete" } | { outcome: "stopped"; step: number; reason: string } | { outcome: "failed"; step: number; error: string };
+// A run stopped by a restore (issue #433) has no step number: it stopped
+// before whichever step came next.
+export type RunOutput = { outcome: "complete" } | { outcome: "stopped"; step: number | null; reason: string } | { outcome: "failed"; step: number; error: string };
 
 // Before each step: the run may go on only while the installed plugin still
 // holds workflows.run and still declares this workflow. An upgrade the owner
@@ -246,8 +254,30 @@ async function runLog(env: KernelEnv, plugin: string, kind: string, message: str
 }
 
 export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflowParams> {
-  async run(event: WorkflowEvent<PluginWorkflowParams>, step: WorkflowStep): Promise<RunOutput | FlowOutcome> {
+  async run(event: WorkflowEvent<PluginWorkflowParams>, unguarded: WorkflowStep): Promise<RunOutput | FlowOutcome> {
+    // Issue #433: a step waits while a restore runs, and an instance that
+    // started before the last restore that removed data stops.
+    const step = guardSteps(this.env, event, unguarded);
     if ("flowRun" in event.payload) return runFlow(this.env, event as WorkflowEvent<FlowRunParams>, step);
+    try {
+      return await this.runSteps(event as WorkflowEvent<PluginRunParams>, step);
+    } catch (err) {
+      if (!isRestoreStop(err)) throw err;
+      // The restore is over (a stop comes only after one), so the run is
+      // recorded as stopped, with a routine line in its plugin's log.
+      const { plugin, workflow } = event.payload as PluginRunParams;
+      const reason = "the workspace was restored from a backup after it started";
+      const out = { outcome: "stopped" as const, step: null, reason };
+      await unguarded.do("stopped by a restore", async () => {
+        await setPhase(this.env, event.instanceId, "done", out);
+        await runLog(this.env, plugin, "workflow.stopped", `Workflow ${workflow} stopped, because ${reason}.`, { instanceId: event.instanceId, workflow });
+        return true;
+      });
+      return out;
+    }
+  }
+
+  private async runSteps(event: WorkflowEvent<PluginRunParams>, step: WorkflowStep): Promise<RunOutput> {
     const p = event.payload;
     const { plugin, workflow, steps, input } = p;
     const cause = p.cause ?? null;
@@ -351,7 +381,10 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
   const waits = sleepFromProblem(wf.steps, input as Record<string, unknown>);
   if (waits) throw new WorkflowInputError(waits);
   if (options?.key !== undefined && (typeof options.key !== "string" || options.key === "" || options.key.length > 200)) throw new WorkflowInputError("key must be 1 to 200 characters");
-  const instanceId = options?.key !== undefined ? `w-${await sha256(`${plugin}\n${name}\n${options.key}`)}` : `w-${crypto.randomUUID()}`;
+  // Issue #433: a key names one run until the next restore that removed
+  // data; after it, the same key starts a new run (its old one stopped).
+  const removed = options?.key !== undefined ? await lastRestoreRemoval(env) : null;
+  const instanceId = options?.key !== undefined ? `w-${await sha256(`${plugin}\n${name}\n${options.key}${removed ? `\n${removed}` : ""}`)}` : `w-${crypto.randomUUID()}`;
   const db = await database(env);
   const now = new Date().toISOString();
   // The row first, so a run never exists without its owner recorded. With a
@@ -435,7 +468,9 @@ export async function stopRunsOf(env: KernelEnv, plugin: string, reason: string)
 // ---------------------------------------------------------------------------
 
 export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
-  async run(event: WorkflowEvent<EventParams>, step: WorkflowStep): Promise<{ delivered: string[]; failed: string[] }> {
+  async run(event: WorkflowEvent<EventParams>, unguarded: WorkflowStep): Promise<{ delivered: string[]; failed: string[] }> {
+    // Issue #433: no step during a restore, nor after one that started later.
+    const step = guardSteps(this.env, event, unguarded);
     // Kept as JSON text in the step result (the payload type is recursive).
     const text = await step.do("load event", async () => JSON.stringify(await loadEvent(this.env, event.payload.eventId)));
     const ev = JSON.parse(text) as StoredEvent | null;
@@ -483,6 +518,7 @@ export class EventWorkflow extends WorkflowEntrypoint<KernelEnv, EventParams> {
         if (r) delivered.push(name);
         if (r) handled.push(name);
       } catch (err) {
+        if (isRestoreStop(err)) throw err;
         failed.push(name);
         errors[name] = errorMessage(err);
       }

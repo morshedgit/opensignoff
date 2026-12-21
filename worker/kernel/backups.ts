@@ -869,24 +869,34 @@ type Cursor = {
   stopped?: Stopped;
 };
 // What a restore over this workspace keeps stopped: counts, and the first
-// STOPPED_LISTED of each.
-type Stopped = { approvals: number; pages: number; approvalIds: string[]; paths: string[] };
-type Before = { ended: string[]; down: string[] };
+// STOPPED_LISTED of each. `capped` (issue #433): only the newest BEFORE_MAX
+// approvals ended here, or pages taken down here, were looked at, as there
+// were more; older ones the backup has active or live come back so.
+type Stopped = { approvals: number; pages: number; approvalIds: string[]; paths: string[]; capped?: { approvals: boolean; pages: boolean; max: number } };
+type Before = { ended: string[]; down: string[]; more?: { approvals: boolean; pages: boolean } };
 // At most this many of each are kept in the cursor (newest first).
 const BEFORE_MAX = 2000;
+const emptyStopped = (before?: Before): Stopped => ({ approvals: 0, pages: 0, approvalIds: [], paths: [], ...(before?.more && (before.more.approvals || before.more.pages) ? { capped: { ...before.more, max: BEFORE_MAX } } : {}) });
 
-// Issue #427: what was stopped here after a backup made at `since`.
+// Issue #427: what was stopped here after a backup made at `since`, newest
+// first. One more than BEFORE_MAX is read, to tell whether there were more.
 async function stoppedSince(db: D1Database, since: string): Promise<Before> {
-  const ended = (await db.prepare("SELECT id FROM item_approvals WHERE state <> 'active' AND approved_at IS NOT NULL AND (ended_at IS NULL OR ended_at >= ?) ORDER BY ended_at DESC LIMIT ?").bind(since, BEFORE_MAX).all<{ id: string }>()).results.map((r) => r.id);
+  const ended = (await db.prepare("SELECT id FROM item_approvals WHERE state <> 'active' AND approved_at IS NOT NULL AND (ended_at IS NULL OR ended_at >= ?) ORDER BY ended_at IS NULL DESC, ended_at DESC LIMIT ?").bind(since, BEFORE_MAX + 1).all<{ id: string }>()).results.map((r) => r.id);
   const down = (
     await db
-      .prepare("SELECT DISTINCT json_extract(l.data, '$.path') AS path FROM plugin_log l WHERE l.kind = 'page.unpublished' AND l.at >= ? AND NOT EXISTS (SELECT 1 FROM published_pages p WHERE p.path = json_extract(l.data, '$.path')) LIMIT ?")
-      .bind(since, BEFORE_MAX)
+      .prepare("SELECT json_extract(l.data, '$.path') AS path FROM plugin_log l WHERE l.kind = 'page.unpublished' AND l.at >= ? AND NOT EXISTS (SELECT 1 FROM published_pages p WHERE p.path = json_extract(l.data, '$.path')) GROUP BY path ORDER BY MAX(l.at) DESC LIMIT ?")
+      .bind(since, BEFORE_MAX + 1)
       .all<{ path: string | null }>()
   ).results.flatMap((r) => (typeof r.path === "string" ? [r.path] : []));
-  return { ended, down };
+  const more = { approvals: ended.length > BEFORE_MAX, pages: down.length > BEFORE_MAX };
+  return { ended: ended.slice(0, BEFORE_MAX), down: down.slice(0, BEFORE_MAX), ...(more.approvals || more.pages ? { more } : {}) };
 }
 const STOPPED_LISTED = 20;
+// Issue #433: the report's words when the cap was reached.
+function cappedWords(c: NonNullable<Stopped["capped"]>): string {
+  const what = [c.approvals ? "send approvals ended" : "", c.pages ? "pages taken down" : ""].filter(Boolean).join(" and ");
+  return `Only the newest ${c.max.toLocaleString("en-US")} ${what} here after the backup were looked at, as there were more: older ones come back as the backup has them.`;
+}
 const STOPPED_REASON = "Stopped here after the backup was made, so the restore did not make it active again. Ask again if it is still needed.";
 type RunRow = {
   id: string;
@@ -1932,7 +1942,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     // Issue #427: over this workspace, what was stopped here after the
     // backup stays stopped (none when it is the safety backup that undoes an
     // unfinished restore: that one is put back as it was).
-    ...(over ? { staysStopped: pending?.backupId === m.backupId ? { approvals: 0, pages: 0, approvalIds: [], paths: [] } : (w.cursor.stopped ?? { approvals: 0, pages: 0, approvalIds: [], paths: [] }) } : {}),
+    ...(over ? { staysStopped: pending?.backupId === m.backupId ? emptyStopped() : (w.cursor.stopped ?? emptyStopped(w.cursor.before)) } : {}),
     backupId: m.backupId,
     createdAt: m.createdAt,
     // Issue #403: the migrations this dry run checked against; a restore
@@ -1954,7 +1964,7 @@ async function stoppedHere(w: Work, m: BackupManifest, plain: Uint8Array): Promi
   const before = (w.cursor.before ??= await stoppedSince(db, m.createdAt));
   const ended = new Set(before.ended);
   const down = new Set(before.down);
-  const st = (w.cursor.stopped ??= { approvals: 0, pages: 0, approvalIds: [], paths: [] });
+  const st = (w.cursor.stopped ??= emptyStopped(before));
   for (const { header, body } of readRecords(plain)) {
     if (header.t !== "rows" || (header.s !== "d1:item_approvals" && header.s !== "d1:published_pages")) continue;
     const rows = jsonBody<Cell[][]>(body);
@@ -2164,12 +2174,13 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   // Issue #392: whether the backup was made with another vault key, now in this deploy's ring.
   const vaultKey = m.vaultCheck === (await vaultCheck(env)) ? "same" : "taken over";
   const leftOut = w.cursor.leftOut ?? { orphans: {}, repeats: {} };
-  const stopped = w.cursor.stopped ?? { approvals: 0, pages: 0, approvalIds: [], paths: [] };
+  const stopped = w.cursor.stopped ?? emptyStopped(w.cursor.before);
   await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, leftOut, stopped, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
   const undo = safety ? ` The safety backup ${safety} holds this workspace as it was before.` : "";
   const again =
     (reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "") +
     (stopped.approvals || stopped.pages ? ` ${stopped.approvals} send approvals and ${stopped.pages} pages stopped here after the backup stay stopped.` : "") +
+    (stopped.capped ? ` ${cappedWords(stopped.capped)}` : "") +
     (leftOutWords(leftOut) ? ` From the backup, ${leftOutWords(leftOut)}.` : "");
   await tellOwners(env, ok ? "The restore finished" : "The restore finished with differences", ok ? `Backup ${m.backupId} was restored and every count and checksum matched.${again}${undo} Settings, Backups lists what to set up again.` : `Backup ${m.backupId} was restored, but ${diff.length} sections differ.${again}${undo} See Settings, Backups.`);
 }
@@ -2485,13 +2496,20 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
     if (c.i === 0) {
       // Issue #427: what is active and live here, before anything goes.
       // Saved below, before the next pass removes anything.
-      if (!c.asItWas && !c.before) c.before = await stoppedSince(db, m.createdAt);
+      if (!c.asItWas && !c.before) {
+        c.before = await stoppedSince(db, m.createdAt);
+        c.stopped = emptyStopped(c.before);
+      }
       const keep = (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
       const names = new Set<string>([
         ...(await db.prepare("SELECT name FROM plugins").all<{ name: string }>()).results.map((r) => r.name),
         ...(await db.prepare("SELECT name FROM kept_plugin_data").all<{ name: string }>()).results.map((r) => r.name),
         ...m.plugins,
       ]);
+      // Issue #433: from here on the workspace is being removed. Workflow
+      // instances that started before now never go on (restore-guard.ts).
+      const at = new Date().toISOString();
+      await db.batch([leaseGuard(db, w), db.prepare("INSERT OR IGNORE INTO backup_settings (id) VALUES (1)"), db.prepare("UPDATE backup_settings SET restore_removed_at = ? WHERE id = 1").bind(at)]);
       Object.assign(c, { i: 1, t: 0, after: 0, skip: keep, plugins: [...names].filter((n) => !keep.includes(n)).sort() });
     } else if (c.i === 1) {
       const name = c.plugins?.[c.t ?? 0];
@@ -2618,7 +2636,7 @@ function noBytes(m: BackupManifest): (fileId: unknown, version: unknown) => bool
 // and automations stay stopped); a page live in the backup and taken down
 // here after it is not put back. Both are counted for the report.
 function keepStopped(w: Work, table: string, cols: string[], rows: Cell[][], before: Before): Cell[][] {
-  const st = (w.cursor.stopped ??= { approvals: 0, pages: 0, approvalIds: [], paths: [] });
+  const st = (w.cursor.stopped ??= emptyStopped(before));
   if (table === "item_approvals") {
     const [id, state, reason, endedAt] = ["id", "state", "reason", "ended_at"].map((c) => cols.indexOf(c));
     const ended = new Set(before.ended);

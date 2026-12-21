@@ -108,6 +108,8 @@ describe("a backup made while the workspace changes, restored over it", () => {
     const line = dry.report.checks.find((c: { name: string }) => c.name === "rows");
     assert.match(line.detail, /1 rows refer to a record that is not in the backup.*1 in contact tags.*1 rows repeat a key/);
     assert.deepEqual(dry.report.staysStopped, { approvals: 1, pages: 1, approvalIds: ["stopped-later"], paths: ["/taken-down"] });
+    // Issue #433: only a restore that removes data marks it.
+    assert.equal((await rows("backup_settings"))[0].restore_removed_at, null);
   });
 
   test("the restore over loads it, leaves those rows out, and keeps what was stopped here stopped", async () => {
@@ -122,6 +124,9 @@ describe("a backup made while the workspace changes, restored over it", () => {
     assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
     assert.deepEqual(done.report.leftOut, { orphans: { contact_tags: 1 }, repeats: { contact_tags: 1 } });
     assert.deepEqual(done.report.stopped, { approvals: 1, pages: 1, approvalIds: ["stopped-later"], paths: ["/taken-down"] });
+    // Issue #433: when it started removing this workspace, after it started.
+    const removedAt = String((await rows("backup_settings"))[0].restore_removed_at);
+    assert.ok(removedAt >= String(restore.started_at), `${removedAt} after ${restore.started_at}`);
     // The contact made while the backup was read is not in it, nor its tag.
     assert.deepEqual((await rows("contact_tags")).map((r) => [r.contact_id, r.tag]), [[tagged, "vip"]]);
     assert.ok(!(await rows("contacts")).some((r) => r.id === "late-contact"));
@@ -155,6 +160,27 @@ describe("a backup made while the workspace changes, restored over it", () => {
     assert.deepEqual(states, { "kept-on": "active", "stopped-later": "withdrawn", "added-after": "active" });
     assert.deepEqual((await rows("published_pages")).map((r) => r.path).sort(), ["/added-after", "/still-live"]);
     assert.ok((await rows("contacts")).some((r) => r.id === "late-contact"));
+  });
+});
+
+// Issue #433: what was stopped here is read up to 2,000 of each, newest
+// first; past that, the dry run and the restore say so.
+describe("more stopped here than a restore looks at", () => {
+  test("the dry run says that only the newest 2,000 were looked at", async () => {
+    const made = await startAndDrive("/backups/run", {});
+    assert.equal(made.state, "done", JSON.stringify(made));
+    const at = new Date(Date.now() + 1000).toISOString();
+    await sql(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2001) INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, created_at, approved_at, ended_at) SELECT 'many-' || i, 'item-many-' || i, 'x.mail', 'x', 'd', 'marketing', 'b', 1, 'withdrawn', '${NOW}', '${NOW}', '${at}' FROM n`,
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2001) INSERT INTO plugin_log (id, plugin, at, kind, message, data) SELECT 'down-' || i, 'x', '${at}', 'page.unpublished', 'down', json_object('path', '/down-' || i) FROM n`,
+    );
+    try {
+      const dry = await startAndDrive("/backups/dry-run", { backupId: made.backupId, key });
+      assert.equal(dry.state, "done", JSON.stringify(dry));
+      assert.deepEqual(dry.report.staysStopped.capped, { approvals: true, pages: true, max: 2000 });
+    } finally {
+      await sql("DELETE FROM item_approvals WHERE id LIKE 'many-%'", "DELETE FROM plugin_log WHERE id LIKE 'down-%'");
+    }
   });
 });
 

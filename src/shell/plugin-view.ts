@@ -7,7 +7,7 @@
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, statNote, timeNode } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
@@ -745,7 +745,7 @@ export class PluginView {
 
   #stat(def: StatCardDef, result: unknown): VNode {
     const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
-    return h("div", { class: "component card stat", id: `stat-${def.id}` }, h("small", { class: "muted" }, def.label), h("p", { class: "stat-value" }, formatValue(obj[def.field], def.format, this.#opts.format)));
+    return h("div", { class: "component card stat", id: `stat-${def.id}` }, h("small", { class: "muted" }, def.label), h("p", { class: "stat-value" }, formatValue(obj[def.field], def.format, this.#opts.format)), statNote(obj));
   }
 
   // ---------------------------------------------------------------- ApprovalCard
