@@ -47,7 +47,7 @@ Changed from the original four-file design on 2026-12-02: `schema.sql` became nu
 - Git sync: connect a private repo once; the platform commits the bundle on every AI change, and a push to main updates the live plugin.
 - Marketplace: publish strips private data and opens a PR to a public registry; installs go through a permission consent screen.
 - "Fork with AI": install a community plugin, then ask the AI to adapt it.
-- Catalog (issue #343, `docs/catalog.md`): proposed plugins ship in `catalog/<name>/` (the bundle plus a `README.md` and `tests/`, both left out of the bundle). The kernel embeds them as data through a generated module (`scripts/catalog.ts`, never committed), so removing the folder breaks nothing. The Catalog page (an entry of the menu's Plugins area) and MCP `list_catalog` list them; an install, an update or a switch from the workspace's own version is a normal sign-off.
+- Catalog (issue #343, `docs/catalog.md`): proposed plugins ship in `catalog/<name>/` (the bundle plus a `README.md` and `tests/`, both left out of the bundle). The kernel embeds them as data through a generated module (`scripts/catalog.ts`, never committed), so removing the folder breaks nothing. The Plugins screen's Catalog tab and MCP `list_catalog` list them; an install, an update or a switch from the workspace's own version is a normal sign-off.
 
 ## 4. Proposed build order (the owner decides; this is a suggestion)
 
