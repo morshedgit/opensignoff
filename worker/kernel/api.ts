@@ -1645,9 +1645,20 @@ route("GET", "/store/:kind", ANY_ROLE, async (c) => {
   }
 });
 
+// Issue #447: the item's approval keeps its ticket id only for a user who may
+// read that ticket; the badge would otherwise link to a 404.
+async function withReadableTicket<T extends { approval?: { approvalId?: string } | null }>(env: KernelEnv, user: { id: string; role: Role }, r: T): Promise<T> {
+  const id = r.approval?.approvalId;
+  if (!id) return r;
+  const a = await approvalQueue(env).get(id);
+  if (a && mayRead(user, a)) return r;
+  const { approvalId: _id, ...state } = r.approval!;
+  return { ...r, approval: state };
+}
+
 route("GET", "/store/:kind/:id", ANY_ROLE, async (c) => {
   try {
-    return c.json(await readThing(c.env, c.req.param("kind")!, c.req.param("id")!, { withApproval: true }));
+    return c.json(await withReadableTicket(c.env, c.get("user"), await readThing(c.env, c.req.param("kind")!, c.req.param("id")!, { withApproval: true })));
   } catch (err) {
     return thingError(err);
   }
@@ -1657,7 +1668,7 @@ route("POST", "/store/:kind", OWNER_MARKETER, async (c) => {
   const body = c.get("body");
   try {
     const t = await saveThing(c.env, c.req.param("kind")!, { name: body.name, data: body.data }, userActor(c.get("user")));
-    return c.json(await readThing(c.env, t.kind, t.id, { withApproval: true }), 201);
+    return c.json(await withReadableTicket(c.env, c.get("user"), await readThing(c.env, t.kind, t.id, { withApproval: true })), 201);
   } catch (err) {
     return thingError(err);
   }
@@ -1667,7 +1678,7 @@ route("POST", "/store/:kind/:id", OWNER_MARKETER, async (c) => {
   const body = c.get("body");
   try {
     const t = await saveThing(c.env, c.req.param("kind")!, { id: c.req.param("id")!, name: body.name, data: body.data, revision: body.revision }, userActor(c.get("user")));
-    return c.json(await readThing(c.env, t.kind, t.id, { withApproval: true }));
+    return c.json(await withReadableTicket(c.env, c.get("user"), await readThing(c.env, t.kind, t.id, { withApproval: true })));
   } catch (err) {
     return thingError(err);
   }

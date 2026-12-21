@@ -220,6 +220,9 @@ describe("withdrawing an approval", () => {
     const again = await stubOk(p, "GATE", "ask", [{ item: t.item }]);
     assert.ok(again.approvalId);
     assert.deepEqual((await read(t.item)).approval, { state: "pending", approvalId: again.approvalId });
+    // Staff did not ask for it and cannot open it: the state, never the id.
+    assert.equal((await A.get(`/approvals/${again.approvalId}`, staff)).status, 404);
+    assert.deepEqual((await A.get(`/store/${kind}/${t.item}`, staff)).body.approval, { state: "pending" });
   });
 
   test("in the app: an Owner or a Marketer withdraws an active approval; Staff cannot; a pending one is not withdrawn this way", async () => {
