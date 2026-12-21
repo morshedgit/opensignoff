@@ -2,7 +2,7 @@
 // manifest lists the other plugins it works with, and the kinds and events of
 // theirs it uses. The kernel only shows them: on the install card (which are
 // installed), the uninstall card (which installed plugins use this one) and
-// the update card (what they lose), on the plugin's page, the Catalog tab and
+// the update card (what they lose), on the plugin's page, the Catalog and
 // over MCP. Nothing is refused for them: an install whose required plugin is
 // missing is allowed, so the order does not matter, and nothing at run time
 // reads `uses`.

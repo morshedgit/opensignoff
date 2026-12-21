@@ -23,7 +23,7 @@ const byId = (n: VNode, id: string): VElement => {
   return found;
 };
 const areas = (bar: VNode) =>
-  findAll(bar, (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((s) => {
+  findAll(bar, (e) => /^nav-section-\d/.test(e.attrs.id ?? "")).map((s) => {
     const button = findAll(s, (e) => e.tag === "button")[0];
     const list = findAll(s, (e) => e.tag === "ul")[0];
     return { label: textContent(findAll(button, (e) => (e.attrs.class ?? "").split(" ").includes("navlabel"))[0]), icon: findAll(button, (e) => /\bic-(?!chev)/.test(e.attrs.class ?? ""))[0]?.attrs.class, open: button.attrs["aria-expanded"] === "true" && list.attrs.hidden === undefined, key: button.attrs.value };
@@ -231,7 +231,7 @@ describe("the install card and Settings, Appearance", () => {
     let rerender = () => {};
     const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => rerender(), undefined, { themeChanged: () => changed++ });
     const page = await shell.render(parseHash("#/settings/appearance"));
-    assert.match(textContent(byId(page, "settings-tabs")), /Appearance/);
+    assert.equal(textContent(findAll(byId(page, "nav-area-settings"), (e) => e.attrs["aria-current"] === "page")[0]), "Appearance");
     const select = byId(page, "f-theme");
     assert.equal(findAll(select, (e) => e.tag === "option" && e.attrs.selected !== undefined).map(textContent).join(), "Ocean (plugin: ocean)");
     const form = byId(page, "form-theme");

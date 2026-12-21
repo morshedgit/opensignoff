@@ -155,7 +155,7 @@ export class PluginView {
     return h("section", { class: "plugin" }, header, about, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
   }
 
-  // A page with `settings: true` as a tab under Settings (issue #287): its
+  // A page with `settings: true` as an entry under Settings (issue #287): its
   // title and components, under the plugin's name. Null when the plugin has
   // no such page.
   async renderSettings(pageId: string): Promise<VNode | null> {

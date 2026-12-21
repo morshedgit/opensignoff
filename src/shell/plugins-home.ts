@@ -6,7 +6,10 @@
 // Owner, the kept data of uninstalled plugins follows (issue #166,
 // docs/loader.md "Uninstall path").
 //
-// The Catalog tab (#/catalog, issue #343, docs/catalog.md): the plugins
+// Both are entries of the menu's Plugins area, Installed and Catalog (issue
+// #454).
+//
+// The Catalog (#/catalog, issue #343, docs/catalog.md): the plugins
 // shipped with the release, each with its icon, name, version, description
 // and permissions in plain words, and what this workspace has of it. An
 // Owner asks for an install or an upgrade from here; the ticket is the
@@ -50,12 +53,6 @@ export function pluginTile(p: PluginSummary): VNode {
       p.failing ? h("span", { class: "badge state-rejected", id: `failing-${p.name}` }, "Failing") : null,
     ),
   );
-}
-
-// The tabs of the Plugins screen.
-function tabs(active: "installed" | "catalog"): VNode {
-  const tab = (key: "installed" | "catalog", href: string, label: string) => h("a", { href, class: active === key ? "tab active" : "tab", "aria-current": active === key ? "page" : null, id: `plugins-tab-${key}` }, label);
-  return h("nav", { class: "tabs", "aria-label": "Plugins" }, tab("installed", "#/plugins", "Installed"), tab("catalog", "#/catalog", "Catalog"));
 }
 
 // What this workspace has of a catalog plugin, in plain words.
@@ -114,7 +111,6 @@ export class PluginsHome {
       "section",
       {},
       h("h1", {}, "Plugins"),
-      tabs("installed"),
       status(this.#status, "That did not work."),
       plugins.length ? h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile)) : h("p", { class: "card empty" }, "No plugins are installed."),
       h("p", {}, h("a", { href: "#/approvals" }, "Open the approval inbox")),
@@ -130,14 +126,13 @@ export class PluginsHome {
     try {
       list = await this.#o.client.listCatalog();
     } catch (err) {
-      return h("section", {}, h("h1", {}, "Plugins"), tabs("catalog"), errorBox("Could not load the catalog.", errorMessages(err)));
+      return h("section", {}, h("h1", {}, "Catalog"), errorBox("Could not load the catalog.", errorMessages(err)));
     }
     const owner = me.role === "owner";
     return h(
       "section",
       {},
-      h("h1", {}, "Plugins"),
-      tabs("catalog"),
+      h("h1", {}, "Catalog"),
       h("p", { class: "muted" }, "Plugins proposed in the opensignoff repository and shipped with this release. Nothing here runs until an Owner installs it and the install is approved."),
       status(this.#status, "That did not work."),
       list.length ? h("ul", { class: "catalog-list", id: "catalog-list" }, list.map((p) => this.#catalogItem(p, owner))) : h("p", { class: "card empty" }, "This release has no catalog."),

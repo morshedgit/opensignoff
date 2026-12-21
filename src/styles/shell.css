@@ -184,9 +184,6 @@ h1 + :not(p, .card-grid, .tabs) { margin-top: 20px; }
 .tab { display: inline-flex; align-items: center; flex: none; min-height: var(--row); padding: 0 12px; text-decoration: none; white-space: nowrap; color: var(--muted); }
 .tab:hover { color: var(--fg); }
 .tab.active { color: var(--fg); font-weight: 600; box-shadow: inset 0 -3px 0 var(--accent); }
-.tab-group { display: flex; gap: 2px; align-items: center; flex: none; margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--line); }
-.tab-group-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-right: 4px; }
-.tab .plugin-icon.mini { width: 18px; height: 18px; margin-right: 6px; }
 .field { display: grid; gap: 4px; margin-bottom: 16px; max-width: 420px; }
 .decision .field { max-width: none; }
 form { margin: 0 0 16px; }
@@ -467,6 +464,11 @@ pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; fon
 .gh[aria-expanded="true"] .ic-chev { transform: rotate(90deg); }
 .sub { padding-left: 14px; margin: 2px 0 6px; display: flex; flex-direction: column; gap: 2px; }
 .navlabel { margin: 0; padding: 0 10px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+/* An area's group of entries (issue #454: the plugins' settings pages under
+   Settings) has a small label; a plugin's entry carries its icon at the
+   menu's icon size. */
+.sub > .group > .navlabel { display: block; padding-top: 6px; padding-bottom: 2px; font-size: 0.75rem; font-weight: 500; }
+.side .ni .plugin-icon.mini { width: 16px; height: 16px; font-size: 0.5rem; border-radius: 4px; }
 .count { flex: none; min-width: 22px; padding: 0 6px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); font-size: 0.8rem; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .plugin-mark { font-size: 0.77rem; color: var(--muted); }
 /* A store kind's list (docs/store.md section 1): status tabs over the table,
@@ -744,7 +746,7 @@ button.modal-scrim, button.modal-scrim:hover { position: absolute; inset: 0; wid
 @media (max-width: 800px) {
   .media-body.with-details { grid-template-columns: 1fr; }
 }
-/* The Plugins screen's Catalog tab (issue #343): one card per catalog plugin. */
+/* The Catalog (issue #343): one card per catalog plugin. */
 .catalog-list { list-style: none; padding: 0; margin: 0 0 var(--gap); display: grid; gap: var(--os-space-md); }
 .catalog-item { display: grid; gap: 8px; }
 .catalog-item p { margin: 0; }

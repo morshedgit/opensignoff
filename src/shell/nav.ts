@@ -6,7 +6,9 @@
 // folds, in the active layout's order and then by label, each entry sorted
 // by `order` and then by name; then, under "From your plugins", every kind
 // that names no section (GET /api/kinds, each opening the store's list of
-// it); then Plugins and Settings, and the signed-in person at the foot.
+// it); then the app's own areas, Plugins and Settings (issue #454), drawn
+// by the same code as the plugins' areas; and the signed-in person at the
+// foot.
 //
 // Everything a plugin supplies here (a section label, a kind's title, its
 // name) is text, never markup, and each entry says which plugin it is from.
@@ -17,14 +19,27 @@ import { areaIcon, type LayoutDecl } from "../../contract/v0/theme.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
+import { pluginIcon } from "./icon.ts";
 import { storeHref } from "./store-view.ts";
 import { pageHref, settingsPageHref } from "./plugin-view.ts";
 
 export type HomeCardDef = { readonly plugin: string; readonly pluginName: string; readonly icon?: string | null; readonly def: StatCardDef };
 
+// One entry of a menu area: its label (text, revealed when drawn) and its
+// address. `from` names the plugin it comes from, in its tooltip only;
+// `icon` puts that plugin's icon by the label; `group` puts it under a small
+// label of that name, after the entries with none.
+export type AreaEntry = {
+  readonly label: string;
+  readonly href: string;
+  readonly from?: string;
+  readonly icon?: { readonly name: string; readonly displayName: string; readonly icon?: string | null };
+  readonly group?: string;
+};
+
 // An entry a plugin placed in a menu section: a store kind's list. Every
 // string is the plugin's text.
-export type PlacedEntry = { readonly section: string; readonly order?: number; readonly label: string; readonly href: string; readonly plugin: string };
+export type PlacedEntry = AreaEntry & { readonly section: string; readonly order?: number; readonly plugin: string };
 
 // A form on a plugin page, for the command palette (issue #280). Every
 // string is the plugin's text.
@@ -36,8 +51,8 @@ export type NavData = {
   // The kinds plugins keep in the store; empty when none or unreadable.
   readonly kinds: readonly KindInfo[];
   readonly cards: readonly HomeCardDef[];
-  // The ui.json pages with `settings: true` (issue #287), each also a tab
-  // under Settings.
+  // The ui.json pages with `settings: true` (issue #287), each also an
+  // entry of the Settings area.
   readonly settings?: readonly SettingsPage[];
   // The forms on plugin pages, for the command palette (issue #280): what
   // a person can run, by the form's title, opening its page.
@@ -56,10 +71,9 @@ export const layoutOf = (data: Pick<NavData, "appearance">): LayoutDecl | null =
 export const MAX_HOME_CARDS = 12;
 export const MAX_HOME_CARDS_PER_PLUGIN = 4;
 
-// A plugin's settings page (issue #287): a tab under Settings named for the
-// plugin (and the page, when the plugin has more than one). Every string is
-// the plugin's text.
-export type SettingsTab = { readonly href: string; readonly label: string; readonly plugin?: { readonly name: string; readonly displayName: string; readonly icon?: string | null } };
+// A plugin's settings page (issue #287): an entry of the Settings area named
+// for the plugin (and the page, when the plugin has more than one). Every
+// string is the plugin's text.
 export type SettingsPage = { readonly plugin: string; readonly pluginName: string; readonly icon?: string | null; readonly page: string; readonly label: string; readonly href: string };
 
 export const EMPTY_NAV: NavData = { plugins: null, kinds: [], cards: [], settings: [], business: null };
@@ -177,10 +191,11 @@ function kindItem(k: KindInfo, current: string): VNode {
 // layout's order (issue #259), the rest by label; entries by order (an entry
 // without one after those with one), then by name. Each section is an area
 // with an icon: the layout's, else the suggested area's, else the generic
-// one. `key` is the label in lower case.
-export type MenuArea = { key: string; label: string; icon: string; entries: PlacedEntry[] };
-export function menuSections(data: Pick<NavData, "kinds">, layout: LayoutDecl | null = null): MenuArea[] {
-  const all: PlacedEntry[] = data.kinds.flatMap((k) => (k.menu ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner }] : []));
+// one. `key` is the label in lower case; the validator keeps the app's own
+// area labels (Plugins, Settings) from plugins, so keys never clash.
+export type MenuArea<E extends AreaEntry = AreaEntry> = { key: string; label: string; icon: string; entries: E[] };
+export function menuSections(data: Pick<NavData, "kinds">, layout: LayoutDecl | null = null): MenuArea<PlacedEntry>[] {
+  const all: PlacedEntry[] = data.kinds.flatMap((k) => (k.menu ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner, from: k.owner }] : []));
   // Labels that differ only in case are one section, shown as the first
   // entry spelled it.
   const bySection = new Map<string, { label: string; entries: PlacedEntry[] }>();
@@ -200,25 +215,41 @@ export function menuSections(data: Pick<NavData, "kinds">, layout: LayoutDecl | 
 }
 
 // One area of the menu: a button that folds it, with its icon and label, and
-// its entries. It is open unless the person closed it in this browser; the
-// area holding the open page is always open.
-function areaNode(s: MenuArea, i: number, current: string, closed: ReadonlySet<string>): VNode {
+// its entries, those with a group after the rest: each group a list of its
+// own, named by its label (role="group", issue #454).
+// It is open unless the person closed it in this browser; the area holding
+// the open page is always open. `id` names its parts: the plugins' areas by
+// place, the app's own by key.
+function areaNode(s: MenuArea, id: string | number, current: string, closed: ReadonlySet<string>): VNode {
   const open = !closed.has(s.key) || s.entries.some((e) => e.href === current);
+  const groups = [...new Set(s.entries.flatMap((e) => (e.group ? [e.group] : [])))];
   return h(
     "div",
-    { class: "nav area", id: `nav-section-${i}` },
-    h("button", { type: "button", class: "gh", id: `area-${i}`, value: s.key, "aria-expanded": open ? "true" : "false", "aria-controls": `nav-area-${i}` }, icon(s.icon), h("span", { class: "lab navlabel" }, one(s.label)), icon("chev")),
-    h("ul", { class: "nav sub", id: `nav-area-${i}`, hidden: !open }, s.entries.map((e) => placedItem(e, current))),
+    { class: "nav area", id: `nav-section-${id}` },
+    h("button", { type: "button", class: "gh", id: `area-${id}`, value: s.key, "aria-expanded": open ? "true" : "false", "aria-controls": `nav-area-${id}` }, icon(s.icon), h("span", { class: "lab navlabel" }, one(s.label)), icon("chev")),
+    h(
+      "ul",
+      { class: "nav sub", id: `nav-area-${id}`, hidden: !open },
+      s.entries.filter((e) => !e.group).map((e) => areaItem(e, current)),
+      groups.map((g) =>
+        h(
+          "li",
+          { class: "group" },
+          h("span", { class: "navlabel", "aria-hidden": "true" }, one(g)),
+          h("ul", { class: "nav", role: "group", "aria-label": one(g) }, s.entries.filter((e) => e.group === g).map((e) => areaItem(e, current))),
+        ),
+      ),
+    ),
   );
 }
 
-// An entry in a plugin's section: its name as text, the plugin's in the
-// tooltip.
-function placedItem(e: PlacedEntry, current: string): VNode {
+// An entry in an area: its name as text; one from a plugin names the plugin
+// in its tooltip, with its icon when it has one.
+function areaItem(e: AreaEntry, current: string): VNode {
   return h(
     "li",
-    { class: "from-plugin" },
-    h("a", { class: "ni", href: e.href, title: `From the plugin ${one(e.plugin)}`, ...here(e.href, current) }, one(e.label)),
+    e.from ? { class: "from-plugin" } : {},
+    h("a", { class: "ni", href: e.href, title: e.from ? `From the plugin ${one(e.from)}` : null, ...here(e.href, current) }, e.icon ? pluginIcon(e.icon, "mini") : null, e.icon ? h("span", { class: "lab" }, one(e.label)) : one(e.label)),
   );
 }
 
@@ -227,25 +258,36 @@ export function settingsHref(me: WorkspaceUser): string | null {
   return me.role === "owner" ? "#/settings/business" : me.role === "marketer" ? "#/settings/sending" : null;
 }
 
-// The settings pages this person may open, in the order of the tabs: the
-// app's own, then plugins' settings pages (issue #287) for whoever sees
-// Settings at all (Owners and Marketers). A plugin's tab carries the plugin,
-// so the tab bar shows it apart, under Plugins, with the plugin's icon: a
-// plugin named "Team" cannot pass for the app's own tab.
-export function settingsTabs(me: WorkspaceUser, plugins: readonly SettingsPage[] = []): readonly SettingsTab[] {
+// The settings pages this person may open, in order: the app's own, then
+// plugins' settings pages (issue #287) for whoever sees Settings at all
+// (Owners and Marketers). A plugin's page carries the plugin, so the menu
+// shows it apart, under Plugin settings, with the plugin's icon: a plugin named
+// "Team" cannot pass for the app's own page.
+export function settingsEntries(me: WorkspaceUser, plugins: readonly SettingsPage[] = []): readonly AreaEntry[] {
   const owner = me.role === "owner";
-  const tabs: SettingsTab[] = [];
-  if (owner) tabs.push({ href: "#/settings/business", label: "Business" });
-  if (owner || me.role === "marketer") tabs.push({ href: "#/settings/sending", label: "Sending limits" });
-  if (owner) tabs.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/settings/signin", label: "Sign-in" }, { href: "#/tokens", label: "MCP tokens" }, { href: "#/settings/backups", label: "Backups" });
-  if (settingsHref(me)) tabs.push(...plugins.map((p) => ({ href: p.href, label: one(p.label), plugin: { name: p.plugin, displayName: p.pluginName, icon: p.icon } })));
-  return tabs;
+  const entries: AreaEntry[] = [];
+  if (owner) entries.push({ href: "#/settings/business", label: "Business" });
+  if (owner || me.role === "marketer") entries.push({ href: "#/settings/sending", label: "Sending limits" });
+  if (owner) entries.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/settings/signin", label: "Sign-in" }, { href: "#/tokens", label: "MCP tokens" }, { href: "#/settings/backups", label: "Backups" });
+  if (settingsHref(me)) entries.push(...plugins.map((p) => ({ href: p.href, label: p.label, from: `${p.pluginName} (${p.plugin})`, icon: { name: p.plugin, displayName: p.pluginName, icon: p.icon }, group: "Plugin settings" })));
+  return entries;
+}
+
+// The app's own areas at the foot of the menu (issue #454), drawn like the
+// plugins' areas: Plugins, with Installed and Catalog, and Settings, with
+// the settings pages this person may open. An area with no entries is left
+// out, so Staff have no Settings.
+export function ownAreas(me: WorkspaceUser, data: Pick<NavData, "settings">): MenuArea[] {
+  const areas: MenuArea[] = [
+    { key: "plugins", label: "Plugins", icon: "puzzle", entries: [{ href: "#/plugins", label: "Installed" }, { href: "#/catalog", label: "Catalog" }] },
+    { key: "settings", label: "Settings", icon: "sliders", entries: [...settingsEntries(me, data.settings)] },
+  ];
+  return areas.filter((a) => a.entries.length > 0);
 }
 
 // `current` is the hash of the open page, to mark its link.
 export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame: MenuFrame): VNode {
-  const settings = settingsHref(me);
-  const onSettings = settingsTabs(me, data.settings).some((t) => t.href === current);
+  const closed = frame.closedAreas ?? new Set<string>();
   const unplaced = data.kinds.filter((k) => !k.menu);
   return h(
     "nav",
@@ -267,14 +309,9 @@ export function sidebar(me: WorkspaceUser, data: NavData, current: string, frame
       item("#/approvals", "Approvals", current, "check", undefined, waitingCount(frame.waiting, "approvals-count")),
       item("#/activity", "Activity", current, "flow", "nav-activity", runningCount(frame.running, "activity-count")),
     ),
-    menuSections(data, layoutOf(data)).map((s, i) => areaNode(s, i, current, frame.closedAreas ?? new Set())),
+    menuSections(data, layoutOf(data)).map((s, i) => areaNode(s, i, current, closed)),
     unplaced.length ? h("div", { class: "nav" }, h("p", { class: "navlabel" }, "From your plugins"), h("ul", { class: "nav", id: "nav-kinds" }, unplaced.map((k) => kindItem(k, current)))) : null,
-    h(
-      "ul",
-      { class: "nav" },
-      item("#/plugins", "Plugins", current, "puzzle"),
-      settings ? h("li", {}, h("a", { class: "ni", id: "nav-settings", href: settings, ...(onSettings ? { "aria-current": "page" } : {}) }, icon("sliders"), h("span", { class: "lab" }, "Settings"))) : null,
-    ),
+    ownAreas(me, data).map((s) => areaNode(s, s.key, current, closed)),
     frame.session,
   );
 }

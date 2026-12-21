@@ -129,9 +129,9 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     const home = await owner.current();
     assert.match(textContent(byId(home, "session")), /Signed in as Olu Owner \(owner@example\.test\), Owner/);
     assert.match(textContent(home), /Waiting for a decision/);
-    // Issue #210: the menu has one Settings entry; MCP tokens is a tab on the settings pages.
-    assert.equal(byId(home, "nav-settings").attrs.href, "#/settings/business");
-    assert.ok(findAll(byId(await owner.open("#/settings/business"), "settings-tabs"), (e) => e.attrs.href === "#/tokens").length === 1);
+    // Issue #454: Settings is a menu area; MCP tokens is one of its entries.
+    assert.equal(findAll(byId(home, "nav-area-settings"), (e) => e.tag === "a")[0].attrs.href, "#/settings/business");
+    assert.ok(findAll(byId(home, "nav-area-settings"), (e) => e.attrs.href === "#/tokens").length === 1);
     await owner.open("#/");
   });
 

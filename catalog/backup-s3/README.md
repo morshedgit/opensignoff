@@ -14,7 +14,7 @@ Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in an
 1. In that account's dashboard, open R2 object storage and create a bucket, for example `my-backups`.
 2. Under R2, Manage API tokens, create an API token with the permission **Object Read and Write**, scoped to that one bucket. Copy the **Access Key ID** and the **Secret Access Key** shown; the secret is shown only once.
 3. The storage address is `<account id>.r2.cloudflarestorage.com`, where the account id is the one shown on the R2 overview page (a bucket in a jurisdiction uses `<account id>.eu.r2.cloudflarestorage.com` and the like). The region is `auto`.
-4. Install this plugin from the Catalog tab and, on its page under About this plugin, Keys it uses, connect the key (access key id, secret access key, region `auto` as filled in). Then in Settings, Backups choose this plugin and type `<account id>.r2.cloudflarestorage.com/my-backups` (add `/<folder>` if you like). Approve it.
+4. Install this plugin from the Catalog (Plugins, Catalog in the menu) and, on its page under About this plugin, Keys it uses, connect the key (access key id, secret access key, region `auto` as filled in). Then in Settings, Backups choose this plugin and type `<account id>.r2.cloudflarestorage.com/my-backups` (add `/<folder>` if you like). Approve it.
 
 ## Setup: Backblaze B2
 1. Create a private bucket, for example `my-backups`. Its page shows the S3 endpoint, such as `s3.us-west-004.backblazeb2.com`; the region is the part after `s3.` (here `us-west-004`).

@@ -36,7 +36,7 @@
             "$ref": "#/$defs/label"
           },
           "settings": {
-            "description": "true: the page is also a tab under Settings, named for the plugin, for the people who see Settings (Owners and Marketers). A page manages the plugin itself (its settings, connections, hosts, import and sync status, logs, one-time setup) and appears on the plugin's own screen; what the plugin keeps for the user is a store kind. A page has no menu: one is refused (ui.page-menu).",
+            "description": "true: the page is also an entry of the menu's Settings area, under Plugin settings, named for the plugin, for the people who see Settings (Owners and Marketers). A page manages the plugin itself (its settings, connections, hosts, import and sync status, logs, one-time setup) and appears on the plugin's own screen; what the plugin keeps for the user is a store kind. A page has no menu: one is refused (ui.page-menu).",
             "type": "boolean"
           },
           "components": {

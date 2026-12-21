@@ -46,7 +46,7 @@ export type CheckedComponent =
   // `type` is the plugin's value, shown as text in the error box.
   | { ok: false; type: string; id: string; problems: string[] };
 
-// `settings` also shows the page as a tab under Settings (issue #287).
+// `settings` also shows the page as an entry under Settings (issue #287).
 export type CheckedPage = { id: string; title: string; settings?: boolean; components: CheckedComponent[] };
 
 export type CheckedUi = { ok: true; pages: CheckedPage[] } | { ok: false; problems: string[] };

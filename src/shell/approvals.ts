@@ -1049,7 +1049,7 @@ export function worksWithView(list: readonly WorksWithEntry[]): VNode | null {
 }
 
 // Issue #349: a plugin's "Works with" and "Used by" line, on its own page and
-// on the Catalog tab. Entries that are not in a known shape are left out.
+// on the Catalog. Entries that are not in a known shape are left out.
 type RelationEntry = { plugin: string; displayName: string | null; required: boolean; installed?: boolean };
 const isRelation = (u: unknown): u is RelationEntry => isObj(u) && isStr(u.plugin) && PLUGIN_NAME.test(u.plugin) && strOrNull(u.displayName) && typeof u.required === "boolean" && (u.installed === undefined || typeof u.installed === "boolean");
 export function relationsLine(id: string, worksWith: unknown, usedBy: unknown): VNode | null {
@@ -2391,7 +2391,7 @@ function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string, 
   return parts.length ? h("ul", {}, parts) : null;
 }
 
-// The plugin's ui.json pages that are also tabs under Settings (issue #287),
+// The plugin's ui.json pages that are also entries under Settings (issue #287),
 // at install and on any update (the ui.json diff shows a change).
 export function pagePlacements(next: BundleFiles): VNode[] {
   let pages: unknown;
@@ -2408,7 +2408,7 @@ export function pagePlacements(next: BundleFiles): VNode[] {
       "section",
       { class: "consent menu-decl", id: "settings-pages" },
       h("h3", {}, "Its pages under Settings"),
-      h("p", {}, "Each is a tab under Settings, among the plugins' tabs and named for this plugin. Only Owners and Marketers see Settings."),
+      h("p", {}, "Each is an entry of the menu's Settings area, under Plugin settings and named for this plugin. Only Owners and Marketers see Settings."),
       h("ul", {}, placed.map((p) => h("li", {}, one(p.title), " (", h("code", {}, one(p.id)), ")"))),
     ),
   ];

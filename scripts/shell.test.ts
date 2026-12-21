@@ -35,6 +35,7 @@ import { CONTRACT_DIGEST } from "../contract/digest.ts";
 import { createFakeKernel, exampleEmailPayload, examplePagePayload, exampleUpgrade, FAKE_OWNER, marketingBundles, readExampleBundle, type FakeConsent, type FakeKernel } from "./fixtures/fake-kernel.ts";
 import { asSummary, withLine } from "./fixtures/approval-line.ts";
 import { menuSections } from "../src/shell/nav.ts";
+import { areaStore } from "../src/shell/menu.ts";
 import { ICON_TONES, initials, pluginIcon, toneOf } from "../src/shell/icon.ts";
 import { pluginTile } from "../src/shell/plugins-home.ts";
 import { EXAMPLE_DIR, readPluginBundle } from "./plugin-bundle.ts";
@@ -2779,9 +2780,9 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.equal(byId(sv, "uninstall-event-checkin"), undefined);
   });
 
-  // Issue #343: the Catalog tab lists the catalog's plugins with their state;
+  // Issue #343: the Catalog lists the catalog's plugins with their state;
   // an Owner asks for an install or upgrade, which only waits for sign-off.
-  test("the Catalog tab: each plugin's name, version, permissions and state; an Owner's request goes to the inbox", async () => {
+  test("the Catalog: each plugin's name, version, permissions and state; an Owner's request goes to the inbox", async () => {
     assert.equal(parseHash("#/catalog").kind, "catalog");
     const kernel = await createFakeKernel({ seed: false });
     const requested: string[] = [];
@@ -2789,7 +2790,10 @@ describe("uninstall and kept data (issue #166)", () => {
     const client: KernelClient = { ...base, requestFromCatalog: async (name, keptData) => (requested.push(name), base.requestFromCatalog(name, keptData)) };
     const shell = new Shell(client, () => {});
     let view = await shell.render(parseHash("#/catalog"));
-    assert.equal(byId(view, "plugins-tab-catalog").attrs["aria-current"], "page");
+    // Issue #454: Catalog is an entry of the menu's Plugins area, marked; the screen has no tabs.
+    assert.equal(findAll(byId(view, "nav-area-plugins"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/catalog");
+    assert.equal(findAll(view, (e) => (e.attrs.class ?? "").split(" ").includes("tabs")).length, 0);
+    assert.deepEqual(byTag(byId(view, "crumbs"), "li").map(textContent), ["Plugins", "Catalog"]);
     assert.equal(byId(view, "catalog-list").tag, "ul");
     assert.match(textContent(byId(view, "catalog-greeter")), /Greeter.*greeter.*version 1\.1\.0/);
     assert.match(textContent(byId(view, "catalog-scopes-greeter")), /Keep its own things in your store.*Email your contacts \(with your approval\) \(each use waits for your sign-off\)/);
@@ -2817,9 +2821,10 @@ describe("uninstall and kept data (issue #166)", () => {
     const sv = await new Shell(httpClient("http://kernel.test/api", staffKernel.fetch), () => {}).render(parseHash("#/catalog"));
     assert.equal(textContent(byId(sv, "catalog-state-tally")), "Your own version, based on catalog 1.0.0");
     assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("catalog-request-")).length, 0);
-    // The Installed tab links to the catalog.
+    // The menu links Installed to the catalog; the screen has no tabs.
     const installed = await shell.render(parseHash("#/plugins"));
-    assert.equal(byId(installed, "plugins-tab-catalog").attrs.href, "#/catalog");
+    assert.deepEqual(findAll(byId(installed, "nav-area-plugins"), (e) => e.tag === "a").map((a) => a.attrs.href), ["#/plugins", "#/catalog"]);
+    assert.equal(findAll(installed, (e) => (e.attrs.class ?? "").split(" ").includes("tabs")).length, 0);
   });
 
   // Issue #341: calls from outside on the plugin's own page.
@@ -3064,14 +3069,17 @@ describe("sidebar and Home (issue #154)", () => {
   test("the sections: Home, Contacts, Media, Approvals, one entry per kind from the store, Plugins and Settings by role; kind text is text", async () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
-    assert.deepEqual(links(bar).filter((l) => l !== "#/"), ["#/contacts", "#/media", "#/approvals", "#/activity", "#/store/event-checkin.session", "#/plugins", "#/settings/business", "#/profile"]);
-    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Media", "Approvals", "Activity", "Plugins", "Settings"]);
-    // Issue #210: Settings is one entry; the four settings pages are tabs to each other.
-    assert.equal(byId(bar, "nav-settings").attrs.href, "#/settings/business");
-    const ownerTabs = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "settings-tabs");
-    assert.deepEqual(links(ownerTabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups"]);
-    assert.equal(findAll(ownerTabs, (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
-    assert.equal(findAll(owner, (e) => e.attrs.id === "settings-tabs").length, 0, "no settings tabs on Home");
+    assert.deepEqual(links(bar).filter((l) => l !== "#/"), [
+      "#/contacts", "#/media", "#/approvals", "#/activity", "#/store/event-checkin.session",
+      "#/plugins", "#/catalog",
+      "#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups",
+      "#/profile",
+    ]);
+    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Media", "Approvals", "Activity"]);
+    // Issue #454: Plugins and Settings are areas, their pages entries in them.
+    assert.deepEqual(["plugins", "settings"].map((k) => textContent(byId(bar, `area-${k}`))), ["Plugins", "Settings"]);
+    const ownerTeam = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "sidebar");
+    assert.equal(findAll(byId(ownerTeam, "nav-area-settings"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/team");
     // The kind's name is text; its plugin is named only in the tooltip (issue #280).
     const kinds = byId(bar, "nav-kinds");
     assert.equal(textContent(byTag(kinds, "a")[0]), "<b>Sessions</b>");
@@ -3085,9 +3093,10 @@ describe("sidebar and Home (issue #154)", () => {
     const marketer = byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/")), "sidebar");
     assert.ok(links(marketer).includes("#/settings/sending"));
     for (const href of ["#/team", "#/tokens", "#/settings/business", "#/settings/backups"]) assert.ok(!links(marketer).includes(href), href);
-    assert.deepEqual(links(byId(await new Shell(clientFor("marketer"), () => {}).render(parseHash("#/settings/sending")), "settings-tabs")), ["#/settings/sending"]);
+    assert.deepEqual(links(byId(marketer, "nav-area-settings")), ["#/settings/sending"]);
     const staff = byId(await new Shell(clientFor("staff"), () => {}).render(parseHash("#/")), "sidebar");
-    assert.equal(findAll(staff, (e) => e.attrs.id === "nav-settings").length, 0, "no Settings for Staff");
+    assert.equal(findAll(staff, (e) => e.attrs.id === "nav-section-settings").length, 0, "no Settings for Staff");
+    assert.deepEqual(links(byId(staff, "nav-area-plugins")), ["#/plugins", "#/catalog"]);
     assert.ok(links(staff).includes("#/approvals") && links(staff).includes("#/contacts") && links(staff).includes("#/plugins"));
   });
 
@@ -3465,7 +3474,7 @@ describe("sidebar and Home (issue #154)", () => {
     return { kernel, shell };
   }
   const sectionsOf = (bar: VNode) =>
-    findAll(bar, (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((s) => [textContent(findAll(s, (e) => (e.attrs.class ?? "").split(" ").includes("navlabel"))[0]), findAll(s, (e) => e.tag === "a").map((a) => [textContent(a), a.attrs.href])]);
+    findAll(bar, (e) => /^nav-section-\d/.test(e.attrs.id ?? "")).map((s) => [textContent(findAll(s, (e) => (e.attrs.class ?? "").split(" ").includes("navlabel"))[0]), findAll(s, (e) => e.tag === "a").map((a) => [textContent(a), a.attrs.href])]);
 
   test("two plugins that both name Marketing show one Marketing section, entries by order; an undeclared kind stays under its plugin (issue #245)", async () => {
     const { shell } = await marketing();
@@ -3507,21 +3516,28 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(notes[0]), /^Warning: The StatCard "segments" on the page "overview" shows the kind "segment" through countSegments\./);
   });
 
-  test("a settings: true page is a tab under Settings, named for the plugin, for Owners and Marketers only (issue #287)", async () => {
+  test("a settings: true page is an entry of the Settings area, named for the plugin, for Owners and Marketers only (issue #287, #454)", async () => {
     const { kernel, shell } = await marketing();
     const page = await shell.render(parseHash("#/settings/plugin/audiences/setup"));
-    const tabs = byId(page, "settings-tabs");
-    assert.deepEqual(links(tabs), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups", "#/settings/plugin/audiences/setup"]);
-    // The plugin's tabs sit apart, under Plugins, each with its plugin's icon
-    // and named as the plugin's: a plugin cannot pass for the app's own tab.
-    const group = byId(tabs, "settings-plugin-tabs");
+    const area = byId(page, "nav-area-settings");
+    assert.deepEqual(links(area), ["#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups", "#/settings/plugin/audiences/setup"]);
+    // The plugin's pages sit apart, under a Plugins label, each with its
+    // plugin's icon and named as the plugin's: a plugin cannot pass for the
+    // app's own page.
+    // An entry's text is its label; a plugin's icon tile (its initials) is beside it.
+    const label = (li: VElement) => textContent(findAll(li, (e) => e.attrs.class === "lab")[0] ?? li);
+    // The plugins' pages are a list of their own, named for the group.
+    const group = findAll(area, (e) => e.attrs.role === "group")[0];
+    assert.equal(group.tag, "ul");
+    assert.equal(group.attrs["aria-label"], "Plugin settings");
     assert.deepEqual(links(group), ["#/settings/plugin/audiences/setup"]);
-    assert.match(textContent(group), /^Plugins/);
-    const mine = findAll(tabs, (e) => e.attrs["aria-current"] === "page")[0];
+    const groupLabel = (li: VElement) => textContent(findAll(li, (e) => e.attrs.class === "navlabel")[0]);
+    assert.deepEqual(byTag(area, "li").map((li) => (li.attrs.class === "group" ? `[${groupLabel(li)}]` : label(li))), ["Business", "Sending limits", "Appearance", "Team", "Sign-in", "MCP tokens", "Backups", "[Plugin settings]", "Audiences"]);
+    const mine = findAll(area, (e) => e.attrs["aria-current"] === "page")[0];
     assert.match(textContent(mine), /Audiences$/);
     assert.equal(mine.attrs.title, "From the plugin Audiences (audiences)");
     assert.equal(findAll(mine, (e) => (e.attrs.class ?? "").includes("plugin-icon")).length, 1);
-    assert.equal(findAll(tabs, (e) => e.tag === "a" && e.attrs.href === "#/team" && (e.attrs.title ?? null) !== null).length, 0, "the app's own tabs name no plugin");
+    assert.equal(findAll(area, (e) => e.tag === "a" && e.attrs.href === "#/team" && (e.attrs.title ?? null) !== null).length, 0, "the app's own entries name no plugin");
     // The page itself: its title, whose it is, and its components.
     const shown = byId(page, "plugin-settings");
     assert.equal(textContent(byTag(shown, "h1")[0]), "Connection");
@@ -3531,19 +3547,19 @@ describe("sidebar and Home (issue #154)", () => {
     const before = kernel.requests.length;
     await byId(page, "form-connect").on.submit!({ account: "main" });
     assert.deepEqual(kernel.requests.slice(before).filter((r) => r.startsWith("POST")), ["POST /api/plugins/audiences/actions/connect"]);
-    // The menu marks Settings, not a plugin section; the breadcrumb says Settings.
-    assert.equal(byId(page, "nav-settings").attrs["aria-current"], "page");
-    assert.match(textContent(byId(page, "crumbs")), /^SettingsAudiences$/);
-    // On another settings page the tab is there too; a page without settings: true is not.
-    assert.ok(links(byId(await shell.render(parseHash("#/settings/business")), "settings-tabs")).includes("#/settings/plugin/audiences/setup"));
+    // The menu marks it under Settings, not a plugin section; the breadcrumb says Settings.
+    assert.equal(findAll(byId(page, "sidebar"), (e) => e.attrs["aria-current"] === "page").length, 1);
+    assert.deepEqual(byTag(byId(page, "crumbs"), "li").map(textContent), ["Settings", "Audiences"]);
+    // On another settings page the entry is there too; a page without settings: true is not.
+    assert.ok(links(byId(await shell.render(parseHash("#/settings/business")), "nav-area-settings")).includes("#/settings/plugin/audiences/setup"));
     assert.equal(findAll(await shell.render(parseHash("#/settings/plugin/audiences/overview")), (e) => e.attrs.id === "plugin-settings").length, 0);
     // A Marketer sees it after Sending limits.
     const { shell: m } = await marketing("marketer");
-    assert.deepEqual(links(byId(await m.render(parseHash("#/settings/sending")), "settings-tabs")), ["#/settings/sending", "#/settings/plugin/audiences/setup"]);
-    // Staff have no Settings: no tab, and the address says so.
+    assert.deepEqual(links(byId(await m.render(parseHash("#/settings/sending")), "nav-area-settings")), ["#/settings/sending", "#/settings/plugin/audiences/setup"]);
+    // Staff have no Settings: no entry, and the address says so.
     const { shell: s } = await marketing("staff");
     const staff = await s.render(parseHash("#/settings/plugin/audiences/setup"));
-    assert.equal(findAll(staff, (e) => e.attrs.id === "settings-tabs" || e.attrs.id === "plugin-settings" || e.attrs.id === "nav-settings").length, 0);
+    assert.equal(findAll(staff, (e) => e.attrs.id === "plugin-settings" || e.attrs.id === "nav-section-settings").length, 0);
     assert.match(textContent(staff), /Settings are for Owners and Marketers\./);
   });
 
@@ -3634,7 +3650,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(card, /a tab for each value of status/);
     assert.match(card, /button that runs its action sendCampaign with the row's id/);
     // Issue #287: no page goes in the menu; a settings page is named.
-    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsEach is a tab under Settings, among the plugins' tabs and named for this plugin\. Only Owners and Marketers see Settings\.Connection \(setup\)/);
+    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsEach is an entry of the menu's Settings area, under Plugin settings and named for this plugin\. Only Owners and Marketers see Settings\.Connection \(setup\)/);
     assert.doesNotMatch(textContent(bundleView(null, campaigns.files)), /Its pages under Settings/);
   });
 
@@ -5234,5 +5250,107 @@ describe("websites on the install and upgrade cards (issue #376)", () => {
     const list = hostList(["a.example.com", "b.example.com", "c.example.com"]);
     assert.deepEqual(byTag(list, "li").map(textContent), ["a.example.com", "b.example.com", "c.example.com"]);
     assert.equal(byTag(list, "details").length, 0);
+  });
+});
+
+// Issue #454: Plugins and Settings are menu areas drawn by the code that
+// draws the plugins' areas; their pages are entries, and no tab bar is left.
+describe("the Plugins and Settings areas", () => {
+  async function menuFor(role: "owner" | "marketer" | "staff", closed: string[] = []) {
+    const kernel = await createFakeKernel({ seed: false, role });
+    for (const b of marketingBundles()) kernel.installInline(b.files, b.actions);
+    const memory = new Map<string, string>([["opensignoff.closedAreas", JSON.stringify(closed)]]);
+    const areas = areaStore({ getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v) });
+    return new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT, { areas });
+  }
+  // An area as the menu draws it: its button, its list and the entries' text and links.
+  const area = (page: VNode, key: string) => {
+    const found = findAll(page, (e) => e.attrs.id === `nav-section-${key}`)[0];
+    if (!found) return null;
+    const button = byId(found, `area-${key}`);
+    const list = byId(found, `nav-area-${key}`);
+    return {
+      node: found,
+      button,
+      open: button.attrs["aria-expanded"] === "true" && list.attrs.hidden === undefined,
+      // An entry's text is its label; a plugin's icon tile (its initials) is beside it.
+      entries: byTag(list, "li").map((li) => (li.attrs.class === "group" ? `[${textContent(findAll(li, (e) => e.attrs.class === "navlabel")[0])}]` : `${textContent(findAll(li, (e) => e.attrs.class === "lab")[0] ?? li)} ${byTag(li, "a")[0].attrs.href}`)),
+    };
+  };
+  const SETTINGS_OWNER = ["Business #/settings/business", "Sending limits #/settings/sending", "Appearance #/settings/appearance", "Team #/team", "Sign-in #/settings/signin", "MCP tokens #/tokens", "Backups #/settings/backups"];
+  const PLUGIN_SETTINGS = ["[Plugin settings]", "Audiences #/settings/plugin/audiences/setup"];
+  const PLUGINS = ["Installed #/plugins", "Catalog #/catalog"];
+
+  test("the entries by role: an Owner sees every settings page, a Marketer Sending limits and the plugins' pages, Staff no Settings", async () => {
+    const owner = await (await menuFor("owner")).render(parseHash("#/"));
+    assert.deepEqual(area(owner, "settings")?.entries, [...SETTINGS_OWNER, ...PLUGIN_SETTINGS]);
+    assert.deepEqual(area(owner, "plugins")?.entries, PLUGINS);
+    const marketer = await (await menuFor("marketer")).render(parseHash("#/"));
+    assert.deepEqual(area(marketer, "settings")?.entries, ["Sending limits #/settings/sending", ...PLUGIN_SETTINGS]);
+    assert.deepEqual(area(marketer, "plugins")?.entries, PLUGINS);
+    const staff = await (await menuFor("staff")).render(parseHash("#/"));
+    assert.equal(area(staff, "settings"), null);
+    assert.deepEqual(area(staff, "plugins")?.entries, PLUGINS);
+    // The same parts as a plugin's area: button, icon, label, chevron; Plugins then Settings, last in the menu.
+    const own = area(owner, "settings")!;
+    assert.deepEqual(own.button.attrs, { type: "button", class: "gh", id: "area-settings", value: "settings", "aria-expanded": "true", "aria-controls": "nav-area-settings" });
+    assert.deepEqual(byTag(own.button, "span").map((e) => e.attrs.class), ["ic ic-sliders", "lab navlabel", "ic ic-chev"]);
+    assert.equal(byTag(area(owner, "plugins")!.button, "span")[0].attrs.class, "ic ic-puzzle");
+    const ids = findAll(byId(owner, "sidebar"), (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((e) => e.attrs.id);
+    assert.deepEqual(ids, ["nav-section-0", "nav-section-plugins", "nav-section-settings"]);
+    // The phone's slide-in menu is the same #sidebar.
+    assert.equal(byId(owner, "menu-button").attrs["aria-controls"], "sidebar");
+  });
+
+  test("open unless closed in this browser, and always open while one of its pages is open", async () => {
+    const shell = await menuFor("owner", ["settings", "plugins"]);
+    const home = await shell.render(parseHash("#/"));
+    assert.equal(area(home, "settings")!.open, false);
+    assert.equal(area(home, "plugins")!.open, false);
+    for (const [hash, key, entry] of [["#/tokens", "settings", "#/tokens"], ["#/settings/plugin/audiences/setup", "settings", "#/settings/plugin/audiences/setup"], ["#/catalog", "plugins", "#/catalog"], ["#/plugins/audiences", "plugins", "#/plugins"]]) {
+      const page = await shell.render(parseHash(hash));
+      const a = area(page, key)!;
+      assert.equal(a.open, true, hash);
+      assert.equal(area(page, key === "settings" ? "plugins" : "settings")!.open, false, hash);
+      assert.deepEqual(findAll(byId(page, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((e) => e.attrs.href), [entry], hash);
+    }
+    const open = await (await menuFor("owner")).render(parseHash("#/"));
+    assert.equal(area(open, "settings")!.open, true);
+  });
+
+  test("no tab bar on the settings and plugins screens; the breadcrumb is the area and the page", async () => {
+    const shell = await menuFor("owner");
+    const pages: [string, string[]][] = [
+      ["#/settings/business", ["Settings", "Business"]],
+      ["#/settings/sending", ["Settings", "Sending limits"]],
+      ["#/settings/appearance", ["Settings", "Appearance"]],
+      ["#/team", ["Settings", "Team"]],
+      ["#/settings/signin", ["Settings", "Sign-in"]],
+      ["#/tokens", ["Settings", "MCP tokens"]],
+      ["#/settings/backups", ["Settings", "Backups"]],
+      ["#/settings/plugin/audiences/setup", ["Settings", "Audiences"]],
+      ["#/plugins", ["Plugins", "Installed"]],
+      ["#/catalog", ["Plugins", "Catalog"]],
+    ];
+    for (const [hash, crumbs] of pages) {
+      const page = await shell.render(parseHash(hash));
+      const content = byId(page, "content");
+      assert.equal(findAll(content, (e) => (e.attrs.class ?? "").split(" ").some((c) => c === "tabs" || c === "tab" || c === "tab-group")).length, 0, hash);
+      assert.equal(findAll(page, (e) => ["settings-tabs", "settings-plugin-tabs", "plugins-tab-installed", "plugins-tab-catalog"].includes(e.attrs.id ?? "")).length, 0, hash);
+      assert.deepEqual(byTag(byId(page, "crumbs"), "li").map(textContent), crumbs, hash);
+    }
+    // A plugin's own page: Plugins, Installed (a link back), then the plugin.
+    const own = await shell.render(parseHash("#/plugins/audiences"));
+    assert.deepEqual(byTag(byId(own, "crumbs"), "li").map(textContent), ["Plugins", "Installed", "Audiences"]);
+    assert.equal(byTag(byId(own, "crumbs"), "a")[0].attrs.href, "#/plugins");
+    // The stylesheet keeps no rule for the removed tab groups.
+    assert.doesNotMatch(readFileSync(join(root, "src/styles/shell.css"), "utf8"), /\.tab-group/);
+  });
+
+  test("the command palette still lists every page of both areas", async () => {
+    const shell = await menuFor("owner");
+    await shell.render(parseHash("#/"));
+    const items = (await shell.paletteItems())!;
+    for (const [label, hint] of [["Installed", "Plugins"], ["Catalog", "Plugins"], ["Team", "Settings"], ["Audiences", "Settings"]]) assert.ok(items.some((i) => i.label === label && i.hint === hint), label);
   });
 });
