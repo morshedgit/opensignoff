@@ -1128,4 +1128,40 @@ describe("workflows and a restore (issue #433)", () => {
     const same = await act(p, "start", { s: "k-restore", o: { name: "long", key: "visit-restore" } });
     assert.equal(same.value.instanceId, again.value.instanceId, "and stays one run until the next restore");
   });
+
+  // Issue #439: only a run the restore ended unfinished passes its key on.
+  test("across restores, a keyed run that finished stays deduped and one the restore stopped starts again", async () => {
+    const marks = async (s: string) => (await logOf(p)).filter((l) => l === `mark:${s}:workflow`).length;
+    const restore = () => sql("INSERT OR IGNORE INTO backup_settings (id) VALUES (1)", `UPDATE backup_settings SET restore_removed_at = '${new Date().toISOString()}' WHERE id = 1`);
+    const start = async (s: string, key: string) => (await act(p, "start", { s, o: { name: "slow", key } })).value.instanceId as string;
+    const fin = await start("k-fin", "visit-fin");
+    assert.deepEqual((await doneRun(p, fin)).outcome, { outcome: "complete" });
+    const stopped = await start("k-stop", "visit-stop");
+    // Stopped by the first restore, and not started again until after the second.
+    const late = await start("k-late", "visit-late");
+    await until("sleeping", async () => (await runOf(p, stopped)).state === "waiting" && (await runOf(p, late)).state === "waiting");
+    await restore();
+    assert.deepEqual((await doneRun(p, stopped)).outcome, { outcome: "stopped", step: null, byRestore: true, reason: "the workspace was restored from a backup after it started" });
+    assert.equal((await doneRun(p, late)).outcome.byRestore, true);
+    // The finished key still names its run, and nothing runs again.
+    assert.equal(await start("k-fin", "visit-fin"), fin);
+    // The stopped key starts a new run, which finishes.
+    const restarted = await start("k-stop", "visit-stop");
+    assert.notEqual(restarted, stopped);
+    assert.deepEqual((await doneRun(p, restarted)).outcome, { outcome: "complete" });
+    assert.equal(await marks("k-stop"), 1);
+    // A second restore: both keys finished, so both stay deduped.
+    await restore();
+    assert.equal(await start("k-fin", "visit-fin"), fin);
+    assert.equal(await start("k-stop", "visit-stop"), restarted);
+    // The key the first restore stopped still starts again after the second.
+    const lateAgain = await start("k-late", "visit-late");
+    assert.notEqual(lateAgain, late);
+    assert.deepEqual((await doneRun(p, lateAgain)).outcome, { outcome: "complete" });
+    assert.equal(await start("k-late", "visit-late"), lateAgain);
+    await sleep(4000);
+    assert.equal(await marks("k-fin"), 1, "the run that finished before the restores ran once");
+    assert.equal(await marks("k-stop"), 1, "the restarted run ran once");
+    assert.equal(await marks("k-late"), 1);
+  });
 });

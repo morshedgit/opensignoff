@@ -219,7 +219,7 @@ async function setPhase(env: KernelEnv, id: string, phase: Phase, outcome?: unkn
 
 // A run stopped by a restore (issue #433) has no step number: it stopped
 // before whichever step came next.
-export type RunOutput = { outcome: "complete" } | { outcome: "stopped"; step: number | null; reason: string } | { outcome: "failed"; step: number; error: string };
+export type RunOutput = { outcome: "complete" } | { outcome: "stopped"; step: number | null; byRestore?: true; reason: string } | { outcome: "failed"; step: number; error: string };
 
 // Before each step: the run may go on only while the installed plugin still
 // holds workflows.run and still declares this workflow. An upgrade the owner
@@ -267,7 +267,7 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
       // recorded as stopped, with a routine line in its plugin's log.
       const { plugin, workflow } = event.payload as PluginRunParams;
       const reason = "the workspace was restored from a backup after it started";
-      const out = { outcome: "stopped" as const, step: null, reason };
+      const out = { outcome: "stopped" as const, step: null, byRestore: true as const, reason };
       await unguarded.do("stopped by a restore", async () => {
         await setPhase(this.env, event.instanceId, "done", out);
         await runLog(this.env, plugin, "workflow.stopped", `Workflow ${workflow} stopped, because ${reason}.`, { instanceId: event.instanceId, workflow });
@@ -371,8 +371,37 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
 
 export class WorkflowInputError extends Error {}
 
+// The run a key names (issues #433, #439), when the key's first id (a hash of
+// plugin, workflow and key) already has a row. A key names one run. Only a
+// run that a restore over this workspace ended unfinished passes the key on,
+// to the next id in a chain (a hash of the id before it), so the same key
+// starts once more after that restore; a key passed on stays passed on. Such
+// a run either was stopped by a restore (its outcome says `byRestore`: the
+// restore's `empty` stage or the restore guard stopped it), or has not ended
+// and started before the last restore that removed data
+// (backup_settings.restore_removed_at), so the guard stops it at its next
+// step. A run that ended any other way (complete, failed, cancelled, stopped
+// by an uninstall) keeps its key, so a keyed run that finished before a
+// restore is never started again. Returns an id with a run that stays, or
+// the first id in the chain with no row.
+async function keyedRunId(env: KernelEnv, db: D1Database, first: string): Promise<string> {
+  const removed = await lastRestoreRemoval(env);
+  for (let id = first; ; ) {
+    const next = `w-${await sha256(`${id}\nagain`)}`;
+    const rows = (await db.prepare("SELECT instance_id, phase, outcome, started_at FROM workflow_runs WHERE instance_id IN (?, ?)").bind(id, next).all<{ instance_id: string; phase: Phase; outcome: string | null; started_at: string }>()).results;
+    const row = rows.find((r) => r.instance_id === id);
+    if (!row) return id;
+    const byRestore = row.outcome !== null && (JSON.parse(row.outcome) as { byRestore?: unknown }).byRestore === true;
+    const willStop = row.phase !== "done" && removed !== null && row.started_at < removed;
+    // An earlier restore already passed the key on, or this run is ended by one.
+    if (!rows.some((r) => r.instance_id === next) && !byRestore && !willStop) return id;
+    id = next;
+  }
+}
+
 // WORKFLOWS.start. `key` makes it idempotent: the instance id is derived from
-// plugin, workflow and key, and a second start returns the same run.
+// plugin, workflow and key, and a second start returns the same run (until a
+// restore ends it unfinished, keyedRunId).
 export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null): Promise<{ instanceId: string }> {
   const wf = declared.find((w) => w.name === name);
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
@@ -381,18 +410,22 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
   const waits = sleepFromProblem(wf.steps, input as Record<string, unknown>);
   if (waits) throw new WorkflowInputError(waits);
   if (options?.key !== undefined && (typeof options.key !== "string" || options.key === "" || options.key.length > 200)) throw new WorkflowInputError("key must be 1 to 200 characters");
-  // Issue #433: a key names one run until the next restore that removed
-  // data; after it, the same key starts a new run (its old one stopped).
-  const removed = options?.key !== undefined ? await lastRestoreRemoval(env) : null;
-  const instanceId = options?.key !== undefined ? `w-${await sha256(`${plugin}\n${name}\n${options.key}${removed ? `\n${removed}` : ""}`)}` : `w-${crypto.randomUUID()}`;
   const db = await database(env);
+  let instanceId = options?.key !== undefined ? `w-${await sha256(`${plugin}\n${name}\n${options.key}`)}` : `w-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   // The row first, so a run never exists without its owner recorded. With a
-  // key, an existing row (same plugin, same key) means the run exists.
-  const ins = await db
-    .prepare("INSERT OR IGNORE INTO workflow_runs (instance_id, plugin, workflow, phase, started_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)")
-    .bind(instanceId, plugin, name, now, now)
-    .run();
+  // key, an existing row (same plugin, same key) means the run exists, unless
+  // a restore passed the key on (keyedRunId); only then is the chain read.
+  const insert = (id: string) =>
+    db.prepare("INSERT OR IGNORE INTO workflow_runs (instance_id, plugin, workflow, phase, started_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)").bind(id, plugin, name, now, now).run();
+  let ins = await insert(instanceId);
+  if (options?.key !== undefined && ins.meta.changes === 0) {
+    const id = await keyedRunId(env, db, instanceId);
+    if (id !== instanceId) {
+      instanceId = id;
+      ins = await insert(id);
+    }
+  }
   if (ins.meta.changes === 0) return { instanceId };
   try {
     await env.PLUGIN_WORKFLOWS.create({ id: instanceId, params: { plugin, workflow: name, steps: wf.steps, input: input as Record<string, unknown>, cause, ...(startedBy ? { startedBy } : {}) } });
@@ -448,7 +481,8 @@ export async function cancelRun(env: KernelEnv, plugin: string, instanceId: unkn
 // terminate fails, the run still stops at its next step: the plugin is not
 // installed, and the step check also refuses a run marked done. Returns how
 // many runs were ended.
-export async function stopRunsOf(env: KernelEnv, plugin: string, reason: string): Promise<number> {
+// `byRestore`: a restore stops them, so their keys start again (keyedRunId).
+export async function stopRunsOf(env: KernelEnv, plugin: string, reason: string, opts: { byRestore?: boolean } = {}): Promise<number> {
   const db = await database(env);
   const rows = (await db.prepare("SELECT * FROM workflow_runs WHERE plugin = ? AND phase != 'done'").bind(plugin).all<RunRow>()).results;
   for (const row of rows) {
@@ -457,7 +491,7 @@ export async function stopRunsOf(env: KernelEnv, plugin: string, reason: string)
     } catch (err) {
       console.error(`could not terminate workflow run ${row.instance_id} of ${plugin}: ${errorMessage(err)}`);
     }
-    await setPhase(env, row.instance_id, "done", { outcome: "stopped", reason });
+    await setPhase(env, row.instance_id, "done", { outcome: "stopped", ...(opts.byRestore ? { byRestore: true } : {}), reason });
     await runLog(env, plugin, "workflow.stopped", `Workflow ${row.workflow} was stopped, because ${reason}.`, { instanceId: row.instance_id, workflow: row.workflow });
   }
   return rows.length;

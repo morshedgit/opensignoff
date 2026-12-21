@@ -296,7 +296,7 @@ Added since 0.7, without a new version (issue #352): a credential with `oauth2: 
 
 **`EVENTS`** (`events.emit`): `emit(type, payload)`, only types the manifest lists. Delivery is at least once.
 
-**`WORKFLOWS`** (`workflows.run`): `start(name, input, { key? })`, `get(instanceId)`, `cancel(instanceId)`. `key` makes start idempotent.
+**`WORKFLOWS`** (`workflows.run`): `start(name, input, { key? })`, `get(instanceId)`, `cancel(instanceId)`. `key` makes start idempotent: a second start with the same key returns the same run, also after it ended. Across a restore from a backup (docs/kernel.md section 34), a key keeps the run it names when that run finished (complete, failed or cancelled) before the restore, so a finished run is never started again; only a run a restore ended unfinished (it was waiting, or `get` reports an outcome `stopped` with `byRestore: true`) lets the same key start one new run, whenever it is next started, and the key names that run from then on.
 
 **`APPROVALS`** (`approvals.request`): `request({ title, items, approver?, expiresIn? })` puts an item in the approval queue; `get` and `list` see only this plugin's tickets. Items are `text`, `link`, `diff` or `asset` (a file a person uploaded). The approver must be a workspace user. The plugin cannot decide anything.
 
