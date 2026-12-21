@@ -115,6 +115,13 @@ describe("a thing that opens on its detail.panel (issue #324)", () => {
     assert.equal(ids(page).filter((x) => x === "store-delete").length, 1);
   });
 
+  test("the badge of a waiting or standing approval opens that ticket (issue #447)", async () => {
+    const waiting = await (await shellWith("pending")).render(parseHash("#/store/auto.flow/t-1"));
+    assert.equal(byId(waiting, "thing-approval").attrs.href, "#/approvals/t/apr-1");
+    const standing = await (await shellWith("approved")).render(parseHash("#/store/auto.flow/t-1"));
+    assert.equal(byId(standing, "thing-approval").attrs.href, "#/approvals/t/apr-1");
+  });
+
   test("an item never asked says so", async () => {
     const shell = await shellWith(null);
     const page = await shell.render(parseHash("#/store/auto.flow/t-1"));

@@ -98,6 +98,9 @@ export class ApprovalInbox {
   // Approvals just decided whose action then failed. Kept until dismissed, so
   // a card that left the Waiting tab does not read as success.
   readonly #failed = new Map<string, { title: string; failure: FailureView }>();
+  // Failed tickets whose notice was dismissed, so the single-card view does not
+  // show it again (issue #447).
+  readonly #dismissed = new Set<string>();
   // Pages the approver opened, and why loading a card failed on the last
   // render.
   readonly #open = new Set<string>();
@@ -177,16 +180,7 @@ export class ApprovalInbox {
       h("h1", {}, "Approvals"),
       this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null,
       h("p", { class: "muted" }, "Open an item to see what will happen if you approve it: what, to whom and from whom first, then the rest in panels you may open. You can decide without opening them. Text marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
-      [...this.#failed].map(([id, f]) =>
-        hOn(
-          "form",
-          { class: "failed-notice", id: `failed-${id}` },
-          { submit: () => { this.#failed.delete(id); this.#opts.onChange(); } },
-          h("p", {}, h("strong", {}, reveal(f.title)), " ", h("a", { href: `#/approvals/t/${encodeURIComponent(id)}` }, "Open it")),
-          failureBox(f.failure),
-          h("button", { type: "submit" }, "Dismiss"),
-        ),
-      ),
+      [...this.#failed].map(([id, f]) => this.#failedNotice(id, f.title, f.failure, true)),
       switcher,
       readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
       listed.length ? shown.map(({ s, card }) => (card ? this.#safeCard(card, readOnly) : this.#lineCard(s))) : h("p", { class: "card empty" }, empty),
@@ -213,6 +207,19 @@ export class ApprovalInbox {
     );
   }
 
+  // The notice for an approved send that failed, with Dismiss. The list and the
+  // single-card view both build it here (issue #447).
+  #failedNotice(id: string, title: string, failure: FailureView, link: boolean): VNode {
+    return hOn(
+      "form",
+      { class: "failed-notice", id: `failed-${id}` },
+      { submit: () => { this.#failed.delete(id); this.#dismissed.add(id); this.#opts.onChange(); } },
+      h("p", {}, h("strong", {}, reveal(title)), link ? [" ", h("a", { href: `#/approvals/t/${encodeURIComponent(id)}` }, "Open it")] : null),
+      failureBox(failure),
+      h("button", { type: "submit" }, "Dismiss"),
+    );
+  }
+
   // Issue #444: one ticket, opened by a link that names it (#/approvals/t/<id>).
   // The same card as in the list. One the kernel refuses or does not know shows
   // that answer, never another ticket.
@@ -228,7 +235,9 @@ export class ApprovalInbox {
     this.#contract = contractMismatch(this.#opts.client.kernelContract());
     const card = this.#asShown(full);
     await this.#digests([card]);
-    return h("section", { class: "inbox", id: "approval-one" }, h("h1", {}, "Approval"), this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null, this.#safeCard(card, false), back);
+    const failure = failureView(full);
+    const notice = failure && !this.#dismissed.has(id) ? this.#failedNotice(id, safeHeadline(full), failure, false) : null;
+    return h("section", { class: "inbox", id: "approval-one" }, h("h1", {}, "Approval"), this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null, notice, this.#safeCard(card, false), back);
   }
 
   // Public so tests can drive it the same way the DOM applier does.
@@ -558,7 +567,10 @@ export class ApprovalInbox {
         const done = await this.#opts.client.decide(approvalId, decision as Decision, comment.trim() === "" ? undefined : comment, shown);
         this.#errors.delete(approvalId);
         const failure = isObj(done) ? failureView(done) : null;
-        if (failure) this.#failed.set(approvalId, { title: safeHeadline(done), failure });
+        if (failure) {
+          this.#dismissed.delete(approvalId);
+          this.#failed.set(approvalId, { title: safeHeadline(done), failure });
+        }
       } catch (err) {
         this.#errors.set(approvalId, { message: errorMessage(err), comment });
         // The ticket may have changed (409 approval.changed): the next

@@ -91,7 +91,7 @@ const APPROVAL_WORDS: Record<ThingApproval["state"], [string, string]> = {
 export function approvalBadge(a: ThingApproval | null): VNode {
   if (!a) return h("span", { class: "badge", id: "thing-approval" }, "Not asked for sign-off");
   const [words, cls] = APPROVAL_WORDS[a.state] ?? [String(a.state), ""];
-  return h("a", { class: `badge ${cls}`, id: "thing-approval", href: a.state === "pending" ? "#/approvals" : "#/approvals/all" }, words);
+  return h("a", { class: `badge ${cls}`, id: "thing-approval", href: a.approvalId ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : a.state === "pending" ? "#/approvals" : "#/approvals/all" }, words);
 }
 // Who made a thing: the person ("You" for the kernel's own form) or the
 // plugin by the name it shows, never its id (issue #280), always said to be

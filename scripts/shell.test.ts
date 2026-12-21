@@ -977,6 +977,25 @@ describe("approval inbox", () => {
     assert.deepEqual(byTag(listCard, "a").map((x) => x.attrs.href), ["#/approvals/t/f2"]);
   });
 
+  test("the single-card view shows the list's failed-send notice, with Dismiss, when the ticket failed (issue #447)", async () => {
+    const payload = { kind: "http_send", request: { url: "https://api.partner.test/x", method: "POST", headers: {}, body: "{}", purpose: "Tell the partner." } };
+    const base = { approvalId: "f9", state: "approved", scope: "http.write", plugin: { name: "p", displayName: "P", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", decidedAt: "2026-12-02T10:01:00Z", payload };
+    let full: Record<string, unknown> = { ...base, failure: { reason: "api.partner.test did not answer within 30 seconds." } };
+    let changes = 0;
+    const client = { getApproval: async () => full, kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
+    const inbox = new ApprovalInbox({ client: adapt(client), onChange: () => void changes++ });
+    const view = await inbox.renderOne("f9");
+    const notice = byId(view, "failed-f9");
+    assert.match(textContent(notice), /approved, but it did not go through.*did not answer within 30 seconds/);
+    assert.equal(byTag(notice, "a").length, 0, "the card is already open: no link to itself");
+    await notice.on.submit!({});
+    assert.equal(changes, 1);
+    assert.equal(findAll(await inbox.renderOne("f9"), (e) => e.attrs.id === "failed-f9").length, 0, "dismissed");
+    // A ticket that did not fail has no notice.
+    full = base;
+    assert.equal(findAll(await new ApprovalInbox({ client: adapt(client), onChange() {} }).renderOne("f9"), (e) => e.attrs.id === "failed-f9").length, 0);
+  });
+
   test("the Requested by you tab lists what the user's actions asked for, read only, with the outcome (issue #52)", async () => {
     const payload = { kind: "http_send", request: { url: "https://api.example.com/v1/posts", method: "POST", purpose: "Post the promo." } };
     const runBy = { userId: "staff-1", email: "staff@example.test", name: "Staff", role: "staff", you: true };

@@ -205,22 +205,24 @@ describe("withdrawing an approval", () => {
 
   // Issue #324: the thing's screen reads where its latest approval stands,
   // the state only, and a kind without approval gets nothing.
-  test("GET /api/store/:kind/:id answers the item's latest approval state, and nothing more", async () => {
+  test("GET /api/store/:kind/:id answers the item's latest approval state, and its ticket id while it waits or stands (issue #447)", async () => {
     const kind = `${p}.notice`;
     const item = await stubOk(p, "STORE", "save", [kind, { name: "Never asked", data: { subject: "Thanks", html: "<p>Thanks</p>", text: "Thanks", to: [contact] } }]);
     const read = async (id: string) => (await A.get(`/store/${kind}/${id}`, owner)).body;
     assert.equal((await read(item.id)).approval, null, "never asked");
     const t = await askMail(caller(p), p, thanks([contact]));
-    assert.deepEqual((await read(t.item)).approval, { state: "pending" });
+    assert.deepEqual((await read(t.item)).approval, { state: "pending", approvalId: t.approvalId });
     await approve(t.approvalId);
-    assert.deepEqual((await read(t.item)).approval, { state: "active" });
+    assert.deepEqual((await read(t.item)).approval, { state: "active", approvalId: t.approvalId });
     assert.equal((await A.post(`/approvals/${t.approvalId}/withdraw`, {}, owner)).status, 200);
     assert.deepEqual((await read(t.item)).approval, { state: "withdrawn" });
     // Asked again: the newest approval is the one shown.
     const again = await stubOk(p, "GATE", "ask", [{ item: t.item }]);
     assert.ok(again.approvalId);
-    assert.deepEqual((await read(t.item)).approval, { state: "pending" });
-    assert.ok(!JSON.stringify((await read(t.item)).approval).includes(again.approvalId), "no approval id");
+    assert.deepEqual((await read(t.item)).approval, { state: "pending", approvalId: again.approvalId });
+    // Staff did not ask for it and cannot open it: the state, never the id.
+    assert.equal((await A.get(`/approvals/${again.approvalId}`, staff)).status, 404);
+    assert.deepEqual((await A.get(`/store/${kind}/${t.item}`, staff)).body.approval, { state: "pending" });
   });
 
   test("in the app: an Owner or a Marketer withdraws an active approval; Staff cannot; a pending one is not withdrawn this way", async () => {

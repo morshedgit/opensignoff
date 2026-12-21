@@ -185,6 +185,11 @@ describe("the catalog on a kernel", () => {
     // Nothing is installed until a yes; a second request waits for the first.
     assert.equal((await entry("templates")).state, "available");
     assert.equal((await entry("templates")).waiting, true);
+    assert.equal((await entry("templates")).waitingId, r.value.approvalId);
+    // Issue #447: a non-Owner sees that it waits, not the ticket's id.
+    const asStaff = await entry("templates", t.staff);
+    assert.equal(asStaff.waiting, true);
+    assert.equal(asStaff.waitingId, null);
     assert.equal((await t.A.post("/catalog/templates/request", {}, t.owner)).status, 409);
     await t.decide(r.value.approvalId, "approve");
     const e = await entry("templates");
