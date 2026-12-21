@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
@@ -60,7 +60,11 @@
           "link": "url",
           "code": "text",
           "details": "text"
-        }
+        },
+        "ownValues": [
+          "link",
+          "details"
+        ]
       }
     ],
     "subscribes": [
@@ -148,7 +152,8 @@
               "fields": [
                 "answerMessage",
                 "answerRedirect",
-                "download"
+                "download",
+                "linkMinutes"
               ],
               "open": false
             }
@@ -287,7 +292,15 @@
             "name": "download",
             "title": "Give them a file to download",
             "type": "file",
-            "description": "Optional. A file from Media. Each visitor gets their own download link, which works for 15 minutes. An Owner or a Marketer approves the hook first (Ask for approval); any change to the hook needs a new approval."
+            "description": "Optional. A file from Media. Each visitor gets their own download link for as long as set below; the link and the file's name also go with the event, for an automation's email. An Owner or a Marketer approves the hook first (Ask for approval); any change needs a new approval."
+          },
+          {
+            "name": "linkMinutes",
+            "title": "How long each download link works (minutes)",
+            "type": "number",
+            "min": 15,
+            "max": 43200,
+            "description": "Optional, for a hook with a file. From 15 minutes to 43200 (30 days); empty means 15. Long enough for an email someone opens later: 10080 is 7 days. Part of the approval: a change needs a new one."
           }
         ],
         "approval": {
@@ -300,7 +313,8 @@
           },
           "share": [
             "download"
-          ]
+          ],
+          "shareMinutes": "linkMinutes"
         }
       }
     ]

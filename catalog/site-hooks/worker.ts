@@ -21,6 +21,15 @@
 //   only with the core's one-time token and an empty honeypot; the kernel
 //   checks both and takes them out first. Only the screen and the README
 //   change: they say what the site's form must carry.
+// - 1.9 (issue #462): a hook with a file makes the visitor's download link
+//   before it emits its event, for as long as its approval says (the
+//   hook's linkMinutes, frozen at the ask as approval.shareMinutes, issue
+//   #461), and passes it on as data.link with the file's name as
+//   data.details. The manifest declares both as values the plugin makes
+//   itself (events.emits[].ownValues, issue #460), so an automation's email
+//   may put them in its subject; a site's own link or details therefore
+//   cannot be passed on by a hook with a file (it is not ready). The site
+//   still gets the link in the answer as download.
 // - The plugin sends nothing itself. Its own table keeps one row per call,
 //   counts only: what the person typed goes on the timeline.
 // - 1.1 (issue #350): a hook can answer the visitor at once: a message, a
@@ -88,6 +97,8 @@ type Hook = {
   message: string;
   redirect: string;
   download: string;
+  // 1.9: how long each download link works, in minutes.
+  minutes: number;
 };
 // 1.6: the values a hook can pass on with its event, as the manifest
 // declares them in events.emits[].data.
@@ -143,8 +154,13 @@ function hookOf(t: StoredThing): Hook {
     message: str(d.answerMessage).replace(HIDDEN, " ").slice(0, 500),
     redirect: str(d.answerRedirect),
     download: str(d.download),
+    minutes: typeof plain(d.linkMinutes) === "number" ? (plain(d.linkMinutes) as number) : 15,
   };
 }
+// 1.9: a link's lifetime in plain words.
+const lifetime = (m: number) => (m % 1440 === 0 ? plural(m / 1440, "day", "days") : m % 60 === 0 ? plural(m / 60, "hour", "hours") : plural(m, "minute", "minutes"));
+// 1.9: the values a hook with a file passes on itself.
+const OWN_PASS: PassName[] = ["link", "details"];
 
 // What needs fixing before the hook can take calls; nothing about wording.
 // `others`: the other live hooks, so two hooks never share a trigger name or a
@@ -160,6 +176,7 @@ function problems(h: Hook, others: Hook[] = []): string[] {
   if (new Set(names).size !== names.length) p.push("Two of the email, name, phone and consent box come in under the same name.");
   const passed = PASS.map((x) => h.pass[x.name]).filter(Boolean);
   if (new Set(passed).size !== passed.length || passed.some((n) => names.includes(n))) p.push("A value passed on with the event comes in under the same name as another field. Give each its own name.");
+  if (h.download && OWN_PASS.some((n) => h.pass[n])) p.push("A hook with a file passes its own download link and the file's name with the event, as link and details. Clear Personal link and Details passed on, or send them as answers instead.");
   if (passed.length && h.publicCalls) p.push("Values passed on with the event need calls with a key or from your site's Worker: from a browser anyone could put their own link or words in an email sent because of the event. Set How it is called to With a key, or clear the values passed on.");
   for (const o of h.origins) if (!/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(o)) p.push(`${o} is not a website address (such as https://www.example.com).`);
   if (h.redirect && !redirectOk(h.redirect, h.origins)) p.push("The page to send visitors to must be a path on your site, such as /thanks, or a full https address on one of the hook's websites.");
@@ -340,6 +357,20 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const id = newId();
   await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });
 
+  // 1.9: the download link first, so the event carries it (and the file's
+  // name) for an automation's email; these are the hook's own values.
+  let link: { url: string; expiresAt: string; name: string } | null = null;
+  if (h.download) {
+    try {
+      link = await ctx.env.GATE.shareLink(h.id, h.download);
+      data.link = link.url;
+      data.details = oneLine(link.name, 200);
+    } catch {
+      // The approval ended between the check above and now.
+      link = null;
+    }
+  }
+
   const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id, ...(Object.keys(data).length ? { data } : {}) });
   ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);
 
@@ -349,13 +380,8 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   if (h.message) back.message = h.message;
   if (h.redirect) back.redirect = h.redirect;
   if (h.download) {
-    try {
-      const link = await ctx.env.GATE.shareLink(h.id, h.download);
-      back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };
-    } catch {
-      // The approval ended between the check above and now.
-      back.downloadError = "download_not_approved";
-    }
+    if (link) back.download = { url: link.url, expiresAt: link.expiresAt, name: link.name };
+    else back.downloadError = "download_not_approved";
   }
   if (!keyed) return answer(200, back);
   return answer(200, { ...back, receiptId: id, contactId, consent });
@@ -366,7 +392,7 @@ function answerWords(h: Hook, file: string): string {
   const parts: string[] = [];
   if (h.message) parts.push(`shows the message <em>${esc(h.message)}</em>`);
   if (h.redirect) parts.push(`sends them to <em>${esc(h.redirect)}</em>`);
-  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for 15 minutes`);
+  if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for ${lifetime(h.minutes)}, and passes the link and the file's name on with the event`);
   if (!parts.length) return "Then your site answers the visitor as it always has.";
   const last = parts.pop()!;
   return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;
@@ -570,12 +596,21 @@ export default {
               ["trigger", `<code>${esc(h.trigger)}</code>`],
               ["hook", `<code>${esc(h.name)}</code>`],
               ["emailTyped", "true when the person typed an email address, false for a phone only"],
-              ...PASS.map((x): [string, string] => [`data.${x.name}`, h.pass[x.name] ? `${x.url ? "a web address" : "text"}, sent as <code>${esc(h.pass[x.name])}</code>` : "Not passed on"]),
+              ...PASS.map((x): [string, string] => [
+                `data.${x.name}`,
+                h.download && OWN_PASS.includes(x.name)
+                  ? x.url
+                    ? `the download link this hook makes for the call, working for ${esc(lifetime(h.minutes))}; made by the hook, so an email's subject may use it`
+                    : "the name of the file the hook gives; made by the hook, so an email's subject may use it"
+                  : h.pass[x.name]
+                    ? `${x.url ? "a web address" : "text"}, sent as <code>${esc(h.pass[x.name])}</code>`
+                    : "Not passed on",
+              ]),
             ]),
         ),
         fold(
           "Answer to the call",
-          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for 15 minutes and gives exactly the approved version of the file; the file itself does not become public.</p>` +
+          `<p>What a call that worked answers, for your site to show or follow. A call with a key also gets the receipt. Each download link is made for that one call by opensignoff, works for ${esc(lifetime(h.minutes))} and gives exactly the approved version of the file; the file itself does not become public.</p>` +
             pairs([
               ["message", h.message ? `<code>${esc(h.message)}</code>` : "None"],
               ["redirect", h.redirect ? `<code>${esc(h.redirect)}</code>` : "None"],

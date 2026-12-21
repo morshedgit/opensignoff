@@ -624,6 +624,49 @@ describe("site-hooks: answer with a message, a page or a file", () => {
     assert.deepEqual(after.json, { error: "download_not_approved" });
   });
 
+  // Issue #462: the link is made before the event, for as long as the
+  // approval says, and goes on with it as the hook's own link and details.
+  test("a file hook passes its download link and the file's name on with its event, for the approved lifetime", async () => {
+    const fileId = await upload(PDF, "price-list.pdf");
+    const data = { status: "Live", slug: "price-file", access: "With a key, from your site's server", download: fileId, linkMinutes: 10080, codeField: "order" };
+    const id = await saveHook("Price file", data);
+    const asked = await t.act("askDownload", { id }, t.owner);
+    const card = (await t.A.get(`/approvals/${asked.approvalId}`, t.owner)).body.approval;
+    assert.equal(card.payload.minutes, 10080);
+    assert.equal((await t.decide(asked.approvalId, "approve")).status, 200);
+    const r = await keyed("/price-file", { email: "price.file@example.com", order: "A-7" });
+    assert.equal(r.status, 200, r.text);
+    const left = Date.parse(r.json.download.expiresAt) - Date.now();
+    assert.ok(left > 10079 * 60_000 && left <= 10080 * 60_000 + 5000, String(left));
+    const ev = (await heard()).filter((e) => e.type === "site-hooks.received" && e.payload.receipt === r.json.receiptId);
+    assert.equal(ev.length, 1);
+    assert.deepEqual(ev[0].payload.data, { code: "A-7", link: r.json.download.url, details: "price-list.pdf" });
+    // The link the event carries is the same working link.
+    const got = await fetchLink(ev[0].payload.data.link);
+    assert.equal(got.status, 200);
+    assert.deepEqual(got.bytes, PDF);
+    const v = await t.act("hookView", { id });
+    assert.match(v.html, /gives them a download link to <em>price-list.pdf<\/em> that works for 7 days, and passes the link and the file&#39;s name on with the event|gives them a download link to <em>price-list.pdf<\/em> that works for 7 days, and passes the link and the file's name on with the event/);
+    assert.match(panelOf(v.html, "Event for automations"), /<dt>data.link<\/dt><dd>the download link this hook makes for the call, working for 7 days; made by the hook/);
+    assert.match(panelOf(v.html, "Answer to the call"), /works for 7 days and gives exactly/);
+    // The manifest declares both as the plugin's own values.
+    const emits = JSON.parse(t.bundle["manifest.json"]).events.emits[0];
+    assert.deepEqual(emits.ownValues, ["link", "details"]);
+  });
+
+  test("negative: a file hook that also takes a link or details from the site is not ready, so the site cannot override the hook's own values", async () => {
+    const fileId = await upload(PDF, "own.pdf");
+    for (const field of ["linkField", "detailsField"]) {
+      const id = await saveHook(`Own values ${field}`, { status: "Live", slug: `own-${field.toLowerCase()}`, download: fileId, [field]: "from_site" });
+      const r = await keyed(`/own-${field.toLowerCase()}`, { email: "own@example.com", from_site: "https://elsewhere.example.com/x" });
+      assert.equal(r.status, 409, field);
+      assert.deepEqual(r.json, { error: "hook_not_ready" });
+      const v = await t.act("hookView", { id });
+      assert.match(v.html, /A hook with a file passes its own download link and the file&#39;s name|A hook with a file passes its own download link and the file's name/);
+    }
+    assert.equal((await contactByEmail("own@example.com")).length, 0);
+  });
+
   test("negative: another plugin cannot hand out the hook's file", async () => {
     const fileId = await upload(PDF, "other.pdf");
     const id = await saveHook("Other download", { status: "Live", slug: "other-download", download: fileId });
