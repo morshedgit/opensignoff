@@ -21,7 +21,7 @@ let staff: Session;
 before(async () => {
   // The per-plugin event rate limit is lowered to 20 a minute for the rate
   // limit test (test-only override, events.ts).
-  k = await startKernel({ vars: { TEST_EMIT_LIMIT: "20", TEST_RESTORE_WAIT_MS: "1000" } });
+  k = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_EMIT_LIMIT: "20", TEST_RESTORE_WAIT_MS: "1000" } });
   A = api(k);
   owner = await A.setup();
   await setBusiness(A, owner); // every email carries it
@@ -1163,5 +1163,36 @@ describe("workflows and a restore (issue #433)", () => {
     assert.equal(await marks("k-fin"), 1, "the run that finished before the restores ran once");
     assert.equal(await marks("k-stop"), 1, "the restarted run ran once");
     assert.equal(await marks("k-late"), 1);
+  });
+
+  // Issue #452: the empty stage of a real restore over this workspace
+  // (backups.ts emptyStep) stops the runs of every plugin with byRestore. The
+  // run sleeps an hour, so only that stage can end it.
+  test("a full restore ends a keyed run that sleeps through it with byRestore, and its key starts a new run", async () => {
+    const drive = async () => assert.equal((await k.post("/test/backups/drive", {})).status, 200);
+    const key = (await A.post("/backups/key", {}, owner)).body.key as string;
+    const dest = await A.post("/backups/destination", { kind: "r2", target: "main" }, owner);
+    assert.equal(dest.status, 200, JSON.stringify(dest.body));
+    assert.equal((await k.post(`/test/approvals/${dest.body.approvalId}/approve`, { userId: owner.user.id })).status, 200);
+    const made = await A.post("/backups/run", { selfCheck: true }, owner);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    await drive();
+    const backupId = (await A.get(`/backups/runs/${made.body.runId}`, owner)).body.run.backupId as string;
+    assert.ok(backupId);
+    const first = await act(p, "start", { s: "k-full", o: { name: "long", key: "visit-full" } });
+    await until("sleeping", async () => (await runOf(p, first.value.instanceId)).state === "waiting");
+    const dry = await A.post("/backups/dry-run", { backupId, key }, owner);
+    assert.equal(dry.status, 200, JSON.stringify(dry.body));
+    await drive();
+    const started = await A.post("/backups/restore", { backupId, key, over: true }, owner);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    await drive();
+    const done = await doneRun(p, first.value.instanceId);
+    assert.deepEqual(done.outcome, { outcome: "stopped", byRestore: true, reason: "the workspace is being replaced by a restore from a backup" });
+    // The same key names a new run, which sleeps on its own.
+    const again = await act(p, "start", { s: "k-full", o: { name: "long", key: "visit-full" } });
+    assert.notEqual(again.value.instanceId, first.value.instanceId);
+    await until("the new run waiting", async () => (await runOf(p, again.value.instanceId)).state === "waiting");
+    assert.ok(!(await logOf(p)).includes("mark:k-full:workflow"));
   });
 });
