@@ -371,8 +371,42 @@ export class PluginWorkflow extends WorkflowEntrypoint<KernelEnv, PluginWorkflow
 
 export class WorkflowInputError extends Error {}
 
+// The instance id a key names (issues #433, #439). A key names one run: the
+// first id is a hash of plugin, workflow and key. Only a run that a restore
+// over this workspace ended without finishing passes the key on, to the next
+// id in a chain (a hash of the id before it; a key passed on stays passed
+// on), so the same key starts once more after that restore. Such a run
+// started before the last restore that removed data
+// (backup_settings.restore_removed_at) and either has not ended
+// (the restore guard stops it at its next step) or was stopped at or after
+// that time (by the restore's `empty` stage or the guard). A run that ended
+// any other way (complete, failed, cancelled, stopped earlier) keeps its key,
+// so a keyed run that finished before a restore is never started again. With
+// no restore, the first id is the run, as before.
+async function keyedRunId(env: KernelEnv, db: D1Database, base: string): Promise<string> {
+  let id = `w-${await sha256(base)}`;
+  const removed = await lastRestoreRemoval(env);
+  if (removed === null) return id;
+  for (;;) {
+    const next = `w-${await sha256(`${id}\nagain`)}`;
+    const rows = (await db.prepare("SELECT instance_id, phase, outcome, started_at, updated_at FROM workflow_runs WHERE instance_id IN (?, ?)").bind(id, next).all<{ instance_id: string; phase: Phase; outcome: string | null; started_at: string; updated_at: string }>()).results;
+    const row = rows.find((r) => r.instance_id === id);
+    if (!row) return id;
+    // An earlier restore already passed the key on.
+    if (rows.some((r) => r.instance_id === next)) {
+      id = next;
+      continue;
+    }
+    if (row.started_at >= removed) return id;
+    const stoppedByRestore = row.phase === "done" && row.updated_at >= removed && row.outcome !== null && (JSON.parse(row.outcome) as { outcome?: unknown }).outcome === "stopped";
+    if (row.phase === "done" && !stoppedByRestore) return id;
+    id = next;
+  }
+}
+
 // WORKFLOWS.start. `key` makes it idempotent: the instance id is derived from
-// plugin, workflow and key, and a second start returns the same run.
+// plugin, workflow and key, and a second start returns the same run (until a
+// restore ends it unfinished, keyedRunId).
 export async function startRun(env: KernelEnv, plugin: string, declared: { name: string; steps: Step[] }[], name: string, input: unknown, options?: { key?: unknown }, cause: Cause | null = null, startedBy: string | null = null): Promise<{ instanceId: string }> {
   const wf = declared.find((w) => w.name === name);
   if (!wf) throw new WorkflowInputError(`workflow ${name} is not declared in the manifest of plugin ${plugin}`);
@@ -381,11 +415,8 @@ export async function startRun(env: KernelEnv, plugin: string, declared: { name:
   const waits = sleepFromProblem(wf.steps, input as Record<string, unknown>);
   if (waits) throw new WorkflowInputError(waits);
   if (options?.key !== undefined && (typeof options.key !== "string" || options.key === "" || options.key.length > 200)) throw new WorkflowInputError("key must be 1 to 200 characters");
-  // Issue #433: a key names one run until the next restore that removed
-  // data; after it, the same key starts a new run (its old one stopped).
-  const removed = options?.key !== undefined ? await lastRestoreRemoval(env) : null;
-  const instanceId = options?.key !== undefined ? `w-${await sha256(`${plugin}\n${name}\n${options.key}${removed ? `\n${removed}` : ""}`)}` : `w-${crypto.randomUUID()}`;
   const db = await database(env);
+  const instanceId = options?.key !== undefined ? await keyedRunId(env, db, `${plugin}\n${name}\n${options.key}`) : `w-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   // The row first, so a run never exists without its owner recorded. With a
   // key, an existing row (same plugin, same key) means the run exists.
