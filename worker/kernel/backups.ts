@@ -2659,7 +2659,7 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
       if (name === undefined) Object.assign(c, { i: 2, t: 0 });
       else {
         const why = "the workspace is being replaced by a restore from a backup";
-        await stopRunsOf(env, name, why);
+        await stopRunsOf(env, name, why, { byRestore: true });
         for (const k of await listSecrets(env, name)) await deleteSecret(env, name, k.name);
         await forgetInbound(env, name);
         await plugins(env, name).clearForRestore();
