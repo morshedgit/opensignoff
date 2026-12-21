@@ -206,6 +206,8 @@ export type ShareItemPayload = {
   readonly fields: readonly { readonly name: string; readonly title: string; readonly type: string; readonly value: unknown }[];
   // Each file at the version the ask froze, with the field that named it.
   readonly share: readonly (CardFile & { readonly version: number; readonly field: string; readonly fieldTitle: string })[];
+  // Issue #461: how long each link works, in minutes, frozen at the ask.
+  readonly minutes: number;
 };
 // Issue #367: who is told (every fixed address and role, and who held each
 // role at the ask), the email as written (the kernel fills it in from each

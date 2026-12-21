@@ -29,7 +29,7 @@
 // (scripts/mcp.test.ts checks the others).
 import { createRequestStateCodec, inputRequired, inputResponse, type RequestStateCodec, type ServerContext } from "@modelcontextprotocol/server";
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
-import { effectiveScopes, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
+import { effectiveScopes, knownTrigger, linkTrackingText, shareCardText, shareMinutesProblem, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
 import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
@@ -215,8 +215,8 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
     case "share_item": {
       const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
       const share = Array.isArray(p.share) ? (p.share as { name?: unknown; contentType?: unknown; size?: unknown; version?: unknown; fieldTitle?: unknown }[]) : [];
-      if (share.length === 0) return null;
-      lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`, shareCardText(a.plugin), "", "Files anyone given a link can download:");
+      if (share.length === 0 || shareMinutesProblem(p.minutes)) return null;
+      lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`, shareCardText(a.plugin, p.minutes as number), "", "Files anyone given a link can download:");
       lines.push(...share.map((f) => `- ${String(f.name)} (${String(f.fieldTitle)}: ${String(f.contentType)}, ${Number(f.size).toLocaleString("en-US")} bytes, version ${String(f.version)})`));
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);

@@ -495,7 +495,8 @@ export interface ShareApprovalStatus {
   readonly files: readonly { readonly field: string; readonly id: string; readonly name: string; readonly version: number; readonly links: number }[];
 }
 // A link the core signed: `url` on the business's public site, valid until
-// `expiresAt` (ISO time, 15 minutes after it was made). It serves exactly the
+// `expiresAt` (ISO time, 15 minutes after it was made, or the kind's
+// approval.shareMinutes as the ask froze it: added since 0.7, issue #461). It serves exactly the
 // approved version, as a download (a raster image in place), and stops
 // working at once if the item changes or the approval ends.
 export interface ShareLink {

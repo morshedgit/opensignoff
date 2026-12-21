@@ -33,7 +33,7 @@ import { emailProblems, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowP
 import { declaredList, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
-import { effectiveScopes, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
+import { effectiveScopes, SHARE_LINK_MINUTES, shareMinutesProblem, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
@@ -53,7 +53,7 @@ import { getThing, type Thing } from "./store.ts";
 import { ringKeys } from "./key-ring.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { fileCard, filesUsed, getFile, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
-import { SHARE_LINK_SECONDS, SHARE_PATH, signShare } from "./share.ts";
+import { SHARE_PATH, signShare } from "./share.ts";
 import { INTERNAL_PER_ITEM_DAILY, teamOf, templateProblem, type InternalTemplate, type Team, type TeamRole } from "../../contract/v0/internal.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
@@ -222,6 +222,8 @@ export type ShareTicket = {
   digest: string;
   fields: CardField[];
   share: ShareFile[];
+  // Issue #461: how long each link works, in minutes, frozen at the ask.
+  minutes: number;
 };
 
 // The audience field: contact ids, or a contact search with the plugin's
@@ -472,24 +474,30 @@ async function askShare(env: KernelEnv, item: Thing, kind: Kind & { approval: No
     share.push({ ...fileCard(file!), field: name, fieldTitle: field.title });
   }
   if (share.length === 0) bad(`none of the fields ${(ap.share ?? []).join(", ")} names a file, so there is nothing to share. Nothing was queued.`);
+  // Issue #461: the links' lifetime: fixed by the kind, or the item's
+  // number field (empty: the default). Refused, never clamped, out of range.
+  const minutes = typeof ap.shareMinutes === "string" ? (item.data[ap.shareMinutes] ?? SHARE_LINK_MINUTES) : (ap.shareMinutes ?? SHARE_LINK_MINUTES);
+  const wrongLife = shareMinutesProblem(minutes);
+  if (wrongLife) bad(`${typeof ap.shareMinutes === "string" ? `the field ${ap.shareMinutes}: ` : ""}${wrongLife}. Nothing was queued.`);
   const request: ShareTicket = {
     kind: "share",
     item: { id: item.id, kind: kind.name, kindTitle: kind.title, name: item.name },
     digest: await itemDigest(item),
     fields: ap.card.fields.map((n) => kind.fields.find((f) => f.name === n)).filter((f) => !!f).map((f) => ({ name: f!.name, title: f!.title, type: f!.type, value: item.data[f!.name] ?? null })),
     share,
+    minutes: minutes as number,
   };
   const title = `${kind.title} "${item.name}": download links to ${share.length === 1 ? `the file ${share[0].name}` : `${share.length} files`} for anyone the plugin gives one`;
   const ticket = await queueSend(env, { plugin: owner, scope: SHARE_SCOPE, title: title.slice(0, 200), request, runBy });
   const db = await database(env);
-  const pins = JSON.stringify(share.map((f) => [f.id, f.version, f.field]));
+  const pins = JSON.stringify(share.map((f) => [f.id, f.version, f.field, minutes]));
   // purpose, business and recipients are columns of every item approval; a
   // share item sends nothing, so they hold placeholders nothing reads.
   await db.batch([
     db
       .prepare("INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, created_at) VALUES (?, ?, ?, ?, ?, 'transactional', 'null', 0, 'pending', ?)")
       .bind(ticket.approvalId, item.id, kind.name, owner, request.digest, new Date().toISOString()),
-    db.prepare("INSERT OR IGNORE INTO approval_shares (approval_id, file_id, version, field) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(?)").bind(ticket.approvalId, pins),
+    db.prepare("INSERT OR IGNORE INTO approval_shares (approval_id, file_id, version, field, minutes) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]') FROM json_each(?)").bind(ticket.approvalId, pins),
     db.prepare("INSERT OR IGNORE INTO approval_files (approval_id, file_id, version) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)").bind(ticket.approvalId, pins),
   ]);
   return ticket;
@@ -589,7 +597,8 @@ const isShareKind = (m: Manifest | null, kind: string): boolean => !!(m?.store?.
 // changed since (which ends its approval), a plugin no longer holding
 // gate.share, and a file the approval does not cover. Each link given out
 // is counted on the approval, in the same statement that checks it is
-// still active.
+// still active. The link's lifetime is the one that statement reads, as the
+// ask froze it (issue #461), never the kind's or the item's now.
 export async function shareLinkFor(env: KernelEnv, plugin: string, itemId: unknown, fileId: unknown, nowMs = Date.now()): Promise<ShareLink> {
   if (typeof fileId !== "string" || fileId === "") bad("give the id of one of the item's files: GATE.shareLink(item, fileId)");
   const { item, kind } = await approvableItem(env, plugin, itemId);
@@ -613,13 +622,13 @@ export async function shareLinkFor(env: KernelEnv, plugin: string, itemId: unkno
   if (!m || !effectiveScopes(m.scopes).includes(SHARE_SCOPE)) bad(`plugin ${plugin} no longer holds gate.share`);
   if (!publicOrigin(env)) bad("the public host's address (PUBLIC_ORIGIN) is not set, so no link can be made");
   const hit = await db
-    .prepare("UPDATE approval_shares SET links = links + 1 WHERE approval_id = ? AND file_id = ? AND EXISTS (SELECT 1 FROM item_approvals WHERE id = ? AND state = 'active') RETURNING version")
+    .prepare("UPDATE approval_shares SET links = links + 1 WHERE approval_id = ? AND file_id = ? AND EXISTS (SELECT 1 FROM item_approvals WHERE id = ? AND state = 'active') RETURNING version, minutes")
     .bind(row!.id, fileId, row!.id)
-    .first<{ version: number }>();
+    .first<{ version: number; minutes: number }>();
   if (!hit) bad("this file is not one of the files this item's approval covers; a link is given only for a file shown on its card");
   const v = await db.prepare("SELECT name FROM file_versions WHERE file_id = ? AND version = ?").bind(fileId, hit!.version).first<{ name: string }>();
   if (!v) bad("this file is no longer in Media");
-  const exp = Math.floor(nowMs / 1000) + SHARE_LINK_SECONDS;
+  const exp = Math.floor(nowMs / 1000) + hit!.minutes * 60;
   const token = await signShare(env, { approvalId: row!.id, fileId: fileId as string, version: hit!.version, exp });
   return { url: publicUrl(env, `${SHARE_PATH}${token}`)!, expiresAt: new Date(exp * 1000).toISOString(), name: v!.name, version: hit!.version };
 }

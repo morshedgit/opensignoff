@@ -1149,6 +1149,14 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       )`,
     ],
   },
+  {
+    // Issue #461: how long each link of a share approval works, in minutes,
+    // as its ask froze it (15 to 30 days). The link's expiry is checked
+    // against it when the link is served, so a token signed for longer than
+    // its approval allows is refused.
+    name: "0063_share_minutes",
+    statements: [`ALTER TABLE approval_shares ADD COLUMN minutes INTEGER NOT NULL DEFAULT 15`],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names
