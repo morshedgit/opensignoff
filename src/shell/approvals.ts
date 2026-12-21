@@ -55,7 +55,7 @@ import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from ".
 import { hiddenChars, reveal } from "./visible.ts";
 import { usedByChanges } from "./uses-words.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
-import { exitWords, flowLimits, flowProblems, listSections, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, listSections, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 
 // How many tickets the list shows at first, and at most (Show more).
@@ -797,7 +797,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
         else if (flowLimits(f.flow as FrozenFlowSteps)?.maxEmails !== f.maxEmails) out.push("The most emails one person can get does not match the flow.");
         // Issue #436: a flow with lists shows each provider and its preview.
         else {
-          const lp = listsProblem(f, p.listsPreview);
+          const lp = listsProblem(f, p.listsPreview) ?? eventsProblem(f);
           if (lp) out.push(lp);
         }
       }
@@ -1264,6 +1264,30 @@ function listsProblem(f: Record<string, unknown>, preview: unknown): string | nu
   return null;
 }
 
+// Issue #460: whether a flow card's event values are as the app can show
+// them: the type of each value its emails use, and nothing else.
+const EVENT_TYPES = new Set(["text", "url", "number"]);
+function eventsProblem(f: Record<string, unknown>): string | null {
+  const used = [...eventUses(f.flow as FrozenFlowSteps).keys()].sort();
+  if (!used.length && f.events === undefined) return null;
+  const ev = f.events;
+  if (!isObj(ev) || Object.keys(ev).sort().join() !== used.join() || !Object.values(ev).every((t) => isStr(t) && EVENT_TYPES.has(t))) return "The event values its emails use are not in a known shape.";
+  return null;
+}
+
+// Issue #460: the values of the trigger's event the emails fill in, each in
+// plain words, and what the approval covers (eventValuesCardText).
+function eventsView(approvalId: string, events: unknown, event: string): VNode | null {
+  if (!isObj(events) || !Object.keys(events).length) return null;
+  return h(
+    "div",
+    { class: "flow-events", id: `flow-events-${approvalId}` },
+    h("h4", {}, "Values from the event that started the run"),
+    h("p", { class: "notice" }, eventValuesCardText(event)),
+    h("ul", {}, Object.entries(events).map(([name, type]) => h("li", {}, one(eventValueWords(name, type as "text" | "url" | "number"))))),
+  );
+}
+
 // Issue #436: the lists the flow's emails show: for each, the plugin that
 // provides it, its fields, how many items, the markup of one item in each
 // email that shows it (the layout), and the items it gave at the ask, which
@@ -1326,12 +1350,13 @@ function listsView(approvalId: string, flow: FrozenFlowSteps, lists: unknown, pr
   );
 }
 
-function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown): VNode {
+function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown, events?: unknown, event?: string): VNode {
   return h(
     "div",
     { class: "flow", id: `flow-${approvalId}` },
     h("h4", {}, `The flow, step by step (${count(flow.steps.length, "step")})`),
     listsView(approvalId, flow, lists, listsPreview),
+    event ? eventsView(approvalId, events, event) : null,
     byPlugin(
       "the step names and every email",
       h(
@@ -1564,7 +1589,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
-    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview) : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined) : null,
     filesView(approvalId, p.files),
   );
   const warnings = h(
