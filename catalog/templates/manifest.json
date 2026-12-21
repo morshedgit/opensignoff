@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "templates",
   "displayName": "Email Templates",
-  "version": "4.6.0",
+  "version": "4.7.0",
   "description": "Reusable emails with merge fields ({{first_name|there}}). Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
   "author": {
     "name": "opensignoff catalog",

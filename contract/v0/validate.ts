@@ -412,6 +412,9 @@ export function fileFieldProblem(field: FileFieldDecl, value: unknown): string |
 type Ui = {
   contractVersion: string;
   pages: { id: string; settings?: boolean; components: Record<string, unknown>[] }[];
+  // Added since 0.7 (issue #467): shown only where a kind or an approval
+  // names them, never as a page.
+  components?: Record<string, unknown>[];
 };
 
 // The most Home cards one plugin may declare.
@@ -425,6 +428,34 @@ export function pageComponents(page: { components: readonly Record<string, unkno
   // is not an object is left out.
   const obj = (c: unknown): c is Record<string, unknown> => !!c && typeof c === "object" && !Array.isArray(c);
   return page.components.filter(obj).flatMap((c) => (c.type === "Section" && Array.isArray(c.components) ? [c, ...(c.components as unknown[]).filter(obj)] : [c]));
+}
+
+// Every component of a ui.json: those on its pages (a Section's included)
+// and those in its top-level components list (issue #467), which are shown
+// only where a kind or an approval names them. The validator, the kernel
+// (serving a View) and the app look a component up by id with this. Runs on
+// a ui.json not yet validated too: anything that is not an object is left out.
+export function uiComponents(ui: unknown): Record<string, unknown>[] {
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  if (!obj(ui)) return [];
+  const pages = Array.isArray(ui.pages) ? ui.pages.filter((p): p is { components: Record<string, unknown>[] } => obj(p) && Array.isArray(p.components)) : [];
+  return [...pages.flatMap(pageComponents), ...(Array.isArray(ui.components) ? ui.components.filter(obj) : [])];
+}
+
+// The ids of the components a plugin's kinds and their approvals name
+// (docs/store.md sections 1 and 10): Views as a kind's detail.view or
+// list.empty or an approval's card.samples, StatCards in a kind's stats.
+// Runs on a manifest not yet validated too.
+export function namedComponents(kinds: unknown): { views: Set<string>; statCards: Set<string> } {
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  const views = new Set<string>();
+  const statCards = new Set<string>();
+  for (const k of Array.isArray(kinds) ? kinds.filter(obj) : []) {
+    const approval = obj(k.approval) ? k.approval : {};
+    for (const id of [obj(k.detail) ? k.detail.view : undefined, obj(k.list) ? k.list.empty : undefined, obj(approval.card) ? approval.card.samples : undefined]) if (typeof id === "string") views.add(id);
+    for (const id of Array.isArray(k.stats) ? k.stats : []) if (typeof id === "string") statCards.add(id);
+  }
+  return { views, statCards };
 }
 
 // Issue #260: more fields than this in one place, with no grouping, bury
@@ -615,9 +646,8 @@ function checkExperienceFiles(files: Bundle, m: Manifest | undefined, add: Add):
 }
 
 function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
-  const pages = (ui as { pages?: { components?: { type?: unknown }[] }[] } | undefined)?.pages;
-  // A View inside a Section counts too (issue #260).
-  const hasView = Array.isArray(pages) && pages.some((p) => Array.isArray(p?.components) && pageComponents(p as { components: Record<string, unknown>[] }).some((c) => c.type === "View"));
+  // A View inside a Section, or in the components list (issue #467), counts too (issue #260).
+  const hasView = uiComponents(ui).some((c) => c.type === "View");
   if (!hasView || typeof files["worker.ts"] !== "string") return [];
   const { colors, fonts } = fixedStyles(files["worker.ts"]);
   if (colors + fonts === 0) return [];
@@ -664,7 +694,8 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
   if (!kinds.length) return [];
   // A component a kind or its approval names, whatever its type (issue #455).
-  const exempt = new Set<unknown>(kinds.flatMap((k) => [obj(k.detail) ? k.detail.view : undefined, obj(k.list) ? k.list.empty : undefined, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined, ...(Array.isArray(k.stats) ? k.stats : [])]).filter((x) => typeof x === "string"));
+  const named = namedComponents(kinds);
+  const exempt = new Set<unknown>([...named.views, ...named.statCards]);
   const out: BundleWarning[] = [];
   try {
     const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
@@ -1860,47 +1891,61 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
 
   // Home cards.
   let homeCards = 0;
+  const check = ({ c, at }: { c: Record<string, unknown>; at: string }) => {
+    claim(c.id as string, `${at}/id`);
+    if (c.type === "StatCard" && c.home !== undefined) {
+      if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
+    }
+    switch (c.type) {
+      case "Form": {
+        const action = ref(c.action, "command", `${at}/action`);
+        checkFormFields(c, action, at, add);
+        break;
+      }
+      case "DataTable":
+      case "StatCard":
+      case "Summary":
+        ref(c.source, "query", `${at}/source`);
+        break;
+      case "Kanban":
+        ref(c.source, "query", `${at}/source`);
+        if (c.move !== undefined) ref(c.move, "command", `${at}/move`);
+        break;
+      case "View":
+        ref(c.source, "query", `${at}/source`);
+        break;
+      case "ApprovalCard":
+        if (!APPROVAL_SOURCES().some((s) => scopes.has(s))) {
+          add("ui.approval-scope", F, at, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);
+        }
+        break;
+    }
+  };
   ui.pages.forEach((page, p) => {
     claim(page.id, `/pages/${p}/id`);
     // A Section's components are checked as the page's own (issue #260).
-    const located = page.components.flatMap((c, i) => {
-      const at = `/pages/${p}/components/${i}`;
-      return [{ c, at }, ...(c.type === "Section" ? (c.components as Record<string, unknown>[]).map((x, j) => ({ c: x, at: `${at}/components/${j}` })) : [])];
-    });
-    located.forEach(({ c, at }) => {
-      claim(c.id as string, `${at}/id`);
-      if (c.type === "StatCard" && c.home !== undefined) {
-        if (c.home === true && ++homeCards > MAX_HOME_CARDS_PER_PLUGIN) add("ui.home-cards", F, `${at}/home`, `at most ${MAX_HOME_CARDS_PER_PLUGIN} cards may be shown on Home`);
-      }
-      switch (c.type) {
-        case "Form": {
-          const action = ref(c.action, "command", `${at}/action`);
-          checkFormFields(c, action, at, add);
-          break;
-        }
-        case "DataTable":
-        case "StatCard":
-        case "Summary":
-          ref(c.source, "query", `${at}/source`);
-          break;
-        case "Kanban":
-          ref(c.source, "query", `${at}/source`);
-          if (c.move !== undefined) ref(c.move, "command", `${at}/move`);
-          break;
-        case "View":
-          ref(c.source, "query", `${at}/source`);
-          break;
-        case "ApprovalCard":
-          if (!APPROVAL_SOURCES().some((s) => scopes.has(s))) {
-            add("ui.approval-scope", F, at, `ApprovalCard lists approvals this plugin creates; it needs one of ${APPROVAL_SOURCES().join(", ")}`);
-          }
-          break;
-      }
-    });
+    page.components
+      .flatMap((c, i) => {
+        const at = `/pages/${p}/components/${i}`;
+        return [{ c, at }, ...(c.type === "Section" ? (c.components as Record<string, unknown>[]).map((x, j) => ({ c: x, at: `${at}/components/${j}` })) : [])];
+      })
+      .forEach(check);
+  });
+  // Issue #467: the components list is checked as a page's components are,
+  // and each must be named where it is shown: by a kind or an approval.
+  const named = namedComponents(m.store?.kinds);
+  (ui.components ?? []).forEach((c, i) => {
+    const at = `/components/${i}`;
+    check({ c, at });
+    const id = c.id as string;
+    if (c.type === "View" ? !named.views.has(id) : !named.statCards.has(id)) {
+      add("ui.component-unnamed", F, `${at}/id`, `the ${String(c.type)} "${id}" is in the components list, shown only where a kind or an approval names it, and nothing names it: name it in a kind's ${c.type === "View" ? "detail.view or list.empty, or an approval's card.samples" : "stats"}, or put it on a page`);
+    }
   });
   // A kind's detail.view and list.empty name this plugin's Views (docs/store.md).
-  const views = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "View").map((c) => c.id as string));
-  const statCards = new Set(ui.pages.flatMap(pageComponents).filter((c) => c.type === "StatCard").map((c) => c.id as string));
+  const all = uiComponents(ui);
+  const views = new Set(all.filter((c) => c.type === "View").map((c) => c.id as string));
+  const statCards = new Set(all.filter((c) => c.type === "StatCard").map((c) => c.id as string));
   (m.store?.kinds ?? []).forEach((k, i) => {
     // Issue #301: a kind's main view and its list's empty state are Views
     // of this plugin's ui.json.

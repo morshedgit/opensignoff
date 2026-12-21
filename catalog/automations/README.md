@@ -6,6 +6,9 @@ Email automations that open straight on their flowchart. Each automation has a t
 
 **Lists other plugins provide** (issue #436): an email template may hold a section such as `{{#list.latest-posts.posts}}<p><a href="{{item.url}}">{{item.title}}</a></p>{{/list.latest-posts.posts}}`, for a list a plugin declares (here the catalog plugin Latest Posts), and the automation's flow names the list once, `"lists": { "latest-posts.posts": { "count": 3 } }`. opensignoff asks that plugin for the items each time it sends (with a short cache), so new items need no new approval; changing the list, the count or the section's markup does, and so does an update of that plugin that changes the list. A list's text has any web address in it removed, and `{{item.<field>}}` goes only in text or as a whole `href` or `src` value; an image may be empty, so use `<img src="{{item.image}}">` only when the provider always gives one. Campaigns refuse a template with a list section, since only automations fill it in.
 
+## Where it shows (2.9)
+Automations are under Marketing, Automations: how many are on, the emails sent and the links clicked show above the list (the emails sent also on Home), and an empty list shows how to start. The plugin's own screen (Plugins, Installed, Automations) has no pages: there is nothing to set up there.
+
 ## Permissions
 - `store.write`: keeps the automations (trigger, flow, sender, status, notes) in the store, and reads templates, landing pages, segments and campaigns to link them from the flowchart.
 - `gate.send`: asks for approval of an automation, reads its send status and count, and reads the list of events that can start an automation (the trigger catalogue) to show each trigger in plain words.

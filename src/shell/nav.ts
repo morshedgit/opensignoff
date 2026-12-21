@@ -18,7 +18,7 @@ import type { AppearanceInfo, KernelClient, KindInfo, PluginSummary, WorkspaceUs
 import { areaIcon, type LayoutDecl } from "../../contract/v0/theme.ts";
 import { h, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
-import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
+import { allComponents, checkUi, flatComponents, type StatCardDef } from "./ui.ts";
 import { pluginIcon } from "./icon.ts";
 import { storeHref } from "./store-view.ts";
 import { pageHref, settingsPageHref } from "./plugin-view.ts";
@@ -116,13 +116,12 @@ export async function loadNavData(client: KernelClient): Promise<NavData> {
       }
     }
     let fromThisPlugin = 0;
-    for (const page of checked.pages) {
-      for (const c of flatComponents(page.components)) {
-        if (!c.ok || c.def.type !== "StatCard" || c.def.home !== true) continue;
-        if (fromThisPlugin >= MAX_HOME_CARDS_PER_PLUGIN || cards.length >= MAX_HOME_CARDS) continue;
-        fromThisPlugin++;
-        cards.push({ plugin: entry.p.name, pluginName: entry.p.displayName, icon: entry.p.icon ?? null, def: c.def });
-      }
+    // A Home card may sit on a page or in the components list (issue #467).
+    for (const c of allComponents(checked)) {
+      if (!c.ok || c.def.type !== "StatCard" || c.def.home !== true) continue;
+      if (fromThisPlugin >= MAX_HOME_CARDS_PER_PLUGIN || cards.length >= MAX_HOME_CARDS) continue;
+      fromThisPlugin++;
+      cards.push({ plugin: entry.p.name, pluginName: entry.p.displayName, icon: entry.p.icon ?? null, def: c.def });
     }
   }
   // Issue #259: a layout that lists Home cards ("<plugin>.<card id>") shows

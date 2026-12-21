@@ -1,56 +1,45 @@
 {
   "contractVersion": "0.7",
-  "pages": [
+  "pages": [],
+  "components": [
     {
-      "id": "overview",
-      "title": "Overview",
-      "components": [
-        {
-          "type": "StatCard",
-          "id": "stat-signups",
-          "label": "Form sign-ups, last 7 days",
-          "source": "pageStats",
-          "field": "signups7d",
-          "format": "number",
-          "home": true
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-live",
-          "label": "Live pages",
-          "source": "pageStats",
-          "field": "livePages",
-          "format": "number"
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-total",
-          "label": "Sign-ups, all time",
-          "source": "pageStats",
-          "field": "signupsTotal",
-          "format": "number"
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-signups",
+      "label": "Form sign-ups, last 7 days",
+      "source": "pageStats",
+      "field": "signups7d",
+      "format": "number",
+      "home": true
     },
     {
-      "id": "preview",
-      "title": "Preview",
-      "components": [
-        {
-          "type": "View",
-          "id": "page-preview",
-          "title": "Page preview",
-          "source": "pagePreview",
-          "height": 1200
-        },
-        {
-          "type": "View",
-          "id": "page-empty",
-          "title": "Getting started",
-          "source": "pageEmpty",
-          "height": 340
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-live",
+      "label": "Live pages",
+      "source": "pageStats",
+      "field": "livePages",
+      "format": "number"
+    },
+    {
+      "type": "StatCard",
+      "id": "stat-total",
+      "label": "Sign-ups, all time",
+      "source": "pageStats",
+      "field": "signupsTotal",
+      "format": "number"
+    },
+    {
+      "type": "View",
+      "id": "page-preview",
+      "title": "Page preview",
+      "source": "pagePreview",
+      "height": 1200
+    },
+    {
+      "type": "View",
+      "id": "page-empty",
+      "title": "Getting started",
+      "source": "pageEmpty",
+      "height": 340
     }
   ]
 }

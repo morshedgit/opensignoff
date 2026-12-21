@@ -74,6 +74,22 @@
           }
         }
       }
+    },
+    "components": {
+      "description": "Added since 0.7 (issue #467), optional: components shown only where a kind or an approval names them (a kind's stats, detail.view or list.empty, an approval's card.samples), never as a page, so a plugin's pages hold only what manages the plugin itself. Each must be named by one of those, ids are unique across the pages and this list, and a StatCard here with home: true is also a Home card.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/StatCard"
+          },
+          {
+            "$ref": "#/$defs/View"
+          }
+        ]
+      }
     }
   },
   "$defs": {

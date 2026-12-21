@@ -59,7 +59,7 @@ export async function catalogTestKernel(name: string, opts: { timeScale?: number
     const c = client ?? (await mcp());
     const r = await tool(c, "preview_plugin", { bundle: t.bundle });
     assert.equal(r.isError, false, JSON.stringify(r.value));
-    return r.value as { previewId: string; plugin: string; version: { text: string }; appliedMigrations: string[]; ui: { id: string; components: unknown[] }[]; effects: unknown };
+    return r.value as { previewId: string; plugin: string; version: { text: string }; appliedMigrations: string[]; ui: { id: string; components: unknown[] }[]; components?: { id: string; type: string }[]; effects: unknown };
   }
 
   // A contact saved as an AI client saves one (save_contact, tags included,

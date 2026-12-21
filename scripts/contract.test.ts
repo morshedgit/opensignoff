@@ -27,6 +27,7 @@ import {
   usesCovering,
   usesLosses,
   validateBundle,
+  uiComponents,
   validateUpgrade,
   type Bundle,
   type BundleError,
@@ -912,6 +913,67 @@ describe("store and View", () => {
   });
 });
 
+// Issue #467: ui.json's top-level components list, shown only where a kind
+// or an approval names them, never as a page.
+describe("ui.json components list (issue #467)", () => {
+  const KIND = { name: "shade", title: "Shade", plural: "Shades", fields: [{ name: "hex", title: "Colour", type: "text" }], stats: ["shades"], detail: { view: "shade-view" }, list: { empty: "shade-empty" } };
+  const STAT = { type: "StatCard", id: "shades", label: "Shades", source: "visitStats", field: "today", format: "number" };
+  const VIEW = (id: string) => ({ type: "View", id, title: "Shade", source: "listVisits" });
+  const listed = (components: unknown[], kind: Record<string, unknown> = KIND, change?: (p: Parts) => void) =>
+    mutate((p) => {
+      if (!p.manifest.scopes.includes("store.write")) p.manifest.scopes.push("store.write");
+      p.manifest.store = { kinds: [kind] };
+      p.ui.components = components;
+      change?.(p);
+    });
+  const ALL = [STAT, VIEW("shade-view"), VIEW("shade-empty")];
+
+  test("StatCards and Views a kind names may sit in the list, and resolve as a page's do", () => {
+    const b = listed(ALL);
+    assert.deepEqual(validateBundle(b).errors, []);
+    assert.deepEqual(uiComponents(JSON.parse(b["ui.json"])).slice(-3).map((c) => c.id), ["shades", "shade-view", "shade-empty"]);
+  });
+  test("an approval's samples View may sit in the list", () => {
+    const ex = readPluginBundle(EXAMPLE_DIR);
+    assert.deepEqual(validateBundle(ex).errors, []);
+  });
+  test("a plugin with nothing to configure ships no pages", () => assert.deepEqual(validateBundle(listed(ALL, KIND, (p) => (p.ui.pages = []))).errors, []));
+  test("the list is optional: a bundle without it is unchanged", () => assert.deepEqual(validateBundle(example()).errors, []));
+  test("a listed component nothing names is refused", () => {
+    expectOnly(listed([...ALL, { ...STAT, id: "spare" }]), "ui.component-unnamed", { file: "ui.json", path: "/components/3/id" });
+    expectOnly(listed([...ALL, VIEW("spare")]), "ui.component-unnamed", { path: "/components/3/id" });
+    // A View named only as a StatCard is not named as a View.
+    const wrong = validateBundle(listed([STAT, VIEW("shade-view"), VIEW("shade-empty"), VIEW("other")], { ...KIND, stats: ["shades", "other"] })).errors.map((e) => [e.code, e.path]);
+    assert.deepEqual(wrong, [["ui.component-unnamed", "/components/3/id"], ["manifest.store", "/store/kinds/0/stats/1"]]);
+  });
+  test("ids are unique across the pages and the list", () => expectOnly(listed([{ ...STAT, id: "today" }], { ...KIND, stats: ["today"], detail: undefined, list: undefined }), "ui.duplicate-id", { path: "/components/0/id" }));
+  test("a listed component's source is checked as a page's", () => {
+    expectOnly(listed([{ ...STAT, source: "revenue" }, VIEW("shade-view"), VIEW("shade-empty")]), "ui.action-unknown", { path: "/components/0/source" });
+    expectOnly(listed([STAT, { ...VIEW("shade-view"), source: "checkIn" }, VIEW("shade-empty")]), "ui.action-kind", { path: "/components/1/source" });
+  });
+  test("only StatCards and Views, at least one", () => {
+    expectOnly(listed([...ALL, { type: "Summary", id: "facts", source: "visitStats", items: [{ field: "today", label: "Today" }] }]), "schema.oneOf", { path: "/components/3/type" });
+    expectOnly(listed([], { ...KIND, stats: undefined, detail: undefined, list: undefined }), "schema.minItems", { path: "/components" });
+  });
+  test("a listed StatCard with home: true is a Home card, counted with the pages'", () => {
+    assert.deepEqual(validateBundle(listed([{ ...STAT, home: true }, VIEW("shade-view"), VIEW("shade-empty")])).errors, []);
+    const stats = [1, 2, 3, 4].map((n) => ({ ...STAT, id: `s${n}`, home: true }));
+    expectOnly(
+      listed([...stats, VIEW("shade-view"), VIEW("shade-empty")], { ...KIND, stats: stats.map((c) => c.id) }, (p) => (p.ui.pages[0].components[0].home = true)),
+      "ui.home-cards",
+      { path: "/components/3/home" },
+    );
+  });
+  test("listed components are the kind's own places: no page warning, and a View counts for the theme check", () => {
+    const b = listed(ALL, KIND, (p) => worker(p, 'const shadeColour = "color: #ff0000";'));
+    assert.deepEqual(validateBundle(b).warnings.map((w) => w.code), ["view.fixed-styles"]);
+  });
+  test("uiComponents reads odd shapes without throwing", () => {
+    assert.deepEqual(uiComponents(undefined), []);
+    assert.deepEqual(uiComponents({ pages: "x", components: [1, null, { id: "a" }] }), [{ id: "a" }]);
+  });
+});
+
 // Issue #260: Summary, Section, Form field groups and a kind's detail layout,
 // added to 0.7 without a new version, and the warning for long flat lists.
 describe("summary first (issue #260)", () => {
@@ -1177,17 +1239,25 @@ describe("pages manage the plugin (issue #287)", () => {
     assert.deepEqual(validateBundle(b).warnings, []);
   });
 
-  test("the contract's example passes: its View is its kind's samples View, and would warn otherwise", () => {
+  test("the contract's example passes: its View is its kind's samples View, in the components list (issue #467), and would warn on a page otherwise", () => {
     const ex = readPluginBundle(EXAMPLE_DIR);
+    assert.deepEqual(validateBundle(ex).errors, []);
     assert.deepEqual(validateBundle(ex).warnings, []);
+    const ui = JSON.parse(ex["ui.json"]);
+    assert.deepEqual(ui.pages, [], "the example has nothing to configure, so no pages");
+    assert.deepEqual(ui.components.map((c: { id: string }) => c.id), ["samples"]);
     const m = JSON.parse(ex["manifest.json"]);
     for (const k of m.store.kinds) {
       if (k.detail) delete k.detail.view;
       if (k.approval?.card) delete k.approval.card.samples;
     }
+    // Named by nothing, the listed View is refused...
     const bare = { ...ex, "manifest.json": JSON.stringify(m) };
-    assert.deepEqual(validateBundle(bare).errors, []);
-    assert.deepEqual(validateBundle(bare).warnings.map((w) => w.code), ["ui.page-reads-kind"]);
+    assert.deepEqual(validateBundle(bare).errors.map((e) => [e.code, e.path]), [["ui.component-unnamed", "/components/0/id"]]);
+    // ...and on a page, it is a page that shows the kind.
+    const onPage = { ...bare, "ui.json": JSON.stringify({ contractVersion: ui.contractVersion, pages: [{ id: "note-samples", title: "Samples", components: ui.components }] }) };
+    assert.deepEqual(validateBundle(onPage).errors, []);
+    assert.deepEqual(validateBundle(onPage).warnings.map((w) => w.code), ["ui.page-reads-kind"]);
   });
 
   test("the check stays linear on hostile worker.ts text (issue #287 review)", () => {

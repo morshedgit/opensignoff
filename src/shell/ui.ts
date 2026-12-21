@@ -49,7 +49,10 @@ export type CheckedComponent =
 // `settings` also shows the page as an entry under Settings (issue #287).
 export type CheckedPage = { id: string; title: string; settings?: boolean; components: CheckedComponent[] };
 
-export type CheckedUi = { ok: true; pages: CheckedPage[] } | { ok: false; problems: string[] };
+// `components`: the top-level list (issue #467), shown only where a kind or
+// an approval names them (a kind's stats, its list's empty state, a thing's
+// main view, an approval's samples), never as a page.
+export type CheckedUi = { ok: true; pages: CheckedPage[]; components: CheckedComponent[] } | { ok: false; problems: string[] };
 
 const ROOT = uiSchema as unknown as JsonSchema;
 
@@ -58,6 +61,7 @@ const ROOT = uiSchema as unknown as JsonSchema;
 const ENVELOPE: JsonSchema = (() => {
   const copy = JSON.parse(JSON.stringify(uiSchema)) as any;
   copy.properties.pages.items.properties.components.items = { type: "object" };
+  copy.properties.components.items = { type: "object" };
   return copy;
 })();
 
@@ -66,10 +70,12 @@ const KNOWN = new Set<string>(COMPONENT_TYPES);
 export function checkUi(doc: unknown): CheckedUi {
   const envelopeErrors = validateSchema(ENVELOPE, doc, ENVELOPE);
   if (envelopeErrors.length) return { ok: false, problems: envelopeErrors.map(describe) };
-  const pages = (doc as { pages: { id: string; title: string; settings?: boolean; components: Record<string, unknown>[] }[] }).pages;
+  const { pages, components } = doc as { pages: { id: string; title: string; settings?: boolean; components: Record<string, unknown>[] }[]; components?: Record<string, unknown>[] };
   return {
     ok: true,
     pages: pages.map((page) => ({ id: page.id, title: page.title, ...(page.settings === true ? { settings: true } : {}), components: page.components.map(checkComponent) })),
+    // Only the types a kind can name (ui.schema.json); a Section here is an error box.
+    components: (components ?? []).map((c) => (c.type === "StatCard" || c.type === "View" ? checkComponent(c) : { ok: false as const, type: typeof c.type === "string" ? c.type : "", id: typeof c.id === "string" ? c.id : "", problems: ["Only a StatCard or a View may be in the components list."] })),
   };
 }
 
@@ -95,6 +101,13 @@ export function checkComponent(component: Record<string, unknown>): CheckedCompo
 // A page's components with those inside its Sections (issue #260).
 export function flatComponents(components: readonly CheckedComponent[]): CheckedComponent[] {
   return components.flatMap((c) => (c.ok && c.def.type === "Section" ? [c, ...c.def.components] : [c]));
+}
+
+// Every component of a checked ui.json: its pages' (with their Sections')
+// and its components list's (issue #467). A kind's stats, and Home, look
+// their StatCards up here.
+export function allComponents(checked: { pages: readonly CheckedPage[]; components: readonly CheckedComponent[] }): CheckedComponent[] {
+  return [...checked.pages.flatMap((p) => flatComponents(p.components)), ...checked.components];
 }
 
 function describe(e: SchemaError): string {
