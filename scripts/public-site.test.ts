@@ -54,9 +54,15 @@ const TRANSPORT = new Set(["date", "connection", "keep-alive", "transfer-encodin
 // A request to the public host over HTTP, the request line carrying the
 // path exactly as given (fetch would resolve "..", "." and "%2e" segments
 // before sending). `seenPath` is the path as sent.
+// A body always goes with its Content-Length (issue #434): for DELETE,
+// OPTIONS and GET, node:http neither chunks a body nor counts one written
+// with write(), so "a=b" went out unframed on the kept-alive socket, and the
+// next request on it arrived as "a=bOPTIONS /path ...", which the dev
+// server answered 400 before the Worker saw it.
 function pub(path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Pub> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: k.url.hostname, port: k.url.port, path, method: o.method ?? "GET", headers: { ...o.headers, host: PUBLIC_HOST } }, (res) => {
+    const length = o.body === undefined ? {} : { "content-length": String(Buffer.byteLength(o.body)) };
+    const req = httpRequest({ host: k.url.hostname, port: k.url.port, path, method: o.method ?? "GET", headers: { ...o.headers, ...length, host: PUBLIC_HOST } }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
