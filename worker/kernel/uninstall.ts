@@ -22,7 +22,7 @@ import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
 import { endActivityOf } from "./activity.ts";
 import { livePages, unpublishAllOf } from "./pages.ts";
-import { activeApprovalsOf, endApprovalsOf, endListApprovals } from "./sends.ts";
+import { activeApprovalsOf, endApprovalsOf, endListApprovals, listApprovalsEndedBy } from "./sends.ts";
 import { usedBy } from "./uses.ts";
 import { reviewDestination } from "./backups.ts";
 
@@ -88,6 +88,9 @@ export async function uninstallPayload(env: KernelEnv, a: Approval): Promise<Rec
     installedVersion: installed?.version ?? null,
     sameVersion: installed?.hash === req.fromHash,
     ...(await uninstallFacts(env, a.plugin, a.approvalId)),
+    // Issue #436: the automation approvals (any plugin's) it ends, because
+    // their emails show a list it provides.
+    ...(await listEndsAfterUninstall(env, a.plugin)),
   };
 }
 
@@ -220,4 +223,9 @@ export async function deleteKeptData(env: KernelEnv, name: string, by: { userId:
     console.error(`could not log the deletion of the kept data of ${name}: ${errorMessage(err)}`);
   }
   return true;
+}
+
+async function listEndsAfterUninstall(env: KernelEnv, plugin: string): Promise<Record<string, unknown>> {
+  const e = await listApprovalsEndedBy(env, plugin, null);
+  return e.length ? { listEnds: e } : {};
 }

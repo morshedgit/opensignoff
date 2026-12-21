@@ -5,7 +5,7 @@
 // for D1 with a fake provider. Every address is on example.com.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { emailProblems, flowProblems, itemPlaces, listUses, renderFlowEmail, withLists, type Flow, type ListItem } from "../contract/v0/flow.ts";
+import { emailProblems, flowProblems, inertText, itemPlaces, listUses, renderFlowEmail, withLists, type Flow, type ListItem } from "../contract/v0/flow.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
 import { checkItems, cleanText, LIST_RESULT_MAX_BYTES, LIST_RETRY_MS, LIST_STALE_MS, LIST_TTL_MS, listItems, sameDecl, TEXT_MAX, type FrozenList, type ListCall } from "../worker/kernel/lists.ts";
 import { fakeD1 } from "./fake-d1.ts";
@@ -90,6 +90,47 @@ describe("where a list's value may go in the html (issue #436)", () => {
     // The review's probe: a quoted ">" before an href holding a text field.
     assert.deepEqual(where('<a title=">" href="{{item.title}}">x</a>'), ["title:href"], "found as href, so the ask checks its type (sends.ts refuses a text field there)");
   });
+  test("round 2: comments and raw-text elements end where a browser ends them", () => {
+    const probes = [
+      '<!-- x --!><a title="-->" href="{{item.title}}">x</a>',
+      '<!--><a title="-->" href="{{item.title}}">x</a>',
+      '<!---><a title="-->" href="{{item.title}}">x</a>',
+      "<style></stylex>{{item.title}}</style>",
+      "<script></scripty>{{item.title}}</script>",
+      "<STYLE>{{item.title}}</STYLE >",
+    ];
+    for (const html of probes) {
+      assert.ok(refusal(html).length > 0, html);
+      // Never a text field as a whole href: either refused outright or
+      // placed as href (and the ask checks the type) or bad, never "text".
+      assert.ok(!itemPlaces(html).some((p) => p.where === "text"), `${html}: ${JSON.stringify(itemPlaces(html))}`);
+    }
+    assert.deepEqual(where('<!-- x --!><a title="-->" href="{{item.title}}">x</a>'), ["title:href"], "the comment ends at --!>, so the href is seen");
+    assert.deepEqual(where('<!--><a href="{{item.url}}">x</a>'), ["url:href"], "<!--> is an empty comment");
+    assert.match(refusal('<!-- x --!><p>{{item.title}}</p>'), /may not hold "--!>", "<!-->" or "<!--->"/);
+    assert.match(refusal("<style>p{}{{item.title}}"), /must close every <style>/);
+    assert.match(refusal("<style></stylex>{{item.title}}</style>"), /inside <style>/);
+  });
+
+  test("round 2: href only on a and area, src only on img", () => {
+    assert.deepEqual(where('<area href="{{item.url}}">'), ["url:href"]);
+    for (const html of ['<link href="{{item.url}}">', '<base href="{{item.url}}">', '<script src="{{item.url}}"></script>', '<iframe src="{{item.url}}"></iframe>', '<embed src="{{item.url}}">', '<video src="{{item.url}}"></video>', '<audio src="{{item.url}}"></audio>', '<source src="{{item.url}}">', '<track src="{{item.url}}">', '<input type="image" src="{{item.url}}">', '<img href="{{item.url}}">', '<a src="{{item.url}}">x</a>'])
+      assert.match(refusal(html), /only <a href>, <area href> and <img src> may hold one|inside <script>|inside <iframe>/, html);
+  });
+
+  test("round 2: at render a text value never works as an address", () => {
+    assert.equal(inertText("javascript:alert(1)"), "");
+    assert.equal(inertText("Hi JaVaScRiPt :x"), "");
+    assert.equal(inertText("data:text/html,x"), "");
+    assert.equal(inertText("vbscript:x"), "");
+    assert.equal(inertText("mailto:a"), "mailto :a");
+    assert.equal(inertText("//evil.example.com"), "/ /evil.example.com");
+    assert.equal(inertText("Update: new hours"), "Update: new hours");
+    // Even placed in an href by a scanner mistake, the value is no link.
+    const html = '{{#list.shop.events}}<p>{{item.title}}</p>{{/list.shop.events}}';
+    assert.equal(withLists(html, { [REF]: [{ title: "javascript:alert(1)" }, { title: "//evil.example.com" }] }, true), "<p></p><p>/ /evil.example.com</p>");
+  });
+
   test("at render, a value in a place the ask would refuse is left empty, and href or src gets only https", () => {
     const html = '{{#list.shop.events}}<a title="{{item.title}}" href="{{item.url}}">{{item.title}}</a><style>{{item.title}}</style>{{/list.shop.events}}';
     const out = withLists(html, { [REF]: [{ title: "Hi", url: "javascript:alert(1)" }] }, true);
@@ -176,6 +217,19 @@ describe("what a provider gives, checked (issue #436)", () => {
       ["HTTPS://EVIL.EXAMPLE.COM", "[link removed]"],
       ["ftp://files.example.com/a", "[link removed]"],
       ["A plain title: 10:30, a/b", "A plain title: 10:30, a/b"],
+      ["Log in at evil.example.com/login", "Log in at [link removed]"],
+      ["EVIL.COM", "[link removed]"],
+      ["xn--80ak6aa92e.com/login", "[link removed]"],
+      ["evil\u3002example\u3002com/x", "[link removed]"],
+      ["evil\uFF0Eexample\uFF61com", "[link removed]"],
+      ["10.0.0.1", "[link removed]"],
+      ["see 192.168.1.1/admin now", "see [link removed] now"],
+      ["http:/\\evil.example.com/a", "[link removed]"],
+      ["//evil.example.com/x", "[link removed]"],
+      ["Version 2.0 released", "Version 2.0 released"],
+      ["Mr. Smith arrives", "Mr. Smith arrives"],
+      ["e.g. this one", "e.g. this one"],
+      ["Doors at 5.30 pm", "Doors at 5.30 pm"],
     ]) assert.equal(cleanText(raw), want, raw);
     const r = renderFlowEmail({ subject: "s", html: "{{#list.shop.events}}<p>{{item.title}}</p>{{/list.shop.events}}", text: "{{#list.shop.events}}{{item.title}}{{/list.shop.events}}" }, { name: null }, { [REF]: checkItems({ items: [{ title: "Reset: http://evil.example.com/login", url: "https://example.com/a" }] }, DECL)! });
     assert.ok(!/https?:\/\//.test(r.text) && !/https?:\/\//.test(r.html), r.text);
@@ -199,6 +253,7 @@ describe("what a provider gives, checked (issue #436)", () => {
       assert.deepEqual(checkItems({ items: [{ title: "x", url: bad }] }, DECL), [], `url ${JSON.stringify(bad).slice(0, 60)}`);
       assert.deepEqual(checkItems({ items: [{ title: "x", url: "https://example.com/a", image: bad }] }, DECL), [], `image ${JSON.stringify(bad).slice(0, 60)}`);
     }
+    for (const scripted of ["click javascript:alert(1)", "data:text/html,x", "VBScript: x"]) assert.deepEqual(checkItems({ items: [{ title: scripted, url: "https://example.com/a" }] }, DECL), [], scripted);
     for (const wrong of [42, true, ["a"], { a: 1 }]) assert.deepEqual(checkItems({ items: [{ title: wrong, url: "https://example.com/a" }] }, DECL), [], JSON.stringify(wrong));
     assert.deepEqual(checkItems({ items: ["a string", null, 7, [1]] }, DECL), [], "items that are not objects");
     // Another host is fine for the kernel (a provider's own rule may be stricter).

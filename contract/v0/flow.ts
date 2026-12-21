@@ -154,6 +154,10 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
       continue;
     }
     const rest = parts.map((x) => (typeof x === "string" ? x : x.inner.replace(ITEM_FIELD, ""))).join("");
+    if (k === "html" && parts.some((x) => typeof x !== "string")) {
+      const unsafe = listHtmlProblem(t);
+      if (unsafe) bad(`${at}/${k}`, unsafe);
+    }
     if (k === "html") for (const p of itemPlaces(t).filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{item.${p.field}}} is ${p.why}; a list's value may go only in text, or as the whole quoted value of an href or src attribute`);
     if (rest.replace(PLACEHOLDER, "").includes("{{")) {
       bad(
@@ -223,8 +227,15 @@ export function itemPlaces(html: string): ItemPlace[] {
     }
     mark(textFrom, i, "text");
     if (html.startsWith("<!--", i)) {
-      const close = html.indexOf("-->", i + 4);
-      const to = close < 0 ? n : close + 3;
+      // As a browser reads it: "<!-->" and "<!--->" are empty comments, and
+      // a comment ends at the first "-->" or "--!>".
+      let to: number;
+      if (html.startsWith("<!-->", i)) to = i + 5;
+      else if (html.startsWith("<!--->", i)) to = i + 6;
+      else {
+        const ends = [html.indexOf("-->", i + 4), html.indexOf("--!>", i + 4)].filter((x) => x >= 0);
+        to = ends.length ? Math.min(...ends) + (html.startsWith("--!>", Math.min(...ends)) ? 4 : 3) : n;
+      }
       mark(i, to, "bad", "inside an HTML comment");
       i = textFrom = to;
       continue;
@@ -264,8 +275,16 @@ export function itemPlaces(html: string): ItemPlace[] {
         const close = html.indexOf(q, k + 1);
         const to = close < 0 ? n : close;
         const whole = items.find((it) => it.at === k + 1 && it.end === to);
-        if (whole && !closing && (attr === "href" || attr === "src")) out.push({ field: whole.field, at: whole.at, where: attr });
-        else mark(k + 1, to, "bad", attr === "href" || attr === "src" ? `in ${attr}, but not as its whole value` : `in the attribute ${attr || "(no name)"}; only a whole href or src value may hold one`);
+        // href only on a and area, src only on img.
+        const linkAttr = (attr === "href" && (name === "a" || name === "area")) || (attr === "src" && name === "img");
+        if (whole && !closing && linkAttr) out.push({ field: whole.field, at: whole.at, where: attr as "href" | "src" });
+        else
+          mark(
+            k + 1,
+            to,
+            "bad",
+            linkAttr ? `in ${attr}, but not as its whole value` : attr === "href" || attr === "src" ? `in ${attr} of <${name}>; only <a href>, <area href> and <img src> may hold one` : `in the attribute ${attr || "(no name)"}; only a whole href or src value may hold one`,
+          );
         j = close < 0 ? n : close + 1;
       } else {
         const a2 = k;
@@ -276,8 +295,9 @@ export function itemPlaces(html: string): ItemPlace[] {
     }
     i = textFrom = Math.min(n, j + 1);
     if (!closing && RAW_TEXT.has(name)) {
-      const close = html.toLowerCase().indexOf(`</${name}`, i);
-      const to = close < 0 ? n : close;
+      // It ends only at "</name" followed by a space, "/" or ">".
+      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
+      const to = end ? i + end.index : n;
       mark(i, to, "bad", `inside <${name}>`);
       i = textFrom = to;
     }
@@ -288,6 +308,22 @@ export function itemPlaces(html: string): ItemPlace[] {
 
 // The lists an email shows, and for each the item fields its sections use;
 // `places`: where each sits in the html (itemPlaces).
+// Issue #436: what makes an html part that shows a list unsafe to read the
+// way itemPlaces does, whatever the items: comment forms browsers read in
+// more than one way ("--!>", "<!-->", "<!--->"), or a raw-text element
+// (script, style, ...) that is never closed. A message, or null.
+export function listHtmlProblem(html: string): string | null {
+  if (/--!>|<!-->|<!--->/.test(html)) return 'an html part with a list section may not hold "--!>", "<!-->" or "<!--->"';
+  const lower = html.toLowerCase();
+  for (const m of html.matchAll(/<([a-zA-Z][^\s/>]*)/g)) {
+    const name = m[1].toLowerCase();
+    if (!RAW_TEXT.has(name)) continue;
+    const gt = html.indexOf(">", m.index!);
+    if (gt < 0 || !new RegExp(`</${name}(?=[\\s/>])`, "i").test(lower.slice(gt))) return `an html part with a list section must close every <${name}> with </${name}>`;
+  }
+  return null;
+}
+
 export function listUses(e: FlowEmail): Map<string, { fields: Set<string>; places: ItemPlace[] }> {
   const out = new Map<string, { fields: Set<string>; places: ItemPlace[] }>();
   const places = itemPlaces(e.html);
@@ -684,6 +720,11 @@ export function renderFlowEmail(
   return { subject: fill(e.subject, false, true), html: withLists(e.html, lists, true, (t) => fill(t, true)), text: withLists(e.text, lists, false, (t) => fill(t, false)) };
 }
 
+export function inertText(v: string): string {
+  if (/(?:java|vb)script\s*:|data\s*:/i.test(v)) return "";
+  return v.replace(/^(\s*[a-z][a-z0-9+.-]*):(?=\S)/i, "$1 :").replace(/^(\s*)\/\//, "$1/ /");
+}
+
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 // One part with its list sections filled: `other` fills (or keeps) the text
@@ -705,6 +746,10 @@ export function withLists(t: string, lists: Readonly<Record<string, readonly Lis
       let v = Object.hasOwn(item, m[1]) ? item[m[1]] : "";
       const where = places?.get(from + m.index!);
       if (places && where !== "text" && !(where && where !== "bad" && /^https:\/\/[^\s"'<>]+$/.test(v))) v = "";
+      // A value in text never works as an address, even if a scanner
+      // mistake put it in an attribute: no javascript:, vbscript: or data:
+      // anywhere, and a leading scheme or "//" broken.
+      if (places && where === "text") v = inertText(v);
       out += esc ? escapeHtml(v) : v;
       last = m.index! + m[0].length;
     }

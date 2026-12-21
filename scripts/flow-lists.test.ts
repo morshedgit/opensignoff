@@ -327,6 +327,11 @@ describe("a flow email with a plugin's list (issue #436)", () => {
     assert.equal(again.r.ok, true, JSON.stringify(again.r));
     const u = await A.post("/plugins/shop-l/uninstall", { deleteData: false }, owner);
     assert.equal(u.status, 202, JSON.stringify(u.body));
+    // The uninstall card names the automation approval it ends.
+    const unCard = await card(u.body.ticket.approvalId);
+    assert.deepEqual(unCard.payload.listEnds, [{ approvalId: again.r.value.approvalId, plugin: "lf-f", list: "shop-l.events" }]);
+    assert.deepEqual(approvalProblems(unCard), []);
+    assert.match(textContent(providedListsView(undefined, unCard.payload.listEnds, "uninstall")!), /This uninstall ends 1 automation approval/);
     await approveTest(u.body.ticket.approvalId);
     const gone = await card(again.r.value.approvalId);
     assert.notEqual(gone.state, "pending", JSON.stringify(gone));

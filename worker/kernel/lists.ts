@@ -80,11 +80,26 @@ export async function listChange(env: KernelEnv, l: FrozenList): Promise<string 
 const HIDDEN = new RegExp(HIDDEN_CLASS, "gu");
 
 // A list's text, as plain text that can never become a link: hidden
-// characters out, spaces folded, and every web address in it (anything
-// with "scheme://", "www.", or a user name before "@" and a host) replaced
-// by "[link removed]", so neither the email nor its link tracking makes one
-// of it.
-const ADDRESSES = /[a-z][a-z0-9+.-]*:\/\/\S*|\bwww\.\S*|[^\s@]+@[^\s@]+\.[^\s@]+/gi;
+// characters out, spaces folded, and every web address in it replaced by
+// "[link removed]", so neither the email nor its link tracking makes one
+// of it: "scheme://..." and "http:/\..." forms, "//host", "www.",
+// "name@host", an IPv4 address, and a bare host (labels joined by a full
+// stop, including the ideographic and full-width ones, ending in a label
+// of at least two letters), with or without a port and a path. "Version
+// 2.0" and "Mr. Smith" stay; so does "e.g.".
+const DOT = "[.\u3002\uFF0E\uFF61]";
+const ADDRESSES = new RegExp(
+  [
+    "[a-z][a-z0-9+.-]*:\\/\\/\\S*",
+    "https?:[\\/\\\\]\\S*",
+    "\\/\\/\\S+",
+    "\\bwww" + DOT + "\\S*",
+    "[^\\s@]+@[^\\s@]+" + DOT + "[^\\s@]+",
+    "(?<![\\w.])\\d{1,3}(?:" + DOT + "\\d{1,3}){3}(?::\\d+)?(?:[\\/?#]\\S*)?",
+    "(?<![\\w@.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?" + DOT + ")+[a-z]{2,}(?![\\w-])(?::\\d+)?(?:[\\/?#]\\S*)?",
+  ].join("|"),
+  "giu",
+);
 export function cleanText(raw: string): string {
   const t = raw.replace(HIDDEN, " ").replace(/\s+/g, " ").trim().replace(ADDRESSES, "[link removed]");
   const chars = Array.from(t);
@@ -132,7 +147,14 @@ export function checkItems(result: unknown, decl: ListProviderDecl): ListItem[] 
         ok = false;
         break;
       }
-      if (f.type === "text") item[f.name] = cleanText(v);
+      if (f.type === "text") {
+        // A script or data address anywhere in a text leaves the item out.
+        if (/(?:java|vb)script\s*:|data\s*:/i.test(v.replace(HIDDEN, ""))) {
+          ok = false;
+          break;
+        }
+        item[f.name] = cleanText(v);
+      }
       else {
         const a = httpsAddress(v);
         if (a === null) {

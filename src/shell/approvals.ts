@@ -853,6 +853,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.livePages) || !p.livePages.every(isStr) || typeof p.pendingTickets !== "number" || typeof p.runningWorkflows !== "number" || !Array.isArray(p.credentials) || !p.credentials.every(isStr)) {
         return ["What the uninstall would stop is not known."];
       }
+      if ((p as { listEnds?: unknown }).listEnds !== undefined && !isListEnds((p as { listEnds?: unknown }).listEnds)) return ["Which automations the uninstall ends is not known."];
       if (p.usedBy !== undefined && !isUsedBy(p.usedBy)) return ["Which installed plugins use it is not known."];
       if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${one(p.installedVersion ?? "none")}). Reject it and ask again.`];
       return [];
@@ -958,7 +959,7 @@ type ProvidedList = { list: string; title: string; fields: { name: string; type:
 const isProvidedLists = (v: unknown): v is ProvidedList[] => Array.isArray(v) && v.every((l) => isObj(l) && isStr(l.list) && isStr(l.title) && Array.isArray(l.fields) && l.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.type)));
 type ListEnd = { approvalId: string; plugin: string; list: string };
 const isListEnds = (v: unknown): v is ListEnd[] => Array.isArray(v) && v.every((x) => isObj(x) && isStr(x.approvalId) && isStr(x.plugin) && isStr(x.list));
-export function providedListsView(lists: unknown, ends: unknown): VNode | null {
+export function providedListsView(lists: unknown, ends: unknown, what: "update" | "uninstall" = "update"): VNode | null {
   const ls = isProvidedLists(lists) ? lists : [];
   const es = isListEnds(ends) ? ends : [];
   if (!ls.length && !es.length) return null;
@@ -972,7 +973,7 @@ export function providedListsView(lists: unknown, ends: unknown): VNode | null {
       ? h(
           "div",
           { class: "notice", id: "list-ends" },
-          h("p", {}, `This update ends ${count(es.length, "automation approval")}, because a list ${es.length === 1 ? "it shows" : "they show"} changes or goes; each needs a new sign-off:`),
+          h("p", {}, `This ${what} ends ${count(es.length, "automation approval")}, because a list ${es.length === 1 ? "it shows" : "they show"} changes or goes; each needs a new sign-off:`),
           h("ul", {}, es.map((e) => h("li", {}, "plugin ", one(e.plugin), ", list ", h("code", {}, one(e.list)), " (approval ", h("code", {}, e.approvalId), ")"))),
         )
       : null,
@@ -1797,6 +1798,8 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
     // Issue #349: the plugins that use it, first, so a required one is read
     // before the decision.
     isUsedBy(p.usedBy) ? usedByView(p.usedBy) : null,
+    // Issue #436: the automations whose emails show a list it provides.
+    providedListsView(undefined, (p as { listEnds?: unknown }).listEnds, "uninstall"),
     h("p", {}, "If you approve, opensignoff uninstalls this plugin:"),
     h(
       "ul",
