@@ -15,7 +15,7 @@ import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/v
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, testMode, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
-import { AnswerTooLarge, gatewayFetch, gatewayTimeoutMs, SEND_ANSWER_MAX_BYTES, sizeText, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
+import { gatewayFetch, gatewayTimeoutMs, SEND_ANSWER_MAX_BYTES, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
 import { bundleNamed, kindOfScope, lineOf, preloadUsers, shellLookups, shellPeople, withInstalled, type ApprovalLine, type ShellLookups } from "./approval-view.ts";
 export { shellLookups } from "./approval-view.ts";
@@ -942,7 +942,7 @@ const PERFORMERS: Record<string, Performer> = {
     const { purpose: _purpose, ...stored } = a.request as PreparedRequest & { purpose: string };
     const limit = gatewayTimeoutMs(env);
     try {
-      const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, stored as GatewayRequest, stored, limit, SEND_ANSWER_MAX_BYTES);
+      const res = await gatewayFetch(env, a.plugin, manifest.http ?? null, stored as GatewayRequest, stored, limit, { maxBytes: SEND_ANSWER_MAX_BYTES, over: "cut" });
       // A 4xx or 5xx answer is a failed send (issue #52, owner decision
       // 2026-12-04): the request reached the partner and was not accepted.
       // The reason is kernel text with the host and the status code only. The
@@ -950,6 +950,8 @@ const PERFORMERS: Record<string, Performer> = {
       // the result as quoted data, never in the reason. A 3xx is not a
       // failure: the gateway does not follow redirects (redirect: "manual"),
       // so a 3xx is returned as the partner's answer and counted as sent.
+      // Issue #442: an answer over SEND_ANSWER_MAX_BYTES is kept cut
+      // (bodyCut), and the status decides as for any other.
       if (res.status >= 400) {
         const host = (() => { try { return new URL(stored.url).host; } catch { return "the other service"; } })();
         const reason = `${host} answered ${res.status}. The request reached it but was not accepted; check there before asking again.`;
@@ -960,9 +962,6 @@ const PERFORMERS: Record<string, Performer> = {
       // The gateway timeout (30 s) bounds an approved send too. The request
       // may still have reached the other side, so the text does not claim
       // that it was not sent. Kernel text only: no upstream text, no secret.
-      // Issue #442: an answer too large to keep. The request reached the
-      // other side, so it is not called unsent.
-      if (err instanceof AnswerTooLarge) throw new PerformFailure(`${err.host} answered with more than ${sizeText(err.max)}, which is not kept. The request reached it, so check there before asking again.`);
       if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
         const host = (() => { try { return new URL(stored.url).host; } catch { return "the other service"; } })();
         throw new PerformFailure(`${host} did not answer within ${limit / 1000} seconds. The request may still have reached it, so check there before asking again.`);

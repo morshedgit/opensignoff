@@ -152,7 +152,7 @@ test("gatewayFetch reads at most GATEWAY_ANSWER_MAX_BYTES of an answer and fails
   const port = (server.address() as { port: number }).port;
   const env = { SPIKE_ROUTES: "1", TEST_HTTP_ORIGINS: JSON.stringify({ "api.example.com": `http://127.0.0.1:${port}` }) } as never;
   const cfg = { allowedHosts: ["api.example.com"], credentials: [] };
-  const get = (path: string, max?: number) => gatewayFetch(env, "p", cfg, { url: `https://api.example.com${path}`, method: "GET" }, undefined, 10_000, max);
+  const get = (path: string, max?: number, over?: "cut") => gatewayFetch(env, "p", cfg, { url: `https://api.example.com${path}`, method: "GET" }, undefined, 10_000, { maxBytes: max, over });
   try {
     assert.equal((await get("/small")).body.text, "é ok", "UTF-8 decoded");
     assert.equal((await get("/exact")).body.text.length, GATEWAY_ANSWER_MAX_BYTES, "exactly the limit is read");
@@ -167,6 +167,18 @@ test("gatewayFetch reads at most GATEWAY_ANSWER_MAX_BYTES of an answer and fails
     // A lower limit (an approved send's).
     await assert.rejects(get("/small", 3), /more than 3 bytes/);
     await assert.rejects(get("/exact", 256 * 1024), /api\.example\.com answered with more than 256 KiB/);
+    // Cut (an approved send's answer): the first bytes kept and marked, a
+    // split character decoded as U+FFFD, also past a declared length.
+    const cut = await get("/small", 1, "cut");
+    assert.equal(cut.body.text, "\uFFFD");
+    assert.equal(cut.bodyCut, true);
+    assert.equal(cut.bodyLimit, 1);
+    const whole = await get("/small", 64, "cut");
+    assert.equal(whole.body.text, "é ok");
+    assert.equal(whole.bodyCut, undefined);
+    const declared = await get("/declared", 3, "cut");
+    assert.equal(declared.body.text, "sho");
+    assert.equal(declared.bodyCut, true);
     // HTTP.transfer's text answer has its own, larger limit.
     const t = await gatewayTransfer(env, "p", cfg, { url: "https://api.example.com/exact", method: "GET" });
     assert.equal(t.body!.text.length, GATEWAY_ANSWER_MAX_BYTES);

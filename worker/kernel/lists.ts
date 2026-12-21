@@ -87,9 +87,13 @@ const HIDDEN = new RegExp(HIDDEN_CLASS, "gu");
 // (whatever follows, hex and decimal number hosts included), "www.",
 // "name@host", an IPv4 address, and a bare host (labels joined by a full
 // stop, including the ideographic and full-width ones, ending in a label
-// of at least two letters), with or without a port and a path. "Version
-// 2.0" and "Mr. Smith" stay; so does "e.g.".
+// of at least two letters): of three labels or more, with or without a
+// port and a path ("a.b.example"), or of two with a port or a path
+// ("evil.example/login"). Two labels alone stay (issue #442): "Node.js",
+// "ASP.NET" and "Vue.js" read as names, and no list of real endings tells
+// them from a host. "Version 2.0" and "Mr. Smith" stay; so does "e.g.".
 const DOT = "[.\u3002\uFF0E\uFF61]";
+const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
 const ADDRESSES = new RegExp(
   [
     "[a-z][a-z0-9+.-]*:[\\/\\\\]{2}\\S*",
@@ -98,7 +102,8 @@ const ADDRESSES = new RegExp(
     "\\bwww" + DOT + "\\S*",
     "[^\\s@]+@[^\\s@]+" + DOT + "[^\\s@]+",
     "(?<![\\w.])\\d{1,3}(?:" + DOT + "\\d{1,3}){3}(?::\\d+)?(?:[\\/?#]\\S*)?",
-    "(?<![\\w@.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?" + DOT + ")+[a-z]{2,}(?![\\w-])(?::\\d+)?(?:[\\/?#]\\S*)?",
+    "(?<![\\w@.-])(?:" + LABEL + DOT + "){2,}[a-z]{2,}(?![\\w-])(?::\\d+)?(?:[\\/?#]\\S*)?",
+    "(?<![\\w@.-])" + LABEL + DOT + "[a-z]{2,}(?![\\w-])(?::\\d+(?:[\\/?#]\\S*)?|\\/\\S*)",
   ].join("|"),
   "giu",
 );
