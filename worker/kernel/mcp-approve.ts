@@ -31,7 +31,7 @@ import { createRequestStateCodec, inputRequired, inputResponse, type RequestStat
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
 import { effectiveScopes, knownTrigger, linkTrackingText, shareCardText, shareMinutesProblem, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
-import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { usedByLines, worksWithLines } from "./uses-lines.ts";
@@ -122,6 +122,8 @@ function installLines(p: Record<string, unknown>): string[] | null {
       }),
     ),
   ];
+  // Issue #460: the values of its events it says it makes itself.
+  const own = (Array.isArray(m.events?.emits) ? (m.events.emits as Record<string, any>[]) : []).flatMap((e) => (typeof e?.type === "string" && strs(e.ownValues)?.length ? [`${e.type}: values this plugin makes itself: ${strs(e.ownValues)!.join(", ")}`] : []));
   const kept = p.keptData as { choice?: unknown } | undefined;
   return [
     `Install ${String(m.displayName)} version ${String(m.version)} by ${String(m.author?.name)}.`,
@@ -131,6 +133,7 @@ function installLines(p: Record<string, unknown>): string[] | null {
     ...credLines,
     // Issue #324: each in plain words, with its key.
     ...(triggers.length ? [`Trigger events (it sends each time one happens): ${triggers.map(triggerEventText).join("; ")}`] : []),
+    ...(own.length ? [`Event values it makes itself (other plugins' automation emails may show them in a subject; every other value is treated as typed by whoever caused the event): ${own.join("; ")}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
     ...worksWithLines(p.worksWith),
     "Its code is shown in the inbox.",
@@ -184,11 +187,20 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       if (typeof p.trackClicks !== "boolean" || typeof p.trackOpens !== "boolean" || typeof p.trackTransactional !== "boolean") return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
       // Issue #307: a flow, whole, in the same words as the app's card.
-      const flow = p.flow as { flow?: unknown; maxEmails?: unknown; maxDays?: unknown } | null | undefined;
+      const flow = p.flow as { flow?: unknown; maxEmails?: unknown; maxDays?: unknown; events?: unknown; ownValues?: unknown } | null | undefined;
       if (flow) {
         if (flowProblems(flow.flow, { frozen: true }).length || !p.on || flowLimits(flow.flow as FrozenFlowSteps)?.maxEmails !== flow.maxEmails) return null;
         const f = flow.flow as FrozenFlowSteps;
+        // Issue #460: the event values its emails use, as the app shows them.
+        const used = [...eventUses(f).keys()].sort();
+        const ev = flow.events;
+        if (used.length || ev !== undefined) {
+          if (!ev || typeof ev !== "object" || Array.isArray(ev) || Object.keys(ev).sort().join() !== used.join() || !Object.values(ev).every((t) => t === "text" || t === "url" || t === "number")) return null;
+          if (flow.ownValues !== undefined && !(Array.isArray(flow.ownValues) && flow.ownValues.every((n) => typeof n === "string" && Object.hasOwn(ev, n)))) return null;
+        }
+        const own = Array.isArray(flow.ownValues) ? (flow.ownValues as string[]) : [];
         lines.push(`A flow: once approved, opensignoff runs it for the person each time ${triggerText(p.on)}, and sends at most ${String(flow.maxEmails)} email(s) to each person per run (each time the trigger fires) over at most ${String(flow.maxDays)} day(s), exactly as below; a person already in the flow is not started again until their run ends. The plugin sends nothing else under it.`);
+        if (used.length) lines.push(eventValuesCardText((p.on as FrozenTrigger).event), ...Object.entries(ev as Record<string, "text" | "url" | "number">).map(([n, t]) => `- ${eventValueWords(n, t, own.includes(n))}`));
         for (const s of f.steps) {
           lines.push("", `Step ${s.id}: ${stepWords(s)}`);
           if ("send" in s) lines.push(`Subject: ${s.send.subject}`, "Text:", s.send.text, "HTML:", s.send.html);

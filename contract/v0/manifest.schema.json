@@ -243,6 +243,16 @@
                     "number"
                   ]
                 }
+              },
+              "ownValues": {
+                "description": "Added since 0.7 (issue #460): the values of data this plugin makes itself (a link it built, a code it issued), not typed by whoever caused the event. Each must be a value of data. A flow email's subject may use only these from an event a visitor can cause; the install and update cards list them.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }

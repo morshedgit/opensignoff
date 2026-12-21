@@ -29,12 +29,13 @@
 // link tracking on (issue #309, engagement.ts), its links then go through
 // the kernel's click redirect; with open tracking on (issue #335), the HTML
 // part gets the kernel's open image.
-import { emailProblems, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
-import { declaredList, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
+import { emailProblems, eventOwnValues, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
+import { isWebAddress, type EventValueType } from "../../contract/v0/event-data.ts";
+import { cleanText, declaredList, httpsAddress, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
 import { effectiveScopes, SHARE_LINK_MINUTES, shareMinutesProblem, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
-import { freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
+import { catalogueRow, freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
 import { consentFor, noConsentText } from "./consent.ts";
 import { recordContactEvent } from "./contact-events.ts";
@@ -210,7 +211,12 @@ export type ItemTicket = {
 
 // Issue #436: `lists`, each list the flow's emails show as frozen at the
 // ask: its provider, its declaration and the count (lists.ts).
-export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number; lists?: FrozenList[] };
+// Issue #460: `events`, the type of each value of the trigger's event the
+// emails use ({{event.<name>}}), as its declaration gave it at the ask. A
+// send checks each value against it, whatever the emitter declares later.
+// `ownValues`: those a subject may show (eventOwnValues): for an event a
+// visitor can cause, the ones the emitting plugin makes itself.
+export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number; lists?: FrozenList[]; events?: Record<string, EventValueType>; ownValues?: string[] };
 
 // Issue #350: what a gate.share ticket stores. `share` are the files the
 // item's share fields named, each at the version current at the ask (also in
@@ -391,6 +397,16 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
       lists.push({ ...declOf(decl), plugin: provider, count });
     }
     if (wrongLists.length) notValid(wrongLists);
+    // Issue #460: each event value the emails use is one the trigger's event
+    // declares (as GATE.triggers() gives it), in a place its type may take.
+    if (eventUses(frozen).size) {
+      const row = on ? await catalogueRow(env, on.event, m!) : null;
+      const event = on?.event ?? "(no trigger)";
+      const wrongEvents = eventValueProblems(frozen, event, row?.data, row?.ownValues);
+      if (wrongEvents.length) notValid(wrongEvents);
+      flow.events = eventValueTypes(frozen, row?.data);
+      flow.ownValues = eventOwnValues(frozen, event, row?.ownValues);
+    }
     if (lists.length) {
       flow.lists = lists;
       listsPreview = {};
@@ -1103,6 +1119,36 @@ async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Pro
   if (root.type === FORM_SENT_EVENT) return typedAddress(JSON.parse(root.payload)) !== address ? NOT_TYPED : null;
   return saysNotTyped(root) ? NOT_TYPED_EVENT(root.type) : null;
 }
+// Issue #460: the values of the event that started the run (`ev`, the
+// kernel's own copy, which the run keeps by its id), by the types frozen at
+// the ask: a text through cleanText (one line, no web address), a number as
+// written, a url only as an http or https address without a user name or
+// password (httpsAddress, as a list's url). Anything else is left
+// out, so the email takes the fallback.
+// A value goes in a subject only when the ask froze it as one a subject may
+// show (FrozenFlow.ownValues).
+function runEventValues(flow: string | null, ev: ChainEvent | null): EventValues {
+  const frozen = flow ? (JSON.parse(flow) as FrozenFlow) : null;
+  const types = frozen?.events;
+  const own = new Set(frozen?.ownValues ?? []);
+  if (!types || !ev) return {};
+  let data: unknown;
+  try {
+    data = (JSON.parse(ev.payload) as { data?: unknown } | null)?.data;
+  } catch {
+    return {};
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+  const out: Record<string, { type: EventValueType; value: string; own?: boolean }> = {};
+  for (const [name, type] of Object.entries(types)) {
+    const v = Object.hasOwn(data, name) ? (data as Record<string, unknown>)[name] : undefined;
+    if (type === "number" && typeof v === "number" && Number.isFinite(v)) out[name] = { type, value: String(v) };
+    else if (type === "url" && typeof v === "string" && isWebAddress(v) && httpsAddress(v, true)) out[name] = { type, value: httpsAddress(v, true)! };
+    else if (type === "text" && typeof v === "string" && cleanText(v)) out[name] = { type, value: cleanText(v) };
+    if (out[name] && own.has(name)) out[name].own = true;
+  }
+  return out;
+}
 export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowEmail, pass: string): Promise<{ status: SendResult["status"] | "duplicate"; reason?: string }> {
   const db = await database(env);
   const row = await approvalRow(env, run.approvalId);
@@ -1158,7 +1204,7 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
       await logOnce(env, run.plugin, r.why === "stale" ? "flow.list_stale" : "flow.list_empty", `A flow email went without the items of the list ${listRef(l)}: ${why}. The rest of the email went as approved.`, { item: run.itemId, approvalId: row.id, list: listRef(l), day: new Date().toISOString().slice(0, 10) });
     }
   }
-  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields }, lists);
+  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields }, lists, runEventValues(row.flow, ev));
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all<{ id: string; version: number; name: string }>()).results;
   const sendId = crypto.randomUUID();
   const ins = await db

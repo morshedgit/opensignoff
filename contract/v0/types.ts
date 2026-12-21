@@ -468,6 +468,11 @@ export interface TriggerCatalogueEntry {
   // stands for any name (form.sent's answers, all text). Absent when the
   // event carries none.
   readonly data?: Readonly<Record<string, EventValueType>>;
+  // Added since 0.7 (issue #460): the values of `data` the emitting plugin
+  // makes itself (its manifest's events.emits[].ownValues), not typed by
+  // whoever caused the event. Absent when it names none; never on a core
+  // event (form.sent's answers are always the visitor's).
+  readonly ownValues?: readonly string[];
 }
 // Issue #416: the type of a value an event carries in its payload's `data`:
 // text, a web address (http or https only), or a number.
