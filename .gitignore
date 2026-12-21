@@ -17,3 +17,6 @@ cookies.txt
 *.cookies
 # The catalog as data for the Worker, written by scripts/catalog.ts (issue #343)
 worker/kernel/catalog-data.ts
+
+# The owner's local notes (CLAUDE.md, "Read first")
+notes.local.md
