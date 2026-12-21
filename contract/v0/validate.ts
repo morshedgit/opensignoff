@@ -140,6 +140,8 @@ export const credentialHeaderForbidden = (header: string): boolean => {
   const h = header.toLowerCase();
   return FORBIDDEN_CREDENTIAL_HEADERS.includes(h) || FORBIDDEN_CREDENTIAL_HEADER_PREFIXES.some((p) => h.startsWith(p));
 };
+export type ListFieldType = "text" | "url" | "image";
+export type ListProviderDecl = { name: string; title: string; fields: { name: string; type: ListFieldType }[]; max: number; action: string };
 export type Manifest = {
   contractVersion: string;
   name: string;
@@ -152,6 +154,11 @@ export type Manifest = {
   // outside at /_os/h/<name>/..., and whether an Owner may allow calls
   // without a key.
   inbound?: InboundDecl;
+  // Issue #436 (added since 0.7): lists the plugin provides for flow emails'
+  // {{#list.<plugin>.<name>}} sections. The kernel calls `action` (a query)
+  // with {} when an email goes, checks what it gives against `fields` and
+  // `max`, and caches it.
+  lists?: ListProviderDecl[];
   // Issue #366 (added since 0.7): how a backup destination names its
   // place, shown on Settings, Backups.
   backup?: BackupDecl;
@@ -1032,6 +1039,23 @@ function checkManifest(m: Manifest, add: Add): void {
     if (!m.actions.some((a) => a.name === named)) add("manifest.inbound", F, "/inbound/action", `"${named}" is not one of the plugin's actions`);
     (m.workflows ?? []).forEach((w, i) => w.steps.forEach((s, j) => "call" in s && s.call === named && add("manifest.inbound", F, `/workflows/${i}/steps/${j}/call`, `"${named}" answers only calls from outside (inbound.action), so a workflow cannot call it`)));
   } else if (scopes.has("inbound.receive")) add("manifest.inbound", F, "/scopes", `inbound.receive needs inbound: { action } naming the action that answers calls from outside`);
+
+  // Issue #436: a list provider's action is one of its own queries, not
+  // the inbound action; list names and each list's field names are unique.
+  const listNames = new Set<string>();
+  (m.lists ?? []).forEach((l, i) => {
+    if (listNames.has(l.name)) add("manifest.list", F, `/lists/${i}/name`, `two lists are named ${l.name}`);
+    listNames.add(l.name);
+    const a = m.actions.find((x) => x.name === l.action);
+    if (!a) add("manifest.list", F, `/lists/${i}/action`, `"${l.action}" is not one of the plugin's actions`);
+    else if (a.kind !== "query") add("manifest.list", F, `/lists/${i}/action`, `"${l.action}" must be a query: the kernel calls it whenever a flow email with this list goes`);
+    if (m.inbound?.action === l.action) add("manifest.list", F, `/lists/${i}/action`, `"${l.action}" answers only calls from outside (inbound.action)`);
+    const fields = new Set<string>();
+    l.fields.forEach((f, j) => {
+      if (fields.has(f.name)) add("manifest.list", F, `/lists/${i}/fields/${j}/name`, `two fields of list ${l.name} are named ${f.name}`);
+      fields.add(f.name);
+    });
+  });
 
   // Names are unique within their list.
   const unique = (list: { name?: string; type?: string }[] | undefined, path: string, key: "name" | "type") => {

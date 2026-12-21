@@ -1,0 +1,48 @@
+{
+  "contractVersion": "0.7",
+  "pages": [
+    {
+      "id": "feed",
+      "title": "Feed",
+      "settings": true,
+      "components": [
+        {
+          "type": "Form",
+          "id": "feed-form",
+          "title": "Your website's feed",
+          "action": "setFeed",
+          "submitLabel": "Save the feed",
+          "fields": [
+            {
+              "name": "url",
+              "label": "Feed address",
+              "input": "text",
+              "required": true,
+              "placeholder": "https://example.com/feed.xml"
+            }
+          ]
+        },
+        {
+          "type": "DataTable",
+          "id": "posts-now",
+          "source": "previewPosts",
+          "pageSize": 10,
+          "columns": [
+            {
+              "field": "title",
+              "label": "Title"
+            },
+            {
+              "field": "url",
+              "label": "Link"
+            },
+            {
+              "field": "image",
+              "label": "Image"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

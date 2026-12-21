@@ -23,7 +23,7 @@ import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
 import { matchers, namesContact, prefilterTerms, scrubStored, scrubText, type Needles } from "./scrub.ts";
-import { endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
+import { endListApprovals, endUndeclaredApprovals, listApprovalsEndedBy, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
@@ -765,7 +765,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, ...(r.listsPreview ? { listsPreview: r.listsPreview } : {}), trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
     }
     // Issue #350: an item that hands out links to files: the item, the
     // fields its kind lists, and each file at the version the ask froze.
@@ -804,6 +804,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // Issue #349: the plugins it works with, and whether each is
         // installed, read now (so the digest changes if that does).
         ...(a.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)) } : {}),
+        // Issue #436: the lists it provides other plugins' emails.
+        ...listsOf(a.plugin, nextManifest(req.bundle)),
       };
     case UNINSTALL_SCOPE:
       return uninstallPayload(env, a);
@@ -827,6 +829,11 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // Issue #349: the plugins the new version works with, and what the
         // installed plugins that use this one lose with it, read now.
         ...(a.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)), usesLosses: await updateLosses(env, installed ? nextManifest(installed.bundle) : null, nextManifest(req.bundle)) } : {}),
+        // Issue #436: the lists it provides, and the flows (read now) whose
+        // approval the new version would end because a list they show
+        // changes or goes.
+        ...listsOf(a.plugin, nextManifest(req.bundle)),
+        ...(a.state === "pending" ? await listEndsOf(env, a.plugin, nextManifest(req.bundle)) : {}),
       };
     }
     // The page exactly as it will be served, and whether it replaces the page
@@ -908,6 +915,8 @@ const PERFORMERS: Record<string, Performer> = {
     const result = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
     // Issue #244: a kind dropped, or no longer approvable, ends its approvals.
     await endUndeclaredApprovals(env, a.plugin);
+    // Issue #436: a list it provides that changed ends the flows showing it.
+    await endListApprovals(env, a.plugin);
     // Issue #351: other web addresses, or no backup.destination, end its
     // approval as the backup destination.
     await reviewDestination(env, a.plugin).catch((err) => console.error(`could not review the backup destination: ${errorMessage(err)}`));
@@ -1080,4 +1089,18 @@ async function performApproved(env: KernelEnv, approval: Approval, by: { userId:
   const done = await queue.setResult(id, result);
   await signalTicket(env, id);
   return done;
+}
+
+// Issue #436: a plugin's declared lists, as the install and update cards
+// name them.
+function providedLists(plugin: string, m: Manifest | null): { list: string; title: string; fields: { name: string; type: string }[] }[] {
+  return (m?.lists ?? []).map((l) => ({ list: `${plugin}.${l.name}`, title: l.title, fields: l.fields.map((f) => ({ name: f.name, type: f.type })) }));
+}
+const listsOf = (plugin: string, m: Manifest | null) => {
+  const l = providedLists(plugin, m);
+  return l.length ? { providedLists: l } : {};
+};
+async function listEndsOf(env: KernelEnv, plugin: string, m: Manifest | null) {
+  const e = await listApprovalsEndedBy(env, plugin, m);
+  return e.length ? { listEnds: e } : {};
 }

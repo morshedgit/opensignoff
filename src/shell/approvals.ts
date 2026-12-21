@@ -55,7 +55,7 @@ import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from ".
 import { hiddenChars, reveal } from "./visible.ts";
 import { usedByChanges } from "./uses-words.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
-import { exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { exitWords, flowLimits, flowProblems, listSections, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 
 // How many tickets the list shows at first, and at most (Show more).
@@ -760,6 +760,11 @@ export function payloadProblems(p: ApprovalPayload): string[] {
         if (!isObj(f) || flowProblems(f.flow, { frozen: true }).length > 0) out.push("The flow it runs is not in a known shape.");
         else if (p.on === null) out.push("A flow without a trigger is not known.");
         else if (flowLimits(f.flow as FrozenFlowSteps)?.maxEmails !== f.maxEmails) out.push("The most emails one person can get does not match the flow.");
+        // Issue #436: a flow with lists shows each provider and its preview.
+        else {
+          const lp = listsProblem(f, p.listsPreview);
+          if (lp) out.push(lp);
+        }
       }
       return out;
     }
@@ -838,6 +843,9 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       // Issue #349: read while the ticket waits.
       if (p.worksWith !== undefined && !isWorksWith(p.worksWith)) out.push("Which plugins it works with is not known.");
       if (p.kind === "plugin_upgrade" && p.usesLosses !== undefined && !isLosses(p.usesLosses)) out.push("What the update takes from the plugins that use it is not known.");
+      // Issue #436.
+      if (p.providedLists !== undefined && !isProvidedLists(p.providedLists)) out.push("The lists it provides are not in a known shape.");
+      if (p.kind === "plugin_upgrade" && p.listEnds !== undefined && !isListEnds(p.listEnds)) out.push("Which automations the update ends is not known.");
       return out;
     }
     case "plugin_uninstall": {
@@ -845,6 +853,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.livePages) || !p.livePages.every(isStr) || typeof p.pendingTickets !== "number" || typeof p.runningWorkflows !== "number" || !Array.isArray(p.credentials) || !p.credentials.every(isStr)) {
         return ["What the uninstall would stop is not known."];
       }
+      if ((p as { listEnds?: unknown }).listEnds !== undefined && !isListEnds((p as { listEnds?: unknown }).listEnds)) return ["Which automations the uninstall ends is not known."];
       if (p.usedBy !== undefined && !isUsedBy(p.usedBy)) return ["Which installed plugins use it is not known."];
       if (p.sameVersion !== true) return [`The installed version changed after this uninstall was asked for (installed now: ${one(p.installedVersion ?? "none")}). Reject it and ask again.`];
       return [];
@@ -943,6 +952,34 @@ const pluginNamed = (plugin: string, displayName: string | null): Child[] => (di
 // The install and update cards' "Works with": each plugin it uses, whether
 // it is installed and whether it is required. A required one that is not
 // installed is said plainly; the install is still allowed.
+// Issue #436: the lists a plugin provides other plugins' emails, and on an
+// update the automations whose approval it ends because a list they show
+// changes or goes.
+type ProvidedList = { list: string; title: string; fields: { name: string; type: string }[] };
+const isProvidedLists = (v: unknown): v is ProvidedList[] => Array.isArray(v) && v.every((l) => isObj(l) && isStr(l.list) && isStr(l.title) && Array.isArray(l.fields) && l.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.type)));
+type ListEnd = { approvalId: string; plugin: string; list: string };
+const isListEnds = (v: unknown): v is ListEnd[] => Array.isArray(v) && v.every((x) => isObj(x) && isStr(x.approvalId) && isStr(x.plugin) && isStr(x.list));
+export function providedListsView(lists: unknown, ends: unknown, what: "update" | "uninstall" = "update"): VNode | null {
+  const ls = isProvidedLists(lists) ? lists : [];
+  const es = isListEnds(ends) ? ends : [];
+  if (!ls.length && !es.length) return null;
+  return h(
+    "div",
+    { class: "provided-lists", id: "provided-lists" },
+    ls.map((l) =>
+      h("p", { class: "notice" }, "Its list ", h("strong", {}, one(l.title)), " (", h("code", {}, one(l.list)), `; ${l.fields.map((f) => `${f.name} (${f.type})`).join(", ")}) can appear in other plugins' automation emails, each approved on its own.`),
+    ),
+    es.length
+      ? h(
+          "div",
+          { class: "notice", id: "list-ends" },
+          h("p", {}, `This ${what} ends ${count(es.length, "automation approval")}, because a list ${es.length === 1 ? "it shows" : "they show"} changes or goes; each needs a new sign-off:`),
+          h("ul", {}, es.map((e) => h("li", {}, "plugin ", one(e.plugin), ", list ", h("code", {}, one(e.list)), " (approval ", h("code", {}, e.approvalId), ")"))),
+        )
+      : null,
+  );
+}
+
 export function worksWithView(list: readonly WorksWithEntry[]): VNode | null {
   if (!list.length) return null;
   const missing = list.filter((u) => u.required && !u.installed);
@@ -1105,7 +1142,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       );
     case "plugin_install": {
       const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
-      const view = isObj(p.keptData) || works ? h("div", {}, isObj(p.keptData) ? keptDataView(p.keptData) : null, works, bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
+      const lists = providedListsView(p.providedLists, undefined);
+      const view = isObj(p.keptData) || works || lists ? h("div", {}, isObj(p.keptData) ? keptDataView(p.keptData) : null, works, lists, bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
       return isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), view) : view;
     }
     case "plugin_uninstall":
@@ -1120,7 +1158,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       // Issue #349: what the plugins that use it lose, then what it uses.
       const losses = isLosses(p.usesLosses) ? usesLossesView(p.usesLosses) : null;
       const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
-      const files = losses || works ? h("div", {}, losses, works, bundle) : bundle;
+      const lists = providedListsView(p.providedLists, p.listEnds);
+      const files = losses || works || lists ? h("div", {}, losses, works, lists, bundle) : bundle;
       const view = isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), files) : files;
       if (!s || s.stay + s.end === 0) return view;
       return h(
@@ -1171,11 +1210,92 @@ function senderLine(s: Record<string, unknown>): string {
 // ids, subjects, tags and values are the plugin's), every email in full (the
 // subject, the text, and the HTML in a sealed frame), and when a person's run
 // stops. payloadProblems has checked its shape.
-function flowView(approvalId: string, flow: FrozenFlowSteps): VNode {
+type FrozenListView = { plugin: string; name: string; title: string; fields: { name: string; type: string }[]; max: number; action: string; count: number };
+const frozenListsShape = (v: unknown): v is FrozenListView[] =>
+  Array.isArray(v) &&
+  v.every((l) => isObj(l) && isStr(l.plugin) && isStr(l.name) && isStr(l.title) && isStr(l.action) && typeof l.max === "number" && typeof l.count === "number" && Array.isArray(l.fields) && l.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.type)));
+const listsPreviewShape = (v: unknown, refs: readonly string[]): v is Record<string, { items: Record<string, string>[]; readAt: string; scopes: string[] }> =>
+  isObj(v) &&
+  refs.every((r) => isObj(v[r]) && isStr(v[r].readAt) && Array.isArray(v[r].scopes) && (v[r].scopes as unknown[]).every(isStr) && Array.isArray(v[r].items) && (v[r].items as unknown[]).every((x) => isObj(x) && Object.values(x).every(isStr)));
+// Whether a flow card's lists are as the app can show them: each list the
+// flow names frozen with its provider, and a preview of each.
+function listsProblem(f: Record<string, unknown>, preview: unknown): string | null {
+  const flow = f.flow as FrozenFlowSteps;
+  const named = Object.keys(flow.lists ?? {});
+  if (!named.length && f.lists === undefined) return null;
+  if (!frozenListsShape(f.lists) || f.lists.map((l) => `${l.plugin}.${l.name}`).sort().join() !== [...named].sort().join()) return "The lists its emails show are not in a known shape.";
+  if (!listsPreviewShape(preview, named)) return "The preview of the lists its emails show is not in a known shape.";
+  return null;
+}
+
+// Issue #436: the lists the flow's emails show: for each, the plugin that
+// provides it, its fields, how many items, the markup of one item in each
+// email that shows it (the layout), and the items it gave at the ask, which
+// the previews below are filled with. The rule is what is approved; the
+// items are read when each email goes.
+function listsView(approvalId: string, flow: FrozenFlowSteps, lists: unknown, preview: unknown): VNode | null {
+  if (!frozenListsShape(lists) || !lists.length) return null;
+  const shown = isObj(preview) ? preview : {};
+  return h(
+    "div",
+    { class: "flow-lists", id: `flow-lists-${approvalId}` },
+    h("h4", {}, "Lists filled in when each email goes"),
+    h(
+      "p",
+      { class: "notice" },
+      "Some emails below show a list another part of opensignoff fills in when each email goes. You approve the rule: which plugin provides it, how many items and the layout. New items go out without a new sign-off. This approval holds across updates of the providing plugin that keep the list as declared here; changing the provider, the count or the layout, or an update that changes the list, needs a new approval. Text is shown as plain text, with any web address in it removed, and links and images are only https addresses.",
+    ),
+    lists.map((l) => {
+      const ref = `${l.plugin}.${l.name}`;
+      const p = isObj(shown[ref]) ? (shown[ref] as { items?: unknown; readAt?: unknown }) : {};
+      const items = Array.isArray(p.items) ? (p.items as Record<string, string>[]) : [];
+      const scopes = Array.isArray((p as { scopes?: unknown }).scopes) ? ((p as { scopes: unknown[] }).scopes.filter(isStr) as string[]) : [];
+      const layouts = flow.steps.flatMap((s) =>
+        "send" in s
+          ? (["html", "text"] as const).flatMap((part) => {
+              const parts = listSections(s.send[part]);
+              return typeof parts === "string" ? [] : parts.flatMap((x) => (typeof x !== "string" && x.list === ref ? [{ step: s.id, part, markup: x.inner }] : []));
+            })
+          : [],
+      );
+      return h(
+        "div",
+        { class: "flow-list", id: `flow-list-${approvalId}-${ref}` },
+        h(
+          "dl",
+          { class: "meta" },
+          h("dt", {}, "List"),
+          h("dd", {}, one(l.title), " (", h("code", {}, one(ref)), ")"),
+          h("dt", {}, "Provided by"),
+          h("dd", {}, "plugin ", one(l.plugin)),
+          h("dt", {}, "What that plugin may do"),
+          h("dd", {}, scopes.length ? scopes.map((x, i) => [i ? ", " : "", h("code", {}, x)]) : "nothing beyond its own data (no scopes)"),
+          h("dt", {}, "Fields"),
+          h("dd", {}, l.fields.map((f) => `${f.name} (${f.type === "text" ? "text" : f.type === "url" ? "an https link" : "an https image"})`).join(", ")),
+          h("dt", {}, "How many"),
+          h("dd", {}, `at most ${count(l.count, "item")}`),
+        ),
+        byPlugin(
+          "the layout",
+          h("div", {}, layouts.map((x) => h("div", {}, h("p", {}, `Each item at step ${one(x.step)} (${x.part === "html" ? "HTML" : "plain text"}):`), pre(x.markup)))),
+        ),
+        h(
+          "div",
+          {},
+          h("p", {}, items.length ? `Today's items, as plugin ${one(l.plugin)} gave them when this was asked for${isStr(p.readAt) ? ` (${p.readAt})` : ""}:` : "The list gave no items when this was asked for, so its section is empty for now."),
+          items.length ? h("ol", {}, items.map((x) => h("li", {}, l.fields.map((f) => [h("strong", {}, `${f.name}: `), f.type === "text" ? one(x[f.name] ?? "") : h("code", {}, one(x[f.name] ?? "")), " "])))) : null,
+        ),
+      );
+    }),
+  );
+}
+
+function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown): VNode {
   return h(
     "div",
     { class: "flow", id: `flow-${approvalId}` },
     h("h4", {}, `The flow, step by step (${count(flow.steps.length, "step")})`),
+    listsView(approvalId, flow, lists, listsPreview),
     byPlugin(
       "the step names and every email",
       h(
@@ -1408,7 +1528,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
-    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps) : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview) : null,
     filesView(approvalId, p.files),
   );
   const warnings = h(
@@ -1678,6 +1798,8 @@ function uninstallView(p: Extract<ApprovalPayload, { kind: "plugin_uninstall" }>
     // Issue #349: the plugins that use it, first, so a required one is read
     // before the decision.
     isUsedBy(p.usedBy) ? usedByView(p.usedBy) : null,
+    // Issue #436: the automations whose emails show a list it provides.
+    providedListsView(undefined, (p as { listEnds?: unknown }).listEnds, "uninstall"),
     h("p", {}, "If you approve, opensignoff uninstalls this plugin:"),
     h(
       "ul",

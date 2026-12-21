@@ -1,0 +1,92 @@
+{
+  "contractVersion": "0.7",
+  "name": "latest-posts",
+  "displayName": "Latest Posts",
+  "version": "1.0.0",
+  "description": "The newest posts of your website's feed (RSS, Atom or JSON Feed), as a list automation emails can show: each post's title, link and image, read when each email goes.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [
+    "http.read"
+  ],
+  "http": {
+    "allowedHosts": [
+      "example.com",
+      "www.example.com"
+    ]
+  },
+  "lists": [
+    {
+      "name": "posts",
+      "title": "Latest posts",
+      "fields": [
+        { "name": "title", "type": "text" },
+        { "name": "url", "type": "url" },
+        { "name": "image", "type": "image" }
+      ],
+      "max": 10,
+      "action": "posts"
+    }
+  ],
+  "actions": [
+    {
+      "name": "posts",
+      "kind": "query",
+      "title": "Latest posts",
+      "description": "The newest posts of the feed, at most 10, for automation emails: { items: [{ title, url, image }] }. Only links and images on the feed's own https address are kept.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "feedStatus",
+      "kind": "query",
+      "title": "Feed",
+      "description": "The feed address and how its last read went.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "previewPosts",
+      "kind": "query",
+      "title": "Posts now",
+      "description": "The posts the feed gives right now, as rows.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "setFeed",
+      "kind": "command",
+      "title": "Set the feed",
+      "description": "Set the https address of your website's feed (RSS, Atom or JSON Feed). Its host must be one of the plugin's allowed hosts.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 500
+          }
+        }
+      }
+    }
+  ]
+}

@@ -29,7 +29,8 @@
 // link tracking on (issue #309, engagement.ts), its links then go through
 // the kernel's click redirect; with open tracking on (issue #335), the HTML
 // part gets the kernel's open image.
-import { emailProblems, FLOW_FROZEN_MAX_BYTES, flowLimits, flowProblems, flowTexts, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { emailProblems, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
+import { declaredList, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
 import { effectiveScopes, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
@@ -199,9 +200,16 @@ export type ItemTicket = {
   // can send and wait; null for an item without one. The card shows every
   // email in full and each step in plain words.
   flow?: FrozenFlow | null;
+  // Issue #436: what each list the flow's emails show gave at the ask, by
+  // "<plugin>.<name>", so the card shows the emails filled with today's
+  // items. Only a preview: each email reads its lists when it goes.
+  // `scopes`: what the provider may do, as the card shows it.
+  listsPreview?: Record<string, { items: ListItem[]; readAt: string; scopes: string[] }>;
 };
 
-export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number };
+// Issue #436: `lists`, each list the flow's emails show as frozen at the
+// ask: its provider, its declaration and the count (lists.ts).
+export type FrozenFlow = { flow: FrozenFlowSteps; maxEmails: number; maxDays: number; lists?: FrozenList[] };
 
 // Issue #350: what a gate.share ticket stores. `share` are the files the
 // item's share fields named, each at the version current at the ask (also in
@@ -294,6 +302,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
   }
   // Issue #307: a flow is checked and frozen now; the card shows it whole.
   let flow: FrozenFlow | null = null;
+  let listsPreview: ItemTicket["listsPreview"] = undefined;
   if (ap.flow !== undefined) {
     const value = item.data[ap.flow];
     const scopes = effectiveScopes(m!.scopes);
@@ -337,6 +346,57 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     if (bytes > FLOW_FROZEN_MAX_BYTES) bad(`the flow in ${ap.flow} with its emails is ${Math.ceil(bytes / 1024)} KiB, over the ${FLOW_FROZEN_MAX_BYTES / 1024} KiB a flow may be with every email in it (each send step carries its template's copy). Use shorter emails or fewer send steps. Nothing was queued.`);
     const limits = flowLimits(frozen)!;
     flow = { flow: frozen, maxEmails: limits.maxEmails, maxDays: limits.maxDays };
+    // Issue #436: each list an email shows is named in the flow, provided by
+    // an installed plugin, and used with its declared fields; a text field
+    // never inside an HTML tag (only a checked https address goes in an
+    // attribute). The declaration and the count are frozen, and the
+    // provider is called now: the card shows the emails filled with what it
+    // gives.
+    const uses = new Map<string, { fields: Set<string>; places: ItemPlace[]; at: string }>();
+    frozen.steps.forEach((s, i) => {
+      if (!("send" in s)) return;
+      for (const [list, u] of listUses(s.send)) {
+        const all = uses.get(list) ?? uses.set(list, { fields: new Set(), places: [], at: `/steps/${i}/send` }).get(list)!;
+        u.fields.forEach((f) => all.fields.add(f));
+        all.places.push(...u.places);
+      }
+    });
+    const wrongLists: { path: string; message: string }[] = [];
+    const lists: FrozenList[] = [];
+    const scopesOf = new Map<string, string[]>();
+    for (const [list, u] of uses) if (!frozen.lists || !(list in frozen.lists)) wrongLists.push({ path: u.at, message: `its email shows the list ${list}, so the flow names it: lists: { "${list}": { count? } }` });
+    for (const [ref, want] of Object.entries(frozen.lists ?? {})) {
+      const at = `/lists/${ref}`;
+      const dot = ref.indexOf(".");
+      const provider = ref.slice(0, dot);
+      const pm = await plugins(env, provider).manifest();
+      scopesOf.set(provider, [...(pm?.scopes ?? [])]);
+      const decl = declaredList(pm, ref.slice(dot + 1));
+      if (!decl) {
+        wrongLists.push({ path: at, message: `no installed plugin provides the list ${ref} (plugin ${provider}, manifest lists)` });
+        continue;
+      }
+      const count = want.count ?? decl.max;
+      if (count > decl.max) wrongLists.push({ path: `${at}/count`, message: `the list ${ref} gives at most ${decl.max} items` });
+      const u = uses.get(ref);
+      for (const f of u?.fields ?? []) if (!decl.fields.some((x) => x.name === f)) wrongLists.push({ path: u!.at, message: `{{item.${f}}} is not a field of the list ${ref}; it has ${decl.fields.map((x) => x.name).join(", ")}` });
+      if (!u) wrongLists.push({ path: at, message: `the flow names the list ${ref}, but no email shows it; take it out of lists` });
+      for (const pl of u?.places ?? []) {
+        if (pl.where === "bad") wrongLists.push({ path: u!.at, message: `{{item.${pl.field}}} is ${pl.why}` });
+        else if (pl.where !== "text" && decl.fields.find((x) => x.name === pl.field)?.type === "text") wrongLists.push({ path: u!.at, message: `{{item.${pl.field}}} is text, so it cannot be the value of ${pl.where}; only a url or an image field can` });
+      }
+      lists.push({ ...declOf(decl), plugin: provider, count });
+    }
+    if (wrongLists.length) notValid(wrongLists);
+    if (lists.length) {
+      flow.lists = lists;
+      listsPreview = {};
+      for (const l of lists) {
+        const r = await listItems(env, l, { fresh: true });
+        if (r.items === null) bad(`the list ${listRef(l)} could not be read just now (${r.error ?? "its provider failed"}), so the card could not show its items. Nothing was queued.`);
+        listsPreview[listRef(l)] = { items: r.items!, readAt: new Date().toISOString(), scopes: scopesOf.get(l.plugin) ?? [] };
+      }
+    }
   }
   const texts = [...Object.values(item.data), ...(flow ? flowTexts(flow.flow) : [])];
   const hidden = hiddenFileRefProblem(texts);
@@ -360,6 +420,7 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
     // Issue #288: an image field's file counts as used, like an address.
     files: await filesUsed(env, [...texts, ...imagesOf(kind, item.data).map((i) => `${PUBLIC_FILE_PATH}${i.id}`)]),
     flow,
+    ...(listsPreview ? { listsPreview } : {}),
     trackClicks: (ap.purpose === "marketing" || settings.trackTransactional) && settings.trackClicks,
     trackOpens: (ap.purpose === "marketing" || settings.trackTransactional) && settings.trackOpens,
     trackTransactional: settings.trackTransactional,
@@ -789,6 +850,42 @@ export async function endUndeclaredApprovals(env: KernelEnv, plugin: string): Pr
   }
 }
 
+// Issue #436: the open flow approvals (any plugin's) whose emails show a
+// list `provider` provides, and that its version `next` would end (null:
+// uninstalled). For the update card.
+export async function listApprovalsEndedBy(env: KernelEnv, provider: string, next: Manifest | null): Promise<{ approvalId: string; plugin: string; list: string }[]> {
+  const db = await database(env);
+  const open = (await db.prepare("SELECT id, plugin, flow FROM item_approvals WHERE state IN ('pending', 'active') AND flow IS NOT NULL AND flow LIKE '%\"lists\"%' ORDER BY created_at").all<{ id: string; plugin: string; flow: string }>()).results;
+  const out: { approvalId: string; plugin: string; list: string }[] = [];
+  for (const a of open) {
+    const ended = ((JSON.parse(a.flow) as FrozenFlow).lists ?? []).find((l) => {
+      if (l.plugin !== provider) return false;
+      const d = declaredList(next, l.name);
+      return !d || !sameDecl(d, l);
+    });
+    if (ended) out.push({ approvalId: a.id, plugin: a.plugin, list: listRef(ended) });
+  }
+  return out;
+}
+
+// Issue #436: after a plugin's upgrade, rollback or uninstall, every open
+// flow approval (any plugin's) whose emails show a list it provided as
+// frozen, and no longer does, ends.
+export async function endListApprovals(env: KernelEnv, provider: string): Promise<void> {
+  const db = await database(env);
+  const open = (await db.prepare("SELECT id, flow FROM item_approvals WHERE state IN ('pending', 'active') AND flow IS NOT NULL AND flow LIKE '%\"lists\"%'").all<{ id: string; flow: string }>()).results;
+  for (const a of open) {
+    for (const l of (JSON.parse(a.flow) as FrozenFlow).lists ?? []) {
+      if (l.plugin !== provider) continue;
+      const why = await listChange(env, l);
+      if (why) {
+        await endApprovals(env, { id: a.id }, "withdrawn", why);
+        break;
+      }
+    }
+  }
+}
+
 // Where an item approval stands, for the card and the approval list.
 // Issue #350: `links`, how many links were given out under a share approval.
 export async function standingOf(env: KernelEnv, approvalId: string): Promise<{ state: ItemApprovalStatus["state"]; reason: string | null; sent: number; links: number } | null> {
@@ -1031,7 +1128,27 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
       for (const fn of names) if (vals[fn] !== undefined) fields[`${fp}.${fn}`] = vals[fn];
     }
   }
-  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields });
+  // Issue #436: the items of each list the email shows, from its provider
+  // now (or the short cache); a list with none leaves its section out.
+  const lists: Record<string, ListItem[]> = {};
+  const used = listUses(email);
+  for (const l of used.size && row.flow ? ((JSON.parse(row.flow) as FrozenFlow).lists ?? []) : []) {
+    if (!used.has(listRef(l))) continue;
+    const r = await listItems(env, l);
+    lists[listRef(l)] = r.items ?? [];
+    if (!lists[listRef(l)].length) {
+      const why =
+        r.why === "stale"
+          ? `the last items it gave are more than 7 days old and its provider failed now${r.error ? ` (${r.error})` : ""}`
+          : r.why === "busy"
+            ? "another email's call to its provider was still in flight and no items were kept yet"
+            : r.why === "failed"
+              ? `its provider failed and no items were kept from an earlier call${r.error ? ` (${r.error})` : ""}`
+              : "its provider gave none";
+      await logOnce(env, run.plugin, r.why === "stale" ? "flow.list_stale" : "flow.list_empty", `A flow email went without the items of the list ${listRef(l)}: ${why}. The rest of the email went as approved.`, { item: run.itemId, approvalId: row.id, list: listRef(l), day: new Date().toISOString().slice(0, 10) });
+    }
+  }
+  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields }, lists);
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all<{ id: string; version: number; name: string }>()).results;
   const sendId = crypto.randomUUID();
   const ins = await db
@@ -1096,6 +1213,14 @@ export async function approvalHolds(env: KernelEnv, approvalId: string): Promise
   if (!item || (await itemDigest(item)) !== row.digest) {
     await endApprovals(env, { id: row.id }, "changed", CHANGED);
     return { stop: CHANGED };
+  }
+  // Issue #436: each list the flow's emails show is still provided as frozen.
+  for (const l of row.flow ? ((JSON.parse(row.flow) as FrozenFlow).lists ?? []) : []) {
+    const why = await listChange(env, l);
+    if (why) {
+      await endApprovals(env, { id: row.id }, "withdrawn", why);
+      return { stop: why };
+    }
   }
   const business = JSON.parse(row.business) as Business;
   if (!sameBusiness(business, await businessNow(env))) return { stop: BUSINESS_CHANGED };

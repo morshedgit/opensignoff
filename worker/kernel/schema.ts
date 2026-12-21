@@ -1133,6 +1133,22 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0061_restore_removed",
     statements: [`ALTER TABLE backup_settings ADD COLUMN restore_removed_at TEXT`],
   },
+  {
+    // Issue #436: the last items a plugin's list gave (lists.ts), for the
+    // list sections of flow emails. A cache, one row per list and
+    // declaration: items and ok_at are the last call that worked (null
+    // before one did), tried_at the last call started, which one caller
+    // claims at a time.
+    name: "0062_list_cache",
+    statements: [
+      `CREATE TABLE list_cache (
+        key TEXT PRIMARY KEY,
+        items TEXT,
+        ok_at TEXT,
+        tried_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

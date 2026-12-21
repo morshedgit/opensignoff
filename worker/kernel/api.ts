@@ -70,6 +70,7 @@ import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
+import { withLists } from "../../contract/v0/flow.ts";
 import { oauth2Value } from "./oauth.ts";
 import {
   addProvider,
@@ -1374,7 +1375,10 @@ async function flowEmailFrame(c: C): Promise<Response> {
   if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.flow) return apiError(404, "approval.unknown", "No such approval.");
   const s = req.flow.flow.steps.find((x) => x.id === c.req.param("step"));
   if (!s || !("send" in s)) return apiError(404, "approval.unknown", "This flow has no email at that step.");
-  return new Response(s.send.html, {
+  // Issue #436: the list sections filled with the items each list gave at
+  // the ask; the other placeholders stay as written.
+  const preview = Object.fromEntries(Object.entries(req.listsPreview ?? {}).map(([k, v]) => [k, v.items]));
+  return new Response(withLists(s.send.html, preview, true), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",

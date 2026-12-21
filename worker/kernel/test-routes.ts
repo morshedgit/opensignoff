@@ -426,6 +426,18 @@ app.get("/flow-runs", async (c) => {
   const db = await database(c.env);
   return c.json({ runs: (await db.prepare("SELECT * FROM flow_runs WHERE item_id = ? ORDER BY started_at, id").bind(c.req.query("item") ?? "").all()).results });
 });
+// Issue #436: the cached items of every list made old (past the 10
+// minutes and the retry minute, so the next email calls the provider
+// again), older than the 7 days they are kept for (`stale`), or dropped
+// (as if no call ever worked).
+app.post("/list-cache/age", async (c) => {
+  const { drop, stale } = await c.req.json<{ drop?: boolean; stale?: boolean }>();
+  const db = await database(c.env);
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  if (drop) await db.prepare("DELETE FROM list_cache").run();
+  else await db.prepare("UPDATE list_cache SET ok_at = ?, tried_at = ? WHERE ok_at IS NOT NULL").bind(ago(stale ? 8 * 86_400_000 : 11 * 60_000), ago(2 * 60_000)).run();
+  return c.json({ ok: true });
+});
 // A running flow run as a lost one leaves it (issue #307): started long ago
 // and never settled, for the stale-run cleanup's test.
 app.post("/flow-runs/stale", async (c) => {

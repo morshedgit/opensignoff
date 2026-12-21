@@ -102,7 +102,7 @@ export type ApprovalPayload =
   // uninstalled plugin of the same name, and whether it restores it.
   // `worksWith` (issue #349): the plugins its manifest uses, read while the
   // ticket waits.
-  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; readonly worksWith?: readonly WorksWithEntry[] }
+  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; readonly worksWith?: readonly WorksWithEntry[]; readonly providedLists?: unknown }
   // Kernel uninstall (issue #166). The live facts (pages, waiting sign-offs,
   // runs, keys) are present only while the ticket waits.
   | {
@@ -135,6 +135,10 @@ export type ApprovalPayload =
       readonly catalog?: CatalogLabel;
       readonly worksWith?: readonly WorksWithEntry[];
       readonly usesLosses?: readonly UsesLossEntry[];
+      // Issue #436: the lists it provides, and the automation approvals the
+      // update ends.
+      readonly providedLists?: unknown;
+      readonly listEnds?: unknown;
     };
 
 // Issue #349: plugin dependencies, as the kernel reads them (worker/kernel/uses.ts).
@@ -189,7 +193,10 @@ export type EmailItemPayload = {
   // Issue #307: the item's flow as the ask froze it, with the most emails one
   // person can get and the most days it waits; null without one. The card
   // shows every email in full and each step in plain words.
-  readonly flow?: { readonly flow: unknown; readonly maxEmails: number; readonly maxDays: number } | null;
+  readonly flow?: { readonly flow: unknown; readonly maxEmails: number; readonly maxDays: number; readonly lists?: unknown } | null;
+  // Issue #436: what each list the flow's emails show gave at the ask (a
+  // preview), by "<plugin>.<name>".
+  readonly listsPreview?: unknown;
 };
 // A file a page or an item uses, as the ticket froze it.
 export type CardFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };

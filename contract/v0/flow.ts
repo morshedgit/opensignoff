@@ -36,6 +36,16 @@
 // and {{field.<plugin>.<name>}}, each with an optional fallback
 // ({{first_name|there}}); nothing else.
 //
+// Issue #436: the html and the text (never the subject) may also hold
+// sections, {{#list.<plugin>.<name>}} ... {{/list.<plugin>.<name>}}, each
+// repeated once per item of a list a plugin provides (manifest lists), with
+// {{item.<field>}} filled in (only inside a section). Sections follow one
+// another, never nested; at most LIST_SECTIONS_MAX in one part. The flow
+// names each list it uses and how many items it shows: `lists: {
+// "<plugin>.<name>": { count? } }`. The kernel reads the items when each
+// email goes; the approval covers the provider, the count and the markup,
+// not the items, so new data needs no new sign-off.
+//
 // At the ask the kernel reads each template and freezes its subject, html
 // and text into the step (send: { template, subject, html, text }): the
 // frozen flow is what the card shows and what runs, and editing a template
@@ -86,7 +96,11 @@ export type FlowStep<S = FlowTemplateRef> =
   | { id: string; end: true };
 export type FlowExit = { event: string; thisFlow?: boolean };
 export type FlowReentry = "active" | "once";
-export type Flow<S = FlowTemplateRef> = { steps: FlowStep<S>[]; exits?: FlowExit[]; reentry?: FlowReentry };
+// Issue #436: the lists a flow's emails show, by "<plugin>.<name>", each
+// with how many items (1 to 10, at most the list's max; its max when left
+// out).
+export type FlowLists = Record<string, { count?: number }>;
+export type Flow<S = FlowTemplateRef> = { steps: FlowStep<S>[]; exits?: FlowExit[]; reentry?: FlowReentry; lists?: FlowLists };
 export type FrozenFlowSteps = Flow<FrozenFlowEmail>;
 export type FlowLimits = { maxEmails: number; maxSteps: number; maxDays: number };
 export type FlowProblem = { path: string; message: string };
@@ -96,6 +110,15 @@ const EVENT_TYPE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 const FIELD = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39}$/;
 const CORE_FIELDS = new Set(["name", "email", "phone", "notes"]);
 const KINDS = ["send", "wait", "tag", "if", "loop", "end"] as const;
+export const LIST_ITEMS_MAX = 10;
+export const LIST_SECTIONS_MAX = 5;
+export const FLOW_LISTS_MAX = 5;
+// One item of a list as the kernel fills it: every declared field a string
+// it checked (worker/kernel/lists.ts).
+export type ListItem = Readonly<Record<string, string>>;
+export const LIST_REF = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39}$/;
+const SECTION_TAG = /\{\{\s*([#/])list\.([a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39})\s*\}\}/g;
+export const ITEM_FIELD = /\{\{\s*item\.([a-z][a-z0-9_]{0,39})\s*\}\}/g;
 export const PLACEHOLDER = /\{\{\s*(name|first_name|email|phone|field\.[a-z][a-z0-9-]{1,39}\.[a-z][a-z0-9_]{0,39})\s*(?:\|([^{}|]{0,40}))?\}\}/g;
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -124,7 +147,213 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
   if (typeof e.text !== "string" || e.text.trim() === "" || e.text.length > TEXT_MAX) bad(`${at}/text`, `the text is 1 to ${TEXT_MAX} characters`);
   for (const k of ["subject", "html", "text"] as const) {
     const t = e[k];
-    if (typeof t === "string" && t.replace(PLACEHOLDER, "").includes("{{")) bad(`${at}/${k}`, "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}");
+    if (typeof t !== "string") continue;
+    const parts = k === "subject" ? [t] : listSections(t);
+    if (typeof parts === "string") {
+      bad(`${at}/${k}`, parts);
+      continue;
+    }
+    const rest = parts.map((x) => (typeof x === "string" ? x : x.inner.replace(ITEM_FIELD, ""))).join("");
+    if (k === "html" && parts.some((x) => typeof x !== "string")) {
+      const unsafe = listHtmlProblem(t);
+      if (unsafe) bad(`${at}/${k}`, unsafe);
+    }
+    if (k === "html") for (const p of itemPlaces(t).filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{item.${p.field}}} is ${p.why}; a list's value may go only in text, or as the whole quoted value of an href or src attribute`);
+    if (rest.replace(PLACEHOLDER, "").includes("{{")) {
+      bad(
+        `${at}/${k}`,
+        k === "subject"
+          ? "placeholders in a subject may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}; list sections go in the html and the text only"
+          : "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, or {{field.<plugin>.<name>}}, each with an optional fallback such as {{first_name|there}}; and {{#list.<plugin>.<name>}} ... {{/list.<plugin>.<name>}} sections, inside which {{item.<field>}} is filled for each item",
+      );
+    }
+  }
+  return out;
+}
+
+// Issue #436: one part cut into its text and its list sections, in order.
+// A section has its list, its markup (the layout of one item) and where the
+// markup starts in the part. What is wrong, as a string.
+export type ListSection = { list: string; inner: string; at: number };
+export function listSections(t: string): (string | ListSection)[] | string {
+  const out: (string | ListSection)[] = [];
+  let open: { list: string; end: number } | null = null;
+  let last = 0;
+  let n = 0;
+  for (const m of t.matchAll(SECTION_TAG)) {
+    const at = m.index!;
+    if (m[1] === "#") {
+      if (open) return `{{#list.${m[2]}}} opens inside the section of list ${open.list}; sections follow one another, never nested`;
+      if (++n > LIST_SECTIONS_MAX) return `an email part may hold at most ${LIST_SECTIONS_MAX} list sections`;
+      out.push(t.slice(last, at));
+      open = { list: m[2], end: at + m[0].length };
+    } else {
+      if (!open) return `{{/list.${m[2]}}} closes a section that was not opened`;
+      if (open.list !== m[2]) return `{{/list.${m[2]}}} closes the section of list ${open.list}`;
+      out.push({ list: open.list, inner: t.slice(open.end, at), at: open.end });
+      open = null;
+    }
+    last = at + m[0].length;
+  }
+  if (open) return `the section of list ${open.list} is never closed with {{/list.${open.list}}}`;
+  out.push(t.slice(last));
+  return out;
+}
+
+// Issue #436: where each {{item.<field>}} sits in an email's html, from a
+// small scan of the whole part that knows tags, attribute names, quotes,
+// comments and the raw-text elements (script, style, textarea, title).
+// "text": in a text node; "href" or "src": the whole quoted value of that
+// attribute (only a url or an image field may go there, decided at the
+// ask); "bad": anywhere else (another attribute, an unquoted value, part of
+// a value, an attribute name, a comment, inside script or style, a
+// declaration), with why.
+export type ItemPlace = { field: string; at: number; where: "text" | "href" | "src" | "bad"; why?: string };
+const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
+export function itemPlaces(html: string): ItemPlace[] {
+  const items = [...html.matchAll(ITEM_FIELD)].map((m) => ({ field: m[1], at: m.index!, end: m.index! + m[0].length }));
+  if (!items.length) return [];
+  const out: ItemPlace[] = [];
+  const mark = (from: number, to: number, where: ItemPlace["where"], why?: string) => {
+    for (const it of items) if (it.at >= from && it.at < to) out.push({ field: it.field, at: it.at, where, ...(why ? { why } : {}) });
+  };
+  const n = html.length;
+  let i = 0;
+  let textFrom = 0;
+  while (i < n) {
+    if (html[i] !== "<") {
+      i++;
+      continue;
+    }
+    mark(textFrom, i, "text");
+    if (html.startsWith("<!--", i)) {
+      // As a browser reads it: "<!-->" and "<!--->" are empty comments, and
+      // a comment ends at the first "-->" or "--!>".
+      let to: number;
+      if (html.startsWith("<!-->", i)) to = i + 5;
+      else if (html.startsWith("<!--->", i)) to = i + 6;
+      else {
+        const ends = [html.indexOf("-->", i + 4), html.indexOf("--!>", i + 4)].filter((x) => x >= 0);
+        to = ends.length ? Math.min(...ends) + (html.startsWith("--!>", Math.min(...ends)) ? 4 : 3) : n;
+      }
+      mark(i, to, "bad", "inside an HTML comment");
+      i = textFrom = to;
+      continue;
+    }
+    if (html[i + 1] === "!" || html[i + 1] === "?") {
+      const close = html.indexOf(">", i);
+      const to = close < 0 ? n : close + 1;
+      mark(i, to, "bad", "inside an HTML declaration");
+      i = textFrom = to;
+      continue;
+    }
+    const tag = /^<(\/?)([a-zA-Z][^\s/>]*)/.exec(html.slice(i, i + 200));
+    if (!tag) {
+      // A "<" that opens no tag is text.
+      i++;
+      continue;
+    }
+    const closing = tag[1] === "/";
+    const name = tag[2].toLowerCase();
+    let j = i + tag[0].length;
+    mark(i, j, "bad", "in a tag name");
+    // The attributes, up to the tag's ">".
+    for (;;) {
+      while (j < n && /[\s/]/.test(html[j])) j++;
+      if (j >= n || html[j] === ">") break;
+      const a = j;
+      while (j < n && !/[\s/>=]/.test(html[j])) j++;
+      const attr = html.slice(a, j).toLowerCase();
+      mark(a, j, "bad", "in an attribute name");
+      let k = j;
+      while (k < n && /\s/.test(html[k])) k++;
+      if (html[k] !== "=") continue;
+      k++;
+      while (k < n && /\s/.test(html[k])) k++;
+      const q = html[k];
+      if (q === '"' || q === "'") {
+        const close = html.indexOf(q, k + 1);
+        const to = close < 0 ? n : close;
+        const whole = items.find((it) => it.at === k + 1 && it.end === to);
+        // href only on a and area, src only on img.
+        const linkAttr = (attr === "href" && (name === "a" || name === "area")) || (attr === "src" && name === "img");
+        if (whole && !closing && linkAttr) out.push({ field: whole.field, at: whole.at, where: attr as "href" | "src" });
+        else
+          mark(
+            k + 1,
+            to,
+            "bad",
+            linkAttr ? `in ${attr}, but not as its whole value` : attr === "href" || attr === "src" ? `in ${attr} of <${name}>; only <a href>, <area href> and <img src> may hold one` : `in the attribute ${attr || "(no name)"}; only a whole href or src value may hold one`,
+          );
+        j = close < 0 ? n : close + 1;
+      } else {
+        const a2 = k;
+        while (k < n && !/[\s>]/.test(html[k])) k++;
+        mark(a2, k, "bad", `in the unquoted value of ${attr || "an attribute"}`);
+        j = k;
+      }
+    }
+    i = textFrom = Math.min(n, j + 1);
+    if (!closing && RAW_TEXT.has(name)) {
+      // It ends only at "</name" followed by a space, "/" or ">".
+      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
+      const to = end ? i + end.index : n;
+      mark(i, to, "bad", `inside <${name}>`);
+      i = textFrom = to;
+    }
+  }
+  mark(textFrom, n, "text");
+  return out.sort((a, b) => a.at - b.at);
+}
+
+// The lists an email shows, and for each the item fields its sections use;
+// `places`: where each sits in the html (itemPlaces).
+// Issue #436: what makes an html part that shows a list unsafe to read the
+// way itemPlaces does, whatever the items: comment forms browsers read in
+// more than one way ("--!>", "<!-->", "<!--->"), or a raw-text element
+// (script, style, ...) that is never closed. A message, or null.
+export function listHtmlProblem(html: string): string | null {
+  if (/--!>|<!-->|<!--->/.test(html)) return 'an html part with a list section may not hold "--!>", "<!-->" or "<!--->"';
+  const lower = html.toLowerCase();
+  for (const m of html.matchAll(/<([a-zA-Z][^\s/>]*)/g)) {
+    const name = m[1].toLowerCase();
+    if (!RAW_TEXT.has(name)) continue;
+    const gt = html.indexOf(">", m.index!);
+    if (gt < 0 || !new RegExp(`</${name}(?=[\\s/>])`, "i").test(lower.slice(gt))) return `an html part with a list section must close every <${name}> with </${name}>`;
+  }
+  return null;
+}
+
+export function listUses(e: FlowEmail): Map<string, { fields: Set<string>; places: ItemPlace[] }> {
+  const out = new Map<string, { fields: Set<string>; places: ItemPlace[] }>();
+  const places = itemPlaces(e.html);
+  for (const k of ["html", "text"] as const) {
+    const parts = listSections(e[k]);
+    if (typeof parts === "string") continue;
+    for (const p of parts) {
+      if (typeof p === "string") continue;
+      const use = out.get(p.list) ?? out.set(p.list, { fields: new Set(), places: [] }).get(p.list)!;
+      for (const m of p.inner.matchAll(ITEM_FIELD)) {
+        use.fields.add(m[1]);
+        if (k === "html") {
+          const at = p.at + m.index!;
+          const place = places.find((x) => x.at === at);
+          if (place) use.places.push(place);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function listsProblems(v: unknown): FlowProblem[] {
+  if (!obj(v) || Object.keys(v).length < 1 || Object.keys(v).length > FLOW_LISTS_MAX) return [{ path: "/lists", message: `lists is { "<plugin>.<name>": { count? } }, 1 to ${FLOW_LISTS_MAX} lists` }];
+  const out: FlowProblem[] = [];
+  for (const [ref, c] of Object.entries(v)) {
+    const at = `/lists/${ref.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+    if (!LIST_REF.test(ref)) out.push({ path: at, message: "a list is named <plugin>.<name>" });
+    else if (!obj(c) || Object.keys(c).some((k) => k !== "count")) out.push({ path: at, message: "a list is { count? }" });
+    else if (c.count !== undefined && (!Number.isInteger(c.count) || (c.count as number) < 1 || (c.count as number) > LIST_ITEMS_MAX)) out.push({ path: `${at}/count`, message: `count is a whole number from 1 to ${LIST_ITEMS_MAX}, at most the list's max (its max when left out)` });
   }
   return out;
 }
@@ -141,7 +370,8 @@ export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: re
   const out: FlowProblem[] = [];
   const bad = (path: string, message: string) => out.push({ path, message });
   if (!obj(v)) return [{ path: "", message: "a flow is an object: { steps, exits? }" }];
-  for (const k of Object.keys(v)) if (k !== "steps" && k !== "exits" && k !== "reentry") bad(`/${k}`, `a flow has only steps, exits and reentry, not ${JSON.stringify(k).slice(0, 60)}`);
+  for (const k of Object.keys(v)) if (k !== "steps" && k !== "exits" && k !== "reentry" && k !== "lists") bad(`/${k}`, `a flow has only steps, exits, reentry and lists, not ${JSON.stringify(k).slice(0, 60)}`);
+  if (v.lists !== undefined) listsProblems(v.lists).forEach((p) => out.push(p));
   if (v.reentry !== undefined && v.reentry !== "active" && v.reentry !== "once") bad("/reentry", 'reentry must be "active" (default) or "once"');
   const steps = v.steps;
   if (!Array.isArray(steps) || steps.length === 0) return [...out, { path: "/steps", message: "a flow needs a list of steps" }];
@@ -177,7 +407,13 @@ export function flowProblems(v: unknown, o: { own?: { plugin: string; fields: re
         else {
           for (const k of Object.keys(e)) if (!keys.includes(k)) bad(`${at}/send/${k}`, o.frozen ? "a frozen send has only template, subject, html and text" : 'send has only template: { template: "<item id>" }; the email is that item\'s subject, html and text');
           if (typeof e.template !== "string" || !TEMPLATE_ID.test(e.template)) bad(`${at}/send/template`, "template is the id of one of the plugin's own items");
-          if (o.frozen) emailProblems(e, `${at}/send`).forEach((p) => out.push(p));
+          if (o.frozen) {
+            const wrong = emailProblems(e, `${at}/send`);
+            wrong.forEach((p) => out.push(p));
+            if (!wrong.length) {
+              for (const list of listUses(e as FlowEmail).keys()) if (!obj(v.lists) || !(list in v.lists)) bad(`${at}/send`, `this email shows the list ${list}, so the flow names it: lists: { "${list}": { count? } }`);
+            }
+          }
         }
         later(i, "next", s.next);
         break;
@@ -453,9 +689,15 @@ export function nameLike(s: string): boolean {
 // web address or a host name in it is left out everywhere, and the subject
 // takes a value only when it looks like a name (else its fallback, or
 // nothing).
+//
+// Issue #436: `lists` fill the list sections, each section's markup once per
+// item (a list without items: the section is left out). Each value goes in
+// once, HTML-escaped in the html, and nothing put in is read again: an item
+// "{{email}}" or a name "{{item.url}}" stays as written.
 export function renderFlowEmail(
   e: FlowEmail,
   contact: { name: string | null; email?: string | null; phone?: string | null; fields?: Readonly<Record<string, FlowValue>> },
+  lists: Readonly<Record<string, readonly ListItem[]>> = {},
 ): FlowEmail {
   const clean = (s: string | null | undefined) => (s ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 200);
   const typed = clean(contact.name).slice(0, 100);
@@ -475,5 +717,43 @@ export function renderFlowEmail(
       const v = (subject && raw && !nameLike(raw) ? "" : raw) || (fallback ?? "").trim();
       return esc ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v;
     });
-  return { subject: fill(e.subject, false, true), html: fill(e.html, true), text: fill(e.text, false) };
+  return { subject: fill(e.subject, false, true), html: withLists(e.html, lists, true, (t) => fill(t, true)), text: withLists(e.text, lists, false, (t) => fill(t, false)) };
+}
+
+export function inertText(v: string): string {
+  if (/(?:java|vb)script\s*:|data\s*:/i.test(v)) return "";
+  return v.replace(/^(\s*[a-z][a-z0-9+.-]*):(?=\S)/i, "$1 :").replace(/^(\s*)\/\//, "$1/ /");
+}
+
+const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+// One part with its list sections filled: `other` fills (or keeps) the text
+// around and between the item values, which go in as they are (escaped when
+// `esc`) and are never read again. The approval frame's preview keeps the
+// other placeholders.
+export function withLists(t: string, lists: Readonly<Record<string, readonly ListItem[]>>, esc: boolean, other: (t: string) => string = (x) => x): string {
+  const parts = listSections(t);
+  if (typeof parts === "string") return other(t);
+  // The html checked again where each value goes (the ask refused the
+  // rest): nothing outside text and a whole href or src value, and there
+  // only an https address.
+  const places = esc ? new Map(itemPlaces(t).map((p) => [p.at, p.where])) : null;
+  const one = (inner: string, from: number, item: ListItem) => {
+    let out = "";
+    let last = 0;
+    for (const m of inner.matchAll(ITEM_FIELD)) {
+      out += other(inner.slice(last, m.index));
+      let v = Object.hasOwn(item, m[1]) ? item[m[1]] : "";
+      const where = places?.get(from + m.index!);
+      if (places && where !== "text" && !(where && where !== "bad" && /^https:\/\/[^\s"'<>]+$/.test(v))) v = "";
+      // A value in text never works as an address, even if a scanner
+      // mistake put it in an attribute: no javascript:, vbscript: or data:
+      // anywhere, and a leading scheme or "//" broken.
+      if (places && where === "text") v = inertText(v);
+      out += esc ? escapeHtml(v) : v;
+      last = m.index! + m[0].length;
+    }
+    return out + other(inner.slice(last));
+  };
+  return parts.map((p) => (typeof p === "string" ? other(p) : (lists[p.list] ?? []).map((item) => one(p.inner, p.at, item)).join(""))).join("");
 }

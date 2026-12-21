@@ -145,6 +145,7 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
   form_counters: "rate counters",
   send_counters: "rate counters",
   inbound_answers: "a 24-hour cache of answers to repeated calls",
+  list_cache: "a short cache of the items plugins' lists gave for flow emails",
   previews: "throwaway previews",
   preview_loads: "throwaway previews",
   workflow_runs: "in-flight workflow state",

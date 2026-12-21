@@ -333,6 +333,9 @@ export default {
       if (!segment) throw new Error("Pick a segment first, then Prepare.");
       const e: Email = { subject: str(template.data.subject), html: str(template.data.html), text: str(template.data.text) };
       if (!e.subject || !e.html || !e.text) throw new Error("The template needs a subject, HTML and plain text.");
+      // Issue #436: only an automation fills a list section; a
+      // campaign would send its tags as written.
+      if (/\{\{\s*([#/]list\.|item\.)/.test(`${e.subject}${e.html}${e.text}`)) throw new Error("This template shows a list another plugin fills in ({{#list...}}), which only automations do. Pick a template without one for a campaign.");
       const all = await members(ctx, segment);
       if (all.length === 0) throw new Error(`"${str(segment.name)}" has no members right now.`);
       const ids = all.slice(0, MAX_RECIPIENTS);
