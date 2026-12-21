@@ -3,10 +3,14 @@
 // `astro build` on the command line so telemetry is off on every platform.
 //
 // First it regenerates contract/digest.ts (scripts/gen-contract-digest.ts),
-// so the shell embeds the digest of the contract/v0 it is built from.
+// so the shell embeds the digest of the contract/v0 it is built from, and
+// worker/kernel/contract-text.ts (scripts/gen-contract-text.ts), the contract
+// text the MCP get_contract tool serves.
 process.env.ASTRO_TELEMETRY_DISABLED = "1";
 const { writeDigestModule } = await import("./gen-contract-digest.ts");
 writeDigestModule();
+const { writeContractTextModule } = await import("./gen-contract-text.ts");
+writeContractTextModule();
 // The catalog as data for the Worker (scripts/catalog.ts, issue #343).
 const { writeCatalogModule } = await import("./catalog.ts");
 writeCatalogModule();
