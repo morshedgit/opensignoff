@@ -7,7 +7,8 @@
 // - GET/HEAD <page path>   the published page at exactly that path, or 404
 // - GET/HEAD /_os/m/<id>/v<n>/<name>  a file version an approved page or email uses
 // - GET/HEAD /_os/s/<token>  a signed link to a file of an approved share
-//                           item (share.ts), for 15 minutes
+//                           item (share.ts), for 15 minutes or its
+//                           approved lifetime, up to 30 days
 // - POST /_os/f<page path>  a visitor's post on that page (forms.ts)
 // - GET/POST /_os/u/<token>  the unsubscribe link (unsubscribe.ts)
 // - GET/HEAD /_os/c/<token>  a tracked link in an email (engagement.ts)

@@ -40,7 +40,7 @@
 // their outcome. It never shows a decision form, even for a ticket the user
 // could decide elsewhere; the kernel's decision route checks who may decide.
 import { bundleAppearance } from "./appearance-view.ts";
-import { ANY_TRIGGER_TEXT, CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { ANY_TRIGGER_TEXT, CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, shareMinutesProblem, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
 import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, InternalItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
@@ -811,6 +811,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (!Array.isArray(p.fields) || !p.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.title) && isStr(f.type))) out.push("The item's fields are not in a known shape.");
       const share = p.share as unknown;
       if (!Array.isArray(share) || share.length === 0 || filesProblem(share) || !share.every((f) => isObj(f) && Number.isInteger(f.version) && (f.version as number) > 0 && isStr(f.field) && isStr(f.fieldTitle))) out.push("The files it would share are not in a known shape.");
+      if (shareMinutesProblem(p.minutes)) out.push("How long each link works is not known.");
       return out;
     }
     // Issue #367: who is told, the email and the trigger, each in a shape
@@ -1620,8 +1621,8 @@ export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: 
   const lead = h(
     "div",
     { class: "payload share" },
-    h("p", { class: "notice", id: `share-text-${approvalId}` }, shareCardText(one(plugin))),
-    filesView(approvalId, share, true),
+    h("p", { class: "notice", id: `share-text-${approvalId}` }, shareCardText(one(plugin), p.minutes)),
+    filesView(approvalId, share, p.minutes),
     share.length
       ? h(
           "dl",

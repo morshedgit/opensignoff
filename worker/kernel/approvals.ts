@@ -776,9 +776,10 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     }
     // Issue #350: an item that hands out links to files: the item, the
     // fields its kind lists, and each file at the version the ask froze.
+    // Issue #461: and how long each link works, as the ask froze it.
     case SHARE_SCOPE: {
       const r = req as unknown as ShareTicket;
-      return { kind: "share_item", item: r.item, fields: r.fields, share: r.share };
+      return { kind: "share_item", item: r.item, fields: r.fields, share: r.share, minutes: r.minutes };
     }
     // Issue #367: an item that tells the team: who is told (every address
     // and role, and who holds each role as asked), the email as written, the

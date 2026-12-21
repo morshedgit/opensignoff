@@ -11,7 +11,7 @@ import { validateBundle } from "../contract/v0/validate.ts";
 import { approvalProblems, headline, shareItemParts } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { textContent } from "../src/shell/vdom.ts";
-import { signShare } from "../worker/kernel/share.ts";
+import { signShare, verifyShare } from "../worker/kernel/share.ts";
 import { startKernel, TEST_SECRETS, type Started } from "./harness.ts";
 import { api, bundle, setBusiness, type Session } from "./kit.ts";
 
@@ -27,8 +27,9 @@ let A: ReturnType<typeof api>;
 let owner: Session;
 
 // A neutral plugin: a "doc" kind with a file, an optional second file, and a
-// note on the card.
-function sharer(name: string, share: string[] = ["file", "extra"]): Bundle {
+// note on the card. `life` (issue #461): its approval.shareMinutes, and a
+// number field "life" on the kind.
+function sharer(name: string, share: string[] = ["file", "extra"], life?: number | string): Bundle {
   const b = bundle({ name, scopes: ["gate.share", "store.write"] });
   const m = JSON.parse(b["manifest.json"]);
   m.store = {
@@ -41,8 +42,9 @@ function sharer(name: string, share: string[] = ["file", "extra"]): Bundle {
           { name: "note", title: "Note", type: "text" },
           { name: "file", title: "File", type: "file", required: true },
           { name: "extra", title: "Extra", type: "image" },
+          { name: "life", title: "Link lifetime (minutes)", type: "number" },
         ],
-        approval: { card: { fields: ["note"] }, share },
+        approval: { card: { fields: ["note"] }, share, ...(life !== undefined ? { shareMinutes: life } : {}) },
       },
     ],
   };
@@ -123,6 +125,26 @@ describe("the contract", () => {
     has(withScopes(["gate.share", "store.write"], { share: ["file"], purpose: "marketing" }), /purpose/);
     has(withScopes(["gate.share", "store.write"], { share: [] }), /share/);
     has(withScopes(["gate.share", "store.write"], { share: ["file", "file"] }), /share/);
+  });
+
+  test("approval.shareMinutes (issue #461): 15 minutes to 30 days, or a number field, only with share", () => {
+    const errs = (life: unknown, approval: Record<string, unknown> = {}, scopes = ["gate.share", "store.write"]) => {
+      const b = sharer("share-life-check");
+      const m = JSON.parse(b["manifest.json"]);
+      m.scopes = scopes;
+      m.store.kinds[0].approval = { card: { fields: ["note"] }, share: ["file"], shareMinutes: life, ...approval };
+      return validateBundle({ ...b, "manifest.json": JSON.stringify(m) }).errors ?? [];
+    };
+    const refused = (e: unknown[]) => assert.ok(e.some((x) => /shareMinutes/.test(JSON.stringify(x))), JSON.stringify(e));
+    for (const ok of [15, 60, 10080, 43200, "life"]) assert.deepEqual(errs(ok), [], String(ok));
+    for (const no of [14, 0, -1, 43201, 15.5, "note", "nope"]) refused(errs(no));
+    // Only a share kind has links.
+    const b = sharer("share-life-send");
+    const m = JSON.parse(b["manifest.json"]);
+    m.scopes = ["gate.send", "store.write", "crm.contacts.read"];
+    m.store.kinds[0].fields.push({ name: "to", title: "To", type: "json" });
+    m.store.kinds[0].approval = { purpose: "transactional", card: { fields: ["note"] }, audience: "to", shareMinutes: 60 };
+    refused(validateBundle({ ...b, "manifest.json": JSON.stringify(m) }).errors ?? []);
   });
 });
 
@@ -377,5 +399,133 @@ describe("a share item", () => {
     } finally {
       await mcp.close();
     }
+  });
+});
+
+describe("how long links work (issue #461)", () => {
+  const LIFE = "share-life";
+  const HOUR = "share-hour";
+  const WEEK = 7 * 24 * 60;
+  before(async () => {
+    await install(sharer(LIFE, ["file"], "life"));
+    await install(sharer(HOUR, ["file"], 60));
+  });
+
+  test("a 7-day item: the card says it, the link works an hour on, a withdrawal stops it at once", async () => {
+    const pdfId = await uploaded(PDF, "week.pdf");
+    const id = await item(LIFE, { note: "In the email", file: pdfId, life: WEEK });
+    const approvalId = await ask(LIFE, id);
+    const c = await card(approvalId);
+    assert.equal(c.payload.minutes, WEEK);
+    assert.deepEqual(approvalProblems(c), []);
+    const lead = textContent(shareItemParts(approvalId, c.payload, LIFE).lead);
+    assert.match(lead, /Anyone with the link can download exactly the version shown here for 7 days after the link is made; the files do not become public/);
+    assert.match(lead, /only a link the plugin gives out opens one, for 7 days/);
+    // A card without a known lifetime offers no Approve.
+    assert.ok(approvalProblems({ ...c, payload: { ...c.payload, minutes: 43201 } }).length > 0);
+
+    // An Owner approves it through MCP, whose summary says the lifetime too.
+    const tok = await A.post("/mcp/tokens", { userId: owner.user.id, label: "share-approve", mayApprove: true }, owner);
+    assert.equal(tok.status, 201, JSON.stringify(tok.body));
+    const asked: string[] = [];
+    const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" }, capabilities: { elicitation: {} } } as never);
+    client.setRequestHandler("elicitation/create", async (req: { params: { message: string } }) => {
+      asked.push(req.params.message);
+      return { action: "accept", content: { approve: true } };
+    });
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${tok.body.token}` } } }));
+    try {
+      const r = await client.callTool({ name: "approve", arguments: { approvalId } });
+      assert.equal((r as { isError?: boolean }).isError, undefined, JSON.stringify(r));
+    } finally {
+      await client.close();
+    }
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], /for 7 days after the link is made/);
+    assert.match(asked[0], /- week\.pdf/);
+    assert.equal((await card(approvalId)).standing.state, "active");
+    const link = await stubOk(LIFE, "GATE", "shareLink", [id, pdfId]);
+    const left = Date.parse(link.expiresAt) - Date.now();
+    assert.ok(left > WEEK * 60_000 - 60_000 && left <= WEEK * 60_000 + 5000, String(left));
+    assert.equal((await pub(pathOf(link.url))).status, 200);
+    const token = pathOf(link.url).slice("/_os/s/".length);
+    // One hour on, the same link still holds.
+    const now = Math.floor(Date.now() / 1000);
+    assert.notEqual(await verifyShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, token, now + 3600), null);
+    // A link made an hour ago, as served now.
+    const madeAnHourAgo = await signShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, { approvalId, fileId: pdfId, version: 1, exp: now - 3600 + WEEK * 60 });
+    assert.equal((await pub(`/_os/s/${madeAnHourAgo}`)).status, 200);
+    // Past its 7 days: refused.
+    assert.equal(await verifyShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, token, now + WEEK * 60 + 120), null);
+    // Further ahead than this approval's lifetime: refused.
+    const tooLong = await signShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, { approvalId, fileId: pdfId, version: 1, exp: now + WEEK * 60 + 3600 });
+    assert.equal((await pub(`/_os/s/${tooLong}`)).status, 404);
+
+    const w = await A.post(`/approvals/${approvalId}/withdraw`, {}, owner);
+    assert.equal(w.status, 200, JSON.stringify(w.body));
+    assert.equal((await pub(pathOf(link.url))).status, 404);
+    assert.equal((await pub(`/_os/s/${madeAnHourAgo}`)).status, 404);
+  });
+
+  test("changing the lifetime ends the approval; out of range is refused at the ask", async () => {
+    const pdfId = await uploaded(PDF, "range.pdf");
+    const id = await item(LIFE, { note: "Range", file: pdfId, life: 120 });
+    const approvalId = await ask(LIFE, id);
+    await decide(approvalId, "approve");
+    const link = await stubOk(LIFE, "GATE", "shareLink", [id, pdfId]);
+    assert.equal((await pub(pathOf(link.url))).status, 200);
+    await item(LIFE, { note: "Range", file: pdfId, life: WEEK }, id);
+    assert.equal((await pub(pathOf(link.url))).status, 404);
+    assert.equal((await card(approvalId)).standing.state, "changed");
+
+    for (const life of [14, 43201, 15.5]) {
+      await item(LIFE, { note: "Range", file: pdfId, life }, id);
+      const r = await stub(LIFE, "GATE", "ask", [{ item: id }]);
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.match(r.error!, /from 15 to 43200 \(30 days\)/);
+    }
+    // 30 days exactly, and an empty field (15 minutes), are asked for.
+    await item(LIFE, { note: "Range", file: pdfId, life: 43200 }, id);
+    assert.equal((await card(await ask(LIFE, id))).payload.minutes, 43200);
+    await item(LIFE, { note: "Range, empty", file: pdfId, life: null }, id);
+    assert.equal((await card(await ask(LIFE, id))).payload.minutes, 15);
+  });
+
+  test("a fixed lifetime: every item's links work for it", async () => {
+    const pdfId = await uploaded(PDF, "hour.pdf");
+    const id = await item(HOUR, { note: "Fixed", file: pdfId, life: WEEK });
+    const approvalId = await ask(HOUR, id);
+    const c = await card(approvalId);
+    assert.equal(c.payload.minutes, 60);
+    assert.match(textContent(shareItemParts(approvalId, c.payload, HOUR).lead), /for 1 hour after the link is made/);
+    await decide(approvalId, "approve");
+    const link = await stubOk(HOUR, "GATE", "shareLink", [id, pdfId]);
+    const left = Date.parse(link.expiresAt) - Date.now();
+    assert.ok(left > 59 * 60_000 && left <= 60 * 60_000 + 5000, String(left));
+  });
+
+  test("an item without a lifetime: links still expire at 15 minutes, and a longer token is refused", async () => {
+    const pdfId = await uploaded(PDF, "short.pdf");
+    const id = await item(SHARER, { note: "Short", file: pdfId });
+    const approvalId = await ask(SHARER, id);
+    const c = await card(approvalId);
+    assert.equal(c.payload.minutes, 15);
+    assert.match(textContent(shareItemParts(approvalId, c.payload, SHARER).lead), /for 15 minutes after the link is made/);
+    await decide(approvalId, "approve");
+    const link = await stubOk(SHARER, "GATE", "shareLink", [id, pdfId]);
+    const left = Date.parse(link.expiresAt) - Date.now();
+    assert.ok(left > 14 * 60_000 && left <= 15 * 60_000 + 5000, String(left));
+    const now = Math.floor(Date.now() / 1000);
+    // Signed by the core, but for longer than this approval allows.
+    const week = await signShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, { approvalId, fileId: pdfId, version: 1, exp: now + WEEK * 60 });
+    assert.equal((await pub(`/_os/s/${week}`)).status, 404);
+    const hour = await signShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, { approvalId, fileId: pdfId, version: 1, exp: now + 3600 });
+    assert.equal((await pub(`/_os/s/${hour}`)).status, 404);
+    // Past 15 minutes the link is refused.
+    const token = pathOf(link.url).slice("/_os/s/".length);
+    assert.equal(await verifyShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, token, now + 16 * 60), null);
+    // No token is ever good for more than 30 days.
+    const far = await signShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, { approvalId, fileId: pdfId, version: 1, exp: now + 31 * 24 * 3600 });
+    assert.equal(await verifyShare({ VAULT_KEY: TEST_SECRETS.VAULT_KEY }, far, now), null);
   });
 });

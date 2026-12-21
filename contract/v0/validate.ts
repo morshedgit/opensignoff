@@ -250,14 +250,25 @@ export type StoreKindDecl = { name: string; title: string; plural: string; descr
 // out short-lived links to the files its `file` or `image` fields name
 // (GATE.shareLink, scope gate.share); such a kind takes no audience, on,
 // flow, sender, purpose or samples.
+// `shareMinutes` (added since 0.7, issue #461), only with `share`: how long
+// each link works, in minutes, from SHARE_MINUTES_MIN (15) to
+// SHARE_MINUTES_MAX (30 days). A number fixes it for every item; a string
+// names one of the kind's number fields, read and frozen when the item is
+// asked for (empty means 15). Without it, links work for 15 minutes.
 // `purpose: "internal"` (added since 0.7, issue #367): the kernel emails the
 // workspace's team, the addresses and roles the item's `team` json field
 // names, each time its trigger (`on`) fires, from the item's `subject` (text)
 // and `text` (longtext) fields; an Owner approves it, and the plugin sends
 // nothing under it. Such a kind takes no audience, flow, share or samples.
-export type ApprovalDecl = { purpose?: "marketing" | "transactional" | "internal"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[]; team?: string };
+export type ApprovalDecl = { purpose?: "marketing" | "transactional" | "internal"; card: { fields: string[]; samples?: string }; audience?: string; on?: TriggerDecl; flow?: string; sender?: string; share?: string[]; shareMinutes?: number | string; team?: string };
 export const SHARE_FIELD_TYPES: readonly StoreFieldType[] = ["file", "image"];
 export const SHARE_FIELDS_MAX = 10;
+// Issue #461: the bounds of a share link's lifetime, in minutes.
+export const SHARE_MINUTES_MIN = 15;
+export const SHARE_MINUTES_MAX = 30 * 24 * 60;
+// Why a lifetime is not one a share link may have, or null.
+export const shareMinutesProblem = (v: unknown): string | null =>
+  typeof v === "number" && Number.isInteger(v) && v >= SHARE_MINUTES_MIN && v <= SHARE_MINUTES_MAX ? null : `how long a link works is a whole number of minutes from ${SHARE_MINUTES_MIN} to ${SHARE_MINUTES_MAX} (30 days)`;
 // Issue #276: the event that fires an item's trigger and the json field
 // holding its filter (for form.sent: a page path, a list of paths, or "*").
 // Issue #308: any event of the trigger catalogue (triggerEntry, below).
@@ -1266,6 +1277,11 @@ function checkStore(m: Manifest, add: Add): void {
       ap.card.fields.forEach((f, j) => {
         if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
       });
+      // Issue #461: a fixed lifetime in range, or one of the kind's number fields.
+      if (typeof ap.shareMinutes === "number") {
+        const problem = shareMinutesProblem(ap.shareMinutes);
+        if (problem) bad(`${at}/shareMinutes`, problem);
+      } else if (ap.shareMinutes !== undefined && k.fields.find((f) => f.name === ap.shareMinutes)?.type !== "number") bad(`${at}/shareMinutes`, `shareMinutes must be a number of minutes or name one of ${k.name}'s number fields`);
       for (const part of ["purpose", "audience", "on", "flow", "sender", "team"] as const) {
         if (ap[part] !== undefined) bad(`${at}/${part}`, `a kind with approval.share hands out links to files and sends nothing, so it takes no ${part}`);
       }
@@ -1280,6 +1296,7 @@ function checkStore(m: Manifest, add: Add): void {
       });
     } else if (ap) {
       const at = `/kinds/${i}/approval`;
+      if (ap.shareMinutes !== undefined) bad(`${at}/shareMinutes`, "shareMinutes belongs to a kind with approval.share: how long its links work");
       if (!effectiveScopes(m.scopes).includes("gate.send")) add("manifest.scope-missing", "manifest.json", `/store${at}`, `a kind with approval requires the scope "gate.send"`);
       ap.card.fields.forEach((f, j) => {
         if (!names.has(f)) bad(`${at}/card/fields/${j}`, `${k.name} has no field "${f}"`);
@@ -1610,9 +1627,16 @@ const TRANSACTIONAL_OFF = "tracking on transactional email was off in Settings w
 
 // Issue #350: what approving a share item lets its plugin do, in the same
 // words on the app's card and in the MCP approve summary.
-export const SHARE_LINK_MINUTES = 15;
-export function shareCardText(plugin: string): string {
-  return `If you approve, plugin ${plugin} may give anyone a download link to these files, for example in its answer to someone who sends a form on your website. Each link works for ${SHARE_LINK_MINUTES} minutes and gives exactly the version shown here; the files do not become public. Changing the item or withdrawing this approval stops every link at once.`;
+// Issue #461: `minutes`, the lifetime the ask froze (15 without one).
+export const SHARE_LINK_MINUTES = SHARE_MINUTES_MIN;
+export function shareLifetimeText(minutes: number): string {
+  const n = (v: number, unit: string) => `${v} ${unit}${v === 1 ? "" : "s"}`;
+  if (minutes % 1440 === 0) return n(minutes / 1440, "day");
+  if (minutes % 60 === 0) return n(minutes / 60, "hour");
+  return n(minutes, "minute");
+}
+export function shareCardText(plugin: string, minutes: number = SHARE_LINK_MINUTES): string {
+  return `If you approve, plugin ${plugin} may give anyone a download link to these files, for example in its answer to someone who sends a form on your website or in an email. Anyone with the link can download exactly the version shown here for ${shareLifetimeText(minutes)} after the link is made; the files do not become public. Changing the item or withdrawing this approval stops every link at once.`;
 }
 export function linkTrackingText(trackClicks: boolean, purpose: unknown, trackTransactional?: unknown): string {
   const tx = purpose === "transactional";

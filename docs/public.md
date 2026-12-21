@@ -134,7 +134,7 @@ Refusals are plain text in the visitor's words ("This form has expired. Reload t
 | Method and path | Serves |
 |-----------------|--------|
 | `GET /_os/m/:fileId/:version/:name` | a file version an approved page or email uses (section 11) |
-| `GET /_os/s/:token` | a signed link to a file of an approved share item, for 15 minutes, with `cache-control: no-store` (section 11; docs/kernel.md section 33) |
+| `GET /_os/s/:token` | a signed link to a file of an approved share item, for 15 minutes or its approved lifetime (up to 30 days, issue #461), with `cache-control: no-store` (section 11; docs/kernel.md section 33) |
 | `POST /_os/f/*` | a visitor's post on the published page at the rest of the path |
 | `GET /_os/u/:token` | the unsubscribe page (changes nothing) |
 | `POST /_os/u/:token` | an unsubscribe, also the one-click `List-Unsubscribe-Post` target |
@@ -203,7 +203,7 @@ docs/deploy.md has the steps.
 
 A file of the workspace's store (docs/kernel.md section 25: uploaded by a person or imported by a plugin) is linked at `/_os/m/<id>/v<n>/<name>`, the address naming the version (issue #297). When a page or an email is sent for sign-off, the kernel finds the files it uses, pins each to its current version and sets their addresses to it, and the card shows them; the yes makes exactly those versions public on the business site, and they stay public: an email is read long after it is sent. The router serves a public file from R2 only under its own stored name, with `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox` and a one-day cache. Raster images (PNG, JPEG, GIF, WebP, AVIF) are shown inline; SVG, PDF and text files are downloads (`content-disposition: attachment`). A file version no approved page or email uses, another name, an address without a version, or another spelling is `404`. A newer version saved by an editor is not public until a new sign-off; the approved page keeps its address and bytes.
 
-A share link (issue #350, docs/kernel.md section 33) is not a public file: `/_os/s/<token>` serves one file version of an approved share item while the token is unexpired (15 minutes), its signature holds and the approval is still active, with `cache-control: no-store`, `referrer-policy: no-referrer` and the same type rules and headers; anything else is a plain `404`. Approving a share item puts nothing under `/_os/m/`.
+A share link (issue #350, docs/kernel.md section 33) is not a public file: `/_os/s/<token>` serves one file version of an approved share item while the token is unexpired (15 minutes, or the lifetime its approval froze, up to 30 days: issue #461), its signature holds and the approval is still active, with `cache-control: no-store`, `referrer-policy: no-referrer` and the same type rules and headers; anything else is a plain `404`. Approving a share item puts nothing under `/_os/m/`.
 
 ## 12. Verified and not verified
 
