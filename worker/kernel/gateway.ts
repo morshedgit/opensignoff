@@ -157,23 +157,25 @@ export function setCredentialHeader(headers: Headers, credential: string, header
 // latest-posts feed, at most 2 MiB of characters, is at most 6 MiB of
 // UTF-8), and small against a Worker's 128 MB while the bytes, the decoded
 // text and its copy to the plugin are held at once. An approved send keeps
-// the answer in its result, so it reads at most SEND_ANSWER_MAX_BYTES, under
-// a Durable Object's 2 MB row. HTTP.transfer reads at most TRANSFER_MAX_BYTES.
+// the answer in its result, stored as JSON in a Durable Object row of at
+// most 2 MB, where escaping can make a character six, so it reads at most
+// SEND_ANSWER_MAX_BYTES (256 KiB, at most 1.5 MiB as JSON). HTTP.transfer
+// reads at most TRANSFER_MAX_BYTES.
 export const GATEWAY_ANSWER_MAX_BYTES = 8 * 1024 * 1024;
-export const SEND_ANSWER_MAX_BYTES = 1024 * 1024;
+export const SEND_ANSWER_MAX_BYTES = 256 * 1024;
 
 // An answer over the limit: not read past it, the stream cancelled.
 export class AnswerTooLarge extends Error {
   readonly host: string;
   readonly max: number;
   constructor(host: string, max: number) {
-    super(`${host} answered with more than ${mib(max)}, which is more than the gateway reads`);
+    super(`${host} answered with more than ${sizeText(max)}, which is more than the gateway reads`);
     this.name = "AnswerTooLarge";
     this.host = host;
     this.max = max;
   }
 }
-const mib = (n: number) => (n >= 1024 * 1024 ? `${n / 1024 / 1024} MiB` : `${n} bytes`);
+export const sizeText = (n: number): string => (n >= 1024 * 1024 ? `${n / 1024 / 1024} MiB` : n >= 1024 ? `${n / 1024} KiB` : `${n} bytes`);
 
 // The answer's bytes, read only up to `max`: an over-limit Content-Length is
 // refused before reading, and a stream is cancelled at the first byte past

@@ -135,6 +135,9 @@ describe("where a list's value may go in the html (issue #436)", () => {
     assert.equal(inertText("data: text/html,x"), "");
     assert.equal(inertText("see data:,x"), "");
     assert.equal(inertText("data:;base64,eA=="), "");
+    assert.equal(inertText("\u0001data:text/html,x"), "", "a control character before it");
+    assert.equal(inertText("(data:text/html,x)"), "");
+    assert.equal(inertText("Metadata: text/plain"), "Metadata: text/plain");
     assert.equal(inertText("Update: new hours"), "Update: new hours");
     // Even placed in an href by a scanner mistake, the value is no link.
     const html = '{{#list.shop.events}}<p>{{item.title}}</p>{{/list.shop.events}}';
@@ -291,7 +294,7 @@ describe("what a provider gives, checked (issue #436)", () => {
       assert.deepEqual(checkItems({ items: [{ title: "x", url: bad }] }, DECL), [], `url ${JSON.stringify(bad).slice(0, 60)}`);
       assert.deepEqual(checkItems({ items: [{ title: "x", url: "https://example.com/a", image: bad }] }, DECL), [], `image ${JSON.stringify(bad).slice(0, 60)}`);
     }
-    for (const scripted of ["click javascript:alert(1)", "data:text/html,x", "VBScript: x", "see DATA:image/svg+xml;base64,PHN2Zz4=", "data:,x", "\tdata:;base64,eA=="]) assert.deepEqual(checkItems({ items: [{ title: scripted, url: "https://example.com/a" }] }, DECL), [], scripted);
+    for (const scripted of ["click javascript:alert(1)", "data:text/html,x", "VBScript: x", "see DATA:image/svg+xml;base64,PHN2Zz4=", "data:,x", "\tdata:;base64,eA==", "\u0001data:text/html,x"]) assert.deepEqual(checkItems({ items: [{ title: scripted, url: "https://example.com/a" }] }, DECL), [], scripted);
     // Issue #442: "data:" in prose is not an address; the item stays, also
     // through the fill.
     for (const prose of ["Big data: trends", "Metadata: what it is", "Data : the new oil"]) {

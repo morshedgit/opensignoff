@@ -725,9 +725,10 @@ export function renderFlowEmail(
 
 // Issue #442: a script address anywhere in a list's text: "javascript:" or
 // "vbscript:", or "data:" with a media type ("data:text/html,...") or none
-// ("data:,x", "data:;base64,..."), at the start or after a space. Prose
-// such as "Big data: trends" is not one.
-export const SCRIPT_ADDRESS = /(?:java|vb)script\s*:|(?:^|\s)data\s*:\s*(?:[a-z]+\/[\w.+-]+|[;,])/i;
+// ("data:,x", "data:;base64,..."), where a scheme can start (not after a
+// letter, a digit, "+", "." or "-", so a control character before it does
+// not hide it). Prose such as "Big data: trends" is not one.
+export const SCRIPT_ADDRESS = /(?:java|vb)script\s*:|(?<![a-z0-9+.-])data\s*:\s*(?:[a-z]+\/[\w.+-]+|[;,])/i;
 
 export function inertText(v: string): string {
   if (SCRIPT_ADDRESS.test(v)) return "";

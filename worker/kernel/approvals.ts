@@ -15,7 +15,7 @@ import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/v
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, testMode, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
-import { AnswerTooLarge, gatewayFetch, gatewayTimeoutMs, SEND_ANSWER_MAX_BYTES, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
+import { AnswerTooLarge, gatewayFetch, gatewayTimeoutMs, SEND_ANSWER_MAX_BYTES, sizeText, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
 import { bundleNamed, kindOfScope, lineOf, preloadUsers, shellLookups, shellPeople, withInstalled, type ApprovalLine, type ShellLookups } from "./approval-view.ts";
 export { shellLookups } from "./approval-view.ts";
@@ -962,7 +962,7 @@ const PERFORMERS: Record<string, Performer> = {
       // that it was not sent. Kernel text only: no upstream text, no secret.
       // Issue #442: an answer too large to keep. The request reached the
       // other side, so it is not called unsent.
-      if (err instanceof AnswerTooLarge) throw new PerformFailure(`${err.host} answered with more than ${err.max / 1024 / 1024} MiB, which is not kept. The request reached it, so check there before asking again.`);
+      if (err instanceof AnswerTooLarge) throw new PerformFailure(`${err.host} answered with more than ${sizeText(err.max)}, which is not kept. The request reached it, so check there before asking again.`);
       if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
         const host = (() => { try { return new URL(stored.url).host; } catch { return "the other service"; } })();
         throw new PerformFailure(`${host} did not answer within ${limit / 1000} seconds. The request may still have reached it, so check there before asking again.`);

@@ -166,6 +166,7 @@ test("gatewayFetch reads at most GATEWAY_ANSWER_MAX_BYTES of an answer and fails
     assert.ok(sentPastLimit < 32 * 1024 * 1024, `the rest of the answer was not read (${sentPastLimit} bytes sent)`);
     // A lower limit (an approved send's).
     await assert.rejects(get("/small", 3), /more than 3 bytes/);
+    await assert.rejects(get("/exact", 256 * 1024), /api\.example\.com answered with more than 256 KiB/);
     // HTTP.transfer's text answer has its own, larger limit.
     const t = await gatewayTransfer(env, "p", cfg, { url: "https://api.example.com/exact", method: "GET" });
     assert.equal(t.body!.text.length, GATEWAY_ANSWER_MAX_BYTES);

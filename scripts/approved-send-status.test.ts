@@ -25,6 +25,8 @@ const title = `An approved action of plugin ${name} did not go through`;
 
 before(async () => {
   target = createServer((req, res) => {
+    // Issue #442: an answer larger than an approved send keeps.
+    if (req.url === "/big") return void res.end("x".repeat(300 * 1024));
     const m = /^\/s(\d+)/.exec(req.url ?? "");
     const status = m ? Number(m[1]) : 200;
     res.statusCode = status;
@@ -106,6 +108,15 @@ describe("an approved send the partner answers with an error status", () => {
     assert.match(a.failure.reason, /^api\.partner\.test answered 404\. /);
     assert.equal((await logLines()).length, 2);
     for (const s of [owner, owner2, staff]) assert.equal((await notices(s)).length, 1, `${s.user.email} was notified twice`);
+  });
+
+  test("a 200 with an answer over 256 KiB fails, saying the request reached the host (issue #442)", async () => {
+    const id = await queue(staff, "/big");
+    const a = await approve(owner, id);
+    assert.equal(a.failure.reason, "api.partner.test answered with more than 256 KiB, which is not kept. The request reached it, so check there before asking again.");
+    const v = (await k.get(`/test/approvals/${id}`)).body.result.value;
+    assert.equal(v.ok, false);
+    assert.equal(v.body, undefined, "nothing of the answer is kept");
   });
 
   test("a 200 still succeeds, with no failure and no log line", async () => {
