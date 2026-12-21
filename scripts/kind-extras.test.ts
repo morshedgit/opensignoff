@@ -308,7 +308,7 @@ function fakeClient(o: { run?: (action: string, input: Record<string, unknown>) 
     runQueries: async (_p: string, sources: readonly string[]) => {
       queries.push(sources);
       const out: Record<string, QueryOutcome> = {};
-      for (const s of sources) out[s] = s === "openCount" ? { ok: true, result: { count: 3 } } : { ok: false, error: new KernelApiError(500, "action.failed", "The action failed: boom") };
+      for (const s of sources) out[s] = s === "openCount" ? { ok: true, result: { count: 3, note: "Counts the first 400 deals;\nthere are more." } } : { ok: false, error: new KernelApiError(500, "action.failed", "The action failed: boom") };
       return out;
     },
     runRelated: async (_p: string, sources: readonly string[], id: string) => {
@@ -348,7 +348,7 @@ describe("the store screens (issue #289)", () => {
     const view = new StoreView({ client: f.client, onChange: () => {}, navigate: () => {} });
     const page = await view.list(me("staff"), "deals.deal");
     const stats = byIdIn(page, "kind-stats");
-    assert.equal(textContent(byIdIn(stats, "kind-stat-open")), "Open deals3");
+    assert.equal(textContent(byIdIn(stats, "kind-stat-open")), "Open deals3Counts the first 400 deals;<U+000A>there are more.", "the result's note under the figure, a line break shown as a mark (issue #433)");
     // The other card failed and says so; the first still shows.
     assert.match(textContent(byIdIn(stats, "kind-stat-value")), /Open value.*Could not load this figure.*boom/);
     // Both queries in one request.
@@ -371,7 +371,7 @@ describe("the store screens (issue #289)", () => {
     // The stats and the list (issue #331) each fill their own part.
     const stats = filled.filter((n) => n.kind === "el" && n.attrs.id === "kind-stats");
     assert.equal(stats.length, 1);
-    assert.equal(textContent(byIdIn(stats[0], "kind-stat-open")), "Open deals3");
+    assert.equal(textContent(byIdIn(stats[0], "kind-stat-open")), "Open deals3Counts the first 400 deals;<U+000A>there are more.");
   });
 
   test("a detail screen shows related rows from the plugin's action, linking only real contacts", async () => {

@@ -75,9 +75,7 @@ async function mergeOnce(env: KernelEnv, keepId: string, otherId: string, by: Me
   ];
   const keepTags = JSON.parse(keep.tags) as string[];
   const MERGED = "The contact was merged into another after this was approved, so its email was not sent.";
-  const r = await db.batch([
-    crm.unchanged(db, keep),
-    crm.unchanged(db, other),
+  const r = await crm.guardedBatch(db, [keep, other], [
     db.prepare("UPDATE timeline SET contact_id = ? WHERE contact_id = ?").bind(keep.id, other.id),
     db.prepare("UPDATE contact_consents SET contact_id = ? WHERE contact_id = ? AND basis = 'withdrawn'").bind(keep.id, other.id),
     ...(takesStoppedAddress

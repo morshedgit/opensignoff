@@ -1056,3 +1056,60 @@ describe("core events from CRM writes", () => {
     assert.equal(await count("crm.contact.updated"), 1, "the write that changed nothing raised no event");
   });
 });
+
+// Issue #433: a Workflow already running when a restore starts writes
+// nothing from its next step on, and one that started before a restore
+// never goes on after it. The restore is held open by a run row, as
+// backup-in-use.test.ts does; the run is stopped by its next step, with no
+// failure line in its plugin's log.
+describe("workflows and a restore (issue #433)", () => {
+  const p = uniqueName("wfr");
+  const writer = uniqueName("wfw");
+  const restoreRow = (id: string, state: string, at: string) =>
+    `INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, selfcheck, started_at, updated_at, place) VALUES ('${id}', 'restore', 'none', 'manual', '${state}', 'load', '{}', '{}', '[]', 0, '${at}', '${at}', '{}')`;
+  async function sql(...statements: string[]) {
+    const r = await k.post("/test/sql", { sql: statements });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  }
+  const attention = async (id: string) => ((await A.get(`/plugins/${p}/log`, owner)).body.log as { kind: string; data: any }[]).filter((l) => l.data?.instanceId === id && /failed|stopped/.test(l.kind));
+  before(async () => {
+    await install(flowBundle(p, { subscribes: ["crm.contact.created"], extraScopes: ["crm.contacts.read"] }));
+    await install(bundle({ name: writer, scopes: ["crm.contacts.write"] }));
+  });
+
+  test("a run that wakes while a restore runs stops before its next step and writes nothing", async () => {
+    const id = await startFlow(p, "during-1", { name: "slow" });
+    await until("sleeping", async () => (await runOf(p, id)).state === "waiting");
+    await sql(restoreRow("wf-held", "running", new Date().toISOString()));
+    try {
+      await until("stopped", async () => (await runOf(p, id)).state === "errored", 20_000);
+      assert.ok(!(await logOf(p)).includes("mark:during-1:workflow"), "the step after the sleep did not run");
+      assert.deepEqual(await attention(id), [], "no failure line");
+      assert.equal((await runOf(p, id)).outcome, undefined, "the kernel's record of the run was not written");
+      // An event raised meanwhile is not delivered either.
+      const email = `during-${Date.now()}@example.test`;
+      await stubOk(writer, "CRM", "upsertContact", [{ email }]);
+      await sleep(2500);
+      assert.ok(!(await logOf(p)).includes(`by:crm.contact.created:${writer}`), "no handler ran");
+    } finally {
+      await sql("UPDATE backup_runs SET state = 'done', finished_at = updated_at WHERE id = 'wf-held'");
+    }
+    // Nor after the restore: its delivery stopped for good, with no line.
+    await sleep(2500);
+    assert.ok(!(await logOf(p)).includes(`by:crm.contact.created:${writer}`));
+    assert.ok(!((await A.get(`/plugins/${p}/log`, owner)).body.log as { kind: string }[]).some((l) => l.kind === "event.failed"));
+    // A run started after the restore goes on as usual.
+    const later = await startFlow(p, "after-1", { name: "slow" });
+    assert.deepEqual((await doneRun(p, later)).outcome, { outcome: "complete" });
+    assert.ok((await logOf(p)).includes("mark:after-1:workflow"));
+  });
+
+  test("a run that started before a restore that has finished stops when it wakes", async () => {
+    const id = await startFlow(p, "before-1", { name: "slow" });
+    await until("sleeping", async () => (await runOf(p, id)).state === "waiting");
+    await sql(restoreRow("wf-done", "done", new Date().toISOString()));
+    await until("stopped", async () => (await runOf(p, id)).state === "errored", 20_000);
+    assert.ok(!(await logOf(p)).includes("mark:before-1:workflow"));
+    assert.deepEqual(await attention(id), []);
+  });
+});

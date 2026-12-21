@@ -13,7 +13,10 @@
 //   open image is still served, but neither records anything (public-site.ts);
 // - the Hooks entrypoint (worker/index.ts).
 // Pages, files and the app itself are still served.
+// Issue #433: the kernel's Workflows (approval tickets, plugin workflows,
+// flows, event delivery) check before each step (guardSteps below).
 // It imports only the schema, so the public site can use it.
+import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
 
@@ -57,3 +60,52 @@ export async function restoreRefusal(env: KernelEnv, family: GuardedFamily, requ
   if (new URL(request.url).pathname.startsWith("/_os/h/")) return Response.json({ error: "restore_running" }, { status: 503, headers });
   return new Response(`${RESTORE_MODE_TEXT}\n`, { status: 503, headers: { ...headers, "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" } });
 }
+
+// Issue #433: a Workflow instance (an approval ticket, a plugin workflow, a
+// flow, an event's delivery) checks before each step whether it may go on.
+// It may not while a restore runs, nor ever after when it started before a
+// restore did: what it was doing belongs to the workspace as it was, and a
+// restore does not resume work that was waiting (backups.ts settle). The
+// check runs outside the step, so it is never retried and its answer is not
+// kept: a run that sleeps through a restore is stopped when it wakes. A step
+// already running when a restore starts is not stopped.
+export class RestoreStop extends Error {
+  constructor(during: boolean) {
+    super(during ? "This workspace is being restored from a backup, so this run stopped before its next step and wrote nothing more." : "This workspace was restored from a backup after this run started, so it stopped before its next step and wrote nothing more.");
+    this.name = "RestoreStop";
+  }
+}
+// What the check answers: null to go on, or why not.
+export async function restoreStops(env: KernelEnv, startedAt: Date | null): Promise<"during" | "after" | null> {
+  const db = await database(env);
+  const at = startedAt && Number.isFinite(startedAt.getTime()) ? startedAt.toISOString() : null;
+  const r = await db
+    .prepare("SELECT MAX(CASE WHEN state = 'running' AND (kind = 'restore' OR trigger = 'safety') THEN 2 WHEN kind = 'restore' AND ? IS NOT NULL AND started_at > ? THEN 1 ELSE 0 END) AS stop FROM backup_runs WHERE kind = 'restore' OR trigger = 'safety'")
+    .bind(at, at)
+    .first<{ stop: number | null }>();
+  return r?.stop === 2 ? "during" : r?.stop === 1 ? "after" : null;
+}
+// A step looked at less than this long ago is not looked at again: a replay
+// goes through its finished steps in a moment.
+const RECHECK_MS = 1000;
+// The instance's own steps, each checked first. A refusal throws RestoreStop
+// out of step.do before the step runs; the Workflow's failure paths pass it
+// on without writing (workflows.ts, flows.ts), so the instance ends with the
+// plain message as its error, and nothing is logged against its plugin.
+export function guardSteps<T>(env: KernelEnv, event: WorkflowEvent<T>, step: WorkflowStep): WorkflowStep {
+  const ts = (event as { timestamp?: unknown }).timestamp;
+  const startedAt = ts instanceof Date ? ts : typeof ts === "string" || typeof ts === "number" ? new Date(ts) : null;
+  let checkedAt = 0;
+  const check = async () => {
+    if (Date.now() - checkedAt < RECHECK_MS) return;
+    const stop = await restoreStops(env, startedAt);
+    if (stop) throw new RestoreStop(stop === "during");
+    checkedAt = Date.now();
+  };
+  const guarded = (async (name: string, a: unknown, b?: unknown) => {
+    await check();
+    return b === undefined ? step.do(name, a as () => Promise<never>) : step.do(name, a as never, b as () => Promise<never>);
+  }) as WorkflowStep["do"];
+  return new Proxy(step, { get: (t, p) => (p === "do" ? guarded : (Reflect.get(t, p) as unknown) instanceof Function ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+}
+export const isRestoreStop = (err: unknown): err is RestoreStop => err instanceof RestoreStop;

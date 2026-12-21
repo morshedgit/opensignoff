@@ -10,7 +10,7 @@
 import { failureView, headlineNode } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import type { KernelClient, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessage } from "./common.ts";
+import { errorBox, errorMessage, statNote } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import type { HomeCardDef } from "./nav.ts";
 import { h, type VNode } from "./vdom.ts";
@@ -129,7 +129,7 @@ export class HomeView {
     const name = reveal(c.pluginName, { newlines: false });
     // The plugin's mark: its icon, named for screen readers and in a tooltip.
     const mark = h("span", { class: "card-plugin", role: "img", "aria-label": `From ${name}`, title: `From ${name}` }, pluginIcon({ name: c.plugin, displayName: c.pluginName, icon: c.icon ?? null }, "mini"));
-    const card = (...body: VNode[]) => h("div", { id, class: "card stat plugin-card" }, mark, body);
+    const card = (...body: (VNode | null)[]) => h("div", { id, class: "card stat plugin-card" }, mark, body);
     try {
       // One slow plugin must not hold Home back: give up on its card after
       // the limit and show the same error box as any other failure.
@@ -140,7 +140,7 @@ export class HomeView {
       });
       const result = await Promise.race([this.#query(c.plugin, c.def.source), late]).finally(() => clearTimeout(timer));
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
-      return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false })));
+      return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false })), statNote(obj));
     } catch (err) {
       return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)]));
     }

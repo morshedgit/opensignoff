@@ -355,8 +355,10 @@ export class BackupsView {
       r.kind === "dryrun" && rep.staysStopped && (rep.staysStopped.approvals || rep.staysStopped.pages)
         ? h("p", { class: "backup-stays-stopped" }, `Stays stopped, as stopped here after the backup was made: ${stoppedWords(rep.staysStopped)}.`)
         : null,
+      r.kind === "dryrun" && rep.staysStopped?.capped ? h("p", { class: "notice warn backup-stopped-capped" }, cappedWords(rep.staysStopped.capped)) : null,
       r.kind === "restore" && rep.safetyBackup ? h("p", {}, `Restored over this workspace. The safety backup ${rep.safetyBackup} holds it as it was before; restore it with the same key to go back.`) : null,
       r.kind === "restore" && rep.stopped && (rep.stopped.approvals || rep.stopped.pages) ? h("p", { class: "backup-stays-stopped" }, `Kept stopped, as stopped here after the backup: ${stoppedWords(rep.stopped)}.`) : null,
+      r.kind === "restore" && rep.stopped?.capped ? h("p", { class: "notice warn backup-stopped-capped" }, cappedWords(rep.stopped.capped)) : null,
       r.kind === "restore" && rep.leftOut && Object.keys({ ...rep.leftOut.orphans, ...rep.leftOut.repeats }).length
         ? h("p", { class: "muted" }, `Left out of the backup, as written while it was being made: ${Object.entries(rep.leftOut.orphans).map(([t, n]) => `${n} rows of ${t.replace(/_/g, " ")} whose record is not in it`).concat(Object.entries(rep.leftOut.repeats).map(([t, n]) => `${n} repeated rows of ${t.replace(/_/g, " ")}`)).join(", ")}.`)
         : null,
@@ -670,6 +672,11 @@ function size(bytes: number): string {
 }
 
 // Issue #427: the send approvals and pages a restore over keeps stopped.
+// Issue #433: what was stopped here is read up to a cap.
+function cappedWords(c: NonNullable<BackupStopped["capped"]>): string {
+  const what = [c.approvals ? "send approvals ended" : "", c.pages ? "pages taken down" : ""].filter(Boolean).join(" and ");
+  return `Only the newest ${c.max.toLocaleString("en-US")} ${what} here after the backup were looked at, as there were more: older ones come back as the backup has them.`;
+}
 function stoppedWords(st: BackupStopped): string {
   const parts: string[] = [];
   if (st.approvals) parts.push(`${st.approvals} send ${st.approvals === 1 ? "approval" : "approvals"} (${st.approvalIds.join(", ")}${st.approvals > st.approvalIds.length ? ", ..." : ""}) come back withdrawn`);

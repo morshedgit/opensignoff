@@ -193,3 +193,42 @@ test("a form post's tag and a plugin's tag added at once are both kept (issue #4
   await racedTagAdd(db, () => publicFormContact(env, "forms", { email: "form@example.com", tags: ["signed-up"] }), () => upsertContact(env, "b", { email: "form@example.com", tags: ["from-b"] }));
   assert.deepEqual(await tagsOf(db, "form@example.com"), { tags: ["from-b", "signed-up"], index: ["from-b", "signed-up"] });
 });
+
+// Issue #433: whether a failed contact batch is run again depends on the
+// contact, read again, never on what the error says.
+test("a failed contact batch whose contact changed meanwhile runs again, whatever its error says (issue #433)", async () => {
+  const db = fakeD1();
+  const env = { DB: db, EVENT_DELIVERY: { create: async () => {} } } as any;
+  await upsertContact(env, "a", { email: "plain@example.com", tags: ["first"] });
+  const batch = db.batch.bind(db);
+  let calls = 0;
+  db.batch = async (statements: any[]) => {
+    if (++calls === 1) {
+      // Another writer gets in, and the batch fails with a message that
+      // names no guard.
+      db.batch = batch;
+      await upsertContact(env, "b", { email: "plain@example.com", tags: ["from-b"] });
+      throw new Error("D1_ERROR: the database is busy");
+    }
+    return batch(statements);
+  };
+  await upsertContact(env, "a", { email: "plain@example.com", tags: ["from-a"] });
+  assert.equal(calls, 1);
+  assert.deepEqual(await tagsOf(db, "plain@example.com"), { tags: ["first", "from-a", "from-b"], index: ["first", "from-a", "from-b"] });
+});
+
+test("a failed contact batch whose contact did not change is not run again, even when its error names the guard (issue #433)", async () => {
+  const db = fakeD1();
+  const env = { DB: db, EVENT_DELIVERY: { create: async () => {} } } as any;
+  await upsertContact(env, "a", { email: "same@example.com", tags: ["first"] });
+  const batch = db.batch.bind(db);
+  let calls = 0;
+  db.batch = async (statements: any[]) => {
+    calls++;
+    throw new Error("D1_ERROR: bad JSON path: 'the contact changed'");
+  };
+  await assert.rejects(upsertContact(env, "a", { email: "same@example.com", tags: ["from-a"] }), /bad JSON path/);
+  assert.equal(calls, 1, "tried once");
+  db.batch = batch;
+  assert.deepEqual(await tagsOf(db, "same@example.com"), { tags: ["first"], index: ["first"] });
+});

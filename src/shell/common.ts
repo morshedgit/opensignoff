@@ -2,6 +2,7 @@
 import { KernelApiError } from "./client.ts";
 import { formatValue, plain, type FormatOptions } from "./format.ts";
 import { h, type VNode } from "./vdom.ts";
+import { reveal } from "./visible.ts";
 
 // A date, or a date and time, as a `time` element: the stylesheet keeps one
 // on a single line, so a table cell does not split it (issue #221). A value
@@ -11,6 +12,18 @@ export function timeNode(raw: unknown, format: "date" | "datetime", opts?: Forma
   const value = plain(raw);
   const d = new Date(typeof value === "number" ? value : String(value));
   return text === "" || Number.isNaN(d.getTime()) ? text : h("time", { datetime: d.toISOString() }, text);
+}
+
+// Issue #433: a StatCard's source may say what its figure leaves out, as a
+// `note` string in its result ("Counts the first 400 campaigns; there are
+// more."). Every StatCard reading that result shows it under the figure: the
+// plugin's text, on one line, cut at STAT_NOTE_MAX characters.
+export const STAT_NOTE_MAX = 200;
+export function statNote(result: unknown): VNode | null {
+  const note = result && typeof result === "object" ? (result as Record<string, unknown>).note : undefined;
+  if (typeof note !== "string" || note.trim() === "") return null;
+  const text = reveal(note.trim(), { newlines: false });
+  return h("small", { class: "muted stat-note" }, text.length > STAT_NOTE_MAX ? `${text.slice(0, STAT_NOTE_MAX - 3)}...` : text);
 }
 
 export function errorBox(title: string, problems: readonly string[]): VNode {

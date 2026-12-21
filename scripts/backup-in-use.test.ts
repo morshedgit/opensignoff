@@ -158,6 +158,27 @@ describe("a backup made while the workspace changes, restored over it", () => {
   });
 });
 
+// Issue #433: what was stopped here is read up to 2,000 of each, newest
+// first; past that, the dry run and the restore say so.
+describe("more stopped here than a restore looks at", () => {
+  test("the dry run says that only the newest 2,000 were looked at", async () => {
+    const made = await startAndDrive("/backups/run", {});
+    assert.equal(made.state, "done", JSON.stringify(made));
+    const at = new Date(Date.now() + 1000).toISOString();
+    await sql(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2001) INSERT INTO item_approvals (id, item_id, kind, plugin, digest, purpose, business, recipients, state, created_at, approved_at, ended_at) SELECT 'many-' || i, 'item-many-' || i, 'x.mail', 'x', 'd', 'marketing', 'b', 1, 'withdrawn', '${NOW}', '${NOW}', '${at}' FROM n`,
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2001) INSERT INTO plugin_log (id, plugin, at, kind, message, data) SELECT 'down-' || i, 'x', '${at}', 'page.unpublished', 'down', json_object('path', '/down-' || i) FROM n`,
+    );
+    try {
+      const dry = await startAndDrive("/backups/dry-run", { backupId: made.backupId, key });
+      assert.equal(dry.state, "done", JSON.stringify(dry));
+      assert.deepEqual(dry.report.staysStopped.capped, { approvals: true, pages: true, max: 2000 });
+    } finally {
+      await sql("DELETE FROM item_approvals WHERE id LIKE 'many-%'", "DELETE FROM plugin_log WHERE id LIKE 'down-%'");
+    }
+  });
+});
+
 describe("a step that fails", () => {
   test("a plain error is tried again by the next steps and the run goes on; the third in a row ends it", async () => {
     assert.equal((await k.post("/test/backups/fail-next", { message: "the store did not answer", times: 2, final: false })).status, 200);
