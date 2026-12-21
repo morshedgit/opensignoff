@@ -23,6 +23,7 @@ import {
   FILE_SLICE,
   fromB64url,
   gunzip,
+  headerSignature,
   gzip,
   b64url,
   hex,
@@ -60,18 +61,19 @@ import {
 import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
 import { deleteContact } from "./deletion.ts";
 import { fingerprints } from "./do-not-contact.ts";
-import { isVaultKey, keyCheck, ringChecks, ringKeys, takeOver } from "./key-ring.ts";
+import { isVaultKey, keyCheck, removeFromRing, RING_MAX, ringChecks, ringFullWords, ringKeys, ringList, takeOver } from "./key-ring.ts";
 import { dropLoginsExcept, listUsers, moveLogins } from "./identity.ts";
 import { forgetInbound } from "./inbound.ts";
 import { KERNEL_ACTIVITY } from "./kernel-activity.ts";
-import { installedPlugins } from "./registry.ts";
+import { installedPlugins, registryFields } from "./registry.ts";
 import { database, KERNEL_MIGRATIONS } from "./schema.ts";
 import type { LeftOut } from "./restore-staging.ts";
-import { SUPERVISOR_SCHEMA_VERSION, type SupervisorState } from "./supervisor.ts";
+import { restoredPluginProblem, SUPERVISOR_SCHEMA_VERSION, type SupervisorState } from "./supervisor.ts";
 import { notifyUsers } from "./team.ts";
-import { deleteSecret, listSecrets } from "./vault.ts";
+import { deleteSecret, listSecrets, readSecret, storeStatement, VaultSealError } from "./vault.ts";
 import { stopRunsOf } from "./workflows.ts";
-import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
+import { effectiveScopes, RESERVED_NAMES, type Bundle, type Manifest } from "../../contract/v0/validate.ts";
+import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 
 export const BACKUP_SCOPE = "kernel.backup";
 
@@ -275,19 +277,50 @@ async function logChange(env: KernelEnv, by: string | null, what: string): Promi
   await db.prepare("INSERT INTO backup_changes (id, at, by, what) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), new Date().toISOString(), by, what).run();
 }
 
-// A new backup key. Shown once: the kernel keeps only its public half. A
-// second key replaces the first only when asked; backups made with the old
-// key still need the old key.
+// A new backup key. Shown once: the kernel keeps only its public half, and
+// (issue #425) the key backups made for it are signed with, in the vault
+// (sealed under VAULT_KEY), since this is the only moment it holds the
+// private key that signing key is derived from. A second key replaces the
+// first only when asked; backups made with the old key still need the old key.
 export async function createKey(env: KernelEnv, userId: string, replace: boolean): Promise<{ key: string; publicKey: string }> {
   const s = await settingsRow(env);
   if (s.public_key && !replace) throw new BackupInputError("There is a backup key already. Replacing it means the backups made so far still need the old key.", 409, "backup.key_exists");
   const k = await newBackupKey();
   const db = await database(env);
   const now = new Date().toISOString();
-  await db.prepare("UPDATE backup_settings SET public_key = ?, key_created_at = ?, key_created_by = ?, updated_at = ?, updated_by = ? WHERE id = 1").bind(k.publicKey, now, userId, now, userId).run();
+  // The signing key and the public key change together, in one batch.
+  await db.batch([
+    await storeStatement(env, SIGNER_OWNER, SIGNER_NAME, JSON.stringify({ publicKey: k.publicKey, signKey: b64url(k.signKey) }), { userId }),
+    db.prepare("UPDATE backup_settings SET public_key = ?, key_created_at = ?, key_created_by = ?, updated_at = ?, updated_by = ? WHERE id = 1").bind(k.publicKey, now, userId, now, userId),
+  ]);
   await logChange(env, userId, s.public_key ? "Replaced the backup key" : "Created the backup key");
-  return k;
+  return { key: k.key, publicKey: k.publicKey };
 }
+
+// Issue #425: the signing key of the backup key now, from the vault. Null
+// when there is none for that public key: a key made before backups were
+// signed, or a VAULT_KEY changed by hand since (the vault row no longer
+// opens).
+const SIGNER_OWNER = "_kernel";
+const SIGNER_NAME = "backup-sign";
+async function signerFor(env: KernelEnv, publicKey: string): Promise<Uint8Array | null> {
+  // A row that does not open (VAULT_KEY changed) is null; a D1 error is thrown.
+  let text: string | null = null;
+  try {
+    text = await readSecret(env, SIGNER_OWNER, SIGNER_NAME);
+  } catch (err) {
+    if (err instanceof VaultSealError) return null;
+    throw err;
+  }
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as { publicKey?: unknown; signKey?: unknown };
+    return v.publicKey === publicKey && typeof v.signKey === "string" ? fromB64url(v.signKey) : null;
+  } catch {
+    return null;
+  }
+}
+const NO_SIGNER = "This backup key cannot sign backups: it was made before backups were signed, or this deploy's VAULT_KEY was changed since it was made. Replace the backup key (Settings, Backups), keep the new one safe, then back up again.";
 
 export async function setSettings(env: KernelEnv, input: unknown, userId: string): Promise<void> {
   const i = (input ?? {}) as Record<string, unknown>;
@@ -679,18 +712,17 @@ async function sealVaultKeys(env: KernelEnv, raw: Uint8Array, backupId: string):
 // Issue #392: what a restore of this backup does about the vault key, the
 // same for the dry run and the restore. `keys`: those the backup carries
 // that this deploy's ring (key-ring.ts) lacks, taken over when the restore
-// starts; none when it was made with this deploy's key or one taken over
-// before. Refused: a backup made with another key that carries none (made
-// before #392), or keys that do not open or are not the ones it was made with.
-// The keys never go in a message, a cursor or a report.
-type KeyPlan = { ok: true; keys: string[]; takenOver: boolean } | { ok: false; why: string };
+// starts. `vault` (issue #425): "same" when it was made with this deploy's
+// key, "held" when with a key this deploy took over before (nothing new is
+// kept), "taken over" when its keys go into the ring now. Refused: keys that
+// do not open or are not the ones it was made with, none at all, and a ring
+// that would pass RING_MAX keys. The keys never go in a message, a cursor or
+// a report.
+type VaultState = "same" | "held" | "taken over";
+type KeyPlan = { ok: true; keys: string[]; vault: VaultState } | { ok: false; why: string };
 async function vaultKeyPlan(env: KernelEnv, m: BackupManifest, raw: Uint8Array): Promise<KeyPlan> {
   const here = await ringChecks(env);
-  if (!m.vaultKeys) {
-    return here.includes(m.vaultCheck)
-      ? { ok: true, keys: [], takenOver: m.vaultCheck !== here[0] }
-      : { ok: false, why: "this deploy's VAULT_KEY is not the one the backup was made with, and the backup does not carry its vault key (it was made before backups carried it). The do-not-contact list and the suppression lookups are keyed by it, so set the same VAULT_KEY first" };
-  }
+  if (!m.vaultKeys) return { ok: false, why: "it carries no vault keys" };
   let keys: unknown;
   try {
     keys = JSON.parse(new TextDecoder().decode(await open(raw, m.backupId, "vault-keys", fromB64url(m.vaultKeys))));
@@ -700,14 +732,40 @@ async function vaultKeyPlan(env: KernelEnv, m: BackupManifest, raw: Uint8Array):
   if (!Array.isArray(keys) || !keys.length || !keys.every(isVaultKey)) return { ok: false, why: "the vault keys it carries are not vault keys" };
   if ((await keyCheck(keys[0])) !== m.vaultCheck) return { ok: false, why: "the vault keys it carries are not the ones it was made with" };
   const missing: string[] = [];
-  for (const k of keys as string[]) if (!here.includes(await keyCheck(k))) missing.push(k.trim());
-  return { ok: true, keys: missing, takenOver: m.vaultCheck !== here[0] };
+  const seen = new Set(here);
+  for (const k of keys as string[]) {
+    const check = await keyCheck(k);
+    if (seen.has(check)) continue;
+    seen.add(check);
+    missing.push(k.trim());
+  }
+  if (here.length + missing.length > RING_MAX) return { ok: false, why: ringFullWords(here.length, missing.length) };
+  return { ok: true, keys: missing, vault: m.vaultCheck === here[0] ? "same" : missing.length ? "taken over" : "held" };
 }
 function vaultKeyWords(p: KeyPlan): string {
   if (!p.ok) return p.why;
-  if (!p.takenOver) return "this deploy's VAULT_KEY is the one it was made with";
+  if (p.vault === "same") return "this deploy's VAULT_KEY is the one it was made with";
+  if (p.vault === "held") return "made with another VAULT_KEY that this deploy already took over in an earlier restore, so nothing new is kept: the do-not-contact list, suppressions and links in emails already sent keep working";
   return "vault key: taken over from the backup. It was made with another VAULT_KEY; the restore keeps that key in this deploy's vault, sealed under this deploy's own VAULT_KEY, so the do-not-contact list, suppressions and links in emails already sent keep working, and everything new is signed with this deploy's key";
 }
+
+// Issue #425: every plugin a backup names (its list, its sections, its
+// records) must have a name a plugin can have: the contract's pattern, and
+// not one the kernel keeps for itself. Anything else (such as "_kernel") is
+// refused before the restore empties, loads or removes anything by that name.
+const PLUGIN_NAME = new RegExp(manifestSchema.properties.name.pattern);
+const pluginNameOk = (name: unknown): name is string => typeof name === "string" && PLUGIN_NAME.test(name) && !RESERVED_NAMES.includes(name);
+function pluginNamesProblem(m: BackupManifest): string | null {
+  const names = [...(Array.isArray(m.plugins) ? m.plugins : [null]), ...Object.keys(m.sections ?? {}).filter((k) => k.startsWith("plugin:")).map((k) => k.split(":")[1])];
+  const bad = names.find((n) => !pluginNameOk(n));
+  return bad === undefined ? null : `it names a plugin ${JSON.stringify(String(bad).slice(0, 60))}, which is not a name a plugin can have`;
+}
+
+// Issue #425: the D1 list of installed plugins is a read copy of what each
+// plugin's supervisor holds (registry.ts). A backup's row must be the copy
+// its validated bundle gives; a dry run compares the two (by hash), and a
+// restore writes the row from the bundle the supervisor took.
+const registryHash = (r: { display_name: unknown; version: unknown; manifest: unknown; icon: unknown }) => sha256Hex(new TextEncoder().encode(JSON.stringify([r.display_name, r.version, r.manifest, r.icon ?? null])));
 
 const schemaNow = () => KERNEL_MIGRATIONS.map((m) => m.name);
 
@@ -740,12 +798,20 @@ async function stagingOpen(w: Work, m: BackupManifest): Promise<void> {
   await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS.slice(0, m.schema.length)), true);
 }
 // The backup's D1 rows of one part, into the scratch database as they are.
+// Issue #425: a table a backup never holds (the vault, sessions, tokens,
+// sign-in links) is refused, and a user's password and invite columns are
+// emptied here, whatever the backup carries, so no migration or load sees
+// them.
 async function stagePart(w: Work, plain: Uint8Array, part: number): Promise<void> {
   let record = 0;
   for (const { header, body } of readRecords(plain)) {
     record++;
     if (header.t !== "rows" || !header.s.startsWith("d1:")) continue;
-    await staging(w.env).stage(w.row.id, `${part}:${record}`, header.s.slice(3), header.cols, jsonBody<Cell[][]>(body).map((r) => r.map(valueOf)));
+    const table = header.s.slice(3);
+    if (Object.hasOwn(LEFT_OUT_TABLES, table)) throw new Error(`it holds rows of ${table}, which no backup holds (${LEFT_OUT_TABLES[table]})`);
+    let rows = jsonBody<Cell[][]>(body);
+    if (table === "users") rows = rows.map((r) => stripUser(header.cols, r));
+    await staging(w.env).stage(w.row.id, `${part}:${record}`, table, header.cols, rows.map((r) => r.map(valueOf)));
   }
 }
 // Every row of the backup is in the scratch database, then the migrations
@@ -816,9 +882,20 @@ type Cursor = {
   // A dry run: why the backup's tickets could not be brought to this
   // version's shape (issue #394), the restore's own refusal.
   refused?: string;
+  // Issue #425: a dry run: why a plugin's bundle in it fails the checks an
+  // install makes; and, per plugin, the hashes of its row in the list of
+  // installed plugins and of the row its installed bundle gives.
+  pluginRefused?: string;
+  registry?: Record<string, { row?: string; bundle?: string }>;
   // A backup: the public key it is sealed for (issue #400: the settings'
   // key, or for a safety backup the key typed for the restore after it).
   publicKey?: string;
+  // Issue #425: a backup: the key its manifest is signed with (the signing
+  // key of `publicKey`), sealed like the data key for `sign:<backup id>`.
+  sign?: string;
+  // Issue #425: a restore: what it did about the vault key (the report's
+  // `vaultKey`), decided before any row was loaded.
+  vaultKey?: VaultState;
   // A safety backup (issue #400): the restore over this workspace that
   // starts once it is made and its self-check passed, with that restore's
   // data key sealed for the restore's run id.
@@ -1006,13 +1083,15 @@ export async function startBackup(env: KernelEnv, opts: { trigger: "scheduled" |
     .catch((err) => {
       throw new BackupInputError(errorMessage(err), 409, "backup.no_destination");
     });
+  const signKey = await signerFor(env, s.public_key);
+  if (!signKey) throw new BackupInputError(NO_SIGNER, 409, "backup.no_key");
   const backupId = newBackupId();
   const { raw } = await newDataKey(s.public_key, backupId);
   const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();
   // Checked when asked, monthly, and after a self-check that failed, until
   // one passes.
   const selfcheck = opts.selfCheck === true || !s.selfcheck_at || s.selfcheck_at < monthAgo || s.selfcheck_ok !== 1;
-  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1, publicKey: s.public_key }, dataKey: raw, selfcheck, startedBy: opts.userId, place });
+  return insertRun(env, { kind: "backup", backupId, trigger: opts.trigger, cursor: { stage: "d1", i: 0, after: 0, files: s.include_files === 1, publicKey: s.public_key, sign: await sealRunKey(env, `sign:${backupId}`, signKey) }, dataKey: raw, selfcheck, startedBy: opts.userId, place });
 }
 
 // A dry run: every part of a backup is read back, checked and counted.
@@ -1030,7 +1109,14 @@ async function backupPlace(env: KernelEnv, backupId: string): Promise<Place> {
   return kept ? (JSON.parse(kept.place) as Place) : approvedPlace(env);
 }
 
-async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: string; raw: Uint8Array; manifest: BackupManifest; place: Place; publicKey: string }> {
+// Issue #425: the manifest's signature is checked here, before its wrapped
+// key, its manifest or anything they name is used, for the dry run and the
+// restore alike. What a run reads after (the manifest again, each part, the
+// vault keys) is sealed under the data key this checked header holds, which
+// only the Owner's key opens, so it cannot be swapped at the destination
+// either: AES-GCM fails on anything not sealed under it, and each part must
+// have the SHA-256 the signed manifest lists.
+async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: string; raw: Uint8Array; manifest: BackupManifest; place: Place; publicKey: string; signKey: Uint8Array }> {
   const i = (input ?? {}) as Record<string, unknown>;
   const backupId = String(i.backupId ?? "");
   if (!BACKUP_ID.test(backupId)) throw new BackupInputError("Name a backup by its id (bk-...).");
@@ -1047,9 +1133,13 @@ async function openBackup(env: KernelEnv, input: unknown): Promise<{ backupId: s
     if (h.backupId !== backupId) throw new Error("the manifest names another backup");
     const key = await readBackupKey(String(i.key ?? ""));
     if (key.publicKey !== h.publicKey) throw new BackupKeyError("This is not the key this backup was made with.");
+    const signed = await headerSignature(key.signKey, h);
+    if (signed === "unsigned") throw new BackupInputError(`Backup ${backupId} is not signed, so it is refused and nothing in it was used. Backups made before backups were signed cannot be restored; one that someone who can write to the backup storage made is refused the same way.`, 422, "backup.unsigned");
+    if (signed === "wrong") throw new BackupInputError(`Backup ${backupId} is refused, and nothing in it was used: its signature does not match this key. It was changed at the backup storage after it was made, or made there by someone who does not hold this key.`, 422, "backup.signature");
     const raw = await unwrapKey(h.key, key.privateKey, h.publicKey, backupId);
-    return { backupId, raw, manifest: await openManifest(raw, h), place, publicKey: h.publicKey };
+    return { backupId, raw, manifest: await openManifest(raw, h), place, publicKey: h.publicKey, signKey: key.signKey };
   } catch (err) {
+    if (err instanceof BackupInputError) throw err;
     if (err instanceof BackupKeyError) throw new BackupInputError(err.message, 400, "backup.key");
     throw new BackupInputError(`Backup ${backupId} cannot be read: ${errorMessage(err)}`, 422, "backup.unreadable");
   }
@@ -1137,6 +1227,8 @@ async function restoreGate(env: KernelEnv, backupId: string, manifest: BackupMan
   const db = await database(env);
   const refused = schemaRefusal(manifest) ?? durableRefusal(manifest);
   if (refused) throw new BackupInputError(`This backup cannot be restored here: ${refused}. Deploy that version or a newer one to restore it.`, 409, "backup.schema");
+  const names = pluginNamesProblem(manifest);
+  if (names) throw new BackupInputError(`This backup cannot be restored: ${names}.`, 409, "backup.plugins");
   if (!(await dryRunPassedHere(env, backupId))) throw new BackupInputError("Run a dry run of this backup first; a restore starts only after one passed in the last 24 hours.", 409, "backup.dry_run_first");
   const keys = await vaultKeyPlan(env, manifest, raw);
   if (!keys.ok) throw new BackupInputError(`This backup cannot be restored here: ${keys.why}.`, 409, "backup.vault_key");
@@ -1189,7 +1281,7 @@ export async function startRestore(env: KernelEnv, input: unknown, userId: strin
 }
 
 async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, pending: { backupId: string; runId: string } | null): Promise<{ runId: string; safetyBackupId?: string; backupId: string }> {
-  const { backupId, raw, manifest, place, publicKey } = await openBackup(env, input);
+  const { backupId, raw, manifest, place, publicKey, signKey } = await openBackup(env, input);
   const i = (input ?? {}) as Record<string, unknown>;
   if (pending && pending.backupId !== backupId) {
     // The way out when that safety backup cannot be restored any more (its
@@ -1211,7 +1303,7 @@ async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, p
   // Issue #427: restoring the safety backup of an unfinished restore puts
   // the workspace back as it was, stopped items included.
   const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw), ...(pending?.backupId === backupId ? { asItWas: true } : {}) };
-  const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at });
+  const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, sign: await sealRunKey(env, `sign:${safetyId}`, signKey), then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at });
   return { backupId, runId, safetyBackupId: safetyId };
 }
 
@@ -1345,6 +1437,8 @@ async function finish(w: Work, report: unknown): Promise<void> {
   // with the run, as its own key does.
   delete w.cursor.then;
   delete w.cursor.undo;
+  // Issue #425: so does the signing key.
+  delete w.cursor.sign;
   const db = await database(w.env);
   const r = await db
     .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
@@ -1374,7 +1468,7 @@ async function fail(w: Work, error: string): Promise<void> {
 async function endRun(env: KernelEnv, row: RunRow, error: string): Promise<boolean> {
   const db = await database(env);
   const ended = await db
-    .prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, cursor = json_remove(cursor, '$.then', '$.undo'), error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'")
+    .prepare("UPDATE backup_runs SET state = 'failed', data_key = NULL, cursor = json_remove(cursor, '$.then', '$.undo', '$.sign'), error = ?, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running'")
     .bind(error.slice(0, 1000), new Date().toISOString(), new Date().toISOString(), row.id)
     .run();
   if (!ended.meta.changes) return false;
@@ -1698,7 +1792,10 @@ async function writeManifest(w: Work): Promise<void> {
   // safety backup the key typed for the restore).
   const publicKey = w.cursor.publicKey ?? s.public_key!;
   const wrapped = await wrapKey(w.raw, publicKey, w.row.backup_id);
-  await dest.put(manifestName(w.row.backup_id), await sealManifest(w.raw, { backupId: w.row.backup_id, createdAt: w.row.started_at, publicKey, key: wrapped }, manifest));
+  // Issue #425: signed with the key the run started with.
+  if (!w.cursor.sign) throw new FinalError(NO_SIGNER);
+  const signKey = await openRunKey(env, `sign:${w.row.backup_id}`, w.cursor.sign);
+  await dest.put(manifestName(w.row.backup_id), await sealManifest(w.raw, { backupId: w.row.backup_id, createdAt: w.row.started_at, publicKey, key: wrapped }, manifest, signKey));
   const db = await database(env);
   const bytes = w.parts.reduce((n, p) => n + p.bytes, 0);
   await db
@@ -1706,7 +1803,9 @@ async function writeManifest(w: Work): Promise<void> {
     .bind(w.row.backup_id, w.row.started_at, manifest.finishedAt, w.row.trigger, w.parts.length, bytes, dest.identity, w.row.place)
     .run();
   await db.prepare("UPDATE backup_settings SET missed_at = CASE WHEN ? = 'scheduled' THEN NULL ELSE missed_at END WHERE id = 1").bind(w.row.trigger).run();
-  w.cursor = { stage: w.row.selfcheck === 1 ? "verify" : "retention", i: 0, after: 0, then: w.cursor.then };
+  // The signing key stays for the self-check, which checks the signature
+  // as written (issue #425), and goes after it.
+  w.cursor = { stage: w.row.selfcheck === 1 ? "verify" : "retention", i: 0, after: 0, then: w.cursor.then, ...(w.row.selfcheck === 1 ? { sign: w.cursor.sign } : {}) };
   w.tallies = {};
   await save(w);
 }
@@ -1754,7 +1853,11 @@ async function finishBackup(w: Work): Promise<void> {
 async function readManifest(w: Work, dest: Destination): Promise<BackupManifest & { missing?: string[] }> {
   const bytes = await dest.get(manifestName(w.row.backup_id));
   if (!bytes) throw new Error(`the manifest of ${w.row.backup_id} is not at ${dest.label}`);
-  return openManifest(w.raw, readHeader(bytes));
+  const h = readHeader(bytes);
+  // Issue #425: a backup's self-check reads its manifest back with the key
+  // it was signed with, so a manifest not signed as written fails it.
+  if (w.cursor.sign && (await headerSignature(await openRunKey(w.env, `sign:${w.row.backup_id}`, w.cursor.sign), h)) !== "ok") throw new Error("the manifest read back is not signed as it was written");
+  return openManifest(w.raw, h);
 }
 
 async function readPart(w: Work, dest: Destination, m: BackupManifest, index: number): Promise<Uint8Array> {
@@ -1829,6 +1932,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     w.cursor.staged = true;
     await save(w);
   }
+  if (!selfCheck) w.cursor.pluginRefused ??= pluginNamesProblem(m) ?? undefined;
   while (Date.now() < w.deadline && w.cursor.i < m.parts.length) {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
     tallyRecords(plain, w.tallies);
@@ -1852,12 +1956,40 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
         }
       }
     }
+    // Issue #425: each plugin's bundles pass the checks an install makes,
+    // as the restore asks before it loads them.
+    if (!selfCheck && !w.cursor.pluginRefused) {
+      const regs = (w.cursor.registry ??= {});
+      for (const { header, body } of readRecords(plain)) {
+        if (header.t === "rows" && header.s === "d1:plugins") {
+          for (const row of jsonBody<Cell[][]>(body)) {
+            const r = Object.fromEntries(header.cols.map((c, i) => [c, row[i]]));
+            (regs[String(r.name)] ??= {}).row = await registryHash(r as never);
+          }
+          continue;
+        }
+        if (header.t !== "plugin") continue;
+        const state = jsonBody<{ state: SupervisorState }>(body).state;
+        const problem = await restoredPluginProblem(header.name, state);
+        if (problem) {
+          w.cursor.pluginRefused = `plugin ${header.name}: ${problem}`;
+          break;
+        }
+        if (state.install) (regs[header.name] ??= {}).bundle = await registryHash(registryFields(JSON.parse(state.install.bundle) as Bundle));
+      }
+    }
     // Issue #427: what a restore over this workspace would keep stopped.
     if (!selfCheck) await stoppedHere(w, m, plain);
     w.cursor.i++;
     await save(w);
   }
   if (w.cursor.i < m.parts.length) return;
+  // Issue #425: each plugin's row in the list of installed plugins is the
+  // copy its bundle gives, and there is no row without an installed bundle.
+  if (!selfCheck && !w.cursor.pluginRefused) {
+    const off = Object.entries(w.cursor.registry ?? {}).find(([, v]) => v.row !== undefined && v.row !== v.bundle);
+    if (off) w.cursor.pluginRefused = `plugin ${off[0]}: its row in the list of installed plugins is not the one its installed bundle gives`;
+  }
   if (stage && !w.cursor.stagingRefused) {
     try {
       await stagingForward(w, m);
@@ -1899,6 +2031,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const schema = !schemaNo;
   const e = await emptiness(w.env);
   const refused = durableRefusal(m) ?? w.cursor.refused;
+  const pluginRefused = w.cursor.pluginRefused;
   // Issue #400: which restore this would be. Into an empty workspace; or
   // only over this one, which needs a safety backup first (a place approved
   // now) and replaces what the counts say, keeping the stop lists.
@@ -1912,6 +2045,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     // Issue #427: rows the load leaves out do not stop a restore.
     { name: "rows", ok: true, detail: left ?? "every row loads" },
     { name: "approvals", ok: !refused, detail: refused ? `its approvals cannot be restored here: ${refused}` : "its approvals can be brought to this version's shape" },
+    { name: "plugins", ok: !pluginRefused, detail: pluginRefused ? `a plugin in it does not pass the checks an install makes, so it cannot be restored: ${pluginRefused}` : "every plugin in it passes the checks an install makes" },
     { name: "schema", ok: schema, detail: schemaNo ? `${schemaNo}: deploy that version or a newer one to restore it` : schemaWords(m) },
     { name: "vaultKey", ok: vault, detail: vaultKeyWords(keyPlan) },
     {
@@ -1936,7 +2070,7 @@ async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
     { name: "pending", ok: !blocked, detail: blocked ? `not yet: ${pendingWords(blocked)}` : "no earlier restore over this workspace is left unfinished" },
   ];
   await finish(w, {
-    ok: ok && !refused && schema,
+    ok: ok && !refused && !pluginRefused && schema,
     canRestore: checks.every((c) => c.ok || c.name === "files"),
     kind: over ? "over" : "empty",
     ...(over ? { replaces: over.replaces, keeps: over.keeps } : {}),
@@ -2055,6 +2189,8 @@ async function restoreStep(w: Work): Promise<void> {
   const db = await database(env);
   const dest = await runDestination(w);
   const m = await readManifest(w, dest);
+  const names = pluginNamesProblem(m);
+  if (names) throw new FinalError(`this backup cannot be restored: ${names}`);
   if (w.cursor.stage === "empty") await emptyStep(w, m);
   if (w.cursor.stage === "empty") return;
   const skip = new Set(w.cursor.skip ?? []);
@@ -2071,7 +2207,13 @@ async function restoreStep(w: Work): Promise<void> {
     // ring before any row is loaded, so every lookup and link of the
     // restored data works from the first part on. Safe to repeat.
     const keys = await vaultKeyPlan(env, m, w.raw);
-    if (!keys.ok) throw new Error(keys.why);
+    if (!keys.ok) throw new FinalError(keys.why);
+    // Saved before the keys go in, so a step taken up again after that
+    // still reports what this one found.
+    if (!w.cursor.vaultKey) {
+      w.cursor.vaultKey = keys.vault;
+      await save(w);
+    }
     await takeOver(env, keys.keys, { userId: w.row.started_by ?? CORE_REQUESTER });
     const keepId = keep?.id ?? "";
     // What is here already (the destination plugins' rows, the restorer's
@@ -2173,7 +2315,7 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   const safety = w.cursor.safety ?? null;
   const reapplied = r ? { withdrawals: r.withdrawals, withoutContact: r.withoutContact, deletions: r.deletions } : null;
   // Issue #392: whether the backup was made with another vault key, now in this deploy's ring.
-  const vaultKey = m.vaultCheck === (await vaultCheck(env)) ? "same" : "taken over";
+  const vaultKey = w.cursor.vaultKey ?? (m.vaultCheck === (await vaultCheck(env)) ? "same" : "held");
   const leftOut = w.cursor.leftOut ?? { orphans: {}, repeats: {} };
   const stopped = w.cursor.stopped ?? emptyStopped(w.cursor.before);
   await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, leftOut, stopped, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
@@ -2670,6 +2812,9 @@ async function d1Rows(w: Work, db: D1Database, table: string, cols: string[], ce
   if (!BACKED_UP_TABLES.includes(table)) throw new Error(`the backup holds a table this version does not restore: ${table}`);
   const statements: D1PreparedStatement[] = [];
   let rows = cells.map((r) => settle(table, cols, r) as Cell[]);
+  // Issue #425: no password or invite comes in from a backup; only the
+  // restoring Owner's own (keepLogin) is put on their account.
+  if (table === "users") rows = rows.map((r) => stripUser(cols, r));
   if (table === "users") statements.push(...(await keepLogin(w, db, cols, rows)));
   // A version without its bytes is marked missing, never left pointing at
   // an object that is not there.
@@ -2680,6 +2825,11 @@ async function d1Rows(w: Work, db: D1Database, table: string, cols: string[], ce
   }
   // A plugin left as it is here keeps its own records (and catalog record).
   if (table === "plugins" || table === "catalog_bundles") rows = rows.filter((r) => !skip.has(r[cols.indexOf("name")] as string));
+  // Issue #425: the list of installed plugins is written from the bundle
+  // each supervisor took (validated), never as the backup has it; a row
+  // with no installed bundle is left out. Rows are copied after every
+  // plugin record was loaded (staging), so the supervisors are there.
+  if (table === "plugins") rows = await registryRows(w.env, cols, rows);
   // Issue #427: over this workspace, what was stopped here after the backup
   // stays stopped.
   if (w.cursor.before) rows = keepStopped(w, table, cols, rows, w.cursor.before);
@@ -2695,6 +2845,19 @@ async function d1Rows(w: Work, db: D1Database, table: string, cols: string[], ce
     statements.push(db.prepare(`INSERT INTO ${quote(table)} (${list}) VALUES ${chunk.map(() => `(${cols.map(() => "?").join(", ")})`).join(", ")}`).bind(...chunk.flat().map((c) => valueOf(c))));
   }
   return statements;
+}
+
+async function registryRows(env: KernelEnv, cols: string[], rows: Cell[][]): Promise<Cell[][]> {
+  const out: Cell[][] = [];
+  for (const r of rows) {
+    const name = r[cols.indexOf("name")];
+    if (!pluginNameOk(name)) continue;
+    const inst = await plugins(env, name).installed();
+    if (!inst) continue;
+    const f = registryFields(inst.bundle) as Record<string, Cell>;
+    out.push(r.map((c, i) => (cols[i] in f ? f[cols[i]] : c)) as Cell[]);
+  }
+  return out;
 }
 
 // `staged` (issue #403): the part's D1 rows went into the scratch database
@@ -2723,12 +2886,17 @@ async function loadPart(w: Work, plain: Uint8Array, skip: Set<string>, part: num
       expect("approvals", rows);
       await approvalQueue(env).restoreRows(t.cols, rows.map((r) => r.map(valueOf)));
     } else if (header.t === "plugin") {
+      if (!pluginNameOk(header.name)) throw new FinalError("the backup holds a plugin with a name no plugin can have");
       if (skip.has(header.name)) continue;
       const { state, schema } = jsonBody<{ state: SupervisorState; schema: { type: string; sql: string }[] }>(body);
+      // Issue #425: the same checks as an install, before it can run.
+      const problem = await restoredPluginProblem(header.name, state);
+      if (problem) throw new FinalError(`plugin ${header.name} could not be restored: ${problem}`);
       const r = await plugins(env, header.name).restoreState(state, schema.map((s) => s.sql));
       if (!r.ok) throw new Error(`plugin ${header.name} could not be restored: ${r.error}`);
     } else if (header.t === "rows" && header.s.startsWith("plugin:")) {
       const [, name, ...rest] = header.s.split(":");
+      if (!pluginNameOk(name)) throw new FinalError("the backup holds a plugin with a name no plugin can have");
       if (skip.has(name)) continue;
       const rows = jsonBody<Cell[][]>(body);
       expect(header.s, rows);
@@ -2826,7 +2994,9 @@ export async function backupOverview(env: KernelEnv): Promise<Record<string, unk
   const kept = (await db.prepare("SELECT id, created_at, finished_at, trigger, parts, bytes, destination, verified FROM backups WHERE state = 'kept' ORDER BY created_at DESC LIMIT 200").all()).results;
   const changes = (await db.prepare("SELECT at, by, what FROM backup_changes ORDER BY at DESC LIMIT 20").all()).results;
   return {
-    key: { set: s.public_key !== null, createdAt: s.key_created_at },
+    // Issue #425: `canSign`: backups can be signed with the key now (false:
+    // a key made before signing, or VAULT_KEY changed since; replace it).
+    key: { set: s.public_key !== null, createdAt: s.key_created_at, canSign: s.public_key !== null && (await signerFor(env, s.public_key)) !== null },
     schedule: { enabled: s.enabled === 1, ...scheduleOf(s) },
     includeFiles: s.include_files === 1,
     retention: retentionOf(s),
@@ -2841,7 +3011,26 @@ export async function backupOverview(env: KernelEnv): Promise<Record<string, unk
     runs,
     backups: kept,
     changes,
+    // Issue #425: the vault keys taken over from backups, by their checks.
+    vaultKeys: await ringList(env),
   };
+}
+
+// Issue #425: an Owner removes a vault key taken over from a backup, by its
+// check. What was keyed or signed under it stops working, so the first ask
+// only answers with that warning (409 backup.confirm); `confirm: true` removes it.
+export const REMOVE_KEY_WARNING =
+  "Removing this key cannot be undone. Do-not-contact entries and suppressions that a restore brought under it stop matching, so people who asked not to be contacted, or whose address bounced, may get email again; and unsubscribe links and tracked links in emails sent before that restore stop working. Remove it only when you know nothing made under it is needed.";
+export async function removeVaultKey(env: KernelEnv, input: unknown, userId: string): Promise<{ removed: string }> {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const check = typeof i.check === "string" ? i.check : "";
+  const ring = await ringList(env);
+  if (check === ring.own) throw new BackupInputError("This is this deploy's own VAULT_KEY, which cannot be removed.", 400, "backup.own_key");
+  if (!ring.taken.some((t) => t.check === check)) throw new BackupInputError("There is no vault key taken over with that check.", 404, "backup.unknown_key");
+  if (i.confirm !== true) throw new BackupInputError(REMOVE_KEY_WARNING, 409, "backup.confirm");
+  if (!(await removeFromRing(env, check))) throw new BackupInputError("There is no vault key taken over with that check.", 404, "backup.unknown_key");
+  await logChange(env, userId, `Removed the vault key ${check.slice(0, 8)} taken over from a backup: what was keyed or signed under it no longer works`);
+  return { removed: check };
 }
 
 // The backups at the destination, from its own list (a fresh deploy has no

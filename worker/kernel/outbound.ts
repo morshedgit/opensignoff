@@ -33,7 +33,10 @@ export interface OutboundChannel {
   // Issue #309: the provider-events endpoint (/_os/p/<name>, suppression.ts)
   // that reports on this channel's emails, if any.
   readonly eventsFrom?: string;
-  send(to: string, message: OutMessage, ref: OutboundRef): Promise<SendResult>;
+  // `opts.keys` (issue #425): the vault key ring the caller read once for
+  // its step; only the kernel's guard (below) uses it, and it never reaches
+  // the channel itself.
+  send(to: string, message: OutMessage, ref: OutboundRef, opts?: { keys?: string[] }): Promise<SendResult>;
 }
 
 // Test-only channel: records the email as the kernel would send it (the
@@ -56,8 +59,8 @@ function guarded(env: KernelEnv, inner: OutboundChannel): OutboundChannel {
     name: inner.name,
     ...(inner.fromEmailSender ? { fromEmailSender: true as const } : {}),
     ...(inner.eventsFrom ? { eventsFrom: inner.eventsFrom } : {}),
-    async send(to, message, ref) {
-      const reason = await activeSuppression(env, "email", to, ref.purpose === "marketing" ? "marketing" : "transactional");
+    async send(to, message, ref, opts) {
+      const reason = await activeSuppression(env, "email", to, ref.purpose === "marketing" ? "marketing" : "transactional", opts?.keys);
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, "email")} Nothing was sent.`, suppressed: true };
       return inner.send(to, message, ref);
     },

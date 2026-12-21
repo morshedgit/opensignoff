@@ -20,6 +20,19 @@
 // backup id, the time, the public key it was made for and the wrapped key.
 // The manifest lists each part's size and SHA-256, so a missing, reordered
 // or changed part is found before anything is restored.
+//
+// The signature (issue #425). Wrapping a data key needs only the Owner's
+// public key, which every header shows, so anyone who can write to the
+// backup storage could build an archive the Owner's key opens. So the header
+// is signed: an HMAC-SHA-256, under a key derived (HKDF) from the Owner's
+// private backup key, over every header field and the sealed manifest
+// (which lists each part's SHA-256 and carries the vault keys). The deploy
+// keeps that signing key in its vault, sealed under VAULT_KEY, from the
+// moment the backup key is created (the only moment it holds the private
+// key); the Owner holds it in the key they keep. A restore derives it again
+// from the key typed, so it works in a deploy with another VAULT_KEY or a
+// fresh one, and a header that is unsigned or signed otherwise is refused
+// before anything in it is used.
 
 export const BACKUP_FORMAT = 1;
 export const KEY_PREFIX = "osbk1_";
@@ -69,15 +82,26 @@ export class BackupKeyError extends Error {
 
 // A new key: the text the Owner keeps (shown once) and the public key the
 // kernel keeps.
-export async function newBackupKey(): Promise<{ key: string; publicKey: string }> {
+// `signKey`: the key backups made for it are signed with (signKey below).
+export async function newBackupKey(): Promise<{ key: string; publicKey: string; signKey: Uint8Array }> {
   const pair = (await crypto.subtle.generateKey(X25519, true, ["deriveBits"])) as CryptoKeyPair;
   const pkcs8 = new Uint8Array((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
   const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey;
-  return { key: KEY_PREFIX + b64url(pkcs8.subarray(16)), publicKey: jwk.x! };
+  const d = pkcs8.slice(16);
+  return { key: KEY_PREFIX + b64url(d), publicKey: jwk.x!, signKey: await signKeyOf(d) };
 }
 
-// The private key from the text the Owner typed, and its public key.
-export async function readBackupKey(text: string): Promise<{ privateKey: CryptoKey; publicKey: string }> {
+// Issue #425: the signing key of a backup key, derived from its 32 private
+// bytes, so only the Owner's key and the deploy that made it (which keeps it
+// in its vault) have it; the public key shown in every header does not.
+async function signKeyOf(d: Uint8Array): Promise<Uint8Array> {
+  const base = await crypto.subtle.importKey("raw", d, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc.encode("opensignoff-backup-sign-v1") }, base, 256));
+}
+
+// The private key from the text the Owner typed, its public key, and the
+// signing key of the backups made for it.
+export async function readBackupKey(text: string): Promise<{ privateKey: CryptoKey; publicKey: string; signKey: Uint8Array }> {
   const t = String(text ?? "").trim();
   if (!t.startsWith(KEY_PREFIX)) throw new BackupKeyError(`A backup key starts with ${KEY_PREFIX}.`);
   let d: Uint8Array;
@@ -92,7 +116,7 @@ export async function readBackupKey(text: string): Promise<{ privateKey: CryptoK
   pkcs8.set(d, 16);
   const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, X25519, true, ["deriveBits"]);
   const jwk = (await crypto.subtle.exportKey("jwk", privateKey)) as JsonWebKey;
-  return { privateKey, publicKey: jwk.x! };
+  return { privateKey, publicKey: jwk.x!, signKey: await signKeyOf(d) };
 }
 
 async function kek(shared: ArrayBuffer, epk: string, owner: string): Promise<CryptoKey> {
@@ -167,22 +191,51 @@ export const gunzip = (b: Uint8Array) => through(b, new DecompressionStream("gzi
 // The manifest object: a plain header and the encrypted manifest
 // ---------------------------------------------------------------------------
 
-export type ManifestHeader = { format: number; backupId: string; createdAt: string; publicKey: string; key: WrappedKey; manifest: string };
+// `sig` (issue #425): the header's signature, base64url (signHeader).
+export type ManifestHeader = { format: number; backupId: string; createdAt: string; publicKey: string; key: WrappedKey; manifest: string; sig?: string };
 
-export async function sealManifest(raw: Uint8Array, header: Omit<ManifestHeader, "manifest" | "format">, manifest: BackupManifest): Promise<Uint8Array> {
-  const sealed = await seal(raw, header.backupId, "manifest", enc.encode(JSON.stringify(manifest)));
-  return enc.encode(JSON.stringify({ format: BACKUP_FORMAT, ...header, manifest: b64url(sealed) } satisfies ManifestHeader));
+// What the signature covers: every field of the header, in a fixed order,
+// with the sealed manifest as stored.
+function signedBytes(h: Omit<ManifestHeader, "sig">): Uint8Array {
+  return enc.encode(JSON.stringify(["opensignoff-backup-sig-v1", h.format, h.backupId, h.createdAt, h.publicKey, h.key?.epk, h.key?.iv, h.key?.data, h.manifest]));
+}
+const hmacKey = (signKey: Uint8Array, use: "sign" | "verify") => crypto.subtle.importKey("raw", signKey, { name: "HMAC", hash: "SHA-256" }, false, [use]);
+export async function signHeader(signKey: Uint8Array, h: Omit<ManifestHeader, "sig">): Promise<string> {
+  return b64url(new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(signKey, "sign"), signedBytes(h))));
+}
+// "unsigned" (no signature), "wrong" (one that does not check out under
+// this signing key), or "ok".
+export async function headerSignature(signKey: Uint8Array, h: ManifestHeader): Promise<"ok" | "unsigned" | "wrong"> {
+  if (typeof h.sig !== "string" || h.sig === "") return "unsigned";
+  let sig: Uint8Array;
+  try {
+    sig = fromB64url(h.sig);
+  } catch {
+    return "wrong";
+  }
+  return (await crypto.subtle.verify("HMAC", await hmacKey(signKey, "verify"), sig, signedBytes(h))) ? "ok" : "wrong";
 }
 
+export async function sealManifest(raw: Uint8Array, header: Omit<ManifestHeader, "manifest" | "format" | "sig">, manifest: BackupManifest, signKey: Uint8Array): Promise<Uint8Array> {
+  const sealed = await seal(raw, header.backupId, "manifest", enc.encode(JSON.stringify(manifest)));
+  const h: Omit<ManifestHeader, "sig"> = { format: BACKUP_FORMAT, ...header, manifest: b64url(sealed) };
+  return enc.encode(JSON.stringify({ ...h, sig: await signHeader(signKey, h) } satisfies ManifestHeader));
+}
+
+// Issue #425: the most a manifest object may be (its header and the sealed
+// manifest), checked before it is parsed.
+export const MANIFEST_MAX = 32 * 1024 * 1024;
+
 export function readHeader(bytes: Uint8Array): ManifestHeader {
+  if (bytes.length > MANIFEST_MAX) throw new Error("this is not an opensignoff backup manifest: it is larger than any manifest");
   let h: ManifestHeader;
   try {
     h = JSON.parse(dec.decode(bytes)) as ManifestHeader;
   } catch {
     throw new Error("this is not an opensignoff backup manifest");
   }
-  if (!h || typeof h !== "object" || typeof h.backupId !== "string" || typeof h.manifest !== "string" || !h.key || typeof h.publicKey !== "string") throw new Error("this is not an opensignoff backup manifest");
-  if (h.format !== BACKUP_FORMAT) throw new Error(`this backup has format ${h.format}; this version reads format ${BACKUP_FORMAT} only`);
+  if (!h || typeof h !== "object" || typeof h.backupId !== "string" || typeof h.manifest !== "string" || !h.key || typeof h.key !== "object" || typeof h.publicKey !== "string" || typeof h.createdAt !== "string") throw new Error("this is not an opensignoff backup manifest");
+  if (h.format !== BACKUP_FORMAT) throw new Error(`this backup is not in format ${BACKUP_FORMAT}, the only one this version reads`);
   return h;
 }
 
@@ -214,8 +267,7 @@ export type BackupManifest = {
   // first, then those it took over from earlier restores, key-ring.ts), as
   // JSON, sealed again under the data key on its own ("vault-keys"), base64url;
   // so the manifest as read holds no key. A restore into a deploy with
-  // another VAULT_KEY takes them over. Absent: made before #392, and such a
-  // backup restores only where VAULT_KEY is the same.
+  // another VAULT_KEY takes them over. Every signed backup has it.
   vaultKeys?: string;
   // Each section: "d1:<table>", "approvals", "plugin:<name>:<table>",
   // "plugin:<name>" (its install record), "file:<id>:<version>".

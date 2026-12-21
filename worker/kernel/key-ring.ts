@@ -25,13 +25,32 @@
 // the Worker in plain text: not in a response, a log, an error or a run's
 // cursor. Its check (an HMAC under a key derived from it, the same value a
 // backup's manifest has had since #351) is what names it.
+//
+// Issue #425: the ring holds at most RING_MAX keys, this deploy's own
+// included, so a lookup's `fingerprint IN (...)` stays far inside D1's 100
+// bound values; a restore that would pass it is refused. An Owner can remove
+// a key taken over (Settings, Backups), with a warning: what was keyed or
+// signed under it stops working.
 import type { KernelEnv } from "./env.ts";
 import { unb64 } from "./identity.ts";
-import { readValuesNamed, storeValue } from "./vault.ts";
+import { database } from "./schema.ts";
+import { deleteSecret, readValuesNamed, storeValue } from "./vault.ts";
 
 const VAULT_OWNER = "_kernel";
 const PREFIX = "vault-key:";
+// The first name after every name with PREFIX (":" + 1 is ";").
+const PAST = "vault-key;";
 const CHECK_LABEL = "opensignoff-backup-vault-check-v1";
+export const RING_MAX = 20;
+
+// Issue #425: how many times the ring was read from D1, for a test that
+// counts the reads of a send step.
+let reads = 0;
+export function ringReadsForTest(reset: boolean): number {
+  const n = reads;
+  if (reset) reads = 0;
+  return n;
+}
 
 // HKDF keys derived from one secret, one per label, kept for the isolate's
 // life (a key is a pure function of the secret and the label).
@@ -77,6 +96,7 @@ function current(env: Pick<KernelEnv, "VAULT_KEY">): string {
 // does not open (VAULT_KEY was changed by hand since) is left out.
 export async function oldKeys(env: Pick<KernelEnv, "DB" | "VAULT_KEY">): Promise<string[]> {
   const own = current(env);
+  reads++;
   return (await readValuesNamed(env, VAULT_OWNER, PREFIX)).filter((k) => isVaultKey(k) && k.trim() !== own).map((k) => k.trim());
 }
 
@@ -93,20 +113,56 @@ export async function ringChecks(env: Pick<KernelEnv, "DB" | "VAULT_KEY">): Prom
 // True when `test` passes under this deploy's key or, failing that, under a
 // key taken over. Without a database binding (a plain unit test) only the
 // deploy's own key is tried.
+// Issue #425: a token that fails under the deploy's own key reads the ring
+// only when it holds a key taken over (ringTaken, an indexed look at the
+// rows' names that reads and decrypts no value), so with an empty ring a
+// forged token costs that one look and nothing more.
 export async function underAnyKey(env: Pick<KernelEnv, "VAULT_KEY"> & { DB?: D1Database }, test: (env: Pick<KernelEnv, "VAULT_KEY">) => Promise<boolean>): Promise<boolean> {
   if (await test(env)) return true;
   if (!env.DB) return false;
+  if (!(await ringTaken(env as Pick<KernelEnv, "DB">))) return false;
   for (const key of await oldKeys(env as Pick<KernelEnv, "DB" | "VAULT_KEY">)) if (await test({ VAULT_KEY: key })) return true;
   return false;
 }
 
+// The rows a key taken over is kept in, by name only (the primary key's
+// range): no value is read or decrypted.
+const range = (db: D1Database, cols: string) => db.prepare(`SELECT ${cols} FROM vault WHERE plugin = ? AND name >= ? AND name < ? ORDER BY updated_at, name`).bind(VAULT_OWNER, PREFIX, PAST);
+export async function ringTaken(env: Pick<KernelEnv, "DB">): Promise<boolean> {
+  const db = await database(env);
+  return (await db.prepare("SELECT 1 AS x FROM vault WHERE plugin = ? AND name >= ? AND name < ? LIMIT 1").bind(VAULT_OWNER, PREFIX, PAST).first()) !== null;
+}
+
+// The keys taken over, for Settings, Backups: each by its check (never the
+// key) and when it was taken over. A row this deploy's key no longer opens
+// is listed too (`opens: false`), so an Owner can remove it.
+export async function ringList(env: Pick<KernelEnv, "DB" | "VAULT_KEY">): Promise<{ own: string; taken: { check: string; addedAt: string; opens: boolean }[]; max: number }> {
+  const db = await database(env);
+  const rows = (await range(db, "name, updated_at").all<{ name: string; updated_at: string }>()).results;
+  const open = new Set(await Promise.all((await oldKeys(env)).map(keyCheck)));
+  return { own: await keyCheck(current(env)), taken: rows.map((r) => ({ check: r.name.slice(PREFIX.length), addedAt: r.updated_at, opens: open.has(r.name.slice(PREFIX.length)) })), max: RING_MAX };
+}
+
+// Removes a key taken over, by its check. False when there is none.
+export async function removeFromRing(env: KernelEnv, check: string): Promise<boolean> {
+  if (!/^[0-9a-f]{32}$/.test(check)) return false;
+  return deleteSecret(env, VAULT_OWNER, `${PREFIX}${check}`);
+}
+
 // Keeps each key this deploy does not hold yet in the ring. Returns how
-// many were added. Safe to repeat.
+// many were added. Safe to repeat. Refused, adding nothing, when the ring
+// would hold more than RING_MAX keys.
 export async function takeOver(env: KernelEnv, keys: string[], by: { userId: string }): Promise<number> {
   const have = new Set(await ringChecks(env));
-  let added = 0;
+  const adding = new Set<string>();
   for (const key of keys) {
     if (!isVaultKey(key)) throw new Error("a key taken over from a backup is not a vault key");
+    const check = await keyCheck(key);
+    if (!have.has(check)) adding.add(check);
+  }
+  if (have.size + adding.size > RING_MAX) throw new Error(ringFullWords(have.size, adding.size));
+  let added = 0;
+  for (const key of keys) {
     const check = await keyCheck(key);
     if (have.has(check)) continue;
     await storeValue(env, VAULT_OWNER, `${PREFIX}${check}`, key.trim(), by);
@@ -114,4 +170,9 @@ export async function takeOver(env: KernelEnv, keys: string[], by: { userId: str
     added++;
   }
   return added;
+}
+
+// The refusal of a ring past its cap, in plain words.
+export function ringFullWords(held: number, adding: number): string {
+  return `taking over its ${adding} vault ${adding === 1 ? "key" : "keys"} would make this deploy's key ring hold ${held + adding} keys, more than the ${RING_MAX} it may hold. An Owner can remove keys taken over that are no longer needed (Settings, Backups, Vault keys taken over), knowing that what was keyed or signed under them stops working`;
 }

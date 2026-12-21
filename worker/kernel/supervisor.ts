@@ -49,6 +49,34 @@ export type SupervisorState = {
 };
 export const COMPAT_DATE = "2026-11-25";
 
+// Issue #425: why a plugin's state from a backup may not be put back, or
+// null. Each bundle it holds (the install and every kept version) must pass
+// the validator an install uses, name this plugin, have the version its
+// record says, and hash to the hash it is kept under; the install's hash
+// must be one of the versions. The dry run asks the same, so a restore over
+// this workspace never empties it for a bundle it would refuse.
+export async function restoredPluginProblem(name: string, state: SupervisorState): Promise<string | null> {
+  const records: { what: string; version: string; bundle: string; hash: string }[] = [...(state.install ? [{ what: "its installed version", ...state.install }] : []), ...state.versions.map((v) => ({ what: `its kept version ${v.version}`, ...v }))];
+  for (const r of records) {
+    let bundle: unknown;
+    try {
+      bundle = JSON.parse(r.bundle);
+    } catch {
+      return `${r.what} is not a plugin bundle`;
+    }
+    if (!bundle || typeof bundle !== "object" || Array.isArray(bundle) || !Object.values(bundle).every((v) => typeof v === "string")) return `${r.what} is not a plugin bundle`;
+    const report = validateBundle(bundle as Bundle);
+    if (!report.ok || !report.manifest) return `${r.what} does not pass the checks an install makes: ${report.errors.slice(0, 3).map((e) => `${e.file ? `${e.file}: ` : ""}${e.message}`).join("; ")}`;
+    if (report.manifest.name !== name) return `${r.what} is a bundle of another plugin (${report.manifest.name})`;
+    if (report.manifest.version !== r.version) return `${r.what} says version ${r.version}, and its bundle is version ${report.manifest.version}`;
+    if ((await bundleHash(bundle as Bundle)) !== r.hash) return `${r.what} is not the bundle its record names (its hash differs)`;
+  }
+  if (state.install && !state.versions.some((v) => v.hash === state.install!.hash)) return "its installed version is not among its kept versions";
+  if (state.install && state.install.name !== name) return `its install record names another plugin (${state.install.name})`;
+  if (state.uninstalled && state.uninstalled.name !== name) return `its kept data names another plugin (${state.uninstalled.name})`;
+  return null;
+}
+
 // Issue #394: the supervisor's own tables, versioned (durable-schema.ts).
 // Migration 1 brings any older shape to this one, by name (#27's
 // code_migrations among what an older one may lack). A later change is a new
@@ -876,6 +904,11 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   // interruption) counts as done, with the schema made if it is missing.
   async restoreState(state: SupervisorState, schema: string[]): Promise<{ ok: true } | { ok: false; error: string }> {
     let out: { ok: true } | { ok: false; error: string } = { ok: true };
+    // Issue #425: nothing from a backup becomes live code without the checks
+    // an install makes.
+    const name = state.install?.name ?? state.uninstalled?.name;
+    const problem = name ? await restoredPluginProblem(name, state) : null;
+    if (problem) return { ok: false, error: problem };
     await this.ctx.blockConcurrencyWhile(async () => {
       const sql = this.ctx.storage.sql;
       const here = this.backupState();

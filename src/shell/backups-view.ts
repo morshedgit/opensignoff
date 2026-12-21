@@ -22,7 +22,7 @@ export type BackupsOptions = {
 // answer by its form, Back up now's by its button (a page drawn again keeps
 // its scroll, so a box at the top would be out of sight). `note` is a next
 // step in plain words, not a failure.
-type Status = { kind: "ok" | "error" | "note"; messages: string[]; at?: "destination" | "now" | "restore"; heading?: string };
+type Status = { kind: "ok" | "error" | "note"; messages: string[]; at?: "destination" | "now" | "restore" | "vault-keys"; heading?: string };
 
 // The answers of Back up now that say what to do first, not that it failed.
 const NEXT_STEP_CODES = ["backup.no_destination", "backup.no_key"];
@@ -57,6 +57,9 @@ export class BackupsView {
     this.#o = o;
   }
 
+  // Issue #425: the vault key taken over that the Owner asked to remove,
+  // with the kernel's warning, until they confirm or cancel.
+  #removing: { check: string; warning: string } | undefined;
   // Counts the times the Owner left this page: a key that arrives after they
   // left is dropped, never shown on a later visit (as MCP tokens, issue #33).
   #visit = 0;
@@ -71,6 +74,7 @@ export class BackupsView {
     this.#choice = undefined;
     this.#confirmOver = undefined;
     this.#anyway = undefined;
+    this.#removing = undefined;
     if (this.#poll) clearTimeout(this.#poll);
     this.#poll = undefined;
   }
@@ -97,6 +101,7 @@ export class BackupsView {
       this.#runs(v),
       this.#kept(v),
       this.#restore(v),
+      this.#vaultKeys(v),
       this.#changes(v),
     );
   }
@@ -151,6 +156,9 @@ export class BackupsView {
             h("p", {}, h("code", { id: "backup-key-value" }, this.#newKey)),
             h("p", {}, LOST_KEY),
           )
+        : null,
+      v.key.set && v.key.canSign === false
+        ? h("div", { class: "notice warn", role: "alert", id: "backup-key-cannot-sign" }, h("p", {}, h("strong", {}, "Replace the backup key. "), "Backups cannot be signed with this key: it was made before backups were signed, or this deploy's VAULT_KEY was changed since. No backup runs until the key is replaced. Backups made with it before still need it."))
         : null,
       v.key.set
         ? h("p", {}, "A key was created ", this.#when(v.key.createdAt), ". Backups are encrypted so that only that key opens them.")
@@ -485,6 +493,75 @@ export class BackupsView {
       this.#status = { kind: next ? "note" : "error", messages: errorMessages(err), at: o.at, heading: o.heading };
     }
     this.#o.onChange();
+  }
+
+  // Issue #425: the vault keys this deploy took over from backups. Shown
+  // only when there is one; each can be removed by an Owner after a warning.
+  #vaultKeys(v: BackupOverview): VNode | null {
+    const ring = v.vaultKeys;
+    if (!ring || !ring.taken.length) return null;
+    const r = this.#removing;
+    // Only the keys that open are in use, and only they count toward the cap.
+    const opening = ring.taken.filter((t) => t.opens).length;
+    const closed = ring.taken.length - opening;
+    return h(
+      "section",
+      { id: "backup-vault-keys" },
+      h("h2", {}, "Vault keys taken over"),
+      h("p", {}, `Restores from deploys with another VAULT_KEY kept these keys, so the do-not-contact list, suppressions and links in emails those deploys sent keep working. This deploy uses ${opening + 1} of at most ${ring.max} keys, its own included; a restore that would need more is refused.${closed ? ` ${closed === 1 ? "One more no longer opens" : `${closed} more no longer open`} (VAULT_KEY was changed since): not used and not counted; remove ${closed === 1 ? "it" : "them"} to tidy up.` : ""}`),
+      this.#statusAt("vault-keys"),
+      h(
+        "ul",
+        {},
+        ...ring.taken.map((t) =>
+          h(
+            "li",
+            {},
+            h("code", {}, t.check.slice(0, 8)),
+            ", taken over ",
+            this.#when(t.addedAt),
+            t.opens ? null : " (no longer opens: VAULT_KEY was changed since)",
+            " ",
+            r?.check === t.check
+              ? null
+              : hOn("button", { type: "button", id: `remove-key-${t.check}` }, { click: () => this.askRemoveKey(t.check) }, "Remove"),
+          ),
+        ),
+      ),
+      r
+        ? h(
+            "div",
+            { class: "notice warn", role: "alert", id: "backup-remove-key" },
+            h("p", {}, h("strong", {}, `Remove key ${r.check.slice(0, 8)}?`), " ", r.warning),
+            hOn("button", { type: "button", class: "danger", id: "remove-key-now" }, { click: () => this.removeKey(r.check) }, "Remove the key"),
+            " ",
+            hOn("button", { type: "button", id: "remove-key-cancel" }, { click: () => ((this.#removing = undefined), this.#o.onChange()) }, "Cancel"),
+          )
+        : null,
+    );
+  }
+
+  // The first ask gets the kernel's warning back (409 backup.confirm).
+  async askRemoveKey(check: string): Promise<void> {
+    try {
+      await this.#o.client.removeVaultKey(check, false);
+      this.#removing = undefined;
+    } catch (err) {
+      if (err instanceof KernelApiError && err.code === "backup.confirm") this.#removing = { check, warning: errorMessages(err).join(" ") };
+      else this.#status = { kind: "error", messages: errorMessages(err), at: "vault-keys" };
+    }
+    this.#o.onChange();
+  }
+
+  async removeKey(check: string): Promise<void> {
+    this.#removing = undefined;
+    await this.#do(
+      async () => {
+        await this.#o.client.removeVaultKey(check, true);
+        return `Key ${check.slice(0, 8)} was removed.`;
+      },
+      { at: "vault-keys" },
+    );
   }
 
   async createKey(replace: boolean): Promise<void> {

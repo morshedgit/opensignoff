@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { after, before, describe, test } from "node:test";
 import type { Bundle } from "../contract/v0/validate.ts";
-import { fromB64url, gunzip, open, openManifest, readBackupKey, readHeader, readRecords, sealManifest, unwrapKey, type BackupManifest } from "../worker/kernel/backup-format.ts";
+import { addTally, fromB64url, gunzip, gzip, newDataKey, open, openManifest, PartWriter, readBackupKey, readHeader, readRecords, rowHash, seal, sealManifest, sha256Hex, unwrapKey, type BackupManifest, type Cell, type RecordHeader, type Tally } from "../worker/kernel/backup-format.ts";
 import { keyCheck } from "../worker/kernel/key-ring.ts";
 import { addressFingerprint } from "../worker/kernel/suppression.ts";
 import { signUnsubscribe } from "../worker/kernel/unsubscribe.ts";
@@ -197,6 +197,43 @@ async function openArchive(k: Started, prefix: string, id: string, key: string) 
   const plain: Uint8Array[] = [];
   for (const p of manifest.parts) plain.push(await gunzip(await open(raw, id, p.index, await object(k, `${prefix}/${id}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`))));
   return { header, manifest, plain };
+}
+
+// Issue #425: a backup changed by someone who holds the Owner's key (so its
+// manifest is signed again, the parts it changed listed with their new
+// SHA-256, and the changed sections counted again): what the load itself
+// still refuses or strips. `change` returns a record's new body, or null to
+// leave it.
+async function changeArchive(k: Started, id: string, key: string, change: (header: RecordHeader, body: Uint8Array) => Uint8Array | null, changeManifest?: (m: BackupManifest) => void) {
+  const { header, manifest, plain } = await openArchive(k, "main", id, key);
+  const owner = await readBackupKey(key);
+  const raw = await unwrapKey(header.key, owner.privateKey, header.publicKey, id);
+  const touched = new Set<string>();
+  for (const [i, part] of plain.entries()) {
+    const w = new PartWriter();
+    let changed = false;
+    for (const { header: h, body } of readRecords(part)) {
+      const next = change(h, body);
+      if (next) (changed = true), touched.add(h.s);
+      w.add(h, next ?? body);
+    }
+    if (!changed) continue;
+    plain[i] = w.bytes();
+    const p = manifest.parts[i];
+    const sealed = await seal(raw, id, p.index, await gzip(plain[i]));
+    await putObject(k, `main/${id}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`, sealed);
+    manifest.parts[i] = { ...p, bytes: sealed.length, sha256: await sha256Hex(sealed) };
+  }
+  assert.ok(touched.size || changeManifest, "the change found its records");
+  const tallies: Record<string, Tally> = {};
+  for (const part of plain)
+    for (const { header: h, body } of readRecords(part)) {
+      if (!touched.has(h.s)) continue;
+      tallies[h.s] = addTally(tallies[h.s], h.t === "rows" ? (JSON.parse(Buffer.from(body).toString()) as Cell[][]).map(rowHash) : [rowHash([Buffer.from(body).toString()])]);
+    }
+  Object.assign(manifest.sections, tallies);
+  changeManifest?.(manifest);
+  await putObject(k, `main/${id}/manifest.json`, await sealManifest(raw, { backupId: id, createdAt: header.createdAt, publicKey: header.publicKey, key: header.key }, manifest, owner.signKey));
 }
 
 const fileBytes = async (k: Started, who: Session, id: string, v: number) => {
@@ -499,6 +536,126 @@ describe("backups", () => {
     assert.deepEqual(await sql(src, NOTES, "SELECT body FROM notes ORDER BY id"), [{ body: NOTE }, { body: "second" }]);
   });
 
+  test("a restore refuses a plugin bundle that fails the install checks and brings in no password or invite, even from a backup signed with the Owner's key (issue #425)", async () => {
+    const forge = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES, PUBLIC_ORIGIN: "https://example.com" } });
+    try {
+      const F = api(forge);
+      const restorer = await F.setup("restorer@example.com", "restorer-password-2");
+      await r2Destination(forge, F, restorer);
+      await copyBucket(src, forge, `main/${firstBackup}/`);
+      const original = new Map<string, Buffer>();
+      for (const o of await bucket(forge, `main/${firstBackup}/`)) original.set(o.key, await object(forge, o.key));
+      const putBack = async () => {
+        for (const [key, bytes] of original) await putObject(forge, key, bytes);
+      };
+      const pluginsCheck = async () => {
+        const r = await startAndDrive(forge, F, restorer, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+        assert.equal(r.state, "done", JSON.stringify(r));
+        assert.equal(r.report.ok, false);
+        const gate = await F.post("/backups/restore", { backupId: firstBackup, key: backupKey }, restorer);
+        assert.equal(gate.status, 409, JSON.stringify(gate.body));
+        return r.report.checks.find((c: { name: string }) => c.name === "plugins") as { ok: boolean; detail: string };
+      };
+
+      // A name no plugin can have (the kernel's own vault owner) in the
+      // manifest's list: refused before anything is emptied or loaded.
+      await changeArchive(forge, firstBackup, backupKey, () => null, (m) => m.plugins.push("_kernel"));
+      const named = await pluginsCheck();
+      assert.equal(named.ok, false);
+      assert.match(named.detail, /names a plugin "_kernel", which is not a name a plugin can have/);
+      await putBack();
+
+      // The list of installed plugins widened (another display name and
+      // scopes) while the bundle stays: the dry run refuses the mismatch.
+      await changeArchive(forge, firstBackup, backupKey, (h, body) => {
+        if (h.t !== "rows" || h.s !== "d1:plugins") return null;
+        const rows = JSON.parse(Buffer.from(body).toString()) as Cell[][];
+        const [n, m, d] = ["name", "manifest", "display_name"].map((c) => h.cols.indexOf(c));
+        return Buffer.from(JSON.stringify(rows.map((r) => (r[n] === NOTES ? r.map((c, i) => (i === d ? "Widened" : i === m ? JSON.stringify({ ...JSON.parse(String(c)), scopes: ["crm.contacts.write", "gate.send"] }) : c)) : r))));
+      });
+      const widened = await pluginsCheck();
+      assert.equal(widened.ok, false);
+      assert.match(widened.detail, new RegExp(`plugin ${NOTES}: its row in the list of installed plugins is not the one its installed bundle gives`));
+      await putBack();
+
+      // A bundle with its worker taken out (the hash it is kept under left
+      // as it was): the dry run's plugins check fails, so no restore starts.
+      await changeArchive(forge, firstBackup, backupKey, (h, body) => {
+        if (h.t !== "plugin" || h.name !== NOTES) return null;
+        const v = JSON.parse(Buffer.from(body).toString()) as { state: { install: { bundle: string } | null; versions: { bundle: string }[] } };
+        const strip = (text: string) => {
+          const b = JSON.parse(text) as Record<string, string>;
+          delete b["worker.ts"];
+          return JSON.stringify(b);
+        };
+        if (v.state.install) v.state.install.bundle = strip(v.state.install.bundle);
+        for (const x of v.state.versions) x.bundle = strip(x.bundle);
+        return Buffer.from(JSON.stringify(v));
+      });
+      const refused = await startAndDrive(forge, F, restorer, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+      assert.equal(refused.state, "done", JSON.stringify(refused));
+      const plug = refused.report.checks.find((c: { name: string }) => c.name === "plugins");
+      assert.equal(plug.ok, false, JSON.stringify(plug));
+      assert.match(plug.detail, new RegExp(`plugin ${NOTES}: its installed version does not pass the checks an install makes`));
+      assert.equal(refused.report.ok, false);
+      const gate = await F.post("/backups/restore", { backupId: firstBackup, key: backupKey }, restorer);
+      assert.equal(gate.body.error?.code, "backup.dry_run_first", JSON.stringify(gate.body));
+
+      // Every user row given a password and an invite: the dry run passes,
+      // and the restore brings in neither (only the restoring Owner keeps
+      // their own password).
+      await putBack();
+      const PLANTED = "planted-hash-7731";
+      await changeArchive(forge, firstBackup, backupKey, (h, body) => {
+        if (h.t !== "rows" || h.s !== "d1:users") return null;
+        const rows = JSON.parse(Buffer.from(body).toString()) as Cell[][];
+        const set: Record<string, Cell> = { pw_hash: PLANTED, pw_salt: "c2FsdA", pw_iterations: 1, pw_algorithm: "pbkdf2-sha256", invite_hash: `${PLANTED}-invite`, invite_expires_at: "2099-01-01T00:00:00.000Z", joined_at: "2020-01-01T00:00:00.000Z" };
+        return Buffer.from(JSON.stringify(rows.map((r) => r.map((c, i) => (h.cols[i] in set ? set[h.cols[i]] : c)))));
+      });
+      const dry = await startAndDrive(forge, F, restorer, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+      assert.equal(dry.report.ok, true, JSON.stringify(dry.report.checks));
+      const started = await F.post("/backups/restore", { backupId: firstBackup, key: backupKey }, restorer);
+      assert.equal(started.status, 200, JSON.stringify(started.body));
+      await drive(forge);
+      const done = await runOf(F, restorer, started.body.runId);
+      assert.equal(done.state, "done", JSON.stringify(done));
+      assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
+      const people = (await forge.get("/test/backups/rows/users")).body.rows as Record<string, unknown>[];
+      assert.ok(people.length > 1, "the backup's people came in");
+      for (const u of people) {
+        if (u.id === restorer.user.id) {
+          assert.ok(u.pw_hash && u.pw_hash !== PLANTED, "the restoring Owner keeps their own password");
+          continue;
+        }
+        for (const col of ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at", "joined_at"]) assert.equal(u[col], null, `${col} of ${u.email} came in from the backup`);
+      }
+      assert.ok(!JSON.stringify(people).includes(PLANTED));
+      // The list of installed plugins is written from each bundle.
+      const reg = (await forge.get("/test/backups/rows/plugins")).body.rows as { name: string; manifest: string }[];
+      const srcReg = (await src.get("/test/backups/rows/plugins")).body.rows as { name: string; manifest: string }[];
+      const byName = (rows: { name: string; manifest: string }[]) => rows.map((r) => [r.name, r.manifest]).sort();
+      assert.deepEqual(byName(reg), byName(srcReg.filter((r) => r.name === NOTES || reg.some((x) => x.name === r.name))));
+      assert.ok(reg.some((r) => r.name === NOTES));
+
+      // Issue #425: a key whose signing key the vault cannot give (here its
+      // row gone, as after VAULT_KEY changed by hand) says so, and no
+      // backup starts until it is replaced.
+      const made = await F.post("/backups/key", {}, restorer);
+      assert.equal(made.status, 200, JSON.stringify(made.body));
+      assert.equal((await F.get("/backups", restorer)).body.key.canSign, true);
+      await forge.post("/test/sql", { sql: ["DELETE FROM vault WHERE plugin = '_kernel' AND name = 'backup-sign'"] });
+      assert.equal((await F.get("/backups", restorer)).body.key.canSign, false);
+      const cannot = await F.post("/backups/run", {}, restorer);
+      assert.equal(cannot.status, 409, JSON.stringify(cannot.body));
+      assert.equal(cannot.body.error.code, "backup.no_key");
+      assert.match(cannot.body.error.message, /Replace the backup key/);
+      // Every finished run has let its signing key go.
+      for (const r of (await src.get("/test/backups/rows/backup_runs")).body.rows as { state: string; cursor: string }[]) if (r.state !== "running") assert.ok(!("sign" in JSON.parse(r.cursor)), "a finished run keeps no signing key");
+    } finally {
+      await forge.stop();
+    }
+  });
+
   test("the Owner doing a restore stays signed in all through it, as themselves when the backup lacks their email", async () => {
     const P = api(spare);
     const restorer = await P.setup("restorer@example.com", "restorer-password-1");
@@ -570,14 +727,14 @@ describe("backups", () => {
       assert.equal(wrong.status, 400, JSON.stringify(wrong.body));
       assert.equal(wrong.body.error.code, "backup.key");
 
-      // A backup made before #392 carries no key: with another VAULT_KEY it
-      // is refused, by the dry run and the restore alike.
+      // A backup that carries no vault key (signed, so only the Owner's key
+      // could make it) is refused, by the dry run and the restore alike.
       const { vaultKeys: _gone, ...older } = manifest;
-      await putObject(moved, manifestKey, await sealManifest(raw, { backupId: firstBackup, createdAt: header.createdAt, publicKey: header.publicKey, key: header.key }, older as BackupManifest));
+      await putObject(moved, manifestKey, await sealManifest(raw, { backupId: firstBackup, createdAt: header.createdAt, publicKey: header.publicKey, key: header.key }, older as BackupManifest, (await readBackupKey(backupKey)).signKey));
       const olderDry = note(await startAndDrive(moved, M, otherOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey }));
       const olderCheck = olderDry.report.checks.find((c: { name: string }) => c.name === "vaultKey");
       assert.equal(olderCheck.ok, false);
-      assert.match(olderCheck.detail, /does not carry its vault key/);
+      assert.match(olderCheck.detail, /carries no vault keys/);
       assert.equal(olderDry.report.canRestore, false);
       const refused = note(await M.post("/backups/restore", { backupId: firstBackup, key: backupKey }, otherOwner));
       assert.equal(refused.body.error.code, "backup.vault_key", JSON.stringify(refused.body));
@@ -597,6 +754,12 @@ describe("backups", () => {
       assert.equal(done.state, "done", JSON.stringify(done));
       assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
       assert.equal(done.report.vaultKey, "taken over");
+      // Issue #425: a dry run of the same backup now says the key is already
+      // held, and that nothing new is kept.
+      const again = note(await startAndDrive(moved, M, otherOwner, "/backups/dry-run", { backupId: firstBackup, key: backupKey }));
+      const againCheck = again.report.checks.find((c: { name: string }) => c.name === "vaultKey");
+      assert.equal(againCheck.ok, true, JSON.stringify(againCheck));
+      assert.match(againCheck.detail, /already took over in an earlier restore, so nothing new is kept/);
 
       // The key is kept in this deploy's vault, sealed under its own
       // VAULT_KEY; a credential connected now is sealed under its own key.
@@ -667,6 +830,44 @@ describe("backups", () => {
       const thirdOwner = await T.setup("third@example.com", "third-password-1");
       await r2Destination(third, T, thirdOwner);
       await copyBucket(moved, third, `main/${made.backupId}/`);
+
+      // Issue #425: the ring holds at most 20 keys, its own included. With
+      // 18 taken over already, the backup's two would make 21: the dry run
+      // and the restore refuse it, and taking over past the cap adds none.
+      const filler = Array.from({ length: 18 }, (_, i) => Buffer.alloc(32, 40 + i).toString("base64"));
+      assert.equal((await third.post("/test/key-ring/take-over", { keys: filler })).body.added, 18);
+      const full = await third.post("/test/key-ring/take-over", { keys: [Buffer.alloc(32, 99).toString("base64"), Buffer.alloc(32, 98).toString("base64")] });
+      assert.equal(full.status, 409);
+      assert.match(full.body.error, /hold 21 keys, more than the 20/);
+      const capped = note(await startAndDrive(third, T, thirdOwner, "/backups/dry-run", { backupId: made.backupId, key: key2.body.key }));
+      const cappedCheck = capped.report.checks.find((c: { name: string }) => c.name === "vaultKey");
+      assert.equal(cappedCheck.ok, false);
+      assert.match(cappedCheck.detail, /hold 21 keys, more than the 20/);
+      assert.equal(capped.report.canRestore, false);
+      const cappedRestore = note(await T.post("/backups/restore", { backupId: made.backupId, key: key2.body.key }, thirdOwner));
+      assert.equal(cappedRestore.status, 409);
+      // An Owner removes one: the first ask answers with the warning and
+      // removes nothing; with confirm it goes, and is logged. Its own key
+      // and an unknown check are refused.
+      const listing = note(await T.get("/backups", thirdOwner)).body.vaultKeys as { own: string; taken: { check: string; opens: boolean }[]; max: number };
+      assert.equal(listing.max, 20);
+      assert.equal(listing.taken.length, 18);
+      assert.ok(listing.taken.every((t) => t.opens));
+      const drop = await keyCheck(filler[0]);
+      assert.ok(listing.taken.some((t) => t.check === drop));
+      const ask = note(await T.post("/backups/vault-keys/remove", { check: drop }, thirdOwner));
+      assert.equal(ask.status, 409, JSON.stringify(ask.body));
+      assert.equal(ask.body.error.code, "backup.confirm");
+      assert.match(ask.body.error.message, /people who asked not to be contacted/);
+      assert.equal((note(await T.get("/backups", thirdOwner)).body.vaultKeys.taken as unknown[]).length, 18, "nothing removed without confirm");
+      assert.equal((await T.post("/backups/vault-keys/remove", { check: listing.own, confirm: true }, thirdOwner)).body.error.code, "backup.own_key");
+      assert.equal((await T.post("/backups/vault-keys/remove", { check: "0".repeat(32), confirm: true }, thirdOwner)).body.error.code, "backup.unknown_key");
+      const removed = note(await T.post("/backups/vault-keys/remove", { check: drop, confirm: true }, thirdOwner));
+      assert.equal(removed.status, 200, JSON.stringify(removed.body));
+      const after = note(await T.get("/backups", thirdOwner)).body;
+      assert.equal(after.vaultKeys.taken.length, 17);
+      assert.ok(!after.vaultKeys.taken.some((t: { check: string }) => t.check === drop));
+      assert.ok(after.changes.some((ch: { what: string }) => ch.what.startsWith(`Removed the vault key ${drop.slice(0, 8)}`)), JSON.stringify(after.changes));
       const dry3 = note(await startAndDrive(third, T, thirdOwner, "/backups/dry-run", { backupId: made.backupId, key: key2.body.key }));
       assert.equal(dry3.report.canRestore, true, JSON.stringify(dry3.report.checks));
       const started3 = note(await T.post("/backups/restore", { backupId: made.backupId, key: key2.body.key }, thirdOwner));
@@ -694,10 +895,37 @@ describe("backups", () => {
     }
   });
 
-  test("a changed or missing part is found", async () => {
+  test("a changed or missing part is found; a manifest unsigned, signed with another key or changed is refused before anything in it is used (issue #425)", async () => {
     const otherOwner = await O.setup("other@example.com", "other-password-1");
     await r2Destination(other, O, otherOwner);
     await copyBucket(src, other, `main/${firstBackup}/`);
+    // Issue #425: forgeries made only from what anyone who can write to the
+    // backup storage has: the public key every header shows. Their own data
+    // key, wrapped for that public key, opens with the Owner's key; the
+    // signature is what refuses them, in the dry run and the restore alike.
+    const manifestKey = `main/${firstBackup}/manifest.json`;
+    const original = await object(other, manifestKey);
+    const header = readHeader(original);
+    const { raw: forgedKey, wrapped } = await newDataKey(header.publicKey, firstBackup);
+    const forgedManifest = { format: 1, backupId: firstBackup, createdAt: header.createdAt, finishedAt: header.createdAt, trigger: "manual", schema: [], vaultCheck: "0".repeat(32), sections: {}, plugins: [], parts: [] } as unknown as BackupManifest;
+    const signedOtherwise = await sealManifest(forgedKey, { backupId: firstBackup, createdAt: header.createdAt, publicKey: header.publicKey, key: wrapped }, forgedManifest, crypto.getRandomValues(new Uint8Array(32)));
+    const { sig: _sig, ...bare } = JSON.parse(Buffer.from(signedOtherwise).toString()) as Record<string, unknown>;
+    const unsigned = Buffer.from(JSON.stringify(bare));
+    // A real header with one field changed (its time) keeps the real
+    // signature, which no longer checks out.
+    const changedHeader = Buffer.from(JSON.stringify({ ...JSON.parse(original.toString()), createdAt: "2020-01-01T00:00:00.000Z" }));
+    const runsBefore = (await O.get("/backups", otherOwner)).body.runs.length;
+    for (const [bytes, code] of [[unsigned, "backup.unsigned"], [Buffer.from(signedOtherwise), "backup.signature"], [changedHeader, "backup.signature"]] as const) {
+      await putObject(other, manifestKey, bytes);
+      for (const path of ["/backups/dry-run", "/backups/restore"]) {
+        const r = await O.post(path, { backupId: firstBackup, key: backupKey }, otherOwner);
+        assert.equal(r.status, 422, `${path} ${code}: ${JSON.stringify(r.body)}`);
+        assert.equal(r.body.error.code, code);
+        assert.match(r.body.error.message, code === "backup.unsigned" ? /is not signed, so it is refused and nothing in it was used/ : /its signature does not match this key/);
+      }
+    }
+    assert.equal((await O.get("/backups", otherOwner)).body.runs.length, runsBefore, "no run started from a forged manifest");
+    await putObject(other, manifestKey, original);
     // A part changed: the dry run fails and says which.
     const names = (await openArchive(other, "main", firstBackup, backupKey)).manifest.parts.map((p) => `main/${firstBackup}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`);
     const part = names[1];

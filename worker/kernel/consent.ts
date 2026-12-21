@@ -421,10 +421,11 @@ export function decide(rows: readonly ConsentRow[], now: number, address: string
 // (do-not-contact.ts, issue #163) has no valid consent there, whatever the
 // rows say: an address deleted on request cannot be made marketable again by
 // an import, a plugin or a form.
-export async function consentFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, contactId: string, channel: Channel, purpose: Purpose = "marketing", now = Date.now()): Promise<ConsentBasis> {
+// `keys` (issue #425): the vault key ring, when the caller read it once.
+export async function consentFor(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, contactId: string, channel: Channel, purpose: Purpose = "marketing", now = Date.now(), keys?: string[]): Promise<ConsentBasis> {
   const db = await database(env);
   const contact = await db.prepare("SELECT email FROM contacts WHERE id = ?").bind(contactId).first<{ email: string | null }>();
-  const listed = contact ? await listedAt(env, channel, contact.email) : null;
+  const listed = contact ? await listedAt(env, channel, contact.email, keys) : null;
   if (listed !== null) return { valid: false, status: "do_not_contact", at: listed };
   const rows = (
     await db
