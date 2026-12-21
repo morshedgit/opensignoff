@@ -646,9 +646,10 @@ export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this pl
 // or held in a module-level constant of one (issue #455), for a read (a save
 // or delete can only reach the plugin's own kinds, so any is counted). A
 // kind held in any other variable, or a call through anything else, is not
-// seen. A View that a kind names as its detail.view, its
-// list.empty or its approval card's samples, and a Home StatCard, are the
-// kind's own screens and are not counted.
+// seen. A component that a kind or its approval names, whatever its type
+// (its detail.view, list.empty or samples View, a StatCard in its stats;
+// issue #455), and a Home StatCard, are the kind's own screens and are not
+// counted.
 function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   let m: unknown;
@@ -662,7 +663,8 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   if (!obj(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
   const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
   if (!kinds.length) return [];
-  const exempt = new Set<unknown>(kinds.flatMap((k) => [obj(k.detail) ? k.detail.view : undefined, obj(k.list) ? k.list.empty : undefined, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined]).filter((x) => typeof x === "string"));
+  // A component a kind or its approval names, whatever its type (issue #455).
+  const exempt = new Set<unknown>(kinds.flatMap((k) => [obj(k.detail) ? k.detail.view : undefined, obj(k.list) ? k.list.empty : undefined, obj(k.approval) && obj(k.approval.card) ? k.approval.card.samples : undefined, ...(Array.isArray(k.stats) ? k.stats : [])]).filter((x) => typeof x === "string"));
   const out: BundleWarning[] = [];
   try {
     const reader = new WorkerReader(source, m.name, PAGE_CHECK_BUDGET);
@@ -673,7 +675,7 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
         if (c.type === "Form" && typeof c.action === "string") {
           const kind = reader.storeUse(c.action, "write");
           if (kind !== null) out.push({ code: "ui.page-form-kind", file: "ui.json", message: `The ${where} saves ${kind ? `the kind "${kind}"` : "one of this plugin's kinds"} through ${c.action}. Edit this in the kind's detail screen; use a detail action with input.` });
-        } else if (typeof c.source === "string" && !(c.type === "View" && exempt.has(c.id)) && !(c.type === "StatCard" && c.home === true)) {
+        } else if (typeof c.source === "string" && !exempt.has(c.id) && !(c.type === "StatCard" && c.home === true)) {
           const kind = reader.storeUse(c.source, "read");
           if (kind) out.push({ code: "ui.page-reads-kind", file: "ui.json", message: `The ${where} shows the kind "${kind}" through ${c.source}. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.` });
         }

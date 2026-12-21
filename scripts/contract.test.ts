@@ -1141,6 +1141,25 @@ describe("pages manage the plugin (issue #287)", () => {
     assert.deepEqual(warned(mutate((p) => intoAction(p, STATS, `const REMINDERS = "event-checkin.reminder"; void ctx.env.STORE.list(REMINDERS);`))), []);
   });
 
+  // Issue #455: a component a kind or its approval names is the kind's own
+  // place, whatever its type, as a slot View is; one nothing names still warns.
+  test("a StatCard a kind names in its stats is not counted; the same card on the page that no kind names is", () => {
+    const reads = (p: Parts) => intoAction(p, STATS, "void ctx.env.STORE.list('event-checkin.reminder');");
+    const named = mutate((p) => {
+      reads(p);
+      p.manifest.store.kinds[0].stats = ["today"];
+    });
+    assert.deepEqual(validateBundle(named).errors, []);
+    assert.deepEqual(warned(named), []);
+    const another = mutate((p) => {
+      reads(p);
+      p.manifest.store.kinds[0].stats = ["today"];
+      p.ui.pages[0].components.push({ type: "StatCard", id: "today-again", label: "Visitors today", source: "visitStats", field: "today", format: "number" });
+    });
+    assert.deepEqual(validateBundle(another).errors, []);
+    assert.deepEqual(warned(another), [`ui.page-reads-kind: The StatCard "today-again" on the page "front-desk" shows the kind "reminder" through visitStats. What a plugin keeps for the user is shown on the kind's own screens (its list, board or cards, and its detail); a page manages the plugin itself.`]);
+  });
+
   test("no warning for a settings page that only calls the plugin's own non-store actions, beside actions that do use the store", () => {
     const b = mutate((p) =>
       p.ui.pages.push({
