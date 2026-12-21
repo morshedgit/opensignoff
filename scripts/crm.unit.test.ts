@@ -232,3 +232,16 @@ test("a failed contact batch whose contact did not change is not run again, even
   db.batch = batch;
   assert.deepEqual(await tagsOf(db, "same@example.com"), { tags: ["first"], index: ["first"] });
 });
+
+test("a failed contact batch whose contact cannot be read again passes on the batch's own error (issue #433)", async () => {
+  const db = fakeD1();
+  const env = { DB: db, EVENT_DELIVERY: { create: async () => {} } } as any;
+  await upsertContact(env, "a", { email: "gone-read@example.com" });
+  const prepare = db.prepare.bind(db);
+  db.batch = async () => {
+    // From now on the guard's read again fails as well.
+    db.prepare = (sql: string) => (sql.startsWith("SELECT id, name, email, phone, notes, tags FROM contacts") ? { bind: () => ({ first: async () => { throw new Error("D1_ERROR: read failed"); } }) } : prepare(sql));
+    throw new Error("D1_ERROR: the batch failed");
+  };
+  await assert.rejects(upsertContact(env, "a", { email: "gone-read@example.com", tags: ["x"] }), /the batch failed/);
+});

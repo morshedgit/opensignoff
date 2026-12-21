@@ -108,6 +108,8 @@ describe("a backup made while the workspace changes, restored over it", () => {
     const line = dry.report.checks.find((c: { name: string }) => c.name === "rows");
     assert.match(line.detail, /1 rows refer to a record that is not in the backup.*1 in contact tags.*1 rows repeat a key/);
     assert.deepEqual(dry.report.staysStopped, { approvals: 1, pages: 1, approvalIds: ["stopped-later"], paths: ["/taken-down"] });
+    // Issue #433: only a restore that removes data marks it.
+    assert.equal((await rows("backup_settings"))[0].restore_removed_at, null);
   });
 
   test("the restore over loads it, leaves those rows out, and keeps what was stopped here stopped", async () => {
@@ -122,6 +124,9 @@ describe("a backup made while the workspace changes, restored over it", () => {
     assert.equal(done.report.ok, true, JSON.stringify(done.report.differences));
     assert.deepEqual(done.report.leftOut, { orphans: { contact_tags: 1 }, repeats: { contact_tags: 1 } });
     assert.deepEqual(done.report.stopped, { approvals: 1, pages: 1, approvalIds: ["stopped-later"], paths: ["/taken-down"] });
+    // Issue #433: when it started removing this workspace, after it started.
+    const removedAt = String((await rows("backup_settings"))[0].restore_removed_at);
+    assert.ok(removedAt >= String(restore.started_at), `${removedAt} after ${restore.started_at}`);
     // The contact made while the backup was read is not in it, nor its tag.
     assert.deepEqual((await rows("contact_tags")).map((r) => [r.contact_id, r.tag]), [[tagged, "vip"]]);
     assert.ok(!(await rows("contacts")).some((r) => r.id === "late-contact"));

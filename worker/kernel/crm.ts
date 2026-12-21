@@ -275,7 +275,15 @@ export async function guardedBatch(db: D1Database, rows: readonly GuardRow[], st
   try {
     return await db.batch([...rows.map((r) => unchanged(db, r)), ...statements]);
   } catch (err) {
-    for (const r of rows) if (!(await stillAsRead(db, r))) throw new ContactStale();
+    // A read that fails too says nothing about the contact: the batch's own
+    // error is the one passed on.
+    let stale = false;
+    try {
+      for (const r of rows) if (!(await stillAsRead(db, r))) stale = true;
+    } catch {
+      throw err;
+    }
+    if (stale) throw new ContactStale();
     throw err;
   }
 }

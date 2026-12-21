@@ -63,49 +63,82 @@ export async function restoreRefusal(env: KernelEnv, family: GuardedFamily, requ
 
 // Issue #433: a Workflow instance (an approval ticket, a plugin workflow, a
 // flow, an event's delivery) checks before each step whether it may go on.
-// It may not while a restore runs, nor ever after when it started before a
-// restore did: what it was doing belongs to the workspace as it was, and a
-// restore does not resume work that was waiting (backups.ts settle). The
-// check runs outside the step, so it is never retried and its answer is not
-// kept: a run that sleeps through a restore is stopped when it wakes. A step
-// already running when a restore starts is not stopped.
+// - While a restore or its safety backup runs, the step waits (a Workflow
+//   sleep of RESTORE_WAIT_MS, then a new look), so nothing is written; a
+//   safety backup that ends with no restore (refused, failed or stopped)
+//   lets it go on.
+// - An instance that started before the last restore that removed data
+//   (backup_settings.restore_removed_at, set when a restore over this
+//   workspace starts emptying it) never goes on: what it was doing belongs
+//   to the workspace as it was, and a restore does not resume work that was
+//   waiting (backups.ts settle). It stops before the step (RestoreStop).
+//   Approval tickets are left out of this rule (`after: false`): each of
+//   their steps reads the ticket in the queue, and a restore withdraws the
+//   tickets it brings back.
+// The look runs outside the step, so a run that sleeps through a restore is
+// looked at again when it wakes. A step already running when a restore
+// starts is not stopped. A look that cannot read D1 lets the step go on, as
+// the request guard above does.
 export class RestoreStop extends Error {
-  constructor(during: boolean) {
-    super(during ? "This workspace is being restored from a backup, so this run stopped before its next step and wrote nothing more." : "This workspace was restored from a backup after this run started, so it stopped before its next step and wrote nothing more.");
+  constructor() {
+    super("This workspace was restored from a backup after this run started, so it stopped before its next step.");
     this.name = "RestoreStop";
   }
 }
-// What the check answers: null to go on, or why not.
-export async function restoreStops(env: KernelEnv, startedAt: Date | null): Promise<"during" | "after" | null> {
+export const isRestoreStop = (err: unknown): err is RestoreStop => err instanceof RestoreStop;
+
+// One row: whether a restore or its safety backup runs, and when the last
+// restore that removed data started removing it.
+export async function restoreState(env: KernelEnv): Promise<{ running: boolean; removedAt: string | null }> {
   const db = await database(env);
-  const at = startedAt && Number.isFinite(startedAt.getTime()) ? startedAt.toISOString() : null;
   const r = await db
-    .prepare("SELECT MAX(CASE WHEN state = 'running' AND (kind = 'restore' OR trigger = 'safety') THEN 2 WHEN kind = 'restore' AND ? IS NOT NULL AND started_at > ? THEN 1 ELSE 0 END) AS stop FROM backup_runs WHERE kind = 'restore' OR trigger = 'safety'")
-    .bind(at, at)
-    .first<{ stop: number | null }>();
-  return r?.stop === 2 ? "during" : r?.stop === 1 ? "after" : null;
+    .prepare("SELECT EXISTS (SELECT 1 FROM backup_runs WHERE state = 'running' AND (kind = 'restore' OR trigger = 'safety')) AS running, (SELECT restore_removed_at FROM backup_settings WHERE id = 1) AS removed")
+    .first<{ running: number; removed: string | null }>();
+  return { running: !!r?.running, removedAt: r?.removed ?? null };
 }
-// A step looked at less than this long ago is not looked at again: a replay
+// When the last restore that removed data started removing it, or null.
+export async function lastRestoreRemoval(env: KernelEnv): Promise<string | null> {
+  const db = await database(env);
+  return (await db.prepare("SELECT restore_removed_at AS at FROM backup_settings WHERE id = 1").first<{ at: string | null }>())?.at ?? null;
+}
+
+const RESTORE_WAIT_MS = 5 * 60_000;
+// Test-only: a shorter wait (TEST_RESTORE_WAIT_MS, with the test routes on).
+function restoreWaitMs(env: KernelEnv): number {
+  const t = Number(env.TEST_RESTORE_WAIT_MS);
+  return env.SPIKE_ROUTES === "1" && Number.isFinite(t) && t >= 1000 ? t : RESTORE_WAIT_MS;
+}
+// A look that let a step go on is not taken again for this long: a replay
 // goes through its finished steps in a moment.
 const RECHECK_MS = 1000;
-// The instance's own steps, each checked first. A refusal throws RestoreStop
-// out of step.do before the step runs; the Workflow's failure paths pass it
-// on without writing (workflows.ts, flows.ts), so the instance ends with the
-// plain message as its error, and nothing is logged against its plugin.
-export function guardSteps<T>(env: KernelEnv, event: WorkflowEvent<T>, step: WorkflowStep): WorkflowStep {
+
+export function guardSteps<T>(env: KernelEnv, event: WorkflowEvent<T>, step: WorkflowStep, opts: { after: boolean } = { after: true }): WorkflowStep {
   const ts = (event as { timestamp?: unknown }).timestamp;
-  const startedAt = ts instanceof Date ? ts : typeof ts === "string" || typeof ts === "number" ? new Date(ts) : null;
-  let checkedAt = 0;
-  const check = async () => {
-    if (Date.now() - checkedAt < RECHECK_MS) return;
-    const stop = await restoreStops(env, startedAt);
-    if (stop) throw new RestoreStop(stop === "during");
-    checkedAt = Date.now();
+  const started = ts instanceof Date ? ts : typeof ts === "string" || typeof ts === "number" ? new Date(ts) : null;
+  const startedAt = started && Number.isFinite(started.getTime()) ? started.toISOString() : null;
+  let clearAt = 0;
+  const look = async (): Promise<"go" | "wait" | "stop"> => {
+    if (Date.now() - clearAt < RECHECK_MS) return "go";
+    let st: { running: boolean; removedAt: string | null };
+    try {
+      st = await restoreState(env);
+    } catch (err) {
+      console.error(`the restore guard could not read D1, so the step goes on: ${String(err)}`);
+      return "go";
+    }
+    if (opts.after && startedAt !== null && st.removedAt !== null && st.removedAt > startedAt) return "stop";
+    if (st.running) return "wait";
+    clearAt = Date.now();
+    return "go";
   };
   const guarded = (async (name: string, a: unknown, b?: unknown) => {
-    await check();
+    for (let k = 0; ; k++) {
+      const next = await look();
+      if (next === "go") break;
+      if (next === "stop") throw new RestoreStop();
+      await step.sleep(`restore wait before ${name} ${k}`, restoreWaitMs(env));
+    }
     return b === undefined ? step.do(name, a as () => Promise<never>) : step.do(name, a as never, b as () => Promise<never>);
   }) as WorkflowStep["do"];
   return new Proxy(step, { get: (t, p) => (p === "do" ? guarded : (Reflect.get(t, p) as unknown) instanceof Function ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
 }
-export const isRestoreStop = (err: unknown): err is RestoreStop => err instanceof RestoreStop;

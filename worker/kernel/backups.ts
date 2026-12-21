@@ -2506,6 +2506,10 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
         ...(await db.prepare("SELECT name FROM kept_plugin_data").all<{ name: string }>()).results.map((r) => r.name),
         ...m.plugins,
       ]);
+      // Issue #433: from here on the workspace is being removed. Workflow
+      // instances that started before now never go on (restore-guard.ts).
+      const at = new Date().toISOString();
+      await db.batch([leaseGuard(db, w), db.prepare("INSERT OR IGNORE INTO backup_settings (id) VALUES (1)"), db.prepare("UPDATE backup_settings SET restore_removed_at = ? WHERE id = 1").bind(at)]);
       Object.assign(c, { i: 1, t: 0, after: 0, skip: keep, plugins: [...names].filter((n) => !keep.includes(n)).sort() });
     } else if (c.i === 1) {
       const name = c.plugins?.[c.t ?? 0];

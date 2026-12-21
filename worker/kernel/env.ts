@@ -69,6 +69,10 @@ export interface KernelEnv {
   // Test-only: lowers the per-plugin event rate limit (events.ts), only when
   // SPIKE_ROUTES is "1".
   TEST_EMIT_LIMIT?: string;
+  // Test-only: how long a Workflow step waits for a restore before looking
+  // again (restore-guard.ts guardSteps), only when SPIKE_ROUTES is "1".
+  // Never in wrangler.jsonc.
+  TEST_RESTORE_WAIT_MS?: string;
   // Test-only: lowers the most approvals one page lists (approvals.ts
   // listLimit), only when SPIKE_ROUTES is "1", so a test reaches the
   // largest page with a few tickets.

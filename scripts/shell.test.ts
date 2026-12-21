@@ -3591,6 +3591,11 @@ describe("sidebar and Home (issue #154)", () => {
     // A long note is cut.
     const long = byId(await new Shell(clientFor("owner", { runAction: async () => ({ n: 1, note: "x".repeat(500) }) }), () => {}, FORMAT).render(parseHash("#/")), "home-card-event-checkin-booked");
     assert.equal(textContent(findAll(long, (e) => e.attrs.class === "muted stat-note")[0]).length, 200);
+    // Cut by characters: an emoji is never split in two.
+    const emoji = byId(await new Shell(clientFor("owner", { runAction: async () => ({ n: 1, note: "\u{1F600}".repeat(300) }) }), () => {}, FORMAT).render(parseHash("#/")), "home-card-event-checkin-booked");
+    const cut = textContent(findAll(emoji, (e) => e.attrs.class === "muted stat-note")[0]);
+    assert.equal(Array.from(cut).length, 200);
+    assert.doesNotMatch(cut, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, "no lone surrogate");
   });
 
   test("a card that fails shows its error and the other cards still show", async () => {

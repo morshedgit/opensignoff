@@ -277,11 +277,12 @@
    ["selfcheck_message", "TEXT", 0, null, 0, 0],
    ["include_files", "INTEGER", 1, "1", 0, 0],
    ["updated_at", "TEXT", 0, null, 0, 0],
-   ["updated_by", "TEXT", 0, null, 0, 0]
+   ["updated_by", "TEXT", 0, null, 0, 0],
+   ["restore_removed_at", "TEXT", 0, null, 0, 0]
   ],
   "indexes": [],
   "foreignKeys": [],
-  "sql": "CREATE TABLE backup_settings(id INTEGER PRIMARY KEY CHECK(id = 1),public_key TEXT,key_created_at TEXT,key_created_by TEXT,enabled INTEGER NOT NULL DEFAULT 0,frequency TEXT NOT NULL DEFAULT 'daily' CHECK(frequency IN('daily','weekly','monthly')),day INTEGER NOT NULL DEFAULT 0,time TEXT NOT NULL DEFAULT '03:00',time_zone TEXT NOT NULL DEFAULT 'UTC',keep_daily INTEGER NOT NULL DEFAULT 7,keep_weekly INTEGER NOT NULL DEFAULT 4,keep_monthly INTEGER NOT NULL DEFAULT 12,keep_yearly INTEGER NOT NULL DEFAULT 2,last_due INTEGER,missed_at TEXT,selfcheck_at TEXT,selfcheck_backup TEXT,selfcheck_ok INTEGER,selfcheck_message TEXT,include_files INTEGER NOT NULL DEFAULT 1,updated_at TEXT,updated_by TEXT)"
+  "sql": "CREATE TABLE backup_settings(id INTEGER PRIMARY KEY CHECK(id = 1),public_key TEXT,key_created_at TEXT,key_created_by TEXT,enabled INTEGER NOT NULL DEFAULT 0,frequency TEXT NOT NULL DEFAULT 'daily' CHECK(frequency IN('daily','weekly','monthly')),day INTEGER NOT NULL DEFAULT 0,time TEXT NOT NULL DEFAULT '03:00',time_zone TEXT NOT NULL DEFAULT 'UTC',keep_daily INTEGER NOT NULL DEFAULT 7,keep_weekly INTEGER NOT NULL DEFAULT 4,keep_monthly INTEGER NOT NULL DEFAULT 12,keep_yearly INTEGER NOT NULL DEFAULT 2,last_due INTEGER,missed_at TEXT,selfcheck_at TEXT,selfcheck_backup TEXT,selfcheck_ok INTEGER,selfcheck_message TEXT,include_files INTEGER NOT NULL DEFAULT 1,updated_at TEXT,updated_by TEXT,restore_removed_at TEXT)"
  },
  "backups": {
   "columns": [

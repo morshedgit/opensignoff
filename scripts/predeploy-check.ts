@@ -47,7 +47,7 @@ import { siteOrigin } from "../worker/kernel/env.ts";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // Read only when SPIKE_ROUTES is "1", but none of them belongs in a deploy.
-export const TEST_ONLY = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_INBOUND_LIMITS", "TEST_BACKUP_PART_BYTES", "TEST_APPROVALS_LIST_LIMIT"] as const;
+export const TEST_ONLY = ["SPIKE_ROUTES", "FAKE_CORE_ON", "TEST_TIME_SCALE", "TEST_HTTP_ORIGINS", "TEST_EMIT_LIMIT", "TEST_CALL_LIMIT_MS", "TEST_GATEWAY_TIMEOUT_MS", "TEST_FORM_LIMITS", "TEST_INBOUND_LIMITS", "TEST_BACKUP_PART_BYTES", "TEST_APPROVALS_LIST_LIMIT", "TEST_RESTORE_WAIT_MS"] as const;
 export const REQUIRED_SECRETS = ["VAULT_KEY", "SETUP_TOKEN"] as const;
 
 export type CheckOptions = { workersDev?: boolean; newWorker?: boolean };

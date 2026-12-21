@@ -1124,6 +1124,15 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0060_mcp_oauth",
     statements: [`ALTER TABLE mcp_tokens ADD COLUMN client_id TEXT`],
   },
+  {
+    // Issue #433: when the last restore over this workspace started removing
+    // its data (backups.ts emptyStep). A Workflow instance that started
+    // before it never goes on (restore-guard.ts guardSteps), and a keyed
+    // plugin workflow started after it is a new run (workflows.ts startRun).
+    // Never pruned, unlike backup_runs.
+    name: "0061_restore_removed",
+    statements: [`ALTER TABLE backup_settings ADD COLUMN restore_removed_at TEXT`],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

@@ -22,8 +22,9 @@ export const STAT_NOTE_MAX = 200;
 export function statNote(result: unknown): VNode | null {
   const note = result && typeof result === "object" ? (result as Record<string, unknown>).note : undefined;
   if (typeof note !== "string" || note.trim() === "") return null;
-  const text = reveal(note.trim(), { newlines: false });
-  return h("small", { class: "muted stat-note" }, text.length > STAT_NOTE_MAX ? `${text.slice(0, STAT_NOTE_MAX - 3)}...` : text);
+  // Cut by characters, never inside a surrogate pair.
+  const chars = Array.from(reveal(note.trim(), { newlines: false }));
+  return h("small", { class: "muted stat-note" }, chars.length > STAT_NOTE_MAX ? `${chars.slice(0, STAT_NOTE_MAX - 3).join("")}...` : chars.join(""));
 }
 
 export function errorBox(title: string, problems: readonly string[]): VNode {
