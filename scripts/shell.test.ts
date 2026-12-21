@@ -2761,9 +2761,9 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.equal(byId(sv, "uninstall-event-checkin"), undefined);
   });
 
-  // Issue #343: the Catalog tab lists the catalog's plugins with their state;
+  // Issue #343: the Catalog lists the catalog's plugins with their state;
   // an Owner asks for an install or upgrade, which only waits for sign-off.
-  test("the Catalog tab: each plugin's name, version, permissions and state; an Owner's request goes to the inbox", async () => {
+  test("the Catalog: each plugin's name, version, permissions and state; an Owner's request goes to the inbox", async () => {
     assert.equal(parseHash("#/catalog").kind, "catalog");
     const kernel = await createFakeKernel({ seed: false });
     const requested: string[] = [];
@@ -3507,7 +3507,13 @@ describe("sidebar and Home (issue #154)", () => {
     // app's own page.
     // An entry's text is its label; a plugin's icon tile (its initials) is beside it.
     const label = (li: VElement) => textContent(findAll(li, (e) => e.attrs.class === "lab")[0] ?? li);
-    assert.deepEqual(byTag(area, "li").map((li) => (li.attrs.class === "navlabel group" ? `[${textContent(li)}]` : label(li))), ["Business", "Sending limits", "Appearance", "Team", "Sign-in", "MCP tokens", "Backups", "[Plugins]", "Audiences"]);
+    // The plugins' pages are a list of their own, named for the group.
+    const group = findAll(area, (e) => e.attrs.role === "group")[0];
+    assert.equal(group.tag, "ul");
+    assert.equal(group.attrs["aria-label"], "Plugin settings");
+    assert.deepEqual(links(group), ["#/settings/plugin/audiences/setup"]);
+    const groupLabel = (li: VElement) => textContent(findAll(li, (e) => e.attrs.class === "navlabel")[0]);
+    assert.deepEqual(byTag(area, "li").map((li) => (li.attrs.class === "group" ? `[${groupLabel(li)}]` : label(li))), ["Business", "Sending limits", "Appearance", "Team", "Sign-in", "MCP tokens", "Backups", "[Plugin settings]", "Audiences"]);
     const mine = findAll(area, (e) => e.attrs["aria-current"] === "page")[0];
     assert.match(textContent(mine), /Audiences$/);
     assert.equal(mine.attrs.title, "From the plugin Audiences (audiences)");
@@ -3625,7 +3631,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(card, /a tab for each value of status/);
     assert.match(card, /button that runs its action sendCampaign with the row's id/);
     // Issue #287: no page goes in the menu; a settings page is named.
-    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsEach is an entry of the menu's Settings area, under Plugins and named for this plugin\. Only Owners and Marketers see Settings\.Connection \(setup\)/);
+    assert.match(textContent(bundleView(null, audiences.files)), /Its pages under SettingsEach is an entry of the menu's Settings area, under Plugin settings and named for this plugin\. Only Owners and Marketers see Settings\.Connection \(setup\)/);
     assert.doesNotMatch(textContent(bundleView(null, campaigns.files)), /Its pages under Settings/);
   });
 
@@ -5249,11 +5255,11 @@ describe("the Plugins and Settings areas", () => {
       button,
       open: button.attrs["aria-expanded"] === "true" && list.attrs.hidden === undefined,
       // An entry's text is its label; a plugin's icon tile (its initials) is beside it.
-      entries: byTag(list, "li").map((li) => (byTag(li, "a")[0] ? `${textContent(findAll(li, (e) => e.attrs.class === "lab")[0] ?? li)} ${byTag(li, "a")[0].attrs.href}` : `[${textContent(li)}]`)),
+      entries: byTag(list, "li").map((li) => (li.attrs.class === "group" ? `[${textContent(findAll(li, (e) => e.attrs.class === "navlabel")[0])}]` : `${textContent(findAll(li, (e) => e.attrs.class === "lab")[0] ?? li)} ${byTag(li, "a")[0].attrs.href}`)),
     };
   };
   const SETTINGS_OWNER = ["Business #/settings/business", "Sending limits #/settings/sending", "Appearance #/settings/appearance", "Team #/team", "Sign-in #/settings/signin", "MCP tokens #/tokens", "Backups #/settings/backups"];
-  const PLUGIN_SETTINGS = ["[Plugins]", "Audiences #/settings/plugin/audiences/setup"];
+  const PLUGIN_SETTINGS = ["[Plugin settings]", "Audiences #/settings/plugin/audiences/setup"];
   const PLUGINS = ["Installed #/plugins", "Catalog #/catalog"];
 
   test("the entries by role: an Owner sees every settings page, a Marketer Sending limits and the plugins' pages, Staff no Settings", async () => {

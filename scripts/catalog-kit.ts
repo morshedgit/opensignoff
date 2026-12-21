@@ -2,7 +2,7 @@
 // issue #343, docs/catalog.md). It is scripts/plugin-test-kit.ts with the
 // bundle read from catalog/<name>/ the way the Worker reads it
 // (scripts/catalog.ts), plus the catalog's own paths: the install an Owner
-// asks for on the Catalog tab, approved in the inbox, and a preview over MCP
+// asks for on the Catalog page, approved in the inbox, and a preview over MCP
 // as an AI client makes one. A catalog plugin is tested through the same
 // kernel API as any plugin: it may use nothing a generated plugin couldn't.
 import assert from "node:assert/strict";
@@ -25,7 +25,7 @@ export async function catalogTestKernel(name: string, opts: { timeScale?: number
   const t = await pluginTestKernel(name, { ...opts, bundle: catalogBundle(name) });
   const clients: Client[] = [];
 
-  // The install an Owner asks for from the Catalog tab
+  // The install an Owner asks for from the Catalog page
   // (POST /api/catalog/:name/request), approved in the inbox.
   async function installFromCatalog() {
     const r = await t.A.post(`/catalog/${name}/request`, {}, t.owner);

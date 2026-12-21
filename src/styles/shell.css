@@ -467,7 +467,7 @@ pre.secret { user-select: all; white-space: pre-wrap; word-break: break-all; fon
 /* An area's group of entries (issue #454: the plugins' settings pages under
    Settings) has a small label; a plugin's entry carries its icon at the
    menu's icon size. */
-.sub > .navlabel.group { padding-top: 6px; font-size: 0.75rem; font-weight: 500; }
+.sub > .group > .navlabel { display: block; padding-top: 6px; padding-bottom: 2px; font-size: 0.75rem; font-weight: 500; }
 .side .ni .plugin-icon.mini { width: 16px; height: 16px; font-size: 0.5rem; border-radius: 4px; }
 .count { flex: none; min-width: 22px; padding: 0 6px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); font-size: 0.8rem; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 .plugin-mark { font-size: 0.77rem; color: var(--muted); }

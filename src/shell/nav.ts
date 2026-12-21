@@ -215,7 +215,8 @@ export function menuSections(data: Pick<NavData, "kinds">, layout: LayoutDecl | 
 }
 
 // One area of the menu: a button that folds it, with its icon and label, and
-// its entries, those with a group after the rest, under the group's label.
+// its entries, those with a group after the rest: each group a list of its
+// own, named by its label (role="group", issue #454).
 // It is open unless the person closed it in this browser; the area holding
 // the open page is always open. `id` names its parts: the plugins' areas by
 // place, the app's own by key.
@@ -230,7 +231,14 @@ function areaNode(s: MenuArea, id: string | number, current: string, closed: Rea
       "ul",
       { class: "nav sub", id: `nav-area-${id}`, hidden: !open },
       s.entries.filter((e) => !e.group).map((e) => areaItem(e, current)),
-      groups.map((g) => [h("li", { class: "navlabel group" }, one(g)), s.entries.filter((e) => e.group === g).map((e) => areaItem(e, current))]),
+      groups.map((g) =>
+        h(
+          "li",
+          { class: "group" },
+          h("span", { class: "navlabel", "aria-hidden": "true" }, one(g)),
+          h("ul", { class: "nav", role: "group", "aria-label": one(g) }, s.entries.filter((e) => e.group === g).map((e) => areaItem(e, current))),
+        ),
+      ),
     ),
   );
 }
@@ -253,7 +261,7 @@ export function settingsHref(me: WorkspaceUser): string | null {
 // The settings pages this person may open, in order: the app's own, then
 // plugins' settings pages (issue #287) for whoever sees Settings at all
 // (Owners and Marketers). A plugin's page carries the plugin, so the menu
-// shows it apart, under Plugins, with the plugin's icon: a plugin named
+// shows it apart, under Plugin settings, with the plugin's icon: a plugin named
 // "Team" cannot pass for the app's own page.
 export function settingsEntries(me: WorkspaceUser, plugins: readonly SettingsPage[] = []): readonly AreaEntry[] {
   const owner = me.role === "owner";
@@ -261,7 +269,7 @@ export function settingsEntries(me: WorkspaceUser, plugins: readonly SettingsPag
   if (owner) entries.push({ href: "#/settings/business", label: "Business" });
   if (owner || me.role === "marketer") entries.push({ href: "#/settings/sending", label: "Sending limits" });
   if (owner) entries.push({ href: "#/settings/appearance", label: "Appearance" }, { href: "#/team", label: "Team" }, { href: "#/settings/signin", label: "Sign-in" }, { href: "#/tokens", label: "MCP tokens" }, { href: "#/settings/backups", label: "Backups" });
-  if (settingsHref(me)) entries.push(...plugins.map((p) => ({ href: p.href, label: p.label, from: `${p.pluginName} (${p.plugin})`, icon: { name: p.plugin, displayName: p.pluginName, icon: p.icon }, group: "Plugins" })));
+  if (settingsHref(me)) entries.push(...plugins.map((p) => ({ href: p.href, label: p.label, from: `${p.pluginName} (${p.plugin})`, icon: { name: p.plugin, displayName: p.pluginName, icon: p.icon }, group: "Plugin settings" })));
   return entries;
 }
 

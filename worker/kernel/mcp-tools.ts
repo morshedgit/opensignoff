@@ -398,7 +398,7 @@ const BUILDER_GUIDANCE = {
     "First or latest for each: first keeps where a person first came from, latest where they came from most recently.",
     "How to name the source in links you make (the utm_source and utm_campaign values), so the owner recognises them later. The kernel keeps the raw address, referrer and email marker on every post either way.",
   ],
-  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions. Only kinds go in the menu; a plugin's pages are tabs on its own screen, and a settings page (settings: true) is also a tab under Settings.",
+  inTheMenu: "Pick a suggested area (Marketing, Sales, Ads, Analytics, SEO, Content, Operations) before inventing one; put marketing kinds under Marketing, and give lists columns, a status and row actions. Only kinds go in the menu; a plugin's pages are tabs on its own screen, and a settings page (settings: true) is also an entry of the menu's Settings area.",
   // Issue #260.
   layout: [
     "Lead with what matters: open a page with a Summary of three to five key facts, and give a kind a detail layout whose summary names the fields a person looks at first.",
