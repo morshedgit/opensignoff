@@ -253,6 +253,14 @@ describe("what a provider gives, checked (issue #436)", () => {
       ["ASP.NET guide", "ASP.NET guide"],
       ["Vue.js vs React", "Vue.js vs React"],
       ["Node.js? Yes.", "Node.js? Yes."],
+      // Issue #449: a "?" or "#" right after a two-label name starts a query or
+      // fragment; one followed by a space or the end is punctuation.
+      ["evil.com?x=1", "[link removed]"],
+      ["evil.com#x", "[link removed]"],
+      ["go to evil.com?x=1 now", "go to [link removed] now"],
+      ["Node.js?", "Node.js?"],
+      ["Node.js#", "Node.js#"],
+      ["Is it Node.js? Yes.", "Is it Node.js? Yes."],
       ["see evil.example/login", "see [link removed]"],
       ["evil.example:8443", "[link removed]"],
       ["www.evil.com", "[link removed]"],
