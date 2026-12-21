@@ -170,21 +170,43 @@ describe("discovery", () => {
     assert.equal(r.status, 400);
   });
 
+  // The limiter counts in fixed windows aligned to the wall clock (a minute).
+  // A burst that straddles a minute boundary is counted in two windows and
+  // never reaches the limit, so a slow run would see 302 where 429 is
+  // expected. The limit stays as it is; this runs the burst against a fresh
+  // client address until one burst fits inside one window, which the test
+  // checks with the clock on both sides of it.
+  const WINDOW_MS = 60_000;
+  async function inOneWindow<T>(burst: (address: string) => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const address = ip();
+      const first = Math.floor(Date.now() / WINDOW_MS);
+      const out = await burst(address);
+      if (Math.floor(Date.now() / WINDOW_MS) === first) return out;
+    }
+    throw new Error("a burst of requests never fit inside one minute window in 5 tries");
+  }
+
   test("negative: registration and authorize are rate limited per client address (10 and 30 a minute), 429 with Retry-After", async () => {
-    const reg = () => k.request("POST", "/oauth/register", { headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.50" }, body: REGISTRATION });
-    const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) statuses.push((await reg()).status);
-    assert.deepEqual(statuses, [...Array(10).fill(201), 429]);
-    const refused = await reg();
-    assert.equal(refused.status, 429);
-    assert.equal(refused.headers.get("retry-after"), "60");
+    const reg = (address: string) => k.request("POST", "/oauth/register", { headers: { "content-type": "application/json", "cf-connecting-ip": address }, body: REGISTRATION });
+    const regResult = await inOneWindow(async (address) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 11; i++) statuses.push((await reg(address)).status);
+      const refused = await reg(address);
+      return { statuses, refused };
+    });
+    assert.deepEqual(regResult.statuses, [...Array(10).fill(201), 429]);
+    assert.equal(regResult.refused.status, 429);
+    assert.equal(regResult.refused.headers.get("retry-after"), "60");
     // Another address is counted on its own.
     assert.ok(await register());
     const clientId = await register();
     const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: "mcp", code_challenge: pkce().challenge, code_challenge_method: "S256" });
-    const auth = () => k.request("GET", `/oauth/authorize?${q}`, { headers: { "cf-connecting-ip": "203.0.113.51" } });
-    const codes: number[] = [];
-    for (let i = 0; i < 31; i++) codes.push((await auth()).status);
+    const codes = await inOneWindow(async (address) => {
+      const out: number[] = [];
+      for (let i = 0; i < 31; i++) out.push((await k.request("GET", `/oauth/authorize?${q}`, { headers: { "cf-connecting-ip": address } })).status);
+      return out;
+    });
     assert.deepEqual(codes, [...Array(30).fill(302), 429]);
   });
 });
