@@ -720,7 +720,8 @@ class WorkerReader {
   readonly #summaries = new Map<string, Summary | null>();
   // Names that hold one of the plugin's kinds (issue #455): each
   // module-level `const NAME = "<plugin>.<kind>"`, to the kind's short
-  // name, unless the name is declared anywhere else in the file too.
+  // name, unless another const, let or var in the file has the name too
+  // (a parameter of the same name is not told apart).
   readonly #kinds = new Map<string, string>();
   readonly #prefix: string;
   #left: number;
