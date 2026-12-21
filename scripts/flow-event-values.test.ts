@@ -197,4 +197,16 @@ describe("flow emails with the starting event's values (issue #460)", () => {
     assert.ok(one.html.startsWith("<p>Hi Ann, about Pottery.</p><p>See your booking</p><p>Seats: some</p>"), one.html);
     assert.ok(one.text.includes("See it: (no link)"), one.text);
   });
+
+  test("a url with a user name or password is missing: the link is left out, the fallback fills the text", async () => {
+    const to = `ev3-${process.pid % 1000}@example.com`;
+    const contactId = await contact(to);
+    await stubOk("EVENTS", "emit", [EVENT, { contactId, data: { topic: "Pottery", link: "https://bank.example@evil.example/x" } }]);
+    const [one] = await until("the first email", async () => {
+      const got = await mails(to);
+      return got.length >= 1 ? got : null;
+    });
+    assert.ok(one.html.startsWith("<p>Hi Ann, about Pottery.</p><p>See your booking</p>"), one.html);
+    assert.ok(!/evil/.test(one.html + one.text) && one.text.includes("See it: (no link)"), one.text);
+  });
 });

@@ -31,7 +31,7 @@
 // part gets the kernel's open image.
 import { emailProblems, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
 import { isWebAddress, type EventValueType } from "../../contract/v0/event-data.ts";
-import { cleanText, declaredList, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
+import { cleanText, declaredList, httpsAddress, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
 import { effectiveScopes, SHARE_LINK_MINUTES, shareMinutesProblem, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
@@ -1118,7 +1118,8 @@ async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Pro
 // Issue #460: the values of the event that started the run (`ev`, the
 // kernel's own copy, which the run keeps by its id), by the types frozen at
 // the ask: a text through cleanText (one line, no web address), a number as
-// written, a url only as an http or https address. Anything else is left
+// written, a url only as an http or https address without a user name or
+// password (httpsAddress, as a list's url). Anything else is left
 // out, so the email takes the fallback.
 function runEventValues(flow: string | null, ev: ChainEvent | null): EventValues {
   const types = flow ? (JSON.parse(flow) as FrozenFlow).events : undefined;
@@ -1134,7 +1135,7 @@ function runEventValues(flow: string | null, ev: ChainEvent | null): EventValues
   for (const [name, type] of Object.entries(types)) {
     const v = Object.hasOwn(data, name) ? (data as Record<string, unknown>)[name] : undefined;
     if (type === "number" && typeof v === "number" && Number.isFinite(v)) out[name] = { type, value: String(v) };
-    else if (type === "url" && typeof v === "string" && isWebAddress(v)) out[name] = { type, value: v };
+    else if (type === "url" && typeof v === "string" && isWebAddress(v) && httpsAddress(v, true)) out[name] = { type, value: httpsAddress(v, true)! };
     else if (type === "text" && typeof v === "string" && cleanText(v)) out[name] = { type, value: cleanText(v) };
   }
   return out;

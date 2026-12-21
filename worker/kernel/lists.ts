@@ -114,7 +114,8 @@ export function cleanText(raw: string): string {
 }
 
 // An https address without a user name or password: its href, or null.
-export function httpsAddress(raw: string): string | null {
+// Issue #460: `http` also takes an http address (an event's url value).
+export function httpsAddress(raw: string, http = false): string | null {
   if (raw.length > URL_MAX || new RegExp(HIDDEN_CLASS, "u").test(raw) || raw !== raw.trim()) return null;
   let u: URL;
   try {
@@ -122,7 +123,7 @@ export function httpsAddress(raw: string): string | null {
   } catch {
     return null;
   }
-  if (u.protocol !== "https:" || u.username || u.password || !u.hostname) return null;
+  if ((u.protocol !== "https:" && !(http && u.protocol === "http:")) || u.username || u.password || !u.hostname) return null;
   return u.href.length <= URL_MAX ? u.href : null;
 }
 

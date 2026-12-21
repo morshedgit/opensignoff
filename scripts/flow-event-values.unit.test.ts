@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { emailProblems, eventUses, eventValueProblems, eventValuesCardText, eventValueTypes, eventValueWords, flowProblems, renderFlowEmail, withLists, type EventValues, type FrozenFlowSteps } from "../contract/v0/flow.ts";
-import { cleanText } from "../worker/kernel/lists.ts";
+import { cleanText, httpsAddress } from "../worker/kernel/lists.ts";
 
 const HTML = '<p>Hi {{first_name|there}}, about {{event.topic|your request}}.</p><p><a href="{{event.link}}">Open it</a> or <a href="https://example.com/help">get help</a>.</p><p>Seats: {{event.seats|some}}</p>';
 const TEXT = "Hi {{first_name|there}}, about {{event.topic|your request}}.\nOpen it: {{event.link}}\nSeats: {{event.seats|some}}";
@@ -121,6 +121,14 @@ describe("the fill", () => {
     const out = withLists(html, { "shop.events": [{ title: "{{event.topic}}", url: "https://example.com/e" }] }, true, (x) => x, { topic: { type: "text", value: "Fish & chips" }, link: { type: "url", value: "https://example.com/m" } });
     assert.equal(out, '<h1>Fish &#38; chips</h1><p><a href="https://example.com/e">{{event.topic}}</a> for Fish &#38; chips</p><p><a href="https://example.com/m">More</a></p>');
     assert.equal(withLists(html, {}, true), '<h1>{{event.topic}}</h1><p><a href="{{event.link}}">More</a></p>', "without values (the card's frame) the placeholders stay");
+  });
+});
+
+describe("the kernel's url check", () => {
+  test("an event's url may be http or https, never with a user name or password", () => {
+    assert.equal(httpsAddress("http://example.com/a", true), "http://example.com/a");
+    assert.equal(httpsAddress("http://example.com/a"), null, "a list's url stays https only");
+    for (const bad of ["https://bank.example@evil.example/x", "https://user:pw@example.com/", "http://a:@example.com/", "ftp://example.com/"]) assert.equal(httpsAddress(bad, true), null, bad);
   });
 });
 
