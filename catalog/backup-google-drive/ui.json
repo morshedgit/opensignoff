@@ -4,6 +4,7 @@
     {
       "id": "overview",
       "title": "Overview",
+      "settings": true,
       "components": [
         {
           "type": "View",

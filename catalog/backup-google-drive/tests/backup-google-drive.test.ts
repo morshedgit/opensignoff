@@ -266,9 +266,11 @@ describe("backup-google-drive", () => {
     const p = await t.preview();
     assert.equal(p.plugin, NAME);
     assert.deepEqual(p.appliedMigrations, ["migrations/0001_init.sql"]);
+    // Its one page is setup and status, so it is under Settings (issue #455).
+    assert.deepEqual(JSON.parse(t.bundle["ui.json"]).pages.map((x: { id: string; settings?: boolean }) => [x.id, x.settings]), [["overview", true]]);
     const m = JSON.parse(t.bundle["manifest.json"]);
     const moved = structuredClone(m);
-    moved.version = "1.1.1";
+    moved.version = "1.2.1";
     moved.http.credentials[0].oauth2.tokenUrl = "https://tokens.example.com/token";
     const up = validateUpgrade(t.bundle, { ...t.bundle, "manifest.json": JSON.stringify(moved) });
     assert.deepEqual(up.errors, []);

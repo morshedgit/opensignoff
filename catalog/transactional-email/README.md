@@ -7,6 +7,8 @@ There are two kinds of message, both under Operations:
 - **Triggered email**: goes to a person when something happens to them. The trigger is one of: a tag is added to the contact (`{"event": "crm.contact.tagged", "filter": "booked"}`), the contact is added, a contact detail changes (for example their personal link is set: `{"event": "crm.contact.field_changed", "filter": "transactional-email.link"}`), they send a form on your site (`{"event": "form.sent", "filter": "/sign-up"}`), or the Site hooks plugin reports them (`{"event": "site-hooks.received", "filter": {"hook": "booking"}}`).
 - **Email to a list**: goes to the people you choose, a list of contacts or a search such as `{"tags": ["booked"]}`, fixed when you ask for approval. Send now mails 50 at a time.
 
+Above both lists are two counts for the plugin as a whole: transactional emails sent, and those held (a detail missing, skipped or failed). Each message opens on its samples.
+
 A triggered email goes once each time its trigger fires for a person: each tag added, form sent or hook call sends its own email, and the same event delivered twice sends one. An email to a list goes to each person once. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
 
 ## Names a visitor typed (1.2)

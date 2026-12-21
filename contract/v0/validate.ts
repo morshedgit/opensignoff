@@ -643,9 +643,10 @@ export const PAGE_CHECK_SKIPPED = "The check for pages that edit or show this pl
 // (ui.page-reads-kind). worker.ts is read as text, not run: the check sees
 // STORE calls in the action's handler and in the functions it calls by
 // name in the same file, with the kind written as a literal "<plugin>.<kind>"
-// for a read (a save or delete can only reach the plugin's own kinds, so
-// any is counted). A kind held in a variable, or a call through anything
-// else, is not seen. A View that a kind names as its detail.view, its
+// or held in a module-level constant of one (issue #455), for a read (a save
+// or delete can only reach the plugin's own kinds, so any is counted). A
+// kind held in any other variable, or a call through anything else, is not
+// seen. A View that a kind names as its detail.view, its
 // list.empty or its approval card's samples, and a Home StatCard, are the
 // kind's own screens and are not counted.
 function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
@@ -717,6 +718,10 @@ class WorkerReader {
   readonly #pair: Int32Array;
   readonly #defs = new Map<string, [number, number]>();
   readonly #summaries = new Map<string, Summary | null>();
+  // Names that hold one of the plugin's kinds (issue #455): each
+  // module-level `const NAME = "<plugin>.<kind>"`, to the kind's short
+  // name, unless the name is declared anywhere else in the file too.
+  readonly #kinds = new Map<string, string>();
   readonly #prefix: string;
   #left: number;
 
@@ -727,6 +732,40 @@ class WorkerReader {
     ({ code: this.#code, plain: this.#plain } = workerText(source));
     this.#pair = bracketPairs(this.#plain);
     this.#index();
+    this.#indexKinds();
+  }
+
+  // The short name of the plugin's kind a string literal at `q` (just after
+  // its opening quote) names, or "".
+  #literalKind(q: number, quote: string): string {
+    const literal = this.#code.slice(q, q + LITERAL_MAX);
+    const text = literal.slice(0, Math.max(0, literal.indexOf(quote)));
+    return text.startsWith(this.#prefix) ? /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0] : "";
+  }
+
+  // One pass: every declared name, and the module-level constants that hold
+  // a kind. The depth of braces is counted as the matches go, in order.
+  #indexKinds(): void {
+    const plain = this.#plain;
+    const twice = new Set<string>();
+    const seen = new Set<string>();
+    let depth = 0;
+    let at = 0;
+    for (const mt of plain.matchAll(/(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]{0,200})?=\s*(["'`])?/g)) {
+      this.#spend(mt[0].length + (mt.index! - at));
+      for (; at < mt.index!; at++) {
+        if (plain[at] === "{") depth++;
+        else if (plain[at] === "}") depth = Math.max(0, depth - 1);
+      }
+      const name = mt[1];
+      if (seen.has(name)) twice.add(name);
+      seen.add(name);
+      if (depth === 0 && mt[0].startsWith("const") && mt[2]) {
+        const short = this.#literalKind(mt.index! + mt[0].length, mt[2]);
+        if (short) this.#kinds.set(name, short);
+      }
+    }
+    for (const name of twice) this.#kinds.delete(name);
   }
 
   #spend(n: number): void {
@@ -827,14 +866,9 @@ class WorkerReader {
   #hits(): Hits {
     if (this.#found) return this.#found;
     const found: Hits = { store: [], calls: [] };
-    for (const mt of this.#plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(["'`])?/g)) {
-      let short = "";
-      if (mt[2]) {
-        const q = mt.index! + mt[0].length;
-        const literal = this.#code.slice(q, q + LITERAL_MAX);
-        const text = literal.slice(0, Math.max(0, literal.indexOf(mt[2])));
-        if (text.startsWith(this.#prefix)) short = /^[A-Za-z0-9]*/.exec(text.slice(this.#prefix.length))![0];
-      }
+    for (const mt of this.#plain.matchAll(/\bSTORE\s*\.\s*(save|delete|list|get)\s*\(\s*(?:(["'`])|([A-Za-z_$][\w$]*)\s*[,)])?/g)) {
+      // A literal "<plugin>.<kind>", or a constant that holds one.
+      const short = mt[2] ? this.#literalKind(mt.index! + mt[0].length, mt[2]) : mt[3] ? (this.#kinds.get(mt[3]) ?? "") : "";
       found.store.push({ at: mt.index!, write: mt[1] === "save" || mt[1] === "delete", short });
     }
     for (const mt of this.#plain.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)) if (this.#defs.has(mt[1])) found.calls.push({ at: mt.index!, name: mt[1] });
@@ -866,7 +900,8 @@ class WorkerReader {
   // Whether the handler of `action` (and the same-file functions it calls
   // by name) uses the store: for "write", a save or delete (the kind's short
   // name, or "" when it is not a literal); for "read", a list or get of a
-  // literal "<plugin>.<kind>" (the short name). null when nothing is seen.
+  // literal "<plugin>.<kind>" or a module-level constant holding one (the
+  // short name). null when nothing is seen.
   storeUse(action: string, use: "read" | "write"): string | null {
     const seen = new Set<string>();
     const queue = [action];
