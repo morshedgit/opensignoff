@@ -18,7 +18,8 @@
 //   LIST_RESULT_MAX_BYTES as JSON, else the call failed. Items past the
 //   declared max are left out. In each item, every declared field is a
 //   string or absent ("" then); a text has its hidden characters removed,
-//   its spaces folded and is cut to TEXT_MAX; a url or an image is "" or an
+//   its spaces folded, every web address replaced by "[link removed]" and
+//   is cut to TEXT_MAX; a url or an image is "" or an
 //   https address without a user name or password, at most URL_MAX. An item
 //   with a value of another type, or an address that does not pass, is
 //   left out whole. Fields not declared are dropped. renderFlowEmail
@@ -30,9 +31,12 @@
 //   the next call (a conditional write, so emails going at once make one
 //   call) and the others use the last good items; a failed call is tried
 //   again after LIST_RETRY_MS at the soonest. When the provider fails, the
-//   last good items are used, however old. With none at all, the section is
-//   left out of the email (the rest of it still goes), and the plugin log
-//   says so once a day per approval (sends.ts).
+//   last good items are used for up to LIST_STALE_MS (7 days). A caller
+//   that loses the claim with nothing kept waits about LIST_WAIT_MS for the
+//   other call. With no items, the section is left out of the email (the
+//   rest of it still goes), and the plugin log says why once a day per
+//   approval (sends.ts): stale, another call in flight, or the provider
+//   failed.
 import { HIDDEN_CLASS } from "../../contract/v0/hidden.ts";
 import { LIST_ITEMS_MAX, type ListItem } from "../../contract/v0/flow.ts";
 import type { ListProviderDecl, Manifest } from "../../contract/v0/validate.ts";
@@ -41,6 +45,8 @@ import { database } from "./schema.ts";
 
 export const LIST_TTL_MS = 10 * 60_000;
 export const LIST_RETRY_MS = 60_000;
+export const LIST_STALE_MS = 7 * 24 * 60 * 60_000;
+export const LIST_WAIT_MS = 1_000;
 export const LIST_CALL_MS = 10_000;
 export const LIST_RESULT_MAX_BYTES = 64 * 1024;
 export const TEXT_MAX = 500;
@@ -73,10 +79,16 @@ export async function listChange(env: KernelEnv, l: FrozenList): Promise<string 
 
 const HIDDEN = new RegExp(HIDDEN_CLASS, "gu");
 
+// A list's text, as plain text that can never become a link: hidden
+// characters out, spaces folded, and every web address in it (anything
+// with "scheme://", "www.", or a user name before "@" and a host) replaced
+// by "[link removed]", so neither the email nor its link tracking makes one
+// of it.
+const ADDRESSES = /[a-z][a-z0-9+.-]*:\/\/\S*|\bwww\.\S*|[^\s@]+@[^\s@]+\.[^\s@]+/gi;
 export function cleanText(raw: string): string {
-  const t = raw.replace(HIDDEN, " ").replace(/\s+/g, " ").trim();
+  const t = raw.replace(HIDDEN, " ").replace(/\s+/g, " ").trim().replace(ADDRESSES, "[link removed]");
   const chars = Array.from(t);
-  return chars.length > TEXT_MAX ? `${chars.slice(0, TEXT_MAX - 1).join("").trimEnd()}…` : t;
+  return chars.length > TEXT_MAX ? `${chars.slice(0, TEXT_MAX - 1).join("").trimEnd()}\u2026` : t;
 }
 
 // An https address without a user name or password: its href, or null.
@@ -163,29 +175,51 @@ type Row = { items: string | null; ok_at: string | null; tried_at: string };
 // most its count. `fresh`: call the provider now whatever the cache holds
 // (the ask, for the card's preview); its items are null when that call
 // failed. Never throws for a provider that fails.
-export async function listItems(env: KernelEnv, l: FrozenList, o: { fresh?: boolean; call?: ListCall; now?: number } = {}): Promise<{ items: ListItem[] | null; from: "call" | "cache" | "none"; error?: string }> {
+export async function listItems(
+  env: KernelEnv,
+  l: FrozenList,
+  o: { fresh?: boolean; call?: ListCall; now?: number; waitMs?: number } = {},
+): Promise<{ items: ListItem[] | null; from: "call" | "cache" | "none"; why?: "failed" | "busy" | "stale"; error?: string }> {
   const db = await database(env);
   const now = o.now ?? Date.now();
   const at = new Date(now).toISOString();
   const key = `${listRef(l)}#${(await sha256(JSON.stringify(declOf(l)))).slice(0, 16)}`;
-  const row = await db.prepare("SELECT items, ok_at, tried_at FROM list_cache WHERE key = ?").bind(key).first<Row>();
-  const cached = row?.items ? (JSON.parse(row.items) as ListItem[]).slice(0, l.count) : null;
-  if (!o.fresh && cached && row!.ok_at && now - Date.parse(row!.ok_at) < LIST_TTL_MS) return { items: cached, from: "cache" };
+  const read = () => db.prepare("SELECT items, ok_at, tried_at FROM list_cache WHERE key = ?").bind(key).first<Row>();
+  // The items kept, while they are at most LIST_STALE_MS old.
+  const kept = (r: Row | null) => (r?.items && r.ok_at && now - Date.parse(r.ok_at) < LIST_STALE_MS ? (JSON.parse(r.items) as ListItem[]).slice(0, l.count) : null);
+  const row = await read();
+  const cached = kept(row);
+  const stale = !cached && !!row?.items;
+  if (!o.fresh && cached && now - Date.parse(row!.ok_at!) < LIST_TTL_MS) return { items: cached, from: "cache" };
   // One caller calls; the others use what is kept.
   const claim = await db
     .prepare("INSERT INTO list_cache (key, items, ok_at, tried_at) VALUES (?, NULL, NULL, ?) ON CONFLICT (key) DO UPDATE SET tried_at = excluded.tried_at WHERE ? OR list_cache.tried_at <= ?")
     .bind(key, at, o.fresh ? 1 : 0, new Date(now - LIST_RETRY_MS).toISOString())
     .run();
-  const fallback = { items: o.fresh ? null : (cached ?? []), from: cached ? ("cache" as const) : ("none" as const) };
-  if ((claim.meta.changes ?? 0) === 0) return { ...fallback, items: cached ?? [] };
+  const none = (why: "failed" | "busy", error?: string) => ({ items: o.fresh ? null : ([] as ListItem[]), from: "none" as const, why: stale && why === "failed" ? ("stale" as const) : why, ...(error ? { error } : {}) });
+  if ((claim.meta.changes ?? 0) === 0) {
+    if (cached) return { items: cached, from: "cache" };
+    // Another email is calling and nothing is kept yet: wait for it a
+    // little (about a second), then go without.
+    const until = Date.now() + (o.waitMs ?? LIST_WAIT_MS);
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 100));
+      const r = await read();
+      if (r?.items && r.ok_at && Date.parse(r.ok_at) >= now - LIST_RETRY_MS) return { items: (JSON.parse(r.items) as ListItem[]).slice(0, l.count), from: "cache" };
+    }
+    return none("busy");
+  }
   let result: unknown;
   try {
     result = await (o.call ?? callProvider(env))(l);
   } catch (err) {
-    return { ...fallback, error: errorMessage(err).slice(0, 300) };
+    return cached && !o.fresh ? { items: cached, from: "cache", why: "failed", error: errorMessage(err).slice(0, 300) } : none("failed", errorMessage(err).slice(0, 300));
   }
   const items = checkItems(result, l);
-  if (items === null) return { ...fallback, error: "it did not return { items: [...] } of at most 64 KiB" };
+  if (items === null) {
+    const error = "it did not return { items: [...] } of at most 64 KiB";
+    return cached && !o.fresh ? { items: cached, from: "cache", why: "failed", error } : none("failed", error);
+  }
   await db.prepare("UPDATE list_cache SET items = ?, ok_at = ? WHERE key = ?").bind(JSON.stringify(items), at, key).run();
   return { items: items.slice(0, l.count), from: "call" };
 }

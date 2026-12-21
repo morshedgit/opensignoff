@@ -24,6 +24,10 @@ type Ctx = PluginContext<Scopes>;
 type Post = { title: string; url: string; image: string };
 
 const MAX = 10;
+// At most 2 MiB of feed, its first 100 items, 20,000 characters of each.
+const BODY_MAX = 2 * 1048576;
+const ITEMS_READ = 100;
+const ITEM_CHARS = 20_000;
 const TITLE_MAX = 200;
 const URL_MAX = 2000;
 const HIDDEN = /[\p{Cc}\p{Cf}\u{2028}\u{2029}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/gu;
@@ -103,7 +107,11 @@ function xmlPost(x: string): { title: string; url: string; image: string } {
 }
 
 // The posts of a feed, at most MAX, each checked.
+// The posts of a feed, at most MAX, each checked. Throws when the body is
+// not a feed (an HTML page answering 200, a JSON document without items),
+// so the call fails and the kernel keeps the posts it had.
 function parseFeed(body: string, feed: URL): Post[] {
+  if (body.length > BODY_MAX) throw new Error(`the feed is over ${BODY_MAX / 1048576} MiB`);
   const raw: { title?: unknown; url?: unknown; image?: unknown }[] = [];
   const trimmed = body.trimStart();
   if (trimmed.startsWith("{")) {
@@ -111,16 +119,24 @@ function parseFeed(body: string, feed: URL): Post[] {
     try {
       doc = JSON.parse(trimmed);
     } catch {
-      return [];
+      throw new Error("the feed is not valid JSON");
     }
-    const items = doc && typeof doc === "object" && Array.isArray((doc as { items?: unknown }).items) ? (doc as { items: unknown[] }).items : [];
-    for (const it of items.slice(0, 100)) {
+    const items = doc && typeof doc === "object" ? (doc as { items?: unknown }).items : undefined;
+    if (!Array.isArray(items)) throw new Error("the feed is JSON without items, so not a JSON Feed");
+    for (const it of items.slice(0, ITEMS_READ)) {
       if (!it || typeof it !== "object") continue;
       const i = it as Record<string, unknown>;
       raw.push({ title: i.title, url: i.url ?? i.external_url, image: typeof i.image === "string" ? i.image : i.banner_image });
     }
   } else {
-    for (const m of [...body.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)].slice(0, 100)) raw.push(xmlPost(m[2]));
+    // An RSS, RDF or Atom document: its root element is one of those.
+    const root = /^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*|<\?[^>]*\?>\s*)*<(rss|feed|rdf:RDF)\b/i.exec(trimmed);
+    if (!root) throw new Error("the address does not answer with an RSS, Atom or JSON feed");
+    let n = 0;
+    for (const m of body.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+      raw.push(xmlPost(m[2].slice(0, ITEM_CHARS)));
+      if (++n >= ITEMS_READ) break;
+    }
   }
   const out: Post[] = [];
   for (const r of raw) {

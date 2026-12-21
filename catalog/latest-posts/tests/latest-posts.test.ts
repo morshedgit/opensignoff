@@ -34,11 +34,15 @@ const MANY = `<rss><channel>${Array.from({ length: 15 }, (_, i) => `<item><title
 
 let t: CatalogTestKernel;
 let site: Server;
+let installId = "";
 let down = false;
+// The site answers 200 with an HTML page instead of the feed.
+let html = false;
 
 before(async () => {
   site = createServer((req, res) => {
     if (down) return res.writeHead(503).end("down");
+    if (html) return res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><html><body><h1>Maintenance</h1><a href='https://example.com/'>Home</a></body></html>");
     const body = ({ "/feed.xml": RSS, "/atom.xml": ATOM, "/feed.json": JSONFEED, "/many.xml": MANY } as Record<string, string>)[req.url ?? ""];
     if (!body) return res.writeHead(404).end("no");
     res.writeHead(200, { "content-type": req.url!.endsWith(".json") ? "application/feed+json" : "application/rss+xml" }).end(body);
@@ -46,7 +50,7 @@ before(async () => {
   await new Promise<void>((r) => site.listen(0, "127.0.0.1", () => r()));
   const origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
   t = await catalogTestKernel("latest-posts", { vars: { TEST_HTTP_ORIGINS: JSON.stringify({ "example.com": origin, "www.example.com": origin }), PUBLIC_ORIGIN: "https://go.example.com", TEST_TIME_SCALE: "43200" } });
-  await t.installFromCatalog();
+  installId = (await t.installFromCatalog()).approvalId;
 });
 
 after(async () => {
@@ -65,6 +69,11 @@ describe("latest-posts: the bundle", () => {
     const p = await t.preview();
     assert.equal(p.plugin, "latest-posts");
     assert.deepEqual(p.ui.map((x) => x.id), ["feed"]);
+  });
+
+  test("its install card says its list can appear in other plugins' emails", async () => {
+    const c = (await t.A.get(`/approvals/${installId}`, t.owner)).body.approval;
+    assert.deepEqual(c.payload.providedLists, [{ list: "latest-posts.posts", title: "Latest posts", fields: [{ name: "title", type: "text" }, { name: "url", type: "url" }, { name: "image", type: "image" }] }]);
   });
 
   test("installed from the catalog, it follows the catalog", async () => {
@@ -112,6 +121,18 @@ describe("latest-posts: reading the feed", () => {
     ]);
     await t.act("setFeed", { url: "https://example.com/many.xml" }, t.owner);
     assert.equal((await t.act("posts", {}, t.owner)).items.length, 10);
+  });
+
+  test("a 200 that is not a feed (an HTML page, JSON without items) fails the call, so the kernel keeps the posts it had", async () => {
+    await t.act("setFeed", { url: "https://example.com/feed.xml" }, t.owner);
+    html = true;
+    try {
+      const r = await t.tryAct("posts", {}, t.owner);
+      assert.equal(r.status, 500);
+      assert.match(JSON.stringify(r.body), /does not answer with an RSS, Atom or JSON feed/);
+    } finally {
+      html = false;
+    }
   });
 
   test("a feed that does not answer: the call fails and the page says why", async () => {
@@ -163,5 +184,22 @@ describe("latest-posts: in an automation email (end to end)", () => {
     assert.ok(mail.html.includes(">Spring &#38;amp; summer</a>") && mail.html.includes(">Bold alert(1) news</a>") && !mail.html.includes("Bad image"), mail.html);
     assert.match(mail.html, /<a href="https:\/\/go\.example\.com\/_os\/c\/[^"]+">Spring/);
     assert.ok(mail.text.includes("Bold alert(1) news: "), mail.text);
+    // The site then answers 200 with an HTML page: the next email still has
+    // the posts kept from the last good read.
+    html = true;
+    try {
+      await t.k.post("/test/list-cache/age", {});
+      const next = "reader2@example.com";
+      const c2 = await t.A.post("/contacts", { name: "Sam Reader", email: next }, t.owner);
+      await t.k.post("/test/consent/seed", { contactId: c2.body.contact.id });
+      await call("tagger-n", "CRM", "upsertContact", [{ email: next, tags: ["news"] }]);
+      const kept = await t.until("the second email", async () => {
+        const log = (await t.k.get("/test/fake-core/log?plugin=news-f")).body.entries as { binding: string; args: any[] }[];
+        return log.find((e) => e.binding === "OUTBOUND" && e.args[0].to === next)?.args[0] ?? null;
+      }, 30_000);
+      assert.ok(kept.html.includes(">Bold alert(1) news</a>"), kept.html);
+    } finally {
+      html = false;
+    }
   });
 });

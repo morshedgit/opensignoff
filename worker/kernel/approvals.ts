@@ -23,7 +23,7 @@ import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
 import { matchers, namesContact, prefilterTerms, scrubStored, scrubText, type Needles } from "./scrub.ts";
-import { endListApprovals, endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
+import { endListApprovals, endUndeclaredApprovals, listApprovalsEndedBy, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
@@ -804,6 +804,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // Issue #349: the plugins it works with, and whether each is
         // installed, read now (so the digest changes if that does).
         ...(a.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)) } : {}),
+        // Issue #436: the lists it provides other plugins' emails.
+        ...listsOf(a.plugin, nextManifest(req.bundle)),
       };
     case UNINSTALL_SCOPE:
       return uninstallPayload(env, a);
@@ -827,6 +829,11 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // Issue #349: the plugins the new version works with, and what the
         // installed plugins that use this one lose with it, read now.
         ...(a.state === "pending" ? { worksWith: await worksWith(env, nextManifest(req.bundle)), usesLosses: await updateLosses(env, installed ? nextManifest(installed.bundle) : null, nextManifest(req.bundle)) } : {}),
+        // Issue #436: the lists it provides, and the flows (read now) whose
+        // approval the new version would end because a list they show
+        // changes or goes.
+        ...listsOf(a.plugin, nextManifest(req.bundle)),
+        ...(a.state === "pending" ? await listEndsOf(env, a.plugin, nextManifest(req.bundle)) : {}),
       };
     }
     // The page exactly as it will be served, and whether it replaces the page
@@ -1082,4 +1089,18 @@ async function performApproved(env: KernelEnv, approval: Approval, by: { userId:
   const done = await queue.setResult(id, result);
   await signalTicket(env, id);
   return done;
+}
+
+// Issue #436: a plugin's declared lists, as the install and update cards
+// name them.
+function providedLists(plugin: string, m: Manifest | null): { list: string; title: string; fields: { name: string; type: string }[] }[] {
+  return (m?.lists ?? []).map((l) => ({ list: `${plugin}.${l.name}`, title: l.title, fields: l.fields.map((f) => ({ name: f.name, type: f.type })) }));
+}
+const listsOf = (plugin: string, m: Manifest | null) => {
+  const l = providedLists(plugin, m);
+  return l.length ? { providedLists: l } : {};
+};
+async function listEndsOf(env: KernelEnv, plugin: string, m: Manifest | null) {
+  const e = await listApprovalsEndedBy(env, plugin, m);
+  return e.length ? { listEnds: e } : {};
 }

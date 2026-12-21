@@ -5,9 +5,9 @@
 // for D1 with a fake provider. Every address is on example.com.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { emailProblems, flowProblems, listUses, renderFlowEmail, withLists, type Flow, type ListItem } from "../contract/v0/flow.ts";
+import { emailProblems, flowProblems, itemPlaces, listUses, renderFlowEmail, withLists, type Flow, type ListItem } from "../contract/v0/flow.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
-import { checkItems, LIST_RESULT_MAX_BYTES, LIST_RETRY_MS, LIST_TTL_MS, listItems, sameDecl, TEXT_MAX, type FrozenList, type ListCall } from "../worker/kernel/lists.ts";
+import { checkItems, cleanText, LIST_RESULT_MAX_BYTES, LIST_RETRY_MS, LIST_STALE_MS, LIST_TTL_MS, listItems, sameDecl, TEXT_MAX, type FrozenList, type ListCall } from "../worker/kernel/lists.ts";
 import { fakeD1 } from "./fake-d1.ts";
 import { bundle } from "./kit.ts";
 
@@ -27,7 +27,7 @@ describe("the template rules (issue #436)", () => {
     const uses = listUses(email);
     assert.deepEqual([...uses.keys()], [REF]);
     assert.deepEqual([...uses.get(REF)!.fields].sort(), ["image", "title", "url"]);
-    assert.deepEqual([...uses.get(REF)!.inTag].sort(), ["image", "url"], "url and image are in attributes; title is not");
+    assert.deepEqual(uses.get(REF)!.places.map((p) => `${p.field}:${p.where}`), ["image:src", "url:href", "title:text"]);
     const two = { subject: "s", html: "{{#list.shop.events}}a{{/list.shop.events}} and {{#list.blog-x.posts}}{{item.title}}{{/list.blog-x.posts}}", text: "t" };
     assert.deepEqual(emailProblems(two, "/e"), [], "two lists, one after the other");
     const bad = (e: Partial<typeof email>) => emailProblems({ ...email, ...e }, "/e").map((p) => `${p.path}: ${p.message}`).join("\n");
@@ -59,6 +59,42 @@ describe("the template rules (issue #436)", () => {
     const frozen = { steps: [{ id: "a", send: { template: "t", ...email }, next: "z" }, { id: "z", end: true }] };
     assert.match(flowProblems(frozen, { frozen: true }).map((p) => p.message).join("\n"), /this email shows the list shop\.events, so the flow names it/);
     assert.deepEqual(flowProblems({ ...frozen, lists: { [REF]: { count: 2 } } }, { frozen: true }), []);
+  });
+});
+
+describe("where a list's value may go in the html (issue #436)", () => {
+  const where = (html: string) => itemPlaces(html).map((p) => `${p.field}:${p.where}`);
+  const refusal = (html: string) =>
+    emailProblems({ subject: "s", html: `{{#list.shop.events}}${html}{{/list.shop.events}}`, text: "t" }, "/e")
+      .map((p) => p.message)
+      .join("\n");
+  test("text nodes and whole quoted href or src values only", () => {
+    assert.deepEqual(where('<p>{{item.title}}</p><a href="{{item.url}}">x</a><img src=\'{{item.image}}\'>'), ["title:text", "url:href", "image:src"]);
+    assert.deepEqual(where('<a title=">" href="{{item.url}}">{{item.title}}</a>'), ["url:href", "title:text"], "a quoted > does not end the tag");
+    assert.deepEqual(where("a < b {{item.title}}"), ["title:text"], "a < that opens no tag");
+  });
+  test("refused: the review's probe and every other place", () => {
+    const cases: [string, RegExp][] = [
+      ['<a title=">" href="https://example.com/{{item.title}}">x</a>', /in href, but not as its whole value/],
+      ['<a title="{{item.title}}">x</a>', /in the attribute title/],
+      ['<a href={{item.url}}>x</a>', /in the unquoted value of href/],
+      ['<p style="background:url({{item.image}})">x</p>', /in the attribute style/],
+      ['<p onclick="{{item.url}}">x</p>', /in the attribute onclick/],
+      ["<style>p { background: url({{item.image}}) }</style>", /inside <style>/],
+      ["<script>var x = '{{item.title}}'</script>", /inside <script>/],
+      ["<textarea>{{item.title}}</textarea>", /inside <textarea>/],
+      ["<!-- {{item.title}} -->", /inside an HTML comment/],
+      ["<p {{item.title}}>x</p>", /in an attribute name/],
+    ];
+    for (const [html, why] of cases) assert.match(refusal(html), why, html);
+    // The review's probe: a quoted ">" before an href holding a text field.
+    assert.deepEqual(where('<a title=">" href="{{item.title}}">x</a>'), ["title:href"], "found as href, so the ask checks its type (sends.ts refuses a text field there)");
+  });
+  test("at render, a value in a place the ask would refuse is left empty, and href or src gets only https", () => {
+    const html = '{{#list.shop.events}}<a title="{{item.title}}" href="{{item.url}}">{{item.title}}</a><style>{{item.title}}</style>{{/list.shop.events}}';
+    const out = withLists(html, { [REF]: [{ title: "Hi", url: "javascript:alert(1)" }] }, true);
+    assert.equal(out, '<a title="" href="">Hi</a><style></style>');
+    assert.equal(withLists(html, { [REF]: [{ title: "Hi", url: "https://example.com/a" }] }, true), '<a title="" href="https://example.com/a">Hi</a><style></style>');
   });
 });
 
@@ -129,6 +165,20 @@ describe("what a provider gives, checked (issue #436)", () => {
     const long = checkItems({ items: [{ title: "word ".repeat(200), url: "https://example.com/n" }] }, DECL)![0];
     assert.ok(Array.from(long.title).length <= TEXT_MAX && long.title.endsWith("…"));
     assert.deepEqual(checkItems({ items: [{ url: "https://example.com/n" }] }, DECL), [{ title: "", url: "https://example.com/n", image: "" }], "an absent field is empty");
+  });
+
+  test("text never carries a web address, so it never becomes a link (tracked or not)", () => {
+    for (const [raw, want] of [
+      ["Reset: http://evil.example.com/login", "Reset: [link removed]"],
+      ["Go https://bank.example.com@evil.example.com/ now", "Go [link removed] now"],
+      ["See www.evil.example.com/x today", "See [link removed] today"],
+      ["Mail bank.example.com@evil.example.com", "Mail [link removed]"],
+      ["HTTPS://EVIL.EXAMPLE.COM", "[link removed]"],
+      ["ftp://files.example.com/a", "[link removed]"],
+      ["A plain title: 10:30, a/b", "A plain title: 10:30, a/b"],
+    ]) assert.equal(cleanText(raw), want, raw);
+    const r = renderFlowEmail({ subject: "s", html: "{{#list.shop.events}}<p>{{item.title}}</p>{{/list.shop.events}}", text: "{{#list.shop.events}}{{item.title}}{{/list.shop.events}}" }, { name: null }, { [REF]: checkItems({ items: [{ title: "Reset: http://evil.example.com/login", url: "https://example.com/a" }] }, DECL)! });
+    assert.ok(!/https?:\/\//.test(r.text) && !/https?:\/\//.test(r.html), r.text);
   });
 
   test("hostile addresses and wrong types leave the item out", () => {
@@ -215,10 +265,54 @@ describe("the call and the cache (issue #436)", () => {
     assert.match(r.error!, /did not return \{ items/);
   });
 
+  test("items kept more than 7 days are not used when the provider fails: stale", async () => {
+    const env = { DB: fakeD1() } as any;
+    const t0 = Date.parse("2026-12-01T10:00:00Z");
+    await listItems(env, DECL, { fresh: true, call: provider(ok(["Old"])).call, now: t0 });
+    const down = provider(() => Promise.reject(new Error("down")));
+    const day6 = await listItems(env, DECL, { call: down.call, now: t0 + LIST_STALE_MS - 60_000 });
+    assert.deepEqual(day6.items!.map((x) => x.title), ["Old"]);
+    const day8 = await listItems(env, DECL, { call: down.call, now: t0 + LIST_STALE_MS + 2 * LIST_RETRY_MS });
+    assert.deepEqual(day8.items, []);
+    assert.equal(day8.why, "stale");
+  });
+
+  test("two emails at once with nothing kept: one call, the other waits for it", async () => {
+    const env = { DB: fakeD1() } as any;
+    let calls = 0;
+    const slow: ListCall = async () => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 300));
+      return ok(["Raced"])();
+    };
+    const [a, b] = await Promise.all([listItems(env, DECL, { call: slow }), listItems(env, DECL, { call: slow })]);
+    assert.equal(calls, 1);
+    assert.deepEqual([a.items!.map((x) => x.title), b.items!.map((x) => x.title)], [["Raced"], ["Raced"]]);
+    // A call slower than the wait: the other goes without, and says why.
+    const env2 = { DB: fakeD1() } as any;
+    // Started once the first call is under way, so the first holds the claim.
+    let started!: () => void;
+    const inFlight = new Promise<void>((r) => (started = r));
+    const slower: ListCall = async () => {
+      started();
+      await new Promise((r) => setTimeout(r, 600));
+      return ok(["Late"])();
+    };
+    const first = listItems(env2, DECL, { call: slower });
+    await inFlight;
+    const lost = await listItems(env2, DECL, { call: slower, waitMs: 200 });
+    const won = await first;
+    assert.deepEqual(won.items!.map((x) => x.title), ["Late"]);
+    assert.deepEqual(lost.items, []);
+    assert.equal(lost.why, "busy");
+  });
+
   test("no items kept and the provider fails: no items (the section is left out); the ask gets null", async () => {
     const env = { DB: fakeD1() } as any;
     const down = provider(() => Promise.reject(new Error("down")));
-    assert.deepEqual((await listItems(env, DECL, { call: down.call })).items, []);
+    const r = await listItems(env, DECL, { call: down.call });
+    assert.deepEqual(r.items, []);
+    assert.equal(r.why, "failed");
     assert.equal((await listItems(env, DECL, { fresh: true, call: down.call })).items, null);
   });
 

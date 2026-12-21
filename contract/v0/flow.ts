@@ -154,6 +154,7 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
       continue;
     }
     const rest = parts.map((x) => (typeof x === "string" ? x : x.inner.replace(ITEM_FIELD, ""))).join("");
+    if (k === "html") for (const p of itemPlaces(t).filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{item.${p.field}}} is ${p.why}; a list's value may go only in text, or as the whole quoted value of an href or src attribute`);
     if (rest.replace(PLACEHOLDER, "").includes("{{")) {
       bad(
         `${at}/${k}`,
@@ -195,22 +196,113 @@ export function listSections(t: string): (string | ListSection)[] | string {
   return out;
 }
 
+// Issue #436: where each {{item.<field>}} sits in an email's html, from a
+// small scan of the whole part that knows tags, attribute names, quotes,
+// comments and the raw-text elements (script, style, textarea, title).
+// "text": in a text node; "href" or "src": the whole quoted value of that
+// attribute (only a url or an image field may go there, decided at the
+// ask); "bad": anywhere else (another attribute, an unquoted value, part of
+// a value, an attribute name, a comment, inside script or style, a
+// declaration), with why.
+export type ItemPlace = { field: string; at: number; where: "text" | "href" | "src" | "bad"; why?: string };
+const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
+export function itemPlaces(html: string): ItemPlace[] {
+  const items = [...html.matchAll(ITEM_FIELD)].map((m) => ({ field: m[1], at: m.index!, end: m.index! + m[0].length }));
+  if (!items.length) return [];
+  const out: ItemPlace[] = [];
+  const mark = (from: number, to: number, where: ItemPlace["where"], why?: string) => {
+    for (const it of items) if (it.at >= from && it.at < to) out.push({ field: it.field, at: it.at, where, ...(why ? { why } : {}) });
+  };
+  const n = html.length;
+  let i = 0;
+  let textFrom = 0;
+  while (i < n) {
+    if (html[i] !== "<") {
+      i++;
+      continue;
+    }
+    mark(textFrom, i, "text");
+    if (html.startsWith("<!--", i)) {
+      const close = html.indexOf("-->", i + 4);
+      const to = close < 0 ? n : close + 3;
+      mark(i, to, "bad", "inside an HTML comment");
+      i = textFrom = to;
+      continue;
+    }
+    if (html[i + 1] === "!" || html[i + 1] === "?") {
+      const close = html.indexOf(">", i);
+      const to = close < 0 ? n : close + 1;
+      mark(i, to, "bad", "inside an HTML declaration");
+      i = textFrom = to;
+      continue;
+    }
+    const tag = /^<(\/?)([a-zA-Z][^\s/>]*)/.exec(html.slice(i, i + 200));
+    if (!tag) {
+      // A "<" that opens no tag is text.
+      i++;
+      continue;
+    }
+    const closing = tag[1] === "/";
+    const name = tag[2].toLowerCase();
+    let j = i + tag[0].length;
+    mark(i, j, "bad", "in a tag name");
+    // The attributes, up to the tag's ">".
+    for (;;) {
+      while (j < n && /[\s/]/.test(html[j])) j++;
+      if (j >= n || html[j] === ">") break;
+      const a = j;
+      while (j < n && !/[\s/>=]/.test(html[j])) j++;
+      const attr = html.slice(a, j).toLowerCase();
+      mark(a, j, "bad", "in an attribute name");
+      let k = j;
+      while (k < n && /\s/.test(html[k])) k++;
+      if (html[k] !== "=") continue;
+      k++;
+      while (k < n && /\s/.test(html[k])) k++;
+      const q = html[k];
+      if (q === '"' || q === "'") {
+        const close = html.indexOf(q, k + 1);
+        const to = close < 0 ? n : close;
+        const whole = items.find((it) => it.at === k + 1 && it.end === to);
+        if (whole && !closing && (attr === "href" || attr === "src")) out.push({ field: whole.field, at: whole.at, where: attr });
+        else mark(k + 1, to, "bad", attr === "href" || attr === "src" ? `in ${attr}, but not as its whole value` : `in the attribute ${attr || "(no name)"}; only a whole href or src value may hold one`);
+        j = close < 0 ? n : close + 1;
+      } else {
+        const a2 = k;
+        while (k < n && !/[\s>]/.test(html[k])) k++;
+        mark(a2, k, "bad", `in the unquoted value of ${attr || "an attribute"}`);
+        j = k;
+      }
+    }
+    i = textFrom = Math.min(n, j + 1);
+    if (!closing && RAW_TEXT.has(name)) {
+      const close = html.toLowerCase().indexOf(`</${name}`, i);
+      const to = close < 0 ? n : close;
+      mark(i, to, "bad", `inside <${name}>`);
+      i = textFrom = to;
+    }
+  }
+  mark(textFrom, n, "text");
+  return out.sort((a, b) => a.at - b.at);
+}
+
 // The lists an email shows, and for each the item fields its sections use;
-// `inTag`: those used inside an HTML tag (an attribute), where only an
-// https address may go.
-export function listUses(e: FlowEmail): Map<string, { fields: Set<string>; inTag: Set<string> }> {
-  const out = new Map<string, { fields: Set<string>; inTag: Set<string> }>();
+// `places`: where each sits in the html (itemPlaces).
+export function listUses(e: FlowEmail): Map<string, { fields: Set<string>; places: ItemPlace[] }> {
+  const out = new Map<string, { fields: Set<string>; places: ItemPlace[] }>();
+  const places = itemPlaces(e.html);
   for (const k of ["html", "text"] as const) {
     const parts = listSections(e[k]);
     if (typeof parts === "string") continue;
     for (const p of parts) {
       if (typeof p === "string") continue;
-      const use = out.get(p.list) ?? out.set(p.list, { fields: new Set(), inTag: new Set() }).get(p.list)!;
+      const use = out.get(p.list) ?? out.set(p.list, { fields: new Set(), places: [] }).get(p.list)!;
       for (const m of p.inner.matchAll(ITEM_FIELD)) {
         use.fields.add(m[1]);
         if (k === "html") {
-          const before = e.html.slice(0, p.at + m.index!);
-          if (before.lastIndexOf("<") > before.lastIndexOf(">")) use.inTag.add(m[1]);
+          const at = p.at + m.index!;
+          const place = places.find((x) => x.at === at);
+          if (place) use.places.push(place);
         }
       }
     }
@@ -601,16 +693,22 @@ const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (ch) => `&#${ch.charCode
 export function withLists(t: string, lists: Readonly<Record<string, readonly ListItem[]>>, esc: boolean, other: (t: string) => string = (x) => x): string {
   const parts = listSections(t);
   if (typeof parts === "string") return other(t);
-  const one = (inner: string, item: ListItem) => {
+  // The html checked again where each value goes (the ask refused the
+  // rest): nothing outside text and a whole href or src value, and there
+  // only an https address.
+  const places = esc ? new Map(itemPlaces(t).map((p) => [p.at, p.where])) : null;
+  const one = (inner: string, from: number, item: ListItem) => {
     let out = "";
     let last = 0;
     for (const m of inner.matchAll(ITEM_FIELD)) {
       out += other(inner.slice(last, m.index));
-      const v = Object.hasOwn(item, m[1]) ? item[m[1]] : "";
+      let v = Object.hasOwn(item, m[1]) ? item[m[1]] : "";
+      const where = places?.get(from + m.index!);
+      if (places && where !== "text" && !(where && where !== "bad" && /^https:\/\/[^\s"'<>]+$/.test(v))) v = "";
       out += esc ? escapeHtml(v) : v;
       last = m.index! + m[0].length;
     }
     return out + other(inner.slice(last));
   };
-  return parts.map((p) => (typeof p === "string" ? other(p) : (lists[p.list] ?? []).map((item) => one(p.inner, item)).join(""))).join("");
+  return parts.map((p) => (typeof p === "string" ? other(p) : (lists[p.list] ?? []).map((item) => one(p.inner, p.at, item)).join(""))).join("");
 }

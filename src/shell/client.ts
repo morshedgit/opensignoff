@@ -102,7 +102,7 @@ export type ApprovalPayload =
   // uninstalled plugin of the same name, and whether it restores it.
   // `worksWith` (issue #349): the plugins its manifest uses, read while the
   // ticket waits.
-  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; readonly worksWith?: readonly WorksWithEntry[] }
+  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; readonly worksWith?: readonly WorksWithEntry[]; readonly providedLists?: unknown }
   // Kernel uninstall (issue #166). The live facts (pages, waiting sign-offs,
   // runs, keys) are present only while the ticket waits.
   | {
@@ -135,6 +135,10 @@ export type ApprovalPayload =
       readonly catalog?: CatalogLabel;
       readonly worksWith?: readonly WorksWithEntry[];
       readonly usesLosses?: readonly UsesLossEntry[];
+      // Issue #436: the lists it provides, and the automation approvals the
+      // update ends.
+      readonly providedLists?: unknown;
+      readonly listEnds?: unknown;
     };
 
 // Issue #349: plugin dependencies, as the kernel reads them (worker/kernel/uses.ts).

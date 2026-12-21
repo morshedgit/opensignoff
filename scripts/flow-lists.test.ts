@@ -23,7 +23,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { payloadDigest } from "../src/shell/digest.ts";
-import { approvalProblems, itemSendParts } from "../src/shell/approvals.ts";
+import { approvalProblems, itemSendParts, providedListsView } from "../src/shell/approvals.ts";
 import { findAll, textContent } from "../src/shell/vdom.ts";
 import type { Flow } from "../contract/v0/flow.ts";
 import type { Bundle } from "../contract/v0/validate.ts";
@@ -114,7 +114,7 @@ async function until<T>(what: string, fn: () => Promise<T | null>, ms = 30_000):
 }
 const mails = async (to: string) =>
   ((await k.get("/test/fake-core/log?plugin=lf-f")).body.entries as { binding: string; args: any[] }[]).filter((e) => e.binding === "OUTBOUND" && e.args[0].to === to).map((e) => e.args[0]);
-const ageCache = (drop = false) => k.post("/test/list-cache/age", { drop });
+const ageCache = (drop = false, stale = false) => k.post("/test/list-cache/age", { drop, stale });
 
 const SECTION_HTML = '<p>Hello {{first_name|there}}</p>{{#list.shop-l.events}}<p><a href="{{item.url}}">{{item.title}}</a><img src="{{item.image}}" alt=""></p>{{/list.shop-l.events}}<p>See you</p>';
 const SECTION_TEXT = "Hello\n{{#list.shop-l.events}}* {{item.title}} {{item.url}}\n{{/list.shop-l.events}}See you";
@@ -172,7 +172,15 @@ describe("a flow email with a plugin's list (issue #436)", () => {
       [oneEmail(tpl, { "shop-l.events": { count: 6 } }), /\/lists\/shop-l\.events\/count: the list shop-l\.events gives at most 5 items/],
       [oneEmail(await template(SECTION_HTML.replace("{{/list.shop-l.events}}", "{{/list.shop-l.events}}{{#list.nope-x.posts}}x{{/list.nope-x.posts}}")), { "shop-l.events": {}, "nope-x.posts": {} }), /no installed plugin provides the list nope-x\.posts/],
       [oneEmail(await template(SECTION_HTML.replace("{{item.title}}", "{{item.when}}"))), /\{\{item\.when\}\} is not a field of the list shop-l\.events; it has title, url, image/],
-      [oneEmail(await template(SECTION_HTML.replace('href="{{item.url}}"', 'href="{{item.title}}"'))), /\{\{item\.title\}\} is text, so it cannot go inside an HTML tag/],
+      [oneEmail(await template(SECTION_HTML.replace('href="{{item.url}}"', 'href="{{item.title}}"'))), /\{\{item\.title\}\} is text, so it cannot be the value of href/],
+      // The review's probe: a quoted ">" before the href.
+      [oneEmail(await template(SECTION_HTML.replace('<a href="{{item.url}}">', '<a title=">" href="{{item.title}}">'))), /\{\{item\.title\}\} is text, so it cannot be the value of href/],
+      [oneEmail(await template(SECTION_HTML.replace('<a href="{{item.url}}">', '<a title="{{item.title}}" href="{{item.url}}">'))), /\{\{item\.title\}\} is in the attribute title/],
+      [oneEmail(await template(SECTION_HTML.replace("{{/list.shop-l.events}}", "<style>p{background:url({{item.image}})}</style>{{/list.shop-l.events}}"))), /inside <style>/],
+      [oneEmail(await template(SECTION_HTML.replace("{{/list.shop-l.events}}", "<!-- {{item.title}} -->{{/list.shop-l.events}}"))), /inside an HTML comment/],
+      [oneEmail(await template(SECTION_HTML.replace('<a href="{{item.url}}">', "<a href={{item.url}}>"))), /in the unquoted value of href/],
+      // A list the flow names that no email shows.
+      [oneEmail(await template("<p>No list</p>", "No list")), /the flow names the list shop-l\.events, but no email shows it/],
     ];
     for (const [flow, why] of cases) {
       const { item, r } = await ask(flow);
@@ -208,10 +216,11 @@ describe("a flow email with a plugin's list (issue #436)", () => {
       ],
       "the javascript: item left out, the extra field dropped, the count kept",
     );
+    assert.deepEqual(preview.scopes, [], "the provider's scopes, frozen for the card");
     assert.deepEqual(approvalProblems(c), []);
     const parts = itemSendParts(main.approvalId, c.payload);
     const view = [parts.lead, ...parts.panels].map((p) => textContent(p)).join("\n");
-    for (const words of ["Lists filled in when each email goes", "Upcoming events", "shop-l.events", "plugin shop-l", "title (text), url (an https link), image (an https image)", "at most 2 items", "Each item at step news (HTML):", '<a href="{{item.url}}">{{item.title}}</a>', "Today's items", "Spring <script>alert(1)</script> fair", "https://example.com/e/open"]) assert.ok(view.includes(words), `${words}\n---\n${view}`);
+    for (const words of ["Lists filled in when each email goes", "Upcoming events", "shop-l.events", "plugin shop-l", "title (text), url (an https link), image (an https image)", "at most 2 items", "Each item at step news (HTML):", '<a href="{{item.url}}">{{item.title}}</a>', "Today's items", "Spring <script>alert(1)</script> fair", "What that plugin may do", "nothing beyond its own data", "holds across updates of the providing plugin that keep the list as declared here", "https://example.com/e/open"]) assert.ok(view.includes(words), `${words}\n---\n${view}`);
     assert.equal([parts.lead, ...parts.panels].flatMap((p) => findAll(p, (n) => n.tag === "script")).length, 0, "the item is text, not markup");
     // A wrong shape is not shown as if it were fine.
     assert.match(approvalProblems({ ...c, payload: { ...c.payload, listsPreview: { other: {} } } }).join("\n"), /preview of the lists/);
@@ -254,11 +263,15 @@ describe("a flow email with a plugin's list (issue #436)", () => {
 
   test("new items go out without a new sign-off; a failure uses the kept items; none kept leaves the section out", async () => {
     const tag = process.pid % 1000;
+    // The template edited after the approval: the frozen layout still goes.
+    const t0 = await stubOk("lf-f", "STORE", "get", ["lf-f.template", tpl]);
+    await stubOk("lf-f", "STORE", "save", ["lf-f.template", { id: tpl, revision: t0.revision, name: t0.name, data: { ...t0.data, html: "{{#list.shop-l.events}}<b>EDITED {{item.title}}</b>{{/list.shop-l.events}}" } }]);
     await shop("set", { items: [{ title: "Brand new", url: "https://example.com/e/new" }] });
     await ageCache();
     await tagged(`l4-${tag}@example.com`, main.trigger);
     const fresh = await until("the email with the new item", async () => (await mails(`l4-${tag}@example.com`))[0] ?? null);
     assert.ok(fresh.html.includes("Brand new") && !fresh.html.includes("Open day"), fresh.html);
+    assert.ok(!fresh.html.includes("EDITED") && /<a href="[^"]+">Brand new<\/a>/.test(fresh.html), "the layout as approved");
     assert.equal((await stubOk("lf-f", "GATE", "status", [main.item])).state, "active");
     // The provider fails: the kept items.
     await shop("set", { fail: true });
@@ -266,6 +279,12 @@ describe("a flow email with a plugin's list (issue #436)", () => {
     await tagged(`l5-${tag}@example.com`, main.trigger);
     const kept = await until("the email with the kept item", async () => (await mails(`l5-${tag}@example.com`))[0] ?? null);
     assert.ok(kept.html.includes("Brand new"), kept.html);
+    // Kept more than 7 days: not used; the log says they were stale.
+    await ageCache(false, true);
+    await tagged(`l7-${tag}@example.com`, main.trigger);
+    const old = await until("the email without the stale items", async () => (await mails(`l7-${tag}@example.com`))[0] ?? null);
+    assert.ok(!old.html.includes("Brand new") && old.html.includes("See you"), old.html);
+    assert.match(JSON.stringify((await A.get("/plugins/lf-f/log", owner)).body), /flow\.list_stale/);
     // None kept: the section is left out, the rest goes, the log says so.
     await ageCache(true);
     await tagged(`l6-${tag}@example.com`, main.trigger);
@@ -290,7 +309,15 @@ describe("a flow email with a plugin's list (issue #436)", () => {
     await approveTest(same.body.ticket.approvalId);
     assert.equal((await stubOk("lf-f", "GATE", "status", [other.item])).state, "active");
     // One that adds a field: ended.
+    const sameCard = await card(same.body.ticket.approvalId);
+    assert.deepEqual(sameCard.payload.providedLists, [{ list: "shop-l.events", title: "Upcoming events", fields: DECL.fields }]);
     const changed = await k.post("/test/plugins/shop-l/upgrade", { bundle: providerBundle("1.2.0", { ...DECL, fields: [...DECL.fields, { name: "when", type: "text" }] }) });
+    // The update card names the automations it would end.
+    const upCard = await card(changed.body.ticket.approvalId);
+    assert.deepEqual(upCard.payload.listEnds, [{ approvalId: other.r.value.approvalId, plugin: "lf-f", list: "shop-l.events" }]);
+    const upView = textContent(providedListsView(upCard.payload.providedLists, upCard.payload.listEnds)!);
+    assert.match(upView, /Its list Upcoming events \(shop-l\.events; title \(text\), url \(url\), image \(image\), when \(text\)\) can appear in other plugins' automation emails/);
+    assert.match(upView, /This update ends 1 automation approval, because a list it shows changes or goes/);
     await approveTest(changed.body.ticket.approvalId);
     const ended = await stubOk("lf-f", "GATE", "status", [other.item]);
     assert.notEqual(ended.state, "active", JSON.stringify(ended));

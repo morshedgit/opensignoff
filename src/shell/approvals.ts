@@ -843,6 +843,9 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       // Issue #349: read while the ticket waits.
       if (p.worksWith !== undefined && !isWorksWith(p.worksWith)) out.push("Which plugins it works with is not known.");
       if (p.kind === "plugin_upgrade" && p.usesLosses !== undefined && !isLosses(p.usesLosses)) out.push("What the update takes from the plugins that use it is not known.");
+      // Issue #436.
+      if (p.providedLists !== undefined && !isProvidedLists(p.providedLists)) out.push("The lists it provides are not in a known shape.");
+      if (p.kind === "plugin_upgrade" && p.listEnds !== undefined && !isListEnds(p.listEnds)) out.push("Which automations the update ends is not known.");
       return out;
     }
     case "plugin_uninstall": {
@@ -948,6 +951,34 @@ const pluginNamed = (plugin: string, displayName: string | null): Child[] => (di
 // The install and update cards' "Works with": each plugin it uses, whether
 // it is installed and whether it is required. A required one that is not
 // installed is said plainly; the install is still allowed.
+// Issue #436: the lists a plugin provides other plugins' emails, and on an
+// update the automations whose approval it ends because a list they show
+// changes or goes.
+type ProvidedList = { list: string; title: string; fields: { name: string; type: string }[] };
+const isProvidedLists = (v: unknown): v is ProvidedList[] => Array.isArray(v) && v.every((l) => isObj(l) && isStr(l.list) && isStr(l.title) && Array.isArray(l.fields) && l.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.type)));
+type ListEnd = { approvalId: string; plugin: string; list: string };
+const isListEnds = (v: unknown): v is ListEnd[] => Array.isArray(v) && v.every((x) => isObj(x) && isStr(x.approvalId) && isStr(x.plugin) && isStr(x.list));
+export function providedListsView(lists: unknown, ends: unknown): VNode | null {
+  const ls = isProvidedLists(lists) ? lists : [];
+  const es = isListEnds(ends) ? ends : [];
+  if (!ls.length && !es.length) return null;
+  return h(
+    "div",
+    { class: "provided-lists", id: "provided-lists" },
+    ls.map((l) =>
+      h("p", { class: "notice" }, "Its list ", h("strong", {}, one(l.title)), " (", h("code", {}, one(l.list)), `; ${l.fields.map((f) => `${f.name} (${f.type})`).join(", ")}) can appear in other plugins' automation emails, each approved on its own.`),
+    ),
+    es.length
+      ? h(
+          "div",
+          { class: "notice", id: "list-ends" },
+          h("p", {}, `This update ends ${count(es.length, "automation approval")}, because a list ${es.length === 1 ? "it shows" : "they show"} changes or goes; each needs a new sign-off:`),
+          h("ul", {}, es.map((e) => h("li", {}, "plugin ", one(e.plugin), ", list ", h("code", {}, one(e.list)), " (approval ", h("code", {}, e.approvalId), ")"))),
+        )
+      : null,
+  );
+}
+
 export function worksWithView(list: readonly WorksWithEntry[]): VNode | null {
   if (!list.length) return null;
   const missing = list.filter((u) => u.required && !u.installed);
@@ -1110,7 +1141,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       );
     case "plugin_install": {
       const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
-      const view = isObj(p.keptData) || works ? h("div", {}, isObj(p.keptData) ? keptDataView(p.keptData) : null, works, bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
+      const lists = providedListsView(p.providedLists, undefined);
+      const view = isObj(p.keptData) || works || lists ? h("div", {}, isObj(p.keptData) ? keptDataView(p.keptData) : null, works, lists, bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
       return isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), view) : view;
     }
     case "plugin_uninstall":
@@ -1125,7 +1157,8 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       // Issue #349: what the plugins that use it lose, then what it uses.
       const losses = isLosses(p.usesLosses) ? usesLossesView(p.usesLosses) : null;
       const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
-      const files = losses || works ? h("div", {}, losses, works, bundle) : bundle;
+      const lists = providedListsView(p.providedLists, p.listEnds);
+      const files = losses || works || lists ? h("div", {}, losses, works, lists, bundle) : bundle;
       const view = isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), files) : files;
       if (!s || s.stay + s.end === 0) return view;
       return h(
@@ -1180,8 +1213,9 @@ type FrozenListView = { plugin: string; name: string; title: string; fields: { n
 const frozenListsShape = (v: unknown): v is FrozenListView[] =>
   Array.isArray(v) &&
   v.every((l) => isObj(l) && isStr(l.plugin) && isStr(l.name) && isStr(l.title) && isStr(l.action) && typeof l.max === "number" && typeof l.count === "number" && Array.isArray(l.fields) && l.fields.every((f) => isObj(f) && isStr(f.name) && isStr(f.type)));
-const listsPreviewShape = (v: unknown, refs: readonly string[]): v is Record<string, { items: Record<string, string>[]; readAt: string }> =>
-  isObj(v) && refs.every((r) => isObj(v[r]) && isStr(v[r].readAt) && Array.isArray(v[r].items) && (v[r].items as unknown[]).every((x) => isObj(x) && Object.values(x).every(isStr)));
+const listsPreviewShape = (v: unknown, refs: readonly string[]): v is Record<string, { items: Record<string, string>[]; readAt: string; scopes: string[] }> =>
+  isObj(v) &&
+  refs.every((r) => isObj(v[r]) && isStr(v[r].readAt) && Array.isArray(v[r].scopes) && (v[r].scopes as unknown[]).every(isStr) && Array.isArray(v[r].items) && (v[r].items as unknown[]).every((x) => isObj(x) && Object.values(x).every(isStr)));
 // Whether a flow card's lists are as the app can show them: each list the
 // flow names frozen with its provider, and a preview of each.
 function listsProblem(f: Record<string, unknown>, preview: unknown): string | null {
@@ -1208,12 +1242,13 @@ function listsView(approvalId: string, flow: FrozenFlowSteps, lists: unknown, pr
     h(
       "p",
       { class: "notice" },
-      "Some emails below show a list another part of opensignoff fills in when each email goes. You approve the rule: which plugin provides it, how many items and the layout. New items go out without a new sign-off; changing the provider, the count or the layout, or an update of the plugin that changes the list, needs a new approval. Text is shown as plain text, and links and images are only https addresses.",
+      "Some emails below show a list another part of opensignoff fills in when each email goes. You approve the rule: which plugin provides it, how many items and the layout. New items go out without a new sign-off. This approval holds across updates of the providing plugin that keep the list as declared here; changing the provider, the count or the layout, or an update that changes the list, needs a new approval. Text is shown as plain text, with any web address in it removed, and links and images are only https addresses.",
     ),
     lists.map((l) => {
       const ref = `${l.plugin}.${l.name}`;
       const p = isObj(shown[ref]) ? (shown[ref] as { items?: unknown; readAt?: unknown }) : {};
       const items = Array.isArray(p.items) ? (p.items as Record<string, string>[]) : [];
+      const scopes = Array.isArray((p as { scopes?: unknown }).scopes) ? ((p as { scopes: unknown[] }).scopes.filter(isStr) as string[]) : [];
       const layouts = flow.steps.flatMap((s) =>
         "send" in s
           ? (["html", "text"] as const).flatMap((part) => {
@@ -1232,6 +1267,8 @@ function listsView(approvalId: string, flow: FrozenFlowSteps, lists: unknown, pr
           h("dd", {}, one(l.title), " (", h("code", {}, one(ref)), ")"),
           h("dt", {}, "Provided by"),
           h("dd", {}, "plugin ", one(l.plugin)),
+          h("dt", {}, "What that plugin may do"),
+          h("dd", {}, scopes.length ? scopes.map((x, i) => [i ? ", " : "", h("code", {}, x)]) : "nothing beyond its own data (no scopes)"),
           h("dt", {}, "Fields"),
           h("dd", {}, l.fields.map((f) => `${f.name} (${f.type === "text" ? "text" : f.type === "url" ? "an https link" : "an https image"})`).join(", ")),
           h("dt", {}, "How many"),
