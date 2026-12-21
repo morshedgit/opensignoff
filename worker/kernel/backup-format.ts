@@ -222,7 +222,12 @@ export async function sealManifest(raw: Uint8Array, header: Omit<ManifestHeader,
   return enc.encode(JSON.stringify({ ...h, sig: await signHeader(signKey, h) } satisfies ManifestHeader));
 }
 
+// Issue #425: the most a manifest object may be (its header and the sealed
+// manifest), checked before it is parsed.
+export const MANIFEST_MAX = 32 * 1024 * 1024;
+
 export function readHeader(bytes: Uint8Array): ManifestHeader {
+  if (bytes.length > MANIFEST_MAX) throw new Error("this is not an opensignoff backup manifest: it is larger than any manifest");
   let h: ManifestHeader;
   try {
     h = JSON.parse(dec.decode(bytes)) as ManifestHeader;
@@ -230,7 +235,7 @@ export function readHeader(bytes: Uint8Array): ManifestHeader {
     throw new Error("this is not an opensignoff backup manifest");
   }
   if (!h || typeof h !== "object" || typeof h.backupId !== "string" || typeof h.manifest !== "string" || !h.key || typeof h.key !== "object" || typeof h.publicKey !== "string" || typeof h.createdAt !== "string") throw new Error("this is not an opensignoff backup manifest");
-  if (h.format !== BACKUP_FORMAT) throw new Error(`this backup has format ${h.format}; this version reads format ${BACKUP_FORMAT} only`);
+  if (h.format !== BACKUP_FORMAT) throw new Error(`this backup is not in format ${BACKUP_FORMAT}, the only one this version reads`);
   return h;
 }
 

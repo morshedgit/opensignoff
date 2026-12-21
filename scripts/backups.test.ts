@@ -204,7 +204,7 @@ async function openArchive(k: Started, prefix: string, id: string, key: string) 
 // SHA-256, and the changed sections counted again): what the load itself
 // still refuses or strips. `change` returns a record's new body, or null to
 // leave it.
-async function changeArchive(k: Started, id: string, key: string, change: (header: RecordHeader, body: Uint8Array) => Uint8Array | null) {
+async function changeArchive(k: Started, id: string, key: string, change: (header: RecordHeader, body: Uint8Array) => Uint8Array | null, changeManifest?: (m: BackupManifest) => void) {
   const { header, manifest, plain } = await openArchive(k, "main", id, key);
   const owner = await readBackupKey(key);
   const raw = await unwrapKey(header.key, owner.privateKey, header.publicKey, id);
@@ -224,7 +224,7 @@ async function changeArchive(k: Started, id: string, key: string, change: (heade
     await putObject(k, `main/${id}/part-${String(p.index).padStart(6, "0")}-${p.tag}.bin`, sealed);
     manifest.parts[i] = { ...p, bytes: sealed.length, sha256: await sha256Hex(sealed) };
   }
-  assert.ok(touched.size, "the change found its records");
+  assert.ok(touched.size || changeManifest, "the change found its records");
   const tallies: Record<string, Tally> = {};
   for (const part of plain)
     for (const { header: h, body } of readRecords(part)) {
@@ -232,6 +232,7 @@ async function changeArchive(k: Started, id: string, key: string, change: (heade
       tallies[h.s] = addTally(tallies[h.s], h.t === "rows" ? (JSON.parse(Buffer.from(body).toString()) as Cell[][]).map(rowHash) : [rowHash([Buffer.from(body).toString()])]);
     }
   Object.assign(manifest.sections, tallies);
+  changeManifest?.(manifest);
   await putObject(k, `main/${id}/manifest.json`, await sealManifest(raw, { backupId: id, createdAt: header.createdAt, publicKey: header.publicKey, key: header.key }, manifest, owner.signKey));
 }
 
@@ -544,6 +545,38 @@ describe("backups", () => {
       await copyBucket(src, forge, `main/${firstBackup}/`);
       const original = new Map<string, Buffer>();
       for (const o of await bucket(forge, `main/${firstBackup}/`)) original.set(o.key, await object(forge, o.key));
+      const putBack = async () => {
+        for (const [key, bytes] of original) await putObject(forge, key, bytes);
+      };
+      const pluginsCheck = async () => {
+        const r = await startAndDrive(forge, F, restorer, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
+        assert.equal(r.state, "done", JSON.stringify(r));
+        assert.equal(r.report.ok, false);
+        const gate = await F.post("/backups/restore", { backupId: firstBackup, key: backupKey }, restorer);
+        assert.equal(gate.status, 409, JSON.stringify(gate.body));
+        return r.report.checks.find((c: { name: string }) => c.name === "plugins") as { ok: boolean; detail: string };
+      };
+
+      // A name no plugin can have (the kernel's own vault owner) in the
+      // manifest's list: refused before anything is emptied or loaded.
+      await changeArchive(forge, firstBackup, backupKey, () => null, (m) => m.plugins.push("_kernel"));
+      const named = await pluginsCheck();
+      assert.equal(named.ok, false);
+      assert.match(named.detail, /names a plugin "_kernel", which is not a name a plugin can have/);
+      await putBack();
+
+      // The list of installed plugins widened (another display name and
+      // scopes) while the bundle stays: the dry run refuses the mismatch.
+      await changeArchive(forge, firstBackup, backupKey, (h, body) => {
+        if (h.t !== "rows" || h.s !== "d1:plugins") return null;
+        const rows = JSON.parse(Buffer.from(body).toString()) as Cell[][];
+        const [n, m, d] = ["name", "manifest", "display_name"].map((c) => h.cols.indexOf(c));
+        return Buffer.from(JSON.stringify(rows.map((r) => (r[n] === NOTES ? r.map((c, i) => (i === d ? "Widened" : i === m ? JSON.stringify({ ...JSON.parse(String(c)), scopes: ["crm.contacts.write", "gate.send"] }) : c)) : r))));
+      });
+      const widened = await pluginsCheck();
+      assert.equal(widened.ok, false);
+      assert.match(widened.detail, new RegExp(`plugin ${NOTES}: its row in the list of installed plugins is not the one its installed bundle gives`));
+      await putBack();
 
       // A bundle with its worker taken out (the hash it is kept under left
       // as it was): the dry run's plugins check fails, so no restore starts.
@@ -571,7 +604,7 @@ describe("backups", () => {
       // Every user row given a password and an invite: the dry run passes,
       // and the restore brings in neither (only the restoring Owner keeps
       // their own password).
-      for (const [key, bytes] of original) await putObject(forge, key, bytes);
+      await putBack();
       const PLANTED = "planted-hash-7731";
       await changeArchive(forge, firstBackup, backupKey, (h, body) => {
         if (h.t !== "rows" || h.s !== "d1:users") return null;
@@ -597,6 +630,27 @@ describe("backups", () => {
         for (const col of ["pw_hash", "pw_salt", "pw_iterations", "pw_algorithm", "invite_hash", "invite_expires_at", "joined_at"]) assert.equal(u[col], null, `${col} of ${u.email} came in from the backup`);
       }
       assert.ok(!JSON.stringify(people).includes(PLANTED));
+      // The list of installed plugins is written from each bundle.
+      const reg = (await forge.get("/test/backups/rows/plugins")).body.rows as { name: string; manifest: string }[];
+      const srcReg = (await src.get("/test/backups/rows/plugins")).body.rows as { name: string; manifest: string }[];
+      const byName = (rows: { name: string; manifest: string }[]) => rows.map((r) => [r.name, r.manifest]).sort();
+      assert.deepEqual(byName(reg), byName(srcReg.filter((r) => r.name === NOTES || reg.some((x) => x.name === r.name))));
+      assert.ok(reg.some((r) => r.name === NOTES));
+
+      // Issue #425: a key whose signing key the vault cannot give (here its
+      // row gone, as after VAULT_KEY changed by hand) says so, and no
+      // backup starts until it is replaced.
+      const made = await F.post("/backups/key", {}, restorer);
+      assert.equal(made.status, 200, JSON.stringify(made.body));
+      assert.equal((await F.get("/backups", restorer)).body.key.canSign, true);
+      await forge.post("/test/sql", { sql: ["DELETE FROM vault WHERE plugin = '_kernel' AND name = 'backup-sign'"] });
+      assert.equal((await F.get("/backups", restorer)).body.key.canSign, false);
+      const cannot = await F.post("/backups/run", {}, restorer);
+      assert.equal(cannot.status, 409, JSON.stringify(cannot.body));
+      assert.equal(cannot.body.error.code, "backup.no_key");
+      assert.match(cannot.body.error.message, /Replace the backup key/);
+      // Every finished run has let its signing key go.
+      for (const r of (await src.get("/test/backups/rows/backup_runs")).body.rows as { state: string; cursor: string }[]) if (r.state !== "running") assert.ok(!("sign" in JSON.parse(r.cursor)), "a finished run keeps no signing key");
     } finally {
       await forge.stop();
     }

@@ -313,7 +313,8 @@ export type BackupNextPlace = {
   readonly reason: string | null;
 };
 export type BackupOverview = {
-  readonly key: { readonly set: boolean; readonly createdAt: string | null };
+  // `canSign` (issue #425): false when backups cannot be signed with the key (replace it).
+  readonly key: { readonly set: boolean; readonly createdAt: string | null; readonly canSign?: boolean };
   readonly schedule: { readonly enabled: boolean; readonly frequency: BackupFrequency; readonly day: number; readonly time: string; readonly timeZone: string };
   // Issue #351: whether a backup holds the files' contents (default on).
   readonly includeFiles?: boolean;

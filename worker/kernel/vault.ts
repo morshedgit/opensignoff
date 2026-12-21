@@ -81,15 +81,22 @@ export function isRecordValue(value: unknown): boolean {
 // Stores a value the caller has checked: an OAuth 2.0 credential's JSON
 // (issue #352), each of whose parts passed checkSecret.
 export async function storeValue(env: KernelEnv, plugin: string, name: string, value: string, by: { userId: string }): Promise<void> {
+  await (await storeStatement(env, plugin, name, value, by)).run();
+}
+// The same write as a statement, for a caller's D1 batch.
+export async function storeStatement(env: KernelEnv, plugin: string, name: string, value: string, by: { userId: string }): Promise<D1PreparedStatement> {
   const { iv, ct } = await seal(env, plugin, name, value);
   const db = await database(env);
-  await db
+  return db
     .prepare(
       "INSERT INTO vault (plugin, name, iv, ciphertext, key_version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (plugin, name) DO UPDATE SET iv = excluded.iv, ciphertext = excluded.ciphertext, key_version = excluded.key_version, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
     )
-    .bind(plugin, name, iv, ct, KEY_VERSION, new Date().toISOString(), by.userId)
-    .run();
+    .bind(plugin, name, iv, ct, KEY_VERSION, new Date().toISOString(), by.userId);
 }
+
+// A stored value that does not decrypt under this deploy's key (VAULT_KEY
+// changed, or the row was changed), as against a D1 error.
+export class VaultSealError extends Error {}
 
 // The plaintext secret, or null when it was never connected. Throws when
 // the key is missing or the ciphertext does not decrypt under this plugin
@@ -109,7 +116,7 @@ export async function readSecretRow(env: KernelEnv, plugin: string, name: string
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(row.iv), additionalData: aad(plugin, name, row.key_version) }, key, unb64(row.ciphertext));
     return { value: new TextDecoder().decode(pt), ciphertext: row.ciphertext };
   } catch {
-    throw new Error(`credential ${name} of plugin ${plugin} could not be decrypted`);
+    throw new VaultSealError(`credential ${name} of plugin ${plugin} could not be decrypted`);
   }
 }
 

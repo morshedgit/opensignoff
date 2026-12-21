@@ -157,6 +157,9 @@ export class BackupsView {
             h("p", {}, LOST_KEY),
           )
         : null,
+      v.key.set && v.key.canSign === false
+        ? h("div", { class: "notice warn", role: "alert", id: "backup-key-cannot-sign" }, h("p", {}, h("strong", {}, "Replace the backup key. "), "Backups cannot be signed with this key: it was made before backups were signed, or this deploy's VAULT_KEY was changed since. No backup runs until the key is replaced. Backups made with it before still need it."))
+        : null,
       v.key.set
         ? h("p", {}, "A key was created ", this.#when(v.key.createdAt), ". Backups are encrypted so that only that key opens them.")
         : h("p", {}, "Create a key before the first backup. ", LOST_KEY),
@@ -498,11 +501,14 @@ export class BackupsView {
     const ring = v.vaultKeys;
     if (!ring || !ring.taken.length) return null;
     const r = this.#removing;
+    // Only the keys that open are in use, and only they count toward the cap.
+    const opening = ring.taken.filter((t) => t.opens).length;
+    const closed = ring.taken.length - opening;
     return h(
       "section",
       { id: "backup-vault-keys" },
       h("h2", {}, "Vault keys taken over"),
-      h("p", {}, `Restores from deploys with another VAULT_KEY kept these keys, so the do-not-contact list, suppressions and links in emails those deploys sent keep working. This deploy holds ${ring.taken.length + 1} of at most ${ring.max} keys, its own included; a restore that would need more is refused.`),
+      h("p", {}, `Restores from deploys with another VAULT_KEY kept these keys, so the do-not-contact list, suppressions and links in emails those deploys sent keep working. This deploy uses ${opening + 1} of at most ${ring.max} keys, its own included; a restore that would need more is refused.${closed ? ` ${closed === 1 ? "One more no longer opens" : `${closed} more no longer open`} (VAULT_KEY was changed since): not used and not counted; remove ${closed === 1 ? "it" : "them"} to tidy up.` : ""}`),
       this.#statusAt("vault-keys"),
       h(
         "ul",

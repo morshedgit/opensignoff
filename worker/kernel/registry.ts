@@ -3,12 +3,20 @@
 // kernel needs this list to show installed plugins and, later, to find event
 // subscribers and crons. The supervisor writes it after every successful
 // install or upgrade; the supervisor stays the source of truth.
-import type { Manifest } from "../../contract/v0/validate.ts";
+import { bundleIcon } from "../../contract/v0/icon.ts";
+import type { Bundle, Manifest } from "../../contract/v0/validate.ts";
 import type { KernelEnv } from "./env.ts";
 import { database } from "./schema.ts";
 
 // `icon`: the content type of the bundle's icon (issue #270), or null.
 export type RegistryEntry = { name: string; displayName: string; version: string; manifest: Manifest; installedAt: string; icon: string | null };
+
+// The row a bundle gives (as register writes it), but its install time.
+// Issue #425: a restore writes the row from the bundle, not from the backup.
+export function registryFields(bundle: Bundle): { display_name: string; version: string; manifest: string; icon: string | null } {
+  const manifest = JSON.parse(bundle["manifest.json"]) as Manifest & { displayName?: string };
+  return { display_name: manifest.displayName ?? manifest.name, version: manifest.version, manifest: JSON.stringify(manifest), icon: bundleIcon(bundle)?.contentType ?? null };
+}
 
 export async function register(env: KernelEnv, manifest: Manifest, installedAt: string, icon: string | null = null): Promise<void> {
   const db = await database(env);

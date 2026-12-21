@@ -3175,7 +3175,7 @@ describe("sidebar and Home (issue #154)", () => {
     let taken = [{ check: "aabbccdd".repeat(4), addedAt: "2026-12-15T00:00:00Z", opens: true }, { check: "11223344".repeat(4), addedAt: "2026-12-16T00:00:00Z", opens: false }];
     const client = clientFor("owner", {
       getBackups: async () => ({
-        key: { set: true, createdAt: "2026-12-10T00:00:00Z" },
+        key: { set: true, createdAt: "2026-12-10T00:00:00Z", canSign: false },
         schedule: { enabled: false, frequency: "daily", day: 0, time: "03:00", timeZone: "UTC" },
         retention: { daily: 7, weekly: 4, monthly: 12, yearly: 3 },
         destination: null,
@@ -3198,9 +3198,10 @@ describe("sidebar and Home (issue #154)", () => {
     });
     const shell = new Shell(client, () => {}, FORMAT);
     let page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-key-cannot-sign")), /Replace the backup key\. Backups cannot be signed with this key/);
     const section = textContent(byId(page, "backup-vault-keys"));
     assert.match(section, /Vault keys taken over/);
-    assert.match(section, /This deploy holds 3 of at most 20 keys/);
+    assert.match(section, /This deploy uses 2 of at most 20 keys, its own included; a restore that would need more is refused\. One more no longer opens \(VAULT_KEY was changed since\): not used and not counted/);
     assert.match(section, /aabbccdd, taken over/);
     assert.match(section, /11223344, taken over .*no longer opens/);
     assert.ok(!section.includes("aabbccdd".repeat(4)), "only the start of a check is shown");
