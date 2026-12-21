@@ -10,6 +10,7 @@
 //   #/media[/<id>]              the workspace's files; one file's details (issue #288)
 //   #/approvals                 approvals waiting for a decision
 //   #/approvals/all             every approval
+//   #/approvals/t/<id>          one approval, opened by a link that names it (issue #444)
 //   #/approvals/requested       what you asked for, read only (issue #52)
 //   #/activity                  work running and finished lately (issue #261)
 //   #/store/<kind>[/<id>|/new]  a kind a plugin keeps in the store: its list and editor (docs/store.md)
@@ -77,6 +78,7 @@ export type Route =
   | { kind: "plugin"; plugin: string; page?: string }
   | { kind: "plugin-settings"; plugin: string; page: string }
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
+  | { kind: "approval"; id: string }
   | { kind: "activity" }
   | { kind: "team" }
   | { kind: "tokens" }
@@ -102,6 +104,7 @@ const SIMPLE = ["plugins", "catalog", "activity", "team", "tokens", "profile", "
 type PublicRoute = "sign-in" | "setup" | "invite" | "recover";
 // A contact's id as the kernel writes it into an unsubscribe link: letters,
 // digits and dashes.
+const APPROVAL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const CONTACT_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
@@ -145,6 +148,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "approvals" && parts.length === 1) return { kind: "approvals", filter: "pending" };
   if (parts[0] === "approvals" && parts[1] === "all" && parts.length === 2) return { kind: "approvals", filter: "all" };
   if (parts[0] === "approvals" && parts[1] === "requested" && parts.length === 2) return { kind: "approvals", filter: "requested" };
+  if (parts[0] === "approvals" && parts[1] === "t" && APPROVAL_ID.test(parts[2] ?? "") && parts.length === 3) return { kind: "approval", id: parts[2] };
   if (parts[0] === "plugins" && NAME.test(parts[1] ?? "") && parts.length <= 3) {
     if (parts.length === 3 && parts[2] !== "" && !PAGE.test(parts[2])) return { kind: "not-found", hash };
     return { kind: "plugin", plugin: parts[1], page: parts[2] || undefined };
@@ -159,6 +163,8 @@ function hashOf(route: Route): string {
       return "#/";
     case "approvals":
       return "#/approvals";
+    case "approval":
+      return `#/approvals/t/${route.id}`;
     case "business":
       return "#/settings/business";
     case "sending":
@@ -229,6 +235,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
       return [{ label: "Home" }];
     case "approvals":
       return [{ label: "Approvals" }];
+    case "approval":
+      return [{ label: "Approvals", href: "#/approvals" }, { label: "Approval" }];
     case "activity":
       return [{ label: "Activity" }];
     case "plugins":
@@ -769,6 +777,9 @@ export class Shell {
       case "approvals":
         this.#inbox ??= new ApprovalInbox({ client: this.#client, onChange: this.#rerender, format: this.#format });
         return this.#inbox.render(route.filter);
+      case "approval":
+        this.#inbox ??= new ApprovalInbox({ client: this.#client, onChange: this.#rerender, format: this.#format });
+        return this.#inbox.renderOne(route.id);
       case "activity":
         return this.#activity.render();
       case "not-found":

@@ -171,7 +171,7 @@ export class PluginsHome {
   }
 
   #catalogAction(p: CatalogPlugin): VNode | null {
-    if (p.waiting) return h("p", {}, h("a", { href: "#/approvals" }, "Waiting for sign-off in the approval inbox"));
+    if (p.waiting) return h("p", {}, h("a", { href: p.waitingId ? `#/approvals/t/${encodeURIComponent(p.waitingId)}` : "#/approvals" }, "Waiting for sign-off in the approval inbox"));
     if (p.blocked) return h("p", { class: "notice", id: `catalog-blocked-${p.name}` }, one(p.blocked));
     if (!p.offer) return null;
     const label = p.offer === "install" ? "Install" : p.state === "own" ? "Switch to the catalog version" : `Update to ${one(p.version)}`;

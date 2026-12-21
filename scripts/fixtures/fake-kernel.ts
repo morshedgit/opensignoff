@@ -370,6 +370,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   // workspace has an owner. Invite codes and MCP tokens are made up and kept
   // in plain text here; the real kernel keeps only hashes.
   type User = { id: string; email: string; name: string; role: "owner" | "marketer" | "staff"; createdAt: string; active: boolean; disabled: boolean };
+  // Catalog plugins asked for in this kernel, so their rows carry a ticket.
+  const catalogAsked = new Set<string>();
   const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: opts.role ?? "owner", createdAt: iso(), active: true, disabled: false }];
   const invites = new Map<string, string>();
   const wasActive = new Set<string>();
@@ -911,7 +913,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
         basedOn: null,
         offer: null,
         blocked: null,
-        waiting: false,
+        waiting: catalogAsked.has(name),
+        waitingId: catalogAsked.has(name) ? `appr_catalog_${name}` : null,
         ...more,
         ...(owner ? {} : { offer: null, blocked: null }),
       });
@@ -926,6 +929,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     if (request.method === "POST" && (match = m(/^\/api\/catalog\/([^/]+)\/request$/))) {
       if (users[0].role !== "owner") return error(403, "auth.forbidden", "Only an Owner can do this.");
       const name = decodeURIComponent(match[1]);
+      catalogAsked.add(name);
       return json(202, { ticket: { approvalId: `appr_catalog_${name}`, status: "pending" }, mode: name === "greeter" ? "install" : "upgrade" });
     }
     if (request.method === "GET" && (match = m(/^\/api\/plugins\/([^/]+)\/ui$/))) {

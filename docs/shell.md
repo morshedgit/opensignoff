@@ -26,6 +26,7 @@ The admin app is the web UI for the Owner and the team. It shows the kernel's ow
 | `#/contacts/<id>` | One contact: details with Edit, the fields plugins keep on it (read only, each naming its plugin), consent for each channel; an Owner deletes it on request here |
 | `#/media`, `#/media/<id>` | Media: the workspace's files as a grid, a type filter and a search by name, Upload (Owner, Marketer), and one file's details with where it is used and Delete (section 3g) |
 | `#/approvals`, `/all`, `/requested` | Approvals waiting, every approval the user may decide, and the ones they asked for or whose send their action queued (read only) (section 3) |
+| `#/approvals/t/<id>` | One approval, its card alone, opened by any link that names that ticket (the catalog row, a plugin page's list, Home); an unknown or refused ticket shows the kernel's answer (issue #444) |
 | `#/activity` | Work running and what finished in the last 7 days, newest first, with state, progress and errors (section 3d) |
 | `#/store/<kind>`, `#/store/<kind>/<id>`, `#/store/<kind>/new` | A kind a plugin keeps in the store: its list and its editor (section 3b) |
 | `#/plugins` | Installed plugins as a grid of app tiles (section 3f). Owners also see the kept data of uninstalled plugins, with "Delete now". |

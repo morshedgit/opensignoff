@@ -409,6 +409,19 @@ describe("approval inbox", () => {
     return byId(await shell.render(parseHash(hash)), `approval-${id}`);
   };
 
+  test("a link that names one ticket opens that ticket's card alone; an unknown one shows the kernel's refusal (issue #444)", async () => {
+    const { shell, approvalId } = await emailSetup();
+    const one = await shell.render(parseHash(`#/approvals/t/${approvalId}`));
+    const cards = findAll(one, (e) => e.tag === "article" && (e.attrs.id ?? "").startsWith("approval-"));
+    assert.deepEqual(cards.map((c) => c.attrs.id), [`approval-${approvalId}`], "that ticket's card, and no other");
+    assert.ok(findAll(one, (e) => e.attrs.id === `decide-${approvalId}`).length === 1, "the card decides like the inbox card");
+    assert.match(textContent(one), /Our spring promo ends soon/);
+    // A ticket that does not exist: the kernel's answer, no card.
+    const none = await shell.render(parseHash("#/approvals/t/no-such-ticket"));
+    assert.equal(findAll(none, (e) => e.tag === "article").length, 0);
+    assert.match(textContent(none), /Could not open this approval/);
+  });
+
   test("a send approval: the card shows the item, its fields, who gets it and the purpose, with Approve offered; once approved it stays active until withdrawn", async () => {
     const { kernel, shell, approvalId } = await emailSetup();
     const card = byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`);
@@ -946,7 +959,7 @@ describe("approval inbox", () => {
     assert.equal(findAll(after, (e) => e.attrs.id === "approval-f2").length, 0, "the card left the Waiting tab");
     const notice = byId(after, "failed-f2");
     assert.match(textContent(notice), /approved, but it did not go through.*did not answer within 30 seconds.*partner said no/);
-    assert.ok(byTag(notice, "a").some((a) => a.attrs.href === "#/approvals/all"));
+    assert.ok(byTag(notice, "a").some((a) => a.attrs.href === "#/approvals/t/f2"));
     await notice.on.submit!({});
     assert.equal(changes, 2);
     assert.equal(findAll(await inbox.render("pending"), (e) => e.attrs.id === "failed-f2").length, 0, "dismissed");
@@ -959,6 +972,9 @@ describe("approval inbox", () => {
     assert.match(planCard, /Approved, but it failed/);
     assert.match(planCard, /did not answer within 30 seconds/);
     assert.doesNotMatch(planCard, /partner said no/, "the detail stays in the inbox");
+    // Issue #444: its Details link opens that ticket.
+    const listCard = byId(await shell2.render(parseHash("#/plugins/event-checkin/history")), "approvals-pending-messages");
+    assert.deepEqual(byTag(listCard, "a").map((x) => x.attrs.href), ["#/approvals/t/f2"]);
   });
 
   test("the Requested by you tab lists what the user's actions asked for, read only, with the outcome (issue #52)", async () => {
@@ -2774,6 +2790,9 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.deepEqual(requested, ["greeter"]);
     view = await shell.render(parseHash("#/catalog"));
     assert.match(textContent(view), /The install of greeter waits for sign-off in the approval inbox/);
+    // Issue #444: the waiting row links to its own ticket, not the inbox.
+    const waitLink = byTag(byId(view, "catalog-greeter"), "a").find((a) => /Waiting for sign-off/.test(textContent(a)));
+    assert.equal(waitLink?.attrs.href, "#/approvals/t/appr_catalog_greeter");
     // Not an Owner: the list without any request button.
     const staffKernel = await createFakeKernel({ seed: false, role: "staff" });
     const sv = await new Shell(httpClient("http://kernel.test/api", staffKernel.fetch), () => {}).render(parseHash("#/catalog"));
@@ -3695,7 +3714,7 @@ describe("sidebar and Home (issue #154)", () => {
     const home = await new Shell(clientFor("owner", { listApprovals: async (f: { state?: string }) => (f.state === "pending" ? [pending, { approvalId: "bad" }] : []) }), () => {}, FORMAT).render(parseHash("#/"));
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision2Open the approval inbox");
     const rows = findAll(byId(home, "home-waiting-list"), (e) => e.tag === "a");
-    assert.ok(rows.length >= 1 && rows.every((a) => a.attrs.href === "#/approvals"), "rows only lead to the inbox");
+    assert.ok(rows.length >= 1 && rows.every((a) => /^#\/approvals\/t\/(a1|bad)$/.test(a.attrs.href ?? "")), "a row leads to its own ticket (issue #444)");
     assert.match(textContent(rows[0]), /^Promo reminder "Our spring promo ends soon": marketing email to 1 contact, which the plugin may send once approved, requested by plugin event-checkinRequested /);
     assert.equal(findAll(byId(home, "home-waiting-list"), (e) => e.tag === "button" || e.tag === "form").length, 0, "nothing is decided on Home");
     const table = h("table", { class: "table", id: "t" }, h("tbody", {}, h("tr", {}, h("td", {}, "x"))));
@@ -3721,6 +3740,10 @@ describe("shell plumbing", () => {
     assert.deepEqual(parseHash("#/plugins/event-checkin/history"), { kind: "plugin", plugin: "event-checkin", page: "history" });
     assert.deepEqual(parseHash("#/plugins/event-checkin/"), { kind: "plugin", plugin: "event-checkin", page: undefined });
     assert.deepEqual(parseHash("#/approvals/all"), { kind: "approvals", filter: "all" });
+    assert.deepEqual(parseHash("#/approvals/t/appr_1-x"), { kind: "approval", id: "appr_1-x" });
+    assert.equal(parseHash("#/approvals/t/").kind, "not-found");
+    assert.equal(parseHash("#/approvals/t/a/b").kind, "not-found");
+    assert.equal(parseHash("#/approvals/t/..%2F").kind, "not-found");
     assert.equal(parseHash("#/plugins/..%2F/x").kind, "not-found");
     assert.equal(parseHash("#/plugins/event-checkin/%E0").kind, "not-found");
     for (const kind of ["team", "tokens", "sign-in", "setup", "invite"]) assert.deepEqual(parseHash(`#/${kind}`), { kind });

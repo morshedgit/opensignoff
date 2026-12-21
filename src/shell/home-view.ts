@@ -48,7 +48,7 @@ export class HomeView {
       // full card; nothing is decided from here.
       const rows = pending.slice(0, WAITING_SHOWN).flatMap((a) => {
         try {
-          return [h("li", {}, h("a", { class: "qrow", href: "#/approvals" }, h("strong", {}, headlineNode(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
+          return [h("li", {}, h("a", { class: "qrow", href: typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : "#/approvals" }, h("strong", {}, headlineNode(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
         } catch {
           return [];
         }

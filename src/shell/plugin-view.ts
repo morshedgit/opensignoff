@@ -757,7 +757,7 @@ export class PluginView {
           { class: "approval-list" },
           approvals.map((a) => {
             const failed = failureView(a);
-            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headlineNode(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: "#/approvals/all" }, failed ? "Details" : "Review"));
+            return h("li", {}, h("span", { class: `badge state-${failed ? "rejected" : a.state}` }, failed ? "Approved, but it failed" : stateLabel(a.state)), " ", headlineNode(a), failed ? h("small", { class: "muted" }, " ", reveal(failed.reason)) : null, " ", h("a", { href: typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : "#/approvals/all" }, failed ? "Details" : "Review"));
           }),
         )
       : h("p", { class: "muted" }, "Nothing here.");

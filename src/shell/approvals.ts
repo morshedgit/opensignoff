@@ -161,19 +161,7 @@ export class ApprovalInbox {
     this.#loadFailed = loadFailed;
     this.#contract = contractMismatch(this.#opts.client.kernelContract());
     const shown = cards.map(({ s, full }) => ({ s, card: full ? this.#asShown(full) : null }));
-    for (const id of this.#shown.keys()) if (!shown.some((x) => x.card?.approvalId === id)) this.#shown.delete(id);
-    await Promise.all(
-      shown.map(async ({ card: a }) => {
-        if (!a || typeof a.approvalId !== "string") return;
-        // A page not opened yet: not shown in full, nothing to approve against.
-        if (isGateSummary(a.payload)) return void this.#shown.delete(a.approvalId);
-        try {
-          this.#shown.set(a.approvalId, await payloadDigest(a.payload));
-        } catch {
-          this.#shown.delete(a.approvalId);
-        }
-      }),
-    );
+    await this.#digests(shown.map((x) => x.card));
     const switcher = h(
       "nav",
       { class: "tabs", "aria-label": "Filter" },
@@ -194,7 +182,7 @@ export class ApprovalInbox {
           "form",
           { class: "failed-notice", id: `failed-${id}` },
           { submit: () => { this.#failed.delete(id); this.#opts.onChange(); } },
-          h("p", {}, h("strong", {}, reveal(f.title)), " ", h("a", { href: "#/approvals/all" }, "Open it in All")),
+          h("p", {}, h("strong", {}, reveal(f.title)), " ", h("a", { href: `#/approvals/t/${encodeURIComponent(id)}` }, "Open it")),
           failureBox(f.failure),
           h("button", { type: "submit" }, "Dismiss"),
         ),
@@ -206,6 +194,41 @@ export class ApprovalInbox {
         ? hOn("button", { type: "button", id: "approvals-more" }, { click: () => this.more() }, "Show more")
         : null,
     );
+  }
+
+  // The digest of each card's payload as shown, sent with a decision.
+  async #digests(cards: readonly (ShellApproval | null)[]): Promise<void> {
+    for (const id of this.#shown.keys()) if (!cards.some((c) => c?.approvalId === id)) this.#shown.delete(id);
+    await Promise.all(
+      cards.map(async (a) => {
+        if (!a || typeof a.approvalId !== "string") return;
+        // A page not opened yet: not shown in full, nothing to approve against.
+        if (isGateSummary(a.payload)) return void this.#shown.delete(a.approvalId);
+        try {
+          this.#shown.set(a.approvalId, await payloadDigest(a.payload));
+        } catch {
+          this.#shown.delete(a.approvalId);
+        }
+      }),
+    );
+  }
+
+  // Issue #444: one ticket, opened by a link that names it (#/approvals/t/<id>).
+  // The same card as in the list. One the kernel refuses or does not know shows
+  // that answer, never another ticket.
+  async renderOne(id: string): Promise<VNode> {
+    const back = h("p", {}, h("a", { href: "#/approvals" }, "Back to the approval inbox"));
+    let full: ShellApproval;
+    try {
+      full = await this.#opts.client.getApproval(id);
+      if (full?.approvalId !== id) throw new Error("The kernel answered with another approval.");
+    } catch (err) {
+      return h("section", { class: "inbox", id: "approval-one" }, h("h1", {}, "Approval"), errorBox("Could not open this approval.", [errorMessage(err)]), back);
+    }
+    this.#contract = contractMismatch(this.#opts.client.kernelContract());
+    const card = this.#asShown(full);
+    await this.#digests([card]);
+    return h("section", { class: "inbox", id: "approval-one" }, h("h1", {}, "Approval"), this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null, this.#safeCard(card, false), back);
   }
 
   // Public so tests can drive it the same way the DOM applier does.

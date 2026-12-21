@@ -44,6 +44,8 @@ export type CatalogEntry = {
   blocked: string | null;
   // An install or upgrade of this plugin already waits for sign-off.
   waiting: boolean;
+  // The id of that ticket (the newest one), or null (issue #444).
+  waitingId: string | null;
   // Issue #349: the plugins its catalog version works with, and the plugins
   // that use it: installed ones (by their installed manifest) and the
   // catalog's others that are not installed.
@@ -99,7 +101,7 @@ function upgradeProblem(installed: Bundle, next: Bundle, installedVersion: strin
 
 type Status = { entry: CatalogEntry; source: Source; hash: string; basedOn: string | null };
 
-type Context = { installed: Set<string>; list: RegistryEntry[]; waiting: Set<string>; installs: Set<string> };
+type Context = { installed: Set<string>; list: RegistryEntry[]; waiting: Set<string>; installs: Set<string>; tickets: Map<string, string> };
 
 // Issue #349: who uses `name`: the installed plugins by their installed
 // manifests, then the catalog's plugins that are not installed.
@@ -139,6 +141,7 @@ async function status(env: KernelEnv, source: Source, c: Context): Promise<Statu
     offer: "install",
     blocked: null,
     waiting: waiting.has(source.name),
+    waitingId: c.tickets.get(source.name) ?? null,
     uses: worksWithOf(m, c.list, c.installs),
     usedBy: catalogUsedBy(source.name, c),
   };
@@ -163,8 +166,8 @@ async function status(env: KernelEnv, source: Source, c: Context): Promise<Statu
 
 async function context(env: KernelEnv): Promise<Context> {
   const q = approvalQueue(env);
-  const [list, installs, upgrades] = await Promise.all([installedPlugins(env), q.pendingPlugins("kernel.install"), q.pendingPlugins("kernel.upgrade")]);
-  return { installed: new Set(list.map((p) => p.name)), list, waiting: new Set([...installs, ...upgrades]), installs: new Set(installs) };
+  const [list, installs, upgrades, installTickets, upgradeTickets] = await Promise.all([installedPlugins(env), q.pendingPlugins("kernel.install"), q.pendingPlugins("kernel.upgrade"), q.pendingTickets("kernel.install"), q.pendingTickets("kernel.upgrade")]);
+  return { installed: new Set(list.map((p) => p.name)), list, waiting: new Set([...installs, ...upgrades]), installs: new Set(installs), tickets: new Map([...installTickets, ...upgradeTickets]) };
 }
 
 // Every catalog plugin with what this workspace has of it.
