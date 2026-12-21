@@ -16,6 +16,7 @@ import { sweepVersions, versionGuard } from "./media-use.ts";
 import { fromBase64, removeVersion, saveVersion, uploadBase64 } from "./media.ts";
 import { b64, hashPassword, unb64 } from "./identity.ts";
 import { putSecret } from "./vault.ts";
+import { ringReadsForTest, takeOver } from "./key-ring.ts";
 import { failTicketNoticesForTest, runStatus, sweepTickets } from "./workflows.ts";
 import { isPreviewId, previewSupervisor } from "./preview.ts";
 import { livePage } from "./pages.ts";
@@ -134,6 +135,21 @@ app.post("/log", async (c) => {
   const { line } = await c.req.json<{ line: string }>();
   console.error(String(line).slice(0, 200));
   return c.json({ ok: true });
+});
+
+// Issue #425: how many times the vault key ring was read from D1 since the
+// last reset; and keys put in the ring as a restore would take them over.
+app.post("/key-ring/reads", async (c) => {
+  const { reset } = await c.req.json<{ reset?: boolean }>().catch(() => ({ reset: false }));
+  return c.json({ reads: ringReadsForTest(reset === true) });
+});
+app.post("/key-ring/take-over", async (c) => {
+  const { keys } = await c.req.json<{ keys: string[] }>();
+  try {
+    return c.json({ added: await takeOver(c.env, keys, { userId: "test" }) });
+  } catch (err) {
+    return c.json({ error: errorMessage(err) }, 409);
+  }
 });
 
 // The vault's raw rows, to check what is stored at rest.

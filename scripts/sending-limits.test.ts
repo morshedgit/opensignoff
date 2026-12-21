@@ -212,6 +212,26 @@ describe("messages per day", () => {
     assert.equal((await sendOf(fits.approvalId)).sends[0].status, "sent");
   });
 
+  test("issue #425: a message's send step reads the vault key ring once", async () => {
+    const already = (await A.get("/settings/sending", owner)).body.sentToday as number;
+    await setLimits({ dailyMessages: already });
+    const a = await queue("Ring read once A");
+    const b = await queue("Ring read once B");
+    await approveAndSend(a);
+    await approveAndSend(b);
+    assert.equal((await sendOf(a.approvalId)).sends[0].status, "queued", "waiting for the day");
+    await setLimits({ dailyMessages: already + 10 });
+    for (const q of [a, b]) await k.post(`/test/sends/${q.approvalId}/due`, {});
+    await k.post("/test/key-ring/reads", { reset: true });
+    await k.post("/test/sends/run", {});
+    const reads = (await k.post("/test/key-ring/reads", {})).body.reads as number;
+    assert.equal((await sendOf(a.approvalId)).sends[0].status, "sent");
+    assert.equal((await sendOf(b.approvalId)).sends[0].status, "sent");
+    // Before #425 each message read it two or three times (its suppression,
+    // its consent's do-not-contact lookup, the channel's guard).
+    assert.equal(reads, 2, "one ring read per message sent");
+  });
+
   test("at most once: a recipient whose run stopped is ended by the next run and never sent", async () => {
     const id = (await stubOk(p, "CRM", "upsertContact", [{ email: "once-client@example.com", name: "Once Client" }])).contact.id as string;
     const already = (await A.get("/settings/sending", owner)).body.sentToday as number;

@@ -50,6 +50,7 @@ import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { ceilingText, noticePendingCap, pendingCapText, SEND_SCOPES, SendDeferred, sendingSettings, takeSendSlot } from "./send-limits.ts";
 import { getThing, type Thing } from "./store.ts";
+import { ringKeys } from "./key-ring.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { fileCard, filesUsed, getFile, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
 import { SHARE_LINK_SECONDS, SHARE_PATH, signShare } from "./share.ts";
@@ -1248,13 +1249,16 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
     await settle("skipped", "The contact was deleted, or its email address changed, after this was approved. Nothing was sent.");
     return "next";
   }
-  const suppressed = await activeSuppression(env, "email", s.address, s.purpose);
+  // Issue #425: the vault key ring is read once for this message, and every
+  // stop-list lookup below (and the channel's own guard) uses it.
+  const keys = await ringKeys(env);
+  const suppressed = await activeSuppression(env, "email", s.address, s.purpose, keys);
   if (suppressed) {
     await settle("skipped", `${suppressedText(suppressed, "email")} Nothing was sent.`);
     return "next";
   }
   if (s.purpose === "marketing") {
-    const c = await consentFor(env, contact.id, "email");
+    const c = await consentFor(env, contact.id, "email", "marketing", Date.now(), keys);
     if (!c.valid) {
       await settle("skipped", `${noConsentText(c, "email")} Nothing was sent.`);
       return "next";
@@ -1304,7 +1308,7 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
       html: marketing ? markHtml(s.html, origin, s.id) : s.html,
       text: marketing ? markText(s.text, origin, s.id) : s.text,
     });
-    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: body.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: body.html, ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) });
+    res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: body.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: body.html, ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) }, { keys });
   } catch (err) {
     console.error(`send ${s.id}: the channel threw: ${errorMessage(err)}`);
     await settle("unknown", THREW_REASON);

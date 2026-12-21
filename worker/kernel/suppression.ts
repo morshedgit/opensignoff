@@ -79,18 +79,19 @@ export function suppressedText(reason: SuppressionReason, _channel: Channel): st
 // The entry that forbids this send, or null. `purpose`: a transactional
 // message is stopped only by a hard bounce; anything else counts as
 // marketing. An address that does not normalize cannot be on the list.
-export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, purpose: "marketing" | "transactional" = "marketing"): Promise<SuppressionReason | null> {
-  const reasons = (await entriesInForce(env, channel, address)).map((r) => r.reason);
+// `keys` (issue #425): the ring, when the caller read it once for a step.
+export async function activeSuppression(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, purpose: "marketing" | "transactional" = "marketing", keys?: string[]): Promise<SuppressionReason | null> {
+  const reasons = (await entriesInForce(env, channel, address, keys)).map((r) => r.reason);
   if (reasons.includes("hard_bounce")) return "hard_bounce";
   if (purpose === "transactional") return null;
   return reasons.find((r) => r === "complaint") ?? null;
 }
 
 // The entries in force for one address, looked up by its fingerprint.
-async function entriesInForce(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string): Promise<{ id: string; reason: SuppressionReason; created_at: string }[]> {
+async function entriesInForce(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, address: string, keys?: string[]): Promise<{ id: string; reason: SuppressionReason; created_at: string }[]> {
   const a = normalizeAddress(channel, address);
   if (!a) return [];
-  const fps = await addressFingerprints(env, channel, a);
+  const fps = await addressFingerprints(env, channel, a, keys);
   const db = await database(env);
   return (
     await db

@@ -53,8 +53,9 @@ export async function listStatements(db: D1Database, env: Pick<KernelEnv, "DB" |
 }
 
 // When the address is listed, the time it was listed; null otherwise.
-export async function listedAt(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string | null): Promise<string | null> {
-  const fps = value === null ? [] : await fingerprints(env, channel, value);
+// `keys`: the ring, when the caller read it once.
+export async function listedAt(env: Pick<KernelEnv, "DB" | "VAULT_KEY">, channel: Channel, value: string | null, keys?: string[]): Promise<string | null> {
+  const fps = value === null ? [] : await fingerprints(env, channel, value, keys);
   if (!fps.length) return null;
   const db = await database(env);
   const r = await db.prepare(`SELECT added_at FROM do_not_contact WHERE channel = ? AND fingerprint IN (${marks(fps.length)}) ORDER BY added_at LIMIT 1`).bind(channel, ...fps).first<{ added_at: string }>();

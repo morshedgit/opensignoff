@@ -333,6 +333,9 @@ export type BackupOverview = {
   readonly runs: readonly BackupRun[];
   readonly backups: readonly { readonly id: string; readonly created_at: string; readonly trigger: string; readonly parts: number; readonly bytes: number; readonly verified?: number }[];
   readonly changes: readonly { readonly at: string; readonly by: string | null; readonly what: string }[];
+  // Issue #425: the vault keys taken over from backups, by their checks
+  // (never a key), and how many the ring may hold (own key included).
+  readonly vaultKeys?: { readonly own: string; readonly taken: readonly { readonly check: string; readonly addedAt: string; readonly opens: boolean }[]; readonly max: number };
 };
 export type BackupSettingsInput = { enabled?: boolean; includeFiles?: boolean; frequency?: BackupFrequency; day?: number; time?: string; timeZone?: string; keepDaily?: number; keepWeekly?: number; keepMonthly?: number; keepYearly?: number };
 // GET /api/senders (issue #258): the sender identities this user may use
@@ -943,6 +946,7 @@ export interface KernelClient {
   startRestore(backupId: string, key: string, over?: boolean, anyway?: boolean): Promise<{ runId: string; safetyBackupId?: string }>;
   getBackupRun(id: string): Promise<BackupRun>;
   stopBackupRun(id: string): Promise<BackupRun>;
+  removeVaultKey(check: string, confirm: boolean): Promise<{ removed: string }>;
   setSendingLimits(input: Partial<Record<SendingSettingName, number>> & Partial<Record<SendingSwitchName, boolean>>): Promise<SendingLimits>;
   // Issue #259: the active theme and layout; an Owner chooses them (null:
   // the app's own).
@@ -1403,6 +1407,10 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async stopBackupRun(id) {
       return (await call<{ run: BackupRun }>("POST", `/backups/runs/${encodeURIComponent(id)}/stop`, {})).run;
+    },
+    // Issue #425: `confirm` false answers 409 backup.confirm with the warning.
+    async removeVaultKey(check, confirm) {
+      return call<{ removed: string }>("POST", "/backups/vault-keys/remove", { check, ...(confirm ? { confirm: true } : {}) });
     },
     async setSendingLimits(input) {
       return call<SendingLimits>("POST", "/settings/sending", input);

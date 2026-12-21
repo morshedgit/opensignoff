@@ -3170,6 +3170,54 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(page, (e) => e.attrs.id === "form-backup-stop-r1").length, 0, "no Stop once it ended");
   });
 
+  test("Settings, Backups: the vault keys taken over are listed by check, and Remove shows the kernel's warning before it removes (issue #425)", async () => {
+    const calls: unknown[][] = [];
+    let taken = [{ check: "aabbccdd".repeat(4), addedAt: "2026-12-15T00:00:00Z", opens: true }, { check: "11223344".repeat(4), addedAt: "2026-12-16T00:00:00Z", opens: false }];
+    const client = clientFor("owner", {
+      getBackups: async () => ({
+        key: { set: true, createdAt: "2026-12-10T00:00:00Z" },
+        schedule: { enabled: false, frequency: "daily", day: 0, time: "03:00", timeZone: "UTC" },
+        retention: { daily: 7, weekly: 4, monthly: 12, yearly: 3 },
+        destination: null,
+        next: null,
+        available: { r2: true, plugins: [] },
+        lastGood: null,
+        missedAt: null,
+        selfCheck: null,
+        runs: [],
+        backups: [],
+        changes: [],
+        vaultKeys: { own: "ffffffff".repeat(4), taken, max: 20 },
+      }),
+      removeVaultKey: async (check: string, confirm: boolean) => {
+        calls.push([check, confirm]);
+        if (!confirm) throw new KernelApiError(409, "backup.confirm", "Removing this key cannot be undone. People who asked not to be contacted may get email again.");
+        taken = taken.filter((t) => t.check !== check);
+        return { removed: check };
+      },
+    });
+    const shell = new Shell(client, () => {}, FORMAT);
+    let page = await shell.render(parseHash("#/settings/backups"));
+    const section = textContent(byId(page, "backup-vault-keys"));
+    assert.match(section, /Vault keys taken over/);
+    assert.match(section, /This deploy holds 3 of at most 20 keys/);
+    assert.match(section, /aabbccdd, taken over/);
+    assert.match(section, /11223344, taken over .*no longer opens/);
+    assert.ok(!section.includes("aabbccdd".repeat(4)), "only the start of a check is shown");
+    await byId(page, `remove-key-${"aabbccdd".repeat(4)}`).on.click!();
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.match(textContent(byId(page, "backup-remove-key")), /Remove key aabbccdd\? Removing this key cannot be undone\. People who asked not to be contacted may get email again\./);
+    assert.deepEqual(calls, [["aabbccdd".repeat(4), false]], "nothing removed yet");
+    await byId(page, "remove-key-now").on.click!();
+    page = await shell.render(parseHash("#/settings/backups"));
+    assert.deepEqual(calls[1], ["aabbccdd".repeat(4), true]);
+    assert.match(textContent(byId(page, "backup-status-vault-keys")), /Key aabbccdd was removed/);
+    assert.doesNotMatch(textContent(byId(page, "backup-vault-keys")), /aabbccdd, taken over/);
+    // With no key taken over the section is not shown.
+    taken = [];
+    assert.equal(findAll(await shell.render(parseHash("#/settings/backups")), (e) => e.attrs.id === "backup-vault-keys").length, 0);
+  });
+
   test("Settings, Backups: the restore card has Dry run, Restore and Restore over this workspace, which asks first and names the safety backup (issue #400)", async () => {
     const calls: unknown[][] = [];
     const client = clientFor("owner", {

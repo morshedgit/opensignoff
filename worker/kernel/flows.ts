@@ -36,6 +36,7 @@ import { database } from "./schema.ts";
 import { installedPlugins } from "./registry.ts";
 import { approvalHolds, sendFlowStep, type FlowRunRef, type FrozenFlow } from "./sends.ts";
 import { triggerContact } from "./triggers.ts";
+import { ringKeys } from "./key-ring.ts";
 import { activeSuppression } from "./suppression.ts";
 import { testSleepMs } from "./time.ts";
 import { isRestoreStop } from "./restore-guard.ts";
@@ -177,10 +178,12 @@ export async function stopReason(env: KernelEnv, run: RunRow, flow: FrozenFlowSt
   const contact = await crm.getContact(env, run.contact_id);
   if (!contact) return "the contact was deleted";
   if (!contact.email) return "the contact has no email address";
-  const suppressed = await activeSuppression(env, "email", contact.email, purpose);
+  // Issue #425: the vault key ring is read once for the step.
+  const keys = await ringKeys(env);
+  const suppressed = await activeSuppression(env, "email", contact.email, purpose, keys);
   if (suppressed) return `the address is on the suppression list (${suppressed === "complaint" ? "a complaint" : "a bounce"})`;
   if (await standingStop(env, contact.id, "email")) return "the person unsubscribed or withdrew consent";
-  if (purpose === "marketing" && !(await consentFor(env, contact.id, "email")).valid) return "the person has not agreed to marketing email";
+  if (purpose === "marketing" && !(await consentFor(env, contact.id, "email", "marketing", Date.now(), keys)).valid) return "the person has not agreed to marketing email";
   for (const x of flow.exits ?? []) {
     if (await contactEventSince(env, contact.id, x.event, since, x.thisFlow ? run.item_id : undefined)) return `an exit event of the flow happened (${x.event})`;
   }

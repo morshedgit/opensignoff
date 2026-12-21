@@ -9,6 +9,7 @@ import {
   cellOf,
   gunzip,
   gzip,
+  headerSignature,
   lastDue,
   newBackupId,
   newBackupKey,
@@ -75,12 +76,28 @@ describe("sealed parts and the manifest", () => {
     const id = newBackupId();
     const { raw, wrapped } = await newDataKey(owner.publicKey, id);
     const m = { format: 1, backupId: id, sections: { "d1:contacts": { rows: 7, sum: "1" } } } as unknown as BackupManifest;
-    const bytes = await sealManifest(raw, { backupId: id, createdAt: "2026-12-17T00:00:00.000Z", publicKey: owner.publicKey, key: wrapped }, m);
+    const bytes = await sealManifest(raw, { backupId: id, createdAt: "2026-12-17T00:00:00.000Z", publicKey: owner.publicKey, key: wrapped }, m, owner.signKey);
     const text = new TextDecoder().decode(bytes);
     assert.ok(!text.includes("contacts"), "the section names are encrypted");
     const h = readHeader(bytes);
     const opened = await unwrapKey(h.key, (await readBackupKey(owner.key)).privateKey, h.publicKey, h.backupId);
     assert.deepEqual(await openManifest(opened, h), m);
+  });
+
+  test("issue #425: the header is signed with a key from the Owner's private key; unsigned, another key's or a changed header fails", async () => {
+    const owner = await newBackupKey();
+    const typed = await readBackupKey(owner.key);
+    assert.deepEqual(typed.signKey, owner.signKey, "the key typed gives the same signing key");
+    assert.notDeepEqual((await readBackupKey((await newBackupKey()).key)).signKey, owner.signKey);
+    const id = newBackupId();
+    const { raw, wrapped } = await newDataKey(owner.publicKey, id);
+    const m = { format: 1, backupId: id, sections: {} } as unknown as BackupManifest;
+    const h = readHeader(await sealManifest(raw, { backupId: id, createdAt: "2026-12-17T00:00:00.000Z", publicKey: owner.publicKey, key: wrapped }, m, owner.signKey));
+    assert.equal(await headerSignature(typed.signKey, h), "ok");
+    assert.equal(await headerSignature(typed.signKey, { ...h, sig: undefined }), "unsigned");
+    assert.equal(await headerSignature(typed.signKey, { ...h, sig: "not base64url!" }), "wrong");
+    assert.equal(await headerSignature(crypto.getRandomValues(new Uint8Array(32)), h), "wrong");
+    for (const changed of [{ ...h, createdAt: "2020-01-01T00:00:00.000Z" }, { ...h, backupId: newBackupId() }, { ...h, key: { ...h.key, data: h.key.data.slice(1) } }, { ...h, manifest: h.manifest.slice(0, -2) }]) assert.equal(await headerSignature(typed.signKey, changed), "wrong");
   });
 
   test("gzip round-trips", async () => {
