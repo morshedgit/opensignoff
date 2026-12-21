@@ -1319,6 +1319,28 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE kept_plugin_data(name TEXT PRIMARY KEY,display_name TEXT NOT NULL,version TEXT NOT NULL,uninstalled_at TEXT NOT NULL,delete_after TEXT NOT NULL,uninstalled_by TEXT NOT NULL)"
  },
+ "list_cache": {
+  "columns": [
+   ["key", "TEXT", 0, null, 1, 0],
+   ["items", "TEXT", 0, null, 0, 0],
+   ["ok_at", "TEXT", 0, null, 0, 0],
+   ["tried_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_list_cache_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["key", 0]
+    ],
+    "sql": null
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE list_cache(key TEXT PRIMARY KEY,items TEXT,ok_at TEXT,tried_at TEXT NOT NULL)"
+ },
  "login_attempts": {
   "columns": [
    ["id", "INTEGER", 0, null, 1, 0],

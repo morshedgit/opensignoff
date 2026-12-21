@@ -23,7 +23,7 @@ import { notifyUsers } from "./team.ts";
 import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./pages.ts";
 import { database } from "./schema.ts";
 import { matchers, namesContact, prefilterTerms, scrubStored, scrubText, type Needles } from "./scrub.ts";
-import { endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
+import { endListApprovals, endUndeclaredApprovals, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
 import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
@@ -765,7 +765,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, ...(r.listsPreview ? { listsPreview: r.listsPreview } : {}), trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
     }
     // Issue #350: an item that hands out links to files: the item, the
     // fields its kind lists, and each file at the version the ask froze.
@@ -908,6 +908,8 @@ const PERFORMERS: Record<string, Performer> = {
     const result = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
     // Issue #244: a kind dropped, or no longer approvable, ends its approvals.
     await endUndeclaredApprovals(env, a.plugin);
+    // Issue #436: a list it provides that changed ends the flows showing it.
+    await endListApprovals(env, a.plugin);
     // Issue #351: other web addresses, or no backup.destination, end its
     // approval as the backup destination.
     await reviewDestination(env, a.plugin).catch((err) => console.error(`could not review the backup destination: ${errorMessage(err)}`));

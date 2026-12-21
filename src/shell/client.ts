@@ -189,7 +189,10 @@ export type EmailItemPayload = {
   // Issue #307: the item's flow as the ask froze it, with the most emails one
   // person can get and the most days it waits; null without one. The card
   // shows every email in full and each step in plain words.
-  readonly flow?: { readonly flow: unknown; readonly maxEmails: number; readonly maxDays: number } | null;
+  readonly flow?: { readonly flow: unknown; readonly maxEmails: number; readonly maxDays: number; readonly lists?: unknown } | null;
+  // Issue #436: what each list the flow's emails show gave at the ask (a
+  // preview), by "<plugin>.<name>".
+  readonly listsPreview?: unknown;
 };
 // A file a page or an item uses, as the ticket froze it.
 export type CardFile = { readonly id: string; readonly name: string; readonly contentType: string; readonly size: number; readonly previewUrl: string; readonly publicPath: string };

@@ -57,7 +57,7 @@ export type FacetApi = {
 
 export type ActionMeta = {
   plugin: { name: string; version: string };
-  origin: "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup";
+  origin: "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup" | "list";
   actor?: { userId: string; role: "owner" | "marketer" | "staff" };
   // Issue #341: for origin "inbound", how the kernel let the call in. The
   // plugin gets the same in the request's `auth`; the stubs get it as

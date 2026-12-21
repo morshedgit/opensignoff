@@ -76,6 +76,16 @@ describe("campaigns: its actions", () => {
     refused(r, /Pick a template first, then Prepare\./);
   });
 
+  test("prepareCampaign refuses a template with a list section (issue #436)", async () => {
+    const posts = await save("templates.template", "Posts note", {
+      subject: "News",
+      html: "<p>Hi</p>{{#list.latest-posts.posts}}<p><a href=\"{{item.url}}\">{{item.title}}</a></p>{{/list.latest-posts.posts}}",
+      text: "Hi",
+    });
+    const id = await save("campaigns.campaign", "With posts", { template: posts, segment: ids.segment, status: "draft" });
+    refused(await t.tryAct("prepareCampaign", { id }, t.owner), /a list another plugin fills in .*only automations do/);
+  });
+
   test("prepareCampaign copies the template and fixes the segment's members", async () => {
     ids.campaign = await save("campaigns.campaign", "Spring", { template: ids.template, segment: ids.segment, status: "draft" });
     const r = await t.act("prepareCampaign", { id: ids.campaign }, t.owner);

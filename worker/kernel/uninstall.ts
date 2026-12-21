@@ -22,7 +22,7 @@ import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
 import { endActivityOf } from "./activity.ts";
 import { livePages, unpublishAllOf } from "./pages.ts";
-import { activeApprovalsOf, endApprovalsOf } from "./sends.ts";
+import { activeApprovalsOf, endApprovalsOf, endListApprovals } from "./sends.ts";
 import { usedBy } from "./uses.ts";
 import { reviewDestination } from "./backups.ts";
 
@@ -163,6 +163,8 @@ export async function performUninstall(env: KernelEnv, a: Approval): Promise<Rec
   // the name starts with neither.
   await step("take its pages down", () => unpublishAllOf(env, name), 0);
   await step("end its send approvals", () => endApprovalsOf(env, name), undefined);
+  // Issue #436: and every flow whose emails show a list it provided.
+  await step("end the flows showing its lists", () => endListApprovals(env, name), undefined);
   // Issue #351: its approval as the backup destination ends with it.
   await step("end its approval as the backup destination", () => reviewDestination(env, name), false);
   const reason = `The plugin ${name} was uninstalled (sign-off ${a.approvalId}), so this request was withdrawn and nothing was performed.`;

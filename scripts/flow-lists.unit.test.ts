@@ -1,0 +1,232 @@
+// Issue #436: list sections in flow emails, without a Worker: the template
+// rules and the fill (contract/v0/flow.ts), the manifest's list providers
+// (contract/v0/validate.ts), and the kernel's check of what a provider
+// gives and its cache (worker/kernel/lists.ts) on the node:sqlite stand-in
+// for D1 with a fake provider. Every address is on example.com.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { emailProblems, flowProblems, listUses, renderFlowEmail, withLists, type Flow, type ListItem } from "../contract/v0/flow.ts";
+import { validateBundle } from "../contract/v0/validate.ts";
+import { checkItems, LIST_RESULT_MAX_BYTES, LIST_RETRY_MS, LIST_TTL_MS, listItems, sameDecl, TEXT_MAX, type FrozenList, type ListCall } from "../worker/kernel/lists.ts";
+import { fakeD1 } from "./fake-d1.ts";
+import { bundle } from "./kit.ts";
+
+const REF = "shop.events";
+const LAYOUT_HTML = '<h1>News</h1>{{#list.shop.events}}<p><img src="{{item.image}}" alt=""><a href="{{item.url}}">{{item.title}}</a></p>{{/list.shop.events}}<p>Bye {{first_name|there}}</p>';
+const LAYOUT_TEXT = "News\n{{#list.shop.events}}- {{item.title}}: {{item.url}}\n{{/list.shop.events}}Bye";
+const email = { subject: "News for {{first_name|you}}", html: LAYOUT_HTML, text: LAYOUT_TEXT };
+const ITEMS: ListItem[] = [
+  { title: "Spring opening", url: "https://example.com/e/spring", image: "https://example.com/img/spring.jpg" },
+  { title: "Fish & chips", url: "https://example.com/e/fish?a=1&b=2", image: "" },
+];
+const DECL: FrozenList = { plugin: "shop", name: "events", title: "Upcoming events", fields: [{ name: "title", type: "text" }, { name: "url", type: "url" }, { name: "image", type: "image" }], max: 5, action: "events", count: 3 };
+
+describe("the template rules (issue #436)", () => {
+  test("sections in the html and the text, item fields only inside them, never nested", () => {
+    assert.deepEqual(emailProblems(email, "/e"), []);
+    const uses = listUses(email);
+    assert.deepEqual([...uses.keys()], [REF]);
+    assert.deepEqual([...uses.get(REF)!.fields].sort(), ["image", "title", "url"]);
+    assert.deepEqual([...uses.get(REF)!.inTag].sort(), ["image", "url"], "url and image are in attributes; title is not");
+    const two = { subject: "s", html: "{{#list.shop.events}}a{{/list.shop.events}} and {{#list.blog-x.posts}}{{item.title}}{{/list.blog-x.posts}}", text: "t" };
+    assert.deepEqual(emailProblems(two, "/e"), [], "two lists, one after the other");
+    const bad = (e: Partial<typeof email>) => emailProblems({ ...email, ...e }, "/e").map((p) => `${p.path}: ${p.message}`).join("\n");
+    assert.match(bad({ subject: "{{#list.shop.events}}x{{/list.shop.events}}" }), /\/e\/subject: .*list sections go in the html and the text only/);
+    assert.match(bad({ subject: "{{item.title}}" }), /\/e\/subject/);
+    assert.match(bad({ html: "<p>{{item.title}}</p>" }), /\/e\/html: placeholders may be/, "an item field outside a section");
+    assert.match(bad({ html: "{{#list.shop.events}}a{{#list.shop.other}}b{{/list.shop.other}}{{/list.shop.events}}" }), /never nested/);
+    assert.match(bad({ text: "{{#list.shop.events}}a" }), /never closed/);
+    assert.match(bad({ text: "a{{/list.shop.events}}" }), /was not opened/);
+    assert.match(bad({ text: "{{#list.shop.events}}a{{/list.shop.other}}" }), /closes the section of list shop\.events/);
+    assert.match(bad({ html: "{{#list.Shop.events}}x{{/list.Shop.events}}" }), /placeholders may be/, "not a list name");
+    assert.match(bad({ html: "{{#other}}x{{/other}}" }), /placeholders may be/, "no other section");
+    assert.match(bad({ html: Array.from({ length: 6 }, () => "{{#list.shop.events}}x{{/list.shop.events}}").join("") }), /at most 5 list sections/);
+  });
+
+  test("the flow names each list it shows, with a count from 1 to 10", () => {
+    const steps: Flow["steps"] = [{ id: "a", send: { template: "t" }, next: "z" }, { id: "z", end: true }];
+    assert.deepEqual(flowProblems({ steps, lists: { [REF]: {} } }), []);
+    assert.deepEqual(flowProblems({ steps, lists: { [REF]: { count: 10 } } }), []);
+    const msg = (lists: unknown) => flowProblems({ steps, lists }).map((p) => `${p.path}: ${p.message}`).join("\n");
+    assert.match(msg({ [REF]: { count: 0 } }), /\/lists\/shop\.events\/count/);
+    assert.match(msg({ [REF]: { count: 11 } }), /\/lists\/shop\.events\/count/);
+    assert.match(msg({ [REF]: { count: 2.5 } }), /count/);
+    assert.match(msg({ [REF]: { count: 2, feed: "x" } }), /a list is \{ count\? \}/);
+    assert.match(msg({ "not a list": {} }), /a list is named <plugin>\.<name>/);
+    assert.match(msg({}), /1 to 5 lists/);
+    assert.match(msg([REF]), /\/lists: lists is/);
+    // Frozen (the card's check): an email showing a list the flow does not name.
+    const frozen = { steps: [{ id: "a", send: { template: "t", ...email }, next: "z" }, { id: "z", end: true }] };
+    assert.match(flowProblems(frozen, { frozen: true }).map((p) => p.message).join("\n"), /this email shows the list shop\.events, so the flow names it/);
+    assert.deepEqual(flowProblems({ ...frozen, lists: { [REF]: { count: 2 } } }, { frozen: true }), []);
+  });
+});
+
+describe("the fill (issue #436)", () => {
+  test("each item fills the layout once, escaped in the html; the rest is filled as before", () => {
+    const r = renderFlowEmail(email, { name: "Ann Lee" }, { [REF]: ITEMS });
+    assert.equal(
+      r.html,
+      '<h1>News</h1><p><img src="https://example.com/img/spring.jpg" alt=""><a href="https://example.com/e/spring">Spring opening</a></p><p><img src="" alt=""><a href="https://example.com/e/fish?a=1&#38;b=2">Fish &#38; chips</a></p><p>Bye Ann</p>',
+    );
+    assert.equal(r.text, "News\n- Spring opening: https://example.com/e/spring\n- Fish & chips: https://example.com/e/fish?a=1&b=2\nBye");
+    assert.equal(r.subject, "News for Ann");
+  });
+
+  test("no items: the section is left out and the rest goes", () => {
+    const r = renderFlowEmail(email, { name: null });
+    assert.equal(r.html, "<h1>News</h1><p>Bye there</p>");
+    assert.equal(r.text, "News\nBye");
+  });
+
+  test("nothing put in is read again: a hostile value or name stays as written", () => {
+    const hostile: ListItem[] = [{ title: '{{email}} {{/list.shop.events}} <script>alert(1)</script> "x" \'y\'', url: "https://example.com/a", image: "" }];
+    const r = renderFlowEmail(email, { name: "Ann", email: "ann@example.com" }, { [REF]: hostile });
+    assert.ok(r.html.includes("{{email}} {{/list.shop.events}} &#60;script&#62;alert(1)&#60;/script&#62; &#34;x&#34; &#39;y&#39;"), r.html);
+    assert.ok(!r.html.includes("ann@example.com") && !r.html.includes("<script>"), r.html);
+    assert.ok(r.text.includes("{{email}} {{/list.shop.events}}") && !r.text.includes("ann@example.com"), r.text);
+    const e2 = { subject: "s", html: "{{#list.shop.events}}<p>{{field.shop.note}} {{item.title}}</p>{{/list.shop.events}}", text: "t" };
+    assert.equal(renderFlowEmail(e2, { name: null, fields: { "shop.note": "{{item.url}}" } }, { [REF]: ITEMS.slice(0, 1) }).html, "<p>{{item.url}} Spring opening</p>");
+    // An item field the item lacks fills nothing; an inherited name is not a field.
+    assert.equal(withLists("{{#list.shop.events}}[{{item.constructor}}]{{/list.shop.events}}", { [REF]: [{}] }, true), "[]");
+  });
+
+  test("the approval frame's preview fills the lists and keeps the other placeholders", () => {
+    assert.equal(withLists(LAYOUT_HTML, { [REF]: ITEMS.slice(0, 1) }, true), '<h1>News</h1><p><img src="https://example.com/img/spring.jpg" alt=""><a href="https://example.com/e/spring">Spring opening</a></p><p>Bye {{first_name|there}}</p>');
+  });
+});
+
+describe("list providers in the manifest (issue #436)", () => {
+  const withLists = (lists: unknown, actions: { name: string; kind: string }[] = [{ name: "events", kind: "query" }]) => {
+    const b = bundle({ name: "shop", actions: [] });
+    const m = JSON.parse(b["manifest.json"]);
+    m.actions = actions.map((a) => ({ ...a, description: "x", inputSchema: { type: "object", additionalProperties: false, properties: {} } }));
+    m.lists = lists;
+    return validateBundle({ ...b, "manifest.json": JSON.stringify(m) }).errors.map((e) => `${e.path}: ${e.message}`).join("\n");
+  };
+  const ok = { name: "events", title: "Upcoming events", fields: [{ name: "title", type: "text" }, { name: "url", type: "url" }], max: 5, action: "events" };
+  test("a list names one of the plugin's queries, typed fields and a max of 1 to 10", () => {
+    assert.equal(withLists([ok]), "");
+    assert.match(withLists([{ ...ok, action: "nope" }]), /\/lists\/0\/action: "nope" is not one of the plugin's actions/);
+    assert.match(withLists([ok], [{ name: "events", kind: "command" }]), /must be a query/);
+    assert.match(withLists([ok, ok]), /two lists are named events/);
+    assert.match(withLists([{ ...ok, fields: [{ name: "a", type: "text" }, { name: "a", type: "url" }] }]), /two fields of list events are named a/);
+    assert.match(withLists([{ ...ok, max: 11 }]), /\/lists\/0\/max/);
+    assert.match(withLists([{ ...ok, fields: [{ name: "a", type: "html" }] }]), /\/lists\/0\/fields\/0\/type/);
+    assert.match(withLists([{ ...ok, fields: [] }]), /\/lists\/0\/fields/);
+  });
+  test("the frozen declaration compares on what it says, not key order", () => {
+    assert.ok(sameDecl(DECL, { action: "events", max: 5, fields: DECL.fields.map((f) => ({ type: f.type, name: f.name })), title: "Upcoming events", name: "events" }));
+    assert.ok(!sameDecl(DECL, { ...DECL, max: 4 }));
+    assert.ok(!sameDecl(DECL, { ...DECL, fields: [...DECL.fields, { name: "when", type: "text" }] }));
+  });
+});
+
+describe("what a provider gives, checked (issue #436)", () => {
+  test("text: hidden characters out, spaces folded, capped; url and image: https only", () => {
+    const r = checkItems({ items: [{ title: "  <b>Big</b>\n news​‮ ", url: "https://example.com/n", image: "", extra: "dropped" }] }, DECL)!;
+    assert.deepEqual(r, [{ title: "<b>Big</b> news", url: "https://example.com/n", image: "" }], "text stays text (escaped when filled); undeclared fields are dropped");
+    const long = checkItems({ items: [{ title: "word ".repeat(200), url: "https://example.com/n" }] }, DECL)![0];
+    assert.ok(Array.from(long.title).length <= TEXT_MAX && long.title.endsWith("…"));
+    assert.deepEqual(checkItems({ items: [{ url: "https://example.com/n" }] }, DECL), [{ title: "", url: "https://example.com/n", image: "" }], "an absent field is empty");
+  });
+
+  test("hostile addresses and wrong types leave the item out", () => {
+    for (const bad of [
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "http://example.com/a",
+      "//example.com/a",
+      "/relative",
+      "https://user:pw@example.com/a",
+      "https://example.com/a‮b",
+      "https://example.com/​a",
+      " https://example.com/a",
+      `https://example.com/${"a".repeat(2100)}`,
+      "vbscript:msgbox(1)",
+    ]) {
+      assert.deepEqual(checkItems({ items: [{ title: "x", url: bad }] }, DECL), [], `url ${JSON.stringify(bad).slice(0, 60)}`);
+      assert.deepEqual(checkItems({ items: [{ title: "x", url: "https://example.com/a", image: bad }] }, DECL), [], `image ${JSON.stringify(bad).slice(0, 60)}`);
+    }
+    for (const wrong of [42, true, ["a"], { a: 1 }]) assert.deepEqual(checkItems({ items: [{ title: wrong, url: "https://example.com/a" }] }, DECL), [], JSON.stringify(wrong));
+    assert.deepEqual(checkItems({ items: ["a string", null, 7, [1]] }, DECL), [], "items that are not objects");
+    // Another host is fine for the kernel (a provider's own rule may be stricter).
+    assert.equal(checkItems({ items: [{ title: "x", url: "https://www.example.com/a" }] }, DECL)!.length, 1);
+  });
+
+  test("too many items are cut at the declared max; anything but { items: [...] } of at most 64 KiB is a failed call", () => {
+    const many = { items: Array.from({ length: 20 }, (_, i) => ({ title: `T${i}`, url: `https://example.com/${i}` })) };
+    assert.deepEqual(checkItems(many, DECL)!.map((x) => x.title), ["T0", "T1", "T2", "T3", "T4"]);
+    for (const notList of [null, "x", [], { items: "x" }, { list: [] }, 7]) assert.equal(checkItems(notList, DECL), null, JSON.stringify(notList));
+    assert.equal(checkItems({ items: [{ title: "x".repeat(LIST_RESULT_MAX_BYTES), url: "https://example.com/a" }] }, DECL), null, "oversize");
+  });
+});
+
+// A fake provider: what it gives, and how often it was called.
+function provider(give: () => unknown) {
+  const calls: FrozenList[] = [];
+  const call: ListCall = async (l) => {
+    calls.push(l);
+    return give();
+  };
+  return { calls, call };
+}
+const ok = (titles: string[]) => () => ({ items: titles.map((t, i) => ({ title: t, url: `https://example.com/${i}` })) });
+
+describe("the call and the cache (issue #436)", () => {
+  test("one call serves many emails; after the TTL one caller calls again", async () => {
+    const env = { DB: fakeD1() } as any;
+    const p = provider(ok(["A", "B", "C", "D"]));
+    const t0 = Date.parse("2026-12-21T10:00:00Z");
+    const first = await listItems(env, DECL, { fresh: true, call: p.call, now: t0 });
+    assert.deepEqual(first.items!.map((x) => x.title), ["A", "B", "C"], "the count");
+    for (let i = 0; i < 20; i++) {
+      const r = await listItems(env, { ...DECL, count: 2 }, { call: p.call, now: t0 + i * 1000 });
+      assert.deepEqual(r.items!.map((x) => x.title), ["A", "B"]);
+      assert.equal(r.from, "cache");
+    }
+    assert.equal(p.calls.length, 1, "20 emails, one call");
+    const p2 = provider(ok(["New", "A"]));
+    const later = await listItems(env, DECL, { call: p2.call, now: t0 + LIST_TTL_MS + 1 });
+    assert.deepEqual(later.items!.map((x) => x.title), ["New", "A"]);
+    assert.equal(p2.calls.length, 1);
+  });
+
+  test("a failed call uses the last good items; it is tried again only after a minute", async () => {
+    const env = { DB: fakeD1() } as any;
+    const t0 = Date.parse("2026-12-21T10:00:00Z");
+    await listItems(env, DECL, { fresh: true, call: provider(ok(["Kept"])).call, now: t0 });
+    const down = provider(() => {
+      throw new Error("down");
+    });
+    const stale = t0 + LIST_TTL_MS + 1;
+    for (let i = 0; i < 5; i++) {
+      const r = await listItems(env, DECL, { call: down.call, now: stale + i * 1000 });
+      assert.deepEqual(r.items!.map((x) => x.title), ["Kept"]);
+    }
+    assert.equal(down.calls.length, 1, "one failed call, not one per email");
+    await listItems(env, DECL, { call: down.call, now: stale + LIST_RETRY_MS + 1 });
+    assert.equal(down.calls.length, 2);
+    // Something that is not a list is a failed call too.
+    const odd = provider(() => ({ nope: 1 }));
+    const r = await listItems(env, DECL, { call: odd.call, now: stale + 2 * LIST_RETRY_MS + 2 });
+    assert.deepEqual(r.items!.map((x) => x.title), ["Kept"]);
+    assert.match(r.error!, /did not return \{ items/);
+  });
+
+  test("no items kept and the provider fails: no items (the section is left out); the ask gets null", async () => {
+    const env = { DB: fakeD1() } as any;
+    const down = provider(() => Promise.reject(new Error("down")));
+    assert.deepEqual((await listItems(env, DECL, { call: down.call })).items, []);
+    assert.equal((await listItems(env, DECL, { fresh: true, call: down.call })).items, null);
+  });
+
+  test("a changed declaration never gets the items kept for the old one", async () => {
+    const env = { DB: fakeD1() } as any;
+    await listItems(env, DECL, { fresh: true, call: provider(ok(["Old"])).call });
+    const changed = { ...DECL, fields: [...DECL.fields, { name: "when", type: "text" as const }] };
+    const down = provider(() => Promise.reject(new Error("down")));
+    assert.deepEqual((await listItems(env, changed, { call: down.call })).items, []);
+  });
+});

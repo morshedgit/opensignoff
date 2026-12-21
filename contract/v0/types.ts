@@ -852,7 +852,9 @@ export interface PluginSql {
 // only the plugin's scopes.
 // "backup" (added since 0.7, issue #351): the kernel runs a destination's
 // `backup` handler.
-export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup";
+// "list" (added since 0.7, issue #436): the kernel calls a list provider's
+// action (manifest lists) for a flow email; input {}, no person, no contact.
+export type Origin = "ui" | "mcp" | "workflow" | "cron" | "event" | "approval" | "inbound" | "backup" | "list";
 
 export interface PluginContext<S extends ScopeName> {
   // Minted for this one call: await every stub call, and do not keep a stub

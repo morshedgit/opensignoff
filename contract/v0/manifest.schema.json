@@ -321,6 +321,36 @@
         }
       }
     },
+    "lists": {
+      "description": "Added since 0.7 (issue #436): lists the plugin provides for flow emails. A template shows one with a {{#list.<plugin>.<name>}} ... {{item.<field>}} ... {{/list.<plugin>.<name>}} section. When an email with it goes, the kernel calls action (a query of this plugin) with {} and no person, and uses what it returns: { items: [ { <field>: string } ] }, checked against fields and max, and cached for a short time.",
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "fields", "max", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": ["name", "type"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+                "type": { "enum": ["text", "url", "image"], "description": "text: plain text, escaped; url and image: an https address" }
+              }
+            }
+          },
+          "max": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "action": { "$ref": "#/$defs/identifier" }
+        }
+      }
+    },
     "actions": {
       "description": "Every action the plugin offers. The MCP server lists these as tools; ui.json points at them.",
       "type": "array",
