@@ -1,35 +1,30 @@
 {
   "contractVersion": "0.7",
-  "pages": [
+  "pages": [],
+  "components": [
     {
-      "id": "overview",
-      "title": "Overview",
-      "components": [
-        {
-          "type": "StatCard",
-          "id": "stat-segments",
-          "label": "Segments",
-          "source": "segmentStats",
-          "field": "segments",
-          "format": "number"
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-people",
-          "label": "People in segments",
-          "source": "segmentStats",
-          "field": "people",
-          "format": "number",
-          "home": true
-        },
-        {
-          "type": "View",
-          "id": "segment-empty",
-          "title": "Getting started",
-          "source": "segmentEmpty",
-          "height": 340
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-segments",
+      "label": "Segments",
+      "source": "segmentStats",
+      "field": "segments",
+      "format": "number"
+    },
+    {
+      "type": "StatCard",
+      "id": "stat-people",
+      "label": "People in segments",
+      "source": "segmentStats",
+      "field": "people",
+      "format": "number",
+      "home": true
+    },
+    {
+      "type": "View",
+      "id": "segment-empty",
+      "title": "Getting started",
+      "source": "segmentEmpty",
+      "height": 340
     }
   ]
 }

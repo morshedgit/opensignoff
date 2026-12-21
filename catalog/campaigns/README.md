@@ -4,6 +4,9 @@ Email one segment with one template. Prepare copies the template's subject, HTML
 
 It reads templates from the `templates` plugin (`templates.template`) and segments from the `segments` plugin (`segments.segment`). Its manifest lists both as required (`uses`); it can be installed before them, and works once they are installed too.
 
+## Where it shows (5.8)
+Campaigns are under Marketing, Campaigns: the emails sent, links clicked, campaigns waiting for approval and drafts to finish show above the list (sent and waiting also on Home), each campaign opens on the email as people get it, which the approval card shows too, and an empty list shows how to start. The plugin's own screen (Plugins, Installed, Campaigns) has no pages: there is nothing to set up there.
+
 ## Skipped people and names (5.7)
 
 A person the kernel skips (no marketing consent, unsubscribed, a suppressed address) is not tried again (a send the kernel cancelled, as when no email channel is set up, is tried again on the next Send), and once everyone approved was sent or skipped the campaign moves to Sent and shows "Sent to X, skipped Y". A name with a web address or a host name in it (which a visitor could type on a form) is left out of the email, and a subject takes a merged value only when it looks like a name. Long lists stay under the 500 kernel calls one action may make: the recipients list shows the first 400 and its last row says how many there are, and the counts read the first 400 campaigns and say there are more.

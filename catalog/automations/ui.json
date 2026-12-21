@@ -1,43 +1,38 @@
 {
   "contractVersion": "0.7",
-  "pages": [
+  "pages": [],
+  "components": [
     {
-      "id": "overview",
-      "title": "Overview",
-      "components": [
-        {
-          "type": "StatCard",
-          "id": "stat-on",
-          "label": "Automations on",
-          "source": "automationStats",
-          "field": "on",
-          "format": "number"
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-sent",
-          "label": "Automation emails sent",
-          "source": "automationStats",
-          "field": "sent",
-          "format": "number",
-          "home": true
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-clicked",
-          "label": "Automation links clicked",
-          "source": "automationStats",
-          "field": "clicks",
-          "format": "number"
-        },
-        {
-          "type": "View",
-          "id": "flow-empty",
-          "title": "Getting started",
-          "source": "flowEmpty",
-          "height": 220
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-on",
+      "label": "Automations on",
+      "source": "automationStats",
+      "field": "on",
+      "format": "number"
+    },
+    {
+      "type": "StatCard",
+      "id": "stat-sent",
+      "label": "Automation emails sent",
+      "source": "automationStats",
+      "field": "sent",
+      "format": "number",
+      "home": true
+    },
+    {
+      "type": "StatCard",
+      "id": "stat-clicked",
+      "label": "Automation links clicked",
+      "source": "automationStats",
+      "field": "clicks",
+      "format": "number"
+    },
+    {
+      "type": "View",
+      "id": "flow-empty",
+      "title": "Getting started",
+      "source": "flowEmpty",
+      "height": 220
     }
   ]
 }

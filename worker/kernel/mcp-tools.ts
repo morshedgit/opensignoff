@@ -303,7 +303,7 @@ function crmCall<T>(fn: () => Promise<T>): Promise<T> {
 const AUTHORING_RULES = [
   "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps), an optional icon.svg or icon.png (designSystem.icon), and experiences/<id>.js for each manifest experience (added since 0.7, issue #296). No other files. At most 1 MiB in total.",
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
-  `What a page is for (changed since 0.7, issues #287 and #295): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. User data appears only inside the app's own screens, through the mounts the contract declares: what the plugin keeps for the user (templates, campaigns, segments, pages) is a store kind, shown as the kind's list, board or cards, its detail screen, Home cards and Approvals; what it adds to files and contacts goes in Media and Contacts as fields (media.fields, contactFields) and actions (media.actions, contacts.actions). A plugin cannot add a menu page for user data. Pages are tabs on the plugin's own screen; a page with settings: true is also an entry of the menu's Settings area, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>" or held in a module-level const of one (const KIND = "<plugin>.<kind>", with no other const, let or var of that name in the file); a kind held in any other variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A component a kind or its approval names (its detail.view, list.empty or samples View, a StatCard in its stats) and a Home StatCard are not counted.`,
+  `What a page is for (changed since 0.7, issues #287 and #295): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. User data appears only inside the app's own screens, through the mounts the contract declares: what the plugin keeps for the user (templates, campaigns, segments, pages) is a store kind, shown as the kind's list, board or cards, its detail screen, Home cards and Approvals; what it adds to files and contacts goes in Media and Contacts as fields (media.fields, contactFields) and actions (media.actions, contacts.actions). A plugin cannot add a menu page for user data. Pages are tabs on the plugin's own screen; a page with settings: true is also an entry of the menu's Settings area, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>" or held in a module-level const of one (const KIND = "<plugin>.<kind>", with no other const, let or var of that name in the file); a kind held in any other variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A component a kind or its approval names (its detail.view, list.empty or samples View, a StatCard in its stats) and a Home StatCard are not counted. Added since 0.7 (issue #467): put those in ui.json's top-level components list (StatCards and Views only), not on a page: the list is shown only where a kind or an approval names it, never as a page, so the plugin's own screen does not show the user's things. Each listed component must be named by a kind or an approval (ui.component-unnamed), ids are unique across the pages and the list, and a listed StatCard with home: true is also a Home card. A plugin with nothing to configure ships "pages": [].`,
   "No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from \"@opensignoff/contract/v0\" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.",
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
   "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval, inbound).",
@@ -425,7 +425,7 @@ const BUILDER_GUIDANCE = {
     audience: "Design every screen, label, button, card, and activity message for a non-technical business owner or marketer — never for a developer.",
     noDevJargon: "Never show raw JSON, UUIDs, internal event keys (form.sent, crm.contact.tagged), step IDs, or scope names in user-facing UI. Translate them to plain English (\"Form submission\", \"Tag added\", template names instead of IDs).",
     hideCode: "Move technical fields (json, html, config) into detail.code so they sit behind the </> Code button, never in the main form. Use detail.summary for 3 to 5 human-readable facts.",
-    visualDefaults: "For interactive kinds (flowcharts, builders, editors), declare a thing.panel experience and set detail: { panel: \"<id>\" } so opening an item lands straight on the interactive screen (Details stays one click away as fallback). For visual read-only kinds (emails, pages, templates), set detail: { view: \"<id>\" } and list: { view: \"cards\", card: \"<action>\" }.",
+    visualDefaults: "For interactive kinds (flowcharts, builders, editors), declare a thing.panel experience and set detail: { panel: \"<id>\" } so opening an item lands straight on the interactive screen (Details stays one click away as fallback). For visual read-only kinds (emails, pages, templates), set detail: { view: \"<id>\" } and list: { view: \"cards\", card: \"<action>\" }. Put the Views and StatCards that only kinds and approvals name (detail.view, list.empty, card.samples, stats) in ui.json's top-level components list, not on a page; a plugin with nothing to configure ships \"pages\": [].",
     labelsAndActivity: "Give every action a clear verb title (\"Turn on\", \"Request sign-off\", \"Send test email\" — never \"ask\" or \"runFlow\"), and write ACTIVITY.start titles as plain sentences (\"Sending Spring Newsletter to 142 contacts\").",
   },
 };
@@ -453,33 +453,38 @@ async function getContract() {
 
 type UiComponent = Record<string, unknown> & { type: string; id: string };
 
+// The pages, each component with a sample of its source's answer, and the
+// components list (issue #467), which a kind or an approval shows.
 async function uiSummary(ctx: ToolContext, previewId: string, bundle: Bundle) {
-  const ui = JSON.parse(bundle["ui.json"]) as { pages: { id: string; title?: string; components: UiComponent[] }[] };
+  const ui = JSON.parse(bundle["ui.json"]) as { pages: { id: string; title?: string; components: UiComponent[] }[]; components?: UiComponent[] };
   const sup = previewSupervisor(ctx.env, previewId);
+  const summary = async (c: UiComponent) => {
+    const out: Record<string, unknown> = { type: c.type, id: c.id };
+    for (const k of ["title", "label", "submitLabel"]) if (typeof c[k] === "string") out[k] = untrustedText(c[k] as string, "plugin");
+    if (typeof c.action === "string") out.action = c.action;
+    if (typeof c.move === "string") out.move = c.move;
+    if (Array.isArray(c.fields)) out.fields = (c.fields as { name: string; label?: string; input?: string; required?: boolean }[]).map((f) => ({ name: f.name, input: f.input, required: f.required === true, label: untrustedText(f.label ?? "", "plugin") }));
+    if (Array.isArray(c.columns)) out.columns = (c.columns as { field: string }[]).map((x) => x.field);
+    if (typeof c.source === "string") {
+      out.source = c.source;
+      const r = await sup.callAction(c.source, {}, { origin: "mcp", actor: { userId: ctx.user.id, role: ctx.user.role } });
+      if (r.ok) {
+        const rows = (r.result as { rows?: unknown[] } | null)?.rows;
+        out.sample = Array.isArray(rows) ? { rowCount: rows.length, firstRows: untrustedData(rows.slice(0, 3), "plugin") } : { value: untrustedData(r.result, "plugin") };
+      } else out.sample = { error: untrustedText(r.error, "plugin") };
+    }
+    return out;
+  };
   const pages = [];
   for (const page of ui.pages) {
     const components = [];
     // A Section is listed, then each component in it (issue #260).
-    for (const c of pageComponents(page) as UiComponent[]) {
-      const out: Record<string, unknown> = { type: c.type, id: c.id };
-      for (const k of ["title", "label", "submitLabel"]) if (typeof c[k] === "string") out[k] = untrustedText(c[k] as string, "plugin");
-      if (typeof c.action === "string") out.action = c.action;
-      if (typeof c.move === "string") out.move = c.move;
-      if (Array.isArray(c.fields)) out.fields = (c.fields as { name: string; label?: string; input?: string; required?: boolean }[]).map((f) => ({ name: f.name, input: f.input, required: f.required === true, label: untrustedText(f.label ?? "", "plugin") }));
-      if (Array.isArray(c.columns)) out.columns = (c.columns as { field: string }[]).map((x) => x.field);
-      if (typeof c.source === "string") {
-        out.source = c.source;
-        const r = await sup.callAction(c.source, {}, { origin: "mcp", actor: { userId: ctx.user.id, role: ctx.user.role } });
-        if (r.ok) {
-          const rows = (r.result as { rows?: unknown[] } | null)?.rows;
-          out.sample = Array.isArray(rows) ? { rowCount: rows.length, firstRows: untrustedData(rows.slice(0, 3), "plugin") } : { value: untrustedData(r.result, "plugin") };
-        } else out.sample = { error: untrustedText(r.error, "plugin") };
-      }
-      components.push(out);
-    }
+    for (const c of pageComponents(page) as UiComponent[]) components.push(await summary(c));
     pages.push({ id: page.id, title: untrustedText(page.title ?? page.id, "plugin"), components });
   }
-  return pages;
+  const components = [];
+  for (const c of ui.components ?? []) components.push(await summary(c));
+  return { pages, components };
 }
 
 const effectsView = (effects: unknown[]) => untrustedData(effects, "plugin");
@@ -707,7 +712,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "preview_plugin",
-    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action. With inbound (a plugin with manifest inbound), it also simulates one call from outside to the inbound action and returns the answer the caller would get; preview_call_action takes inbound too.`,
+    description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action, and each page's components with a sample of their answers (ui), with the components list a kind shows (components) when ui.json has one. With inbound (a plugin with manifest inbound), it also simulates one call from outside to the inbound action and returns the answer the caller would get; preview_call_action takes inbound too.`,
     access: OWNER_MARKETER,
     effect: "preview",
     inputSchema: obj({ bundle: bundleSchema, inbound: inboundSimSchema() }, ["bundle"]),
@@ -747,7 +752,7 @@ export const MCP_TOOLS: McpTool[] = [
         throw new ToolError("preview.failed", "The preview could not be installed.", { error: untrustedText(r.error, "plugin"), ...(r.errors ? { errors: bundleErrors(r.errors as BundleError[]) } : {}) });
       }
       const sup = previewSupervisor(ctx.env, previewId);
-      const ui = await uiSummary(ctx, previewId, bundle);
+      const { pages: ui, components } = await uiSummary(ctx, previewId, bundle);
       const effects = await sup.previewEffects(0);
       const inbound = simulated ? await simulateInbound(sup, simulated) : undefined;
       const after = inbound ? await sup.previewEffects(effects.length ? effects[effects.length - 1].seq : 0) : [];
@@ -758,6 +763,7 @@ export const MCP_TOOLS: McpTool[] = [
         version: ver(r.version),
         appliedMigrations: r.appliedMigrations,
         ui,
+        ...(components.length ? { components } : {}),
         effects: effectsView(effects),
         ...(inbound ? { inbound: { ...inbound, effects: effectsView(after) } } : {}),
         note: "This is a preview only. Nothing is installed; use request_install to ask for sign-off.",

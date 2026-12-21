@@ -15,7 +15,7 @@
 // kernel does not require one.
 import { Hono, type Context } from "hono";
 import type { ContactInput } from "../../contract/v0/types.ts";
-import { credentialPlaceholder, credentialWire, effectiveScopes, experienceKind, pageComponents, type Bundle, type OAuth2Decl } from "../../contract/v0/validate.ts";
+import { credentialPlaceholder, credentialWire, effectiveScopes, experienceKind, uiComponents, type Bundle, type OAuth2Decl } from "../../contract/v0/validate.ts";
 import { experienceResponse, FAILURE_REASONS, MOUNT_WORDS, parseChannelCall, type FailureReason } from "./experience.ts";
 import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
@@ -687,12 +687,14 @@ const VIEW_MAX_BYTES = 200 * 1024;
 async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
   const inst = await pluginPage(pluginName, c.env);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
-  const ui = inst.ui as { pages: { components: Record<string, unknown>[] }[] };
-  // A View may sit in a Section (issue #260).
-  const view = ui.pages.flatMap(pageComponents).find((x) => x.type === "View" && x.id === viewId) as { source?: string } | undefined;
+  // A View may sit in a Section (issue #260) or in the components list (issue #467).
+  const view = uiComponents(inst.ui).find((x) => x.type === "View" && x.id === viewId) as { source?: string } | undefined;
   if (!view?.source) return apiError(404, "view.unknown", "This plugin has no such view.");
+  // A View in the components list is only ever a kind's or an approval's
+  // (issue #467), so it runs read-only wherever it is drawn, as a slot does.
+  const listed = Array.isArray((inst.ui as { components?: unknown }).components) && (inst.ui as { components: unknown[] }).components.includes(view);
   const user = c.get("user");
-  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly);
+  const r = await plugins(c.env, inst.name).callAction(view.source, input, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, readOnly || listed);
   const html = r.ok ? (r.result as { html?: unknown } | null)?.html : undefined;
   // Issue #278: the frame sends no cookie, so each image's previewUrl is
   // signed for a short time, only for a plugin that holds media.read.
@@ -713,8 +715,8 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
 }
 
 // A View that is one of the plugin's display slots (a kind's list.empty or
-// detail.view, issue #301) runs read-only, as a card does, wherever it is
-// shown: drawing it changes nothing.
+// detail.view, issue #301), or in the components list (issue #467), runs
+// read-only, as a card does, wherever it is shown: drawing it changes nothing.
 route("GET", "/plugins/:name/views/:id", ANY_ROLE, async (c) => {
   const name = c.req.param("name")!;
   const id = c.req.param("id")!;

@@ -56,7 +56,7 @@ Some clients (ChatGPT among them) accept only OAuth for a remote MCP server, not
 | `whoami` | any | The user and role the token acts as |
 | `get_contract` | any | The contract: authoring rules, every scope with its consent text, core events, reserved names, the manifest and UI schemas, `types.ts`, the example plugin `notes`, the steps, and `beforeYouBuild` (below) |
 | `validate_plugin` | any | Checks a bundle; for an installed name also the upgrade rules and the consent report |
-| `preview_plugin` | owner, marketer | Installs a bundle into a throwaway preview and summarizes its UI (section 4) |
+| `preview_plugin` | owner, marketer | Installs a bundle into a throwaway preview and summarizes its UI (section 4): each page's components with a sample of their answers (`ui`), and the `ui.json` components list a kind shows (`components`, added since 0.7, issue #467) when there is one |
 | `preview_call_action` | owner, marketer | Runs one action of a preview and returns its result and its effects, none of which really happened |
 | `request_install` | owner | Validates the bundle and puts it in the inbox with its consent screen. For a name whose data is kept from an uninstall, `keptData` is `restore` or `clean`. |
 | `request_upgrade` | owner | The same for a new version of an installed plugin |

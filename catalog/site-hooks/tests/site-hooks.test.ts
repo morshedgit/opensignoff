@@ -8,7 +8,7 @@
 // a website's would. Sample data is made up.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { validateBundle } from "../../../contract/v0/validate.ts";
+import { uiComponents, validateBundle } from "../../../contract/v0/validate.ts";
 import { catalogTestKernel, type CatalogTestKernel } from "../../../scripts/catalog-kit.ts";
 import { bundle } from "../../../scripts/kit.ts";
 
@@ -120,7 +120,10 @@ describe("site-hooks: the bundle", () => {
   test("previews in the sandbox, with nothing real touched", async () => {
     const p = await t.preview();
     assert.equal(p.plugin, "site-hooks");
-    assert.deepEqual(p.ui.map((x) => x.id), ["overview"]);
+    // Issue #467: nothing to configure, so no pages; what the kinds show is
+    // in the components list, shown only under the kinds' menu entries.
+    assert.deepEqual(p.ui, []);
+    assert.deepEqual(p.components?.map((x) => x.id), ["stat-week", "hook-view", "hook-empty"]);
   });
 
   test("installed from the catalog, it follows the catalog", async () => {
@@ -136,7 +139,7 @@ describe("site-hooks: the bundle", () => {
     assert.deepEqual(kind.detail.summary, ["purpose", "status"]);
     for (const g of kind.detail.groups) assert.equal(g.open, false, g.title);
     const ui = JSON.parse(t.bundle["ui.json"]);
-    const home = ui.pages.flatMap((p: { components: { home?: boolean }[] }) => p.components).filter((c: { home?: boolean }) => c.home);
+    const home = uiComponents(ui).filter((c) => c.home === true);
     assert.equal(home.length, 1);
   });
 });

@@ -1,55 +1,44 @@
 {
   "contractVersion": "0.7",
-  "pages": [
+  "pages": [],
+  "components": [
     {
-      "id": "overview",
-      "title": "Overview",
-      "components": [
-        {
-          "type": "StatCard",
-          "id": "stat-signups",
-          "label": "Form sign-ups, last 7 days",
-          "source": "formStats",
-          "field": "signups7d",
-          "format": "number"
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-live",
-          "label": "Live forms",
-          "source": "formStats",
-          "field": "liveForms",
-          "format": "number"
-        },
-        {
-          "type": "StatCard",
-          "id": "stat-total",
-          "label": "Form sign-ups, all time",
-          "source": "formStats",
-          "field": "signupsTotal",
-          "format": "number"
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-signups",
+      "label": "Form sign-ups, last 7 days",
+      "source": "formStats",
+      "field": "signups7d",
+      "format": "number"
     },
     {
-      "id": "preview",
-      "title": "Preview",
-      "components": [
-        {
-          "type": "View",
-          "id": "form-preview",
-          "title": "Form and how to add it",
-          "source": "formPreview",
-          "height": 980
-        },
-        {
-          "type": "View",
-          "id": "form-empty",
-          "title": "Getting started",
-          "source": "formEmpty",
-          "height": 340
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-live",
+      "label": "Live forms",
+      "source": "formStats",
+      "field": "liveForms",
+      "format": "number"
+    },
+    {
+      "type": "StatCard",
+      "id": "stat-total",
+      "label": "Form sign-ups, all time",
+      "source": "formStats",
+      "field": "signupsTotal",
+      "format": "number"
+    },
+    {
+      "type": "View",
+      "id": "form-preview",
+      "title": "Form and how to add it",
+      "source": "formPreview",
+      "height": 980
+    },
+    {
+      "type": "View",
+      "id": "form-empty",
+      "title": "Getting started",
+      "source": "formEmpty",
+      "height": 340
     }
   ]
 }

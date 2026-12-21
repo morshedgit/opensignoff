@@ -498,14 +498,14 @@ describe("the ask and the card", () => {
     assert.equal(card.search, null);
   });
 
-  test("the samples View runs read-only: no GATE.send or ask, no store writes, no emits; GATE.status and reads work", async () => {
-    const p = "samples-probe";
+  // A plugin whose samples View tries every write and says which were refused.
+  const samplesProbe = (p: string, ui: unknown): Bundle => {
     const b = plugin(p, ["gate.send"]);
     const m = JSON.parse(b["manifest.json"]);
     m.actions.push({ name: "samples", kind: "query", description: "Samples.", inputSchema: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false } });
     m.store.kinds.find((x: { name: string }) => x.name === "notice").approval.card.samples = "samples";
     b["manifest.json"] = JSON.stringify(m);
-    b["ui.json"] = JSON.stringify({ contractVersion: "0.7", pages: [{ id: "look", title: "Look", components: [{ type: "View", id: "samples", title: "Samples", source: "samples" }] }] });
+    b["ui.json"] = JSON.stringify(ui);
     b["worker.ts"] = b["worker.ts"].replace(
       "  actions: {",
       `  actions: {
@@ -524,16 +524,34 @@ describe("the ask and the card", () => {
       return { html: "<p>" + out.join(" ") + "</p>" };
     },`,
     );
+    return b;
+  };
+  const SAMPLES_VIEW = { type: "View", id: "samples", title: "Samples", source: "samples" };
+  const readOnlySamples = async (p: string, b: Bundle, paths: (approvalId: string) => string[]) => {
     assert.deepEqual(validateBundle(b).errors, []);
     await install(b);
     const id = (await stubOk(p, "CRM", "upsertContact", [{ email: "samples@example.com" }])).contact.id;
     const t = await askMail(caller(p), p, thanks([id]));
-    const res = await fetch(new URL(`/api/approvals/${t.approvalId}/samples`, k.url), { headers: { cookie: owner.cookie } });
-    assert.equal(res.status, 200);
-    const html = await res.text();
-    for (const ok of ["GATE.status", "STORE.get"]) assert.match(html, new RegExp(`${ok.replace(".", "\\.")}=ok`), html);
-    for (const no of ["GATE.send", "GATE.ask", "STORE.save", "EVENTS.emit", "CRM.upsertContact"]) assert.match(html, new RegExp(`${no.replace(".", "\\.")}=refused`), html);
+    for (const path of paths(t.approvalId)) {
+      const res = await fetch(new URL(path, k.url), { headers: { cookie: owner.cookie } });
+      assert.equal(res.status, 200, path);
+      const html = await res.text();
+      for (const ok of ["GATE.status", "STORE.get"]) assert.match(html, new RegExp(`${ok.replace(".", "\\.")}=ok`), html);
+      for (const no of ["GATE.send", "GATE.ask", "STORE.save", "EVENTS.emit", "CRM.upsertContact"]) assert.match(html, new RegExp(`${no.replace(".", "\\.")}=refused`), `${path}: ${html}`);
+    }
     assert.equal((await stubOk(p, "STORE", "list", [`${p}.notice`])).things.length, 1, "no thing was saved");
     assert.equal((await stubOk(p, "CRM", "findContacts", [{ email: "sneaky@example.com" }])).contacts?.length ?? 0, 0);
+  };
+
+  test("the samples View runs read-only: no GATE.send or ask, no store writes, no emits; GATE.status and reads work", async () => {
+    const p = "samples-probe";
+    await readOnlySamples(p, samplesProbe(p, { contractVersion: "0.7", pages: [{ id: "look", title: "Look", components: [SAMPLES_VIEW] }] }), (id) => [`/api/approvals/${id}/samples`]);
+  });
+
+  // Issue #467: a samples View in the components list is served from there,
+  // and runs read-only from the plugin's view route too, as a slot does.
+  test("a samples View in the components list: no pages, served to the card and read-only wherever it is drawn", async () => {
+    const p = "samples-listed";
+    await readOnlySamples(p, samplesProbe(p, { contractVersion: "0.7", pages: [], components: [SAMPLES_VIEW] }), (id) => [`/api/approvals/${id}/samples`, `/api/plugins/${p}/views/samples`]);
   });
 });

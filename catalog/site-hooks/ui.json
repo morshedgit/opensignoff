@@ -1,34 +1,29 @@
 {
   "contractVersion": "0.7",
-  "pages": [
+  "pages": [],
+  "components": [
     {
-      "id": "overview",
-      "title": "Overview",
-      "components": [
-        {
-          "type": "StatCard",
-          "id": "stat-week",
-          "label": "Site hooks, last 7 days",
-          "source": "hookStats",
-          "field": "week",
-          "format": "text",
-          "home": true
-        },
-        {
-          "type": "View",
-          "id": "hook-view",
-          "title": "Hook",
-          "source": "hookView",
-          "height": 720
-        },
-        {
-          "type": "View",
-          "id": "hook-empty",
-          "title": "Getting started",
-          "source": "hookEmpty",
-          "height": 320
-        }
-      ]
+      "type": "StatCard",
+      "id": "stat-week",
+      "label": "Site hooks, last 7 days",
+      "source": "hookStats",
+      "field": "week",
+      "format": "text",
+      "home": true
+    },
+    {
+      "type": "View",
+      "id": "hook-view",
+      "title": "Hook",
+      "source": "hookView",
+      "height": 720
+    },
+    {
+      "type": "View",
+      "id": "hook-empty",
+      "title": "Getting started",
+      "source": "hookEmpty",
+      "height": 320
     }
   ]
 }

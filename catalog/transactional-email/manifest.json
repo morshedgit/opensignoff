@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "transactional-email",
   "displayName": "Transactional Email",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Email each person their own message (a link, a code or details from their contact or the event) each time a trigger fires, or once to a list you choose, after one approval. Transactional: no marketing consent, so no promotions.",
   "author": {
     "name": "opensignoff catalog",

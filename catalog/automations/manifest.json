@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "automations",
   "displayName": "Automations",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
   "author": {
     "name": "opensignoff catalog",

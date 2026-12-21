@@ -9,7 +9,7 @@ import { rowActivity } from "./activity-view.ts";
 import { errorBox, errorMessage, errorMessages, statNote, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
-import { checkUi, flatComponents, type StatCardDef } from "./ui.ts";
+import { allComponents, checkUi, type StatCardDef } from "./ui.ts";
 import { h, hOn, isPreviewPath, pluginCard, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
 import type { Copy } from "./clipboard.ts";
 import { ImageFields, uploadName } from "./image-field.ts";
@@ -364,12 +364,12 @@ export class StoreView {
     let defs: StatCardDef[];
     try {
       const checked = checkUi((await client.getPluginUi(k.owner)).ui);
-      const cards = checked.ok ? checked.pages.flatMap((p) => flatComponents(p.components)).flatMap((c) => (c.ok && c.def.type === "StatCard" ? [c.def] : [])) : [];
+      const cards = checked.ok ? allComponents(checked).flatMap((c) => (c.ok && c.def.type === "StatCard" ? [c.def] : [])) : [];
       defs = (k.stats ?? []).flatMap((id) => cards.filter((c) => c.id === id).slice(0, 1));
     } catch (err) {
       return grid(h("div", { class: "card" }, errorBox("Could not load these figures.", errorMessages(err))));
     }
-    if (!defs.length) return grid(h("div", { class: "card" }, errorBox("Could not load these figures.", ["The plugin's pages do not hold these cards."])));
+    if (!defs.length) return grid(h("div", { class: "card" }, errorBox("Could not load these figures.", ["The plugin's ui.json does not hold these cards."])));
     const sources = [...new Set(defs.map((d) => d.source))];
     let got: Record<string, QueryOutcome>;
     try {

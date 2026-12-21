@@ -40,7 +40,10 @@ describe("forms: the bundle", () => {
   test("previews in the sandbox, with nothing real touched", async () => {
     const p = await t.preview();
     assert.equal(p.plugin, "forms");
-    assert.deepEqual(p.ui.map((x) => x.id), ["overview", "preview"]);
+    // Issue #467: nothing to configure, so no pages; what the kinds show is
+    // in the components list, shown only under the kinds' menu entries.
+    assert.deepEqual(p.ui, []);
+    assert.deepEqual(p.components?.map((x) => x.id), ["stat-signups", "stat-live", "stat-total", "form-preview", "form-empty"]);
   });
 
   test("installed from the catalog, it follows the catalog", async () => {

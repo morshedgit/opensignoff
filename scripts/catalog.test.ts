@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
-import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
+import { namedComponents, pageComponents, validateBundle, type Bundle } from "../contract/v0/validate.ts";
 import { installedState } from "../worker/kernel/catalog-state.ts";
 import { ApprovalInbox } from "../src/shell/approvals.ts";
 import { httpClient } from "../src/shell/client.ts";
@@ -41,6 +41,22 @@ describe("the catalog folder", () => {
       assert.deepEqual(r.errors, [], c.name);
       assert.ok(Object.keys(c.bundle).every((p) => p !== "README.md" && !p.startsWith("tests/")), c.name);
     }
+  });
+
+  // Issue #467 (and #455): the plugin's own screen (Plugins › Installed ›
+  // its name) shows its pages, so a component a kind or an approval names
+  // sits in ui.json's components list, never on a page, and a plugin with
+  // nothing to configure ships no pages.
+  test("no plugin's pages hold what its kinds show: those components are in the components list", () => {
+    for (const c of catalog) {
+      const ui = JSON.parse(c.bundle["ui.json"]);
+      const named = namedComponents(JSON.parse(c.bundle["manifest.json"]).store?.kinds);
+      const onPages = (ui.pages as { components: Record<string, unknown>[] }[]).flatMap(pageComponents).map((x) => x.id as string);
+      assert.deepEqual(onPages.filter((id) => named.views.has(id) || named.statCards.has(id)), [], c.name);
+      for (const page of ui.pages as { components: unknown[] }[]) assert.ok(page.components.length > 0, c.name);
+    }
+    const pageless = catalog.filter((c) => JSON.parse(c.bundle["ui.json"]).pages.length === 0).map((c) => c.name);
+    assert.deepEqual(pageless, ["automations", "campaigns", "dark-look", "forms", "landing-pages", "segments", "site-hooks", "templates", "transactional-email"]);
   });
 
   test("every plugin has its own tests and a README with what it does, its permissions and what it sends or publishes", () => {
@@ -180,8 +196,8 @@ describe("the catalog on a kernel", () => {
     assert.deepEqual(r.value.catalog, { plugin: "templates", mode: "install" });
     const card = (await t.approvals()).find((a) => a.approvalId === r.value.approvalId);
     assert.equal(card.payload.kind, "plugin_install");
-    assert.match(await titleOf(r.value.approvalId), /^Install Email Templates 4\.6\.0 from the catalog$/);
-    assert.deepEqual(card.payload.catalog, { version: "4.6.0", replacesOwn: false, basedOn: null });
+    assert.match(await titleOf(r.value.approvalId), /^Install Email Templates 4\.7\.0 from the catalog$/);
+    assert.deepEqual(card.payload.catalog, { version: "4.7.0", replacesOwn: false, basedOn: null });
     // Nothing is installed until a yes; a second request waits for the first.
     assert.equal((await entry("templates")).state, "available");
     assert.equal((await entry("templates")).waiting, true);
@@ -194,7 +210,7 @@ describe("the catalog on a kernel", () => {
     await t.decide(r.value.approvalId, "approve");
     const e = await entry("templates");
     assert.equal(e.state, "catalog");
-    assert.equal(e.installedVersion, "4.6.0");
+    assert.equal(e.installedVersion, "4.7.0");
     // Staff over MCP: no offer, and request_install is an Owner's.
     const s = await t.mcp(t.staff);
     const sl = await t.tool(s, "list_catalog");
@@ -274,28 +290,28 @@ describe("the catalog on a kernel", () => {
     assert.equal(r.body.mode, "upgrade");
     const card = (await t.approvals()).find((a) => a.approvalId === r.body.ticket.approvalId);
     assert.equal(card.payload.kind, "plugin_upgrade");
-    assert.match(await titleOf(r.body.ticket.approvalId), /^Switch segments 4\.2\.0 to the catalog version 4\.3\.1, replacing this workspace's own version$/);
-    assert.deepEqual(card.payload.catalog, { version: "4.3.1", replacesOwn: true, basedOn: null });
+    assert.match(await titleOf(r.body.ticket.approvalId), /^Switch segments 4\.2\.0 to the catalog version 4\.4\.0, replacing this workspace's own version$/);
+    assert.deepEqual(card.payload.catalog, { version: "4.4.0", replacesOwn: true, basedOn: null });
     assert.ok(card.payload.installed["manifest.json"].includes("Changed in this workspace."), "the card diffs against the own version");
     assert.equal((await t.decide(r.body.ticket.approvalId, "approve")).status, 200);
 
     e = await entry("segments");
     assert.equal(e.state, "catalog");
-    assert.equal(e.installedVersion, "4.3.1");
+    assert.equal(e.installedVersion, "4.4.0");
     const kept = await t.A.get(`/store/segments.segment/${thingId}`, t.owner);
     assert.equal(kept.status, 200, JSON.stringify(kept.body));
     assert.match(JSON.stringify(kept.body), /made before the switch/);
   });
 
-  test("changed in the workspace after that: your own version, based on catalog 4.3.1; a version not lower than the catalog's is refused with the reason", async () => {
-    const up = await t.k.post("/test/plugins/segments/upgrade", { bundle: changed("segments", "4.3.2") });
+  test("changed in the workspace after that: your own version, based on catalog 4.4.0; a version not lower than the catalog's is refused with the reason", async () => {
+    const up = await t.k.post("/test/plugins/segments/upgrade", { bundle: changed("segments", "4.4.1") });
     assert.equal(up.status, 202, JSON.stringify(up.body));
     await t.decide(up.body.ticket.approvalId, "approve");
     const e = await entry("segments");
     assert.equal(e.state, "own");
-    assert.equal(e.basedOn, "4.3.1");
+    assert.equal(e.basedOn, "4.4.0");
     assert.equal(e.offer, null);
-    assert.match(e.blocked, /The installed version 4\.3\.2 is not lower than the catalog's 4\.3\.1/);
+    assert.match(e.blocked, /The installed version 4\.4\.1 is not lower than the catalog's 4\.4\.0/);
     const r = await t.A.post("/catalog/segments/request", {}, t.owner);
     assert.equal(r.status, 409);
     assert.match(r.body.error.message, /not lower than the catalog's/);

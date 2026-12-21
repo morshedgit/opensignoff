@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "campaigns",
   "displayName": "Campaigns",
-  "version": "5.7.1",
+  "version": "5.8.0",
   "description": "Email one segment with one template. Prepare fixes who gets it and what they get, one approval covers everyone, and Send shows each person's result.",
   "author": {
     "name": "opensignoff catalog",

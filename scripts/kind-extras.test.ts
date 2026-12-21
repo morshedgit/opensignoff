@@ -289,7 +289,10 @@ const kind: KindInfo = {
 const thing: ThingInfo = { id: "d1", kind: "deals.deal", owner: "deals", name: "Shop fit-out", data: { stage: "new" }, revision: 1, updatedAt: "2026-12-13T10:00:00Z", updatedBy: null };
 const me = (role: "owner" | "marketer" | "staff") => ({ id: "u1", email: "x@example.com", name: "X", role, createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false });
 
-function fakeClient(o: { run?: (action: string, input: Record<string, unknown>) => Promise<unknown>; people?: number } = {}) {
+// `listed` (issue #467): the StatCards are in ui.json's components list, and
+// the plugin has no pages.
+function fakeClient(o: { run?: (action: string, input: Record<string, unknown>) => Promise<unknown>; people?: number; listed?: boolean } = {}) {
+  const STATS = [{ type: "StatCard", id: "open", label: "Open deals", source: "openCount", field: "count", format: "number" }, { type: "StatCard", id: "value", label: "Open value", source: "openValue", field: "total", format: "currency" }];
   const calls: { action: string; input: Record<string, unknown> }[] = [];
   const related: { sources: readonly string[]; id: string }[] = [];
   const queries: (readonly string[])[] = [];
@@ -303,7 +306,7 @@ function fakeClient(o: { run?: (action: string, input: Record<string, unknown>) 
       name: "deals",
       displayName: "Deals",
       version: "1.0.0",
-      ui: { contractVersion: "0.7", pages: [{ id: "about", title: "About", components: [{ type: "StatCard", id: "open", label: "Open deals", source: "openCount", field: "count", format: "number" }, { type: "StatCard", id: "value", label: "Open value", source: "openValue", field: "total", format: "currency" }] }] },
+      ui: o.listed ? { contractVersion: "0.7", pages: [], components: STATS } : { contractVersion: "0.7", pages: [{ id: "about", title: "About", components: STATS }] },
     }),
     runQueries: async (_p: string, sources: readonly string[]) => {
       queries.push(sources);
@@ -359,6 +362,16 @@ describe("the store screens (issue #289)", () => {
     // The list is in its own part (issue #331), under the stats.
     assert.ok(ids.indexOf("kind-stats") < ids.indexOf("store-body"), ids.join());
     assert.ok(byIdIn(byIdIn(page, "store-body"), "store-list"));
+  });
+
+  test("stats from ui.json's components list show as a page's do (issue #467)", async () => {
+    const f = fakeClient({ listed: true });
+    const view = new StoreView({ client: f.client, onChange: () => {}, navigate: () => {} });
+    const page = await view.list(me("staff"), "deals.deal");
+    const stats = byIdIn(page, "kind-stats");
+    assert.match(textContent(byIdIn(stats, "kind-stat-open")), /^Open deals3/);
+    assert.match(textContent(byIdIn(stats, "kind-stat-value")), /Open value.*Could not load this figure/);
+    assert.deepEqual(f.queries, [["openCount", "openValue"]]);
   });
 
   test("with fill, the stats show busy first and fill in once loaded", async () => {

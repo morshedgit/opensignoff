@@ -26,7 +26,7 @@ import { frameTables, parseHash, Shell, type ShellOptions } from "../src/shell/r
 import { cachedClient, ClientCache } from "../src/shell/cache.ts";
 import { SEARCH_PAUSE_MS, type After } from "../src/shell/contacts-view.ts";
 import { HomeView } from "../src/shell/home-view.ts";
-import { checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
+import { allComponents, checkComponent, checkUi, type FormDef } from "../src/shell/ui.ts";
 import { groupHosts, hostList, registrableDomain } from "../src/shell/common.ts";
 import { findAll, h, hOn, isPreviewPath, previewFrame, safeUrl, textContent, withMode, type VElement, type VNode } from "../src/shell/vdom.ts";
 import { openPalette, paletteKey, paletteView, typePalette, type PaletteItem, type PaletteState } from "../src/shell/palette.ts";
@@ -153,6 +153,18 @@ describe("ui.json validation", () => {
     assert.ok(checked.ok);
     assert.deepEqual(checked.pages.map((p) => p.id), ["front-desk", "history"]);
     assert.deepEqual(checked.pages.flatMap((p) => p.components.map((c) => c.ok && c.def.type)), ["StatCard", "Form", "Kanban", "DataTable", "ApprovalCard"]);
+  });
+
+  test("the components list (issue #467) is checked one by one: a broken or misplaced one is an error, the rest are kept", () => {
+    const stat = { type: "StatCard", id: "booked", label: "Booked", source: "booked", field: "n" };
+    const checked = checkUi({ contractVersion: "0.7", pages: [], components: [{ type: "Form", id: "f" }, { type: "View", id: "v" }, stat] });
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.pages, []);
+    assert.deepEqual(checked.components.map((c) => [c.ok, c.ok ? c.def.id : c.id]), [[false, "f"], [false, "v"], [true, "booked"]]);
+    assert.deepEqual(allComponents(checked).map((c) => c.ok && c.def.id), [false, false, "booked"]);
+    const none = checkUi(studioUi());
+    assert.ok(none.ok);
+    assert.deepEqual(none.components, [], "without the list, nothing is added");
   });
 
   test("an unknown component becomes an error with its type as text, and the rest of the page still renders", async () => {
@@ -3677,6 +3689,17 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(findAll(home, (e) => /^home-card-/.test(e.attrs.id ?? "")).length, 1, "only the card marked home, only from a valid ui.json");
     // The installed plugins moved to #/plugins.
     assert.equal(parseHash("#/plugins").kind, "plugins");
+  });
+
+  // Issue #467: a Home card may sit in ui.json's components list; the
+  // plugin's own screen shows none of the list.
+  test("Home shows a card from the components list; the plugin's screen does not show the list", async () => {
+    const listed = { contractVersion: "0.7", pages: [], components: [stat(true)] };
+    const home = await new Shell(clientFor("owner", { getPluginUi: async (name: string) => ({ name, displayName: name, version: "1", ui: name === "event-checkin" ? listed : pluginUis[name] }) }), () => {}, FORMAT).render(parseHash("#/"));
+    assert.match(textContent(byId(home, "home-card-event-checkin-booked")), /<i>Booked<\/i> today7/);
+    const screen = await new PluginView({ client: {} as never, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: listed }, onChange() {}, format: FORMAT }).render(undefined, { role: "staff" });
+    assert.doesNotMatch(textContent(screen), /Booked/);
+    assert.match(textContent(screen), /This plugin has no pages\./);
   });
 
   test("a card whose result has a note shows it under the figure, as text with hidden characters shown (issue #433)", async () => {
