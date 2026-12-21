@@ -27,6 +27,8 @@ let storeFails = false;
 let failAfterPuts = -1;
 // Reads fail (a self-check that cannot read back).
 let getFails = false;
+// Issue #445: a manifest is stored with its signature changed.
+let badSig = false;
 
 let src: Started;
 let dst: Started;
@@ -79,7 +81,12 @@ before(async () => {
         return;
       }
       if (req.method === "PUT") {
-        const body = Buffer.concat(chunks);
+        let body = Buffer.concat(chunks);
+        if (badSig && key.endsWith("/manifest.json")) {
+          const h = JSON.parse(body.toString()) as { sig: string };
+          h.sig = `${h.sig[0] === "A" ? "B" : "A"}${h.sig.slice(1)}`;
+          body = Buffer.from(JSON.stringify(h));
+        }
         received.push(body);
         stored.set(key, body);
         res.writeHead(200).end("ok");
@@ -1153,6 +1160,14 @@ describe("backups", () => {
     assert.equal(afterCheck.lastGood.id, second.backupId);
     assert.equal(afterCheck.backups.find((b: { id: string }) => b.id === unchecked.backupId).verified, 0);
     assert.equal(afterCheck.selfCheck.ok, false, "the self-check is shown as failed");
+    // Issue #445: a manifest whose signature was changed after it was written
+    // fails the self-check, and is not the last good backup.
+    badSig = true;
+    const forged = await startAndDrive(src, S, owner, "/backups/run", { selfCheck: true });
+    badSig = false;
+    assert.equal(forged.state, "failed", JSON.stringify(forged));
+    assert.match(forged.error, /the manifest read back is not signed as it was written/);
+    assert.equal((await S.get("/backups", owner)).body.lastGood.id, second.backupId);
     // The next backup checks itself again (not only a month later).
     const rechecked = await startAndDrive(src, S, owner, "/backups/run", {});
     assert.equal(rechecked.state, "done", JSON.stringify(rechecked));

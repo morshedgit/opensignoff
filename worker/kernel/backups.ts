@@ -1850,13 +1850,19 @@ async function finishBackup(w: Work): Promise<void> {
 // Reading a backup back: the self-check and the dry run
 // ---------------------------------------------------------------------------
 
-async function readManifest(w: Work, dest: Destination): Promise<BackupManifest & { missing?: string[] }> {
+// `selfCheck`: a backup reading back what it wrote. A dry run and a restore
+// checked the signature with the key typed when they opened the backup.
+async function readManifest(w: Work, dest: Destination, selfCheck: boolean): Promise<BackupManifest & { missing?: string[] }> {
   const bytes = await dest.get(manifestName(w.row.backup_id));
   if (!bytes) throw new Error(`the manifest of ${w.row.backup_id} is not at ${dest.label}`);
   const h = readHeader(bytes);
   // Issue #425: a backup's self-check reads its manifest back with the key
   // it was signed with, so a manifest not signed as written fails it.
-  if (w.cursor.sign && (await headerSignature(await openRunKey(w.env, `sign:${w.row.backup_id}`, w.cursor.sign), h)) !== "ok") throw new Error("the manifest read back is not signed as it was written");
+  // Issue #445: a self-check without that key fails too, never skips it.
+  if (selfCheck) {
+    if (!w.cursor.sign) throw new FinalError("the self-check cannot check the signature, because the run holds no signing key");
+    if ((await headerSignature(await openRunKey(w.env, `sign:${w.row.backup_id}`, w.cursor.sign), h)) !== "ok") throw new Error("the manifest read back is not signed as it was written");
+  }
   return openManifest(w.raw, h);
 }
 
@@ -1920,7 +1926,7 @@ function summary(m: BackupManifest): Record<string, number> {
 // `selfCheck`: the step of a backup (the monthly self-check), else a dry run.
 async function verifyStep(w: Work, selfCheck: boolean): Promise<void> {
   const dest = await runDestination(w);
-  const m = await readManifest(w, dest);
+  const m = await readManifest(w, dest, selfCheck);
   // Issue #403: an older backup's D1 rows are brought forward as the restore
   // brings them (staging), so it never passes where the restore would fail.
   // Issue #427: every backup's rows are loaded there, by the dry run and the
@@ -2188,7 +2194,7 @@ async function restoreStep(w: Work): Promise<void> {
   const env = w.env;
   const db = await database(env);
   const dest = await runDestination(w);
-  const m = await readManifest(w, dest);
+  const m = await readManifest(w, dest, false);
   const names = pluginNamesProblem(m);
   if (names) throw new FinalError(`this backup cannot be restored: ${names}`);
   if (w.cursor.stage === "empty") await emptyStep(w, m);
