@@ -88,7 +88,7 @@ export function contactsTab(word: string): ContactsTab | null {
   return TABS.find((t) => t.id !== "people" && t.id === word)?.id ?? null;
 }
 
-// The tabs a role is shown, like the Settings tabs (nav.ts settingsTabs).
+// The tabs a role is shown, as Settings shows its pages (nav.ts settingsEntries).
 export function contactsTabs(me: WorkspaceUser): readonly Tab[] {
   return TABS.filter((t) => !t.owner || me.role === "owner");
 }

@@ -15,7 +15,7 @@
 //   #/activity                  work running and finished lately (issue #261)
 //   #/store/<kind>[/<id>|/new]  a kind a plugin keeps in the store: its list and editor (docs/store.md)
 //   #/plugins                   installed plugins as tiles (Owner: kept data)
-//   #/catalog                   the Plugins screen's Catalog tab (issue #343)
+//   #/catalog                   the plugins shipped with the release (issue #343)
 //   #/plugins/<name>            the plugin's own page (permissions; Owner: log, uninstall)
 //   #/plugins/<name>/<page>     a plugin page from its ui.json
 //   #/settings/business         business name and address, email sender (Owner sets them)
@@ -55,8 +55,7 @@ import { SuppressionsView } from "./suppressions-view.ts";
 import { PluginView, settingsPageHref } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
-import { EMPTY_NAV, loadNavData, menuSections, layoutOf, runningCount, settingsHref, settingsTabs, sidebar, topBar, waitingCount, type Crumb, type MenuFrame, type NavData, type SettingsTab } from "./nav.ts";
-import { pluginIcon } from "./icon.ts";
+import { EMPTY_NAV, loadNavData, menuSections, layoutOf, ownAreas, runningCount, settingsHref, sidebar, topBar, waitingCount, type Crumb, type MenuArea, type MenuFrame, type NavData } from "./nav.ts";
 import { setPluginNames } from "./names.ts";
 import type { PaletteItem } from "./palette.ts";
 import { reveal } from "./visible.ts";
@@ -183,9 +182,8 @@ function hashOf(route: Route): string {
       return "#/sign-in";
     case "plugin-settings":
       return settingsPageHref(route.plugin, route.page);
-    // A plugin's pages and the catalog are marked under Plugins.
+    // A plugin's pages are marked under Installed.
     case "plugin":
-    case "catalog":
       return "#/plugins";
     // One thing is marked under its kind's list.
     case "store":
@@ -205,31 +203,25 @@ function hashOf(route: Route): string {
 
 const one = (s: string) => reveal(s, { newlines: false });
 
-// The Settings tab bar: the app's own tabs, then the plugins' settings
-// pages apart, under "Plugins", each with its plugin's icon (issue #287).
-export function settingsTabBar(tabs: readonly SettingsTab[], current: string): VNode {
-  const tab = (t: SettingsTab) =>
-    h("a", { href: t.href, class: t.href === current ? "tab active" : "tab", "aria-current": t.href === current ? "page" : null, title: t.plugin ? `From the plugin ${one(t.plugin.displayName)} (${t.plugin.name})` : null }, t.plugin ? pluginIcon(t.plugin, "mini") : null, t.label);
-  const own = tabs.filter((t) => !t.plugin);
-  const plugins = tabs.filter((t) => t.plugin);
-  return h(
-    "nav",
-    { class: "tabs", id: "settings-tabs", "aria-label": "Settings" },
-    own.map(tab),
-    plugins.length ? h("div", { class: "tab-group", id: "settings-plugin-tabs", role: "group", "aria-label": "Plugins" }, h("span", { class: "tab-group-label" }, "Plugins"), plugins.map(tab)) : null,
-  );
-}
-
 // The breadcrumb of the open page (issue #280): where it sits in the menu,
 // then the page. A detail page (a thing, a contact, a plugin's page) ends
 // with its own heading. It takes the place of the links back that sat
-// above page titles.
-export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly { href: string; label: string }[]): Crumb[] {
+// above page titles. `own` is the app's own menu areas for this person
+// (Plugins and Settings, issue #454): a page of one is "Area › Entry".
+export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly MenuArea[]): Crumb[] {
   const heading = () => {
     const h1 = findAll(page, (e) => e.tag === "h1")[0];
     return h1 ? textContent(h1) : "";
   };
   const tail = (c: Crumb[]) => (c.length && c[c.length - 1].label ? c : c.slice(0, -1));
+  // The area and entry of `href`; with `item`, the entry links back to its
+  // page and the item follows, as a kind's list and its thing do.
+  const inArea = (href: string, fallback: string, item?: Crumb): Crumb[] => {
+    const a = own.find((x) => x.entries.some((e) => e.href === href));
+    const e = a?.entries.find((x) => x.href === href);
+    const at: Crumb[] = a && e ? [{ label: one(a.label) }, { label: one(e.label), href: item ? href : undefined }] : [{ label: fallback, href: item ? href : undefined }];
+    return item ? [...at, item] : at;
+  };
   switch (route.kind) {
     case "home":
       return [{ label: "Home" }];
@@ -240,12 +232,11 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     case "activity":
       return [{ label: "Activity" }];
     case "plugins":
-      return [{ label: "Plugins" }];
     case "catalog":
-      return [{ label: "Plugins", href: "#/plugins" }, { label: "Catalog" }];
+      return inArea(hashOf(route), "Plugins");
     case "plugin": {
       const p = nav.plugins?.find((x) => x.name === route.plugin);
-      return [{ label: "Plugins", href: "#/plugins" }, { label: p ? one(p.displayName) : heading() }];
+      return inArea("#/plugins", "Plugins", { label: p ? one(p.displayName) : heading() });
     }
     case "team":
     case "tokens":
@@ -254,10 +245,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, tabs: readonly
     case "backups":
     case "appearance":
     case "signin-settings":
-    case "plugin-settings": {
-      const at = tabs.find((t) => t.href === hashOf(route));
-      return [{ label: "Settings", href: tabs[0]?.href }, { label: at?.label ?? "Settings" }];
-    }
+    case "plugin-settings":
+      return inArea(hashOf(route), "Settings");
     case "contacts":
       return [{ label: "Contacts" }];
     case "contact":
@@ -619,12 +608,6 @@ export class Shell {
     const summary = this.#summaryNow;
     const current = hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting: this.#waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
-    // The settings pages share one menu entry, so they get tabs to each
-    // other; plugins' settings pages are tabs there too (issue #287).
-    const tabs = settingsTabs(me, nav.settings);
-    const settings = tabs.some((t) => t.href === current)
-      ? settingsTabBar(tabs, current)
-      : null;
     const framed = frameTables(page);
     return h(
       "div",
@@ -634,7 +617,7 @@ export class Shell {
       h("button", { type: "button", class: "scrim", id: "menu-scrim", "aria-label": "Close the menu", hidden: true }),
       // Issue #280: the page is an inset panel that scrolls on its own, the
       // top bar sticky at its top.
-      h("div", { class: "col", id: "page" }, topBar(crumbsOf(route, nav, framed, tabs), frame, this.#mac), h("div", { class: "content", id: "content" }, this.#noticesNode(), settings, framed)),
+      h("div", { class: "col", id: "page" }, topBar(crumbsOf(route, nav, framed, ownAreas(me, nav)), frame, this.#mac), h("div", { class: "content", id: "content" }, this.#noticesNode(), framed)),
     );
   }
 
@@ -806,9 +789,8 @@ export class Shell {
     ];
     for (const area of menuSections(nav, layoutOf(nav))) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: one(area.label), href: e.href });
     for (const k of nav.kinds.filter((x) => !x.menu)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
-    items.push({ group: "Go to", label: "Plugins", href: "#/plugins" });
+    for (const area of ownAreas(me, nav)) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: area.label, href: e.href });
     for (const p of nav.plugins ?? []) items.push({ group: "Go to", label: one(p.displayName), hint: "Plugin", href: `#/plugins/${p.name}` });
-    if (settingsHref(me)) for (const t of settingsTabs(me, nav.settings)) items.push({ group: "Go to", label: t.label, hint: "Settings", href: t.href });
     for (const f of nav.forms ?? []) items.push({ group: "Actions", label: one(f.label), hint: `${one(f.page)}, ${one(f.pluginName)}`, href: f.href });
     if (writer) {
       items.push({ group: "Create", label: "New contact", href: "#/contacts" });

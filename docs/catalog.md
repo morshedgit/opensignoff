@@ -1,6 +1,6 @@
 # The plugin catalog (issue #343)
 
-The catalog is a set of proposed plugins shipped in this repo under `catalog/`. The app lists them on the Plugins screen's Catalog tab, and an AI client lists them over MCP. Nothing in the catalog is installed by itself: an install, an update and a switch to the catalog's version each go through the normal sign-off card.
+The catalog is a set of proposed plugins shipped in this repo under `catalog/`. The app lists them on the Catalog page (the Catalog entry of the menu's Plugins area), and an AI client lists them over MCP. Nothing in the catalog is installed by itself: an install, an update and a switch to the catalog's version each go through the normal sign-off card.
 
 A catalog plugin is an ordinary plugin. It uses the same contract (`contract/v0`, docs/contract.md) and nothing a generated plugin could not use. The kernel runs it exactly as it runs a plugin an AI client wrote.
 
@@ -26,7 +26,7 @@ The first eight are automations, campaigns, forms, landing-pages, media-library 
 
 `scripts/catalog.ts` reads `catalog/` and writes `worker/kernel/catalog-data.ts`, a generated module that is not committed (`.gitignore`). It holds each plugin's name, bundle and README as data. The shell build (`npm run build`) and the test harness (`startKernel`) write it before the Worker is bundled.
 
-The engine does not depend on the folder. Without `catalog/`, the module is an empty list: the Catalog tab says "This release has no catalog.", `list_catalog` returns nothing, and everything else works as before. No kernel file imports `catalog/` itself, and `scripts/catalog.test.ts` checks both.
+The engine does not depend on the folder. Without `catalog/`, the module is an empty list: the Catalog page says "This release has no catalog.", `list_catalog` returns nothing, and everything else works as before. No kernel file imports `catalog/` itself, and `scripts/catalog.test.ts` checks both.
 
 ## 3. What an installed plugin is to the catalog
 
@@ -45,7 +45,7 @@ Plugins are matched by name. For each catalog plugin the kernel works out one of
 
 ## 4. Install, update and switch
 
-Only an Owner asks, from the Catalog tab (`POST /api/catalog/<name>/request`) or over MCP (`request_install` with `catalog: "<name>"`). The kernel builds the request from its own copy of the bundle, never from a caller's files.
+Only an Owner asks, from the Catalog page (`POST /api/catalog/<name>/request`) or over MCP (`request_install` with `catalog: "<name>"`). The kernel builds the request from its own copy of the bundle, never from a caller's files.
 
 - **Install:** the normal install card, with its consent screen. Its title ends "from the catalog", and a notice says the version comes from the opensignoff catalog. If the name has data kept from an uninstall, the request carries `keptData` (`restore` or `clean`), as any install does.
 - **Update** (from an earlier catalog version): the normal upgrade card, with every changed file shown as a diff.
@@ -70,7 +70,7 @@ A catalog plugin that uses another's kinds or events says so in its manifest's `
 | transactional-email | site-hooks (`site-hooks.received`, optional: a hook call can trigger a message) |
 | dark-look | campaigns, templates, automations, segments, landing-pages and media-library, the kinds and Home cards its layout places (optional) |
 
-The Catalog tab shows each plugin's "Works with" (installed or not, required or not) and "Used by" (the installed plugins, and the catalog's others that are not installed). Installing one whose required plugin is missing is allowed, so the order does not matter; its install card says so plainly and offers to request each missing catalog plugin too, each its own ticket. Uninstalling one that others use, and an update that removes what they use, say so on the card. `list_catalog` gives the same as `uses` and `usedBy`.
+The Catalog page shows each plugin's "Works with" (installed or not, required or not) and "Used by" (the installed plugins, and the catalog's others that are not installed). Installing one whose required plugin is missing is allowed, so the order does not matter; its install card says so plainly and offers to request each missing catalog plugin too, each its own ticket. Uninstalling one that others use, and an update that removes what they use, say so on the card. `list_catalog` gives the same as `uses` and `usedBy`.
 
 ## 5. Proposing a plugin
 
