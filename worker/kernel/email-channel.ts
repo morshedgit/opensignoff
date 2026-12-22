@@ -11,7 +11,7 @@
 // - The kernel adds a footer to every email: the business name and address
 //   (Settings, Business) and, for a marketing message, an unsubscribe line,
 //   each part only where the email does not place it itself with
-//   {{business.name}}, {{business.address}} or {{unsubscribe}} (issue #477).
+//   {{business.name}}, {{business.address}} or {{unsubscribe_url}} (issue #477).
 //   The unsubscribe link and the one-click List-Unsubscribe headers are
 //   issue #162 (unsubscribeLink below, unsubscribe.ts).
 // - Email Service errors are mapped to kernel words by their `code`; the

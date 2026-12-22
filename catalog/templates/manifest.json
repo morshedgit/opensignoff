@@ -88,7 +88,7 @@
         "name": "footer",
         "title": "Email footer",
         "plural": "Email footers",
-        "description": "The end of your emails: business name, address and unsubscribe link. {{business.name}}, {{business.address}} and {{unsubscribe}} (in HTML as href=\"{{unsubscribe}}\") are filled in when each email goes; opensignoff adds what it leaves out. Use the footer on a template adds it there.",
+        "description": "The end of your emails: business name, address and unsubscribe link. {{business.name}}, {{business.address}} and {{unsubscribe_url}} (in HTML as href=\"{{unsubscribe_url}}\") are filled in when each email goes; opensignoff adds what it leaves out. Use the footer on a template adds it there.",
         "menu": {
           "section": "Marketing",
           "order": 41

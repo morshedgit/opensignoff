@@ -1632,7 +1632,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     fold(
       "content",
       fields.length ? `Content (${count(fields.length, "field")})` : "Content",
-      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, placed by the email where it uses {{business.name}}, {{business.address}}${p.purpose === "marketing" ? " and {{unsubscribe}}" : ""}, and added at the end by opensignoff where it does not. If they change, nothing more is sent.`) : null,
+      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, placed by the email where it uses {{business.name}}, {{business.address}}${p.purpose === "marketing" ? " and {{unsubscribe_url}}" : ""}, and added at the end by opensignoff where it does not. If they change, nothing more is sent.`) : null,
       fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
     ),
   );

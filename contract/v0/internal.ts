@@ -101,7 +101,7 @@ export function templateProblem(subject: unknown, text: unknown): string | null 
   // Issue #477: the text may place the footer's business name and address
   // ({{business.name}}, {{business.address}}); a notice to the team carries
   // no unsubscribe link.
-  if (/\{\{\s*unsubscribe\s*\}\}/.test(`${subject}${text}`)) return "{{unsubscribe}} is for marketing email only; an email to your team carries no unsubscribe link";
+  if (/\{\{\s*unsubscribe_url\s*\}\}/.test(`${subject}${text}`)) return "{{unsubscribe_url}} is for marketing email only; an email to your team carries no unsubscribe link";
   for (const [part, t] of [["subject", subject], ["text", text.replace(BUSINESS_PLACEHOLDER, "")]] as const) {
     if (t.replace(INTERNAL_PLACEHOLDER, "").includes("{{")) return `the ${part} has a placeholder opensignoff does not know: use {{event.<name>}} (up to three names, such as {{event.answers.message}}), {{contact.name}}, {{contact.email}} or {{contact.phone}}, each with an optional fallback such as {{contact.name|someone}}${part === "text" ? "; and {{business.name}} or {{business.address}} for the business in its footer" : ""}`;
   }

@@ -9,7 +9,7 @@
 // - 4.8 (issue #477): one email footer the user edits (Marketing, Email
 //   footer), first made with the kernel's own wording through its
 //   placeholders {{business.name}}, {{business.address}} and
-//   {{unsubscribe}}. "Use the footer" puts it at the end of a template's
+//   {{unsubscribe_url}}. "Use the footer" puts it at the end of a template's
 //   HTML (between two comments) and text (after a "-- " line), so
 //   campaigns and automations send it as part of the template; "Update
 //   every template" puts the edited footer on each template that uses it.
@@ -38,10 +38,10 @@ function str(v: unknown): string {
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 // Fill {{key}} or {{key|fallback}} from the values given; unknown keys use
-// the fallback. {{unsubscribe}} is the kernel's and stays as written.
+// the fallback. {{unsubscribe_url}} is the kernel's and stays as written.
 function merge(s: string, v: Record<string, string>, html: boolean): string {
   return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (m, k: string, fb?: string) => {
-    if (k === "unsubscribe" && fb === undefined) return m;
+    if (k === "unsubscribe_url" && fb === undefined) return m;
     const val = v[k] || (fb ?? "").trim();
     return html ? esc(val) : val;
   });
@@ -91,8 +91,8 @@ function render(t: StoredThing): { html: string } {
 // The kernel's own footer wording, through its placeholders: the footer a
 // new workspace starts with.
 const DEFAULT_FOOTER = {
-  html: `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>{{business.name}}<br>{{business.address}}</p><p>You are getting this email because you agreed to hear from {{business.name}}. To stop, <a href="{{unsubscribe}}">unsubscribe</a>.</p></div>`,
-  text: "{{business.name}}\n{{business.address}}\n\nYou are getting this email because you agreed to hear from {{business.name}}. To stop, open {{unsubscribe}}",
+  html: `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>{{business.name}}<br>{{business.address}}</p><p>You are getting this email because you agreed to hear from {{business.name}}. To stop, <a href="{{unsubscribe_url}}">unsubscribe</a>.</p></div>`,
+  text: "{{business.name}}\n{{business.address}}\n\nYou are getting this email because you agreed to hear from {{business.name}}. To stop, open {{unsubscribe_url}}",
 };
 const OPEN = "<!-- templates:footer -->";
 const CLOSE = "<!-- /templates:footer -->";

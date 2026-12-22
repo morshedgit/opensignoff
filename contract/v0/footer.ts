@@ -7,14 +7,14 @@
 // - {{business.name}} and {{business.address}}: the business in Settings,
 //   Business (the one frozen at the approval), as inert text. In the HTML
 //   only in text (not in a tag, an attribute, a comment, script or style).
-// - {{unsubscribe}}: the personal signed unsubscribe link, marketing email
+// - {{unsubscribe_url}}: the personal signed unsubscribe link, marketing email
 //   only. In the HTML only as the whole quoted href of an <a> (its first
 //   href); in the text anywhere.
 // - Each part is checked on its own (the HTML and the text): what it does
 //   not place itself, the kernel adds as today's footer lines. An email that
 //   places nothing gets today's footer exactly.
-// - A placeholder anywhere else, {{unsubscribe}} in an email that is not
-//   marketing, and {{unsubscribe}} when there is no working link, is left
+// - A placeholder anywhere else, {{unsubscribe_url}} in an email that is not
+//   marketing, and {{unsubscribe_url}} when there is no working link, is left
 //   out (an <a> whose link is left out loses its tags and keeps its text),
 //   and does not count as placed.
 // - The values are filled in one pass and never read again.
@@ -23,7 +23,7 @@ import { itemPlaces, listHtmlProblem, type ItemPlace } from "./flow.ts";
 export type FooterBusiness = { readonly name: string; readonly address: string };
 
 // One footer placeholder; its first group names it.
-export const FOOTER_PLACEHOLDER = /\{\{\s*(unsubscribe|business\.name|business\.address)\s*\}\}/g;
+export const FOOTER_PLACEHOLDER = /\{\{\s*(unsubscribe_url|business\.name|business\.address)\s*\}\}/g;
 
 // What the approval card shows where the personal unsubscribe link goes: the
 // link is made for each person when the email is sent.
@@ -97,7 +97,7 @@ export function htmlFooter(o: FooterOptions, placed: FooterPlaced = NOTHING): st
   return parts ? `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555">${parts}</div>` : "";
 }
 
-// Whether the place of an {{unsubscribe}} is one the kernel honours: the
+// Whether the place of an {{unsubscribe_url}} is one the kernel honours: the
 // whole quoted value of the first href of an <a>.
 function linkPlace(html: string, p: ItemPlace): boolean {
   if (p.where !== "href" || p.tag?.name !== "a") return false;
@@ -124,11 +124,11 @@ export function footerHtml(html: string, o: FooterOptions): string {
     const places = placesOf(html) ?? new Map<number, ItemPlace>();
     type Edit = { from: number; to: number; text: string };
     const regions: Edit[] = [];
-    // An <a> whose href is {{unsubscribe}}: its start tag rewritten as a
+    // An <a> whose href is {{unsubscribe_url}}: its start tag rewritten as a
     // whole (any other placeholder in it left out), or dropped with its
     // first </a> when the link is left out.
     for (const p of places.values()) {
-      if (p.field !== "unsubscribe" || !linkPlace(html, p) || regions.some((r) => r.from === p.tag!.from)) continue;
+      if (p.field !== "unsubscribe_url" || !linkPlace(html, p) || regions.some((r) => r.from === p.tag!.from)) continue;
       const tag = p.tag!;
       const close = /<\/a(?=[\s/>])[^>]*>?/i.exec(html.slice(tag.to));
       const closeAt = close ? { from: tag.to + close.index, to: tag.to + close.index + close[0].length } : null;
@@ -180,21 +180,21 @@ export function footerHtml(html: string, o: FooterOptions): string {
 // What is wrong with where an email part places the footer placeholders, for
 // an ask that sees the email before it goes (a flow's emails, a notice to
 // the team). `part`: "subject" takes none; `marketing`: whether
-// {{unsubscribe}} may be used at all. Each problem in plain words.
+// {{unsubscribe_url}} may be used at all. Each problem in plain words.
 export function footerPlaceProblems(part: "subject" | "html" | "text", t: string, marketing: boolean): string[] {
   const found = [...t.matchAll(FOOTER_PLACEHOLDER)];
   if (!found.length) return [];
-  if (part === "subject") return ["{{business.name}}, {{business.address}} and {{unsubscribe}} go in the html and the text, not the subject"];
+  if (part === "subject") return ["{{business.name}}, {{business.address}} and {{unsubscribe_url}} go in the html and the text, not the subject"];
   const out: string[] = [];
-  if (!marketing && found.some((m) => m[1] === "unsubscribe")) out.push("{{unsubscribe}} is for marketing email only; this email carries no unsubscribe link");
+  if (!marketing && found.some((m) => m[1] === "unsubscribe_url")) out.push("{{unsubscribe_url}} is for marketing email only; this email carries no unsubscribe link");
   if (part === "html") {
     const unsafe = listHtmlProblem(t, "a footer placeholder");
     if (unsafe) return [...out, unsafe];
     const places = placesOf(t)!;
     for (const m of found) {
       const p = places.get(m.index!);
-      if (m[1] === "unsubscribe") {
-        if (marketing && (!p || !linkPlace(t, p))) out.push(`{{unsubscribe}} is ${p?.why ?? (p?.where === "text" ? "in text" : "not the whole quoted href of an <a>")}; it may go only as the whole quoted value of the first href of an <a>, such as <a href="{{unsubscribe}}">unsubscribe</a>`);
+      if (m[1] === "unsubscribe_url") {
+        if (marketing && (!p || !linkPlace(t, p))) out.push(`{{unsubscribe_url}} is ${p?.why ?? (p?.where === "text" ? "in text" : "not the whole quoted href of an <a>")}; it may go only as the whole quoted value of the first href of an <a>, such as <a href="{{unsubscribe_url}}">unsubscribe</a>`);
       } else if (p?.where !== "text") out.push(`{{${m[1]}}} is ${p?.why ?? `in ${p?.where ?? "a place the scan cannot read"}`}; it may go only in text`);
     }
   }

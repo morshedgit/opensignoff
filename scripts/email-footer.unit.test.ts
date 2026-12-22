@@ -1,5 +1,5 @@
 // Issue #477: an email places the footer's parts itself with
-// {{business.name}}, {{business.address}} and {{unsubscribe}}, and the
+// {{business.name}}, {{business.address}} and {{unsubscribe_url}}, and the
 // kernel adds only what it does not place (contract/v0/footer.ts, the email
 // channel's emailBody). Pure functions, the flow and team-notice checks, and
 // the channel on the node:sqlite stand-in for D1 with a working link.
@@ -34,8 +34,8 @@ const TODAY_TEXT = {
   transactional: "-- \nExample Studio\n1 Main St, Example City",
 };
 
-const ALL_HTML = `<html><body><p>Hi</p><footer><p>{{business.name}}, {{business.address}}</p><p><a href="{{unsubscribe}}" style="color:#999">Unsubscribe</a></p></footer></body></html>`;
-const ALL_TEXT = "Hi\n\n{{business.name}}, {{business.address}}\nUnsubscribe: {{unsubscribe}}";
+const ALL_HTML = `<html><body><p>Hi</p><footer><p>{{business.name}}, {{business.address}}</p><p><a href="{{unsubscribe_url}}" style="color:#999">Unsubscribe</a></p></footer></body></html>`;
+const ALL_TEXT = "Hi\n\n{{business.name}}, {{business.address}}\nUnsubscribe: {{unsubscribe_url}}";
 
 describe("an email that places nothing gets today's footer, byte for byte", () => {
   test("HTML: marketing, no link, the card and transactional", () => {
@@ -68,16 +68,16 @@ describe("an email that places all three gets no kernel footer", () => {
   });
 
   test("the values are inert text, escaped in the HTML and never read again", () => {
-    const odd: FooterOptions = { business: { name: `<b>"A&B"</b> {{unsubscribe}}`, address: "{{business.name}}" }, marketing: true, link: LINK };
-    const h = footerHtml(`<p>{{business.name}} at {{business.address}}</p><a href="{{unsubscribe}}">x</a>`, odd);
-    assert.equal(h, `<p>&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt; {{unsubscribe}} at {{business.name}}</p><a href="${LINK}">x</a>`);
-    assert.equal(footerText("{{business.name}} / {{business.address}} / {{unsubscribe}}", odd), `<b>"A&B"</b> {{unsubscribe}} / {{business.name}} / ${LINK}`);
+    const odd: FooterOptions = { business: { name: `<b>"A&B"</b> {{unsubscribe_url}}`, address: "{{business.name}}" }, marketing: true, link: LINK };
+    const h = footerHtml(`<p>{{business.name}} at {{business.address}}</p><a href="{{unsubscribe_url}}">x</a>`, odd);
+    assert.equal(h, `<p>&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt; {{unsubscribe_url}} at {{business.name}}</p><a href="${LINK}">x</a>`);
+    assert.equal(footerText("{{business.name}} / {{business.address}} / {{unsubscribe_url}}", odd), `<b>"A&B"</b> {{unsubscribe_url}} / {{business.name}} / ${LINK}`);
   });
 });
 
 describe("partial placement gets only the missing parts", () => {
   test("HTML with only the link: the name and address block, no consent line", () => {
-    const h = footerHtml(`<body><a href="{{unsubscribe}}">Stop</a></body>`, M);
+    const h = footerHtml(`<body><a href="{{unsubscribe_url}}">Stop</a></body>`, M);
     assert.equal(h, `<body><a href="${LINK}">Stop</a>${BLOCK_OPEN}<p>Example Studio<br>1 Main St, Example City</p></div></body>`);
   });
 
@@ -97,10 +97,10 @@ describe("partial placement gets only the missing parts", () => {
 });
 
 describe("transactional email", () => {
-  test("{{unsubscribe}} is left out: the link loses its tags and keeps its text, and no consent line is added", () => {
-    const h = footerHtml(`<p>{{business.name}}, {{business.address}}</p><p><a href="{{unsubscribe}}">Unsubscribe</a></p>`, T);
+  test("{{unsubscribe_url}} is left out: the link loses its tags and keeps its text, and no consent line is added", () => {
+    const h = footerHtml(`<p>{{business.name}}, {{business.address}}</p><p><a href="{{unsubscribe_url}}">Unsubscribe</a></p>`, T);
     assert.equal(h, "<p>Example Studio, 1 Main St, Example City</p><p>Unsubscribe</p>");
-    assert.equal(footerText("{{business.name}}, {{business.address}}. Stop: {{unsubscribe}}", T), "Example Studio, 1 Main St, Example City. Stop: ");
+    assert.equal(footerText("{{business.name}}, {{business.address}}. Stop: {{unsubscribe_url}}", T), "Example Studio, 1 Main St, Example City. Stop: ");
   });
 
   test("placing nothing, it gets today's footer without the unsubscribe line", () => {
@@ -109,36 +109,36 @@ describe("transactional email", () => {
 });
 
 describe("no working link", () => {
-  test("a placed {{unsubscribe}} is dropped with its text kept, and the reply line is added", () => {
-    const h = footerHtml(`<body><p>{{business.name}}<br>{{business.address}}</p><a href="{{unsubscribe}}">Unsubscribe</a></body>`, NO_LINK);
+  test("a placed {{unsubscribe_url}} is dropped with its text kept, and the reply line is added", () => {
+    const h = footerHtml(`<body><p>{{business.name}}<br>{{business.address}}</p><a href="{{unsubscribe_url}}">Unsubscribe</a></body>`, NO_LINK);
     assert.equal(h, `<body><p>Example Studio<br>1 Main St, Example City</p>Unsubscribe${BLOCK_OPEN}<p>You are getting this email because you agreed to hear from Example Studio. To stop, reply to this email and ask to unsubscribe.</p></div></body>`);
-    assert.equal(footerText("{{business.name}}\n{{business.address}}\nStop: {{unsubscribe}}", NO_LINK), `Example Studio\n1 Main St, Example City\nStop: \n\n-- \nYou are getting this email because you agreed to hear from Example Studio. To stop, reply to this email and ask to unsubscribe.\n`);
+    assert.equal(footerText("{{business.name}}\n{{business.address}}\nStop: {{unsubscribe_url}}", NO_LINK), `Example Studio\n1 Main St, Example City\nStop: \n\n-- \nYou are getting this email because you agreed to hear from Example Studio. To stop, reply to this email and ask to unsubscribe.\n`);
   });
 });
 
 describe("a placeholder hidden anywhere but its place is treated as not placed", () => {
   const cases: [string, string][] = [
-    ["in a comment", `<!-- <a href="{{unsubscribe}}">x</a> {{business.name}} {{business.address}} -->`],
-    ["in another attribute", `<a href="https://example.com/" title="{{unsubscribe}}" data-x="{{business.name}}">x</a><img alt="{{business.address}}">`],
-    ["in text, in the HTML", `<p>{{unsubscribe}}</p>`],
-    ["part of an href", `<a href="{{unsubscribe}}?x=1">x</a><a href=" {{unsubscribe}}">y</a>`],
-    ["an unquoted href", `<a href={{unsubscribe}}>x</a>`],
-    ["the href of an area, the src of an img", `<map><area href="{{unsubscribe}}"></map><img src="{{unsubscribe}}">`],
-    ["a second href", `<a href="https://example.com/other" href="{{unsubscribe}}">x</a>`],
-    ["inside style and script", `<style>a::after{content:"{{business.name}}"}</style><script>"{{unsubscribe}}"</script><title>{{business.address}}</title>`],
-    ["in an HTML part the scan cannot read", `<svg><a href="{{unsubscribe}}">x</a></svg><p>{{business.name}}</p>`],
+    ["in a comment", `<!-- <a href="{{unsubscribe_url}}">x</a> {{business.name}} {{business.address}} -->`],
+    ["in another attribute", `<a href="https://example.com/" title="{{unsubscribe_url}}" data-x="{{business.name}}">x</a><img alt="{{business.address}}">`],
+    ["in text, in the HTML", `<p>{{unsubscribe_url}}</p>`],
+    ["part of an href", `<a href="{{unsubscribe_url}}?x=1">x</a><a href=" {{unsubscribe_url}}">y</a>`],
+    ["an unquoted href", `<a href={{unsubscribe_url}}>x</a>`],
+    ["the href of an area, the src of an img", `<map><area href="{{unsubscribe_url}}"></map><img src="{{unsubscribe_url}}">`],
+    ["a second href", `<a href="https://example.com/other" href="{{unsubscribe_url}}">x</a>`],
+    ["inside style and script", `<style>a::after{content:"{{business.name}}"}</style><script>"{{unsubscribe_url}}"</script><title>{{business.address}}</title>`],
+    ["in an HTML part the scan cannot read", `<svg><a href="{{unsubscribe_url}}">x</a></svg><p>{{business.name}}</p>`],
   ];
   for (const [what, html] of cases) {
     test(what, () => {
       const out = footerHtml(html, M);
       assert.ok(out.endsWith(TODAY_HTML.marketing), `${what}: the whole footer is added\n${out}`);
-      assert.doesNotMatch(out.slice(0, out.length - TODAY_HTML.marketing.length), /\{\{\s*(unsubscribe|business\.)/, `${what}: the placeholder is left out`);
+      assert.doesNotMatch(out.slice(0, out.length - TODAY_HTML.marketing.length), /\{\{\s*(unsubscribe_url|business\.)/, `${what}: the placeholder is left out`);
       assert.equal(out.split(LINK).length - 1, 1, `${what}: the link is only in the footer`);
     });
   }
 
-  test("the text part takes {{unsubscribe}} anywhere", () => {
-    assert.equal(footerText("Stop here {{unsubscribe}}.", M), `Stop here ${LINK}.\n\n-- \nExample Studio\n1 Main St, Example City\n`);
+  test("the text part takes {{unsubscribe_url}} anywhere", () => {
+    assert.equal(footerText("Stop here {{unsubscribe_url}}.", M), `Stop here ${LINK}.\n\n-- \nExample Studio\n1 Main St, Example City\n`);
   });
 });
 
@@ -164,7 +164,7 @@ describe("the asks that see the email: a flow's emails and a notice to the team"
     const out = renderFlowEmail(email, { name: "Ann Lee" });
     assert.equal(out.html, ALL_HTML);
     assert.equal(out.text, ALL_TEXT);
-    const sly = renderFlowEmail({ subject: "Hi", html: "<p>{{name}}</p>", text: "{{name}}" }, { name: "{{unsubscribe}}" });
+    const sly = renderFlowEmail({ subject: "Hi", html: "<p>{{name}}</p>", text: "{{name}}" }, { name: "{{unsubscribe_url}}" });
     assert.ok(footerHtml(sly.html, M).endsWith(TODAY_HTML.marketing), "a name in HTML text is not a link place");
   });
 
@@ -172,20 +172,20 @@ describe("the asks that see the email: a flow's emails and a notice to the team"
     assert.match(emailProblems({ ...email, subject: "{{business.name}} news" }, "/t").map((p) => p.message).join(" "), /placeholders in a subject may be/);
     const msgs = (html: string) => emailProblems({ ...email, html }, "/t").map((p) => `${p.path}: ${p.message}`);
     assert.deepEqual(msgs(`<p title="{{business.name}}">x</p>`), [`/t/html: {{business.name}} is in the attribute title; only a whole href or src value may hold one; it may go only in text`]);
-    assert.match(msgs(`<p>{{unsubscribe}}</p>`).join(), /\{\{unsubscribe\}\} is in text; it may go only as the whole quoted value of the first href of an <a>/);
-    assert.match(msgs(`<a href="{{unsubscribe}}?x">x</a>`).join(), /in href, but not as its whole value/);
+    assert.match(msgs(`<p>{{unsubscribe_url}}</p>`).join(), /\{\{unsubscribe_url\}\} is in text; it may go only as the whole quoted value of the first href of an <a>/);
+    assert.match(msgs(`<a href="{{unsubscribe_url}}?x">x</a>`).join(), /in href, but not as its whole value/);
     assert.match(msgs(`<svg></svg><p>{{business.name}}</p>`).join(), /an html part with a footer placeholder may not hold <svg>/);
   });
 
-  test("footerPlaceProblems refuses {{unsubscribe}} on an email that is not marketing", () => {
-    assert.deepEqual(footerPlaceProblems("text", "Stop: {{unsubscribe}}", false), ["{{unsubscribe}} is for marketing email only; this email carries no unsubscribe link"]);
-    assert.deepEqual(footerPlaceProblems("html", `<a href="{{unsubscribe}}">x</a>`, false), ["{{unsubscribe}} is for marketing email only; this email carries no unsubscribe link"]);
+  test("footerPlaceProblems refuses {{unsubscribe_url}} on an email that is not marketing", () => {
+    assert.deepEqual(footerPlaceProblems("text", "Stop: {{unsubscribe_url}}", false), ["{{unsubscribe_url}} is for marketing email only; this email carries no unsubscribe link"]);
+    assert.deepEqual(footerPlaceProblems("html", `<a href="{{unsubscribe_url}}">x</a>`, false), ["{{unsubscribe_url}} is for marketing email only; this email carries no unsubscribe link"]);
     assert.deepEqual(footerPlaceProblems("text", "{{business.name}}", false), []);
   });
 
   test("a notice to the team: its text may place the business, never the link; its subject neither", () => {
     assert.equal(templateProblem("New lead", "{{contact.name}} wrote.\n\n{{business.name}}\n{{business.address}}"), null);
-    assert.equal(templateProblem("New lead", "Stop: {{unsubscribe}}"), "{{unsubscribe}} is for marketing email only; an email to your team carries no unsubscribe link");
+    assert.equal(templateProblem("New lead", "Stop: {{unsubscribe_url}}"), "{{unsubscribe_url}} is for marketing email only; an email to your team carries no unsubscribe link");
     assert.match(templateProblem("{{business.name}}: new lead", "x") ?? "", /the subject has a placeholder opensignoff does not know/);
   });
 });
@@ -227,10 +227,10 @@ describe("the email channel", () => {
     assert.equal(m.html, `<body><p>Hi</p>${TODAY_HTML.marketing.replace(LINK, url)}</body>`);
   });
 
-  test("a transactional email: {{unsubscribe}} left out, no link made, the business footer added for what it does not place", async () => {
+  test("a transactional email: {{unsubscribe_url}} left out, no link made, the business footer added for what it does not place", async () => {
     const env = await setup();
     const b = binding();
-    await cloudflareEmailChannel(env, b).send("jane@example.com", { contactId: "c1", subject: "Receipt", body: "Paid. {{unsubscribe}}" }, ref("transactional", `<p>Paid.</p><a href="{{unsubscribe}}">Stop</a>`));
+    await cloudflareEmailChannel(env, b).send("jane@example.com", { contactId: "c1", subject: "Receipt", body: "Paid. {{unsubscribe_url}}" }, ref("transactional", `<p>Paid.</p><a href="{{unsubscribe_url}}">Stop</a>`));
     const m = b.sent[0];
     assert.equal(m.html, `<p>Paid.</p>Stop${TODAY_HTML.transactional}`);
     assert.equal(m.text, `Paid. \n\n${TODAY_TEXT.transactional}\n`);

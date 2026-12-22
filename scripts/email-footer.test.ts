@@ -1,10 +1,13 @@
 // Issue #477, on a kernel: an approved email that places the footer itself
 // goes out with the real link, name and address where it put them and no
 // kernel footer (click tracking on, so the kernel's link rewriting runs
-// first); a transactional one has its {{unsubscribe}} left out; a flow's
+// first); a transactional one has its {{unsubscribe_url}} left out; a flow's
 // card shows the footer with the stand-in; a transactional flow with
-// {{unsubscribe}}, or a flow email with a misplaced placeholder, is refused
-// at the ask.
+// {{unsubscribe_url}}, or a flow email with a misplaced placeholder, is refused
+// at the ask. With the link placed, consent, the suppression list and the
+// unsubscribe itself work as before (the List-Unsubscribe headers:
+// scripts/email-footer.unit.test.ts), and an automation's flow email that
+// places it goes out with the real link.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
@@ -15,6 +18,8 @@ import { api, askMail, bundle, sendMail, setBusiness, type Mail, type Session } 
 const ORIGIN = "https://example.com";
 const P = `footer-${process.pid % 1000}`;
 const BLOCK = "border-top:1px solid #ccc";
+const TAGGER = `tagger-${process.pid % 1000}`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let k: Started;
 let A: ReturnType<typeof api>;
 let owner: Session;
@@ -46,6 +51,10 @@ before(async () => {
   assert.equal(res.status, 202, JSON.stringify(res.body));
   const ok = await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" });
   assert.equal(ok.body.approval.result?.value?.ok, true, JSON.stringify(ok.body));
+  // Another plugin tags contacts, which starts the tag flows.
+  const t = await k.post("/test/plugins/install", { bundle: bundle({ name: TAGGER, scopes: ["crm.contacts.write"] }) });
+  assert.equal(t.status, 202, JSON.stringify(t.body));
+  assert.equal((await k.post(`/test/approvals/${t.body.ticket.approvalId}/approve`, { userId: "owner-1" })).body.approval.result?.value?.ok, true);
 });
 
 after(async () => {
@@ -84,8 +93,8 @@ async function sent(m: Mail, to: { id: string; email: string }) {
   return (await outbound(to.email))[0];
 }
 
-const PLACED_HTML = `<html><body><p>News</p><p><a href="${ORIGIN}/sale">Sale</a></p><footer><p>{{business.name}} · {{business.address}}</p><p><a href="{{unsubscribe}}">Unsubscribe</a></p></footer></body></html>`;
-const PLACED_TEXT = "News\n\n{{business.name}} · {{business.address}}\nUnsubscribe: {{unsubscribe}}";
+const PLACED_HTML = `<html><body><p>News</p><p><a href="${ORIGIN}/sale">Sale</a></p><footer><p>{{business.name}} · {{business.address}}</p><p><a href="{{unsubscribe_url}}">Unsubscribe</a></p></footer></body></html>`;
+const PLACED_TEXT = "News\n\n{{business.name}} · {{business.address}}\nUnsubscribe: {{unsubscribe_url}}";
 
 describe("an email that places the footer itself (issue #477)", () => {
   test("marketing: the real link, name and address where the email put them, no kernel footer", async () => {
@@ -101,7 +110,7 @@ describe("an email that places the footer itself (issue #477)", () => {
     assert.ok(!out.text.includes("\n-- \n"), "no kernel footer in the text");
   });
 
-  test("transactional: {{unsubscribe}} is left out and the send goes on; the business it places is filled", async () => {
+  test("transactional: {{unsubscribe_url}} is left out and the send goes on; the business it places is filled", async () => {
     const to = await person();
     const out = await sent({ to: [to.id], purpose: "transactional", subject: "Receipt", html: PLACED_HTML, text: PLACED_TEXT }, to);
     assert.ok(!out.html.includes("{{") && !out.html.includes("/_os/u/"), out.html);
@@ -138,24 +147,92 @@ describe("a flow's emails (issue #477)", () => {
     assert.ok(html2.endsWith(`To stop, <a>unsubscribe</a> ${FOOTER_LINK_STANDIN}.</p></div>`), html2);
   });
 
-  test("a transactional flow with {{unsubscribe}} is refused at the ask; one that places only the business is not", async () => {
-    const withLink = await template(PLACED_HTML, "Hi {{unsubscribe}}");
+  test("a transactional flow with {{unsubscribe_url}} is refused at the ask; one that places only the business is not", async () => {
+    const withLink = await template(PLACED_HTML, "Hi {{unsubscribe_url}}");
     const bad = (await stubOk("STORE", "save", [`${P}.txflow`, { name: "Tx", data: { trigger: "paid", flow: flowOf(withLink) } }])).id;
     const r = await stub("GATE", "ask", [{ item: bad }]);
     assert.equal(r.ok, false);
-    assert.match(r.error!, /\/html: \{\{unsubscribe\}\} is for marketing email only; this flow is transactional/);
-    assert.match(r.error!, /\/text: \{\{unsubscribe\}\} is for marketing email only/);
+    assert.match(r.error!, /\/html: \{\{unsubscribe_url\}\} is for marketing email only; this flow is transactional/);
+    assert.match(r.error!, /\/text: \{\{unsubscribe_url\}\} is for marketing email only/);
     const business = await template("<p>Paid.</p><p>{{business.name}}</p>", "Paid.\n{{business.name}}");
     const good = (await stubOk("STORE", "save", [`${P}.txflow`, { name: "Tx ok", data: { trigger: "paid2", flow: flowOf(business) } }])).id;
     assert.ok((await stubOk("GATE", "ask", [{ item: good }])).approvalId);
   });
 
   test("a misplaced footer placeholder in a flow's html is refused at the ask", async () => {
-    const misplaced = await template(`<p title="{{business.name}}">Hi</p><p>{{unsubscribe}}</p>`, "Hi");
+    const misplaced = await template(`<p title="{{business.name}}">Hi</p><p>{{unsubscribe_url}}</p>`, "Hi");
     const item = (await stubOk("STORE", "save", [`${P}.tagflow`, { name: "Misplaced", data: { trigger: "joined3", flow: flowOf(misplaced) } }])).id;
     const r = await stub("GATE", "ask", [{ item }]);
     assert.equal(r.ok, false);
     assert.match(r.error!, /\{\{business\.name\}\} is in the attribute title/);
-    assert.match(r.error!, /\{\{unsubscribe\}\} is in text; it may go only as the whole quoted value of the first href of an <a>/);
+    assert.match(r.error!, /\{\{unsubscribe_url\}\} is in text; it may go only as the whole quoted value of the first href of an <a>/);
+  });
+});
+
+describe("the guarantees hold when the email places the link (issue #477)", () => {
+  async function ask(m: Mail) {
+    const t = await askMail(stubOk, P, m);
+    await approve(t.approvalId);
+    return t.item;
+  }
+  const once = async (item: string, to: string) => (await stubOk("GATE", "send", [{ under: item, to, subject: "News", html: PLACED_HTML, text: PLACED_TEXT }])) as { status: string; reason?: string };
+  async function pub(path: string, method = "GET") {
+    const r = (await k.post("/test/public-loopback", { path, method, headers: method === "POST" ? { origin: ORIGIN } : {} })).body;
+    return { status: r.status as number, text: Buffer.from(r.body as string, "base64").toString("utf8") };
+  }
+
+  test("consent: a person who never agreed to marketing email is skipped, placed link or not", async () => {
+    const { contact } = await stubOk("CRM", "upsertContact", [{ email: `noconsent${process.pid % 1000}@example.com`, name: "No Consent" }]);
+    const item = await ask({ to: [contact.id], purpose: "marketing", subject: "News", html: PLACED_HTML, text: PLACED_TEXT });
+    const r = await once(item, contact.id);
+    assert.equal(r.status, "skipped", JSON.stringify(r));
+    assert.deepEqual(await outbound(contact.email), []);
+  });
+
+  test("suppression: an address on the list is skipped, placed link or not", async () => {
+    const to = await person();
+    assert.equal((await k.post("/test/suppressions/add", { channel: "email", address: to.email, reason: "complaint" })).body.added, true);
+    const item = await ask({ to: [to.id], purpose: "marketing", subject: "News", html: PLACED_HTML, text: PLACED_TEXT });
+    assert.equal((await once(item, to.id)).status, "skipped");
+    assert.deepEqual(await outbound(to.email), []);
+  });
+
+  test("the placed link is the real unsubscribe link: following it records the unsubscribe, and the next marketing email is skipped", async () => {
+    const to = await person();
+    const out = await sent({ to: [to.id], purpose: "marketing", subject: "News", html: PLACED_HTML, text: PLACED_TEXT }, to);
+    const url = /<a href="(https:\/\/example\.com\/_os\/u\/[^"]+)">Unsubscribe<\/a>/.exec(out.html)![1];
+    const path = new URL(url).pathname;
+    assert.equal((await pub(path)).status, 200);
+    assert.equal((await A.get(`/contacts/${to.id}/consent`, owner)).body.consent.marketing.email.status !== "withdrawn", true, "GET changes nothing");
+    assert.equal((await pub(path, "POST")).status, 200);
+    assert.equal((await A.get(`/contacts/${to.id}/consent`, owner)).body.consent.marketing.email.status, "withdrawn");
+    const item = await ask({ to: [to.id], purpose: "marketing", subject: "Again", html: PLACED_HTML, text: PLACED_TEXT });
+    const r = await once(item, to.id);
+    assert.equal(r.status, "skipped");
+    assert.match(r.reason ?? "", /withdrew consent/);
+  });
+});
+
+describe("an automation's flow email that places the footer goes out with it (issue #477)", () => {
+  test("started by a tag: the personal link, name and address where the template put them, and no kernel footer", async () => {
+    const tpl = (await stubOk("STORE", "save", [`${P}.template`, { name: "placed", data: { subject: "Welcome", html: PLACED_HTML, text: PLACED_TEXT } }])).id;
+    const flow = { steps: [{ id: "hello", send: { template: tpl }, next: "done" }, { id: "done", end: true }] };
+    const item = (await stubOk("STORE", "save", [`${P}.tagflow`, { name: "Placed run", data: { trigger: "welcomed", flow } }])).id;
+    await approve((await stubOk("GATE", "ask", [{ item }])).approvalId);
+    await sleep(1100);
+    const to = await person();
+    const r = await k.post(`/test/plugins/${TAGGER}/actions/call`, { input: { o: { binding: "CRM", method: "upsertContact", args: [{ email: to.email, tags: ["welcomed"] }] } } });
+    assert.equal(r.body.result?.ok, true, JSON.stringify(r.body));
+    let mail: any = null;
+    for (let i = 0; i < 120 && !mail; i++) {
+      mail = (await outbound(to.email))[0] ?? null;
+      if (!mail) await sleep(250);
+    }
+    assert.ok(mail, "the flow email went");
+    const link = /<a href="(https:\/\/example\.com\/_os\/u\/[^"]+)">Unsubscribe<\/a>/.exec(mail.html);
+    assert.ok(link && link[1].includes(`.email.${to.id}.`), mail.html);
+    assert.match(mail.html, /<p>Example Studio · 1 Main St, Example City<\/p>/);
+    assert.ok(!mail.html.includes(BLOCK));
+    assert.ok(mail.text.endsWith(`Unsubscribe: ${link![1]}`) && !mail.text.includes("\n-- \n"), mail.text);
   });
 });

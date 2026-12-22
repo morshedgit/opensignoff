@@ -344,12 +344,12 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
       }
       const copy = { subject: t.data.subject, html: t.data.html, text: t.data.text };
       const wrong = emailProblems(copy, `/steps/${i}/send (template ${s.send.template})`);
-      // Issue #477: {{unsubscribe}} only in a marketing flow.
+      // Issue #477: {{unsubscribe_url}} only in a marketing flow.
       if ((ap.purpose ?? "marketing") !== "marketing") {
         for (const k of ["html", "text"] as const) {
           const v: unknown = copy[k];
-          if (typeof v === "string" && [...v.matchAll(FOOTER_PLACEHOLDER)].some((x) => x[1] === "unsubscribe")) {
-            wrong.push({ path: `/steps/${i}/send (template ${s.send.template})/${k}`, message: "{{unsubscribe}} is for marketing email only; this flow is transactional, so its emails carry no unsubscribe link" });
+          if (typeof v === "string" && [...v.matchAll(FOOTER_PLACEHOLDER)].some((x) => x[1] === "unsubscribe_url")) {
+            wrong.push({ path: `/steps/${i}/send (template ${s.send.template})/${k}`, message: "{{unsubscribe_url}} is for marketing email only; this flow is transactional, so its emails carry no unsubscribe link" });
           }
         }
       }
