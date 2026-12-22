@@ -137,9 +137,9 @@ function firstHref(tag: string): { at: number; end: number } | null | undefined 
 
 // Characters that show nothing: spaces, no-break spaces, joiners and the
 // like.
-const BLANK = /[\s\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3164\ufeff\uffa0]/g;
+const BLANK = /[\s\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3164\ufeff\uffa0]/g;
 // Named character references that show nothing.
-const NAMED_BLANK: Record<string, string> = { nbsp: " ", ensp: " ", emsp: " ", emsp13: " ", emsp14: " ", numsp: " ", puncsp: " ", thinsp: " ", hairsp: " ", zwj: "", zwnj: "", shy: "", lrm: "", rlm: "", nobreak: "", tab: " ", newline: " ", nonbreakingspace: "" };
+const NAMED_BLANK: Record<string, string> = { nbsp: " ", ensp: " ", emsp: " ", emsp13: " ", emsp14: " ", numsp: " ", puncsp: " ", thinsp: " ", hairsp: " ", zwj: "", zwnj: "", shy: "", lrm: "", rlm: "", nobreak: "", tab: " ", newline: " ", nonbreakingspace: "", zerowidthspace: "", negativethinspace: "", negativemediumspace: "", negativethickspace: "", negativeverythinspace: "", invisibletimes: "", invisiblecomma: "", applyfunction: "" };
 const RAW = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext", "template"]);
 
 // The text a link shows: the text after its start tag up to its </a> or a
