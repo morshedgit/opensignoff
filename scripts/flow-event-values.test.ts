@@ -14,6 +14,8 @@
 // - A2: the event is one a visitor can cause, so a subject may show only
 //   the value the plugin makes itself (ref); topic in a subject is refused
 //   at the ask, and the install card names ref.
+// - #472: an upgrade that stops marking ref as its own: the update card says
+//   so, and the approved flow's subject falls back from then on.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { payloadDigest } from "../src/shell/digest.ts";
@@ -31,7 +33,7 @@ let A: ReturnType<typeof api>;
 let owner: Session;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function plugin(): Record<string, string> {
+function plugin(own: string[] = ["ref"], version = "1.0.0"): Record<string, string> {
   const b = bundle({ name: P, scopes: ["gate.send", "crm.contacts.read", "events.emit", "store.write"], actions: PROBE_ACTIONS });
   const m = JSON.parse(b["manifest.json"]);
   m.events = {
@@ -44,10 +46,11 @@ function plugin(): Record<string, string> {
         contact: "contactId",
         data: { topic: "text", link: "url", seats: "number", ref: "text" },
         // The booking reference the plugin makes itself: a subject may show it.
-        ownValues: ["ref"],
+        ...(own.length ? { ownValues: own } : {}),
       },
     ],
   };
+  m.version = version;
   const MAIL = [
     { name: "subject", title: "Subject", type: "text", required: true },
     { name: "html", title: "HTML", type: "longtext", required: true },
@@ -134,6 +137,7 @@ const TEXT = "About {{event.topic|your booking}}.\nSee it: {{event.link|(no link
 
 describe("flow emails with the starting event's values (issue #460)", () => {
   let approvalId = "";
+  let flowItem = "";
 
   test("refused at the ask: an undeclared name, a url in text, a text as an address; nothing queued", async () => {
     const cases: [string, string, RegExp][] = [
@@ -155,14 +159,17 @@ describe("flow emails with the starting event's values (issue #460)", () => {
   test("the install card names the values the plugin makes itself", () => {
     const view = textContent(bundleView(null, plugin()));
     assert.ok(view.includes("Event values it makes itself") && view.includes("evf-p.booked: values this plugin makes itself: ref"), view);
+    // Issue #472: the owner is told whose word this rests on.
+    assert.ok(view.includes("You are trusting this plugin's word: if it passes on what a visitor typed, that text can appear in an email's subject."), view);
   });
 
   test("the card names each value in plain words and says who typed them", async () => {
     const first = await template("About {{event.ref|your booking}}", HTML, TEXT);
     const later = await template("Reminder: {{event.ref}}", '<p>Still on for {{event.topic|it}}? <a href="{{event.link}}">Open</a></p>', "Still on for {{event.topic|it}}? {{event.link}}");
-    const { r } = await ask({ steps: [{ id: "first", send: { template: first }, next: "pause" }, { id: "pause", wait: "1 day", next: "again" }, { id: "again", send: { template: later }, next: "done" }, { id: "done", end: true }] });
+    const { item, r } = await ask({ steps: [{ id: "first", send: { template: first }, next: "pause" }, { id: "pause", wait: "1 day", next: "again" }, { id: "again", send: { template: later }, next: "done" }, { id: "done", end: true }] });
     assert.equal(r.ok, true, JSON.stringify(r));
     approvalId = r.value.approvalId;
+    flowItem = item;
     const c = await card(approvalId);
     assert.deepEqual(c.payload.flow.events, { topic: "text", link: "url", seats: "number", ref: "text" });
     assert.deepEqual(c.payload.flow.ownValues, ["ref"]);
@@ -222,5 +229,27 @@ describe("flow emails with the starting event's values (issue #460)", () => {
     });
     assert.ok(one.html.startsWith("<p>Hi Ann, about Pottery.</p><p>See your booking</p>"), one.html);
     assert.ok(!/evil/.test(one.html + one.text) && one.text.includes("See it: (no link)"), one.text);
+  });
+
+  // Issue #472: the send checks the emitter's manifest as it is now, not only
+  // the list frozen at the ask. Last, as it upgrades the plugin.
+  test("an upgrade that stops marking ref as its own: the update card says so, and the approved subject falls back", async () => {
+    const next = plugin([], "1.1.0");
+    const view = textContent(bundleView(plugin(), next));
+    assert.ok(view.includes("evf-p.booked: ref no longer marked as its own"), view);
+    assert.ok(!view.includes("You are trusting this plugin's word"), "nothing marked as its own any more");
+    const up = await k.post(`/test/plugins/${P}/upgrade`, { bundle: next });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    const ok = await k.post(`/test/approvals/${up.body.ticket.approvalId}/approve`, { userId: "owner-1" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await stubOk("GATE", "status", [flowItem])).state, "active", "the flow's approval holds");
+    const to = `ev4-${process.pid % 1000}@example.com`;
+    const contactId = await contact(to);
+    await stubOk("EVENTS", "emit", [EVENT, { contactId, data: { topic: "Pottery", ref: "B-2001" } }]);
+    const [one] = await until("the first email", async () => {
+      const got = await mails(to);
+      return got.length >= 1 ? got : null;
+    });
+    assert.equal(one.subject, "About your booking", "no longer the plugin's own: the fallback");
   });
 });

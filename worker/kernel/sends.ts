@@ -55,7 +55,7 @@ import { ringKeys } from "./key-ring.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 import { fileCard, filesUsed, getFile, hiddenFileRefProblem, missingFiles, missingFilesMessage, PUBLIC_FILE_PATH, publishFiles, stampFiles, type FileCard } from "./media.ts";
 import { SHARE_PATH, signShare } from "./share.ts";
-import { INTERNAL_PER_ITEM_DAILY, teamOf, templateProblem, type InternalTemplate, type Team, type TeamRole } from "../../contract/v0/internal.ts";
+import { eventMayCarryVisitorText, INTERNAL_PER_ITEM_DAILY, teamOf, templateProblem, type InternalTemplate, type Team, type TeamRole } from "../../contract/v0/internal.ts";
 import { kindNamed, ThingError } from "./things.ts";
 import { senderForAsk, SenderInputError, senderProblem, type FrozenSender } from "./senders.ts";
 
@@ -1126,12 +1126,20 @@ async function postRefuses(db: D1Database, ev: ChainEvent, address: string): Pro
 // password (httpsAddress, as a list's url). Anything else is left
 // out, so the email takes the fallback.
 // A value goes in a subject only when the ask froze it as one a subject may
-// show (FrozenFlow.ownValues).
-function runEventValues(flow: string | null, ev: ChainEvent | null): EventValues {
+// show (FrozenFlow.ownValues) and, for an event a visitor can cause, the
+// emitter's manifest still marks it as its own (issue #472): an upgrade
+// that stops marking a value, or an uninstall, takes it out of subjects
+// already approved. A cheap read of the installed manifests, only when the
+// frozen list names a value.
+async function runEventValues(env: KernelEnv, flow: string | null, ev: ChainEvent | null): Promise<EventValues> {
   const frozen = flow ? (JSON.parse(flow) as FrozenFlow) : null;
   const types = frozen?.events;
-  const own = new Set(frozen?.ownValues ?? []);
   if (!types || !ev) return {};
+  let own = new Set(frozen?.ownValues ?? []);
+  if (own.size && eventMayCarryVisitorText(ev.type)) {
+    const now = new Set((await catalogueRow(env, ev.type))?.ownValues ?? []);
+    own = new Set([...own].filter((n) => now.has(n)));
+  }
   let data: unknown;
   try {
     data = (JSON.parse(ev.payload) as { data?: unknown } | null)?.data;
@@ -1204,7 +1212,7 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
       await logOnce(env, run.plugin, r.why === "stale" ? "flow.list_stale" : "flow.list_empty", `A flow email went without the items of the list ${listRef(l)}: ${why}. The rest of the email went as approved.`, { item: run.itemId, approvalId: row.id, list: listRef(l), day: new Date().toISOString().slice(0, 10) });
     }
   }
-  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields }, lists, runEventValues(row.flow, ev));
+  const out = renderFlowEmail(email, { name: contact.name?.text ?? null, email: contact.email, phone: contact.phone, fields }, lists, await runEventValues(env, row.flow, ev));
   const pins = (await db.prepare("SELECT af.file_id AS id, af.version AS version, v.name AS name FROM approval_files af JOIN file_versions v ON v.file_id = af.file_id AND v.version = af.version WHERE af.approval_id = ?").bind(row.id).all<{ id: string; version: number; name: string }>()).results;
   const sendId = crypto.randomUUID();
   const ins = await db

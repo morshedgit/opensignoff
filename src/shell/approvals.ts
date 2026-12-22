@@ -55,7 +55,7 @@ import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from ".
 import { hiddenChars, reveal } from "./visible.ts";
 import { usedByChanges } from "./uses-words.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
-import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, listSections, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, listSections, OWN_VALUES_TRUST, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 
 // How many tickets the list shows at first, and at most (Show more).
@@ -2301,14 +2301,22 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
     }
   };
   const ownNow = ownOf(next);
-  if (ownNow.length) {
-    const before = ownOf(installed);
+  // Issue #472: on an update, the values an event no longer marks as its
+  // own; from then on they stay out of subjects, also of emails approved
+  // before.
+  const ownBefore = installed ? ownOf(installed) : [];
+  const dropped = ownBefore.flatMap((b) => {
+    const gone = b.own.filter((n) => !ownNow.find((e) => e.type === b.type)?.own.includes(n));
+    return gone.length ? [{ type: b.type, gone }] : [];
+  });
+  if (ownNow.length || dropped.length) {
     sections.push(
       h(
         "section",
         { class: "consent", id: "own-values" },
         h("h3", {}, "Event values it makes itself"),
         h("p", { class: "muted" }, "The plugin says it makes these values itself, so no visitor typed them. Other plugins' automation emails may show them in a subject line; every other value its events carry is treated as typed by whoever caused the event."),
+        ownNow.length ? h("p", { class: "muted", id: "own-values-trust" }, OWN_VALUES_TRUST) : null,
         h(
           "ul",
           {},
@@ -2318,7 +2326,17 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
               {},
               h("code", {}, reveal(e.type, { newlines: false })),
               `: values this plugin makes itself: ${e.own.join(", ")}`,
-              installed && e.own.some((n) => !before.find((b) => b.type === e.type)?.own.includes(n)) ? h("span", { class: "badge state-rejected" }, " newly marked as its own") : null,
+              installed && e.own.some((n) => !ownBefore.find((b) => b.type === e.type)?.own.includes(n)) ? h("span", { class: "badge state-rejected" }, " newly marked as its own") : null,
+            ),
+          ),
+          dropped.map((e) =>
+            h(
+              "li",
+              { class: "own-dropped" },
+              h("code", {}, reveal(e.type, { newlines: false })),
+              `: ${e.gone.join(", ")}`,
+              h("span", { class: "badge" }, " no longer marked as its own"),
+              ": treated as typed by whoever caused the event, so automation emails already approved stop showing it in a subject.",
             ),
           ),
         ),
