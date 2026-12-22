@@ -649,6 +649,20 @@ describe("site-hooks: answer with a message, a page or a file", () => {
     assert.match(v.html, /gives them a download link to <em>price-list.pdf<\/em> that works for 7 days, and passes the link and the file&#39;s name on with the event|gives them a download link to <em>price-list.pdf<\/em> that works for 7 days, and passes the link and the file's name on with the event/);
     assert.match(panelOf(v.html, "Event for automations"), /<dt>data.link<\/dt><dd>the download link this hook makes for the call, working for 7 days; made by the hook/);
     assert.match(panelOf(v.html, "Answer to the call"), /works for 7 days and gives exactly/);
+    // Issue #462: with a title for the file, details is that title, not the
+    // file's name; the title is part of the hook, so it needs a new approval.
+    await t.A.post(`/store/${KIND}/${id}`, { name: "Price file", data: { ...data, downloadTitle: "Price List 2027" } }, t.owner);
+    assert.equal((await keyed("/price-file", { email: "price.file@example.com" })).json.error, "download_not_approved", "the title is part of the approval");
+    const again = await t.act("askDownload", { id }, t.owner);
+    assert.equal((await t.decide(again.approvalId, "approve")).status, 200);
+    const titled = await keyed("/price-file", { email: "price.title@example.com", order: "A-8" });
+    assert.equal(titled.status, 200, titled.text);
+    const ev2 = (await heard()).filter((e) => e.type === "site-hooks.received" && e.payload.receipt === titled.json.receiptId);
+    assert.deepEqual(ev2[0].payload.data, { code: "A-8", link: titled.json.download.url, details: "Price List 2027" });
+    assert.equal(titled.json.download.name, "price-list.pdf", "the site's answer keeps the file's name");
+    const v2 = await t.act("hookView", { id });
+    assert.match(v2.html, /passes the link and the title <em>Price List 2027<\/em> on with the event/);
+    assert.match(panelOf(v2.html, "Event for automations"), /<dt>data.details<\/dt><dd>the title <code>Price List 2027<\/code> the hook gives/);
     // The manifest declares both as the plugin's own values.
     const emits = JSON.parse(t.bundle["manifest.json"]).events.emits[0];
     assert.deepEqual(emits.ownValues, ["link", "details"]);
@@ -662,7 +676,7 @@ describe("site-hooks: answer with a message, a page or a file", () => {
       assert.equal(r.status, 409, field);
       assert.deepEqual(r.json, { error: "hook_not_ready" });
       const v = await t.act("hookView", { id });
-      assert.match(v.html, /A hook with a file passes its own download link and the file&#39;s name|A hook with a file passes its own download link and the file's name/);
+      assert.match(v.html, /A hook with a file passes its own download link and the file&#39;s title|A hook with a file passes its own download link and the file's title/);
     }
     assert.equal((await contactByEmail("own@example.com")).length, 0);
   });

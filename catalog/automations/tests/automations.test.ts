@@ -262,7 +262,7 @@ describe("automations: a website hook's event", () => {
     const PDF = Buffer.from("%PDF-1.4\n%price guide\n");
     const up = await t.A.upload(t.owner, PDF, "price-guide.pdf");
     assert.equal(up.status, 201, JSON.stringify(up.body));
-    const hook = await save("site-hooks.hook", "Price guide", { status: "Live", slug: "price-guide", access: "With a key, from your site's server", consentText: "Send me the newsletter.", download: up.body.file.id, linkMinutes: 10080 });
+    const hook = await save("site-hooks.hook", "Price guide", { status: "Live", slug: "price-guide", access: "With a key, from your site's server", consentText: "Send me the newsletter.", download: up.body.file.id, downloadTitle: "Price Guide 2027", linkMinutes: 10080 });
     const asked = await t.A.post("/plugins/site-hooks/actions/askDownload", { input: { id: hook } }, t.owner);
     assert.equal(asked.status, 200, JSON.stringify(asked.body));
     const card = (await t.A.get(`/approvals/${asked.body.result.approvalId}`, t.owner)).body.approval;
@@ -286,8 +286,8 @@ describe("automations: a website hook's event", () => {
       return x.length ? x : null;
     });
     const mail = m.args[0];
-    assert.equal(mail.message.subject, "Your copy of price-guide.pdf");
-    assert.ok(mail.html.includes("download price-guide.pdf</a>"), mail.html);
+    assert.equal(mail.message.subject, "Your copy of Price Guide 2027", "the hook's title for the file, not its name");
+    assert.ok(mail.html.includes("download Price Guide 2027</a>"), mail.html);
     // The link is the visitor's own share link, the one the website got (a
     // link to the business's own host is tracked in place), and it gives the
     // approved file.
@@ -297,6 +297,6 @@ describe("automations: a website hook's event", () => {
     const file = (await t.k.post("/test/public-loopback", { path: `${u.pathname}${u.search}` })).body;
     assert.equal(file.status, 200);
     assert.deepEqual(Buffer.from(file.body, "base64"), PDF);
-    assert.ok(mail.text.includes("download price-guide.pdf:"), mail.text);
+    assert.ok(mail.text.includes("download Price Guide 2027:"), mail.text);
   });
 });

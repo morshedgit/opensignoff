@@ -153,6 +153,7 @@
                 "answerMessage",
                 "answerRedirect",
                 "download",
+                "downloadTitle",
                 "linkMinutes"
               ],
               "open": false
@@ -293,6 +294,13 @@
             "title": "Give them a file to download",
             "type": "file",
             "description": "Optional. A file from Media. Each visitor gets their own download link for as long as set below; the link and the file's name also go with the event, for an automation's email. An Owner or a Marketer approves the hook first (Ask for approval); any change needs a new approval."
+          },
+          {
+            "name": "downloadTitle",
+            "title": "Title of the download, for emails",
+            "type": "text",
+            "max": 200,
+            "description": "Optional. How an automation's email names the file, such as Price Guide 2027 ({{event.details}}). Empty means the file's name."
           },
           {
             "name": "linkMinutes",
