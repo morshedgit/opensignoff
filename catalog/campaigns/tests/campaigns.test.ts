@@ -89,6 +89,20 @@ describe("campaigns: its actions", () => {
     refused(await t.tryAct("prepareCampaign", { id }, t.owner), /a list another plugin fills in .*only automations do/);
   });
 
+  test("prepareCampaign refuses what the one checker refuses (issue #463)", async () => {
+    const cases: [string, Record<string, string>, RegExp][] = [
+      ["a phone", { subject: "Hi", html: "<p>Call {{phone}}</p>", text: "Call {{phone}}" }, /cannot be sent as it is: .*\{\{phone\}\}/],
+      ["a deeper field", { subject: "Hi", html: "<p>{{field.x.y}}</p>", text: "{{field.x.y}}" }, /cannot be sent as it is: .*\{\{field\.x\.y\}\}/],
+      ["a misplaced footer placeholder", { subject: "Hi", html: '<p style="{{unsubscribe_url}}">Hi</p>', text: "Hi" }, /cannot be sent as it is: .*unsubscribe/],
+      ["a long fallback", { subject: "Hi", html: "<p>Hi {{first_name|" + "x".repeat(41) + "}}</p>", text: "Hi" }, /cannot be sent as it is/],
+    ];
+    for (const [name, tpl, words] of cases) {
+      const tid = await save("templates.template", `Bad: ${name}`, tpl);
+      const id = await save("campaigns.campaign", `Bad: ${name}`, { template: tid, segment: ids.segment, status: "draft" });
+      refused(await t.tryAct("prepareCampaign", { id }, t.owner), words);
+    }
+  });
+
   test("prepareCampaign copies the template and fixes the segment's members", async () => {
     ids.campaign = await save("campaigns.campaign", "Spring", { template: ids.template, segment: ids.segment, status: "draft" });
     const r = await t.act("prepareCampaign", { id: ids.campaign }, t.owner);

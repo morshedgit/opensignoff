@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { PlaceholderProblem, TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { PlaceholderReport, TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -395,7 +395,7 @@ export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   // Issue #463: the placeholders of an email the plugin fills itself,
   // checked by the one checker the kernel uses for its own (placeholders.ts),
   // against the trigger catalogue as this plugin may use it now. Read-only.
-  async checkPlaceholders(request: unknown): Promise<PlaceholderProblem[]> {
+  async checkPlaceholders(request: unknown): Promise<PlaceholderReport> {
     await admit(this.env, this.ctx.props, "GATE", "checkPlaceholders");
     const req = placeholderCheckOf(request);
     if (typeof req === "string") throw new Error(`GATE.checkPlaceholders: ${req}`);

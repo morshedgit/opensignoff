@@ -494,7 +494,9 @@ export type EventValueType = "text" | "url" | "number";
 // ({{event.<name>}}) the email may use; `purpose`: "marketing" alone may
 // place {{unsubscribe_url}} (default "transactional"). The footer's
 // {{business.name}} and {{business.address}} are always allowed: the core
-// fills them when the email goes.
+// fills them when the email goes. Only the event values and the footer's
+// placeholders are checked for where they stand; the plugin's own names are
+// checked only as names, and the plugin decides where they may go.
 export interface PlaceholderCheck {
   readonly subject: string;
   readonly html?: string;
@@ -520,6 +522,22 @@ export interface PlaceholderProblem {
   readonly placeholder?: string;
 }
 
+// Where one event value sits in the html (GATE.checkPlaceholders): "text",
+// "href" or "src" (the whole quoted value; only a web address goes there),
+// "path" (after a fixed http or https host in a link's address: URL-encode
+// it), or "bad" (no value goes there). `at`: where its "{{" starts in the
+// html. The plugin fills each value by this place, never by its own reading
+// of the html.
+export interface PlaceholderPlace {
+  readonly at: number;
+  readonly placeholder: string;
+  readonly where: "text" | "href" | "src" | "path" | "bad";
+}
+export interface PlaceholderReport {
+  readonly problems: readonly PlaceholderProblem[];
+  readonly places: readonly PlaceholderPlace[];
+}
+
 export interface GateSend {
   ask(request: { readonly item: string }): Promise<ApprovalTicket>;
   send(request: ItemSend): Promise<SendResult>;
@@ -529,9 +547,10 @@ export interface GateSend {
   // use it now. Read-only; the ask still checks the item's trigger.
   triggers(): Promise<TriggerCatalogueEntry[]>;
   // Added since 0.7 (issue #463): the problems with the placeholders of an
-  // email the plugin fills itself, empty when there are none. Read-only; the
-  // plugin still fills its own values, and nothing is sent or asked.
-  checkPlaceholders(request: PlaceholderCheck): Promise<PlaceholderProblem[]>;
+  // email the plugin fills itself (empty when there are none), and where
+  // each event value sits in its html. Read-only; the plugin still fills its
+  // own values, and nothing is sent or asked.
+  checkPlaceholders(request: PlaceholderCheck): Promise<PlaceholderReport>;
 }
 
 // Added since 0.7 (issue #350): an item of a kind with approval.share. The

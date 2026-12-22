@@ -9,7 +9,7 @@ import { renderInternal, templateProblem, usesEventFields } from "../contract/v0
 
 const req = (o: Partial<CheckRequest>): CheckRequest => ({ subject: "Hi", html: "", text: "Hello", names: ["first_name", "name", "email", "link"], event: null, purpose: "transactional", ...o });
 const HOOK = { data: { link: "url", code: "text", details: "text" } as const, ownValues: ["link", "details"] };
-const codes = (r: CheckRequest, row: typeof HOOK | null = HOOK, visitor = true) => checkPlaceholders(r, row, visitor).map((p) => `${p.code} ${p.placeholder ?? ""}`.trim());
+const codes = (r: CheckRequest, row: typeof HOOK | null = HOOK, visitor = true) => checkPlaceholders(r, row, visitor).problems.map((p) => `${p.code} ${p.placeholder ?? ""}`.trim());
 
 describe("one spelling, with the contact. aliases", () => {
   test("a flow takes {{contact.first_name}} as {{first_name}}, and fills it the same", () => {
@@ -77,11 +77,39 @@ describe("GATE.checkPlaceholders (a plugin's own email)", () => {
     assert.deepEqual(codes(req({ event: "site-hooks.received", html: '<p>{{event.code}}<a href="x>' })), ["html"]);
   });
 
+  test("negative: a fixed host only when it is one: http or https, a plain host, no \\, &, % or @ before the value", () => {
+    const ev = { event: "site-hooks.received" };
+    assert.deepEqual(codes(req({ ...ev, html: '<a href="https://example.com/p/{{event.code}}">x</a>' })), []);
+    assert.deepEqual(codes(req({ ...ev, html: '<a href="HTTP://example.com:8080/?q={{event.code}}">x</a>' })), []);
+    for (const href of ["https://\\/{{event.code}}", "https://&sol;/{{event.code}}", "https://&Tab;/{{event.code}}", "javascript://x/{{event.code}}", "https://example.com/a&b={{event.code}}", "https://example.com/%2F{{event.code}}", "https://user@example.com/{{event.code}}", "https://exa mple.com/{{event.code}}", "//example.com/{{event.code}}"]) {
+      assert.deepEqual(codes(req({ ...ev, html: `<a href="${href}">x</a>` })), ["event.address {{event.code}}"], href);
+    }
+  });
+
+  test("places: where each event value of the html sits, by the kernel's reading", () => {
+    const html = '<a title=">" href="https://example.com/p/{{event.code}}">x</a><a href="{{event.link}}">y</a><p>{{event.details}}</p><p style="{{event.code}}">z</p>';
+    const r = checkPlaceholders(req({ event: "site-hooks.received", html }), HOOK, true);
+    assert.deepEqual(r.places.map((p) => [p.placeholder, p.where, html.startsWith(p.placeholder, p.at)]), [
+      ["{{event.code}}", "path", true],
+      ["{{event.link}}", "href", true],
+      ["{{event.details}}", "text", true],
+      ["{{event.code}}", "bad", true],
+    ]);
+    assert.deepEqual(checkPlaceholders(req({ html }), HOOK, true).places, [], "no event, no places");
+  });
+
+  test("negative: an event the catalogue does not list is reported in the part that uses it", () => {
+    const r = checkPlaceholders(req({ event: "nobody.thing", subject: "Hi {{event.a}}", html: "<p>{{event.b}}</p>", text: "{{event.c}}" }), null, true);
+    assert.deepEqual(r.problems.map((p) => [p.code, p.part, p.placeholder]), [["event.unknown", "subject", "{{event.a}}"], ["event.unknown", "text", "{{event.c}}"], ["event.unknown", "html", "{{event.b}}"]]);
+  });
+
   test("negative: the request's shape", () => {
     assert.match(String(placeholderCheckOf(null)), /the request is/);
     assert.match(String(placeholderCheckOf({ subject: "x", names: ["Link"] })), /names is a list/);
     assert.match(String(placeholderCheckOf({ subject: "x", purpose: "internal" })), /purpose is/);
     assert.match(String(placeholderCheckOf({ subject: "x", to: "a@example.com" })), /unexpected "to"/);
+    assert.match(String(placeholderCheckOf({ subject: "x", text: "{{a}}".repeat(501) })), /at most 500 placeholders/);
+    assert.match(String(placeholderCheckOf({ subject: "x", event: 3 })), /<plugin>\.<event>/);
     assert.deepEqual(placeholderCheckOf({ subject: "x" }), { subject: "x", html: "", text: "", names: [], event: null, purpose: "transactional" });
   });
 });

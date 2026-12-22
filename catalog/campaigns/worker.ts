@@ -350,7 +350,7 @@ export default {
       // 5.10 (issue 463): the kernel's one placeholder checker, with the merge
       // fields this plugin fills; a campaign would send anything else as
       // written. Issue #436: only an automation fills a list section.
-      const problems = await ctx.env.GATE.checkPlaceholders({ ...e, names: MERGE_FIELDS, purpose: "marketing" });
+      const { problems } = await ctx.env.GATE.checkPlaceholders({ ...e, names: MERGE_FIELDS, purpose: "marketing" });
       if (problems.some((p) => /^\{\{\s*([#/]list\.|item\.)/.test(p.placeholder ?? ""))) throw new Error("This template shows a list another plugin fills in ({{#list...}}), which only automations do. Pick a template without one for a campaign.");
       if (problems.length) throw new Error(`This template cannot be sent as it is: ${[...new Set(problems.map((p) => (p.code === "unknown" ? `${p.placeholder} is not a merge field; use ${MERGE_FIELDS.map((n) => `{{${n}}}`).join(", ")}, each with an optional fallback such as {{first_name|there}}` : p.message)))].join("; ")}. Fix it in Email templates, then Prepare again.`);
       const all = await members(ctx, segment);

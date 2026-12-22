@@ -194,14 +194,37 @@ export function listSections(t: string): (string | ListSection)[] | string {
 // plugin's own, GATE.checkPlaceholders) may accept a "path".
 export type ItemPlace = { field: string; at: number; where: "text" | "href" | "src" | "bad"; why?: string; tag?: { name: string; from: number; to: number }; partial?: "start" | "path" };
 // Issue #477: <template> too: its content is never shown.
+// Where a raw-text element that starts before `from` ends: the index of its
+// "</name" followed by a space, "/" or ">", at or after `from`; null when
+// it never does. A search from the index, so a part with many such elements
+// is read once, not once each.
+function rawTextEnd(html: string, name: string, from: number): number | null {
+  const re = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+  re.lastIndex = from;
+  const m = re.exec(html);
+  return m ? m.index : null;
+}
 export const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext", "template"]);
-const FIXED_HOST = /^\s*[a-z][a-z0-9+.-]*:\/\/[^\/?#\s"'{}]+[\/?#]/i;
+// A fixed address before a placeholder in a link: http or https, a host of
+// letters, digits, dots and hyphens with an optional port, then "/", "?" or
+// "#"; and no "\\" (a browser reads it as "/"), "&" (a character reference
+// could hide one), "%" or "@" anywhere before the placeholder.
+const FIXED_HOST = /^\s*https?:\/\/[A-Za-z0-9.-]+(?::\d+)?[\/?#]/i;
+const fixedHost = (prefix: string): boolean => FIXED_HOST.test(prefix) && !/[\\&%@]/.test(prefix);
 export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlace[] {
   const items = [...html.matchAll(pattern)].map((m) => ({ field: m[1], at: m.index!, end: m.index! + m[0].length }));
   if (!items.length) return [];
   const out: ItemPlace[] = [];
   const mark = (from: number, to: number, where: ItemPlace["where"], why?: string) => {
-    for (const it of items) if (it.at >= from && it.at < to) out.push({ field: it.field, at: it.at, where, ...(why ? { why } : {}) });
+    // The items are in order: start at the first at or after `from`.
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (items[mid].at < from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let x = lo; x < items.length && items[x].at < to; x++) out.push({ field: items[x].field, at: items[x].at, where, ...(why ? { why } : {}) });
   };
   const n = html.length;
   let i = 0;
@@ -277,7 +300,7 @@ export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlac
         } else if (linkAttr && !closing) {
           for (const it of items) {
             if (it.at < k + 1 || it.at >= to) continue;
-            out.push({ field: it.field, at: it.at, where: "bad", why: `in ${attr}, but not as its whole value`, partial: FIXED_HOST.test(html.slice(k + 1, it.at)) ? "path" : "start" });
+            out.push({ field: it.field, at: it.at, where: "bad", why: `in ${attr}, but not as its whole value`, partial: fixedHost(html.slice(k + 1, it.at)) ? "path" : "start" });
           }
         } else
           mark(
@@ -308,8 +331,7 @@ export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlac
     i = textFrom = Math.min(n, j + 1);
     if (!closing && RAW_TEXT.has(name)) {
       // It ends only at "</name" followed by a space, "/" or ">".
-      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
-      const to = end ? i + end.index : n;
+      const to = rawTextEnd(html, name, i) ?? n;
       mark(i, to, "bad", `inside <${name}>`);
       i = textFrom = to;
     }
@@ -370,9 +392,9 @@ export function unclosedTag(html: string): boolean {
     i = j + 1;
     const name = tag[2].toLowerCase();
     if (!tag[1] && RAW_TEXT.has(name)) {
-      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
-      if (!end) return false;
-      i += end.index;
+      const end = rawTextEnd(html, name, i);
+      if (end === null) return false;
+      i = end;
     }
   }
   return false;
@@ -389,13 +411,12 @@ export function unclosedTag(html: string): boolean {
 export function listHtmlProblem(html: string, what = "a list section"): string | null {
   if (/--!>|<!-->|<!--->/.test(html)) return `an html part with ${what} may not hold "--!>", "<!-->" or "<!--->"`;
   if (unclosedTag(html)) return `an html part with ${what} must close every tag with ">" and every quoted value with its quote`;
-  const lower = html.toLowerCase();
   for (const m of html.matchAll(/<([a-zA-Z][^\s/>]*)/g)) {
     const name = m[1].toLowerCase();
     if (name === "svg" || name === "math") return `an html part with ${what} may not hold <${name}>`;
     if (!RAW_TEXT.has(name)) continue;
     const gt = html.indexOf(">", m.index!);
-    if (gt < 0 || !new RegExp(`</${name}(?=[\\s/>])`, "i").test(lower.slice(gt))) return `an html part with ${what} must close every <${name}> with </${name}>`;
+    if (gt < 0 || rawTextEnd(html, name, gt) === null) return `an html part with ${what} must close every <${name}> with </${name}>`;
   }
   return null;
 }
@@ -494,8 +515,7 @@ function linkText(html: string, from: number): string {
     }
     i = j + 1;
     if (!tag[1] && RAW_TEXT.has(name)) {
-      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
-      i = end ? i + end.index : n;
+      i = rawTextEnd(html, name, i) ?? n;
     }
   }
   return out
@@ -660,7 +680,10 @@ export function eventPlaceProblems(uses: ReadonlyMap<string, EventUse>, event: s
 export type CheckRequest = { subject: string; html: string; text: string; names: readonly string[]; event: string | null; purpose: "marketing" | "transactional" };
 export const CHECK_NAMES_MAX = 40;
 const OWN_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+// The flow's HTML_MAX, and the most "{{" one request may hold: the check
+// reads each part once, so it stays cheap.
 const PART_MAX = 500_000;
+export const PLACEHOLDERS_MAX = 500;
 
 // The request as the kernel reads it, or what is wrong with it.
 export function placeholderCheckOf(v: unknown): CheckRequest | string {
@@ -671,45 +694,53 @@ export function placeholderCheckOf(v: unknown): CheckRequest | string {
   if (extra.length) return `${shape}; unexpected ${extra.map((k) => JSON.stringify(k.slice(0, 40))).join(", ")}`;
   for (const k of ["subject", "html", "text"] as const) if (r[k] !== undefined && (typeof r[k] !== "string" || (r[k] as string).length > PART_MAX)) return `${k} is a text of at most ${PART_MAX} characters`;
   if (typeof r.subject !== "string") return shape;
+  const braces = [r.subject, r.html, r.text].reduce((n: number, t) => n + (typeof t === "string" ? t.split("{{").length - 1 : 0), 0);
+  if (braces > PLACEHOLDERS_MAX) return `an email may hold at most ${PLACEHOLDERS_MAX} placeholders ("{{") to check; this one has ${braces}`;
   const names = r.names ?? [];
   if (!Array.isArray(names) || names.length > CHECK_NAMES_MAX || names.some((n) => typeof n !== "string" || !OWN_NAME.test(n))) return `names is a list of up to ${CHECK_NAMES_MAX} plain names: a lowercase letter, then lowercase letters, digits or _, at most 40`;
   // Any text: an event the catalogue does not list is event.unknown.
-  if (r.event !== undefined && (typeof r.event !== "string" || r.event === "" || r.event.length > 200)) return "event is the name of an event, such as site-hooks.received";
+  if (r.event !== undefined && (typeof r.event !== "string" || r.event === "" || r.event.length > 200)) return "event is the name of an event, such as <plugin>.<event>";
   if (r.purpose !== undefined && r.purpose !== "marketing" && r.purpose !== "transactional") return 'purpose is "marketing" or "transactional"';
   return { subject: r.subject, html: (r.html as string | undefined) ?? "", text: (r.text as string | undefined) ?? "", names: [...new Set(names as string[])], event: (r.event as string | undefined) ?? null, purpose: (r.purpose as "marketing" | "transactional" | undefined) ?? "transactional" };
 }
 
-// The problems GATE.checkPlaceholders reports, given the event's row of the
-// trigger catalogue as the kernel reads it (null: the catalogue does not
-// list it for this plugin). `visitor`: whether a visitor can cause it.
-export function checkPlaceholders(
-  req: CheckRequest,
-  row: { data?: EventDataDecl; ownValues?: readonly string[] } | null,
-  visitor: boolean,
-): PlaceholderProblem[] {
+// Where one event value sits in the html, for the plugin that fills it:
+// "text", "href" or "src" (the whole quoted value), "path" (after a fixed
+// http or https host in one, to be URL-encoded), or "bad" (no value goes
+// there). `at`: where its "{{" starts in the html.
+export type PlaceholderPlace = { at: number; placeholder: string; where: "text" | "href" | "src" | "path" | "bad" };
+export type PlaceholderReport = { problems: PlaceholderProblem[]; places: PlaceholderPlace[] };
+
+// What GATE.checkPlaceholders reports, given the event's row of the trigger
+// catalogue as the kernel reads it (null: the catalogue does not list it for
+// this plugin). `visitor`: whether a visitor can cause it. `places`: each
+// event value of the html and where it sits, so the plugin fills it by the
+// kernel's reading, never its own.
+export function checkPlaceholders(req: CheckRequest, row: { data?: EventDataDecl; ownValues?: readonly string[] } | null, visitor: boolean): PlaceholderReport {
   const s: PlaceholderSources = { own: req.names, business: true, unsubscribe: true, ...(req.event ? { event: "value" as const } : {}) };
-  const out: PlaceholderProblem[] = [];
+  const problems: PlaceholderProblem[] = [];
   for (const part of ["subject", "html", "text"] as const) {
     const t = req[part];
     if (!t) continue;
     for (const p of placeholderProblems(part, t, s, { marketing: req.purpose === "marketing", partial: true })) {
       // Each unknown placeholder on its own, so the plugin can name them.
-      if (p.code === "unknown") for (const ph of unknownPlaceholders(part, t, s)) out.push({ ...p, placeholder: ph });
-      else out.push(p);
+      if (p.code === "unknown") for (const ph of unknownPlaceholders(part, t, s)) problems.push({ ...p, placeholder: ph });
+      else problems.push(p);
     }
   }
+  const places: PlaceholderPlace[] = [];
   if (req.event) {
     const uses = eventUsesOf([{ at: "", subject: req.subject, html: req.html, text: req.text }]);
-    if (uses.size) {
-      if (!row) for (const name of uses.keys()) out.push({ part: "text", code: "event.unknown", placeholder: `{{event.${name}}}`, message: `the event ${req.event} is not one this plugin's trigger may name now (GATE.triggers())` });
-      else
-        for (const p of eventPlaceProblems(uses, req.event, row.data, { own: row.ownValues, visitor, partial: true })) {
-          const u = uses.get(p.name)!;
-          out.push({ part: p.code.includes("subject") ? "subject" : u.places.length ? "html" : u.subject ? "subject" : "text", code: p.code, placeholder: `{{event.${p.name}}}`, message: p.message });
-        }
-    }
+    const partOf = (u: EventUse): PlaceholderPart => (u.subject ? "subject" : u.places.length ? "html" : "text");
+    if (!row) for (const [name, u] of uses) problems.push({ part: partOf(u), code: "event.unknown", placeholder: `{{event.${name}}}`, message: `the event ${req.event} is not one this plugin's trigger may name now (GATE.triggers())` });
+    else
+      for (const p of eventPlaceProblems(uses, req.event, row.data, { own: row.ownValues, visitor, partial: true })) {
+        const u = uses.get(p.name)!;
+        problems.push({ part: p.code.includes("subject") ? "subject" : p.code === "event.url-text" || p.code === "event.address" || p.code === "place" ? "html" : partOf(u), code: p.code, placeholder: `{{event.${p.name}}}`, message: p.message });
+      }
+    for (const p of itemPlaces(req.html, EVENT_FIELD)) places.push({ at: p.at, placeholder: `{{event.${p.field}}}`, where: p.where === "bad" && p.partial === "path" ? "path" : p.where });
   }
-  return out;
+  return { problems, places };
 }
 
 // --- the render -------------------------------------------------------------------

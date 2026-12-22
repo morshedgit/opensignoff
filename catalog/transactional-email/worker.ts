@@ -32,9 +32,11 @@
 // a copy: for an event a visitor can cause, a subject takes only a value the
 // emitting plugin makes itself, a web address value never goes in a subject
 // or the HTML's text, a value only in text or a quoted href of <a> or <area>
-// or src of <img>, and a fallback is at most 40 characters. The render
-// (hold on a missing value, the HTML made from the text) stays here.
-import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger, EventValueType } from "@opensignoff/contract/v0";
+// or src of <img>, and a fallback is at most 40 characters. Each event
+// value of the HTML is filled by the place the kernel gives for it (its
+// `places`), never by a scan of its own. The render (hold on a missing
+// value, the HTML made from the text) stays here.
+import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger, EventValueType, PlaceholderPlace, PlaceholderReport } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "crm.fields.write" | "forms.read" | "events.subscribe";
 type Ctx = PluginContext<Scopes>;
@@ -80,48 +82,44 @@ type Email = { subject: string; html: string; text: string };
 type Person = Record<string, string>;
 // The values the triggering event carries (its `data`), and their declared
 // types, when known ("*": any name). Empty for an email to a list.
-type EventValues = { values: Record<string, string>; types: Record<string, EventValueType> | null };
+type EventValues = { values: Record<string, string>; types: Record<string, EventValueType> | null; event?: string };
 const NO_EVENT: EventValues = { values: {}, types: null };
 const typeOf = (ev: EventValues, name: string): EventValueType | undefined => ev.types?.[name] ?? ev.types?.["*"];
 const isWebAddress = (v: string) => /^https?:\/\/[^\s<>"'`\\]+$/i.test(v);
-// Where a placeholder sits in an HTML template:
-// - "start": in a quoted href or src, where it can still choose the address's
-//   scheme or host (no fixed scheme://host/ before it): only a web address;
-// - "inside": in a quoted href or src after a fixed scheme://host and a /, ?
-//   or #: any value, URL-encoded;
-// - "tag": anywhere else inside a tag (another attribute, an unquoted one,
-//   style, srcset, a meta refresh) or inside a style or script element,
-//   where a value could change what the tag does: never;
-// - null: the text, escaped.
-function attrPlace(before: string): "start" | "inside" | "tag" | null {
-  const lt = before.lastIndexOf("<");
-  if (lt > before.lastIndexOf(">")) {
-    const m = /\b(?:href|src)\s*=\s*(["'])([^"']*)$/i.exec(before.slice(lt));
-    if (!m) return "tag";
-    return /^\s*[a-z][a-z0-9+.-]*:\/\/[^\/?#\s"']+[\/?#]/i.test(m[2]) ? "inside" : "start";
+// Where each event value sits in the HTML, as the kernel reads it (1.5,
+// issue 463: GATE.checkPlaceholders), by where its "{{" starts:
+// - "href" or "src": the whole quoted address: only a web address;
+// - "path": after a fixed http or https host in an address: any value,
+//   URL-encoded;
+// - "text": the text, escaped;
+// - "bad", or a value the kernel did not place: never (held as missing).
+type Places = ReadonlyMap<number, PlaceholderPlace["where"]>;
+const NO_PLACES: Places = new Map();
+const report = (ctx: Ctx, e: Email, event: string | undefined): Promise<PlaceholderReport> =>
+  ctx.env.GATE.checkPlaceholders({ ...e, names: FIELDS, purpose: "transactional", ...(event ? { event } : {}) });
+// The places of the event values in the HTML; none when it holds none, or
+// when the kernel cannot be asked (then every one is held).
+async function placesOf(ctx: Ctx, e: Email, event: string | undefined): Promise<Places> {
+  if (!event || !/\{\{\s*event\./.test(e.html)) return NO_PLACES;
+  try {
+    return new Map((await report(ctx, e, event)).places.map((p) => [p.at, p.where]));
+  } catch {
+    return NO_PLACES;
   }
-  const low = before.toLowerCase();
-  if (low.lastIndexOf("<style") > low.lastIndexOf("</style") || low.lastIndexOf("<script") > low.lastIndexOf("</script")) return "tag";
-  return null;
 }
-type Place = ReturnType<typeof attrPlace>;
 // The event values an email uses, each with whether it is a link's or an
-// image's address in the HTML.
-function eventNames(e: Email): { name: string; address: boolean; tag: boolean }[] {
-  const out = new Map<string, { address: boolean; tag: boolean }>();
-  const look = (s: string, html: boolean) => {
+// image's whole address in the HTML.
+function eventNames(e: Email, places: Places): { name: string; address: boolean }[] {
+  const out = new Map<string, boolean>();
+  for (const [s, html] of [[e.subject, false], [e.text, false], [e.html, true]] as const) {
     for (const m of s.matchAll(MERGE)) {
       if (!m[1].startsWith(EVENT_PREFIX)) continue;
       const name = m[1].slice(EVENT_PREFIX.length);
-      const place: Place = html ? attrPlace(s.slice(0, m.index)) : null;
-      const was = out.get(name) ?? { address: false, tag: false };
-      out.set(name, { address: was.address || place === "start", tag: was.tag || place === "tag" });
+      const where = html ? places.get(m.index!) : undefined;
+      out.set(name, (out.get(name) ?? false) || where === "href" || where === "src");
     }
-  };
-  look(e.subject, false);
-  look(e.text, false);
-  look(e.html, true);
-  return [...out].map(([name, w]) => ({ name, ...w }));
+  }
+  return [...out].map(([name, address]) => ({ name, address }));
 }
 
 // --- merge fields ------------------------------------------------------------
@@ -133,7 +131,7 @@ function eventNames(e: Email): { name: string; address: boolean; tag: boolean }[
 // never become a link). In a subject (`subject`), a contact's typed detail
 // that does not look like a name, or an event value with a web address in
 // it, gives way to its fallback, or to nothing (issue 428).
-function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Set<string>, hold?: string[], subject = false): string {
+function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Set<string>, hold?: string[], subject = false, places: Places = NO_PLACES): string {
   return s.replace(MERGE, (_m, k: string, fb: string | undefined, at: number) => {
     const fallback = (fb ?? "").trim();
     if (subject) {
@@ -147,14 +145,14 @@ function merge(s: string, p: Person, ev: EventValues, html: boolean, missing: Se
     if (k.startsWith(EVENT_PREFIX)) {
       const name = k.slice(EVENT_PREFIX.length);
       let val = (ev.values[name] ?? "").trim() || fallback;
-      const place = html ? attrPlace(s.slice(0, at)) : null;
+      const place = html ? (places.get(at) ?? "bad") : "text";
       const ty = typeOf(ev, name);
-      if (place === "tag" || (place === "start" && (!isWebAddress(val) || (ty !== undefined && ty !== "url")))) val = "";
+      if (place === "bad" || ((place === "href" || place === "src") && (!isWebAddress(val) || (ty !== undefined && ty !== "url")))) val = "";
       if (!val) {
         missing.add(k);
         return "";
       }
-      if (place === "inside") return esc(encodeURIComponent(val));
+      if (place === "path") return esc(encodeURIComponent(val));
       if (hold && !(ev.values[name] && typeOf(ev, name) === "url" && isWebAddress(val))) {
         hold.push(val);
         return `\uE000${hold.length - 1}\uE001`;
@@ -191,12 +189,12 @@ function htmlFromText(text: string): string {
   });
   return `<!DOCTYPE html><html><body style="margin:0;padding:24px;font-size:16px;line-height:1.5">${paras.join("")}</body></html>`;
 }
-function render(e: Email, p: Person, ev: EventValues = NO_EVENT): { email: Email; missing: string[] } {
+function render(e: Email, p: Person, ev: EventValues = NO_EVENT, places: Places = NO_PLACES): { email: Email; missing: string[] } {
   const missing = new Set<string>();
   const subject = merge(e.subject, p, ev, false, missing, undefined, true).replace(/\s+/g, " ").trim();
   const text = merge(e.text, p, ev, false, missing);
   let html: string;
-  if (e.html.trim()) html = merge(e.html, p, ev, true, missing);
+  if (e.html.trim()) html = merge(e.html, p, ev, true, missing, undefined, false, places);
   else {
     // Event values that are not web addresses go in after the links are
     // found, so they are never made links.
@@ -255,7 +253,7 @@ async function checkEmail(ctx: Ctx, t: StoredThing, event?: string) {
   const e = emailOf(t);
   if (!e.subject.trim() || !e.text.trim()) throw new Error("Write a subject and a message first.");
   const triggered = t.kind === TRIGGERED;
-  const problems = await ctx.env.GATE.checkPlaceholders({ ...e, names: FIELDS, purpose: "transactional", ...(triggered && event ? { event } : {}) });
+  const { problems } = await report(ctx, e, triggered ? event : undefined);
   const bad = [...new Set(problems.filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
   if (bad.length) throw new Error(`${bad.join(", ")} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}. Use ${FIELDS.map((f) => `{{${f}}}`).join(", ")}${triggered ? ", or {{event.<name>}} for a value the trigger's event carries" : ""}.`);
   const none = [...new Set(problems.filter((p) => p.code === "event.none").map((p) => p.placeholder))];
@@ -302,7 +300,8 @@ function record(ctx: Ctx, item: string, contact: string, status: string, why = "
 async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean, ev: EventValues = NO_EVENT): Promise<string> {
   const p = await person(ctx, to);
   if (!p) return "gone";
-  const { email, missing } = render(emailOf(t), p, ev);
+  const e = emailOf(t);
+  const { email, missing } = render(e, p, ev, triggered ? await placesOf(ctx, e, ev.event) : NO_PLACES);
   if (!missing.length && email.subject.length > SUBJECT_MAX) {
     record(ctx, t.id, to, "held", `the subject is longer than ${SUBJECT_MAX} characters with this person's values`);
     return "held";
@@ -362,7 +361,7 @@ function matches(on: FrozenTrigger, payload: Record<string, unknown>): boolean {
 // The values an event carries, as text, with their declared types.
 async function eventValues(ctx: Ctx, event: PluginEvent, p: Record<string, unknown>): Promise<EventValues> {
   const data = plain(p.data);
-  if (!data || typeof data !== "object" || Array.isArray(data)) return NO_EVENT;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return { ...NO_EVENT, event: event.type };
   const values: Record<string, string> = {};
   for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
     const x = plain(v);
@@ -375,7 +374,7 @@ async function eventValues(ctx: Ctx, event: PluginEvent, p: Record<string, unkno
   } catch {
     // Unknown types: no value is taken as a web address but by its shape.
   }
-  return { values, types };
+  return { values, types, event: event.type };
 }
 
 async function onTrigger(event: PluginEvent, ctx: Ctx) {
@@ -471,8 +470,8 @@ export default {
       if (!t) throw new Error("No triggered email has that id.");
       const trig = plain(t.data.trigger) as { event?: unknown } | null;
       const event = trig && typeof trig === "object" && typeof trig.event === "string" ? trig.event : undefined;
-      await checkEmail(ctx, t, event);
       if (!event) throw new Error('Say when it goes first, for example {"event": "crm.contact.tagged", "filter": "booked"}.');
+      await checkEmail(ctx, t, event);
       const ticket = await ctx.env.GATE.ask({ item: t.id });
       return { message: "Asked for approval. Once an Owner or a Marketer approves it, each person it fires for gets it, once each time it fires.", approvalId: ticket.approvalId };
     },
@@ -537,12 +536,19 @@ export default {
       const state = s ? stateWords(s.state) : "not asked for approval yet";
       // The event values it uses, with example values: each person's come
       // with the event that sends them their email.
-      const used = t.kind === TRIGGERED ? eventNames(e) : [];
+      const trigEvent = t.kind === TRIGGERED ? (plain(t.data.trigger) as { event?: unknown } | null)?.event : undefined;
+      let checked: PlaceholderReport | null = null;
+      try {
+        checked = await report(ctx, e, typeof trigEvent === "string" ? trigEvent : undefined);
+      } catch {
+        // The card shows the email without the check.
+      }
+      const places: Places = new Map((checked?.places ?? []).map((p) => [p.at, p.where]));
+      const used = t.kind === TRIGGERED ? eventNames(e, places) : [];
       let ev: EventValues = NO_EVENT;
       let usesLine = "";
       if (used.length) {
-        const trig = plain(t.data.trigger) as { event?: unknown } | null;
-        const event = trig && typeof trig.event === "string" ? trig.event : "";
+        const event = typeof trigEvent === "string" ? trigEvent : "";
         let types: Record<string, EventValueType> | null = null;
         try {
           types = event ? ((await declaredValues(ctx, event)) ?? null) : null;
@@ -557,20 +563,13 @@ export default {
         usesLine = `<p class="tx-note" id="event-values">Uses values from the event that sends it: ${esc(words.join(", "))}. They come with each event, from whoever caused it (your website through a hook, or a visitor who sent a form), not from the contact; the examples below stand in for them. An event that does not carry one holds the email for that person.</p>`;
       }
       const blocks = people.map(({ label, p }) => {
-        const r = render(e, p, ev);
+        const r = render(e, p, ev, places);
         return `<section class="tx-p"><h3>To ${esc(label)}${p.email ? ` &lt;${esc(p.email)}&gt;` : ""}</h3><p class="tx-m">Subject: ${esc(r.email.subject)}</p>${
           r.missing.length ? `<p class="tx-held">Held for this person: it ${esc(`needs ${r.missing.map((f) => `{{${f}}}`).join(", ")}`)}, which they do not have.</p>` : ""
         }<pre>${esc(r.email.text)}</pre></section>`;
       });
-      const first = render(e, people[0].p, ev).email;
-      const trigEvent = t.kind === TRIGGERED ? (plain(t.data.trigger) as { event?: unknown } | null)?.event : undefined;
-      let bad: string[] = [];
-      try {
-        const problems = await ctx.env.GATE.checkPlaceholders({ ...e, names: FIELDS, purpose: "transactional", ...(typeof trigEvent === "string" ? { event: trigEvent } : {}) });
-        bad = [...new Set(problems.filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
-      } catch {
-        // The card shows the email without the check.
-      }
+      const first = render(e, people[0].p, ev, places).email;
+      const bad = [...new Set((checked?.problems ?? []).filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
       const head = `<h2>${esc(t.name || "Transactional email")}</h2><p class="tx-note">${esc(NOTE)}</p><p class="tx-m">${esc(state[0].toUpperCase() + state.slice(1))}. From ${esc(str(t.data.sender) || "the default sender")}.</p>${usesLine}${
         bad.length ? `<p class="tx-held">${esc(bad.join(", "))} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}.</p>` : ""
       }`;
