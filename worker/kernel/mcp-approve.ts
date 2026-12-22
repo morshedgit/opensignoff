@@ -31,7 +31,7 @@ import { createRequestStateCodec, inputRequired, inputResponse, type RequestStat
 import { approvalQueue, decideApproval, mayDecide, mayRead, toShell, type Approval } from "./approvals.ts";
 import { effectiveScopes, knownTrigger, linkTrackingText, shareCardText, shareMinutesProblem, openTrackingText, triggerEventText, triggerText } from "../../contract/v0/validate.ts";
 import type { FrozenTrigger } from "../../contract/v0/types.ts";
-import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
+import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, OWN_VALUES_TRUST, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { usedByLines, worksWithLines } from "./uses-lines.ts";
@@ -133,7 +133,7 @@ function installLines(p: Record<string, unknown>): string[] | null {
     ...credLines,
     // Issue #324: each in plain words, with its key.
     ...(triggers.length ? [`Trigger events (it sends each time one happens): ${triggers.map(triggerEventText).join("; ")}`] : []),
-    ...(own.length ? [`Event values it makes itself (other plugins' automation emails may show them in a subject; every other value is treated as typed by whoever caused the event): ${own.join("; ")}`] : []),
+    ...(own.length ? [`Event values it makes itself (other plugins' automation emails may show them in a subject; every other value is treated as typed by whoever caused the event): ${own.join("; ")}. ${OWN_VALUES_TRUST}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
     ...worksWithLines(p.worksWith),
     "Its code is shown in the inbox.",

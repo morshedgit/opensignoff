@@ -442,6 +442,10 @@ export function eventValueTypes(flow: FrozenFlowSteps, decl: EventDataDecl | und
   return out;
 }
 
+// Issue #472: what an install or update card says about a plugin that marks
+// event values as its own.
+export const OWN_VALUES_TRUST = "You are trusting this plugin's word: if it passes on what a visitor typed, that text can appear in an email's subject.";
+
 // Issue #460: the card's plain words for one event value an email uses
 // (`own`: one the emitting plugin makes itself, which a subject may use),
 // and for all of them.
