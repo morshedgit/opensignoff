@@ -254,4 +254,49 @@ describe("automations: a website hook's event", () => {
     assert.equal((await mails("phone.person@example.com")).length, 0);
     assert.ok((await t.log()).some((l) => l.kind === "flow.step" && /site-hooks\.received event says/.test(JSON.stringify(l))));
   });
+
+  // Issue #462: a hook with a file passes the visitor's download link and
+  // the file's name on with its event, as values it makes itself, so the
+  // automation's email carries a working link and the title in its subject.
+  test("a download hook's event gives the automation's email a working link and the file's title, in the subject too", async () => {
+    const PDF = Buffer.from("%PDF-1.4\n%price guide\n");
+    const up = await t.A.upload(t.owner, PDF, "price-guide.pdf");
+    assert.equal(up.status, 201, JSON.stringify(up.body));
+    const hook = await save("site-hooks.hook", "Price guide", { status: "Live", slug: "price-guide", access: "With a key, from your site's server", consentText: "Send me the newsletter.", download: up.body.file.id, downloadTitle: "Price Guide 2027", linkMinutes: 10080 });
+    const asked = await t.A.post("/plugins/site-hooks/actions/askDownload", { input: { id: hook } }, t.owner);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    const card = (await t.A.get(`/approvals/${asked.body.result.approvalId}`, t.owner)).body.approval;
+    assert.equal(card.payload.minutes, 10080, JSON.stringify(card.payload));
+    assert.equal((await t.decide(asked.body.result.approvalId, "approve")).status, 200);
+    const tpl = await save("templates.template", "Your guide", {
+      subject: "Your copy of {{event.details|our guide}}",
+      html: '<p>Hello {{first_name|there}}, <a href="{{event.link}}">download {{event.details|the guide}}</a>.</p>',
+      text: "Hello {{first_name|there}}, download {{event.details|the guide}}: {{event.link|(no link)}}",
+    });
+    const flow = await save(FLOW, "Price guide follow-up", { trigger: { event: "site-hooks.received", filter: { hook: "Price guide" } }, flow: { steps: [{ id: "hello", send: { template: tpl }, next: "done" }, { id: "done", end: true }] } });
+    await turnOn(flow);
+
+    const to = "guide.taker@example.com";
+    const answer = await call("price-guide", { email: to, name: "Gil Example", consent: "on" });
+    assert.equal(answer.download.name, "price-guide.pdf");
+    const left = Date.parse(answer.download.expiresAt) - Date.now();
+    assert.ok(left > 10079 * 60_000 && left <= 10080 * 60_000 + 5000, String(left));
+    const [m] = await t.until("the guide email", async () => {
+      const x = await mails(to);
+      return x.length ? x : null;
+    });
+    const mail = m.args[0];
+    assert.equal(mail.message.subject, "Your copy of Price Guide 2027", "the hook's title for the file, not its name");
+    assert.ok(mail.html.includes("download Price Guide 2027</a>"), mail.html);
+    // The link is the visitor's own share link, the one the website got (a
+    // link to the business's own host is tracked in place), and it gives the
+    // approved file.
+    const href = /<a href="([^"]+)">download/.exec(mail.html)![1].replace(/&amp;/g, "&");
+    const u = new URL(href);
+    assert.equal(`${u.origin}${u.pathname}`, answer.download.url, href);
+    const file = (await t.k.post("/test/public-loopback", { path: `${u.pathname}${u.search}` })).body;
+    assert.equal(file.status, 200);
+    assert.deepEqual(Buffer.from(file.body, "base64"), PDF);
+    assert.ok(mail.text.includes("download Price Guide 2027:"), mail.text);
+  });
 });
