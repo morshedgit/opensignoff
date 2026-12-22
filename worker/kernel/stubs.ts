@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { PlaceholderReport, TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -42,6 +42,8 @@ import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, gatewayTransfer, prepareRequest, type GatewayRequest, type HttpConfig, type TransferRequest } from "./gateway.ts";
 import { askItem, itemStatus, queueSend, sendUnder, shareLinkFor } from "./sends.ts";
 import { triggerCatalogue } from "./triggers.ts";
+import { checkPlaceholders, placeholderCheckOf } from "../../contract/v0/placeholders.ts";
+import { eventMayCarryVisitorText } from "../../contract/v0/internal.ts";
 import { askPublish, unpublishPage } from "./pages.ts";
 import { ActivityInputError, finishActivity, progressActivity, startActivity } from "./activity.ts";
 import { getFile, importFile, listFiles, MediaInputError } from "./media.ts";
@@ -389,6 +391,20 @@ export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
     await admit(this.env, this.ctx.props, "GATE", "triggers");
     const m = await plugins(this.env, this.ctx.props.plugin).manifest();
     return m ? triggerCatalogue(this.env, m) : [];
+  }
+  // Issue #463: the placeholders of an email the plugin fills itself,
+  // checked by the one checker the kernel uses for its own (placeholders.ts),
+  // against the trigger catalogue as this plugin may use it now. Read-only.
+  async checkPlaceholders(request: unknown): Promise<PlaceholderReport> {
+    await admit(this.env, this.ctx.props, "GATE", "checkPlaceholders");
+    const req = placeholderCheckOf(request);
+    if (typeof req === "string") throw new Error(`GATE.checkPlaceholders: ${req}`);
+    let row: TriggerCatalogueEntry | null = null;
+    if (req.event) {
+      const m = await plugins(this.env, this.ctx.props.plugin).manifest();
+      row = (m ? await triggerCatalogue(this.env, m) : []).find((r) => r.event === req.event) ?? null;
+    }
+    return checkPlaceholders(req, row, req.event ? eventMayCarryVisitorText(req.event) : false);
   }
   async publish(request: unknown): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "GATE", "publish");

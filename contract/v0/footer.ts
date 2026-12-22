@@ -21,12 +21,12 @@
 // - The values are filled in one pass and never read again. An HTML part
 //   with a start tag never closed (no ">", or a quote never closed) places
 //   nothing (listHtmlProblem).
-import { itemPlaces, listHtmlProblem, type ItemPlace } from "./flow.ts";
+import { FOOTER_PLACEHOLDER, footerPlaces, linkProblem, type ItemPlace } from "./placeholders.ts";
+// Issue #463: the placeholders and where they may go live in
+// placeholders.ts, with the other sources; this module fills them.
+export { FOOTER_PLACEHOLDER, footerPlaceProblems } from "./placeholders.ts";
 
 export type FooterBusiness = { readonly name: string; readonly address: string };
-
-// One footer placeholder; its first group names it.
-export const FOOTER_PLACEHOLDER = /\{\{\s*(unsubscribe_url|business\.name|business\.address)\s*\}\}/g;
 
 // What the approval card shows where the personal unsubscribe link goes: the
 // link is made for each person when the email is sent.
@@ -100,135 +100,6 @@ export function htmlFooter(o: FooterOptions, placed: FooterPlaced = NOTHING): st
   return parts ? `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555">${parts}</div>` : "";
 }
 
-// The value of the first attribute named href in a start tag, whatever
-// its form: { at, end } in the tag's text when it is quoted, null when
-// that first href is empty, unquoted or has no value, undefined when the
-// tag has no href.
-function firstHref(tag: string): { at: number; end: number } | null | undefined {
-  const n = tag.length;
-  let j = /^<[a-zA-Z][^\s/>]*/.exec(tag)?.[0].length ?? n;
-  for (;;) {
-    while (j < n && /[\s/]/.test(tag[j])) j++;
-    if (j >= n || tag[j] === ">") return undefined;
-    const a = j;
-    while (j < n && !/[\s/>=]/.test(tag[j])) j++;
-    const href = tag.slice(a, j).toLowerCase() === "href";
-    let k = j;
-    while (k < n && /\s/.test(tag[k])) k++;
-    if (tag[k] !== "=") {
-      if (href) return null;
-      continue;
-    }
-    k++;
-    while (k < n && /\s/.test(tag[k])) k++;
-    const q = tag[k];
-    if (q === '"' || q === "'") {
-      const close = tag.indexOf(q, k + 1);
-      if (close < 0) return null;
-      if (href) return { at: k + 1, end: close };
-      j = close + 1;
-    } else {
-      if (href) return null;
-      while (k < n && !/[\s>]/.test(tag[k])) k++;
-      j = k;
-    }
-  }
-}
-
-// Characters that show nothing: spaces, no-break spaces, joiners and the
-// like.
-const BLANK = /[\s\u00a0\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3164\ufeff\uffa0]/g;
-// Named character references that show nothing.
-const NAMED_BLANK: Record<string, string> = { nbsp: " ", ensp: " ", emsp: " ", emsp13: " ", emsp14: " ", numsp: " ", puncsp: " ", thinsp: " ", hairsp: " ", zwj: "", zwnj: "", shy: "", lrm: "", rlm: "", nobreak: "", tab: " ", newline: " ", nonbreakingspace: "", zerowidthspace: "", negativethinspace: "", negativemediumspace: "", negativethickspace: "", negativeverythinspace: "", invisibletimes: "", invisiblecomma: "", applyfunction: "" };
-const RAW = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext", "template"]);
-
-// The text a link shows: the text after its start tag up to its </a> or a
-// next <a>, read as the scan reads (comments, declarations, tags with their
-// quoted values and raw-text elements are not text), character references
-// decoded. Only text counts: an image alone shows no words.
-function linkText(html: string, from: number): string {
-  const n = html.length;
-  let out = "";
-  let i = from;
-  while (i < n) {
-    if (html[i] !== "<") {
-      out += html[i++];
-      continue;
-    }
-    if (html.startsWith("<!--", i)) {
-      const end = html.indexOf("-->", i + 4);
-      i = end < 0 ? n : end + 3;
-      continue;
-    }
-    if (html[i + 1] === "!" || html[i + 1] === "?") {
-      const end = html.indexOf(">", i);
-      i = end < 0 ? n : end + 1;
-      continue;
-    }
-    const tag = /^<(\/?)([a-zA-Z][^\s/>]*)/.exec(html.slice(i, i + 200));
-    if (!tag) {
-      out += html[i++];
-      continue;
-    }
-    const name = tag[2].toLowerCase();
-    if (name === "a") break;
-    let j = i + tag[0].length;
-    for (;;) {
-      while (j < n && /[\s/]/.test(html[j])) j++;
-      if (j >= n || html[j] === ">") break;
-      while (j < n && !/[\s/>=]/.test(html[j])) j++;
-      let k = j;
-      while (k < n && /\s/.test(html[k])) k++;
-      if (html[k] !== "=") continue;
-      k++;
-      while (k < n && /\s/.test(html[k])) k++;
-      const q = html[k];
-      if (q === '"' || q === "'") {
-        const close = html.indexOf(q, k + 1);
-        j = close < 0 ? n : close + 1;
-      } else {
-        while (k < n && !/[\s>]/.test(html[k])) k++;
-        j = k;
-      }
-    }
-    i = j + 1;
-    if (!tag[1] && RAW.has(name)) {
-      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
-      i = end ? i + end.index : n;
-    }
-  }
-  return out
-    .replace(/&#(?:x([0-9a-f]+)|([0-9]+));?/gi, (_m, hex: string | undefined, dec: string | undefined) => {
-      const c = hex ? parseInt(hex, 16) : Number(dec);
-      return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : "\ufffd";
-    })
-    .replace(/&([a-z0-9]+);?/gi, (m, name: string) => NAMED_BLANK[name.toLowerCase()] ?? m);
-}
-
-// Why the place of an {{unsubscribe_url}} is not one the kernel honours, or
-// null when it is: the whole quoted value of the first href of an <a>
-// (whatever form that first href takes), and the link shows some text
-// before its </a> (or a next <a>).
-function linkProblem(html: string, p: ItemPlace): string | null {
-  if (p.where !== "href" || p.tag?.name !== "a") return p.why ?? (p.where === "text" ? "in text" : `in ${p.where}, not the href of an <a>`);
-  const first = firstHref(html.slice(p.tag.from, p.tag.to));
-  if (!first || p.tag.from + first.at !== p.at) return "not in the first href of its <a>, which is the one a mail app reads";
-  if (!linkText(html, p.tag.to).replace(BLANK, "")) return "in a link with no visible text";
-  return null;
-}
-
-// A <template> element: its content is parsed as HTML but never shown, and
-// where it ends is not plain to read, so an HTML part with one places no
-// footer part.
-const TEMPLATE = /<template(?=[\s/>])/i;
-
-// The placeholders of one HTML part and where each sits; null when the part
-// is one the scan cannot read as a browser does (then none is placed).
-function placesOf(html: string): Map<number, ItemPlace> | null {
-  if (listHtmlProblem(html) || TEMPLATE.test(html)) return null;
-  return new Map(itemPlaces(html, FOOTER_PLACEHOLDER).map((p) => [p.at, p]));
-}
-
 // The HTML part as sent: the placeholders filled, then the footer block for
 // what it does not place, before the last </body> when there is one, else
 // at the end.
@@ -237,7 +108,7 @@ export function footerHtml(html: string, o: FooterOptions): string {
   const found = [...html.matchAll(FOOTER_PLACEHOLDER)];
   let out = html;
   if (found.length) {
-    const places = placesOf(html) ?? new Map<number, ItemPlace>();
+    const places = footerPlaces(html) ?? new Map<number, ItemPlace>();
     type Edit = { from: number; to: number; text: string };
     const regions: Edit[] = [];
     // An <a> whose href is {{unsubscribe_url}}: its start tag rewritten as a
@@ -291,29 +162,4 @@ export function footerHtml(html: string, o: FooterOptions): string {
   if (!block) return out;
   const at = out.toLowerCase().lastIndexOf("</body>");
   return at === -1 ? out + block : out.slice(0, at) + block + out.slice(at);
-}
-
-// What is wrong with where an email part places the footer placeholders, for
-// an ask that sees the email before it goes (a flow's emails, a notice to
-// the team). `part`: "subject" takes none; `marketing`: whether
-// {{unsubscribe_url}} may be used at all. Each problem in plain words.
-export function footerPlaceProblems(part: "subject" | "html" | "text", t: string, marketing: boolean): string[] {
-  const found = [...t.matchAll(FOOTER_PLACEHOLDER)];
-  if (!found.length) return [];
-  if (part === "subject") return ["{{business.name}}, {{business.address}} and {{unsubscribe_url}} go in the html and the text, not the subject"];
-  const out: string[] = [];
-  if (!marketing && found.some((m) => m[1] === "unsubscribe_url")) out.push("{{unsubscribe_url}} is for marketing email only; this email carries no unsubscribe link");
-  if (part === "html") {
-    const unsafe = listHtmlProblem(t, "a footer placeholder") ?? (TEMPLATE.test(t) ? "an html part with a footer placeholder may not hold a <template> element" : null);
-    if (unsafe) return [...out, unsafe];
-    const places = placesOf(t)!;
-    for (const m of found) {
-      const p = places.get(m.index!);
-      if (m[1] === "unsubscribe_url") {
-        const why = p ? linkProblem(t, p) : "in a place the scan cannot read";
-        if (marketing && why) out.push(`{{unsubscribe_url}} is ${why}; it may go only as the whole quoted value of the first href of an <a> with visible text, such as <a href="{{unsubscribe_url}}">unsubscribe</a>`);
-      } else if (p?.where !== "text") out.push(`{{${m[1]}}} is ${p?.why ?? `in ${p?.where ?? "a place the scan cannot read"}`}; it may go only in text`);
-    }
-  }
-  return [...new Set(out)];
 }

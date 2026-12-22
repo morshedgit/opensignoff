@@ -7,6 +7,9 @@ It reads templates from the `templates` plugin (`templates.template`) and segmen
 ## Where it shows (5.8)
 Campaigns are under Marketing, Campaigns: the emails sent, links clicked, campaigns waiting for approval and drafts to finish show above the list (sent and waiting also on Home), each campaign opens on the email as people get it, which the approval card shows too, and an empty list shows how to start. The plugin's own screen (Plugins, Installed, Campaigns) has no pages: there is nothing to set up there.
 
+## Checked merge fields (5.10)
+Prepare checks the template with opensignoff's own placeholder checker (`GATE.checkPlaceholders`, the one it uses for its own emails): a campaign fills `{{first_name}}`, `{{name}}` and `{{email}}` (each with an optional fallback such as `{{first_name|there}}`) and the footer's placeholders, and Prepare names anything else in `{{ }}` instead of sending it as written, as well as a footer placeholder in a place where it would be left out. Before 5.10 a name it does not fill (such as `{{phone}}` or `{{field.<plugin>.<name>}}`) or one with a fallback over 40 characters went out as its fallback or empty, and a misplaced footer placeholder was left out when the email went.
+
 ## The footer (5.9)
 A template may place the email footer itself, as the `templates` plugin's footer does: `{{business.name}}`, `{{business.address}}` and `{{unsubscribe_url}}` go to opensignoff as written, which fills them for each person and adds at the end only what the email does not place. A merged value has every `{{` broken (`&#123;{` in the HTML, `{ {` in the text), so a contact's name can never become one of them.
 

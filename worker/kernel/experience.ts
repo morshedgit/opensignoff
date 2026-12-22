@@ -117,9 +117,11 @@ export function channelRefusal(m: Manifest, experience: string, call: ChannelCal
 const READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.binding !== "HTTP").map((s) => s.name));
 const READ_HALVES: Record<string, readonly (readonly [binding: string, method: string])[]> = {
   // GATE.triggers (issue #344): the trigger catalogue, read-only.
+  // GATE.checkPlaceholders (issue #463): a check that reads nothing else.
   "gate.send": [
     ["GATE", "status"],
     ["GATE", "triggers"],
+    ["GATE", "checkPlaceholders"],
   ],
   "crm.fields.write": [["CRM", "getContactFields"]],
   "media.fields": [["MEDIA", "getFileFields"]],

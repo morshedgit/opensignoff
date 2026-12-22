@@ -358,6 +358,22 @@ describe("transactional-email: values from the event, through a website hook", (
     refused(await t.tryAct("askList", { id: list }, t.owner), /\{\{event\.link\}\} is not a merge field/);
   });
 
+  test("negative: the one checker's refusals reach the ask (issue #463)", async () => {
+    const trigger = { event: "site-hooks.received", filter: { hook: HOOK } };
+    const ask = async (name: string, e: Record<string, string>, words: RegExp) => {
+      const id = await save("transactional-email.message", name, { trigger, subject: "Hi", text: "Hello", ...e });
+      refused(await t.tryAct("askMessage", { id }, t.owner), words);
+    };
+    await ask("Url in subject", { subject: "Open {{event.link}}" }, /\{\{event\.link\}\} is a web address, so it cannot go in the subject/);
+    await ask("Url as text", { html: "<p>Open {{event.link}}</p>" }, /\{\{event\.link\}\} is a web address; in the html it may stand only as the whole quoted href/);
+    await ask("Svg", { html: '<svg><a href="{{event.link}}">x</a></svg>' }, /svg/i);
+    await ask("Unclosed", { html: '<p>{{event.code}}</p><a href="https://example.com/x" title="x' }, /tag|close/i);
+    await ask("Visitor subject", { subject: "Code {{event.code}}" }, /\{\{event\.code\}\} cannot go in the subject: whoever caused the site-hooks\.received event/);
+    for (const href of ["https://\\/{{event.code}}", "https://&sol;/{{event.code}}", "https://&Tab;/{{event.code}}", "javascript://x/{{event.code}}"]) {
+      await ask(`Prefix ${href}`, { html: `<a href="${href}">open</a>` }, /\{\{event\.code\}\} is text, so it cannot be a link's or an image's address/);
+    }
+  });
+
   test("the card lists the event values the message uses", async () => {
     const approvalId = await approveItem("askMessage", item);
     const res = await fetch(new URL(`/api/approvals/${approvalId}/samples`, t.k.url), { headers: { cookie: t.owner.cookie } });
@@ -450,6 +466,20 @@ describe("transactional-email: values from the event, through a website hook", (
     const row = await rowFor(long, una, "Held");
     assert.match(row.why, /the subject is longer than 200 characters/);
     await t.until("Una's download email", async () => (await mailTo(una)).some((m) => m.message.subject === "Your download, there"));
+  });
+  test("last, as it fires on every later call of the hook: the event values are filled by the kernel's reading of the html, not the plugin's (issue #463)", async () => {
+    const tricky = await save("transactional-email.message", "Tricky title", {
+      trigger: { event: "site-hooks.received", filter: { hook: HOOK } },
+      subject: "Your tricky page",
+      text: "Page {{event.code|none}}",
+      html: '<p><a title=">" href="https://example.com/p/{{event.code|none}}">page</a></p>',
+    });
+    await approveItem("askMessage", tricky);
+    const kim = `lee${n}@example.com`;
+    const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path: "/link-ready", body: { email: kim, name: "Lee Example", download_url: `https://example.com/d/${n}`, order: "a b/c" } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const m = await t.until("Lee's tricky email", async () => (await mailTo(kim)).find((x) => x.message.subject === "Your tricky page") ?? null);
+    assert.ok(m.html.includes('href="https://example.com/p/a%20b%2Fc"'), m.html);
   });
 });
 
