@@ -11,6 +11,9 @@ Above both lists are two counts for the plugin as a whole: transactional emails 
 
 A triggered email goes once each time its trigger fires for a person: each tag added, form sent or hook call sends its own email, and the same event delivered twice sends one. An email to a list goes to each person once. A person whose message needs a detail they do not have (say `{{link}}` with no fallback) is held, not sent a blank; the message's People list says why, and the next trigger (or Send now) tries again once the detail is set. The samples on the approval card and on each message show it as a few real people get it, each with their own details.
 
+## One checker (1.5)
+Asking for approval checks the message with opensignoff's own placeholder checker (`GATE.checkPlaceholders`, the one it uses for its own emails), so the rules below are the core's: a merge field must be one of those above or a value the trigger's event declares; a web address value goes only as the whole quoted `href` of `<a>` or `<area>` or `src` of `<img>`, or in the text part; a value from the event may follow a fixed address in one (`https://example.com/p/{{event.code}}`, encoded); for an event a visitor can cause, a subject uses only a value the emitting plugin makes itself; and an HTML part that holds an event value must be one a browser reads one way (every tag and quoted value closed, no `<svg>` or `<math>`).
+
 ## Where it shows (1.4)
 Both kinds are under Operations: the emails sent and held show above each list (the plugin's totals), and each message opens on the email as people get it, which the approval card shows too. The plugin's own screen (Plugins, Installed, Transactional Email) has no pages: there is nothing to set up there.
 

@@ -10,11 +10,13 @@
 //   become the active users' sign-in addresses when each email goes. Never
 //   an address from the event, the contact or the plugin.
 // - What: plain text only. Placeholders take values from the event that
-//   fired it ({{event.<path>}}) and its contact ({{contact.name}},
-//   {{contact.email}}, {{contact.phone}}). Every value is data: hidden and
+//   fired it ({{event.<path>}}) and its contact ({{name}}, {{first_name}},
+//   {{email}}, {{phone}}; {{contact.name}} and the like are the same, issue
+//   #463, placeholders.ts). Every value is data: hidden and
 //   control characters are removed, a value is cut to VALUE_MAX characters,
 //   and the subject is one line (any line break becomes a space).
 import { HIDDEN_CLASS, hasHidden } from "./hidden.ts";
+import { fillPlaceholders, knownPlaceholderWords, placeholderNames, quietBraces, unknownPlaceholders, type PlaceholderSources } from "./placeholders.ts";
 
 export const TEAM_ROLES = ["owner", "marketer", "staff"] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
@@ -46,7 +48,7 @@ export function eventMayCarryVisitorText(type: string): boolean {
 }
 // Whether a template fills in any field of the event.
 export function usesEventFields(t: InternalTemplate): boolean {
-  return [t.subject, t.text].some((s) => [...s.matchAll(INTERNAL_PLACEHOLDER)].some((m) => m[1].startsWith("event.")));
+  return [t.subject, t.text].some((s) => placeholderNames(s, INTERNAL_SOURCES).some((n) => n.startsWith("event.")));
 }
 export const INTERNAL_SUBJECT_MAX = 200;
 export const INTERNAL_TEXT_MAX = 10_000;
@@ -56,14 +58,12 @@ export const VALUE_MAX = 1_000;
 // A plain address: the shape the email channel's sender setting takes.
 const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
-// {{event.<path>}} (one to three property names into the event's payload),
-// {{contact.name}}, {{contact.email}} or {{contact.phone}}, each with an
-// optional fallback ({{contact.name|someone}}).
-export const INTERNAL_PLACEHOLDER = /\{\{\s*(event(?:\.[A-Za-z_][A-Za-z0-9_-]{0,63}){1,3}|contact\.(?:name|email|phone))\s*(?:\|([^{}|\r\n]{0,40}))?\}\}/g;
-
-// Issue #477: the footer's business name and address, which the email
-// channel fills in the text (contract/v0/footer.ts).
-const BUSINESS_PLACEHOLDER = /\{\{\s*business\.(?:name|address)\s*\}\}/g;
+// Issue #463: the placeholders a notice may use (placeholders.ts): its
+// contact, a path of one to three property names into the event's payload
+// ({{event.answers.message}}), each with an optional fallback
+// ({{name|someone}}); and, in the text, the footer's {{business.name}} and
+// {{business.address}} (issue #477), which the email channel fills.
+export const INTERNAL_SOURCES: PlaceholderSources = { contact: true, event: "path", business: true };
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -102,8 +102,8 @@ export function templateProblem(subject: unknown, text: unknown): string | null 
   // ({{business.name}}, {{business.address}}); a notice to the team carries
   // no unsubscribe link.
   if (/\{\{\s*unsubscribe_url\s*\}\}/.test(`${subject}${text}`)) return "{{unsubscribe_url}} is for marketing email only; an email to your team carries no unsubscribe link";
-  for (const [part, t] of [["subject", subject], ["text", text.replace(BUSINESS_PLACEHOLDER, "")]] as const) {
-    if (t.replace(INTERNAL_PLACEHOLDER, "").includes("{{")) return `the ${part} has a placeholder opensignoff does not know: use {{event.<name>}} (up to three names, such as {{event.answers.message}}), {{contact.name}}, {{contact.email}} or {{contact.phone}}, each with an optional fallback such as {{contact.name|someone}}${part === "text" ? "; and {{business.name}} or {{business.address}} for the business in its footer" : ""}`;
+  for (const [part, t] of [["subject", subject], ["text", text]] as const) {
+    if (unknownPlaceholders(part, t, INTERNAL_SOURCES).length) return `the ${part} has a placeholder opensignoff does not know: ${knownPlaceholderWords(part, INTERNAL_SOURCES)}`;
   }
   return null;
 }
@@ -141,11 +141,11 @@ function at(payload: unknown, path: string[]): unknown {
 // always there).
 export function renderInternal(t: InternalTemplate, payload: unknown, contact: { name: string | null; email: string | null; phone: string | null } | null, visitor = false): InternalTemplate {
   const fill = (s: string, oneLine: boolean) =>
-    s.replace(INTERNAL_PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
-      const v = which.startsWith("contact.") ? (contact ? contact[which.slice(8) as "name" | "email" | "phone"] : null) : at(payload, which.split(".").slice(1));
+    fillPlaceholders(s, INTERNAL_SOURCES, (which, fallback) => {
+      const v = which.startsWith("event.") ? at(payload, which.split(".").slice(1)) : !contact ? null : which === "first_name" ? (contact.name?.trim().split(/\s+/)[0] ?? null) : contact[which as "name" | "email" | "phone"];
       // Issue #477: a value never reads as a placeholder afterwards (the
       // email channel fills {{business.name}} and {{business.address}}).
-      return (asText(v, oneLine) || asText(fallback ?? "", oneLine)).replace(/^\{/, " {").replace(/\{(?=\{|$)/g, "{ ");
+      return quietBraces(asText(v, oneLine) || asText(fallback ?? "", oneLine), false);
     });
   const subject = fill(t.subject, true).replace(/\s+/g, " ").trim().slice(0, INTERNAL_SUBJECT_MAX).trim();
   const text = fill(t.text, false).slice(0, INTERNAL_TEXT_MAX);

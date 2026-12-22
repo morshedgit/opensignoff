@@ -31,6 +31,7 @@ import { normalizeEmail } from "./identity.ts";
 import { allow, checkEmitPayload, consentCallAllowed, type StubProps } from "./stubs.ts";
 import { NO_ADDRESS, PLUGIN_NO_LIFT, pluginConsentInput } from "./consent-input.ts";
 import { sleepFromProblem } from "./time.ts";
+import { checkPlaceholders, placeholderCheckOf } from "../../contract/v0/placeholders.ts";
 import type { PluginSupervisor } from "./supervisor.ts";
 
 export const PREVIEW_TTL_MS = 60 * 60 * 1000;
@@ -280,6 +281,12 @@ export function previewOp(sql: SqlStorage, plugin: string, binding: string, meth
       // A preview has no catalogue: nothing is installed in it.
       case "GATE.triggers":
         return [];
+      // Issue #463: the same check, against that empty catalogue.
+      case "GATE.checkPlaceholders": {
+        const req = placeholderCheckOf(args[0]);
+        if (typeof req === "string") throw new Error(`GATE.checkPlaceholders: ${req}`);
+        return checkPlaceholders(req, null, false);
+      }
       case "GATE.unpublish":
         return false;
       // Issue #350: nothing in a preview is approved, so no link is made.
@@ -475,6 +482,9 @@ export class PreviewGateStub extends PreviewStub {
   }
   triggers() {
     return this.op("GATE", "triggers", []);
+  }
+  checkPlaceholders(request: unknown) {
+    return this.op("GATE", "checkPlaceholders", [request]);
   }
   publish(request: unknown) {
     return this.op("GATE", "publish", [request]);

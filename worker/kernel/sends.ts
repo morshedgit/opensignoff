@@ -29,9 +29,9 @@
 // link tracking on (issue #309, engagement.ts), its links then go through
 // the kernel's click redirect; with open tracking on (issue #335), the HTML
 // part gets the kernel's open image.
-import { emailProblems, eventOwnValues, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
+import { emailProblems, eventOwnValues, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, FLOW_SOURCES, listUses, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
 import { isWebAddress, type EventValueType } from "../../contract/v0/event-data.ts";
-import { FOOTER_PLACEHOLDER } from "../../contract/v0/footer.ts";
+import { FOOTER_PLACEHOLDER, placeholderNames } from "../../contract/v0/placeholders.ts";
 import { cleanText, declaredList, httpsAddress, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
@@ -1181,7 +1181,7 @@ export async function sendFlowStep(env: KernelEnv, run: FlowRunRef, email: FlowE
   if (refused) return { status: "skipped", reason: `Not sent: ${refused}.` };
   const fieldRefs = new Set<string>();
   for (const t of [email.subject, email.html, email.text]) {
-    for (const m of t.matchAll(PLACEHOLDER)) if (m[1]?.startsWith("field.")) fieldRefs.add(m[1].slice(6));
+    for (const n of placeholderNames(t, FLOW_SOURCES)) if (n.startsWith("field.")) fieldRefs.add(n.slice(6));
   }
   const fields: Record<string, string | number | boolean> = {};
   if (fieldRefs.size > 0) {

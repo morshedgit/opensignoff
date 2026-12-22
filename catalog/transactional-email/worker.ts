@@ -118,18 +118,6 @@ function eventNames(e: Email): { name: string; address: boolean; tag: boolean }[
 }
 
 // --- merge fields ------------------------------------------------------------
-// The merge fields an email uses that no person can have. An event value is
-// a merge field only for a triggered email; the ask checks its name.
-function unknownFields(e: Email, triggered: boolean): string[] {
-  const out = new Set<string>();
-  for (const s of [e.subject, e.html, e.text]) {
-    for (const m of s.matchAll(MERGE)) {
-      if (m[1].startsWith(EVENT_PREFIX) && triggered) continue;
-      if (!FIELDS.includes(m[1])) out.add(m[1]);
-    }
-  }
-  return [...out];
-}
 // Fills in one text; `missing` collects fields used with no value and no
 // fallback. In HTML, an event value at the start of a link's address must be
 // a web address (else it is missing), and one inside an address is encoded.
@@ -241,13 +229,6 @@ async function allOf(ctx: Ctx, kind: string): Promise<StoredThing[]> {
 async function itemOf(ctx: Ctx, id: string): Promise<StoredThing | null> {
   return (await ctx.env.STORE.get(TRIGGERED, id)) ?? (await ctx.env.STORE.get(LISTED, id));
 }
-function checkEmail(t: StoredThing) {
-  const e = emailOf(t);
-  if (!e.subject.trim() || !e.text.trim()) throw new Error("Write a subject and a message first.");
-  const triggered = t.kind === TRIGGERED;
-  const bad = unknownFields(e, triggered);
-  if (bad.length) throw new Error(`${bad.map((f) => `{{${f}}}`).join(", ")} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}. Use ${FIELDS.map((f) => `{{${f}}}`).join(", ")}${triggered ? ", or {{event.<name>}} for a value the trigger's event carries" : ""}.`);
-}
 const typeWords: Record<EventValueType, string> = { text: "text", url: "a web address", number: "a number" };
 // The values the trigger's event declares, as GATE.triggers() gives them, or
 // null when the catalogue does not list the event for this plugin (the ask
@@ -257,18 +238,38 @@ async function declaredValues(ctx: Ctx, event: string): Promise<Record<string, E
   if (!row) return undefined;
   return row.data ? { ...row.data } : null;
 }
-// The ask's check of the event values a triggered email uses: each must be
-// one the event declares, and a link's or an image's address a web address.
-function checkEventValues(e: Email, event: string, declared: Record<string, EventValueType> | null) {
-  const used = eventNames(e);
-  if (!used.length) return;
-  if (!declared) throw new Error(`${used.map((u) => `{{event.${u.name}}}`).join(", ")}: the event ${event} carries no values, so nothing can fill ${used.length === 1 ? "it" : "them"} in.`);
-  const offered = Object.entries(declared).filter(([n]) => n !== "*").map(([n, ty]) => `{{event.${n}}} (${typeWords[ty]})`);
-  for (const u of used) {
-    const ty = declared[u.name] ?? declared["*"];
-    if (!ty) throw new Error(`{{event.${u.name}}} is not a value the event ${event} carries.${offered.length ? ` It carries ${offered.join(", ")}.` : ""}`);
-    if (u.tag) throw new Error(`{{event.${u.name}}} is inside an HTML tag other than a quoted href or src, or inside a style or script, where a value could change what the tag does. Put it in the text, or in a quoted href or src.`);
-    if (u.address && ty !== "url") throw new Error(`{{event.${u.name}}} is ${typeWords[ty]}, so it cannot be a link's or an image's address, or choose its host: only a web address value can. After a fixed address such as https://example.com/ it may follow.`);
+// The ask's check (1.5, issue 463): the kernel's one placeholder checker
+// (GATE.checkPlaceholders), with the merge fields this plugin fills and, for
+// a triggered email, the trigger's event; refused in this plugin's words.
+// Each name must be a merge field or a value the event declares, a link's or
+// an image's address only a web address value (after a fixed address such
+// as https://example.com/ any value, URL-encoded), and nothing else in a tag.
+async function checkEmail(ctx: Ctx, t: StoredThing, event?: string) {
+  const e = emailOf(t);
+  if (!e.subject.trim() || !e.text.trim()) throw new Error("Write a subject and a message first.");
+  const triggered = t.kind === TRIGGERED;
+  const problems = await ctx.env.GATE.checkPlaceholders({ ...e, names: FIELDS, purpose: "transactional", ...(triggered && event ? { event } : {}) });
+  const bad = [...new Set(problems.filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
+  if (bad.length) throw new Error(`${bad.join(", ")} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}. Use ${FIELDS.map((f) => `{{${f}}}`).join(", ")}${triggered ? ", or {{event.<name>}} for a value the trigger's event carries" : ""}.`);
+  const none = [...new Set(problems.filter((p) => p.code === "event.none").map((p) => p.placeholder))];
+  if (none.length) throw new Error(`${none.join(", ")}: the event ${event} carries no values, so nothing can fill ${none.length === 1 ? "it" : "them"} in.`);
+  // The event's own values, for the words (as GATE.triggers() gives them).
+  const declared = problems.some((p) => p.code === "event.undeclared" || p.code === "event.address") && event ? await declaredValues(ctx, event) : null;
+  const typeOfName = (ph: string) => declared?.[ph.slice(8, -2)] ?? declared?.["*"];
+  for (const p of problems) {
+    const ph = p.placeholder ?? "";
+    // The ask refuses a trigger the catalogue does not list for this plugin.
+    if (p.code === "event.unknown") continue;
+    if (p.code === "event.undeclared") {
+      const offered = Object.entries(declared ?? {}).filter(([n]) => n !== "*").map(([n, ty]) => `{{event.${n}}} (${typeWords[ty]})`);
+      throw new Error(`${ph} is not a value the event ${event} carries.${offered.length ? ` It carries ${offered.join(", ")}.` : ""}`);
+    }
+    if (p.code === "place" && ph.startsWith("{{event.")) throw new Error(`${ph} is inside an HTML tag other than a quoted href or src, or inside a style or script, where a value could change what the tag does. Put it in the text, or in a quoted href or src.`);
+    if (p.code === "event.address") {
+      const ty = typeOfName(ph);
+      throw new Error(`${ph} is ${ty ? typeWords[ty] : "not a web address"}, so it cannot be a link's or an image's address, or choose its host: only a web address value can. After a fixed address such as https://example.com/ it may follow.`);
+    }
+    throw new Error(`${p.message.charAt(0).toUpperCase()}${p.message.slice(1)}.`);
   }
 }
 function stateWords(state: string): string {
@@ -461,20 +462,17 @@ export default {
     async askMessage(input: { id: string }, ctx: Ctx) {
       const t = await ctx.env.STORE.get(TRIGGERED, input.id);
       if (!t) throw new Error("No triggered email has that id.");
-      checkEmail(t);
       const trig = plain(t.data.trigger) as { event?: unknown } | null;
-      if (!trig || typeof trig !== "object" || typeof trig.event !== "string") throw new Error('Say when it goes first, for example {"event": "crm.contact.tagged", "filter": "booked"}.');
-      if (eventNames(emailOf(t)).length) {
-        const declared = await declaredValues(ctx, trig.event);
-        if (declared !== undefined) checkEventValues(emailOf(t), trig.event, declared);
-      }
+      const event = trig && typeof trig === "object" && typeof trig.event === "string" ? trig.event : undefined;
+      await checkEmail(ctx, t, event);
+      if (!event) throw new Error('Say when it goes first, for example {"event": "crm.contact.tagged", "filter": "booked"}.');
       const ticket = await ctx.env.GATE.ask({ item: t.id });
       return { message: "Asked for approval. Once an Owner or a Marketer approves it, each person it fires for gets it, once each time it fires.", approvalId: ticket.approvalId };
     },
     async askList(input: { id: string }, ctx: Ctx) {
       const t = await ctx.env.STORE.get(LISTED, input.id);
       if (!t) throw new Error("No email to a list has that id.");
-      checkEmail(t);
+      await checkEmail(ctx, t);
       const aud = plain(t.data.audience);
       if (!aud || (Array.isArray(aud) && aud.length === 0)) throw new Error('Say who gets it first: a list of contact ids, or a search such as {"tags": ["booked"]}.');
       const ticket = await ctx.env.GATE.ask({ item: t.id });
@@ -558,9 +556,16 @@ export default {
         }<pre>${esc(r.email.text)}</pre></section>`;
       });
       const first = render(e, people[0].p, ev).email;
-      const bad = unknownFields(e, t.kind === TRIGGERED);
+      const trigEvent = t.kind === TRIGGERED ? (plain(t.data.trigger) as { event?: unknown } | null)?.event : undefined;
+      let bad: string[] = [];
+      try {
+        const problems = await ctx.env.GATE.checkPlaceholders({ ...e, names: FIELDS, purpose: "transactional", ...(typeof trigEvent === "string" ? { event: trigEvent } : {}) });
+        bad = [...new Set(problems.filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
+      } catch {
+        // The card shows the email without the check.
+      }
       const head = `<h2>${esc(t.name || "Transactional email")}</h2><p class="tx-note">${esc(NOTE)}</p><p class="tx-m">${esc(state[0].toUpperCase() + state.slice(1))}. From ${esc(str(t.data.sender) || "the default sender")}.</p>${usesLine}${
-        bad.length ? `<p class="tx-held">${esc(bad.map((f) => `{{${f}}}`).join(", "))} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}.</p>` : ""
+        bad.length ? `<p class="tx-held">${esc(bad.join(", "))} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}.</p>` : ""
       }`;
       // The chrome goes just inside the email's own body, as the campaigns plugin does.
       const bar = view(head + blocks.join("") + `<section class="tx-p"><h3>The email as ${esc(people[0].label)} sees it</h3></section>`).html;

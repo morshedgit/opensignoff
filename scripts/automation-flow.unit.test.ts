@@ -158,7 +158,11 @@ describe("the flow checks", () => {
 
   test("negative: unknown placeholders, a flow with no email, unknown keys and a bad wait", () => {
     const f = structuredClone(FROZEN) as any;
+    // Issue #463: {{contact.email}} is {{email}} (one grammar); an unknown
+    // name still is not.
     f.steps[0].send.text = "Hi {{contact.email}}";
+    assert.deepEqual(flowProblems(f, { frozen: true }), []);
+    f.steps[0].send.text = "Hi {{contact.age}}";
     assert.match(flowProblems(f, { frozen: true }).map((p) => `${p.path}: ${p.message}`).join("\n"), /placeholders may be \{\{name\}\}, \{\{first_name\}\}/);
     assert.match(codes({ steps: [{ id: "a", wait: "1 day", next: "b" }, { id: "b", end: true }] }).join("\n"), /sends at least one email/);
     const g = structuredClone(EXAMPLE) as any;
