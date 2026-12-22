@@ -679,6 +679,21 @@ export default {
     assert.match(r.error!, /does not hold crm\.contacts\.read/);
   });
 
+  test("GATE.checkPlaceholders checks a plugin's own email against the catalogue it may use now (issue #463)", async () => {
+    type Problem = { code: string; placeholder?: string };
+    const codes = (ps: Problem[]) => ps.map((p) => `${p.code} ${p.placeholder ?? ""}`.trim());
+    // The event carries no values; a name the plugin does not fill is unknown.
+    const seen = (await stubOk(ANY, "GATE", "checkPlaceholders", [{ subject: "Hi {{first_name}}", text: "{{event.room}} {{coupon}}", names: ["first_name"], event: SEEN }])) as Problem[];
+    assert.deepEqual(codes(seen), ["unknown {{coupon}}", "event.none {{event.room}}"]);
+    // A plugin that may not read the event may not name it.
+    const blind = (await stubOk(BLIND, "GATE", "checkPlaceholders", [{ subject: "Hi", text: "{{event.room}}", event: SEEN }])) as Problem[];
+    assert.deepEqual(codes(blind), ["event.unknown {{event.room}}"]);
+    assert.deepEqual(await stubOk(ANY, "GATE", "checkPlaceholders", [{ subject: "Hi {{first_name|there}}", html: '<p><a href="{{unsubscribe_url}}">stop</a></p>', names: ["first_name"], purpose: "marketing" }]), []);
+    const bad = await stub(ANY, "GATE", "checkPlaceholders", [{ subject: "Hi", to: "x@example.com" }]);
+    assert.equal(bad.ok, false);
+    assert.match(bad.error!, /unexpected "to"/);
+  });
+
   test("an item names an event its plugin never listed; one outside the catalogue is refused at the ask", async () => {
     const none = await save(ANY, "nowhere", { event: "nobody-here.thing", filter: "*" });
     const r = await stub(ANY, "GATE", "ask", [{ item: none.id }]);

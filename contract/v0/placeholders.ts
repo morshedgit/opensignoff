@@ -673,7 +673,8 @@ export function placeholderCheckOf(v: unknown): CheckRequest | string {
   if (typeof r.subject !== "string") return shape;
   const names = r.names ?? [];
   if (!Array.isArray(names) || names.length > CHECK_NAMES_MAX || names.some((n) => typeof n !== "string" || !OWN_NAME.test(n))) return `names is a list of up to ${CHECK_NAMES_MAX} plain names: a lowercase letter, then lowercase letters, digits or _, at most 40`;
-  if (r.event !== undefined && (typeof r.event !== "string" || !/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_]*)+$/.test(r.event) || r.event.length > 100)) return "event is a dotted event name such as site-hooks.received";
+  // Any text: an event the catalogue does not list is event.unknown.
+  if (r.event !== undefined && (typeof r.event !== "string" || r.event === "" || r.event.length > 200)) return "event is the name of an event, such as site-hooks.received";
   if (r.purpose !== undefined && r.purpose !== "marketing" && r.purpose !== "transactional") return 'purpose is "marketing" or "transactional"';
   return { subject: r.subject, html: (r.html as string | undefined) ?? "", text: (r.text as string | undefined) ?? "", names: [...new Set(names as string[])], event: (r.event as string | undefined) ?? null, purpose: (r.purpose as "marketing" | "transactional" | undefined) ?? "transactional" };
 }

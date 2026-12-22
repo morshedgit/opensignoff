@@ -27,6 +27,13 @@
 // host name in it is left out, and a subject takes them only when they look
 // like a name, and an event's value only when it holds no web address (else
 // its fallback, or nothing).
+// 1.5 (issue 463): the ask checks the message with the kernel's one
+// placeholder checker (GATE.checkPlaceholders, checkEmail below) instead of
+// a copy: for an event a visitor can cause, a subject takes only a value the
+// emitting plugin makes itself, a web address value never goes in a subject
+// or the HTML's text, a value only in text or a quoted href of <a> or <area>
+// or src of <img>, and a fallback is at most 40 characters. The render
+// (hold on a missing value, the HTML made from the text) stays here.
 import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger, EventValueType } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "crm.fields.write" | "forms.read" | "events.subscribe";
