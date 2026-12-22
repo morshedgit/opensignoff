@@ -55,6 +55,7 @@ import { h, hOn, type Child, type FormValues, type VNode, previewFrame } from ".
 import { hiddenChars, reveal } from "./visible.ts";
 import { usedByChanges } from "./uses-words.ts";
 import { bundleIcon } from "../../contract/v0/icon.ts";
+import { footerText, type FooterOptions } from "../../contract/v0/footer.ts";
 import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, listSections, OWN_VALUES_TRUST, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 
@@ -1352,7 +1353,7 @@ function listsView(approvalId: string, flow: FrozenFlowSteps, lists: unknown, pr
   );
 }
 
-function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown, events?: unknown, event?: string, ownValues?: unknown): VNode {
+function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, listsPreview?: unknown, events?: unknown, event?: string, ownValues?: unknown, footer?: FooterOptions): VNode {
   return h(
     "div",
     { class: "flow", id: `flow-${approvalId}` },
@@ -1377,7 +1378,7 @@ function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, li
                   { class: "flow-email" },
                   h("p", { class: "flow-subject" }, h("strong", {}, "Subject: "), one(s.send.subject)),
                   h("figure", { class: "frame-box" }, h("figcaption", {}, "Email preview"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/flow/${encodeURIComponent(s.id)}`, `The email at step ${one(s.id)}`, "email-frame")),
-                  plainTextFold(approvalId, s.id, s.send.text, s.send.html),
+                  plainTextFold(approvalId, s.id, s.send.text, s.send.html, footer),
                 )
               : null,
           ),
@@ -1398,14 +1399,16 @@ function flowView(approvalId: string, flow: FrozenFlowSteps, lists?: unknown, li
 // and opens by itself when a person should read it: it holds hidden
 // characters, or it says something the HTML does not. It fails open: an
 // email whose HTML is not text opens too.
-function plainTextFold(approvalId: string, step: string, text: string, html: unknown): VNode {
+// Issue #477: shown with the footer as it goes out (`footer`: the business
+// the ticket froze, the personal link as its stand-in); compared as written.
+function plainTextFold(approvalId: string, step: string, text: string, html: unknown, footer?: FooterOptions): VNode {
   const hidden = hiddenChars(text).length > 0;
   const differs = typeof html !== "string" || textDiffersFromHtml(text, html);
   return h(
     "details",
     { class: "fold", id: `flow-text-${approvalId}-${step}`, open: hidden || differs },
     h("summary", {}, "Plain-text version", hidden ? " (it has hidden characters)" : differs ? " (it differs from the email above)" : ""),
-    pre(text),
+    pre(footer ? footerText(text, footer) : text),
   );
 }
 
@@ -1591,7 +1594,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     p.samples
       ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
       : null,
-    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined, flow.ownValues) : null,
+    flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined, flow.ownValues, isObj(p.business) && isStr(p.business.name) && isStr(p.business.address) ? { business: { name: p.business.name, address: p.business.address }, marketing: p.purpose === "marketing", link: "standin" } : undefined) : null,
     filesView(approvalId, p.files),
   );
   const warnings = h(
@@ -1629,7 +1632,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     fold(
       "content",
       fields.length ? `Content (${count(fields.length, "field")})` : "Content",
-      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, added by opensignoff. If they change, nothing more is sent.`) : null,
+      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)})${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}, placed by the email where it uses {{business.name}}, {{business.address}}${p.purpose === "marketing" ? " and {{unsubscribe}}" : ""}, and added at the end by opensignoff where it does not. If they change, nothing more is sent.`) : null,
       fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
     ),
   );
@@ -1743,7 +1746,7 @@ export function internalItemParts(approvalId: string, p: InternalItemPayload, fo
     fold(
       "content",
       fields.length ? `Content (${count(fields.length, "field")})` : "Content",
-      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)}), added by opensignoff. If they change, nothing more is sent.`) : null,
+      isObj(p.business) ? h("p", {}, `Footer: your business name and address (${one(p.business.name)}, ${one(p.business.address)}), placed by the text where it uses {{business.name}} and {{business.address}}, and added at the end by opensignoff where it does not. If they change, nothing more is sent.`) : null,
       fields.length ? byPlugin("the item's name and the fields below", h("dl", { class: "meta" }, h("dt", {}, isObj(p.item) ? one(p.item.kindTitle) : "Item"), h("dd", {}, isObj(p.item) ? one(p.item.name) : ""), fields.map((f) => [h("dt", {}, one(f.title)), h("dd", {}, pre(typeof f.value === "string" ? f.value : JSON.stringify(f.value ?? null, null, 2)))]))) : null,
     ),
   ];

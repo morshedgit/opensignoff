@@ -31,6 +31,7 @@
 // part gets the kernel's open image.
 import { emailProblems, eventOwnValues, eventUses, eventValueProblems, eventValueTypes, FLOW_FROZEN_MAX_BYTES, type ItemPlace, flowLimits, flowProblems, flowTexts, listUses, PLACEHOLDER, renderFlowEmail, type EventValues, type Flow, type FlowEmail, type FrozenFlowSteps, type ListItem } from "../../contract/v0/flow.ts";
 import { isWebAddress, type EventValueType } from "../../contract/v0/event-data.ts";
+import { FOOTER_PLACEHOLDER } from "../../contract/v0/footer.ts";
 import { cleanText, declaredList, httpsAddress, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
 import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
@@ -343,6 +344,15 @@ export async function askItem(env: KernelEnv, plugin: string | null, input: unkn
       }
       const copy = { subject: t.data.subject, html: t.data.html, text: t.data.text };
       const wrong = emailProblems(copy, `/steps/${i}/send (template ${s.send.template})`);
+      // Issue #477: {{unsubscribe}} only in a marketing flow.
+      if ((ap.purpose ?? "marketing") !== "marketing") {
+        for (const k of ["html", "text"] as const) {
+          const v: unknown = copy[k];
+          if (typeof v === "string" && [...v.matchAll(FOOTER_PLACEHOLDER)].some((x) => x[1] === "unsubscribe")) {
+            wrong.push({ path: `/steps/${i}/send (template ${s.send.template})/${k}`, message: "{{unsubscribe}} is for marketing email only; this flow is transactional, so its emails carry no unsubscribe link" });
+          }
+        }
+      }
       if (wrong.length) missing.push(...wrong);
       else copies.set(s.send.template, copy as FlowEmail);
     }

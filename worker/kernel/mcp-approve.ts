@@ -214,6 +214,8 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       lines.push(linkTrackingText(p.trackClicks === true, p.purpose, p.trackTransactional));
       lines.push(openTrackingText(p.trackOpens === true, p.purpose, p.trackTransactional));
       lines.push(flow ? "The plugin wrote these emails; opensignoff sends each exactly as shown, with {{name}} and {{first_name}} filled from the contact, and checks consent and the suppression list before each." : "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
+      // Issue #477: where the footer goes.
+      if (p.business && typeof p.business === "object") lines.push(`Footer: the business name and address${p.purpose === "marketing" ? " and an unsubscribe link made for each person" : ""}; an email places them with {{business.name}}, {{business.address}}${p.purpose === "marketing" ? " and {{unsubscribe}}" : ""}, and opensignoff adds at the end what it does not place.`);
       lines.push("The approval stays active until withdrawn; it does not expire.");
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);

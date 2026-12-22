@@ -18,6 +18,10 @@
 //    approved was sent or skipped ("Sent to X, skipped Y").
 //  - One plugin call may make 500 kernel calls (docs/loader.md); every loop
 //    of kernel calls in one action stays under MAX_CALLS_LOOP (issue 428).
+//  - 5.9 (issue #477): a template may place the email footer itself
+//    ({{business.name}}, {{business.address}}, {{unsubscribe}}, as the
+//    templates plugin's footer does); they go to the kernel as written, and
+//    it fills them for each person.
 //  - A contact's name may be what a visitor typed: a name with a web address
 //    or a host name in it is left out, and a subject takes a merged value
 //    only when it looks like a name (issue 428).
@@ -64,9 +68,11 @@ type Email = { subject: string; html: string; text: string };
 type Person = Record<string, string>;
 
 // `subject`: a value that does not look like a name gives way to its
-// fallback, or to nothing.
+// fallback, or to nothing. {{unsubscribe}} is the kernel's (issue #477): it
+// stays as written, and the kernel puts each person's own link there.
 function merge(s: string, v: Person, html: boolean, subject = false): string {
-  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (_m, k: string, fb?: string) => {
+  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (m, k: string, fb?: string) => {
+    if (k === "unsubscribe" && fb === undefined) return m;
     const fallback = (fb ?? "").trim();
     const val = (subject && v[k] && !nameLike(v[k]) ? "" : v[k]) || fallback;
     return html ? esc(val) : val;

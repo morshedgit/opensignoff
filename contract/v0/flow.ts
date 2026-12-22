@@ -60,6 +60,7 @@
 // itemPlaces, as list items are), or the plain-text part.
 import { EVENT_VALUE_NAME, isWebAddress, type EventDataDecl, type EventValueType } from "./event-data.ts";
 import { eventMayCarryVisitorText } from "./internal.ts";
+import { FOOTER_PLACEHOLDER, footerPlaceProblems } from "./footer.ts";
 
 export const FLOW_STEPS_MAX = 50;
 export const FLOW_LOOP_MAX = 10;
@@ -178,12 +179,15 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
     }
     if (k === "html") for (const p of itemPlaces(t).filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{item.${p.field}}} is ${p.why}; a list's value may go only in text, or as the whole quoted value of an href or src attribute`);
     for (const p of events.filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{event.${p.field}}} is ${p.why}; an event's value may go only in text, or as the whole quoted value of an href or src attribute`);
-    if (rest.replace(PLACEHOLDER, "").includes("{{")) {
+    // Issue #477: the footer placeholders, which the email channel fills;
+    // the ask checks {{unsubscribe}} against the purpose.
+    if (k !== "subject") for (const m of footerPlaceProblems(k, t, true)) bad(`${at}/${k}`, m);
+    if ((k === "subject" ? rest : rest.replace(FOOTER_PLACEHOLDER, "")).replace(PLACEHOLDER, "").includes("{{")) {
       bad(
         `${at}/${k}`,
         k === "subject"
           ? "placeholders in a subject may be {{name}}, {{first_name}}, {{email}}, {{phone}}, {{field.<plugin>.<name>}}, or {{event.<name>}} (a value the trigger's event carries), each with an optional fallback such as {{first_name|there}}; list sections go in the html and the text only"
-          : "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, {{field.<plugin>.<name>}}, or {{event.<name>}} (a value the trigger's event carries), each with an optional fallback such as {{first_name|there}}; and {{#list.<plugin>.<name>}} ... {{/list.<plugin>.<name>}} sections, inside which {{item.<field>}} is filled for each item",
+          : "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, {{field.<plugin>.<name>}}, or {{event.<name>}} (a value the trigger's event carries), each with an optional fallback such as {{first_name|there}}; {{#list.<plugin>.<name>}} ... {{/list.<plugin>.<name>}} sections, inside which {{item.<field>}} is filled for each item; and the footer's {{business.name}}, {{business.address}} and {{unsubscribe}}",
       );
     }
   }

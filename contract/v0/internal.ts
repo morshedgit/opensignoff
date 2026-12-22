@@ -61,6 +61,10 @@ const ADDRESS = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@(?=.{1,253}$)[A-Za-z0-9]
 // optional fallback ({{contact.name|someone}}).
 export const INTERNAL_PLACEHOLDER = /\{\{\s*(event(?:\.[A-Za-z_][A-Za-z0-9_-]{0,63}){1,3}|contact\.(?:name|email|phone))\s*(?:\|([^{}|\r\n]{0,40}))?\}\}/g;
 
+// Issue #477: the footer's business name and address, which the email
+// channel fills in the text (contract/v0/footer.ts).
+const BUSINESS_PLACEHOLDER = /\{\{\s*business\.(?:name|address)\s*\}\}/g;
+
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 // The item's team field as frozen, or the problem with it (kernel words).
@@ -94,8 +98,12 @@ export function templateProblem(subject: unknown, text: unknown): string | null 
   if (hasHidden(subject)) return "the subject must be one line with no hidden or control characters";
   if (typeof text !== "string" || text.trim() === "" || text.length > INTERNAL_TEXT_MAX) return `the text must be 1 to ${INTERNAL_TEXT_MAX.toLocaleString("en-US")} characters`;
   if (hasHidden(text.replace(/\r?\n/g, ""))) return "the text may hold line breaks but no other hidden or control characters";
-  for (const [part, t] of [["subject", subject], ["text", text]] as const) {
-    if (t.replace(INTERNAL_PLACEHOLDER, "").includes("{{")) return `the ${part} has a placeholder opensignoff does not know: use {{event.<name>}} (up to three names, such as {{event.answers.message}}), {{contact.name}}, {{contact.email}} or {{contact.phone}}, each with an optional fallback such as {{contact.name|someone}}`;
+  // Issue #477: the text may place the footer's business name and address
+  // ({{business.name}}, {{business.address}}); a notice to the team carries
+  // no unsubscribe link.
+  if (/\{\{\s*unsubscribe\s*\}\}/.test(`${subject}${text}`)) return "{{unsubscribe}} is for marketing email only; an email to your team carries no unsubscribe link";
+  for (const [part, t] of [["subject", subject], ["text", text.replace(BUSINESS_PLACEHOLDER, "")]] as const) {
+    if (t.replace(INTERNAL_PLACEHOLDER, "").includes("{{")) return `the ${part} has a placeholder opensignoff does not know: use {{event.<name>}} (up to three names, such as {{event.answers.message}}), {{contact.name}}, {{contact.email}} or {{contact.phone}}, each with an optional fallback such as {{contact.name|someone}}${part === "text" ? "; and {{business.name}} or {{business.address}} for the business in its footer" : ""}`;
   }
   return null;
 }

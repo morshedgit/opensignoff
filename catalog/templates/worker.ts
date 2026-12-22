@@ -6,11 +6,21 @@
 //   email inside keeps its fixed colours, because mail apps need them.
 // - The designer places images in the HTML; the app shows the email first
 //   and keeps the HTML and plain text under Code.
+// - 4.8 (issue #477): one email footer the user edits (Marketing, Email
+//   footer), first made with the kernel's own wording through its
+//   placeholders {{business.name}}, {{business.address}} and
+//   {{unsubscribe}}. "Use the footer" puts it at the end of a template's
+//   HTML (between two comments) and text (after a "-- " line), so
+//   campaigns and automations send it as part of the template; "Update
+//   every template" puts the edited footer on each template that uses it.
+//   The kernel fills the placeholders when each email goes and adds only
+//   what an email does not place.
 import type { Plugin, PluginContext, StoredThing } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write";
 type Ctx = PluginContext<Scopes>;
 const KIND = "templates.template";
+const FOOTER_KIND = "templates.footer";
 
 // Store values come back wrapped as untrusted text or data.
 function plain(v: unknown): unknown {
@@ -27,9 +37,11 @@ function str(v: unknown): string {
 }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-// Fill {{key}} or {{key|fallback}} from the values given; unknown keys use the fallback.
+// Fill {{key}} or {{key|fallback}} from the values given; unknown keys use
+// the fallback. {{unsubscribe}} is the kernel's and stays as written.
 function merge(s: string, v: Record<string, string>, html: boolean): string {
-  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (_m, k: string, fb?: string) => {
+  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (m, k: string, fb?: string) => {
+    if (k === "unsubscribe" && fb === undefined) return m;
     const val = v[k] || (fb ?? "").trim();
     return html ? esc(val) : val;
   });
@@ -74,6 +86,57 @@ function render(t: StoredThing): { html: string } {
 }
 
 
+
+// --- the footer -------------------------------------------------------------
+// The kernel's own footer wording, through its placeholders: the footer a
+// new workspace starts with.
+const DEFAULT_FOOTER = {
+  html: `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>{{business.name}}<br>{{business.address}}</p><p>You are getting this email because you agreed to hear from {{business.name}}. To stop, <a href="{{unsubscribe}}">unsubscribe</a>.</p></div>`,
+  text: "{{business.name}}\n{{business.address}}\n\nYou are getting this email because you agreed to hear from {{business.name}}. To stop, open {{unsubscribe}}",
+};
+const OPEN = "<!-- templates:footer -->";
+const CLOSE = "<!-- /templates:footer -->";
+// The text footer starts on the usual signature line.
+const SIG = "\n-- \n";
+
+type Footer = { id: string; html: string; text: string };
+
+// The workspace's footer: the first one saved, or the default saved now.
+async function footer(ctx: Ctx): Promise<{ footer: Footer; made: boolean }> {
+  const found = (await ctx.env.STORE.list(FOOTER_KIND, { limit: 1 })).things[0];
+  if (found) return { footer: { id: found.id, html: str(found.data.html), text: str(found.data.text) }, made: false };
+  const saved = await ctx.env.STORE.save(FOOTER_KIND, { name: "Email footer", data: { ...DEFAULT_FOOTER } });
+  return { footer: { id: saved.id, html: DEFAULT_FOOTER.html, text: DEFAULT_FOOTER.text }, made: true };
+}
+
+const usesFooter = (html: string) => html.includes(OPEN);
+
+// The template's HTML and text with the footer at the end, in place of the
+// one it had.
+function withFooter(t: { html: string; text: string }, f: Footer): { html: string; text: string } {
+  let html = t.html;
+  const a = html.indexOf(OPEN);
+  if (a >= 0) {
+    const b = html.indexOf(CLOSE, a);
+    html = html.slice(0, a) + (b >= 0 ? html.slice(b + CLOSE.length) : "");
+  }
+  const block = `${OPEN}${f.html}${CLOSE}`;
+  const at = html.toLowerCase().lastIndexOf("</body>");
+  html = at === -1 ? html + block : html.slice(0, at) + block + html.slice(at);
+  let text = t.text;
+  if (a >= 0) {
+    const s = text.lastIndexOf(SIG);
+    if (s >= 0) text = text.slice(0, s);
+  }
+  const ft = f.text.replace(/^-- \r?\n/, "").trim();
+  text = `${text.trimEnd()}\n${SIG}${ft}`;
+  return { html, text };
+}
+
+async function putFooter(ctx: Ctx, t: StoredThing, f: Footer): Promise<void> {
+  const next = withFooter({ html: str(t.data.html), text: str(t.data.text) }, f);
+  await ctx.env.STORE.save(KIND, { id: t.id, data: { ...next } });
+}
 
 // --- email at a glance (list.card) ------------------------------------------
 // A card can't hold the email itself (no inline styles, only workspace
@@ -171,6 +234,32 @@ export default {
         data: { subject: str(t.data.subject), html: str(t.data.html), text: str(t.data.text), notes: str(t.data.notes) || null },
       });
       return { message: `Made "${str(copy.name)}". Open it to edit.`, id: copy.id };
+    },
+    // Issue #477: the footer at the end of this template.
+    async useFooter(input: { id: string }, ctx: Ctx) {
+      const t = await ctx.env.STORE.get(KIND, input.id);
+      if (!t) throw new Error("No template has that id.");
+      const { footer: f, made } = await footer(ctx);
+      await putFooter(ctx, t, f);
+      return { message: `Added the email footer to "${str(t.name) || "Untitled"}".${made ? " Change its wording or look under Marketing, Email footer, then press Update every template there." : ""}` };
+    },
+    // Issue #477: the footer as edited now, on every template that uses it.
+    async applyFooter(input: { id?: string }, ctx: Ctx) {
+      const f = input.id ? await ctx.env.STORE.get(FOOTER_KIND, input.id) : null;
+      if (input.id && !f) throw new Error("No footer has that id.");
+      const use = f ? { id: f.id, html: str(f.data.html), text: str(f.data.text) } : (await footer(ctx)).footer;
+      let n = 0;
+      let after: string | undefined;
+      do {
+        const page = await ctx.env.STORE.list(KIND, { limit: 100, ...(after ? { after } : {}) });
+        for (const t of page.things) {
+          if (!usesFooter(str(t.data.html))) continue;
+          await putFooter(ctx, t, use);
+          n++;
+        }
+        after = page.next ?? undefined;
+      } while (after && n < 400);
+      return { message: n ? `Updated the footer on ${n} template${n === 1 ? "" : "s"}. A campaign or automation already approved keeps the footer it was approved with.` : "No template uses the footer yet. Open a template and press Use the footer." };
     },
     async getTemplate(input: { templateId: string }, ctx: Ctx) {
       const t = await ctx.env.STORE.get(KIND, input.templateId);

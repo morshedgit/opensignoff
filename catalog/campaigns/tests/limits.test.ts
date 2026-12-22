@@ -185,3 +185,23 @@ describe("campaigns: names a visitor typed (issue #428, F-03)", () => {
     assert.equal(odd.html, "<p>Hi Ann &lt;i&gt;Lee&lt;/i&gt;</p>");
   });
 });
+
+describe("campaigns: the email footer's placeholders reach the kernel as written (issue #477)", () => {
+  test("{{unsubscribe}}, {{business.name}} and {{business.address}} are not merge fields; the others are filled", async () => {
+    const w = await loadCatalogWorker("campaigns");
+    const html = `<p>Hi {{first_name|there}}</p><p>{{business.name}}, {{business.address}}</p><a href="{{unsubscribe}}">Unsubscribe</a>`;
+    const text = "Hi {{first_name|there}}\n{{business.name}}, {{business.address}}\nStop: {{unsubscribe}}";
+    const things = new Map([["c1", { ...campaign("c1", ["ann"]), data: { ...campaign("c1", ["ann"]).data, html, text } }]]);
+    const mails: Mail[] = [];
+    const f = fakes(things, () => ({ state: "active", unsent: mails.length ? [] : ["ann"], sent: mails.length, recipients: 1, from: "" }), (_to, m) => {
+      mails.push(m);
+      return { status: "sent" };
+    });
+    const k = countingCtx("campaigns", f.env);
+    await w.actions.sendCampaign({ id: "c1" }, k.ctx);
+    await w.actions.sendBatch({ id: "c1", handle: "h-1" }, k.ctx);
+    assert.equal(mails.length, 1);
+    assert.equal(mails[0].html, `<p>Hi Ann</p><p>{{business.name}}, {{business.address}}</p><a href="{{unsubscribe}}">Unsubscribe</a>`);
+    assert.equal(mails[0].text, "Hi Ann\n{{business.name}}, {{business.address}}\nStop: {{unsubscribe}}");
+  });
+});

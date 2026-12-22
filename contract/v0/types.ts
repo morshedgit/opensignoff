@@ -387,9 +387,16 @@ export interface ItemSend {
   readonly to: string;
   readonly subject: string;
   // The whole HTML of the email, styles, images and fonts included. The
-  // kernel adds its footer after it.
+  // kernel adds its footer after it. Added since 0.7 (issue #477): the email
+  // may place the footer's parts itself, and the kernel then adds only the
+  // rest: {{business.name}} and {{business.address}} in text (the business
+  // approved, as text), and on marketing email {{unsubscribe}} as the whole
+  // quoted href of an <a> (the personal unsubscribe link). A placeholder
+  // anywhere else, or {{unsubscribe}} on an email that is not marketing, is
+  // left out and does not count as placed (contract/v0/footer.ts).
   readonly html: string;
-  // The plain-text version, for mail apps that show no HTML.
+  // The plain-text version, for mail apps that show no HTML. The same
+  // placeholders, anywhere in it (issue #477).
   readonly text: string;
   // The kind's purpose; when given it must be the same.
   readonly purpose?: MessagePurpose;
