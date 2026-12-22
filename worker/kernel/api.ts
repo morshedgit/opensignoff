@@ -71,6 +71,7 @@ import { limitChanges, SendingInputError, sendingSettings, sentToday, setSending
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
 import { bundleIcon, iconBytes } from "../../contract/v0/icon.ts";
 import { withLists } from "../../contract/v0/flow.ts";
+import { footerHtml } from "../../contract/v0/footer.ts";
 import { oauth2Value } from "./oauth.ts";
 import {
   addProvider,
@@ -1369,7 +1370,8 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
 });
 
 // Issue #307: one email of a flow, its HTML exactly as the ticket froze it
-// (placeholders shown as written), for the card's sealed frame: no script,
+// (placeholders shown as written; the footer's filled, issue #477), for the
+// card's sealed frame: no script,
 // no same origin, as a publish ticket's document.
 async function flowEmailFrame(c: C): Promise<Response> {
   const a = await approvalQueue(c.env).get(c.req.param("id")!);
@@ -1380,7 +1382,10 @@ async function flowEmailFrame(c: C): Promise<Response> {
   // Issue #436: the list sections filled with the items each list gave at
   // the ask; the other placeholders stay as written.
   const preview = Object.fromEntries(Object.entries(req.listsPreview ?? {}).map(([k, v]) => [k, v.items]));
-  return new Response(withLists(s.send.html, preview, true), {
+  // Issue #477: with the footer as it goes out (the business the ticket
+  // froze, the personal link as its stand-in), so the signer sees where the
+  // email places it and what the kernel adds.
+  return new Response(footerHtml(withLists(s.send.html, preview, true), { business: req.business, marketing: req.purpose === "marketing", link: "standin" }), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-content-type-options": "nosniff",

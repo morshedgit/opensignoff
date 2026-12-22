@@ -60,6 +60,7 @@
 // itemPlaces, as list items are), or the plain-text part.
 import { EVENT_VALUE_NAME, isWebAddress, type EventDataDecl, type EventValueType } from "./event-data.ts";
 import { eventMayCarryVisitorText } from "./internal.ts";
+import { FOOTER_PLACEHOLDER, footerPlaceProblems } from "./footer.ts";
 
 export const FLOW_STEPS_MAX = 50;
 export const FLOW_LOOP_MAX = 10;
@@ -178,12 +179,15 @@ export function emailProblems(e: Record<string, unknown>, at: string): FlowProbl
     }
     if (k === "html") for (const p of itemPlaces(t).filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{item.${p.field}}} is ${p.why}; a list's value may go only in text, or as the whole quoted value of an href or src attribute`);
     for (const p of events.filter((x) => x.where === "bad")) bad(`${at}/${k}`, `{{event.${p.field}}} is ${p.why}; an event's value may go only in text, or as the whole quoted value of an href or src attribute`);
-    if (rest.replace(PLACEHOLDER, "").includes("{{")) {
+    // Issue #477: the footer placeholders, which the email channel fills;
+    // the ask checks {{unsubscribe_url}} against the purpose.
+    if (k !== "subject") for (const m of footerPlaceProblems(k, t, true)) bad(`${at}/${k}`, m);
+    if ((k === "subject" ? rest : rest.replace(FOOTER_PLACEHOLDER, "")).replace(PLACEHOLDER, "").includes("{{")) {
       bad(
         `${at}/${k}`,
         k === "subject"
           ? "placeholders in a subject may be {{name}}, {{first_name}}, {{email}}, {{phone}}, {{field.<plugin>.<name>}}, or {{event.<name>}} (a value the trigger's event carries), each with an optional fallback such as {{first_name|there}}; list sections go in the html and the text only"
-          : "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, {{field.<plugin>.<name>}}, or {{event.<name>}} (a value the trigger's event carries), each with an optional fallback such as {{first_name|there}}; and {{#list.<plugin>.<name>}} ... {{/list.<plugin>.<name>}} sections, inside which {{item.<field>}} is filled for each item",
+          : "placeholders may be {{name}}, {{first_name}}, {{email}}, {{phone}}, {{field.<plugin>.<name>}}, or {{event.<name>}} (a value the trigger's event carries), each with an optional fallback such as {{first_name|there}}; {{#list.<plugin>.<name>}} ... {{/list.<plugin>.<name>}} sections, inside which {{item.<field>}} is filled for each item; and the footer's {{business.name}}, {{business.address}} and {{unsubscribe_url}}",
       );
     }
   }
@@ -232,7 +236,8 @@ export function listSections(t: string): (string | ListSection)[] | string {
 // an event's values), its first group the field. An href or src place has
 // `tag`: the element's name and where its start tag begins and ends.
 export type ItemPlace = { field: string; at: number; where: "text" | "href" | "src" | "bad"; why?: string; tag?: { name: string; from: number; to: number } };
-const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
+// Issue #477: <template> too: its content is never shown.
+const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext", "template"]);
 export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlace[] {
   const items = [...html.matchAll(pattern)].map((m) => ({ field: m[1], at: m.index!, end: m.index! + m[0].length }));
   if (!items.length) return [];
@@ -297,7 +302,13 @@ export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlac
       const q = html[k];
       if (q === '"' || q === "'") {
         const close = html.indexOf(q, k + 1);
-        const to = close < 0 ? n : close;
+        // Issue #477: a quote never closed holds no value, whole or not.
+        if (close < 0) {
+          mark(k + 1, n, "bad", "in a quoted value that is never closed");
+          j = n;
+          break;
+        }
+        const to = close;
         const whole = items.find((it) => it.at === k + 1 && it.end === to);
         // href only on a and area, src only on img.
         const linkAttr = (attr === "href" && (name === "a" || name === "area")) || (attr === "src" && name === "img");
@@ -313,13 +324,23 @@ export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlac
             "bad",
             linkAttr ? `in ${attr}, but not as its whole value` : attr === "href" || attr === "src" ? `in ${attr} of <${name}>; only <a href>, <area href> and <img src> may hold one` : `in the attribute ${attr || "(no name)"}; only a whole href or src value may hold one`,
           );
-        j = close < 0 ? n : close + 1;
+        j = close + 1;
       } else {
         const a2 = k;
         while (k < n && !/[\s>]/.test(html[k])) k++;
         mark(a2, k, "bad", `in the unquoted value of ${attr || "an attribute"}`);
         j = k;
       }
+    }
+    // Issue #477: a start tag with no ">" is never a tag a link can be
+    // read from.
+    if (j >= n) {
+      for (const p of linked) {
+        p.where = "bad";
+        p.why = "in a tag that is never closed";
+      }
+      textFrom = n;
+      break;
     }
     for (const p of linked) p.tag = { name, from: i, to: Math.min(n, j + 1) };
     i = textFrom = Math.min(n, j + 1);
@@ -344,8 +365,70 @@ export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlac
 // #442: inside them a browser reads tags in <style> and <title>, which the
 // scan takes as raw text). A message, or null.
 // Issue #460: the same for an html part with an event value (`what`).
+// Issue #477: whether a start or end tag is never closed: no ">" after it,
+// or a quoted attribute value with no closing quote. Read as itemPlaces
+// reads tags (comments, declarations and raw-text elements skipped).
+export function unclosedTag(html: string): boolean {
+  const n = html.length;
+  let i = 0;
+  while (i < n) {
+    if (html[i] !== "<") {
+      i++;
+      continue;
+    }
+    if (html.startsWith("<!--", i)) {
+      const end = html.indexOf("-->", i + 4);
+      if (end < 0) return true;
+      i = end + 3;
+      continue;
+    }
+    if (html[i + 1] === "!" || html[i + 1] === "?") {
+      const close = html.indexOf(">", i);
+      if (close < 0) return true;
+      i = close + 1;
+      continue;
+    }
+    const tag = /^<(\/?)([a-zA-Z][^\s/>]*)/.exec(html.slice(i, i + 200));
+    if (!tag) {
+      i++;
+      continue;
+    }
+    let j = i + tag[0].length;
+    for (;;) {
+      while (j < n && /[\s/]/.test(html[j])) j++;
+      if (j >= n) return true;
+      if (html[j] === ">") break;
+      while (j < n && !/[\s/>=]/.test(html[j])) j++;
+      let k = j;
+      while (k < n && /\s/.test(html[k])) k++;
+      if (html[k] !== "=") continue;
+      k++;
+      while (k < n && /\s/.test(html[k])) k++;
+      const q = html[k];
+      if (q === '"' || q === "'") {
+        const close = html.indexOf(q, k + 1);
+        if (close < 0) return true;
+        j = close + 1;
+      } else {
+        while (k < n && !/[\s>]/.test(html[k])) k++;
+        j = k;
+      }
+    }
+    i = j + 1;
+    const name = tag[2].toLowerCase();
+    if (!tag[1] && RAW_TEXT.has(name)) {
+      const end = new RegExp(`</${name}(?=[\\s/>])`, "i").exec(html.slice(i));
+      if (!end) return false;
+      i += end.index;
+    }
+  }
+  return false;
+}
+
 export function listHtmlProblem(html: string, what = "a list section"): string | null {
   if (/--!>|<!-->|<!--->/.test(html)) return `an html part with ${what} may not hold "--!>", "<!-->" or "<!--->"`;
+  // Issue #477: a start tag with no ">", or a quoted value never closed.
+  if (unclosedTag(html)) return `an html part with ${what} must close every tag with ">" and every quoted value with its quote`;
   const lower = html.toLowerCase();
   for (const m of html.matchAll(/<([a-zA-Z][^\s/>]*)/g)) {
     const name = m[1].toLowerCase();
@@ -822,7 +905,7 @@ export function renderFlowEmail(
   const fill = (t: string, esc: boolean, subject = false) =>
     t.replace(PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
       // Only the subject reaches here with one: withLists fills the others.
-      if (which.startsWith("event.")) return eventValue(events, which.slice(6), fallback, "subject");
+      if (which.startsWith("event.")) return quietBraces(eventValue(events, which.slice(6), fallback, "subject"), false);
       let raw = "";
       if (which === "name") raw = name;
       else if (which === "first_name") raw = first;
@@ -833,7 +916,7 @@ export function renderFlowEmail(
         raw = fv === undefined || fv === null ? "" : clean(String(fv));
       }
       const v = (subject && raw && !nameLike(raw) ? "" : raw) || (fallback ?? "").trim();
-      return esc ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v;
+      return quietBraces(esc ? v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`) : v, esc);
     });
   // Issue #460: filled, the subject is still at most SUBJECT_MAX characters.
   return { subject: Array.from(fill(e.subject, false, true)).slice(0, SUBJECT_MAX).join("").trimEnd(), html: withLists(e.html, lists, true, (t) => fill(t, true), events), text: withLists(e.text, lists, false, (t) => fill(t, false), events) };
@@ -902,6 +985,16 @@ export function inertText(v: string): string {
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
+// Issue #477: a value the kernel puts in an email never reads as a
+// placeholder afterwards (the email channel fills the footer's after this):
+// in the html each "{" before another "{" becomes &#123; (shown the same),
+// in a text part and a subject it is followed by a space.
+export function quietBraces(v: string, html: boolean): string {
+  // A "{" inside the value, and a "{" its edge could make with what is
+  // next to it (another value, or the email's own text).
+  return html ? v.replace(/\{(?=\{|$)|^\{/g, "&#123;") : v.replace(/^\{/, " {").replace(/\{(?=\{|$)/g, "{ ");
+}
+
 // One part with its list sections filled: `other` fills (or keeps) the text
 // around and between the item values, which go in as they are (escaped when
 // `esc`) and are never read again. The approval frame's preview keeps the
@@ -932,7 +1025,7 @@ export function withLists(t: string, lists: Readonly<Record<string, readonly Lis
       if (m.index! < from || m.index! >= to) continue;
       out += other(t.slice(last, m.index));
       const v = eventValue(events!, m[1], m[2], esc ? (eventPlaces.get(m.index!) ?? "bad") : "plain");
-      out += esc ? escapeHtml(v) : v;
+      out += quietBraces(esc ? escapeHtml(v) : v, esc);
       last = m.index! + m[0].length;
     }
     return out + other(t.slice(last, to));
@@ -950,7 +1043,7 @@ export function withLists(t: string, lists: Readonly<Record<string, readonly Lis
       // mistake put it in an attribute: no javascript:, vbscript: or data:
       // anywhere, and a leading scheme or "//" broken.
       if (places && where === "text") v = inertText(v);
-      out += esc ? escapeHtml(v) : v;
+      out += quietBraces(esc ? escapeHtml(v) : v, esc);
       last = m.index! + m[0].length;
     }
     return out + span(from + last, from + inner.length);

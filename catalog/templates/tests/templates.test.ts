@@ -101,3 +101,51 @@ describe("templates: its actions", () => {
     assert.match(missing.html, /Template not found/);
   });
 });
+
+// Issue #477: one email footer the user edits, which templates use.
+describe("templates: the email footer", () => {
+  let footerId = "";
+  const getT = (id: string) => t.act<{ html: string; text: string }>("getTemplate", { templateId: id });
+
+  test("Use the footer makes the footer with the kernel's wording the first time and puts it at the end of the template", async () => {
+    const before = await getT(welcome);
+    const r = await t.act<{ message: string }>("useFooter", { id: welcome }, t.owner);
+    assert.match(r.message, /^Added the email footer "Email footer" to "Welcome"\. Change its wording or look under Marketing, Email footer/);
+    const list = await t.A.get("/store/templates.footer", t.owner);
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const footers = list.body.things;
+    assert.equal(footers.length, 1);
+    footerId = footers[0].id;
+    const f = (await t.A.get(`/store/templates.footer/${footerId}`, t.owner)).body.thing.data;
+    const plain = (v: any) => (typeof v === "string" ? v : v.text);
+    assert.match(plain(f.html), /<p>\{\{business\.name\}\}<br>\{\{business\.address\}\}<\/p><p>You are getting this email because you agreed to hear from \{\{business\.name\}\}\. To stop, <a href="\{\{unsubscribe_url\}\}">unsubscribe<\/a>\.<\/p>/);
+    assert.equal(plain(f.text), "{{business.name}}\n{{business.address}}\n\nYou are getting this email because you agreed to hear from {{business.name}}. To stop, open {{unsubscribe_url}}");
+    const after = await getT(welcome);
+    assert.equal(after.html, before.html.replace("</body>", `<!-- templates:footer -->${plain(f.html)}<!-- /templates:footer --></body>`));
+    assert.equal(after.text, `${before.text}\n\n-- \n${plain(f.text)}`);
+    // A second press does not stack a second footer, and makes no second one.
+    assert.doesNotMatch((await t.act<{ message: string }>("useFooter", { id: welcome }, t.owner)).message, /Change its wording/);
+    assert.deepEqual(await getT(welcome), after);
+    assert.equal((await t.A.get("/store/templates.footer", t.owner)).body.things.length, 1);
+  });
+
+  test("the preview leaves the footer's placeholders as written: the kernel fills them when each email goes", async () => {
+    const p = await t.act<{ html: string }>("templatePreview", { id: welcome });
+    assert.match(p.html, /<a href="\{\{unsubscribe_url\}\}">unsubscribe<\/a>/);
+    assert.match(p.html, /\{\{business\.name\}\}/);
+  });
+
+  test("Update every template puts the edited footer on each template that uses it, and leaves the others alone", async () => {
+    const other = (await t.A.post("/store/templates.template", { name: "Other", data: { subject: "S", html: "<p>Other</p>", text: "Other" } }, t.owner)).body.thing.id;
+    const saved = await t.A.post(`/store/templates.footer/${footerId}`, { data: { html: `<p class="f">{{business.name}} · <a href="{{unsubscribe_url}}">Leave</a></p>`, text: "{{business.name}}\nLeave: {{unsubscribe_url}}" } }, t.owner);
+    assert.ok([200, 201].includes(saved.status), JSON.stringify(saved.body));
+    const r = await t.act<{ message: string }>("applyFooter", { id: footerId }, t.owner);
+    assert.match(r.message, /^Updated the footer on 1 template\./);
+    const w = await getT(welcome);
+    assert.ok(w.html.endsWith(`<!-- templates:footer --><p class="f">{{business.name}} · <a href="{{unsubscribe_url}}">Leave</a></p><!-- /templates:footer --></body></html>`), w.html);
+    assert.equal(w.html.split("templates:footer").length - 1, 2, "one footer");
+    assert.equal(w.text, "Hello {{first_name}}, see you soon.\n\n-- \n{{business.name}}\nLeave: {{unsubscribe_url}}");
+    assert.deepEqual(await getT(other), { name: "Other", subject: "S", html: "<p>Other</p>", text: "Other" });
+    assert.equal((await t.tryAct("applyFooter", { id: footerId })).status, 403, "Staff may not");
+  });
+});

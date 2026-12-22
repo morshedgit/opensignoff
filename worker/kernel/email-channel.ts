@@ -9,7 +9,9 @@
 //   a plugin's. Until a from address is set, every send is refused with a
 //   plain reason.
 // - The kernel adds a footer to every email: the business name and address
-//   (Settings, Business) and, for a marketing message, an unsubscribe line.
+//   (Settings, Business) and, for a marketing message, an unsubscribe line,
+//   each part only where the email does not place it itself with
+//   {{business.name}}, {{business.address}} or {{unsubscribe_url}} (issue #477).
 //   The unsubscribe link and the one-click List-Unsubscribe headers are
 //   issue #162 (unsubscribeLink below, unsubscribe.ts).
 // - Email Service errors are mapped to kernel words by their `code`; the
@@ -25,6 +27,7 @@ import type { KernelEnv } from "./env.ts";
 import type { OutboundChannel, OutboundRef, OutMessage } from "./outbound.ts";
 import { database } from "./schema.ts";
 import { unsubscribeFor, type UnsubscribeLink } from "./unsubscribe.ts";
+import { footerHtml, footerText, textFooter, type FooterBusiness } from "../../contract/v0/footer.ts";
 
 export const EMAIL_CHANNEL_NAME = "cloudflare-email";
 
@@ -100,43 +103,13 @@ export async function unsubscribeLink(env: KernelEnv, to: { contactId: string; c
   }
 }
 
-// What the approval card shows where the personal unsubscribe link goes: the
-// link is made for each person when the email is sent.
-export const FOOTER_LINK_STANDIN = "[a link made for this person when the email is sent]";
+// The footer itself (the three placeholders an email may place, and the
+// lines the kernel adds for what it does not) is contract/v0/footer.ts,
+// shared with the approval card. Issue #477.
 
-export function emailFooter(business: { name: string; address: string }, marketing: boolean, unsubscribeUrl: string | null): string {
-  const lines = ["-- ", business.name, business.address];
-  if (marketing) {
-    lines.push(
-      "",
-      unsubscribeUrl
-        ? `You are getting this email because you agreed to hear from ${business.name}. To stop, open ${unsubscribeUrl}`
-        : `You are getting this email because you agreed to hear from ${business.name}. To stop, reply to this email and ask to unsubscribe.`,
-    );
-  }
-  return lines.join("\n");
-}
-
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-// The HTML part as sent: the plugin's HTML exactly, then the kernel's footer
-// (the lines of the text footer, the unsubscribe link as a link), before the
-// last </body> when there is one, else at the end. `unsubscribeUrl`
-// "standin": the approval card's view.
-export function emailHtml(html: string, footer: { business: { name: string; address: string }; marketing: boolean; unsubscribeUrl: string | null | "standin" }): string {
-  const b = footer.business;
-  const stop =
-    footer.unsubscribeUrl === "standin"
-      ? `To stop, <a>unsubscribe</a> ${esc(FOOTER_LINK_STANDIN)}.`
-      : footer.unsubscribeUrl
-        ? `To stop, <a href="${esc(footer.unsubscribeUrl)}">unsubscribe</a>.`
-        : "To stop, reply to this email and ask to unsubscribe.";
-  const block =
-    `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>${esc(b.name)}<br>${esc(b.address)}</p>` +
-    (footer.marketing ? `<p>You are getting this email because you agreed to hear from ${esc(b.name)}. ${stop}</p>` : "") +
-    "</div>";
-  const at = html.toLowerCase().lastIndexOf("</body>");
-  return at === -1 ? html + block : html.slice(0, at) + block + html.slice(at);
+// Today's text footer, as an email that places nothing gets it.
+export function emailFooter(business: FooterBusiness, marketing: boolean, unsubscribeUrl: string | null): string {
+  return textFooter({ business, marketing, link: unsubscribeUrl })!;
 }
 
 // ---------------------------------------------------------------------------
@@ -226,9 +199,12 @@ export async function emailBody(env: KernelEnv, message: OutMessage, ref: Outbou
   if (/[\r\n]/.test(subject)) return { ok: false, error: "the subject has a line break; nothing was sent", reason: SUBJECT_LINE_BREAK };
   const marketing = ref.purpose === "marketing";
   const unsubscribe = marketing ? await unsubscribeLink(env, { contactId: message.contactId, channel: "email" }) : null;
-  const footer = emailFooter(business, marketing, unsubscribe?.url ?? null);
-  const html = ref.html !== undefined ? emailHtml(ref.html, { business, marketing, unsubscribeUrl: unsubscribe?.url ?? null }) : null;
-  return { ok: true, email: { subject, text: `${message.body}\n\n${footer}\n`, html, unsubscribe } };
+  // Issue #477: each part places what it will of the footer; the kernel
+  // adds the rest. The List-Unsubscribe headers go on marketing email
+  // whatever the parts place.
+  const footer = { business, marketing, link: unsubscribe?.url ?? null };
+  const html = ref.html !== undefined ? footerHtml(ref.html, footer) : null;
+  return { ok: true, email: { subject, text: footerText(message.body, footer), html, unsubscribe } };
 }
 
 // `binding` is env.EMAIL; outboundChannel() (outbound.ts) calls this only

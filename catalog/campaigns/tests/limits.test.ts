@@ -185,3 +185,41 @@ describe("campaigns: names a visitor typed (issue #428, F-03)", () => {
     assert.equal(odd.html, "<p>Hi Ann &lt;i&gt;Lee&lt;/i&gt;</p>");
   });
 });
+
+describe("campaigns: the email footer's placeholders reach the kernel as written (issue #477)", () => {
+  test("{{unsubscribe_url}}, {{business.name}} and {{business.address}} are not merge fields; the others are filled", async () => {
+    const w = await loadCatalogWorker("campaigns");
+    const html = `<p>Hi {{first_name|there}}</p><p>{{business.name}}, {{business.address}}</p><a href="{{unsubscribe_url}}">Unsubscribe</a>`;
+    const text = "Hi {{first_name|there}}\n{{business.name}}, {{business.address}}\nStop: {{unsubscribe_url}}";
+    const things = new Map([["c1", { ...campaign("c1", ["ann"]), data: { ...campaign("c1", ["ann"]).data, html, text } }]]);
+    const mails: Mail[] = [];
+    const f = fakes(things, () => ({ state: "active", unsent: mails.length ? [] : ["ann"], sent: mails.length, recipients: 1, from: "" }), (_to, m) => {
+      mails.push(m);
+      return { status: "sent" };
+    });
+    const k = countingCtx("campaigns", f.env);
+    await w.actions.sendCampaign({ id: "c1" }, k.ctx);
+    await w.actions.sendBatch({ id: "c1", handle: "h-1" }, k.ctx);
+    assert.equal(mails.length, 1);
+    assert.equal(mails[0].html, `<p>Hi Ann</p><p>{{business.name}}, {{business.address}}</p><a href="{{unsubscribe_url}}">Unsubscribe</a>`);
+    assert.equal(mails[0].text, "Hi Ann\n{{business.name}}, {{business.address}}\nStop: {{unsubscribe_url}}");
+  });
+});
+
+describe("campaigns: a merged value never becomes a footer placeholder (review of #478)", () => {
+  test("a contact named {{unsubscribe_url}} gets the braces broken in both parts", async () => {
+    const w = await loadCatalogWorker("campaigns");
+    const things = new Map([["c1", { ...campaign("c1", ["ann"]), data: { ...campaign("c1", ["ann"]).data, html: "<p>Hi {{first_name|there}}</p>", text: "Hi {{first_name|there}}" } }]]);
+    const mails: Mail[] = [];
+    const f = fakes(things, () => ({ state: "active", unsent: mails.length ? [] : ["ann"], sent: mails.length, recipients: 1, from: "" }), (_to, m) => {
+      mails.push(m);
+      return { status: "sent" };
+    }, "{{unsubscribe_url}}");
+    const k = countingCtx("campaigns", f.env);
+    await w.actions.sendCampaign({ id: "c1" }, k.ctx);
+    await w.actions.sendBatch({ id: "c1", handle: "h-1" }, k.ctx);
+    assert.equal(mails[0].html, "<p>Hi &#123;{unsubscribe_url}}</p>");
+    assert.equal(mails[0].text, "Hi  { {unsubscribe_url}}");
+    assert.doesNotMatch(mails[0].subject, /\{\{/);
+  });
+});

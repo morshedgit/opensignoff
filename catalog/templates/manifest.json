@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "templates",
   "displayName": "Email Templates",
-  "version": "4.7.0",
-  "description": "Reusable emails with merge fields ({{first_name|there}}). Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
+  "version": "4.8.0",
+  "description": "Reusable emails with merge fields ({{first_name|there}}) and one email footer you edit. Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -30,7 +30,8 @@
           "card": "templateCards",
           "empty": "template-empty",
           "actions": [
-            "duplicateTemplate"
+            "duplicateTemplate",
+            "useFooter"
           ]
         },
         "detail": {
@@ -39,7 +40,8 @@
             "subject"
           ],
           "actions": [
-            "duplicateTemplate"
+            "duplicateTemplate",
+            "useFooter"
           ],
           "groups": [
             {
@@ -81,6 +83,40 @@
             "description": "What this template is for. Not sent."
           }
         ]
+      },
+      {
+        "name": "footer",
+        "title": "Email footer",
+        "plural": "Email footers",
+        "description": "The end of your emails: business name, address and unsubscribe link. {{business.name}}, {{business.address}} and {{unsubscribe_url}} (in HTML as href=\"{{unsubscribe_url}}\") are filled in when each email goes; opensignoff adds what it leaves out. Use the footer on a template adds it there.",
+        "menu": {
+          "section": "Marketing",
+          "order": 41
+        },
+        "list": {
+          "actions": [
+            "applyFooter"
+          ]
+        },
+        "detail": {
+          "actions": [
+            "applyFooter"
+          ]
+        },
+        "fields": [
+          {
+            "name": "html",
+            "title": "HTML",
+            "type": "html",
+            "required": true
+          },
+          {
+            "name": "text",
+            "title": "Plain text",
+            "type": "longtext",
+            "required": true
+          }
+        ]
       }
     ]
   },
@@ -99,6 +135,51 @@
         "required": [
           "id"
         ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "useFooter",
+      "kind": "command",
+      "title": "Use the footer",
+      "description": "Put the email footer at the end of this template, in place of the one it had.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "applyFooter",
+      "kind": "command",
+      "title": "Update every template",
+      "description": "Put the email footer as it is now on every template that uses it.",
+      "roles": [
+        "owner",
+        "marketer"
+      ],
+      "inputSchema": {
+        "type": "object",
         "additionalProperties": false,
         "properties": {
           "id": {

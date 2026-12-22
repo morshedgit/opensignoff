@@ -18,6 +18,10 @@
 //    approved was sent or skipped ("Sent to X, skipped Y").
 //  - One plugin call may make 500 kernel calls (docs/loader.md); every loop
 //    of kernel calls in one action stays under MAX_CALLS_LOOP (issue 428).
+//  - 5.9 (issue #477): a template may place the email footer itself
+//    ({{business.name}}, {{business.address}}, {{unsubscribe_url}}, as the
+//    templates plugin's footer does); they go to the kernel as written, and
+//    it fills them for each person.
 //  - A contact's name may be what a visitor typed: a name with a web address
 //    or a host name in it is left out, and a subject takes a merged value
 //    only when it looks like a name (issue 428).
@@ -63,13 +67,21 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 type Email = { subject: string; html: string; text: string };
 type Person = Record<string, string>;
 
+// "{{" in a value, and a "{" at its edges, broken so nothing is ever read
+// as a placeholder: in HTML as &#123; (shown the same), in text with a space.
+const quiet = (v: string, html: boolean) => (html ? v.replace(/\{(?=\{|$)|^\{/g, "&#123;") : v.replace(/^\{/, " {").replace(/\{(?=\{|$)/g, "{ "));
+
 // `subject`: a value that does not look like a name gives way to its
-// fallback, or to nothing.
+// fallback, or to nothing. {{unsubscribe_url}} is the kernel's (issue #477): it
+// stays as written, and the kernel puts each person's own link there.
 function merge(s: string, v: Person, html: boolean, subject = false): string {
-  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (_m, k: string, fb?: string) => {
+  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (m, k: string, fb?: string) => {
+    if (k === "unsubscribe_url" && fb === undefined) return m;
     const fallback = (fb ?? "").trim();
     const val = (subject && v[k] && !nameLike(v[k]) ? "" : v[k]) || fallback;
-    return html ? esc(val) : val;
+    // Issue #477: a merged value never reads as a placeholder afterwards
+    // (the kernel fills the footer's when it sends).
+    return quiet(html ? esc(val) : val, html);
   });
 }
 const render = (e: Email, p: Person): Email => ({ subject: merge(e.subject, p, false, true), html: merge(e.html, p, true), text: merge(e.text, p, false) });

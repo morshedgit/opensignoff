@@ -6,11 +6,24 @@
 //   email inside keeps its fixed colours, because mail apps need them.
 // - The designer places images in the HTML; the app shows the email first
 //   and keeps the HTML and plain text under Code.
+// - 4.8 (issue #477): one email footer the user edits (Marketing, Email
+//   footer), first made with the kernel's own wording through its
+//   placeholders {{business.name}}, {{business.address}} and
+//   {{unsubscribe_url}}. "Use the footer" puts it at the end of a template's
+//   HTML (between two comments) and text (after a "-- " line), so
+//   campaigns and automations send it as part of the template; "Update
+//   every template" puts the edited footer on each template that uses it
+//   (at most 400 a press). Both use the one footer recorded in the plugin's
+//   database; a template whose footer markers or plain-text footer were
+//   changed by hand is left as it is, and the message says so.
+//   The kernel fills the placeholders when each email goes and adds only
+//   what an email does not place.
 import type { Plugin, PluginContext, StoredThing } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write";
 type Ctx = PluginContext<Scopes>;
 const KIND = "templates.template";
+const FOOTER_KIND = "templates.footer";
 
 // Store values come back wrapped as untrusted text or data.
 function plain(v: unknown): unknown {
@@ -27,11 +40,18 @@ function str(v: unknown): string {
 }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-// Fill {{key}} or {{key|fallback}} from the values given; unknown keys use the fallback.
+// "{{" in a value, and a "{" at its edges, broken so nothing is ever read
+// as a placeholder: in HTML as &#123; (shown the same), in text with a space.
+const quiet = (v: string, html: boolean) => (html ? v.replace(/\{(?=\{|$)|^\{/g, "&#123;") : v.replace(/^\{/, " {").replace(/\{(?=\{|$)/g, "{ "));
+
+// Fill {{key}} or {{key|fallback}} from the values given; unknown keys use
+// the fallback. {{unsubscribe_url}} is the kernel's and stays as written.
 function merge(s: string, v: Record<string, string>, html: boolean): string {
-  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (_m, k: string, fb?: string) => {
+  return s.replace(/\{\{\s*([a-z_]+)\s*(?:\|([^}]*))?\}\}/g, (m, k: string, fb?: string) => {
+    if (k === "unsubscribe_url" && fb === undefined) return m;
     const val = v[k] || (fb ?? "").trim();
-    return html ? esc(val) : val;
+    // Issue #477: a merged value never reads as a placeholder afterwards.
+    return quiet(html ? esc(val) : val, html);
   });
 }
 
@@ -74,6 +94,79 @@ function render(t: StoredThing): { html: string } {
 }
 
 
+
+// --- the footer -------------------------------------------------------------
+// The kernel's own footer wording, through its placeholders: the footer a
+// new workspace starts with.
+const DEFAULT_FOOTER = {
+  html: `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #ccc;font:13px/1.4 sans-serif;color:#555"><p>{{business.name}}<br>{{business.address}}</p><p>You are getting this email because you agreed to hear from {{business.name}}. To stop, <a href="{{unsubscribe_url}}">unsubscribe</a>.</p></div>`,
+  text: "{{business.name}}\n{{business.address}}\n\nYou are getting this email because you agreed to hear from {{business.name}}. To stop, open {{unsubscribe_url}}",
+};
+const OPEN = "<!-- templates:footer -->";
+const CLOSE = "<!-- /templates:footer -->";
+// The text footer starts on the usual signature line.
+const SIG = "\n-- \n";
+
+type Footer = { id: string; name: string; html: string; text: string };
+
+const asFooter = (t: StoredThing): Footer => ({ id: t.id, name: str(t.name) || "Email footer", html: str(t.data.html), text: str(t.data.text) });
+
+// The one footer templates use: the one recorded, else the first saved
+// (recorded now), else the default saved now. "Use the footer" and "Update
+// every template" both use it.
+async function footer(ctx: Ctx): Promise<{ footer: Footer; made: boolean }> {
+  const row = ctx.sql.exec<{ footer: string }>("SELECT footer FROM footer_in_use WHERE id = 1").toArray()[0] as { footer: string } | undefined;
+  const kept = row ? await ctx.env.STORE.get(FOOTER_KIND, row.footer) : null;
+  if (kept) return { footer: asFooter(kept), made: false };
+  const first = (await ctx.env.STORE.list(FOOTER_KIND, { limit: 1 })).things[0];
+  const t = first ?? (await ctx.env.STORE.save(FOOTER_KIND, { name: "Email footer", data: { ...DEFAULT_FOOTER } }));
+  ctx.sql.exec("INSERT INTO footer_in_use (id, footer) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET footer = excluded.footer", t.id);
+  return { footer: asFooter(t), made: !first };
+}
+
+const usesFooter = (html: string) => html.includes(OPEN);
+
+// The template's HTML and text with the footer at the end, in place of the
+// one it had; or why it is left as it is: the HTML's footer has lost its
+// closing marker, or the plain text no longer ends with the footer put
+// there (`block`: the one recorded for it).
+function withFooter(t: { html: string; text: string }, f: Footer, block: string | null): { html: string; text: string; block: string } | string {
+  let html = t.html;
+  let text = t.text;
+  const a = html.indexOf(OPEN);
+  if (a >= 0) {
+    const b = html.indexOf(CLOSE, a);
+    if (b < 0) return "its HTML has the start of the footer but not its end (<!-- /templates:footer -->), so it was left as it is";
+    if (block === null || !text.endsWith(block)) return "its plain text no longer ends with the footer that was put there, so it was left as it is";
+    html = html.slice(0, a) + html.slice(b + CLOSE.length);
+    text = text.slice(0, text.length - block.length);
+  }
+  const at = html.toLowerCase().lastIndexOf("</body>");
+  const part = `${OPEN}${f.html}${CLOSE}`;
+  html = at === -1 ? html + part : html.slice(0, at) + part + html.slice(at);
+  const next = textBlock(f);
+  return { html, text: `${text.trimEnd()}${next}`, block: next };
+}
+
+// The end of a template's plain text with the footer: a blank line, the
+// "-- " line and the footer's text.
+function textBlock(f: Footer): string {
+  return `\n${SIG}${f.text.replace(/^-- \r?\n/, "").trim()}`;
+}
+
+// Puts the footer on one template: null when done, else why not.
+async function putFooter(ctx: Ctx, t: StoredThing, f: Footer): Promise<string | null> {
+  const row = ctx.sql.exec<{ block: string }>("SELECT block FROM text_footers WHERE template = ?", t.id).toArray()[0] as { block: string } | undefined;
+  const next = withFooter({ html: str(t.data.html), text: str(t.data.text) }, f, row?.block ?? null);
+  if (typeof next === "string") return next;
+  await ctx.env.STORE.save(KIND, { id: t.id, data: { html: next.html, text: next.text } });
+  ctx.sql.exec("INSERT INTO text_footers (template, block) VALUES (?, ?) ON CONFLICT (template) DO UPDATE SET block = excluded.block", t.id, next.block);
+  return null;
+}
+
+// The most templates one "Update every template" changes: one plugin call
+// makes at most 500 kernel calls.
+const APPLY_MAX = 400;
 
 // --- email at a glance (list.card) ------------------------------------------
 // A card can't hold the email itself (no inline styles, only workspace
@@ -170,7 +263,54 @@ export default {
         name: ((str(t.name) || "Untitled") + " (copy)").slice(0, 120),
         data: { subject: str(t.data.subject), html: str(t.data.html), text: str(t.data.text), notes: str(t.data.notes) || null },
       });
+      // Issue #477: the copy ends with the same footer as the original.
+      ctx.sql.exec("INSERT OR REPLACE INTO text_footers (template, block) SELECT ?, block FROM text_footers WHERE template = ?", copy.id, t.id);
       return { message: `Made "${str(copy.name)}". Open it to edit.`, id: copy.id };
+    },
+    // Issue #477: the footer at the end of this template.
+    async useFooter(input: { id: string }, ctx: Ctx) {
+      const t = await ctx.env.STORE.get(KIND, input.id);
+      if (!t) throw new Error("No template has that id.");
+      const { footer: f, made } = await footer(ctx);
+      const why = await putFooter(ctx, t, f);
+      if (why) throw new Error(`The footer was not added to "${str(t.name) || "Untitled"}": ${why}. Fix the template, then press Use the footer again.`);
+      return { message: `Added the email footer "${f.name}" to "${str(t.name) || "Untitled"}".${made ? " Change its wording or look under Marketing, Email footer, then press Update every template there." : ""}` };
+    },
+    // Issue #477: the footer as edited now, on every template that uses it.
+    async applyFooter(input: { id?: string }, ctx: Ctx) {
+      const { footer: f } = await footer(ctx);
+      if (input.id && input.id !== f.id) throw new Error(`Templates use one email footer, "${f.name}". Edit that one, then press Update every template on it.`);
+      let n = 0;
+      let same = 0;
+      let stopped = false;
+      const left: string[] = [];
+      let after: string | undefined;
+      do {
+        const page = await ctx.env.STORE.list(KIND, { limit: 100, ...(after ? { after } : {}) });
+        for (const t of page.things) {
+          if (!usesFooter(str(t.data.html))) continue;
+          // Already carrying this footer: nothing to change.
+          if (str(t.data.html).includes(`${OPEN}${f.html}${CLOSE}`) && str(t.data.text).endsWith(textBlock(f))) {
+            same++;
+            continue;
+          }
+          if (n >= APPLY_MAX) {
+            stopped = true;
+            break;
+          }
+          const why = await putFooter(ctx, t, f);
+          if (why) left.push(`"${str(t.name) || "Untitled"}": ${why}`);
+          else n++;
+        }
+        after = page.next ?? undefined;
+      } while (after && !stopped);
+      const parts = [n ? `Updated the footer on ${n} template${n === 1 ? "" : "s"}.` : "No template was updated."];
+      if (stopped) parts.push(`It stopped after ${APPLY_MAX}; press Update every template again for the rest.`);
+      if (left.length) parts.push(`Not changed: ${left.slice(0, 5).join("; ")}${left.length > 5 ? `; and ${left.length - 5} more` : ""}.`);
+      if (same) parts.push(`${same} already had it.`);
+      if (!n && !stopped && !left.length && !same) parts.push("No template uses the footer yet. Open a template and press Use the footer.");
+      else parts.push("A campaign or automation already approved keeps the footer it was approved with.");
+      return { message: parts.join(" ") };
     },
     async getTemplate(input: { templateId: string }, ctx: Ctx) {
       const t = await ctx.env.STORE.get(KIND, input.templateId);
