@@ -67,6 +67,10 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 type Email = { subject: string; html: string; text: string };
 type Person = Record<string, string>;
 
+// "{{" in a value, and a "{" at its edges, broken so nothing is ever read
+// as a placeholder: in HTML as &#123; (shown the same), in text with a space.
+const quiet = (v: string, html: boolean) => (html ? v.replace(/\{(?=\{|$)|^\{/g, "&#123;") : v.replace(/^\{/, " {").replace(/\{(?=\{|$)/g, "{ "));
+
 // `subject`: a value that does not look like a name gives way to its
 // fallback, or to nothing. {{unsubscribe_url}} is the kernel's (issue #477): it
 // stays as written, and the kernel puts each person's own link there.
@@ -75,7 +79,9 @@ function merge(s: string, v: Person, html: boolean, subject = false): string {
     if (k === "unsubscribe_url" && fb === undefined) return m;
     const fallback = (fb ?? "").trim();
     const val = (subject && v[k] && !nameLike(v[k]) ? "" : v[k]) || fallback;
-    return html ? esc(val) : val;
+    // Issue #477: a merged value never reads as a placeholder afterwards
+    // (the kernel fills the footer's when it sends).
+    return quiet(html ? esc(val) : val, html);
   });
 }
 const render = (e: Email, p: Person): Email => ({ subject: merge(e.subject, p, false, true), html: merge(e.html, p, true), text: merge(e.text, p, false) });

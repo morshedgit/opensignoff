@@ -143,7 +143,9 @@ export function renderInternal(t: InternalTemplate, payload: unknown, contact: {
   const fill = (s: string, oneLine: boolean) =>
     s.replace(INTERNAL_PLACEHOLDER, (_m, which: string, fallback: string | undefined) => {
       const v = which.startsWith("contact.") ? (contact ? contact[which.slice(8) as "name" | "email" | "phone"] : null) : at(payload, which.split(".").slice(1));
-      return asText(v, oneLine) || asText(fallback ?? "", oneLine);
+      // Issue #477: a value never reads as a placeholder afterwards (the
+      // email channel fills {{business.name}} and {{business.address}}).
+      return (asText(v, oneLine) || asText(fallback ?? "", oneLine)).replace(/^\{/, " {").replace(/\{(?=\{|$)/g, "{ ");
     });
   const subject = fill(t.subject, true).replace(/\s+/g, " ").trim().slice(0, INTERNAL_SUBJECT_MAX).trim();
   const text = fill(t.text, false).slice(0, INTERNAL_TEXT_MAX);

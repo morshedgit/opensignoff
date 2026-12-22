@@ -184,14 +184,14 @@ describe("the fill (issue #436)", () => {
     assert.equal(r.text, "News\nBye");
   });
 
-  test("nothing put in is read again: a hostile value or name stays as written", () => {
+  test("nothing put in is read again: a hostile value or name shows as written, its braces broken (issue #477)", () => {
     const hostile: ListItem[] = [{ title: '{{email}} {{/list.shop.events}} <script>alert(1)</script> "x" \'y\'', url: "https://example.com/a", image: "" }];
     const r = renderFlowEmail(email, { name: "Ann", email: "ann@example.com" }, { [REF]: hostile });
-    assert.ok(r.html.includes("{{email}} {{/list.shop.events}} &#60;script&#62;alert(1)&#60;/script&#62; &#34;x&#34; &#39;y&#39;"), r.html);
+    assert.ok(r.html.includes("&#123;{email}} &#123;{/list.shop.events}} &#60;script&#62;alert(1)&#60;/script&#62; &#34;x&#34; &#39;y&#39;"), r.html);
     assert.ok(!r.html.includes("ann@example.com") && !r.html.includes("<script>"), r.html);
-    assert.ok(r.text.includes("{{email}} {{/list.shop.events}}") && !r.text.includes("ann@example.com"), r.text);
+    assert.ok(r.text.includes(" { {email}} { {/list.shop.events}}") && !r.text.includes("ann@example.com"), r.text);
     const e2 = { subject: "s", html: "{{#list.shop.events}}<p>{{field.shop.note}} {{item.title}}</p>{{/list.shop.events}}", text: "t" };
-    assert.equal(renderFlowEmail(e2, { name: null, fields: { "shop.note": "{{item.url}}" } }, { [REF]: ITEMS.slice(0, 1) }).html, "<p>{{item.url}} Spring opening</p>");
+    assert.equal(renderFlowEmail(e2, { name: null, fields: { "shop.note": "{{item.url}}" } }, { [REF]: ITEMS.slice(0, 1) }).html, "<p>&#123;{item.url}} Spring opening</p>");
     // An item field the item lacks fills nothing; an inherited name is not a field.
     assert.equal(withLists("{{#list.shop.events}}[{{item.constructor}}]{{/list.shop.events}}", { [REF]: [{}] }, true), "[]");
   });

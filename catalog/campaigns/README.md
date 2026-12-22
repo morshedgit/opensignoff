@@ -8,7 +8,7 @@ It reads templates from the `templates` plugin (`templates.template`) and segmen
 Campaigns are under Marketing, Campaigns: the emails sent, links clicked, campaigns waiting for approval and drafts to finish show above the list (sent and waiting also on Home), each campaign opens on the email as people get it, which the approval card shows too, and an empty list shows how to start. The plugin's own screen (Plugins, Installed, Campaigns) has no pages: there is nothing to set up there.
 
 ## The footer (5.9)
-A template may place the email footer itself, as the `templates` plugin's footer does: `{{business.name}}`, `{{business.address}}` and `{{unsubscribe_url}}` go to opensignoff as written, which fills them for each person and adds at the end only what the email does not place.
+A template may place the email footer itself, as the `templates` plugin's footer does: `{{business.name}}`, `{{business.address}}` and `{{unsubscribe_url}}` go to opensignoff as written, which fills them for each person and adds at the end only what the email does not place. A merged value has every `{{` broken (`&#123;{` in the HTML, `{ {` in the text), so a contact's name can never become one of them.
 
 ## Skipped people and names (5.7)
 

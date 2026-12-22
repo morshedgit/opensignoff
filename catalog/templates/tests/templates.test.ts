@@ -110,7 +110,7 @@ describe("templates: the email footer", () => {
   test("Use the footer makes the footer with the kernel's wording the first time and puts it at the end of the template", async () => {
     const before = await getT(welcome);
     const r = await t.act<{ message: string }>("useFooter", { id: welcome }, t.owner);
-    assert.match(r.message, /^Added the email footer to "Welcome"\. Change its wording or look under Marketing, Email footer/);
+    assert.match(r.message, /^Added the email footer "Email footer" to "Welcome"\. Change its wording or look under Marketing, Email footer/);
     const list = await t.A.get("/store/templates.footer", t.owner);
     assert.equal(list.status, 200, JSON.stringify(list.body));
     const footers = list.body.things;

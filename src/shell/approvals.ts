@@ -1592,7 +1592,18 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
       h("dd", { id: `opens-${approvalId}` }, openTrackingText(p.trackOpens === true, p.purpose, p.trackTransactional)),
     ),
     p.samples
-      ? h("figure", { class: "frame-box lead" }, h("figcaption", {}, "Email preview (samples made by the plugin)"), previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"))
+      ? h(
+          "figure",
+          { class: "frame-box lead" },
+          h("figcaption", {}, "Email preview (samples made by the plugin)"),
+          previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"),
+          // Issue #477: the samples show the footer's placeholders as written.
+          h(
+            "p",
+            { class: "muted", id: `samples-footer-${approvalId}` },
+            `When each email is sent, opensignoff fills in your business name and address${p.purpose === "marketing" ? " and the person's own unsubscribe link" : ""} where the email places them ({{business.name}}, {{business.address}}${p.purpose === "marketing" ? ", {{unsubscribe_url}}" : ""}), and adds at the end any of them the email does not place itself.`,
+          ),
+        )
       : null,
     flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined, flow.ownValues, isObj(p.business) && isStr(p.business.name) && isStr(p.business.address) ? { business: { name: p.business.name, address: p.business.address }, marketing: p.purpose === "marketing", link: "standin" } : undefined) : null,
     filesView(approvalId, p.files),

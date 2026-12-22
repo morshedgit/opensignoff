@@ -134,14 +134,14 @@ describe("the fill", () => {
 
   test("values are put in once and never read again", () => {
     const r = renderFlowEmail({ subject: "{{event.topic}}", html: "<p>{{event.topic}} {{first_name}}</p>", text: "{{event.topic}}" }, { name: "{{event.topic}}" }, {}, { topic: { type: "text", value: "{{email}} {{event.topic}}", own: true } });
-    assert.equal(r.subject, "{{email}} {{event.topic}}");
-    assert.equal(r.html, "<p>{{email}} {{event.topic}} </p>");
+    assert.equal(r.subject, " { {email}} { {event.topic}}", "its braces broken (issue #477)");
+    assert.equal(r.html, "<p>&#123;{email}} &#123;{event.topic}} </p>");
   });
 
   test("with a list section: items and event values in one pass, inside and around the section", () => {
     const html = '<h1>{{event.topic}}</h1>{{#list.shop.events}}<p><a href="{{item.url}}">{{item.title}}</a> for {{event.topic}}</p>{{/list.shop.events}}<p><a href="{{event.link}}">More</a></p>';
     const out = withLists(html, { "shop.events": [{ title: "{{event.topic}}", url: "https://example.com/e" }] }, true, (x) => x, { topic: { type: "text", value: "Fish & chips" }, link: { type: "url", value: "https://example.com/m" } });
-    assert.equal(out, '<h1>Fish &#38; chips</h1><p><a href="https://example.com/e">{{event.topic}}</a> for Fish &#38; chips</p><p><a href="https://example.com/m">More</a></p>');
+    assert.equal(out, '<h1>Fish &#38; chips</h1><p><a href="https://example.com/e">&#123;{event.topic}}</a> for Fish &#38; chips</p><p><a href="https://example.com/m">More</a></p>');
     assert.equal(withLists(html, {}, true), '<h1>{{event.topic}}</h1><p><a href="{{event.link}}">More</a></p>', "without values (the card's frame) the placeholders stay");
   });
 });

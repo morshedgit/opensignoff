@@ -235,4 +235,30 @@ describe("an automation's flow email that places the footer goes out with it (is
     assert.ok(!mail.html.includes(BLOCK));
     assert.ok(mail.text.endsWith(`Unsubscribe: ${link![1]}`) && !mail.text.includes("\n-- \n"), mail.text);
   });
+
+  // A name like {{business.name}} is already left out as link-like; the
+  // unit tests cover every value the kernel fills.
+  test("a contact named like the footer's placeholders removes no footer part (review of #478)", async () => {
+    const tpl = (await stubOk("STORE", "save", [`${P}.template`, { name: "named", data: { subject: "Hi", html: "<p>Hi {{name}}</p>", text: "Hi {{name}}" } }])).id;
+    const flow = { steps: [{ id: "hello", send: { template: tpl }, next: "done" }, { id: "done", end: true }] };
+    const item = (await stubOk("STORE", "save", [`${P}.tagflow`, { name: "Named run", data: { trigger: "greeted", flow } }])).id;
+    await approve((await stubOk("GATE", "ask", [{ item }])).approvalId);
+    await sleep(1100);
+    const email = `named${process.pid % 1000}@example.com`;
+    const { contact } = await stubOk("CRM", "upsertContact", [{ email, name: "Ann {{unsubscribe_url}}" }]);
+    await k.post("/test/consent/seed", { contactId: contact.id });
+    const to = { id: contact.id, email };
+    const r = await k.post(`/test/plugins/${TAGGER}/actions/call`, { input: { o: { binding: "CRM", method: "upsertContact", args: [{ email, tags: ["greeted"] }] } } });
+    assert.equal(r.body.result?.ok, true, JSON.stringify(r.body));
+    let mail: any = null;
+    for (let i = 0; i < 120 && !mail; i++) {
+      mail = (await outbound(to.email))[0] ?? null;
+      if (!mail) await sleep(250);
+    }
+    assert.ok(mail, "the flow email went");
+    assert.ok(mail.html.startsWith("<p>Hi Ann &#123;{unsubscribe_url}}</p>"), mail.html);
+    assert.ok(mail.html.includes(BLOCK) && /<p>Example Studio<br>1 Main St, Example City<\/p>/.test(mail.html) && /To stop, <a href="https:\/\/example\.com\/_os\/u\/[^"]+">unsubscribe<\/a>\./.test(mail.html), mail.html);
+    assert.ok(mail.text.startsWith("Hi Ann { {unsubscribe_url}}"), mail.text);
+    assert.match(mail.text, /\n\n-- \nExample Studio\n1 Main St, Example City\n\n.*To stop, open https:\/\/example\.com\/_os\/u\//s);
+  });
 });

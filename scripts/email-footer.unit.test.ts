@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { FOOTER_LINK_STANDIN, footerHtml, footerPlaceProblems, footerText, type FooterOptions } from "../contract/v0/footer.ts";
 import { emailProblems, renderFlowEmail } from "../contract/v0/flow.ts";
-import { templateProblem } from "../contract/v0/internal.ts";
+import { renderInternal, templateProblem } from "../contract/v0/internal.ts";
 import { cloudflareEmailChannel, setEmailSender } from "../worker/kernel/email-channel.ts";
 import { database } from "../worker/kernel/schema.ts";
 import { fakeD1 } from "./fake-d1.ts";
@@ -127,11 +127,35 @@ describe("a placeholder hidden anywhere but its place is treated as not placed",
     ["a second href", `<a href="https://example.com/other" href="{{unsubscribe_url}}">x</a>`],
     ["inside style and script", `<style>a::after{content:"{{business.name}}"}</style><script>"{{unsubscribe_url}}"</script><title>{{business.address}}</title>`],
     ["in an HTML part the scan cannot read", `<svg><a href="{{unsubscribe_url}}">x</a></svg><p>{{business.name}}</p>`],
+    // Review of #478: the first href is the one a mail app reads, whatever its form.
+    ["after an unquoted first href", `<a href=https://evil.example/ href="{{unsubscribe_url}}">x</a>`],
+    ["after an empty first href", `<a href href="{{unsubscribe_url}}">x</a>`],
+    ["after a first href that follows a slash", `<a/href="https://evil.example/" href="{{unsubscribe_url}}">x</a>`],
+    ["after an uppercase first HREF", `<a HREF='https://evil.example/' href="{{unsubscribe_url}}">x</a>`],
+    // A tag never closed: the HTML places nothing.
+    ["in a tag with no closing >", `<p>{{business.name}}</p><a href="{{unsubscribe_url}}"`],
+    ["in a quote never closed", `<p>{{business.name}}</p><a href="{{unsubscribe_url}}>x</a>`],
+    ["after a quote never closed elsewhere", `<p>{{business.name}}</p><a href="{{unsubscribe_url}}">x</a><img alt="never closed>`],
+    // Never shown.
+    ["inside a template element", `<template><a href="{{unsubscribe_url}}">x</a><p>{{business.name}} {{business.address}}</p></template>`],
+    ["in a link with no text", `<a href="{{unsubscribe_url}}"></a>`],
+    ["in a link with only spaces and invisible characters", `<a href="{{unsubscribe_url}}"> &nbsp;\u200b<span> </span></a>`],
+    ["in a link with only an image", `<a href="{{unsubscribe_url}}"><img src="https://example.com/x.png" alt="Stop"></a>`],
+    ["inside a template element with another template in it", `<template><template></template><a href="{{unsubscribe_url}}">x</a><p>{{business.name}} {{business.address}}</p></template>`],
+    ["inside a template element with a comment holding its end", `<template><!-- </template> --><a href="{{unsubscribe_url}}">x</a></template>`],
+    ["inside a template element with a value holding its end", `<template><p title="</template>"><a href="{{unsubscribe_url}}">x</a></template>`],
+    ["in a link whose only text is in a comment", `<a href="{{unsubscribe_url}}"><!-- a > b --></a>`],
+    ["in a link whose only text is in a style", `<a href="{{unsubscribe_url}}"><style>x</style></a>`],
+    ["in a link whose only text is in a script", `<a href="{{unsubscribe_url}}"><script>x</script></a>`],
+    ["in a link whose only text is an image's alt with a >", `<a href="{{unsubscribe_url}}"><img alt="a>b"></a>`],
+    ["in a link whose only text is blank character references", `<a href="{{unsubscribe_url}}">&#32;&emsp;&#x200B;&nbsp</a>`],
+    ["in a link whose text is in a nested link", `<a href="{{unsubscribe_url}}"><a href="https://example.com/">Stop</a></a>`],
   ];
   for (const [what, html] of cases) {
     test(what, () => {
       const out = footerHtml(html, M);
       assert.ok(out.endsWith(TODAY_HTML.marketing), `${what}: the whole footer is added\n${out}`);
+      assert.ok(!out.slice(0, out.length - TODAY_HTML.marketing.length).includes("Example Studio"), `${what}: nothing is placed`);
       assert.doesNotMatch(out.slice(0, out.length - TODAY_HTML.marketing.length), /\{\{\s*(unsubscribe_url|business\.)/, `${what}: the placeholder is left out`);
       assert.equal(out.split(LINK).length - 1, 1, `${what}: the link is only in the footer`);
     });
@@ -235,5 +259,60 @@ describe("the email channel", () => {
     assert.equal(m.html, `<p>Paid.</p>Stop${TODAY_HTML.transactional}`);
     assert.equal(m.text, `Paid. \n\n${TODAY_TEXT.transactional}\n`);
     assert.equal(m.headers, undefined);
+  });
+});
+
+describe("values put in an email never become footer placeholders (review of #478)", () => {
+  const SLY = ["{{unsubscribe_url}}", "{{business.name}} {{business.address}}", "{ {{business.name}}", "{{{unsubscribe_url}}}"];
+
+  test("two values side by side never make a placeholder across their seam", () => {
+    for (const [a, b] of [["{", "{business.name}}"], ["{", "{unsubscribe_url}}"], ["x{", "{ business.address}}"]]) {
+      const out = renderFlowEmail({ subject: "Hi", html: "<p>{{first_name}}{{field.pl.note}}</p>", text: "{{first_name}}{{field.pl.note}}" }, { name: a, fields: { "pl.note": b } });
+      ends(out.html, out.text);
+      const own = renderFlowEmail({ subject: "Hi", html: "<p>{{{field.pl.note}}</p>", text: "{{{field.pl.note}}" }, { name: null, fields: { "pl.note": b } });
+      ends(own.html, own.text);
+    }
+  });
+  const ends = (html: string, text: string) => {
+    assert.ok(footerHtml(html, M).endsWith(TODAY_HTML.marketing), html);
+    assert.ok(footerText(text, M).endsWith(`\n\n${TODAY_TEXT.marketing}\n`), text);
+  };
+
+  test("a contact's name or field, in the html and the text", () => {
+    for (const v of SLY) {
+      const out = renderFlowEmail({ subject: "Hi {{first_name}}", html: "<p>Hi {{name}} {{field.pl.note}}</p>", text: "Hi {{name}} {{field.pl.note}}" }, { name: v, fields: { "pl.note": v } });
+      ends(out.html, out.text);
+      assert.doesNotMatch(out.html + out.text + out.subject, /\{\{/);
+    }
+    // In the html the braces still show the same: &#123; is "{".
+    assert.equal(renderFlowEmail({ subject: "x", html: "<p>{{field.pl.note}}</p>", text: "x" }, { name: null, fields: { "pl.note": "{{x}}" } }).html, "<p>&#123;{x}}</p>");
+  });
+
+  test("an event's value, in the html and the text", () => {
+    for (const v of SLY) {
+      const out = renderFlowEmail({ subject: "Hi", html: "<p>{{event.note}}</p>", text: "{{event.note}}" }, { name: null }, {}, { note: { type: "text", value: v } });
+      ends(out.html, out.text);
+    }
+  });
+
+  test("a list's item, in the html and the text", () => {
+    for (const v of SLY) {
+      const out = renderFlowEmail({ subject: "Hi", html: "{{#list.p.posts}}<p>{{item.title}}</p>{{/list.p.posts}}", text: "{{#list.p.posts}}{{item.title}}\n{{/list.p.posts}}" }, { name: null }, { "p.posts": [{ title: v }] });
+      ends(out.html, out.text);
+    }
+  });
+
+  test("a notice to the team: a value from the event", () => {
+    for (const v of SLY) {
+      const out = renderInternal({ subject: "New", text: "{{event.answers.message}}" }, { answers: { message: v } }, null);
+      assert.ok(footerText(out.text, T).endsWith(`\n\n${TODAY_TEXT.transactional}\n`), out.text);
+    }
+  });
+});
+
+describe("the HTML scan (review of #478)", () => {
+  test("an html part with a tag or quote never closed cannot carry a list section, an event value or a footer placeholder", () => {
+    assert.match(emailProblems({ subject: "x", html: `<p>{{business.name}}</p><a href="x"`, text: "x" }, "/t").map((p) => p.message).join(), /must close every tag with ">" and every quoted value with its quote/);
+    assert.match(emailProblems({ subject: "x", html: `<p title="x>{{event.note}}</p>`, text: "x" }, "/t").map((p) => p.message).join(), /must close every tag/);
   });
 });
