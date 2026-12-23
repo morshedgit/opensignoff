@@ -286,6 +286,21 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   countExcept(scopes: string[]): number {
     return this.ctx.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM approvals WHERE scope NOT IN (${scopes.map(() => "?").join(", ") || "''"})`, ...scopes).one().n;
   }
+  // Issue #404: a restore over the workspace withdraws the pending installs
+  // and upgrades of every plugin but `keep` (the backup destinations it
+  // keeps as they are), as the plugins they name are removed. Returns the ids.
+  withdrawPendingInstalls(keep: string[], reason: string): string[] {
+    const list = keep.length ? keep : [""];
+    return this.ctx.storage.sql
+      .exec<{ id: string }>(
+        `UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE state = 'pending' AND scope IN ('kernel.install', 'kernel.upgrade') AND plugin NOT IN (${list.map(() => "?").join(", ")}) RETURNING id`,
+        new Date().toISOString(),
+        reason,
+        ...list,
+      )
+      .toArray()
+      .map((r) => r.id);
+  }
   // Issue #400: a restore over the workspace deletes every ticket but these
   // scopes (the ones countExcept lets stay), so it is empty as above.
   deleteExcept(scopes: string[]): number {
