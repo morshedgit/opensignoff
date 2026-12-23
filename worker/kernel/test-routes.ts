@@ -565,6 +565,13 @@ app.post("/files/:id/vanish", async (c) => c.json({ ok: await removeFile(c.env, 
 // Issue #297: the cron's sweep of old versions, now; and one guarded removal
 // of a version, as the sweep makes it, with no check of the approval queue
 // first (so a test sees the D1 guard alone).
+// Issue #490: N library grants with no row (dead), written straight to KV, to
+// see the sweep read more than one bulk batch and stop at its revoke cap.
+app.post("/oauth/seed-dead-grants", async (c) => {
+  const { count } = await c.req.json<{ count: number }>();
+  for (let i = 0; i < count; i++) await c.env.OAUTH_KV!.put(`grant:seed-user:seed-${i}`, JSON.stringify({ id: `seed-${i}`, userId: "seed-user", metadata: { grantId: "no-such-row" } }));
+  return c.json({ count });
+});
 app.post("/oauth/sweep", async (c) => c.json({ ended: await sweepOAuthGrants(c.env) }));
 app.post("/files/sweep", async (c) => c.json({ removed: await sweepVersions(c.env) }));
 // Issue #350: a file uploaded by owner-1 ({ name, data: base64 }), for tests

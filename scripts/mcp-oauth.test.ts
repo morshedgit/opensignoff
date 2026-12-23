@@ -347,6 +347,24 @@ describe("ending a grant", () => {
     assert.equal((await rawMcp(`Bearer ${live.access}`)).status, 200);
     assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
   });
+
+  test("issue #490: more dead grants than one bulk read (100) are ended a capped batch per run, and a live grant is kept", async () => {
+    const live = await signIn(staff, "Sweep cap live");
+    await k.post("/test/oauth/seed-dead-grants", { count: 130 });
+    const ended: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      const n = (await k.post("/test/oauth/sweep", {})).body.ended as number;
+      ended.push(n);
+      if (n === 0) break;
+    }
+    const cap = ended[0];
+    assert.ok(cap >= 25 && cap <= 50, `cap ${cap}`);
+    assert.ok(ended.slice(0, -2).every((n) => n === cap), JSON.stringify(ended));
+    assert.equal(ended.reduce((a, b) => a + b, 0), 130, JSON.stringify(ended));
+    assert.equal(ended[ended.length - 1], 0);
+    assert.equal((await rawMcp(`Bearer ${live.access}`)).status, 200);
+    assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
+  });
 });
 
 describe("MCP tokens are unchanged", () => {
