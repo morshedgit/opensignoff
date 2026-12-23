@@ -565,14 +565,25 @@ app.post("/files/:id/vanish", async (c) => c.json({ ok: await removeFile(c.env, 
 // Issue #297: the cron's sweep of old versions, now; and one guarded removal
 // of a version, as the sweep makes it, with no check of the approval queue
 // first (so a test sees the D1 guard alone).
-// Issue #490: N library grants with no row (dead), written straight to KV, to
-// see the sweep read more than one bulk batch and stop at its revoke cap.
-app.post("/oauth/seed-dead-grants", async (c) => {
-  const { count } = await c.req.json<{ count: number }>();
-  for (let i = 0; i < count; i++) await c.env.OAUTH_KV!.put(`grant:seed-user:seed-${i}`, JSON.stringify({ id: `seed-${i}`, userId: "seed-user", metadata: { grantId: "no-such-row" } }));
-  return c.json({ count });
+app.post("/oauth/sweep", async (c) => {
+  // Issue #490: every KV operation of the run is counted (list, get, put, delete).
+  const kv = c.env.OAUTH_KV;
+  let ops = 0;
+  const counted = kv && (new Proxy(kv, { get: (target, prop) => { const v = Reflect.get(target, prop, target); return typeof v === "function" ? (...args: unknown[]) => { ops++; return v.apply(target, args); } : v; } }) as KVNamespace);
+  const ended = await sweepOAuthGrants(counted ? { ...c.env, OAUTH_KV: counted } : c.env);
+  return c.json({ ended, kvOps: ops });
 });
-app.post("/oauth/sweep", async (c) => c.json({ ended: await sweepOAuthGrants(c.env) }));
+// Issue #490: library grants written straight to KV: `skipped` ones the sweep
+// passes over (no id) that sort first, then `dead` ones with no row. Both
+// capped, to see the sweep read a second bulk batch and stop at its cap.
+app.post("/oauth/seed-grants", async (c) => {
+  const body = await c.req.json<{ skipped: number; dead: number }>();
+  const skipped = Math.min(Math.max(0, Math.floor(body.skipped)), 500);
+  const dead = Math.min(Math.max(0, Math.floor(body.dead)), 500);
+  for (let i = 0; i < skipped; i++) await c.env.OAUTH_KV!.put(`grant:seed-a:s-${String(i).padStart(4, "0")}`, JSON.stringify({ metadata: {} }));
+  for (let i = 0; i < dead; i++) await c.env.OAUTH_KV!.put(`grant:seed-b:d-${String(i).padStart(4, "0")}`, JSON.stringify({ id: `d-${String(i).padStart(4, "0")}`, userId: "seed-b", metadata: { grantId: "no-such-row" } }));
+  return c.json({ skipped, dead });
+});
 app.post("/files/sweep", async (c) => c.json({ removed: await sweepVersions(c.env) }));
 // Issue #350: a file uploaded by owner-1 ({ name, data: base64 }), for tests
 // with no signed-in session.

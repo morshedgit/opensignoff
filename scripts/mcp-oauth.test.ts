@@ -348,20 +348,18 @@ describe("ending a grant", () => {
     assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
   });
 
-  test("issue #490: more dead grants than one bulk read (100) are ended a capped batch per run, and a live grant is kept", async () => {
+  test("issue #490: a run reads a second bulk batch (100 keys skipped first), ends at most the cap of 40, and stays under 250 KV operations", async () => {
     const live = await signIn(staff, "Sweep cap live");
-    await k.post("/test/oauth/seed-dead-grants", { count: 130 });
-    const ended: number[] = [];
-    for (let i = 0; i < 10; i++) {
-      const n = (await k.post("/test/oauth/sweep", {})).body.ended as number;
-      ended.push(n);
-      if (n === 0) break;
+    await k.post("/test/oauth/sweep", {}); // dead grants of earlier tests first
+    assert.equal((await k.post("/test/oauth/seed-grants", { skipped: 110, dead: 130 })).status, 200);
+    const runs: { ended: number; kvOps: number }[] = [];
+    for (let i = 0; i < 6; i++) {
+      runs.push((await k.post("/test/oauth/sweep", {})).body);
+      if (runs[i].ended === 0) break;
     }
-    const cap = ended[0];
-    assert.ok(cap >= 25 && cap <= 50, `cap ${cap}`);
-    assert.ok(ended.slice(0, -2).every((n) => n === cap), JSON.stringify(ended));
-    assert.equal(ended.reduce((a, b) => a + b, 0), 130, JSON.stringify(ended));
-    assert.equal(ended[ended.length - 1], 0);
+    // Batch 1 is all skipped (the seeded 110 sort first), the ended ones come from batch 2.
+    assert.deepEqual(runs.map((r) => r.ended), [40, 40, 40, 10, 0], JSON.stringify(runs));
+    for (const r of runs) assert.ok(r.kvOps <= 250, `KV operations ${r.kvOps}`);
     assert.equal((await rawMcp(`Bearer ${live.access}`)).status, 200);
     assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
   });
