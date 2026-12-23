@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "backup-google-drive",
   "displayName": "Backup to Google Drive",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Saves your workspace's encrypted backups to a folder in your Google Drive, and fetches them back for a restore. It only ever sees encrypted files and touches only the files it made.",
   "author": {
     "name": "opensignoff catalog",

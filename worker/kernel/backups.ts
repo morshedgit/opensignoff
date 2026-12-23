@@ -48,6 +48,7 @@ import {
   sealManifest,
   sha256Hex,
   sliceHash,
+  newestFirst,
   toDelete,
   unwrapKey,
   valueOf,
@@ -2152,7 +2153,7 @@ export async function applyRetention(env: KernelEnv, at?: Place): Promise<string
   if (pending) held.add(pending.backupId);
   // The newest backup whose self-check passed is always kept, whatever the
   // retention settings say: it is the one known to restore.
-  const newestGood = kept.filter((b) => b.verified === 1).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]?.id;
+  const newestGood = kept.filter((b) => b.verified === 1).map((b) => ({ id: b.id, createdAt: b.created_at })).sort(newestFirst)[0]?.id;
   const gone = toDelete(kept.map((b) => ({ id: b.id, createdAt: b.created_at })), retentionOf(s), s.time_zone).filter((id) => id !== newestGood && !held.has(id));
   for (const id of gone) {
     // The parts first, the manifest last: a half-deleted backup has no
@@ -2997,7 +2998,7 @@ export async function backupOverview(env: KernelEnv): Promise<Record<string, unk
   const row = await destRow(env);
   const lastGood = await db.prepare("SELECT id, finished_at, parts, bytes FROM backups WHERE state = 'kept' AND verified = 1 ORDER BY finished_at DESC LIMIT 1").first<{ id: string; finished_at: string; parts: number; bytes: number }>();
   const runs = (await db.prepare("SELECT * FROM backup_runs ORDER BY started_at DESC LIMIT 20").all<RunRow>()).results.map(viewOf);
-  const kept = (await db.prepare("SELECT id, created_at, finished_at, trigger, parts, bytes, destination, verified FROM backups WHERE state = 'kept' ORDER BY created_at DESC LIMIT 200").all()).results;
+  const kept = (await db.prepare("SELECT id, created_at, finished_at, trigger, parts, bytes, destination, verified FROM backups WHERE state = 'kept' ORDER BY created_at DESC, id DESC LIMIT 200").all()).results;
   const changes = (await db.prepare("SELECT at, by, what FROM backup_changes ORDER BY at DESC LIMIT 20").all()).results;
   return {
     // Issue #425: `canSign`: backups can be signed with the key now (false:
