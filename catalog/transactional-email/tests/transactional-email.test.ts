@@ -87,6 +87,32 @@ describe("transactional-email: the bundle", () => {
     assert.deepEqual(p.components?.map((x) => x.id), ["stat-sent", "stat-held", "samples"]);
   });
 
+  // Issue #419, from #416: the preview's emit checks `data` as a real emit
+  // does. The plugin itself emits nothing, so a made-up emitter is previewed.
+  test("a preview's emit checks the values an event carries, and records the good one", async () => {
+    const name = `emitter${n}`;
+    const type = `${name}.visit`;
+    const b = bundle({
+      name,
+      scopes: ["events.emit"],
+      events: { emits: [{ type, description: "A visit.", payloadSchema: { type: "object", properties: { contactId: { type: "string" } }, required: ["contactId"] }, readScopes: ["crm.contacts.read"], contact: "contactId", data: { link: "url", code: "text", amount: "number" } }] },
+    });
+    assert.deepEqual(validateBundle(b).errors, []);
+    const c = await t.mcp();
+    const pv = await t.tool(c, "preview_plugin", { bundle: b });
+    assert.equal(pv.isError, false, JSON.stringify(pv.value));
+    const emit = async (payload: Record<string, unknown>) =>
+      (await t.tool(c, "preview_call_action", { previewId: pv.value.previewId, action: "call", input: { o: { binding: "EVENTS", method: "emit", args: [type, payload] } } })).value.result.value as { ok: boolean; error?: string };
+    const good = await emit({ contactId: "c1", data: { link: "https://example.com/a", code: "A-1", amount: 3 } });
+    assert.equal(good.ok, true, JSON.stringify(good));
+    assert.equal((await emit({ contactId: "c1" })).ok, true, "a payload without data");
+    for (const data of [{ link: "javascript:alert(1)" }, { link: "ftp://example.com/a" }, { code: 5 }, { amount: "3" }, { other: "x" }]) {
+      const bad = await emit({ contactId: "c1", data });
+      assert.equal(bad.ok, false, JSON.stringify(data));
+      assert.ok(bad.error, JSON.stringify(data));
+    }
+  });
+
   test("installed from the catalog, it follows the catalog", async () => {
     const r = await t.A.get("/catalog", t.owner);
     assert.equal(r.body.plugins.find((x: { name: string }) => x.name === "transactional-email").state, "catalog");
@@ -167,6 +193,20 @@ describe("transactional-email: a triggered email, each person their own link", (
     await t.until("Carl's email", async () => (await mailTo(carl)).length === 1);
     assert.equal((await mailTo(ann)).length, 2, "the event delivered again sends nothing more");
     assert.equal((await people(ids.item)).find((r) => r.email === ann)?.result, "Sent", "the row keeps the last send");
+  });
+
+  // Issue #419: two deliveries of one event run side by side; a later
+  // "sending" must not cover the "sent" the other wrote (display only).
+  test("the same event delivered several times at once leaves the row on its outcome, never on sending", async () => {
+    const dee = await person("dee", { tag: true });
+    await t.until("Dee's email", async () => (await mailTo(dee)).length === 1);
+    await rowFor(ids.item, dee, "Sent");
+    const all = await Promise.all([1, 2, 3, 4, 5].map(() => t.k.post("/test/events/redeliver", { type: "crm.contact.tagged", contactId: ids.dee, plugin: "transactional-email" })));
+    for (const r of all) assert.equal(r.body.delivered, true, JSON.stringify(r.body));
+    const eli = await person("eli", { tag: true });
+    await t.until("Eli's email", async () => (await mailTo(eli)).length === 1);
+    assert.equal((await mailTo(dee)).length, 1, "nothing more is sent");
+    assert.deepEqual((await people(ids.item)).filter((r) => r.email === dee).map((r) => r.result), ["Sent"]);
   });
 
   test("an event the item's filter does not take leaves no row, even for a contact missing the link", async () => {
