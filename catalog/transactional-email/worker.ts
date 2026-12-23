@@ -287,7 +287,17 @@ type Row = { status: string; why: string; at: string };
 const rowOf = (ctx: Ctx, item: string, contact: string): Row | null =>
   (ctx.sql.exec<Row>("SELECT status, why, at FROM deliveries WHERE item = ? AND contact = ?", item, contact).toArray()[0] as Row | undefined) ?? null;
 // sendId: the kernel's id of the send, kept for a later read of how it ended.
+// "sending" only marks a delivery that has no outcome yet: two deliveries of
+// one event run side by side, and the later "sending" must not cover a "sent"
+// the other has written. Every other status replaces the row.
 function record(ctx: Ctx, item: string, contact: string, status: string, why = "", sendId = "") {
+  if (status === "sending") {
+    ctx.sql.exec(
+      "INSERT INTO deliveries (item, contact, status, why, send_id, at) VALUES (?, ?, 'sending', '', '', ?) ON CONFLICT (item, contact) DO UPDATE SET status = 'sending', why = '', send_id = '', at = excluded.at WHERE status NOT IN ('sent', 'queued', 'unknown')",
+      item, contact, new Date().toISOString(),
+    );
+    return;
+  }
   ctx.sql.exec("INSERT OR REPLACE INTO deliveries (item, contact, status, why, send_id, at) VALUES (?, ?, ?, ?, ?, ?)", item, contact, status, why.slice(0, 300), sendId, new Date().toISOString());
 }
 
@@ -328,8 +338,10 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean,
     // page), or the same event delivered again, is not an attempt: put back
     // what was there.
     if (triggered && /does not match the item's trigger|already sent for this/.test(msg)) {
-      if (before) ctx.sql.exec("UPDATE deliveries SET status = ?, why = ?, at = ? WHERE item = ? AND contact = ?", before.status, before.why, before.at, t.id, to);
-      else ctx.sql.exec("DELETE FROM deliveries WHERE item = ? AND contact = ?", t.id, to);
+      // Only while the row is still this delivery's "sending": a delivery
+      // running beside it may have written its outcome since.
+      if (before) ctx.sql.exec("UPDATE deliveries SET status = ?, why = ?, at = ? WHERE item = ? AND contact = ? AND status = 'sending'", before.status, before.why, before.at, t.id, to);
+      else ctx.sql.exec("DELETE FROM deliveries WHERE item = ? AND contact = ? AND status = 'sending'", t.id, to);
       return "not-matched";
     }
     // A list: the kernel says this person has it already (its once-per-person key).
