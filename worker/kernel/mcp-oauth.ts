@@ -309,34 +309,47 @@ export async function endOAuthGrant(env: KernelEnv, request: Request, row: McpTo
 // The library's grants whose row is revoked, gone or never made (issue
 // #409): a user disabled, an Owner's sign-in recovered, a restore. Such a
 // grant is already refused by the row check; this deletes it and its tokens
-// from KV. Every ten minutes on the cron; returns how many it ended.
+// from KV. Every ten minutes on the cron; returns how many it ended, at most
+// SWEEP_MAX_REVOKES a run (the rest next run), so one run stays well under
+// the per-invocation KV and D1 limits.
+//
+// The library has no public list-all (1.5.0), so this scans its internal key
+// `grant:<userId>:<grantId>` (split on the last colon, as the library does;
+// grant ids never contain one). A new library version may change that: the
+// sweep then finds nothing and ends nothing, and the row check still holds.
+//
+// The keys are scanned first and the live rows read after, so a grant made
+// meanwhile (its row exists before its key) is never taken for dead. A sweep
+// that races a restore can end grants the restore brings back: it fails safe,
+// the person signs in again.
+const SWEEP_MAX_REVOKES = 100;
 export async function sweepOAuthGrants(env: KernelEnv): Promise<number> {
   const h = bareHost(env.APP_HOST);
   if (!env.OAUTH_KV || !h) return 0;
   const oauth = serversAt(`https://${h}`).as.getOAuthApi(env);
-  const db = await database(env);
-  const users = new Set<string>();
+  const keys: { name: string; userId: string }[] = [];
   let cursor: string | undefined;
   do {
     const page = await env.OAUTH_KV.list({ prefix: "grant:", ...(cursor ? { cursor } : {}) });
-    for (const k of page.keys) users.add(k.name.split(":")[1] ?? "");
+    for (const k of page.keys) {
+      const rest = k.name.slice("grant:".length);
+      const at = rest.lastIndexOf(":");
+      if (at > 0 && at < rest.length - 1) keys.push({ name: k.name, userId: rest.slice(0, at) });
+    }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
-  users.delete("");
+  if (keys.length === 0) return 0;
+  const db = await database(env);
+  const live = new Set((await db.prepare("SELECT id FROM mcp_tokens WHERE client_id IS NOT NULL AND revoked_at IS NULL").all<{ id: string }>()).results.map((r) => r.id));
   let ended = 0;
-  for (const userId of users) {
-    let next: string | undefined;
-    do {
-      const page = await oauth.listUserGrants(userId, next ? { cursor: next } : {});
-      for (const g of page.items) {
-        const grantId = (g.metadata as Partial<Props> | null)?.grantId;
-        const live = typeof grantId === "string" && (await db.prepare("SELECT 1 AS ok FROM mcp_tokens WHERE id = ? AND client_id IS NOT NULL AND revoked_at IS NULL").bind(grantId).first());
-        if (live) continue;
-        await oauth.revokeGrant(g.id, userId);
-        ended++;
-      }
-      next = page.cursor;
-    } while (next);
+  for (const k of keys) {
+    if (ended >= SWEEP_MAX_REVOKES) break;
+    const grant = await env.OAUTH_KV.get<{ id?: string; metadata?: Partial<Props> | null }>(k.name, "json");
+    if (!grant || typeof grant.id !== "string") continue;
+    const rowId = grant.metadata?.grantId;
+    if (typeof rowId === "string" && live.has(rowId)) continue;
+    await oauth.revokeGrant(grant.id, k.userId);
+    ended++;
   }
   return ended;
 }
