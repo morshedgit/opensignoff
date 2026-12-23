@@ -9,7 +9,8 @@
 // ended, tracked email links past their last day (engagement.ts pruneLinks),
 // plugin activity that stopped reporting (activity.ts), and every ten
 // minutes starts again the Workflow of a pending ticket that has none
-// running (workflows.ts sweepTickets).
+// running (workflows.ts sweepTickets), and every ten minutes ends the OAuth
+// library grants whose row is gone (mcp-oauth.ts sweepOAuthGrants).
 import type { KernelEnv } from "./env.ts";
 import { pruneLinks } from "./engagement.ts";
 import { prunePluginLog } from "./events.ts";
@@ -23,6 +24,7 @@ import { tidyActivity } from "./activity.ts";
 import { sweepVersions } from "./media-use.ts";
 import { backupCron } from "./backups.ts";
 import { restoreMode } from "./restore-guard.ts";
+import { sweepOAuthGrants } from "./mcp-oauth.ts";
 
 export function runKernelCron(controller: ScheduledController, env: KernelEnv, ctx: ExecutionContext): void {
   // Issue #351: while a restore runs, nothing else does: no plugin crons, no
@@ -61,4 +63,7 @@ function runKernelJobs(controller: ScheduledController, env: KernelEnv, ctx: Exe
   // Issue #427: pending tickets whose Workflow is not running, every ten
   // minutes.
   if (new Date(controller.scheduledTime).getUTCMinutes() % 10 === 0) ctx.waitUntil(sweepTickets(env).catch((err) => console.error(`ticket sweep failed: ${err}`)));
+  // Issue #409: the OAuth library's grants whose row was revoked or deleted
+  // (a user disabled, sign-in recovery, a restore), every ten minutes.
+  if (new Date(controller.scheduledTime).getUTCMinutes() % 10 === 5) ctx.waitUntil(sweepOAuthGrants(env).catch((err) => console.error(`oauth grant sweep failed: ${err}`)));
 }

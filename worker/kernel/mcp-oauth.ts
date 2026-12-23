@@ -26,14 +26,20 @@
 // The library keeps its state (clients, codes, grants, tokens, the consent
 // handles) in the OAUTH_KV namespace, which the committed config always
 // binds: without it the deploy went wrong, so every route here answers 503
-// and the log names OAUTH_KV (/mcp still takes MCP tokens). The two routes
-// anyone can call that write to KV, registration and authorize, pass a rate
-// limit per client address first (OAUTH_GATE).
+// and the log names OAUTH_KV, once per isolate (/mcp still takes MCP
+// tokens). The two routes anyone can call that write to KV, registration and
+// authorize, pass a rate limit per client address first (OAUTH_GATE); without
+// that binding they answer 503 and write nothing (issue #409).
+//
+// Revoking a row (or deleting it, as a restore does) ends the grant at once
+// by the row check; the library's own copy of the grant in KV is deleted by
+// endOAuthGrant where a request is at hand, and for every other path (a user
+// disabled, sign-in recovery, a restore) by sweepOAuthGrants on the cron.
 import { AuthorizationError, authorizationErrorRedirect, CimdFetchError, OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider";
 import { appOrigin, bareHost, sha256, type KernelEnv } from "./env.ts";
 import type { Role, User } from "./identity.ts";
 import { createMcpGrant, revokeMcpToken, tokenRowUser, type McpPrincipal, type McpToken } from "./mcp-tokens.ts";
-import { schemaRefusal } from "./schema.ts";
+import { database, schemaRefusal } from "./schema.ts";
 
 // The one scope: everything the user's role allows over MCP.
 export const MCP_SCOPE = "mcp";
@@ -102,8 +108,11 @@ function oauthOrigin(env: KernelEnv, request: Request): string | null {
 
 // The servers for this request's app host, or null when OAuth cannot run
 // (no OAUTH_KV, which is logged, or no APP_HOST).
+let loggedNoKv = false;
 function serversFor(env: KernelEnv, request: Request): Servers | null {
   if (!env.OAUTH_KV) {
+    if (loggedNoKv) return null;
+    loggedNoKv = true;
     console.error("oauth: the KV binding OAUTH_KV is missing, so OAuth sign-in for MCP clients cannot work; deploy again with npm run deploy (docs/deploy.md section 5)");
     return null;
   }
@@ -165,12 +174,17 @@ export async function serveOAuth(env: KernelEnv, request: Request, ctx: Executio
 // OAUTH_GATE allows 30 a minute (wrangler.jsonc ratelimits); authorize
 // counts 1, a registration 3, so 30 and 10 a minute. Null when the request
 // may go on.
+let loggedNoGate = false;
 async function gate(env: KernelEnv, request: Request, path: string): Promise<Response | null> {
   const weight = path === REGISTER_PATH && request.method === "POST" ? 3 : path === AUTHORIZE_PATH && request.method === "GET" ? 1 : 0;
   if (!weight) return null;
+  // Fail closed: without the limiter nothing is written to KV unlimited.
   if (!env.OAUTH_GATE) {
-    console.error(`oauth: the rate limiting binding OAUTH_GATE is missing; ${path} is not limited`);
-    return null;
+    if (!loggedNoGate) {
+      loggedNoGate = true;
+      console.error("oauth: the rate limiting binding OAUTH_GATE is missing, so registration and authorize are refused; deploy again with npm run deploy (docs/deploy.md section 5)");
+    }
+    return page(503, "OAuth sign-in is not available on this workspace right now.");
   }
   const key = `${path}|${request.headers.get("cf-connecting-ip") ?? "none"}`;
   let ok = true;
@@ -290,4 +304,52 @@ export async function endOAuthGrant(env: KernelEnv, request: Request, row: McpTo
   } catch (err) {
     console.error(`oauth: could not delete the grant of row ${row.id}: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+// The library's grants whose row is revoked, gone or never made (issue
+// #409): a user disabled, an Owner's sign-in recovered, a restore. Such a
+// grant is already refused by the row check; this deletes it and its tokens
+// from KV. Every ten minutes on the cron; returns how many it ended, at most
+// SWEEP_MAX_REVOKES a run (the rest next run), so one run stays well under
+// the per-invocation KV and D1 limits.
+//
+// The library has no public list-all (1.5.0), so this scans its internal key
+// `grant:<userId>:<grantId>` (split on the last colon, as the library does;
+// grant ids never contain one). A new library version may change that: the
+// sweep then finds nothing and ends nothing, and the row check still holds.
+//
+// The keys are scanned first and the live rows read after, so a grant made
+// meanwhile (its row exists before its key) is never taken for dead. A sweep
+// that races a restore can end grants the restore brings back: it fails safe,
+// the person signs in again.
+const SWEEP_MAX_REVOKES = 100;
+export async function sweepOAuthGrants(env: KernelEnv): Promise<number> {
+  const h = bareHost(env.APP_HOST);
+  if (!env.OAUTH_KV || !h) return 0;
+  const oauth = serversAt(`https://${h}`).as.getOAuthApi(env);
+  const keys: { name: string; userId: string }[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.OAUTH_KV.list({ prefix: "grant:", ...(cursor ? { cursor } : {}) });
+    for (const k of page.keys) {
+      const rest = k.name.slice("grant:".length);
+      const at = rest.lastIndexOf(":");
+      if (at > 0 && at < rest.length - 1) keys.push({ name: k.name, userId: rest.slice(0, at) });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  if (keys.length === 0) return 0;
+  const db = await database(env);
+  const live = new Set((await db.prepare("SELECT id FROM mcp_tokens WHERE client_id IS NOT NULL AND revoked_at IS NULL").all<{ id: string }>()).results.map((r) => r.id));
+  let ended = 0;
+  for (const k of keys) {
+    if (ended >= SWEEP_MAX_REVOKES) break;
+    const grant = await env.OAUTH_KV.get<{ id?: string; metadata?: Partial<Props> | null }>(k.name, "json");
+    if (!grant || typeof grant.id !== "string") continue;
+    const rowId = grant.metadata?.grantId;
+    if (typeof rowId === "string" && live.has(rowId)) continue;
+    await oauth.revokeGrant(grant.id, k.userId);
+    ended++;
+  }
+  return ended;
 }

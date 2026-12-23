@@ -333,6 +333,20 @@ describe("ending a grant", () => {
     assert.equal((await A.post(`/users/${extra.user.id}/enable`, {}, owner)).status, 200);
     assert.equal((await rawMcp(`Bearer ${s.access}`)).status, 401);
   });
+
+  test("issue #409: the library's grant of a disabled user is deleted by the sweep (the cron's), and a live one is kept", async () => {
+    const gone = await A.addUser(owner, "staff", "staff3@example.test");
+    const a = await signIn(gone, "Sweep gone");
+    const live = await signIn(staff, "Sweep live");
+    assert.equal((await A.post(`/users/${gone.user.id}/disable`, {}, owner)).status, 200);
+    const first = await k.post("/test/oauth/sweep", {});
+    assert.equal(first.body.ended, 1, JSON.stringify(first.body));
+    assert.equal((await k.post("/test/oauth/sweep", {})).body.ended, 0);
+    // The grant itself is gone, not only refused by its row: refresh finds no grant.
+    assert.equal((await token({ grant_type: "refresh_token", refresh_token: a.refresh, client_id: a.clientId })).status, 400);
+    assert.equal((await rawMcp(`Bearer ${live.access}`)).status, 200);
+    assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
+  });
 });
 
 describe("MCP tokens are unchanged", () => {
@@ -342,6 +356,34 @@ describe("MCP tokens are unchanged", () => {
     for (const h of [`Bearer ${r.body.token}`, r.body.token, `Bearer Bearer ${r.body.token}`]) assert.equal((await rawMcp(h)).status, 200, h);
     const c = await connect(r.body.token);
     assert.equal((await tool(c, "whoami")).value.userId, marketer.user.id);
+  });
+});
+
+describe("a deploy without OAUTH_GATE", () => {
+  let bare: Started;
+  let dir: string;
+  before(async () => {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const c = (await readWranglerConfig(join(root, "wrangler.jsonc"))) as Record<string, any>;
+    delete c.$schema;
+    c.ratelimits = c.ratelimits.filter((r: { name: string }) => r.name !== "OAUTH_GATE");
+    c.main = join(root, c.main);
+    c.assets = { ...c.assets, directory: join(root, c.assets.directory) };
+    dir = mkdtempSync(join(tmpdir(), "os-oauth-"));
+    writeFileSync(join(dir, "wrangler.json"), JSON.stringify(c));
+    bare = await startKernel({ config: join(dir, "wrangler.json") });
+  });
+  after(async () => {
+    await bare?.stop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("issue #409, negative: registration and authorize fail closed with 503 and write nothing; the rest still answers", async () => {
+    const reg = await bare.request("POST", "/oauth/register", { headers: { "content-type": "application/json" }, body: REGISTRATION });
+    assert.equal(reg.status, 503, JSON.stringify(reg.body));
+    const auth = await bare.request("GET", "/oauth/authorize?response_type=code&client_id=x");
+    assert.equal(auth.status, 503);
+    assert.equal((await bare.request("GET", "/.well-known/oauth-authorization-server")).status, 200);
   });
 });
 

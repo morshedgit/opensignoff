@@ -39,6 +39,14 @@ describe("sign-in providers in the app", () => {
     assert.deepEqual(left, ["https://id.example.com/authorize?x=1"]);
   });
 
+  test("issue #409: on the consent page the provider buttons ask to come back to it; on the sign-in page they do not", async () => {
+    const { shell, calls } = signedOut();
+    const handle = "h".repeat(24);
+    const page = await shell.render(parseHash(`#/authorize/${handle}`));
+    await byId(page, "signin-with-github")!.on.click!();
+    assert.deepEqual(calls, [["startSignin", "github", undefined, `authorize/${handle}`]]);
+  });
+
   test("a refused provider sign-in comes back with one plain message; passwords off hides the form", async () => {
     const { shell } = signedOut({ signinOptions: async () => ({ passwords: false, providers: [{ id: "github", label: "GitHub" }] }) });
     const page = await shell.render(parseHash("#/sign-in/refused"));

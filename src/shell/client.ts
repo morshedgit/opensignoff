@@ -796,7 +796,7 @@ export interface KernelClient {
   // Sign-in providers (issue #375). Each start resolves with the provider's
   // address for the browser to open.
   signinOptions(): Promise<SigninOptions>;
-  startSignin(providerId: string, inviteToken?: string): Promise<{ url: string }>;
+  startSignin(providerId: string, inviteToken?: string, next?: string): Promise<{ url: string }>;
   recoverSignin(input: { token: string; email: string; password?: string; provider?: string }): Promise<{ user: WorkspaceUser } | { url: string }>;
   mySignin(): Promise<MySignin>;
   linkProvider(providerId: string): Promise<{ url: string }>;
@@ -1112,8 +1112,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async signinOptions() {
       return call<SigninOptions>("GET", "/signin/providers");
     },
-    async startSignin(providerId, inviteToken) {
-      return call<{ url: string }>("POST", `/signin/${seg(providerId)}/start`, inviteToken ? { purpose: "invite", inviteToken } : {});
+    async startSignin(providerId, inviteToken, next) {
+      return call<{ url: string }>("POST", `/signin/${seg(providerId)}/start`, { ...(inviteToken ? { purpose: "invite", inviteToken } : {}), ...(next ? { next } : {}) });
     },
     async recoverSignin(input) {
       return call<{ user: WorkspaceUser } | { url: string }>("POST", "/signin/recover", input);

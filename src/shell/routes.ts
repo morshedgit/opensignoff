@@ -529,9 +529,9 @@ export class Shell {
   }
 
   // The sign-in form with a button per sign-in provider (issue #375).
-  async #signInPage(note?: string, go?: string, reason?: string): Promise<VNode> {
+  async #signInPage(note?: string, go?: string, reason?: string, next?: string): Promise<VNode> {
     const options = await this.#signin.options();
-    return this.#account.signIn(note, go, { providers: this.#signin.buttons(options), passwords: options?.passwords, problem: reason ? SIGNIN_NOTES[reason] : undefined });
+    return this.#account.signIn(note, go, { providers: this.#signin.buttons(options, next), passwords: options?.passwords, problem: reason ? SIGNIN_NOTES[reason] : undefined });
   }
 
   // A signed-in page is the frame. Any other page (sign in, setup, an invite,
@@ -582,7 +582,8 @@ export class Shell {
     } catch (err) {
       if (err instanceof KernelApiError && err.status === 401) {
         this.#forget(null);
-        return this.#signInPage("Sign in to continue.");
+        // The consent page of an AI app (issue #409): a provider sign-in comes back to it.
+        return this.#signInPage("Sign in to continue.", undefined, undefined, route.kind === "authorize" ? `authorize/${route.handle}` : undefined);
       }
       return h("section", {}, h("h1", {}, "opensignoff"), errorBox("Could not reach the kernel API.", [errorMessage(err)]));
     }
