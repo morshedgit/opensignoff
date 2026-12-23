@@ -2998,7 +2998,7 @@ export async function backupOverview(env: KernelEnv): Promise<Record<string, unk
   const row = await destRow(env);
   const lastGood = await db.prepare("SELECT id, finished_at, parts, bytes FROM backups WHERE state = 'kept' AND verified = 1 ORDER BY finished_at DESC LIMIT 1").first<{ id: string; finished_at: string; parts: number; bytes: number }>();
   const runs = (await db.prepare("SELECT * FROM backup_runs ORDER BY started_at DESC LIMIT 20").all<RunRow>()).results.map(viewOf);
-  const kept = (await db.prepare("SELECT id, created_at, finished_at, trigger, parts, bytes, destination, verified FROM backups WHERE state = 'kept' ORDER BY created_at DESC LIMIT 200").all()).results;
+  const kept = (await db.prepare("SELECT id, created_at, finished_at, trigger, parts, bytes, destination, verified FROM backups WHERE state = 'kept' ORDER BY created_at DESC, id DESC LIMIT 200").all()).results;
   const changes = (await db.prepare("SELECT at, by, what FROM backup_changes ORDER BY at DESC LIMIT 20").all()).results;
   return {
     // Issue #425: `canSign`: backups can be signed with the key now (false:

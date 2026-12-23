@@ -270,7 +270,8 @@ describe("backup-google-drive", () => {
     assert.deepEqual(JSON.parse(t.bundle["ui.json"]).pages.map((x: { id: string; settings?: boolean }) => [x.id, x.settings]), [["overview", true]]);
     const m = JSON.parse(t.bundle["manifest.json"]);
     const moved = structuredClone(m);
-    moved.version = "1.2.1";
+    const [maj, min, pat] = m.version.split(".").map(Number);
+    moved.version = `${maj}.${min}.${pat + 1}`;
     moved.http.credentials[0].oauth2.tokenUrl = "https://tokens.example.com/token";
     const up = validateUpgrade(t.bundle, { ...t.bundle, "manifest.json": JSON.stringify(moved) });
     assert.deepEqual(up.errors, []);
