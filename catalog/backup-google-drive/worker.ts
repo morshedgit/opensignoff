@@ -74,7 +74,7 @@ async function folderId(ctx: Ctx, target: string, create: boolean): Promise<stri
   const found = await drive(ctx, { method: "GET", url: `${API}?q=${encodeURIComponent(query)}&pageSize=100&spaces=drive&fields=${encodeURIComponent("files(id,createdTime)")}` });
   if (found.status !== 200) throw refused(`looking for the folder ${target}`, found);
   // The oldest, if there are several of the name.
-  const all = ((json(found)?.files ?? []) as { id?: unknown; createdTime?: unknown }[]).filter((f) => typeof f.id === "string").sort((a, b) => String(a.createdTime ?? "").localeCompare(String(b.createdTime ?? "")));
+  const all = ((json(found)?.files ?? []) as { id?: unknown; createdTime?: unknown }[]).filter((f) => typeof f.id === "string").sort((a, b) => String(a.createdTime ?? "").localeCompare(String(b.createdTime ?? "")) || String(a.id).localeCompare(String(b.id)));
   let id = all[0]?.id as string | undefined;
   if (!id && !create) return null;
   if (!id) {
@@ -126,7 +126,8 @@ async function files(ctx: Ctx, folder: string, name?: string): Promise<DriveFile
     for (const f of j?.files ?? []) if (typeof f?.id === "string" && typeof f?.name === "string") out.push(f);
     page = typeof j?.nextPageToken === "string" ? j.nextPageToken : undefined;
   } while (page);
-  return out.sort((a, b) => String(b.createdTime ?? "").localeCompare(String(a.createdTime ?? "")));
+  // A tie (the same createdTime) goes to the later id, so the order is total.
+  return out.sort((a, b) => String(b.createdTime ?? "").localeCompare(String(a.createdTime ?? "")) || b.id.localeCompare(a.id));
 }
 
 async function remove(ctx: Ctx, id: string, what: string): Promise<void> {

@@ -481,9 +481,17 @@ function isoWeek(z: { y: number; m: number; d: number }): string {
   return `${year}-W${week}`;
 }
 
+// Newest first, a total order: by creation time, and on a tie (two backups
+// made in the same second) by id, whose name ends in a random suffix, so the
+// same one is "newest" for retention and for "newest verified" on every run.
+export function newestFirst(a: { id: string; createdAt: string }, b: { id: string; createdAt: string }): number {
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+
 // The ids to delete, of backups that finished, given as { id, createdAt }.
 export function toDelete(backups: readonly { id: string; createdAt: string }[], r: Retention, timeZone: string): string[] {
-  const sorted = [...backups].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+  const sorted = [...backups].sort(newestFirst);
   const keep = new Set<string>();
   if (sorted[0]) keep.add(sorted[0].id);
   const buckets = { daily: new Set<string>(), weekly: new Set<string>(), monthly: new Set<string>(), yearly: new Set<string>() };

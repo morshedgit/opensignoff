@@ -48,6 +48,7 @@ import {
   sealManifest,
   sha256Hex,
   sliceHash,
+  newestFirst,
   toDelete,
   unwrapKey,
   valueOf,
@@ -2152,7 +2153,7 @@ export async function applyRetention(env: KernelEnv, at?: Place): Promise<string
   if (pending) held.add(pending.backupId);
   // The newest backup whose self-check passed is always kept, whatever the
   // retention settings say: it is the one known to restore.
-  const newestGood = kept.filter((b) => b.verified === 1).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]?.id;
+  const newestGood = kept.filter((b) => b.verified === 1).map((b) => ({ id: b.id, createdAt: b.created_at })).sort(newestFirst)[0]?.id;
   const gone = toDelete(kept.map((b) => ({ id: b.id, createdAt: b.created_at })), retentionOf(s), s.time_zone).filter((id) => id !== newestGood && !held.has(id));
   for (const id of gone) {
     // The parts first, the manifest last: a half-deleted backup has no

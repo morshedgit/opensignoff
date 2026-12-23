@@ -25,6 +25,7 @@ import {
   scheduleProblem,
   seal,
   sealManifest,
+  newestFirst,
   toDelete,
   unwrapKey,
   valueOf,
@@ -167,5 +168,16 @@ describe("retention", () => {
     assert.deepEqual(kept.sort(), ["b0", "b1", "b17", "b2"].sort());
     assert.ok(gone.has("same-day"));
     assert.deepEqual(toDelete([{ id: "only", createdAt: "2020-01-01T00:00:00Z" }], { daily: 0, weekly: 0, monthly: 0, yearly: 1 }, "UTC"), []);
+  });
+
+  test("two backups made in the same second: the one with the later id is the newest, whatever the input order", () => {
+    const at = "2026-12-18T23:56:29.000Z";
+    const a = { id: "bk-20261218T235629Z-aaaaaa", createdAt: at };
+    const b = { id: "bk-20261218T235629Z-bbbbbb", createdAt: at };
+    const r = { daily: 1, weekly: 0, monthly: 0, yearly: 0 };
+    assert.deepEqual(toDelete([a, b], r, "UTC"), [a.id]);
+    assert.deepEqual(toDelete([b, a], r, "UTC"), [a.id]);
+    assert.deepEqual([a, b].sort(newestFirst).map((x) => x.id), [b.id, a.id]);
+    assert.deepEqual([b, a].sort(newestFirst).map((x) => x.id), [b.id, a.id]);
   });
 });
