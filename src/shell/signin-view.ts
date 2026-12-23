@@ -90,13 +90,13 @@ export class SigninViews {
   // ------------------------------------------------------------ buttons
 
   // One button per enabled provider, for the sign-in page.
-  buttons(options: SigninOptions | null): VNode | null {
+  buttons(options: SigninOptions | null, next?: string): VNode | null {
     if (!options || options.providers.length === 0) return null;
     return h(
       "div",
       { class: "buttons", id: "signin-providers" },
       statusBox(this.#status.get("buttons"), "Could not start the sign-in."),
-      options.providers.map((p) => hOn("button", { type: "button", id: `signin-with-${p.id}` }, { click: () => this.start(p.id), busy: "Opening…" }, `Sign in with ${p.label}`)),
+      options.providers.map((p) => hOn("button", { type: "button", id: `signin-with-${p.id}` }, { click: () => this.start(p.id, undefined, next), busy: "Opening…" }, `Sign in with ${p.label}`)),
     );
   }
 
@@ -112,9 +112,9 @@ export class SigninViews {
     );
   }
 
-  async start(providerId: string, inviteToken?: string): Promise<void> {
+  async start(providerId: string, inviteToken?: string, next?: string): Promise<void> {
     try {
-      const { url } = await this.#o.client.startSignin(providerId, inviteToken);
+      const { url } = await (next ? this.#o.client.startSignin(providerId, inviteToken, next) : this.#o.client.startSignin(providerId, inviteToken));
       this.#status.delete("buttons");
       this.#o.leave(url);
     } catch (err) {

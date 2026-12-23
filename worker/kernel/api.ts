@@ -339,7 +339,7 @@ route("GET", "/signin/providers", "public", async (c) => c.json({ ...(await sign
 route("POST", "/signin/:id/start", "public", async (c) => {
   const body = c.get("body");
   const purpose = body.purpose === "invite" ? "invite" : "signin";
-  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose, from: c.req.raw, ip: c.req.header("cf-connecting-ip") ?? null, inviteToken: body.inviteToken });
+  const r = await startFlow(c.env, { providerId: c.req.param("id")!, purpose, from: c.req.raw, ip: c.req.header("cf-connecting-ip") ?? null, inviteToken: body.inviteToken, next: body.next });
   return r.ok ? startAnswer(r) : refusedAnswer(r);
 });
 
@@ -368,7 +368,7 @@ route("GET", "/signin/:id/callback", "public", async (c) => {
   const session = await createSession(c.env, end.user.id);
   if (!session) return go("sign-in/refused");
   headers.append("set-cookie", sessionCookie(session.token));
-  return go("");
+  return go(end.next ?? "");
 });
 
 // SETUP_TOKEN recovery of an Owner's sign-in: a new password (a session

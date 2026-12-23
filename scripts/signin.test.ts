@@ -147,6 +147,18 @@ describe("sign-in through a provider, in the Worker", () => {
     assert.ok(form.get("code_verifier"));
   });
 
+  test("issue #409: a sign-in started from the consent page comes back to it; any other next is ignored", async () => {
+    const handle = "h".repeat(24);
+    const ok = await through({ path: "/signin/example/start", body: { next: `authorize/${handle}` } });
+    assert.equal(ok.cb.headers.get("location"), `/#/authorize/${handle}`);
+    assert.ok(cookieOf(ok.cb, "__Host-os_session"));
+    // Never an open redirect or another page: anything but a consent handle is dropped.
+    for (const next of ["//evil.example.com", "https://evil.example.com/", "authorize/short", "authorize/../team", `authorize/${handle}/x`, "profile", 7]) {
+      const r = await through({ path: "/signin/example/start", body: { next } });
+      assert.equal(r.cb.headers.get("location"), "/#/", String(next));
+    }
+  });
+
   test("negative: a wrong state, no cookie, a replay and an unknown person all come back to the same refusal", async () => {
     const wrong = await through({ path: "/signin/example/start" }, (p) => p.set("state", "nope"));
     assert.equal(wrong.cb.headers.get("location"), "/#/sign-in/refused");

@@ -531,7 +531,7 @@ const challengeOf = async (verifier: string) => b64url(new Uint8Array(await cryp
 // VAULT_KEY with HKDF, like the backup run key), so starting sign-ins fills
 // no table and cannot crowd out anyone else's. The callback opens it; only
 // then is one row written (signin_used), to refuse the same one again.
-type Flow = { provider: string; purpose: Purpose; state: string; nonce: string; verifier: string; redirectUri: string; userId: string | null; expires: number };
+type Flow = { provider: string; purpose: Purpose; state: string; nonce: string; verifier: string; redirectUri: string; userId: string | null; expires: number; next?: string };
 const FLOW_INFO = "opensignoff-signin-flow-v1";
 
 async function flowKey(env: KernelEnv): Promise<CryptoKey> {
@@ -696,6 +696,11 @@ async function oauth2Identity(env: KernelEnv, c: ProviderConfig, accessToken: st
 }
 
 
+// Where a provider sign-in may return to besides Home (issue #409): only the
+// consent page of an AI app (#/authorize/<handle>). Anything else is
+// ignored, so the callback never redirects anywhere the app did not name.
+export const safeNext = (next: unknown): next is string => typeof next === "string" && /^authorize\/[A-Za-z0-9_-]{16,200}$/.test(next);
+
 const UNAVAILABLE = refuse(503, "signin.unavailable", "This sign-in provider is not available. Try again later, or sign in another way.");
 
 // Starts a flow: the sealed cookie and the provider's address to send the
@@ -703,7 +708,7 @@ const UNAVAILABLE = refuse(503, "signin.unavailable", "This sign-in provider is 
 // invite, the code names them.
 export async function startFlow(
   env: KernelEnv,
-  o: { providerId: string; purpose: Purpose; from?: Request | URL | string; ip?: string | null; userId?: string; inviteToken?: unknown },
+  o: { providerId: string; purpose: Purpose; from?: Request | URL | string; ip?: string | null; userId?: string; inviteToken?: unknown; next?: unknown },
 ): Promise<{ ok: true; url: string; cookie: string } | Refused> {
   // Each start reads the provider and may ask it for its discovery
   // document: at most START_MAX_PER_IP starts per address (an IPv6 one by
@@ -741,7 +746,7 @@ export async function startFlow(
   const verifier = randomToken();
   let sealed: string;
   try {
-    sealed = await sealFlow(env, { provider: p.id, purpose: o.purpose, state, nonce, verifier, redirectUri, userId, expires: Date.now() + FLOW_MINUTES * 60_000 });
+    sealed = await sealFlow(env, { provider: p.id, purpose: o.purpose, state, nonce, verifier, redirectUri, userId, expires: Date.now() + FLOW_MINUTES * 60_000, ...(o.purpose === "signin" && safeNext(o.next) ? { next: o.next as string } : {}) });
   } catch (err) {
     if (!(err instanceof FlowError)) throw err;
     console.error(`sign-in provider ${p.id}: ${err.message}`);
@@ -764,7 +769,7 @@ export async function startFlow(
 // unknown person, a disabled one, an unconfirmed email, a wrong state or
 // nonce, a used or expired flow, a bad token. `taken`: the account is linked
 // to someone else (a link or an invite). `limited`: the login limits.
-export type FlowEnd = { ok: true; purpose: Purpose; user: User } | { ok: false; purpose: Purpose | null; reason: "refused" | "taken" | "limited"; retryAfter?: number };
+export type FlowEnd = { ok: true; purpose: Purpose; user: User; next?: string } | { ok: false; purpose: Purpose | null; reason: "refused" | "taken" | "limited"; retryAfter?: number };
 
 // `cookie`: the flow cookie's value, the sealed flow (sealFlow).
 export async function finishFlow(env: KernelEnv, o: { providerId: string; params: URLSearchParams; cookie: string | null; ip?: string | null; now?: number }): Promise<FlowEnd> {
@@ -823,7 +828,7 @@ export async function finishFlow(env: KernelEnv, o: { providerId: string; params
   const end = await settle(env, flow, p, identity.subject, emails);
   if (!end.ok) return end.reason === "taken" ? (console.error(`sign-in through ${o.providerId}: the account is linked to someone else`), end) : refused(end.why);
   await attempt.succeeded();
-  return { ok: true, purpose: flow.purpose, user: end.user };
+  return { ok: true, purpose: flow.purpose, user: end.user, ...(flow.next && safeNext(flow.next) ? { next: flow.next } : {}) };
 }
 
 type Settled = { ok: true; user: User } | { ok: false; reason: "refused"; why: string } | { ok: false; reason: "taken"; purpose: Purpose };
