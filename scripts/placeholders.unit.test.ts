@@ -81,7 +81,8 @@ describe("GATE.checkPlaceholders (a plugin's own email)", () => {
     const ev = { event: "site-hooks.received" };
     assert.deepEqual(codes(req({ ...ev, html: '<a href="https://example.com/p/{{event.code}}">x</a>' })), []);
     assert.deepEqual(codes(req({ ...ev, html: '<a href="HTTP://example.com:8080/?q={{event.code}}">x</a>' })), []);
-    for (const href of ["https://\\/{{event.code}}", "https://&sol;/{{event.code}}", "https://&Tab;/{{event.code}}", "javascript://x/{{event.code}}", "https://example.com/a&b={{event.code}}", "https://example.com/%2F{{event.code}}", "https://user@example.com/{{event.code}}", "https://exa mple.com/{{event.code}}", "//example.com/{{event.code}}"]) {
+    assert.deepEqual(codes(req({ ...ev, html: '<a href="https://example.com/?a=1&amp;b={{event.code}}">x</a>' })), [], "&amp; is allowed");
+    for (const href of ["https://example.com/?a=1&amp;&sol;b={{event.code}}", "https://example.com/?a=1&AMP;b={{event.code}}", "https://example.com/?a=1&amp b={{event.code}}", "https://\\/{{event.code}}", "https://&sol;/{{event.code}}", "https://&Tab;/{{event.code}}", "javascript://x/{{event.code}}", "https://example.com/a&b={{event.code}}", "https://example.com/%2F{{event.code}}", "https://user@example.com/{{event.code}}", "https://exa mple.com/{{event.code}}", "//example.com/{{event.code}}"]) {
       assert.deepEqual(codes(req({ ...ev, html: `<a href="${href}">x</a>` })), ["event.address {{event.code}}"], href);
     }
   });

@@ -496,7 +496,8 @@ export type EventValueType = "text" | "url" | "number";
 // {{business.name}} and {{business.address}} are always allowed: the core
 // fills them when the email goes. Only the event values and the footer's
 // placeholders are checked for where they stand; the plugin's own names are
-// checked only as names, and the plugin decides where they may go.
+// checked only as names, and the plugin decides where they may go. At most
+// 500 "{{" in one request (PLACEHOLDERS_MAX; added since 0.7, issue #483).
 export interface PlaceholderCheck {
   readonly subject: string;
   readonly html?: string;

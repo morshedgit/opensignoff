@@ -208,9 +208,11 @@ export const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", 
 // A fixed address before a placeholder in a link: http or https, a host of
 // letters, digits, dots and hyphens with an optional port, then "/", "?" or
 // "#"; and no "\\" (a browser reads it as "/"), "&" (a character reference
-// could hide one), "%" or "@" anywhere before the placeholder.
+// could hide one), "%" or "@" anywhere before the placeholder. The exact
+// reference "&amp;" is the one "&" allowed (issue #483): it can only be an
+// ampersand, never a "/" or a host character.
 const FIXED_HOST = /^\s*https?:\/\/[A-Za-z0-9.-]+(?::\d+)?[\/?#]/i;
-const fixedHost = (prefix: string): boolean => FIXED_HOST.test(prefix) && !/[\\&%@]/.test(prefix);
+const fixedHost = (prefix: string): boolean => FIXED_HOST.test(prefix) && !/[\\&%@]/.test(prefix.replace(/&amp;/g, ""));
 export function itemPlaces(html: string, pattern: RegExp = ITEM_FIELD): ItemPlace[] {
   const items = [...html.matchAll(pattern)].map((m) => ({ field: m[1], at: m.index!, end: m.index! + m[0].length }));
   if (!items.length) return [];
