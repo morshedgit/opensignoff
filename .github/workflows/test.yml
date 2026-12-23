@@ -20,4 +20,13 @@ jobs:
           node-version-file: package.json
           cache: npm
       - run: npm ci
+      # Issue #489: npm test regenerates these files before it compares them,
+      # so a stale committed copy would pass. Build, then fail on any diff.
+      - name: Generated contract files are current
+        run: |
+          npm run build
+          if ! git diff --exit-code -- contract/digest.ts worker/kernel/contract-text.ts; then
+            echo "::error::generated contract files are stale: run npm run build and commit contract/digest.ts and worker/kernel/contract-text.ts"
+            exit 1
+          fi
       - run: npm test
