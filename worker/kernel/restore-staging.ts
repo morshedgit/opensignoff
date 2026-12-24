@@ -68,13 +68,15 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
       // A throw inside blockConcurrencyWhile resets the object, so a
       // refusal comes out as a value and is thrown after.
       // Issue #499: so is a D1 error from the live-run check, rethrown after.
-      let failure: unknown = null;
+      let failed = false;
+      let failure: unknown;
       const taken = await this.ctx.blockConcurrencyWhile(async () => {
         if (this.#run() === run) return true;
         let live: unknown;
         try {
           live = await this.env.DB.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running' AND lease = ?").bind(run, fresh.lease).first();
         } catch (err) {
+          failed = true;
           failure = err;
           return false;
         }
@@ -89,7 +91,7 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
         await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
         return true;
       });
-      if (failure) throw failure;
+      if (failed) throw failure;
       if (!taken) throw new Error("the restore's scratch database is only for a run that is running, from the step that holds it; start the run again");
     }
     this.#own(run);
