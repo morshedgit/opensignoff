@@ -76,7 +76,10 @@ export type HostFamily = "app" | "public";
 // `handler` names the function that answers the route (issue #381): the
 // dispatcher keeps one function per key, so a new route family is one row.
 export type HandlerKey = "api" | "mcp" | "oauth" | "shell" | "notAllowed" | "public";
-export type HostRoute = { family: HostFamily; method: "ALL" | "GET"; path: string; handler: HandlerKey; serves: string };
+type RouteBase = { method: "ALL" | "GET"; path: string; serves: string };
+export type AppRoute = RouteBase & { family: "app"; handler: Exclude<HandlerKey, "public"> };
+export type PublicRoute = RouteBase & { family: "public"; handler: "public" };
+export type HostRoute = AppRoute | PublicRoute;
 export const HOST_MAP: readonly HostRoute[] = [
   { family: "app", method: "ALL", path: "/api", handler: "api", serves: "the kernel API (its own 404 for /api itself)" },
   { family: "app", method: "ALL", path: "/api/*", handler: "api", serves: "the kernel API" },
@@ -102,8 +105,8 @@ export const HOST_MAP: readonly HostRoute[] = [
 ];
 
 // Per host, what Hono registered must be exactly this (a test compares).
-export const ADMIN_HOST_ROUTES = HOST_MAP.filter((r) => r.family === "app");
-export const PUBLIC_HOST_ROUTES = HOST_MAP.filter((r) => r.family === "public");
+export const ADMIN_HOST_ROUTES = HOST_MAP.filter((r): r is AppRoute => r.family === "app");
+export const PUBLIC_HOST_ROUTES = HOST_MAP.filter((r): r is PublicRoute => r.family === "public");
 
 // The kernel's public paths on the public host (the route table above).
 // scripts/host-dispatch.unit.test.ts checks them against the public router's own
@@ -254,7 +257,7 @@ export function createDispatcher<E extends DispatchEnv>(options: DispatcherOptio
   };
   // One function per handler key; the host map names which one answers each
   // app route (issue #381). "public" rows are served by the public app below.
-  const appHandlers: Record<Exclude<HandlerKey, "public">, (c: C, r: HostRoute) => Response | Promise<Response>> = {
+  const appHandlers: Record<AppRoute["handler"], (c: C, r: AppRoute) => Response | Promise<Response>> = {
     api: toApi,
     mcp: (c) => kernel.mcp(c.req.raw, c.env, ctxOf(c)),
     oauth: (c) => kernel.oauth(c.req.raw, c.env, ctxOf(c)),
@@ -262,7 +265,7 @@ export function createDispatcher<E extends DispatchEnv>(options: DispatcherOptio
     shell: (c, r) => shell(c.req.raw, c.env, r.path === "/" ? SHELL_BASE : new URL(c.req.url).pathname),
   };
   for (const r of ADMIN_HOST_ROUTES) {
-    const run = (c: C) => appHandlers[r.handler as keyof typeof appHandlers](c, r);
+    const run = (c: C) => appHandlers[r.handler](c, r);
     if (r.method === "GET") admin.get(r.path, run);
     else admin.all(r.path, run);
   }
