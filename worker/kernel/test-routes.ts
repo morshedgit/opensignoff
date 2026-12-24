@@ -38,7 +38,7 @@ import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboun
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest,
   exportHookForTest,
-  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups, stepPassesForTest, lateMaxForTest, copyRowsForTest } from "./backups.ts";
+  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups, stepPassesForTest, lateMaxForTest, lateHardForTest, copyRowsForTest, interruptCountForTest } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -777,6 +777,15 @@ app.post("/backups/late-max", async (c) => {
   lateMaxForTest((await c.req.json<{ n: number | null }>()).n);
   return c.json({ ok: true });
 });
+// Issue #499: the hard ceiling on the rows a restore carries in all (null:
+// the usual one).
+app.post("/backups/late-hard", async (c) => {
+  lateHardForTest((await c.req.json<{ n: number | null }>()).n);
+  return c.json({ ok: true });
+});
+// Issue #499: the copy-stage interruptions that fired since the last drive
+// turned them on.
+app.get("/backups/copy-interrupts", (c) => c.json({ n: interruptCountForTest("copy:") }));
 // Issue #422: the rows of a page the restore's copy stage takes (null: the
 // usual number).
 app.post("/backups/copy-rows", async (c) => {
@@ -1008,7 +1017,7 @@ app.post("/backups/staging/claim-check", async (c) => {
     }
   };
   await testRun(c.env, "claim-live");
-  await testRun(c.env, "claim-ended", { state: "failed", lease: null });
+  await testRun(c.env, "claim-ended", { state: "failed", lease: "lease-claim-ended" });
   await testRun(c.env, "claim-other", { lease: "lease-held-by-another-step" });
   await testRun(c.env, "claim-old", { startedAt: new Date(Date.now() - 25 * 3_600_000).toISOString() });
   try {

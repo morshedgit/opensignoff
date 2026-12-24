@@ -206,6 +206,17 @@ const STOP_ROWS: Readonly<Record<string, { stop: (cols: string[], row: Cell[]) =
 // before anything is removed (the next safety backup holds them).
 const LATE_MAX = 500;
 let lateMax = LATE_MAX;
+// Issue #499: the most bytes of stop records a restore carries in its cursor
+// in all (those read now and those taken over from restores that did not
+// finish), half the size D1 allows a value, since each failed restore adds
+// its own. The restore of the unfinished restore's own safety backup is
+// never held to it, so it is the way past (it adds at most lateMax rows).
+const LATE_HARD = 1_000_000;
+let lateHard = LATE_HARD;
+// Test-only: another ceiling (null: LATE_HARD).
+export function lateHardForTest(n: number | null): void {
+  lateHard = n ?? LATE_HARD;
+}
 // Test-only: another cap (null: LATE_MAX).
 export function lateMaxForTest(n: number | null): void {
   lateMax = n ?? LATE_MAX;
@@ -2648,6 +2659,10 @@ export function interruptForTest(on: boolean): void {
   if (on && !interruptEach) interrupted.clear();
   interruptEach = on;
 }
+// Issue #499: how many interruptions fired at a place starting with `prefix`.
+export function interruptCountForTest(prefix: string): number {
+  return [...interrupted].filter((a) => a.startsWith(prefix)).length;
+}
 function interruptBefore(at: string): boolean {
   if (!interruptEach || interrupted.has(at)) return false;
   interrupted.add(at);
@@ -2775,7 +2790,7 @@ const EMPTIED = [...BACKED_UP_TABLES].reverse().filter((t) => !KEPT_OVER.include
 // outside the cap, since no later safety backup holds them either (the cap's
 // refusal says the next one does) and only a restore that finishes clears
 // them; each failed run read at most lateMax of its own.
-async function lateStops(db: D1Database, safety: string, fallback: string): Promise<{ late: Record<string, { cols: string[]; rows: Cell[][] }>; more: boolean }> {
+async function lateStops(db: D1Database, safety: string, fallback: string): Promise<{ late: Record<string, { cols: string[]; rows: Cell[][] }>; more: boolean; bytes: number }> {
   const started = (await db.prepare("SELECT started_at FROM backup_runs WHERE id = ?").bind(safety).first<{ started_at: string }>())?.started_at ?? fallback;
   const since = new Date(Date.parse(started) - 60_000).toISOString();
   const last = (await db.prepare("SELECT MAX(started_at) AS at FROM backup_runs WHERE kind = 'restore' AND state = 'done'").first<{ at: string | null }>())?.at ?? "";
@@ -2805,7 +2820,7 @@ async function lateStops(db: D1Database, safety: string, fallback: string): Prom
     }
     if (cells.length) out[table] = { cols, rows: cells };
   }
-  return { late: out, more };
+  return { late: out, more, bytes: JSON.stringify(out).length };
 }
 
 // A restore over this workspace empties it first, down to what a restore
@@ -2844,6 +2859,17 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
           await save(w);
           w.row.cursor = JSON.stringify(c);
           throw new FinalError(`more than ${lateMax.toLocaleString("en-US")} withdrawals of consent were recorded here while the safety backup was being made, more than a restore keeps apart, so nothing was removed. Start the restore again: the next safety backup holds them.`);
+        }
+        // Issue #499: the taken-over rows are outside lateMax, so a hard
+        // ceiling on all of them keeps the cursor under D1's value size. No
+        // row is dropped: the way out is the safety backup of the earliest
+        // restore that did not finish, whose restore finishes and clears them.
+        if (late.bytes > lateHard && !c.asItWas) {
+          const first = await pendingSafety(env);
+          delete c.safety;
+          await save(w);
+          w.row.cursor = JSON.stringify(c);
+          throw new FinalError(`the withdrawals of consent recorded here since earlier restores over this workspace that did not finish are more than a restore keeps apart, so nothing was removed. ${first ? `Restore its safety backup ${first.backupId} first (a dry run of it, then Restore over this workspace, with the same key): that restore keeps them and clears them when it finishes.` : "Restore the safety backup of the earliest of them first."}`);
         }
         c.late = late.late;
       }
