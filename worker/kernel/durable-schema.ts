@@ -35,8 +35,17 @@ export function rebuildTable(sql: SqlStorage, table: string, columns: string, in
     const next = `${table}_os_next`;
     sql.exec(`DROP TABLE IF EXISTS "${next}"`);
     sql.exec(`CREATE TABLE "${next}" (${columns})`);
-    const keep = tableColumns(sql, next).filter((c) => old.includes(c)).map((c) => `"${c}"`).join(", ");
-    if (keep) sql.exec(`INSERT INTO "${next}" (${keep}) SELECT ${keep} FROM "${table}"`);
+    const info = sql.exec<{ name: string; type: string; pk: number }>(`PRAGMA table_info("${next}")`).toArray();
+    const names = info.filter((c) => old.includes(c.name)).map((c) => c.name);
+    // Rows keep their rowids (issue #397): a backup that pages by rowid across
+    // the deploy that rebuilds must not skip rows. A lone INTEGER PRIMARY KEY
+    // is the rowid itself, so when it is copied by name the rowid is not named
+    // a second time.
+    const pks = info.filter((c) => c.pk > 0);
+    const alias = pks.length === 1 && pks[0].type.toUpperCase() === "INTEGER" ? pks[0].name : null;
+    const cols = alias !== null && names.includes(alias) ? names : ["rowid", ...names];
+    const keep = cols.map((c) => (c === "rowid" ? c : `"${c}"`)).join(", ");
+    if (cols.length) sql.exec(`INSERT INTO "${next}" (${keep}) SELECT ${keep} FROM "${table}"`);
     sql.exec(`DROP TABLE "${table}"`);
     sql.exec(`ALTER TABLE "${next}" RENAME TO "${table}"`);
   } else sql.exec(`CREATE TABLE "${table}" (${columns})`);
