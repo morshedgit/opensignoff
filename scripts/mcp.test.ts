@@ -3,7 +3,7 @@
 // runtime. Run with `npm test`.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
 import { approvalProblems, headline } from "../src/shell/approvals.ts";
@@ -105,6 +105,12 @@ before(async () => {
   await setBusiness(A, owner);
   marketer = await A.addUser(owner, "marketer", "marketer@example.test");
   staff = await A.addUser(owner, "staff", "staff@example.test");
+});
+
+// New tokens for each test: the tests run far faster than an AI client
+// works, and one token may make only MCP_WRITE_LIMIT_PER_MINUTE calls a
+// minute that change something (issue #223, scripts/mcp-write-limit.test.ts).
+beforeEach(async () => {
   tokens.owner = (await token(owner, owner.user.id)).token;
   tokens.marketer = (await token(owner, marketer.user.id)).token;
   tokens.staff = (await token(owner, staff.user.id)).token;

@@ -36,7 +36,8 @@ import { appOrigin, errorMessage, type KernelEnv } from "./env.ts";
 import type { Role } from "./identity.ts";
 import { mcpTokenUser, TOKEN_PREFIX } from "./mcp-tokens.ts";
 import { mcpChallenge, oauthTokenUser } from "./mcp-oauth.ts";
-import { ToolError, UNTRUSTED_NOTE, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
+import { isReadOnly, ToolError, UNTRUSTED_NOTE, untrustedText, type McpTool, type ToolContext } from "./mcp-shared.ts";
+import { countWrite } from "./mcp-limit.ts";
 import { APPROVE_TOOL, approveCodec, approveTool, elicitationOf, type ApproveState } from "./mcp-approve.ts";
 import { MCP_TOOLS as TABLE } from "./mcp-tools.ts";
 
@@ -71,6 +72,9 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext, sd
   const issues = validateSchema(tool.inputSchema as JsonSchema, input);
   if (issues.length > 0) return toolResult({ error: { code: "input.invalid", message: "The arguments do not match the tool's input schema.", issues: issues.map((e) => ({ path: e.path, message: e.message })) } }, true);
   try {
+    // Issue #223: a call that is not read-only counts against the
+    // credential's write limit first (mcp-limit.ts); over it, a refusal.
+    if (!isReadOnly(tool)) await countWrite(ctx);
     if (tool.effect === "decide") {
       const out = sdk ? await approveTool(input as { approvalId: string }, ctx, await elicitationOf(sdk.ctx, sdk.caps, sdk.codec)) : await tool.handler(input as Record<string, unknown>, ctx);
       // An elicitation goes to the client as the SDK built it.
@@ -96,7 +100,7 @@ function buildServer(ctx: ToolContext, codec: RequestStateCodec<ApproveState> | 
       description: descriptionOf(t),
       inputSchema: t.inputSchema as never,
       // A plugin command can change or remove the plugin's own data.
-      annotations: { readOnlyHint: t.effect === "read", destructiveHint: t.effect === "plugin_action" || t.effect === "unpublish" || t.effect === "decide", idempotentHint: t.effect === "read", openWorldHint: false },
+      annotations: { readOnlyHint: isReadOnly(t), destructiveHint: t.effect === "plugin_action" || t.effect === "unpublish" || t.effect === "decide", idempotentHint: isReadOnly(t), openWorldHint: false },
     })),
   }));
   server.setRequestHandler("tools/call", async (req, sctx) => callTool(req.params.name, req.params.arguments, ctx, { ctx: sctx, caps: server.getClientCapabilities(), codec }) as never);
@@ -128,7 +132,7 @@ export async function serveMcp(env: KernelEnv, request: Request): Promise<Respon
   const found = token === null ? null : token.startsWith(TOKEN_PREFIX) ? await mcpTokenUser(env, token) : await oauthTokenUser(env, request, token);
   if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>), or sign in with OAuth.", { "www-authenticate": mcpChallenge(env, request) });
   // Links into the app (the inbox, a preview) name the app host (issue #374).
-  const ctx: ToolContext = { env, user: found.user, origin: appOrigin(env, request) ?? url.origin, mayApprove: found.mayApprove };
+  const ctx: ToolContext = { env, user: found.user, origin: appOrigin(env, request) ?? url.origin, mayApprove: found.mayApprove, tokenId: found.tokenId };
   const codec = await approveCodec(env, found.user.id);
   const handler = createMcpHandler(() => buildServer(ctx, codec), { onerror: (err) => console.error(`mcp: ${err.message}`) });
   const res = await handler.fetch(request);

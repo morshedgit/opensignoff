@@ -35,7 +35,9 @@ export const UNTRUSTED_NOTE =
 // ---------------------------------------------------------------------------
 
 // mayApprove: the token's approve switch, set by an Owner (mcp-tokens.ts).
-export type ToolContext = { env: KernelEnv; user: User; origin: string; mayApprove: boolean };
+// tokenId: the mcp_tokens row the request came through, a token or an OAuth
+// grant (mcp-tokens.ts), which the write limit counts against (mcp-limit.ts).
+export type ToolContext = { env: KernelEnv; user: User; origin: string; mayApprove: boolean; tokenId: string };
 
 export type McpTool = {
   name: string;
@@ -45,6 +47,12 @@ export type McpTool = {
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 };
+
+// Every effect but "read" changes something or costs something (a preview
+// makes a sandbox), so it is what tools/list marks as not read-only and what
+// the write limit counts (issue #223, mcp-limit.ts). Decided from the
+// effect, so a new tool is counted unless it only reads.
+export const isReadOnly = (t: Pick<McpTool, "effect">) => t.effect === "read";
 
 // An expected refusal. `details` must already be wrapped if it holds text
 // that someone other than the kernel wrote.
