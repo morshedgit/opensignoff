@@ -519,6 +519,7 @@ describe("roles: every route declares who may call it", () => {
       "GET /settings/provider-events",
       "GET /settings/signin",
       "GET /suppressions",
+      "GET /suppressions/removals",
       "GET /users",
       "POST /appearance",
       "POST /backups/destination",

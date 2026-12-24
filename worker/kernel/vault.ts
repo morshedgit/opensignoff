@@ -11,7 +11,7 @@
 //   to add it to an outgoing request; plugins see the credential's name.
 import { database } from "./schema.ts";
 import type { KernelEnv } from "./env.ts";
-import { b64, unb64 } from "./identity.ts";
+import { b64, HIDDEN_CHARS, unb64 } from "./identity.ts";
 
 const KEY_VERSION = 1;
 const enc = new TextEncoder();
@@ -42,7 +42,7 @@ export class VaultInputError extends Error {}
 // and U+2029 (Zl, Zp, not covered by Cc or Cf). A secret travels as an HTTP
 // header value, where these cannot be sent (workerd answers "Invalid header
 // value"), and some of them hide what was pasted. Issue #52.
-const HIDDEN_IN_SECRET = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const HIDDEN_IN_SECRET = HIDDEN_CHARS;
 
 export const SECRET_HIDDEN_CHARS_MESSAGE =
   "This key contains a line break, tab or other hidden character, so it could never be sent. Copy the key again without spaces or line breaks around it and paste it again.";

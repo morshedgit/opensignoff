@@ -2634,6 +2634,46 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.equal(textContent(byId(view, "suppressions-empty")), "No address is on the suppression list.");
   });
 
+  test("the suppression tab searches by address and lists the removals, never an address (issue #224)", async () => {
+    const { kernel, page, sent } = await as("owner");
+    // 501 entries: the page shows the newest 500; the oldest is reached by its address.
+    for (let i = 0; i < 501; i++) kernel.suppressions.push({ id: `s-${i}`, channel: "email", address: `p${i}@example.com`, reason: "hard_bounce", source: "generic", createdAt: new Date(Date.UTC(2026, 0, 1) + (500 - i) * 60000).toISOString() });
+    const cards = (n: VNode) => findAll(n, (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-s-"));
+    let view = await page("#/contacts/suppressions");
+    assert.equal(cards(view).length, 500);
+    assert.ok(!has(view, "suppression-s-500") && textContent(byId(view, "suppressions-capped")).includes("Search for an address"));
+    assert.ok(has(view, "form-suppression-search") && !has(view, "suppression-search-clear"));
+    assert.equal(textContent(byId(view, "suppression-removals-empty")), "No entry has been removed from the list.");
+
+    // The form is the one the DOM applier submits.
+    await byId(view, "form-suppression-search").on.submit!({ address: "  P500@Example.com " });
+    view = await page("#/contacts/suppressions");
+    assert.deepEqual(cards(view).map((c) => c.attrs.id), ["suppression-s-500"]);
+    assert.ok(!has(view, "suppressions-capped"));
+    assert.ok(sent.length === 0 && kernel.requests.some((r) => r.includes("/api/suppressions?address=P500%40Example.com")), JSON.stringify(kernel.requests));
+    await byId(view, "form-suppression-search").on.submit!({ address: "nobody@example.com" });
+    view = await page("#/contacts/suppressions");
+    assert.equal(textContent(byId(view, "suppressions-empty")), "That address is not on the suppression list.");
+
+    // Not an address: the page says so, and the box stays.
+    await byId(view, "form-suppression-search").on.submit!({ address: "not an address" });
+    view = await page("#/contacts/suppressions");
+    assert.match(alert(view), /^That is not a valid email address\./);
+    assert.ok(has(view, "form-suppression-search") && !textContent(view).includes("not on the suppression list"));
+
+    // A removal is listed with who, when and why, and no address.
+    await byId(view, "form-suppression-search").on.submit!({ address: "p3@example.com" });
+    await byId(await page("#/contacts/suppressions"), "suppression-remove-s-3").on.click!();
+    await byId(await page("#/contacts/suppressions"), "suppression-remove-now-s-3").on.click!();
+    view = await page("#/contacts/suppressions");
+    assert.equal(kernel.suppressions.length, 500);
+    assert.match(textContent(byId(view, "suppression-removals")), /^Removed .* by .*\. It was listed as bounced since .*\.$/);
+    assert.ok(!textContent(byId(view, "suppression-removals")).includes("p3@example.com"));
+    // Clearing the search shows the list again.
+    await byId(view, "suppression-search-clear").on.click!();
+    assert.equal(cards(await page("#/contacts/suppressions")).length, 500);
+  });
+
   test("negative: a Marketer and Staff get no suppression list, on the screen or from the kernel", async () => {
     for (const role of ["marketer", "staff"] as const) {
       const { kernel, client, page } = await as(role);

@@ -81,11 +81,17 @@ export function passwordProblem(password: unknown): string | null {
   return null;
 }
 
+// NUL and other controls (Cc), format characters such as bidi controls and
+// zero-width characters (Cf), and the line and paragraph separators U+2028
+// and U+2029. Nothing here can be seen, so an address holding one would be a
+// second contact beside the plain address. Issue #224.
+export const HIDDEN_CHARS = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
 const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 export function normalizeEmail(email: unknown): string | null {
   if (typeof email !== "string") return null;
   const e = email.trim().toLowerCase();
-  return e.length <= 254 && EMAIL.test(e) ? e : null;
+  return e.length <= 254 && !HIDDEN_CHARS.test(e) && EMAIL.test(e) ? e : null;
 }
 
 type UserRow = {

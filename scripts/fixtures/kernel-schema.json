@@ -2092,6 +2092,41 @@
   "foreignKeys": [],
   "sql": "CREATE TABLE signin_used(state_hash TEXT PRIMARY KEY,expires_at TEXT NOT NULL)"
  },
+ "suppression_removals": {
+  "columns": [
+   ["id", "TEXT", 0, null, 1, 0],
+   ["fingerprint", "TEXT", 1, null, 0, 0],
+   ["channel", "TEXT", 1, null, 0, 0],
+   ["reason", "TEXT", 1, null, 0, 0],
+   ["listed_at", "TEXT", 1, null, 0, 0],
+   ["removed_by", "TEXT", 1, null, 0, 0],
+   ["removed_at", "TEXT", 1, null, 0, 0]
+  ],
+  "indexes": [
+   {
+    "name": "sqlite_autoindex_suppression_removals_1",
+    "unique": 1,
+    "origin": "pk",
+    "partial": 0,
+    "columns": [
+     ["id", 0]
+    ],
+    "sql": null
+   },
+   {
+    "name": "suppression_removals_at",
+    "unique": 0,
+    "origin": "c",
+    "partial": 0,
+    "columns": [
+     ["removed_at", 0]
+    ],
+    "sql": "CREATE INDEX suppression_removals_at ON suppression_removals(removed_at)"
+   }
+  ],
+  "foreignKeys": [],
+  "sql": "CREATE TABLE suppression_removals(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,channel TEXT NOT NULL CHECK(channel = 'email'),reason TEXT NOT NULL CHECK(reason IN('hard_bounce','complaint')),listed_at TEXT NOT NULL,removed_by TEXT NOT NULL,removed_at TEXT NOT NULL)"
+ },
  "suppressions": {
   "columns": [
    ["id", "TEXT", 0, null, 1, 0],

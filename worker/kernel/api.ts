@@ -37,6 +37,7 @@ import {
   endSession,
   inviteUser,
   listUsers,
+  normalizeEmail,
   reissueInvite,
   sessionCookie,
   sessionUser,
@@ -65,7 +66,7 @@ import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
-import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
+import { deleteProviderSecret, isProvider, listSuppressionRemovals, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
@@ -1986,11 +1987,14 @@ route("GET", "/do-not-contact/removals", OWNER, async (c) => c.json({ removals: 
 route("GET", "/suppressions", OWNER, async (c) => {
   const address = c.req.query("address");
   if (address !== undefined && address.length > 320) return apiError(400, "input.invalid", "address must be at most 320 characters.");
+  if (address !== undefined && normalizeEmail(address) === null) return apiError(400, "input.invalid", "address must be a valid email address.");
   const list = await listSuppressions(c.env, address === undefined ? {} : { address });
   // Each with the kernel's sentence for its reason (issue #218), the one a
   // contact's page shows too.
   return c.json({ suppressions: list.map((s) => ({ ...s, text: suppressedText(s.reason, s.channel) })) });
 });
+
+route("GET", "/suppressions/removals", OWNER, async (c) => c.json({ removals: await listSuppressionRemovals(c.env) }));
 
 route("DELETE", "/suppressions/:id", OWNER, async (c) => {
   const done = await removeSuppression(c.env, c.req.param("id")!, c.get("user").id);

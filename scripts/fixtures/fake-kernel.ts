@@ -107,6 +107,8 @@ export type FakeKernel = {
   // The do-not-contact list (issue #189): the plain addresses the fake
   // treats as listed (the real kernel keeps fingerprints), and the removals.
   readonly doNotContact: Set<string>;
+  // The removals of suppression entries (issue #224).
+  readonly suppressionRemovals: { id: string; channel: "email"; reason: "hard_bounce" | "complaint"; listedAt: string; removedBy: string; removedByName: string | null; removedAt: string }[];
   readonly dncRemovals: { id: string; channel: string; listedAt: string; removedBy: string; removedByName: string | null; removedAt: string }[];
   // A contact's page (issue #218). `consents` holds, per "<contact
   // id>:<channel>", what GET /api/contacts/:id/consent answers: the decision
@@ -477,6 +479,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const contactDeletions: FakeKernel["contactDeletions"] = [];
   const doNotContact: FakeKernel["doNotContact"] = new Set();
   const dncRemovals: FakeKernel["dncRemovals"] = [];
+  const suppressionRemovals: FakeKernel["suppressionRemovals"] = [];
   const contactConsents: FakeKernel["consents"] = new Map();
   const suppressions: FakeKernel["suppressions"] = [];
   const state = {
@@ -704,7 +707,8 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
       if (request.method === "GET" && path === "/api/suppressions") {
         const address = new URL(request.url).searchParams.get("address")?.trim().toLowerCase();
-        const list = suppressions.filter((s) => address === undefined || s.address === address).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+        if (address !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return error(400, "input.invalid", "address must be a valid email address.");
+        const list = suppressions.filter((s) => address === undefined || s.address === address).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 500);
         return json(200, {
           suppressions: list.map((s) => {
             const c = s.address === null ? undefined : listedContacts.find((x) => x.email === s.address);
@@ -712,11 +716,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
           }) as never,
         });
       }
+      if (request.method === "GET" && path === "/api/suppressions/removals") return json(200, { removals: suppressionRemovals as never });
       const entry = request.method === "DELETE" ? /^\/api\/suppressions\/([^/]+)$/.exec(path) : null;
       if (entry) {
         const i = suppressions.findIndex((s) => s.id === decodeURIComponent(entry[1]));
         if (i < 0) return error(404, "suppression.unknown", "No such entry on the suppression list.");
-        suppressions.splice(i, 1);
+        const [gone] = suppressions.splice(i, 1);
+        suppressionRemovals.unshift({ id: `sremoval-${suppressionRemovals.length + 1}`, channel: "email", reason: gone.reason, listedAt: gone.createdAt, removedBy: users[0].id, removedByName: null, removedAt: new Date().toISOString() });
         return json(200, { ok: true });
       }
     }
@@ -1105,6 +1111,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
     things,
     contacts: listedContacts,
     doNotContact,
+    suppressionRemovals,
     dncRemovals,
     consents: contactConsents,
     suppressions,

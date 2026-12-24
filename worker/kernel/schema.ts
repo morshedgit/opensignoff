@@ -1157,6 +1157,26 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
     name: "0063_share_minutes",
     statements: [`ALTER TABLE approval_shares ADD COLUMN minutes INTEGER NOT NULL DEFAULT 15`],
   },
+  {
+    // Issue #224: an Owner's removal of a suppression entry (suppression.ts)
+    // is kept for good, as the do-not-contact list's removals are: who, when,
+    // the reason and the fingerprint, never the address. The entry's own
+    // removed_at and removed_by are cleared when the same reason is reported
+    // again.
+    name: "0064_suppression_removals",
+    statements: [
+      `CREATE TABLE suppression_removals (
+        id TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel = 'email'),
+        reason TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint')),
+        listed_at TEXT NOT NULL,
+        removed_by TEXT NOT NULL,
+        removed_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX suppression_removals_at ON suppression_removals (removed_at)`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

@@ -6,6 +6,7 @@
 import { cloudflareEmailChannel, emailBody } from "./email-channel.ts";
 import type { KernelEnv } from "./env.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core-access.ts";
+import { normalizeEmail } from "./identity.ts";
 import { activeSuppression, suppressedText } from "./suppression.ts";
 
 // One email to one contact: the subject and the plain text as approved. The
@@ -60,12 +61,19 @@ function guarded(env: KernelEnv, inner: OutboundChannel): OutboundChannel {
     ...(inner.fromEmailSender ? { fromEmailSender: true as const } : {}),
     ...(inner.eventsFrom ? { eventsFrom: inner.eventsFrom } : {}),
     async send(to, message, ref, opts) {
+      // Issue #224: an address that does not normalize (stored before hidden
+      // characters were refused, or loaded from an older backup) cannot be
+      // looked up on the suppression or do-not-contact list, so "not found"
+      // would mean nothing. It is not sent to.
+      if (normalizeEmail(to) === null) return { ok: false, error: "the address is not a valid email address; nothing was sent", reason: NOT_SENDABLE_REASON, suppressed: true };
       const reason = await activeSuppression(env, "email", to, ref.purpose === "marketing" ? "marketing" : "transactional", opts?.keys);
       if (reason) return { ok: false, error: `the address is on the suppression list (${reason}); nothing was sent`, reason: `${suppressedText(reason, "email")} Nothing was sent.`, suppressed: true };
       return inner.send(to, message, ref);
     },
   };
 }
+
+export const NOT_SENDABLE_REASON = "This email address is not valid (it may hold a hidden character), so the stop lists cannot be checked for it. Nothing was sent. Correct the address on the contact.";
 
 export type ResolvedChannel = { ok: true; channel: OutboundChannel } | { ok: false; error: string; reason: string };
 

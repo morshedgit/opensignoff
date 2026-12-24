@@ -97,6 +97,7 @@ export const BACKED_UP_TABLES: readonly string[] = [
   "contact_deletion_plugins",
   "do_not_contact",
   "do_not_contact_removals",
+  "suppression_removals",
   "plugins",
   "kept_plugin_data",
   "plugin_log",
@@ -174,12 +175,12 @@ export const LEFT_OUT_TABLES: Readonly<Record<string, string>> = {
 // load and of the check (see withoutPresent). A setting saved on the new deploy
 // (the business, file or sending limits) makes it not empty: it would
 // replace the backup's.
-const MAY_HOLD_ROWS = ["users", "notifications", "plugins", "plugin_log", "events", "do_not_contact", "suppressions"];
+const MAY_HOLD_ROWS = ["users", "notifications", "plugins", "plugin_log", "events", "do_not_contact", "do_not_contact_removals", "suppressions", "suppression_removals"];
 const MUST_BE_EMPTY = BACKED_UP_TABLES.filter((t) => !MAY_HOLD_ROWS.includes(t));
 // Issue #400: what a restore over this workspace keeps as it is: the
 // restoring Owner's account (the users go in prepare, with their sessions),
 // the stop lists, and the destination plugins' own rows.
-const KEPT_OVER = ["users", "notifications", "do_not_contact", "suppressions"];
+const KEPT_OVER = ["users", "notifications", "do_not_contact", "do_not_contact_removals", "suppressions", "suppression_removals"];
 // The tickets an empty workspace may hold: backup destinations, and the
 // installs and upgrades of destination plugins (a restore over this
 // workspace withdraws the pending ones of every other plugin, issue #404).
