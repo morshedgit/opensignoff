@@ -327,6 +327,10 @@ export class BackupsView {
                 r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "",
                 r.error ? [": ", reveal(r.error, { newlines: false })] : "",
                 r.kind !== "backup" && r.report ? this.#report(r) : null,
+                // Issue #422: a safety backup whose restore did not start says why.
+                r.kind === "backup" && r.report?.restoreRefused
+                  ? h("p", { class: "warn", id: `backup-run-refused-${r.id}` }, `The restore over this workspace did not start, and nothing was removed: ${reveal(r.report.restoreRefused, { newlines: false })}. Run a dry run of the backup again, then restore it.`)
+                  : null,
                 r.kind === "restore" && r.state === "failed" && r.safetyBackup
                   ? h(
                       "p",

@@ -233,11 +233,19 @@ const RUN_STEP_MS = 20_000;
 // step is never taken over; only a step whose isolate died is.
 const LEASE_MS = 8 * 60_000;
 // A run older than this is stuck and is ended (a large restore takes hours,
-// not days).
-const RUN_MAX_AGE_MS = 24 * 3_600_000;
+// not days). The scratch database's alarm wipes a run's rows past it too
+// (restore-staging.ts), should the cron stop.
+export const RUN_MAX_AGE_MS = 24 * 3_600_000;
 // A page of a table: at most these rows, or about this many bytes.
 const PAGE_ROWS = 500;
 const PAGE_BYTES = 1024 * 1024;
+// Test-only (issue #422): the rows of a page the restore's copy stage takes
+// from the scratch database (null: PAGE_ROWS), so a test copies a table in
+// several pages.
+let copyRows = PAGE_ROWS;
+export function copyRowsForTest(n: number | null): void {
+  copyRows = n ?? PAGE_ROWS;
+}
 // The newest runs kept in the list.
 const RUNS_KEPT = 50;
 
@@ -816,7 +824,7 @@ const staging = (env: KernelEnv) => env.RESTORE_STAGING.get(env.RESTORE_STAGING.
 const migrationList = (list: typeof KERNEL_MIGRATIONS) => list.map((m) => ({ name: m.name, statements: [...m.statements] }));
 // The scratch database made as the backup's own migrations made D1.
 async function stagingOpen(w: Work, m: BackupManifest): Promise<void> {
-  await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS.slice(0, m.schema.length)), true);
+  await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS.slice(0, m.schema.length)), { lease: w.lease });
 }
 // The backup's D1 rows of one part, into the scratch database as they are.
 // Issue #425: a table a backup never holds (the vault, sessions, tokens,
@@ -854,7 +862,7 @@ async function stagingForward(w: Work, m: BackupManifest): Promise<void> {
     w.cursor.leftOut = left;
     await save(w);
   }
-  await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS), false);
+  await staging(w.env).migrate(w.row.id, migrationList(KERNEL_MIGRATIONS), null);
 }
 
 // Issue #427: what the load left out, in plain words, or null.
@@ -1256,12 +1264,29 @@ async function replacedHere(env: KernelEnv, keep: string[]): Promise<{ replaces:
 // migrations: one made by another version (before an upgrade) did not bring
 // the backup through these migrations, so it does not count.
 async function dryRunPassedHere(env: KernelEnv, backupId: string): Promise<boolean> {
+  return (await dryRunProblem(env, backupId)) === null;
+}
+// Issue #422: why no dry run of the backup counts now, or null when one
+// does: the newest finished one in the last 24 hours did not pass
+// ("failed"), passed at other migrations than this version's ("updated"),
+// or there is none in that time ("aged": the last passed longer ago, or
+// was pruned).
+type DryRunProblem = "aged" | "updated" | "failed";
+async function dryRunProblem(env: KernelEnv, backupId: string): Promise<DryRunProblem | null> {
   const db = await database(env);
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const dry = await db.prepare("SELECT report FROM backup_runs WHERE kind = 'dryrun' AND backup_id = ? AND state = 'done' AND finished_at > ? ORDER BY finished_at DESC LIMIT 1").bind(backupId, since).first<{ report: string }>();
-  const report = dry ? (JSON.parse(dry.report) as { ok?: boolean; schema?: string[] }) : null;
-  return report?.ok === true && JSON.stringify(report.schema) === JSON.stringify(schemaNow());
+  if (!dry) return "aged";
+  const report = JSON.parse(dry.report) as { ok?: boolean; schema?: string[] };
+  if (report.ok !== true) return "failed";
+  return JSON.stringify(report.schema) === JSON.stringify(schemaNow()) ? null : "updated";
 }
+// The hand-off's refusal, in words true to its cause.
+const HANDOFF_REFUSED: Record<DryRunProblem, string> = {
+  updated: "opensignoff was updated while the safety backup was made, so the dry run of the backup no longer counts",
+  aged: "the dry run of the backup passed more than 24 hours ago by the time the safety backup was made, so it no longer counts",
+  failed: "the last dry run of the backup did not pass",
+};
 
 // What every restore checks before it starts, the dry run's checks too:
 // D1 migrations and Durable Object tables this version has or can bring it
@@ -1863,10 +1888,12 @@ async function finishBackup(w: Work): Promise<void> {
   const then = w.cursor.then;
   if (!then) return finish(w, report);
   // Issue #403: this version changed while the safety backup was made (a
-  // deploy with another migration list): the dry run no longer stands for
-  // what the restore would do, so it does not start and nothing is emptied.
-  if (!(await dryRunPassedHere(w.env, then.backupId))) {
-    const why = "opensignoff was updated while the safety backup was made, so the dry run of the backup no longer counts";
+  // deploy with another migration list), or (issue #422) the dry run aged
+  // past its 24 hours meanwhile: it no longer stands for what the restore
+  // would do, so it does not start and nothing is emptied.
+  const problem = await dryRunProblem(w.env, then.backupId);
+  if (problem) {
+    const why = HANDOFF_REFUSED[problem];
     await finish(w, { ...report, restore: null, restoreRefused: why });
     await tellOwners(w.env, "The restore did not start", `${why}. The restore over this workspace did not start, and nothing was removed. Run a dry run of ${then.backupId} again, then restore it. See Settings, Backups.`);
     return;
@@ -2292,7 +2319,7 @@ async function restoreStep(w: Work): Promise<void> {
     const plain = await readPart(w, dest, m, w.cursor.i + 1);
     if (w.cursor.staged) await stagePart(w, plain, w.cursor.i + 1);
     const statements = await loadPart(w, plain, skip, w.cursor.i + 1, noBytes(m), durableOf(m).approvals, w.cursor.staged === true);
-    if (interruptBefore(w.cursor.i + 1)) throw new TestInterrupt();
+    if (interruptBefore(`load:${w.cursor.i + 1}`)) throw new TestInterrupt();
     w.cursor.i++;
     // The part's D1 rows and the cursor past it are one transaction: a part
     // is in D1 exactly when the run says so. The guard first: a step that
@@ -2324,8 +2351,9 @@ async function restoreStep(w: Work): Promise<void> {
       await db.batch([leaseGuard(db, w), await saveStatement(w)]);
       break;
     }
-    const page = await staging(env).page(w.row.id, table, w.cursor.after, PAGE_ROWS, PAGE_BYTES);
+    const page = await staging(env).page(w.row.id, table, w.cursor.after, copyRows, PAGE_BYTES);
     const statements = page.rows.length ? await d1Rows(w, db, table, page.cols, page.rows.map((r) => r.map(cellOf)), skip, noBytes(m)) : [];
+    if (page.rows.length && interruptBefore(`copy:${table}:${w.cursor.after}`)) throw new TestInterrupt();
     w.cursor = page.next === null ? { ...w.cursor, t: (w.cursor.t ?? 0) + 1, after: 0 } : { ...w.cursor, after: page.next };
     try {
       await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
@@ -2373,8 +2401,14 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   const stopped = w.cursor.stopped ?? emptyStopped(w.cursor.before);
   await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, leftOut, stopped, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
   // Issue #404: the stop records the failed restores before it read (taken
-  // over by this one, or no longer needed) leave their cursors too.
-  await (await database(env)).prepare("UPDATE backup_runs SET cursor = json_remove(cursor, '$.late', '$.lateWithout', '$.lateDone') WHERE kind = 'restore' AND state = 'failed' AND json_extract(cursor, '$.late') IS NOT NULL").run();
+  // over by this one, or no longer needed) leave their cursors too. The run
+  // ended already: a failure here is logged, and the next restore that
+  // finishes clears them (issue #422).
+  try {
+    await (await database(env)).prepare("UPDATE backup_runs SET cursor = json_remove(cursor, '$.late', '$.lateWithout', '$.lateDone') WHERE kind = 'restore' AND state = 'failed' AND json_extract(cursor, '$.late') IS NOT NULL").run();
+  } catch (err) {
+    console.error(`could not clear the late records of earlier restore runs: ${errorMessage(err)}`);
+  }
   const undo = safety ? ` The safety backup ${safety} holds this workspace as it was before.` : "";
   const again =
     (reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "") +
@@ -2606,16 +2640,17 @@ async function holdsRun(w: Work): Promise<boolean> {
 }
 // Test-only (test routes): a restore's step stops after a part was loaded
 // everywhere but D1 and before its batch, as if the isolate died there; once
-// for each part, so every part is loaded twice.
+// for each part, so every part is loaded twice. Issue #422: the same before
+// the batch of each page the copy stage takes from the scratch database.
 let interruptEach = false;
-const interrupted = new Set<number>();
+const interrupted = new Set<string>();
 export function interruptForTest(on: boolean): void {
   if (on && !interruptEach) interrupted.clear();
   interruptEach = on;
 }
-function interruptBefore(part: number): boolean {
-  if (!interruptEach || interrupted.has(part)) return false;
-  interrupted.add(part);
+function interruptBefore(at: string): boolean {
+  if (!interruptEach || interrupted.has(at)) return false;
+  interrupted.add(at);
   return true;
 }
 
@@ -2736,7 +2771,10 @@ const EMPTIED = [...BACKED_UP_TABLES].reverse().filter((t) => !KEPT_OVER.include
 // The unfinished restores over this workspace since the last one that
 // finished (those pendingSafety looks at) may hold such records they read and
 // never put back (they failed before their reapply stage), which no safety
-// backup holds: they are taken over too, once by id.
+// backup holds: they are taken over too, once by id. Issue #422: always, and
+// outside the cap, since no later safety backup holds them either (the cap's
+// refusal says the next one does) and only a restore that finishes clears
+// them; each failed run read at most lateMax of its own.
 async function lateStops(db: D1Database, safety: string, fallback: string): Promise<{ late: Record<string, { cols: string[]; rows: Cell[][] }>; more: boolean }> {
   const started = (await db.prepare("SELECT started_at FROM backup_runs WHERE id = ?").bind(safety).first<{ started_at: string }>())?.started_at ?? fallback;
   const since = new Date(Date.parse(started) - 60_000).toISOString();
@@ -2752,6 +2790,7 @@ async function lateStops(db: D1Database, safety: string, fallback: string): Prom
     // An empty result may come without its column names.
     const cols = names?.length ? names : ((await db.prepare(`SELECT name FROM pragma_table_info(?)`).bind(table).all<{ name: string }>()).results.map((r) => r.name));
     const cells = rows.slice(0, Math.max(0, lateMax - total)).map((row) => row.map(cellOf));
+    total += cells.length;
     const seen = new Set(cells.map((row) => row[cols.indexOf("id")]));
     for (const c of earlier) {
       const theirs = c.late?.[table];
@@ -2759,16 +2798,11 @@ async function lateStops(db: D1Database, safety: string, fallback: string): Prom
       for (const row of theirs.rows) {
         const id = row[theirs.cols.indexOf("id")];
         if (seen.has(id)) continue;
-        if (total + cells.length >= lateMax) {
-          more = true;
-          break;
-        }
         seen.add(id);
         // In this version's columns, by name: a column it lacks is null.
         cells.push(cols.map((col) => (theirs.cols.includes(col) ? row[theirs.cols.indexOf(col)] : null)));
       }
     }
-    total += cells.length;
     if (cells.length) out[table] = { cols, rows: cells };
   }
   return { late: out, more };

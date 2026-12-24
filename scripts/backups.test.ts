@@ -1282,6 +1282,22 @@ describe("backups", () => {
       assert.equal(wipes.late, false);
       assert.ok(wipes.kept > 10, JSON.stringify(wipes));
       assert.deepEqual([wipes.own, wipes.left], [true, 0]);
+      // Issue #422: only a running run's step holding its lease takes the
+      // scratch database over; a step of a run that ended, or one that lost
+      // its lease, is refused and leaves the live run's rows. The alarm keeps
+      // them while the run is running and wipes them once it ended, or once
+      // it is past the age limit, should the cron stop.
+      const claims = (await k.post("/test/backups/staging/claim-check", {})).body as Record<string, unknown>;
+      assert.ok((claims.held as number) > 3, JSON.stringify(claims));
+      assert.equal(claims.alarmSet, true);
+      assert.match(String(claims.ended), /only for a run that is running, from the step that holds it/);
+      assert.match(String(claims.lost), /only for a run that is running, from the step that holds it/);
+      assert.equal(claims.keptAfterRefusals, claims.held);
+      assert.equal(claims.keptWhileRunning, claims.held);
+      assert.equal(claims.alarmAgain, true);
+      assert.deepEqual([claims.leftAfterEnd, claims.alarmAfterEnd], [0, null]);
+      assert.ok((claims.oldHeld as number) > 3, JSON.stringify(claims));
+      assert.equal(claims.leftAfterAge, 0);
 
       const ids: string[] = [];
       for (const n of ["Ada", "Grace", "Linus"]) {
@@ -1317,7 +1333,16 @@ describe("backups", () => {
       const started = await A.post("/backups/restore", { backupId: old.backupId, key, over: true }, who);
       assert.equal(started.status, 200, JSON.stringify(started.body));
       // Every part is read twice (an interruption after each): staged once.
-      const runs = (await drive(k, { interruptEachPart: true })).runs;
+      // Issue #422: the copy out of the scratch database goes two rows a
+      // page, each page interrupted once before its batch and taken up again
+      // by the next step.
+      assert.equal((await k.post("/test/backups/copy-rows", { n: 2 })).status, 200);
+      let runs: Awaited<ReturnType<typeof drive>>["runs"];
+      try {
+        runs = (await drive(k, { interruptEachPart: true })).runs;
+      } finally {
+        await k.post("/test/backups/copy-rows", { n: null });
+      }
       const restore = runs.find((r) => r.kind === "restore");
       assert.ok(restore, JSON.stringify(runs));
       const done = await runOf(A, who, restore.id);
@@ -1332,6 +1357,62 @@ describe("backups", () => {
       for (const c of contacts) assert.equal(c.test_note, `migrated ${c.id}`);
       assert.deepEqual((await k.get("/test/backups/staging/tables")).body.tables, [], "the restore wiped its scratch rows");
       assert.equal((await A.get(`/contacts/${ids[0]}`, who)).status, 200);
+
+      // Issue #422: the same older backup restores into an empty second
+      // deploy at this version, brought forward there.
+      const k2 = await startKernel({ r2: ["BACKUP_BUCKET"], vars: { TEST_BACKUP_PART_BYTES: PART_BYTES } });
+      try {
+        const B = api(k2);
+        assert.deepEqual((await k2.post("/test/kernel/test-migration", {})).body.migrations, upgraded);
+        const second = await B.setup("forward@example.com", "second-password-1");
+        await r2Destination(k2, B, second);
+        await copyBucket(k, k2, `main/${old.backupId}/`);
+        const dry2 = await startAndDrive(k2, B, second, "/backups/dry-run", { backupId: old.backupId, key });
+        assert.equal(dry2.report.ok, true, JSON.stringify(dry2.report.checks));
+        assert.equal(dry2.report.kind, "empty", JSON.stringify(dry2.report.checks));
+        assert.match(dry2.report.checks.find((c: { name: string }) => c.name === "schema").detail, /older version of opensignoff.*the 1 database migration it did not have/);
+        const startedInto = await B.post("/backups/restore", { backupId: old.backupId, key }, second);
+        assert.equal(startedInto.status, 200, JSON.stringify(startedInto.body));
+        await drive(k2);
+        // The backup's account with this email takes the restorer's password.
+        const back = B.sessionFrom(await B.post("/login", { email: "forward@example.com", password: "second-password-1" }));
+        const into = await runOf(B, back, startedInto.body.runId);
+        assert.equal(into.state, "done", JSON.stringify(into));
+        assert.equal(into.report.ok, true, JSON.stringify(into.report.differences));
+        assert.deepEqual(into.report.differences, []);
+        assert.equal(into.report.kind, "empty");
+        const there = (await k2.get("/test/backups/rows/contacts")).body.rows as { id: string; test_note: string | null }[];
+        assert.deepEqual(there.map((c) => c.id).sort(), [...ids].sort());
+        for (const c of there) assert.equal(c.test_note, `migrated ${c.id}`);
+        assert.deepEqual((await k2.get("/test/backups/staging/tables")).body.tables, []);
+      } finally {
+        await k2.stop();
+      }
+
+      // Issue #422: the dry run stops counting while the safety backup is
+      // made, as the export reads the contacts: by aging past its 24 hours,
+      // or by a deploy with other migrations (its recorded schema then is not
+      // this version's). Either way the restore does not start, nothing is
+      // removed, and the safety backup's line says the true cause.
+      const causes = [
+        { sql: `UPDATE backup_runs SET finished_at = '2000-01-01T00:00:00.000Z' WHERE kind = 'dryrun' AND backup_id = '${old.backupId}'`, words: /^the dry run of the backup passed more than 24 hours ago by the time the safety backup was made, so it no longer counts$/ },
+        { sql: `UPDATE backup_runs SET report = json_set(report, '$.schema', json('["0001_other"]')) WHERE kind = 'dryrun' AND backup_id = '${old.backupId}'`, words: /^opensignoff was updated while the safety backup was made, so the dry run of the backup no longer counts$/ },
+      ];
+      for (const cause of causes) {
+        const fresh = await startAndDrive(k, A, who, "/backups/dry-run", { backupId: old.backupId, key });
+        assert.equal(fresh.report.canRestore, true, JSON.stringify(fresh.report.checks));
+        const before = ((await k.get("/test/backups/rows/contacts")).body.rows as unknown[]).length;
+        assert.equal((await k.post("/test/backups/export-hook", { hooks: [{ table: "contacts", sql: [cause.sql] }] })).status, 200);
+        const over = await A.post("/backups/restore", { backupId: old.backupId, key, over: true }, who);
+        assert.equal(over.status, 200, JSON.stringify(over.body));
+        const after = await drive(k);
+        const safetyRun = await runOf(A, who, over.body.runId);
+        assert.equal(safetyRun.state, "done", JSON.stringify(safetyRun));
+        assert.equal(safetyRun.report.restore, null);
+        assert.match(safetyRun.report.restoreRefused, cause.words);
+        assert.ok(!after.runs.some((r) => r.kind === "restore" && r.state === "running"), "no restore started");
+        assert.equal(((await k.get("/test/backups/rows/contacts")).body.rows as unknown[]).length, before, "nothing removed");
+      }
 
       // A backup that says it was made at a migration this version does not
       // know: refused by the dry run, and by the restore before anything.
@@ -1798,7 +1879,15 @@ describe("backups", () => {
     assert.equal(dryUndo.report.canRestore, true, JSON.stringify(dryUndo.report.checks));
     const undo = await D.post("/backups/restore", { backupId: safety2, key: dstKey, over: true }, me);
     assert.equal(undo.status, 200, JSON.stringify(undo.body));
-    await drive(dst);
+    // Issue #422: the withdrawal taken over from the failed run is kept
+    // whatever the cap on those recorded during this safety backup (none
+    // here): with a cap of 0, the restore is not refused.
+    assert.equal((await dst.post("/test/backups/late-max", { n: 0 })).status, 200);
+    try {
+      await drive(dst);
+    } finally {
+      await dst.post("/test/backups/late-max", { n: null });
+    }
     const undone = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
     const undoReport = (await runOf(D, me, undone.id)).report;
     assert.equal(undoReport.ok, true, JSON.stringify(undoReport.differences));

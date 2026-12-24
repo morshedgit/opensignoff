@@ -14,8 +14,12 @@
 //
 // One run at a time uses it (backups.ts runs one run at a time). It holds a
 // workspace's rows unencrypted, so a run wipes it when it ends, and the next
-// run's first call wipes whatever an earlier one left.
+// run's first call wipes whatever an earlier one left. Issue #422: only a
+// live run (running, and the step holding its lease) makes that first call,
+// and an alarm wipes it when the run is over or past its age, should the
+// cron that ends runs stop.
 import { DurableObject } from "cloudflare:workers";
+import { RUN_MAX_AGE_MS } from "./backups.ts";
 import type { KernelEnv } from "./env.ts";
 
 export type StagedMigration = { name: string; statements: string[] };
@@ -31,6 +35,10 @@ const LEFT = "_os_staging_left";
 export type LeftOut = { orphans: Record<string, number>; repeats: Record<string, number> };
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+// Issue #422: how often the alarm looks at the run that holds the scratch
+// database.
+const ALARM_MS = 3_600_000;
 
 export class RestoreStaging extends DurableObject<KernelEnv> {
   #sql(): SqlStorage {
@@ -48,17 +56,32 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
 
   // Applies, in order, each of `migrations` this run's database has not had,
   // each in one transaction with its record, so a step that died part way
-  // goes on where it stopped. `fresh`: the run's first call; a database left
-  // by another run is wiped first.
-  async migrate(run: string, migrations: StagedMigration[], fresh: boolean): Promise<number> {
+  // goes on where it stopped. `fresh`: the run's first call, with the lease
+  // of the step making it; a database left by another run is wiped first.
+  // Issue #422: only a run that is running, called by the step that holds
+  // its lease, takes the database over: a late step of a run that ended
+  // (or lost its lease) never wipes the next run's rows. The check and the
+  // takeover hold every other call to this object back, so no other run
+  // takes it in between.
+  async migrate(run: string, migrations: StagedMigration[], fresh: { lease: string } | null): Promise<number> {
     if (fresh && this.#run() !== run) {
-      await this.#wipe();
-      const sql = this.#sql();
-      sql.exec(`CREATE TABLE ${RUN} (id INTEGER PRIMARY KEY CHECK (id = 1), run TEXT NOT NULL)`);
-      sql.exec(`CREATE TABLE ${APPLIED} (name TEXT PRIMARY KEY)`);
-      sql.exec(`CREATE TABLE ${MARKS} (mark TEXT PRIMARY KEY)`);
-      sql.exec(`CREATE TABLE ${LEFT} (tbl TEXT NOT NULL, why TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (tbl, why))`);
-      sql.exec(`INSERT INTO ${RUN} (id, run) VALUES (1, ?)`, run);
+      // A throw inside blockConcurrencyWhile resets the object, so a
+      // refusal comes out as a value and is thrown after.
+      const taken = await this.ctx.blockConcurrencyWhile(async () => {
+        if (this.#run() === run) return true;
+        const live = await this.env.DB.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running' AND lease = ?").bind(run, fresh.lease).first();
+        if (!live) return false;
+        await this.#wipe();
+        const sql = this.#sql();
+        sql.exec(`CREATE TABLE ${RUN} (id INTEGER PRIMARY KEY CHECK (id = 1), run TEXT NOT NULL)`);
+        sql.exec(`CREATE TABLE ${APPLIED} (name TEXT PRIMARY KEY)`);
+        sql.exec(`CREATE TABLE ${MARKS} (mark TEXT PRIMARY KEY)`);
+        sql.exec(`CREATE TABLE ${LEFT} (tbl TEXT NOT NULL, why TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (tbl, why))`);
+        sql.exec(`INSERT INTO ${RUN} (id, run) VALUES (1, ?)`, run);
+        await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
+        return true;
+      });
+      if (!taken) throw new Error("the restore's scratch database is only for a run that is running, from the step that holds it; start the run again");
     }
     this.#own(run);
     const sql = this.#sql();
@@ -181,6 +204,33 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
     return true;
   }
 
+  // Issue #422: the backstop for the wipe at a run's end, should the cron
+  // that steps and ends runs stop: the rows go once the run that holds them
+  // is not running any more (or its row is gone), or is older than the age
+  // past which the cron would end it; until then it looks again later.
+  async alarm(): Promise<void> {
+    const run = this.#run();
+    if (run === null) return;
+    const row = await this.env.DB.prepare("SELECT state, started_at FROM backup_runs WHERE id = ?").bind(run).first<{ state: string; started_at: string }>();
+    // Another run may have taken the database over while D1 answered (its
+    // takeover set its own alarm).
+    if (this.#run() !== run) return;
+    if (!row || row.state !== "running" || Date.now() - Date.parse(row.started_at) > RUN_MAX_AGE_MS) {
+      await this.#wipe();
+      return;
+    }
+    await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
+  }
+
+  // Test-only (test routes): the alarm's time (null: none), and the alarm
+  // run now.
+  async alarmAtForTest(): Promise<number | null> {
+    return this.ctx.storage.getAlarm();
+  }
+  async alarmForTest(): Promise<void> {
+    await this.alarm();
+  }
+
   // Test-only (test routes): its schema, as D1's sqlite_master lists it.
   schemaForTest(): { type: string; name: string; tbl_name: string; sql: string | null }[] {
     return this.#sql()
@@ -201,7 +251,9 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
       .map((r) => r.name);
   }
   async #wipe(): Promise<void> {
-    // A SQLite-backed object's deleteAll removes its SQL tables too.
+    // A SQLite-backed object's deleteAll removes its SQL tables too; the
+    // alarm goes on its own.
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
 }
