@@ -67,9 +67,17 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
     if (fresh && this.#run() !== run) {
       // A throw inside blockConcurrencyWhile resets the object, so a
       // refusal comes out as a value and is thrown after.
+      // Issue #499: so is a D1 error from the live-run check, rethrown after.
+      let failure: unknown = null;
       const taken = await this.ctx.blockConcurrencyWhile(async () => {
         if (this.#run() === run) return true;
-        const live = await this.env.DB.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running' AND lease = ?").bind(run, fresh.lease).first();
+        let live: unknown;
+        try {
+          live = await this.env.DB.prepare("SELECT 1 AS x FROM backup_runs WHERE id = ? AND state = 'running' AND lease = ?").bind(run, fresh.lease).first();
+        } catch (err) {
+          failure = err;
+          return false;
+        }
         if (!live) return false;
         await this.#wipe();
         const sql = this.#sql();
@@ -81,6 +89,7 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
         await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
         return true;
       });
+      if (failure) throw failure;
       if (!taken) throw new Error("the restore's scratch database is only for a run that is running, from the step that holds it; start the run again");
     }
     this.#own(run);
@@ -211,7 +220,16 @@ export class RestoreStaging extends DurableObject<KernelEnv> {
   async alarm(): Promise<void> {
     const run = this.#run();
     if (run === null) return;
-    const row = await this.env.DB.prepare("SELECT state, started_at FROM backup_runs WHERE id = ?").bind(run).first<{ state: string; started_at: string }>();
+    // Issue #499: a D1 error must not end the alarm's retries with no alarm
+    // left: log it and look again later.
+    let row: { state: string; started_at: string } | null;
+    try {
+      row = await this.env.DB.prepare("SELECT state, started_at FROM backup_runs WHERE id = ?").bind(run).first<{ state: string; started_at: string }>();
+    } catch (err) {
+      console.error(`the restore's scratch database could not check its run: ${err instanceof Error ? err.message : String(err)}`);
+      await this.ctx.storage.setAlarm(Date.now() + ALARM_MS);
+      return;
+    }
     // Another run may have taken the database over while D1 answered (its
     // takeover set its own alarm).
     if (this.#run() !== run) return;

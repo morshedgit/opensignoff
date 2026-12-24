@@ -1340,6 +1340,9 @@ describe("backups", () => {
       let runs: Awaited<ReturnType<typeof drive>>["runs"];
       try {
         runs = (await drive(k, { interruptEachPart: true })).runs;
+        // Issue #499: the page interruptions fired (a key that never matched
+        // would pass the rest of this test).
+        assert.ok(((await k.get("/test/backups/copy-interrupts")).body as { n: number }).n > 1, "the copy's pages were interrupted");
       } finally {
         await k.post("/test/backups/copy-rows", { n: null });
       }
@@ -1950,6 +1953,27 @@ describe("backups", () => {
     await drive(dst, { steps: 1 });
     await dst.post("/test/backups/fail-next", { message: null });
     assert.equal((await runOf(D, me, heldRun.id)).state, "failed");
+    // Issue #499: the rows taken over from failed restores have a hard
+    // ceiling: restoring that run's own safety backup with a ceiling of 0 is
+    // refused before anything is removed, and the message points at
+    // Restore anyway.
+    const heldSafety = held.body.safetyBackupId as string;
+    const dryHeld = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: heldSafety, key: dstKey });
+    assert.equal(dryHeld.report.canRestore, true, JSON.stringify(dryHeld.report.checks));
+    const hard = await D.post("/backups/restore", { backupId: heldSafety, key: dstKey, over: true }, me);
+    assert.equal(hard.status, 200, JSON.stringify(hard.body));
+    assert.equal((await dst.post("/test/backups/late-hard", { n: 0 })).status, 200);
+    try {
+      const hardRun = await reachRestore();
+      await drive(dst);
+      const hardView = await runOf(D, me, hardRun.id);
+      assert.equal(hardView.state, "failed", JSON.stringify(hardView));
+      assert.match(hardView.error, /since earlier restores over this workspace that did not finish.*so nothing was removed.*Restore anyway/);
+      assert.equal(hardView.safetyBackup, null, "not a restore to undo");
+    } finally {
+      await dst.post("/test/backups/late-hard", { n: null });
+    }
+    assert.equal((await D.get(`/contacts/${late.body.contact.id}`, me)).status, 200, "nothing removed");
     assert.equal((await D.post(`/contacts/${late.body.contact.id}/delete`, {}, me)).status, 200);
     for (const r of await cursors()) {
       assert.ok(!JSON.stringify(r).includes("late.person@example.com"), `run ${r.id} keeps the deleted person's address`);

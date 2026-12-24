@@ -206,6 +206,15 @@ const STOP_ROWS: Readonly<Record<string, { stop: (cols: string[], row: Cell[]) =
 // before anything is removed (the next safety backup holds them).
 const LATE_MAX = 500;
 let lateMax = LATE_MAX;
+// Issue #499: the most rows a restore carries in its cursor in all (those read
+// now and those taken over from restores that did not finish), well under
+// the size D1 allows a value, since each failed restore adds its own.
+const LATE_HARD = 2000;
+let lateHard = LATE_HARD;
+// Test-only: another ceiling (null: LATE_HARD).
+export function lateHardForTest(n: number | null): void {
+  lateHard = n ?? LATE_HARD;
+}
 // Test-only: another cap (null: LATE_MAX).
 export function lateMaxForTest(n: number | null): void {
   lateMax = n ?? LATE_MAX;
@@ -928,7 +937,7 @@ type Cursor = {
   // A safety backup (issue #400): the restore over this workspace that
   // starts once it is made and its self-check passed, with that restore's
   // data key sealed for the restore's run id.
-  then?: { restoreId: string; backupId: string; place: Place; key: string; asItWas?: boolean };
+  then?: { restoreId: string; backupId: string; place: Place; key: string; asItWas?: boolean; anyway?: boolean };
   // A restore over this workspace: the safety backup made before it, with
   // its data key (sealed for the restore's run id) and place, so the stop
   // records made here after the backup can be put back (STOP_ROWS).
@@ -984,6 +993,9 @@ type Cursor = {
   rb?: { i: number; after: number; out: Tallies };
   retries?: number;
   asItWas?: boolean;
+  // Issue #499: started with "Restore anyway": the stop records of the
+  // restores that did not finish are not taken over.
+  anyway?: boolean;
   stopped?: Stopped;
 };
 // What a restore over this workspace keeps stopped: counts, and the first
@@ -1371,7 +1383,7 @@ async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, p
   // undo the restore.
   // Issue #427: restoring the safety backup of an unfinished restore puts
   // the workspace back as it was, stopped items included.
-  const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw), ...(pending?.backupId === backupId ? { asItWas: true } : {}) };
+  const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw), ...(pending?.backupId === backupId ? { asItWas: true } : {}), ...(pending && pending.backupId !== backupId ? { anyway: true } : {}) };
   const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, sign: await sealRunKey(env, `sign:${safetyId}`, signKey), then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at, log });
   return { backupId, runId, safetyBackupId: safetyId };
 }
@@ -1904,7 +1916,7 @@ async function finishBackup(w: Work): Promise<void> {
   w.cursor.stage = "done";
   const db = await database(w.env);
   const now = new Date().toISOString();
-  const cursor: Cursor = { stage: "empty", i: 0, after: 0, safety: w.row.backup_id, undo: { key: await sealRunKey(w.env, then.restoreId, w.raw), place: JSON.parse(w.row.place!) as Place }, ...(then.asItWas ? { asItWas: true } : {}) };
+  const cursor: Cursor = { stage: "empty", i: 0, after: 0, safety: w.row.backup_id, undo: { key: await sealRunKey(w.env, then.restoreId, w.raw), place: JSON.parse(w.row.place!) as Place }, ...(then.asItWas ? { asItWas: true } : {}), ...(then.anyway ? { anyway: true } : {}) };
   // The guard first: a run stopped (or taken over) meanwhile starts nothing.
   const [, ended] = await db.batch([
     leaseGuard(db, w),
@@ -2648,6 +2660,10 @@ export function interruptForTest(on: boolean): void {
   if (on && !interruptEach) interrupted.clear();
   interruptEach = on;
 }
+// Issue #499: how many interruptions fired at a place starting with `prefix`.
+export function interruptCountForTest(prefix: string): number {
+  return [...interrupted].filter((a) => a.startsWith(prefix)).length;
+}
 function interruptBefore(at: string): boolean {
   if (!interruptEach || interrupted.has(at)) return false;
   interrupted.add(at);
@@ -2775,11 +2791,11 @@ const EMPTIED = [...BACKED_UP_TABLES].reverse().filter((t) => !KEPT_OVER.include
 // outside the cap, since no later safety backup holds them either (the cap's
 // refusal says the next one does) and only a restore that finishes clears
 // them; each failed run read at most lateMax of its own.
-async function lateStops(db: D1Database, safety: string, fallback: string): Promise<{ late: Record<string, { cols: string[]; rows: Cell[][] }>; more: boolean }> {
+async function lateStops(db: D1Database, safety: string, fallback: string, takeOver: boolean): Promise<{ late: Record<string, { cols: string[]; rows: Cell[][] }>; more: boolean; kept: number }> {
   const started = (await db.prepare("SELECT started_at FROM backup_runs WHERE id = ?").bind(safety).first<{ started_at: string }>())?.started_at ?? fallback;
   const since = new Date(Date.parse(started) - 60_000).toISOString();
   const last = (await db.prepare("SELECT MAX(started_at) AS at FROM backup_runs WHERE kind = 'restore' AND state = 'done'").first<{ at: string | null }>())?.at ?? "";
-  const earlier = (await db.prepare("SELECT cursor FROM backup_runs WHERE kind = 'restore' AND state = 'failed' AND started_at > ? AND json_extract(cursor, '$.late') IS NOT NULL ORDER BY started_at DESC").bind(last).all<{ cursor: string }>()).results.map((r) => JSON.parse(r.cursor) as Cursor);
+  const earlier = (await db.prepare("SELECT cursor FROM backup_runs WHERE kind = 'restore' AND state = 'failed' AND started_at > ? AND json_extract(cursor, '$.late') IS NOT NULL ORDER BY started_at DESC").bind(last).all<{ cursor: string }>()).results.filter(() => takeOver).map((r) => JSON.parse(r.cursor) as Cursor);
   const out: Record<string, { cols: string[]; rows: Cell[][] }> = {};
   let more = false;
   let total = 0;
@@ -2805,7 +2821,7 @@ async function lateStops(db: D1Database, safety: string, fallback: string): Prom
     }
     if (cells.length) out[table] = { cols, rows: cells };
   }
-  return { late: out, more };
+  return { late: out, more, kept: Object.values(out).reduce((n, t) => n + t.rows.length, 0) };
 }
 
 // A restore over this workspace empties it first, down to what a restore
@@ -2835,7 +2851,7 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
       // (a minute's margin; one the safety backup holds too is put back
       // once, by id).
       if (!c.late) {
-        const late = await lateStops(db, c.safety!, w.row.started_at);
+        const late = await lateStops(db, c.safety!, w.row.started_at, !c.anyway);
         if (late.more) {
           // Nothing was removed yet: the run ends as a refusal, not as an
           // unfinished restore over this workspace (no safety backup to
@@ -2844,6 +2860,15 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
           await save(w);
           w.row.cursor = JSON.stringify(c);
           throw new FinalError(`more than ${lateMax.toLocaleString("en-US")} withdrawals of consent were recorded here while the safety backup was being made, more than a restore keeps apart, so nothing was removed. Start the restore again: the next safety backup holds them.`);
+        }
+        // Issue #499: the taken-over rows are outside lateMax, so a hard
+        // ceiling on all of them keeps the cursor under D1's value size.
+        // Restore anyway (of another backup) takes none of the earlier ones.
+        if (late.kept > lateHard) {
+          delete c.safety;
+          await save(w);
+          w.row.cursor = JSON.stringify(c);
+          throw new FinalError(`more than ${lateHard.toLocaleString("en-US")} withdrawals of consent were recorded here since earlier restores over this workspace that did not finish, more than a restore keeps apart, so nothing was removed. Restore another backup with Restore anyway to leave out the withdrawals those earlier restores kept apart: withdrawals of consent made since the backup of the earliest of them may then be lost.`);
         }
         c.late = late.late;
       }
