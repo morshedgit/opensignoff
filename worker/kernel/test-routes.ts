@@ -38,7 +38,7 @@ import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboun
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest,
   exportHookForTest,
-  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups } from "./backups.ts";
+  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups, stepPassesForTest, lateMaxForTest } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -763,6 +763,18 @@ app.post("/sql", async (c) => {
 // a step (null: the usual budget).
 app.post("/backups/read-back-calls", async (c) => {
   readBackCallsForTest((await c.req.json<{ n: number | null }>()).n);
+  return c.json({ ok: true });
+});
+// Issue #404: each step of a restore's empty and reapply stages does at most
+// `n` passes (null: until its deadline).
+app.post("/backups/step-passes", async (c) => {
+  stepPassesForTest((await c.req.json<{ n: number | null }>()).n);
+  return c.json({ ok: true });
+});
+// Issue #404: the cap on the withdrawals a restore over keeps apart (null:
+// the usual one).
+app.post("/backups/late-max", async (c) => {
+  lateMaxForTest((await c.req.json<{ n: number | null }>()).n);
   return c.json({ ok: true });
 });
 // Issue #427: a write while the next backup reads the workspace.

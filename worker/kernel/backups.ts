@@ -13,7 +13,7 @@
 // after each part, so a large workspace is exported across many
 // invocations, each inside the Worker's CPU, memory and subrequest limits,
 // and a step that dies is taken up again from the last part it saved.
-import { approvalQueue, APPROVALS_SCHEMA_VERSION, CORE_REQUESTER } from "./approvals.ts";
+import { approvalQueue, APPROVALS_SCHEMA_VERSION, CORE_REQUESTER, signalTicket } from "./approvals.ts";
 import {
   addTally,
   BACKUP_FORMAT,
@@ -181,7 +181,8 @@ const MUST_BE_EMPTY = BACKED_UP_TABLES.filter((t) => !MAY_HOLD_ROWS.includes(t))
 // the stop lists, and the destination plugins' own rows.
 const KEPT_OVER = ["users", "notifications", "do_not_contact", "suppressions"];
 // The tickets an empty workspace may hold: backup destinations, and the
-// installs and upgrades of destination plugins.
+// installs and upgrades of destination plugins (a restore over this
+// workspace withdraws the pending ones of every other plugin, issue #404).
 const KEPT_SCOPES = [BACKUP_SCOPE, "kernel.install", "kernel.upgrade"];
 
 // Issue #400: the stop records a restore over this workspace never undoes.
@@ -191,9 +192,28 @@ const KEPT_SCOPES = [BACKUP_SCOPE, "kernel.install", "kernel.upgrade"];
 // request is found by the do-not-contact entry it left (kept, above): a
 // restored contact whose address was listed after the backup was made is
 // deleted again through the kernel's own deletion.
-const STOP_ROWS: Readonly<Record<string, (cols: string[], row: Cell[]) => boolean>> = {
-  contact_consents: (cols, row) => row[cols.indexOf("basis")] === "withdrawn",
+// `since` (issue #404): the same rows as a SQL condition on rows recorded at
+// or after a time (its one bound value). The empty stage reads those made
+// since the safety backup started before it removes them, since one made
+// after the export read its table is in neither the safety backup nor the
+// backup; the reapply stage puts them back like the safety backup's own.
+const STOP_ROWS: Readonly<Record<string, { stop: (cols: string[], row: Cell[]) => boolean; since: string }>> = {
+  contact_consents: { stop: (cols, row) => row[cols.indexOf("basis")] === "withdrawn", since: "basis = 'withdrawn' AND created_at >= ?" },
 };
+// Issue #404: at most this many stop records made during the safety backup
+// are kept in the cursor, which every later pass writes again; the restore
+// mode lets almost none be written then. Past it the restore is refused
+// before anything is removed (the next safety backup holds them).
+const LATE_MAX = 500;
+let lateMax = LATE_MAX;
+// Test-only: another cap (null: LATE_MAX).
+export function lateMaxForTest(n: number | null): void {
+  lateMax = n ?? LATE_MAX;
+}
+// Issue #404: what a restore over this workspace does to a pending install
+// or upgrade of a plugin it removes: the plugin it names is no longer here in
+// the form it was asked for.
+const REMOVED_TICKET = "The workspace was replaced by a restore from a backup, so this request was withdrawn and nothing was performed. Ask again if it is still needed.";
 // How long a safety backup is kept whatever the retention settings say.
 export const SAFETY_KEPT_DAYS = 30;
 
@@ -909,6 +929,17 @@ type Cursor = {
   // The load's own check (its differences), made before the stop records
   // are put back; and what putting them back did.
   diff?: string[];
+  // Issue #404: the stop records (STOP_ROWS) made here since the safety
+  // backup started, read by the empty stage before it removes them (at most
+  // LATE_MAX in all), put back by the reapply stage, dropped from the cursor
+  // when the restore finishes (and from the failed restores it took them
+  // from); a deletion on request scrubs them (deletion.ts SWEPT).
+  late?: Record<string, { cols: string[]; rows: Cell[][] }>;
+  // Of those, the ones whose contact was not here (`<table>:<id>`), so the
+  // safety backup's pass does not count them again. `lateDone`: they were
+  // put back (they stay in the cursor until the run finishes).
+  lateWithout?: string[];
+  lateDone?: boolean;
   // Counts, and what failed (at most 20 lines), never the rows themselves.
   reapplied?: { withdrawals: number; withoutContact: number; deletions: number; failures: string[] };
   // The contacts of one page to delete again (at most PAGE_ROWS).
@@ -1050,27 +1081,39 @@ async function running(env: KernelEnv): Promise<RunRow | null> {
 }
 
 
-async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trigger: string; cursor: Cursor; dataKey: Uint8Array | null; selfcheck: boolean; startedBy: string | null; tallies?: Tallies; place: Place }): Promise<string> {
+// `log` (issue #404): a line for the backup change log, written in the same
+// D1 batch as the run and only when the run was inserted, so the log and the
+// API's answer always say the same thing.
+async function insertRun(env: KernelEnv, r: { kind: Kind; backupId: string; trigger: string; cursor: Cursor; dataKey: Uint8Array | null; selfcheck: boolean; startedBy: string | null; tallies?: Tallies; place: Place; log?: string }): Promise<string> {
   const db = await database(env);
   const id = r.kind === "backup" ? r.backupId : `${r.kind}-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   const sealed = r.dataKey ? await sealRunKey(env, id, r.dataKey) : null;
   // Only one run at a time: the insert happens only while none is running.
-  const res = await db
+  const insert = db
     .prepare(
       "INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, data_key, selfcheck, started_by, started_at, updated_at, place) SELECT ?, ?, ?, ?, 'running', ?, ?, ?, '[]', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM backup_runs WHERE state = 'running')",
     )
-    .bind(id, r.kind, r.backupId, r.trigger, r.cursor.stage, JSON.stringify(r.cursor), JSON.stringify(r.tallies ?? {}), sealed, r.selfcheck ? 1 : 0, r.startedBy, now, now, JSON.stringify(r.place))
-    .run();
+    .bind(id, r.kind, r.backupId, r.trigger, r.cursor.stage, JSON.stringify(r.cursor), JSON.stringify(r.tallies ?? {}), sealed, r.selfcheck ? 1 : 0, r.startedBy, now, now, JSON.stringify(r.place));
+  const log = r.log
+    ? [db.prepare("INSERT INTO backup_changes (id, at, by, what) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM backup_runs WHERE id = ? AND state = 'running')").bind(crypto.randomUUID(), now, r.startedBy, r.log, id)]
+    : [];
+  const [res] = await db.batch([insert, ...log]);
   if (!res.meta.changes) throw new BackupInputError("A backup, dry run or restore is already running. Wait for it to finish.", 409, "backup.busy");
   // Old finished runs go.
   // Issue #400: an unfinished restore over this workspace stays until a
   // restore finishes (pendingSafety reads it).
-  await db
-    .prepare(
-      `DELETE FROM backup_runs WHERE state <> 'running' AND id NOT IN (SELECT id FROM backup_runs ORDER BY started_at DESC LIMIT ${RUNS_KEPT}) AND NOT (kind = 'restore' AND state = 'failed' AND json_extract(cursor, '$.safety') IS NOT NULL AND started_at > (SELECT COALESCE(MAX(started_at), '') FROM backup_runs WHERE kind = 'restore' AND state = 'done'))`,
-    )
-    .run();
+  // Issue #404: the run started, so a failure here does not change the
+  // answer; the next run's prune does it.
+  try {
+    await db
+      .prepare(
+        `DELETE FROM backup_runs WHERE state <> 'running' AND id NOT IN (SELECT id FROM backup_runs ORDER BY started_at DESC LIMIT ${RUNS_KEPT}) AND NOT (kind = 'restore' AND state = 'failed' AND json_extract(cursor, '$.safety') IS NOT NULL AND started_at > (SELECT COALESCE(MAX(started_at), '') FROM backup_runs WHERE kind = 'restore' AND state = 'done'))`,
+      )
+      .run();
+  } catch (err) {
+    console.error(`could not prune old backup runs: ${errorMessage(err)}`);
+  }
   return id;
 }
 
@@ -1275,9 +1318,6 @@ async function safetyPlace(env: KernelEnv): Promise<Place> {
 export async function startRestore(env: KernelEnv, input: unknown, userId: string): Promise<{ runId: string; safetyBackupId?: string }> {
   const pending = await pendingSafety(env);
   const started = await startRestoreRun(env, input, userId, pending);
-  // Logged once the run started: an Owner chose to lose what the safety
-  // backup of an unfinished restore holds.
-  if (pending && pending.backupId !== started.backupId) await logChange(env, userId, `Started restoring ${started.backupId} anyway, without first restoring the safety backup ${pending.backupId} of an unfinished restore over this workspace: withdrawals of consent and deletions on request made since that restore's backup may be lost`);
   return { runId: started.runId, ...(started.safetyBackupId ? { safetyBackupId: started.safetyBackupId } : {}) };
 }
 
@@ -1289,11 +1329,14 @@ async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, p
     // parts lost, its place gone): an Owner's explicit "anyway", logged.
     if (i.anyway !== true) throw new BackupInputError(`This backup cannot be restored yet: ${pendingWords(pending)}. If that safety backup cannot be restored any more, restore this one anyway: withdrawals of consent and deletions on request made since the backup of that earlier restore may be lost.`, 409, "backup.restore_safety_first");
   }
+  // An Owner chose to lose what the safety backup of an unfinished restore
+  // holds: logged with the run it starts (issue #404), in the same batch.
+  const log = pending && pending.backupId !== backupId ? `Started restoring ${backupId} anyway, without first restoring the safety backup ${pending.backupId} of an unfinished restore over this workspace: withdrawals of consent and deletions on request made since that restore's backup may be lost` : undefined;
   await restoreGate(env, backupId, manifest, raw);
   if (i.over !== true) {
     const e = await emptiness(env);
     if (!e.empty) throw new BackupInputError(`This workspace is not empty (${e.found.join("; ")}). Restore into an empty workspace, or choose Restore over this workspace: it first makes a safety backup of what is here, then replaces it.`, 409, "backup.not_empty");
-    return { backupId, runId: await insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e.keep }, dataKey: raw, selfcheck: false, startedBy: userId, place }) };
+    return { backupId, runId: await insertRun(env, { kind: "restore", backupId, trigger: "manual", cursor: { stage: "prepare", i: 0, after: 0, skip: e.keep }, dataKey: raw, selfcheck: false, startedBy: userId, place, log }) };
   }
   const at = await safetyPlace(env);
   const restoreId = `restore-${crypto.randomUUID()}`;
@@ -1304,7 +1347,7 @@ async function startRestoreRun(env: KernelEnv, input: unknown, userId: string, p
   // Issue #427: restoring the safety backup of an unfinished restore puts
   // the workspace back as it was, stopped items included.
   const then = { restoreId, backupId, place, key: await sealRunKey(env, restoreId, raw), ...(pending?.backupId === backupId ? { asItWas: true } : {}) };
-  const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, sign: await sealRunKey(env, `sign:${safetyId}`, signKey), then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at });
+  const runId = await insertRun(env, { kind: "backup", backupId: safetyId, trigger: "safety", cursor: { stage: "d1", i: 0, after: 0, files: true, publicKey, sign: await sealRunKey(env, `sign:${safetyId}`, signKey), then }, dataKey: safetyKey, selfcheck: true, startedBy: userId, place: at, log });
   return { backupId, runId, safetyBackupId: safetyId };
 }
 
@@ -1440,6 +1483,9 @@ async function finish(w: Work, report: unknown): Promise<void> {
   delete w.cursor.undo;
   // Issue #425: so does the signing key.
   delete w.cursor.sign;
+  // Issue #404: the stop records read before the workspace was emptied,
+  // put back by now.
+  for (const k of ["late", "lateWithout", "lateDone"] as const) delete w.cursor[k];
   const db = await database(w.env);
   const r = await db
     .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
@@ -2326,6 +2372,9 @@ async function finishRestore(w: Work, m: BackupManifest, skip: Set<string>): Pro
   const leftOut = w.cursor.leftOut ?? { orphans: {}, repeats: {} };
   const stopped = w.cursor.stopped ?? emptyStopped(w.cursor.before);
   await finish(w, { ok, kind: safety ? "over" : "empty", safetyBackup: safety, reapplied, backupId: m.backupId, vaultKey, counts, files, keptHere: w.cursor.keptHere ?? {}, leftOut, stopped, differences: diff.slice(0, 50), skipped: [...skip], recreate, reinvite: await reinviteList(env) });
+  // Issue #404: the stop records the failed restores before it read (taken
+  // over by this one, or no longer needed) leave their cursors too.
+  await (await database(env)).prepare("UPDATE backup_runs SET cursor = json_remove(cursor, '$.late', '$.lateWithout', '$.lateDone') WHERE kind = 'restore' AND state = 'failed' AND json_extract(cursor, '$.late') IS NOT NULL").run();
   const undo = safety ? ` The safety backup ${safety} holds this workspace as it was before.` : "";
   const again =
     (reapplied && (reapplied.withdrawals || reapplied.deletions) ? ` ${reapplied.withdrawals} withdrawals of consent and ${reapplied.deletions} deletions on request made here after the backup were applied again.` : "") +
@@ -2354,6 +2403,50 @@ async function idsThere(db: D1Database, table: string, col: string, values: unkn
   return out;
 }
 
+// The rows of one table of stop records to put back: those not here by id,
+// whose contact is here.
+// `counted`: ids already counted as without a contact (issue #404: the late
+// pass before the safety backup's, as strings), not counted again.
+async function putBackRows(db: D1Database, r: NonNullable<Cursor["reapplied"]>, table: string, cols: string[], rows: Cell[][], counted: Set<string> = new Set()): Promise<{ statements: D1PreparedStatement[]; put: { table: string; id: unknown }[]; without: unknown[] }> {
+  const statements: D1PreparedStatement[] = [];
+  const put: { table: string; id: unknown }[] = [];
+  const without: unknown[] = [];
+  const id = cols.indexOf("id");
+  const contact = cols.indexOf("contact_id");
+  // Issue #427: looked up a group at a time, not a row at a time.
+  const there = await idsThere(db, table, "id", rows.map((row) => valueOf(row[id])));
+  const contacts = contact >= 0 ? await idsThere(db, "contacts", "id", rows.map((row) => valueOf(row[contact]))) : null;
+  for (const row of rows) {
+    if (there.has(valueOf(row[id]))) continue;
+    if (contacts && !contacts.has(valueOf(row[contact]))) {
+      if (!counted.has(String(valueOf(row[id])))) r.withoutContact++;
+      counted.add(String(valueOf(row[id])));
+      without.push(valueOf(row[id]));
+      continue;
+    }
+    there.add(valueOf(row[id]));
+    statements.push(db.prepare(`INSERT INTO ${quote(table)} (${cols.map(quote).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).bind(...row.map(valueOf)));
+    put.push({ table, id: valueOf(row[id]) });
+  }
+  return { statements, put, without };
+}
+
+// Test-only (issue #404): each step of the empty and reapply stages does at
+// most this many passes (null: until its deadline), so a test resumes them
+// across steps.
+let stepPasses: number | null = null;
+export function stepPassesForTest(n: number | null): void {
+  stepPasses = n;
+}
+const passesSeen = new WeakMap<Work, number>();
+function stepGoesOn(w: Work): boolean {
+  if (Date.now() >= w.deadline) return false;
+  if (stepPasses === null) return true;
+  const n = (passesSeen.get(w) ?? 0) + 1;
+  passesSeen.set(w, n);
+  return n <= stepPasses;
+}
+
 async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
   const env = w.env;
   const db = await database(env);
@@ -2364,8 +2457,38 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
   };
   const undo = c.undo!;
   const lastStop = Math.max(...Object.keys(STOP_ROWS).map((t) => BACKED_UP_TABLES.indexOf(t)));
-  while (c.stage === "reapply" && Date.now() < w.deadline) {
-    if (c.t === 0) {
+  // The rows and the cursor past them in one batch, as the load does; then
+  // each is checked.
+  const putAndCheck = async (statements: D1PreparedStatement[], put: { table: string; id: unknown }[]) => {
+    r.withdrawals += put.length;
+    await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
+    const lines = r.failures.length;
+    for (const table of new Set(put.map((x) => x.table))) {
+      const ids = put.filter((x) => x.table === table).map((x) => x.id);
+      const back = await idsThere(db, table, "id", ids);
+      for (const x of ids) if (!back.has(x)) failed(`a stop record made here after the backup (${table} ${String(x)}) was not put back`);
+    }
+    if (r.failures.length > lines) await save(w);
+  };
+  while (c.stage === "reapply" && stepGoesOn(w)) {
+    if (c.t === 0 && !c.lateDone && c.late) {
+      // Issue #404: first the stop records made while the safety backup was
+      // being made, which it may not hold.
+      const statements: D1PreparedStatement[] = [];
+      const put: { table: string; id: unknown }[] = [];
+      const without: string[] = [];
+      for (const [table, late] of Object.entries(c.late ?? {})) {
+        const one = await putBackRows(db, r, table, late.cols, late.rows);
+        statements.push(...one.statements);
+        put.push(...one.put);
+        without.push(...one.without.map((x) => `${table}:${String(x)}`));
+      }
+      if (without.length) c.lateWithout = without;
+      // Kept until the restore finishes: a restore that fails after this
+      // still hands them to the next one (lateStops).
+      c.lateDone = true;
+      await putAndCheck(statements, put);
+    } else if (c.t === 0) {
       const dest = await placeDestination(env, undo.place);
       const raw = await openRunKey(env, w.row.id, undo.key);
       const sm = await openManifest(raw, readHeader((await dest.get(manifestName(c.safety!)))!));
@@ -2386,35 +2509,14 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
         const table = header.s.slice(3);
         const stop = STOP_ROWS[table];
         if (!stop) continue;
-        const rows = jsonBody<Cell[][]>(body).filter((row) => stop(header.cols, row));
-        const id = header.cols.indexOf("id");
-        const contact = header.cols.indexOf("contact_id");
-        // Issue #427: looked up a group at a time, not a row at a time.
-        const there = await idsThere(db, table, "id", rows.map((row) => valueOf(row[id])));
-        const contacts = contact >= 0 ? await idsThere(db, "contacts", "id", rows.map((row) => valueOf(row[contact]))) : null;
-        for (const row of rows) {
-          if (there.has(valueOf(row[id]))) continue;
-          if (contacts && !contacts.has(valueOf(row[contact]))) {
-            r.withoutContact++;
-            continue;
-          }
-          statements.push(db.prepare(`INSERT INTO ${quote(table)} (${header.cols.map(quote).join(", ")}) VALUES (${header.cols.map(() => "?").join(", ")})`).bind(...row.map(valueOf)));
-          put.push({ table, id: valueOf(row[id]) });
-        }
+        const counted = new Set<string>((c.lateWithout ?? []).filter((x) => x.startsWith(`${table}:`)).map((x) => x.slice(table.length + 1)));
+        const one = await putBackRows(db, r, table, header.cols, jsonBody<Cell[][]>(body).filter((row) => stop.stop(header.cols, row)), counted);
+        statements.push(...one.statements);
+        put.push(...one.put);
       }
-      r.withdrawals += put.length;
       if (past) Object.assign(c, { t: 1, i: 0, after: 0, batch: [] });
       else c.i++;
-      // The rows and the cursor past them in one batch, as the load does;
-      // then each is checked.
-      await db.batch([leaseGuard(db, w), ...statements, await saveStatement(w)]);
-      const lines = r.failures.length;
-      for (const table of new Set(put.map((x) => x.table))) {
-        const ids = put.filter((x) => x.table === table).map((x) => x.id);
-        const back = await idsThere(db, table, "id", ids);
-        for (const x of ids) if (!back.has(x)) failed(`a stop record made here after the backup (${table} ${String(x)}) was not put back`);
-      }
-      if (r.failures.length > lines) await save(w);
+      await putAndCheck(statements, put);
     } else if ((c.batch ?? []).length > c.i) {
       // The kernel's own deletion, done again: the contact and what refers
       // to it go, a deletion is recorded, the plugins are told. A contact
@@ -2628,11 +2730,56 @@ function dropOtherAccounts(db: D1Database, keepId: string): D1PreparedStatement[
 // destinations'. What it keeps is KEPT_OVER.
 const EMPTIED = [...BACKED_UP_TABLES].reverse().filter((t) => !KEPT_OVER.includes(t));
 
+// Issue #404: the stop records (STOP_ROWS) made since the safety backup
+// `safety` started (its run's start, or else this run's), newest first, at
+// most lateMax in all; `more` when there were more.
+// The unfinished restores over this workspace since the last one that
+// finished (those pendingSafety looks at) may hold such records they read and
+// never put back (they failed before their reapply stage), which no safety
+// backup holds: they are taken over too, once by id.
+async function lateStops(db: D1Database, safety: string, fallback: string): Promise<{ late: Record<string, { cols: string[]; rows: Cell[][] }>; more: boolean }> {
+  const started = (await db.prepare("SELECT started_at FROM backup_runs WHERE id = ?").bind(safety).first<{ started_at: string }>())?.started_at ?? fallback;
+  const since = new Date(Date.parse(started) - 60_000).toISOString();
+  const last = (await db.prepare("SELECT MAX(started_at) AS at FROM backup_runs WHERE kind = 'restore' AND state = 'done'").first<{ at: string | null }>())?.at ?? "";
+  const earlier = (await db.prepare("SELECT cursor FROM backup_runs WHERE kind = 'restore' AND state = 'failed' AND started_at > ? AND json_extract(cursor, '$.late') IS NOT NULL ORDER BY started_at DESC").bind(last).all<{ cursor: string }>()).results.map((r) => JSON.parse(r.cursor) as Cursor);
+  const out: Record<string, { cols: string[]; rows: Cell[][] }> = {};
+  let more = false;
+  let total = 0;
+  for (const [table, s] of Object.entries(STOP_ROWS)) {
+    const raw = (await db.prepare(`SELECT * FROM ${quote(table)} WHERE ${s.since} ORDER BY rowid DESC LIMIT ?`).bind(since, lateMax + 1).raw({ columnNames: true })) as unknown as unknown[][];
+    const [names, ...rows] = raw as [string[] | undefined, ...unknown[][]];
+    if (total + rows.length > lateMax) more = true;
+    // An empty result may come without its column names.
+    const cols = names?.length ? names : ((await db.prepare(`SELECT name FROM pragma_table_info(?)`).bind(table).all<{ name: string }>()).results.map((r) => r.name));
+    const cells = rows.slice(0, Math.max(0, lateMax - total)).map((row) => row.map(cellOf));
+    const seen = new Set(cells.map((row) => row[cols.indexOf("id")]));
+    for (const c of earlier) {
+      const theirs = c.late?.[table];
+      if (!theirs) continue;
+      for (const row of theirs.rows) {
+        const id = row[theirs.cols.indexOf("id")];
+        if (seen.has(id)) continue;
+        if (total + cells.length >= lateMax) {
+          more = true;
+          break;
+        }
+        seen.add(id);
+        // In this version's columns, by name: a column it lacks is null.
+        cells.push(cols.map((col) => (theirs.cols.includes(col) ? row[theirs.cols.indexOf(col)] : null)));
+      }
+    }
+    total += cells.length;
+    if (cells.length) out[table] = { cols, rows: cells };
+  }
+  return { late: out, more };
+}
+
 // A restore over this workspace empties it first, down to what a restore
 // into an empty workspace accepts (checked by emptiness at the end): every
 // plugin but the backup destinations (its workflow runs stopped, its keys,
 // its database and its records gone), every ticket but those KEPT_SCOPES
-// names, the files' contents, the rows of every backed-up table but the
+// names (a pending install or upgrade of a plugin it removes is withdrawn,
+// issue #404), the files' contents, the rows of every backed-up table but the
 // stop lists, and every account but the restoring Owner's. Only after the
 // safety backup was made and checked (finishBackup starts this run). Each
 // piece is safe to do again, and the cursor says how far it got.
@@ -2642,13 +2789,29 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
   const env = w.env;
   const db = await database(env);
   const c = w.cursor;
-  while (c.stage === "empty" && Date.now() < w.deadline) {
+  while (c.stage === "empty" && stepGoesOn(w)) {
     if (c.i === 0) {
       // Issue #427: what is active and live here, before anything goes.
       // Saved below, before the next pass removes anything.
       if (!c.asItWas && !c.before) {
         c.before = await stoppedSince(db, m.createdAt);
         c.stopped = emptyStopped(c.before);
+      }
+      // Issue #404: the stop records made since the safety backup started
+      // (a minute's margin; one the safety backup holds too is put back
+      // once, by id).
+      if (!c.late) {
+        const late = await lateStops(db, c.safety!, w.row.started_at);
+        if (late.more) {
+          // Nothing was removed yet: the run ends as a refusal, not as an
+          // unfinished restore over this workspace (no safety backup to
+          // restore first), and keeps none of the rows.
+          delete c.safety;
+          await save(w);
+          w.row.cursor = JSON.stringify(c);
+          throw new FinalError(`more than ${lateMax.toLocaleString("en-US")} withdrawals of consent were recorded here while the safety backup was being made, more than a restore keeps apart, so nothing was removed. Start the restore again: the next safety backup holds them.`);
+        }
+        c.late = late.late;
       }
       const keep = (await installedPlugins(env)).filter((p) => effectiveScopes(p.manifest.scopes).includes("backup.destination")).map((p) => p.name);
       const names = new Set<string>([
@@ -2673,7 +2836,14 @@ async function emptyStep(w: Work, m: BackupManifest): Promise<void> {
         c.t = (c.t ?? 0) + 1;
       }
     } else if (c.i === 2) {
-      await approvalQueue(env).deleteExcept(KEPT_SCOPES);
+      // Issue #404: a pending install or upgrade of a plugin removed here is
+      // withdrawn, so approving it later cannot act on a plugin that is no
+      // longer here in the form it was asked for; those of the destinations
+      // kept stay pending. Every other ticket but KEPT_SCOPES goes.
+      // A step tried again signals again the ones this run withdrew.
+      const queue = approvalQueue(env);
+      for (const id of await queue.withdrawPendingInstalls(c.skip ?? [], REMOVED_TICKET, w.row.started_at)) await signalTicket(env, id);
+      await queue.deleteExcept(KEPT_SCOPES);
       Object.assign(c, { i: 3, after: 0 });
     } else if (c.i === 3) {
       // The files' contents: the restore puts back the backup's.

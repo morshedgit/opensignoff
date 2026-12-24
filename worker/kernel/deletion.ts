@@ -193,6 +193,9 @@ const SWEPT: readonly { table: string; text: string[]; json: string[]; revision?
   { table: "workflow_runs", text: [], json: ["outcome"] },
   { table: "activity", text: ["title", "message"], json: [] },
   { table: "things", text: ["name"], json: ["data"], revision: true },
+  // Issue #404: a restore over this workspace keeps withdrawals of consent
+  // (with the contact's id and address) in its cursor until it finishes.
+  { table: "backup_runs", text: [], json: ["cursor"] },
 ];
 // Rewrites in the deletion's own batch; more go in batches after it.
 const SWEEP_IN_BATCH = 400;
