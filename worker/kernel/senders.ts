@@ -126,14 +126,18 @@ export async function senderForAsk(env: KernelEnv, field: string | undefined, va
 // (the default still the Owner's setting with the same address, name and
 // reply-to), and the item's creator and last editor may still use it.
 // Kernel text, or null.
-export async function senderProblem(env: KernelEnv, frozen: FrozenSender | null, people: ItemPeople): Promise<string | null> {
+export async function senderProblem(env: KernelEnv, frozen: FrozenSender | null, people: ItemPeople, asked = false): Promise<string | null> {
+  // asked: the ticket waits for its yes, so the words say "asked with".
+  const was = asked ? "asked with" : "approved with";
   const now = frozen ? (await listSenders(env, frozen.channel)).find((s) => s.id === frozen.id) : await defaultSender(env);
-  if (!frozen) return now ? "A sender address was set in Settings after this was approved, and the card showed none, so what was approved is no longer what would go out. Nothing was sent. Ask again." : null;
+  if (!frozen) return now ? (asked ? "A sender address was set in Settings after this was asked, and the card showed none, so what you are asked to approve is no longer what would go out. Ask again." : "A sender address was set in Settings after this was approved, and the card showed none, so what was approved is no longer what would go out. Nothing was sent. Ask again.") : null;
   if (!now || !same(now.address, frozen.address) || now.name !== frozen.name || now.replyTo !== frozen.replyTo) {
-    return `The sender ${frozen.address} this was approved with is no longer a sender identity as it was approved (it changed or was removed), so nothing more is sent from it. Nothing was sent. Ask again.`;
+    return asked
+      ? `The sender ${frozen.address} this was ${was} is no longer a sender identity as it was asked (it changed or was removed), so nothing would be sent from it. Ask again.`
+      : `The sender ${frozen.address} this was ${was} is no longer a sender identity as it was approved (it changed or was removed), so nothing more is sent from it. Nothing was sent. Ask again.`;
   }
   const why = await notUsable(env, now, people);
-  if (why) return `The sender ${frozen.address} is limited to named users, and ${why}. Nothing was sent.`;
+  if (why) return `The sender ${frozen.address} is limited to named users, and ${why}. ${asked ? "Ask again." : "Nothing was sent."}`;
   return null;
 }
 

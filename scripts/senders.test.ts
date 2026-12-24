@@ -234,6 +234,80 @@ describe("sender identities", () => {
     assert.equal((await stubOk("GATE", "send", [mail(later)])).status, "sent", "back as it was approved");
   });
 
+  // Issue #219: the sender changes after the ticket is made and before it is approved.
+  test("a sender that changes while the ticket waits is said on the card, and the send does not go out under the old approval", async () => {
+    const item = await itemBy(marketer, "Sender changes while waiting");
+    const t = await stubOk("GATE", "ask", [{ item }]);
+    const before = await card(t.approvalId);
+    assert.equal(before.payload.senderChanged, undefined, "nothing to say while the sender holds");
+    assert.deepEqual(approvalProblems(before), []);
+    assert.equal((await A.post("/settings/email", { fromAddress: "moved@example.com" }, owner)).status, 200);
+    try {
+      const now = await card(t.approvalId);
+      assert.match(now.payload.senderChanged, /no longer a sender identity as it was asked/);
+      assert.equal(now.payload.sender.address, DEFAULT, "the card still shows the sender it was asked with");
+      assert.notEqual(await payloadDigest(now.payload), await payloadDigest(before.payload));
+      assert.ok(approvalProblems(now).some((p) => /no longer holds/.test(p)), "the shell does not offer Approve");
+      const old = await A.post(`/approvals/${t.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(before.payload) }, owner);
+      assert.equal(old.status, 409, "approving the view the sender change replaced is refused");
+      // Even approved on the new view, it is withdrawn and nothing goes out.
+      await decide(t.approvalId);
+      const ended = await card(t.approvalId);
+      assert.equal(ended.standing.state, "withdrawn");
+      assert.match(ended.failure.reason, /no longer a sender identity as it was approved/);
+      assert.match(ended.standing.reason, /Nothing was sent/);
+      const r = await stub("GATE", "send", [mail(item)]);
+      assert.equal(r.ok, false);
+      assert.equal((await outbound(t.approvalId)).length, 0);
+    } finally {
+      assert.equal((await A.post("/settings/email", { fromAddress: DEFAULT, fromName: "Example Studio" }, owner)).status, 200);
+    }
+    assert.equal((await stub("GATE", "send", [mail(item)])).ok, false, "putting the sender back does not revive the old approval");
+  });
+
+  // Issue #219: MCP approve asks on the same card the app shows.
+  async function mcpApprover(label: string, asked: string[]): Promise<Client> {
+    const tok = await A.post("/mcp/tokens", { userId: owner.user.id, label, mayApprove: true }, owner);
+    assert.equal(tok.status, 201, JSON.stringify(tok.body));
+    const c = new Client({ name: "opensignoff-test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" }, capabilities: { elicitation: {} } } as never);
+    c.setRequestHandler("elicitation/create", async (req: { params: { message: string } }) => {
+      asked.push(req.params.message);
+      return { action: "accept", content: { approve: true } };
+    });
+    await c.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${tok.body.token}` } } }));
+    clients.push(c);
+    return c;
+  }
+
+  test("the MCP approve question shows the sender: From with the name and address, and Reply-To", async () => {
+    const item = await itemBy(sara, "MCP sender shown", SARA);
+    const t = await stubOk("GATE", "ask", [{ item }]);
+    const asked: string[] = [];
+    const c = await mcpApprover("sender-shown", asked);
+    const r = (await c.callTool({ name: "approve", arguments: { approvalId: t.approvalId } })) as { isError?: boolean };
+    assert.notEqual(r.isError, true, JSON.stringify(r));
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], new RegExp(`^From: Sara <${SARA}>$`, "m"));
+    assert.match(asked[0], /^Reply-To: replies@example\.com$/m);
+    assert.equal((await card(t.approvalId)).standing.state, "active");
+  });
+
+  test("a sender that changed while the ticket waits: MCP approve asks nothing and gives the inbox link", async () => {
+    const item = await itemBy(marketer, "MCP sender changed");
+    const t = await stubOk("GATE", "ask", [{ item }]);
+    const asked: string[] = [];
+    const c = await mcpApprover("sender-changed", asked);
+    assert.equal((await A.post("/settings/email", { fromAddress: "moved2@example.com" }, owner)).status, 200);
+    try {
+      const r = (await c.callTool({ name: "approve", arguments: { approvalId: t.approvalId } })) as { content: { text: string }[] };
+      assert.equal(asked.length, 0, "no question on a card the app offers no Approve on");
+      assert.match(r.content.map((x) => x.text).join(""), /inbox/i);
+      assert.equal((await card(t.approvalId)).state, "pending");
+    } finally {
+      assert.equal((await A.post("/settings/email", { fromAddress: DEFAULT, fromName: "Example Studio" }, owner)).status, 200);
+    }
+  });
+
   test("list_senders over MCP gives the identities the caller may use", async () => {
     const t = await A.post("/mcp/tokens", { userId: sara.user.id, label: "senders" }, owner);
     assert.equal(t.status, 201, JSON.stringify(t.body));

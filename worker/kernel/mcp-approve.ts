@@ -174,6 +174,17 @@ function filesLines(files: unknown): string[] {
 // reads in plain words (the shell's isTrigger).
 const isFrozenTrigger = (t: unknown): t is FrozenTrigger => knownTrigger(t);
 
+// Issue #219: who the email is sent from, in the app's words: From (name and
+// address) and Reply-To when set.
+function senderLines(sender: unknown): string[] {
+  if (!sender || typeof sender !== "object") return ["From: no sender address is set; the channel in use sends without one."];
+  const s = sender as { address?: unknown; name?: unknown; replyTo?: unknown; default?: unknown };
+  return [
+    `From: ${typeof s.name === "string" && s.name ? `${s.name} <${String(s.address)}>` : String(s.address)}${s.default === true ? " (the default sender in Settings)" : ""}`,
+    ...(typeof s.replyTo === "string" && s.replyTo ? [`Reply-To: ${s.replyTo}`] : []),
+  ];
+}
+
 export function cardSummary(a: Approval, payload: Record<string, unknown>): string | null {
   const p = payload as Record<string, unknown> & { kind?: string };
   const lines = [`Sign-off asked by ${a.plugin}: ${a.title}`];
@@ -184,6 +195,8 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       // An item whose trigger is not in a known shape: no summary, as the
       // shell offers no Approve on it.
       if (p.on !== null && p.on !== undefined && !isFrozenTrigger(p.on)) return null;
+      // Issue #219: a sender that no longer holds: no Approve on the card.
+      if (p.senderChanged !== undefined) return null;
       if (typeof p.trackClicks !== "boolean" || typeof p.trackOpens !== "boolean" || typeof p.trackTransactional !== "boolean") return null;
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`);
       // Issue #307: a flow, whole, in the same words as the app's card.
@@ -210,7 +223,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       else lines.push(`An email to ${String(p.recipients)} contact(s), each once, with no further sign-off${sample.length ? `: ${sample.join(", ")}${Number(p.recipients) > sample.length ? " and others" : ""}` : ""}.`);
       if (Number(p.missing) > 0) lines.push(`${String(p.missing)} contact(s) named in the audience no longer exist and are skipped.`);
       if (p.search !== null && p.search !== undefined) lines.push(`The audience is this contact search, resolved now and fixed: ${JSON.stringify(p.search)}`);
-      lines.push(`Purpose: ${String(p.purpose)}`);
+      lines.push(`Purpose: ${String(p.purpose)}`, ...senderLines(p.sender));
       lines.push(linkTrackingText(p.trackClicks === true, p.purpose, p.trackTransactional));
       lines.push(openTrackingText(p.trackOpens === true, p.purpose, p.trackTransactional));
       lines.push(flow ? "The plugin wrote these emails; opensignoff sends each exactly as shown, with {{name}} and {{first_name}} filled from the contact, and checks consent and the suppression list before each." : "The plugin writes each email; opensignoff checks who it goes to and each person's consent, not the wording.");
@@ -244,7 +257,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
       const item = p.item as { kindTitle?: unknown; name?: unknown } | undefined;
       const team = teamOf(p.team);
       const t = p.template as { subject?: unknown; text?: unknown } | undefined;
-      if (typeof team === "string" || !p.on || !isFrozenTrigger(p.on) || templateProblem(t?.subject, t?.text) || typeof p.perDay !== "number") return null;
+      if (typeof team === "string" || !p.on || !isFrozenTrigger(p.on) || templateProblem(t?.subject, t?.text) || typeof p.perDay !== "number" || p.senderChanged !== undefined) return null;
       const members = Array.isArray(p.members) ? (p.members as { role?: unknown; name?: unknown; email?: unknown }[]) : [];
       lines.push(`${String(item?.kindTitle)} "${String(item?.name)}".`, `Each time ${triggerText(p.on)}, opensignoff emails your team.`, internalCardText(p.perDay), "", "Who is told:");
       lines.push(...team.addresses.map((a) => `- ${a}`));
@@ -252,7 +265,7 @@ export function cardSummary(a: Approval, payload: Record<string, unknown>): stri
         const now = members.filter((m) => m.role === r).map((m) => `${String(m.name)} <${String(m.email)}>`);
         lines.push(`- every active ${r}${now.length ? ` (now: ${now.join(", ")})` : " (no one now)"}`);
       }
-      lines.push("", `Subject: ${String(t!.subject)}`, "Text:", String(t!.text));
+      lines.push(...senderLines(p.sender), "", `Subject: ${String(t!.subject)}`, "Text:", String(t!.text));
       for (const f of Array.isArray(p.fields) ? (p.fields as { title?: unknown; value?: unknown }[]) : []) {
         const v = typeof f.value === "string" ? f.value : JSON.stringify(f.value);
         lines.push("", `${String(f.title)}:`, v);

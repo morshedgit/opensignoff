@@ -182,6 +182,8 @@ export type EmailItemPayload = {
   // item names, or the channel's default. Null (or absent on an older
   // ticket) when no sender was set and the channel needs none.
   readonly sender?: FrozenSender | null;
+  // Issue #219: the kernel's words when the frozen sender no longer holds.
+  readonly senderChanged?: string;
   // Issue #262: the files the item uses; the yes makes exactly these public.
   readonly files?: readonly CardFile[];
   // Issue #309: whether its emails' links go through the click redirect.
@@ -224,6 +226,7 @@ export type InternalItemPayload = {
   readonly perDay: number;
   readonly business: { readonly name: string; readonly address: string };
   readonly sender: FrozenSender | null;
+  readonly senderChanged?: string;
 };
 export type FrozenSender = { readonly id: string; readonly channel: string; readonly address: string; readonly name: string | null; readonly replyTo: string | null; readonly default: boolean; readonly checked: string };
 export type SenderAddPayload = {
