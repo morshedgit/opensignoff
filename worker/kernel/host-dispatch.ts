@@ -73,29 +73,32 @@ export const SHELL_BASE = "/_os/app/";
 // The two hosts are two subdomains, such as crm.example.com and
 // go.example.com.
 export type HostFamily = "app" | "public";
-export type HostRoute = { family: HostFamily; method: "ALL" | "GET"; path: string; serves: string };
+// `handler` names the function that answers the route (issue #381): the
+// dispatcher keeps one function per key, so a new route family is one row.
+export type HandlerKey = "api" | "mcp" | "oauth" | "shell" | "notAllowed" | "public";
+export type HostRoute = { family: HostFamily; method: "ALL" | "GET"; path: string; handler: HandlerKey; serves: string };
 export const HOST_MAP: readonly HostRoute[] = [
-  { family: "app", method: "ALL", path: "/api", serves: "the kernel API (its own 404 for /api itself)" },
-  { family: "app", method: "ALL", path: "/api/*", serves: "the kernel API" },
-  { family: "app", method: "ALL", path: "/mcp", serves: "the MCP server" },
-  { family: "app", method: "ALL", path: "/.well-known/oauth-protected-resource", serves: "OAuth for MCP clients: the protected resource metadata (issue #406)" },
-  { family: "app", method: "ALL", path: "/.well-known/oauth-protected-resource/mcp", serves: "OAuth for MCP clients: the protected resource metadata of /mcp" },
-  { family: "app", method: "ALL", path: "/.well-known/oauth-authorization-server", serves: "OAuth for MCP clients: the authorization server metadata" },
-  { family: "app", method: "ALL", path: "/oauth/authorize", serves: "OAuth for MCP clients: the authorize endpoint (hands over to the shell's consent page)" },
-  { family: "app", method: "ALL", path: "/oauth/token", serves: "OAuth for MCP clients: the token endpoint (codes, refresh, revocation)" },
-  { family: "app", method: "ALL", path: "/oauth/register", serves: "OAuth for MCP clients: dynamic client registration" },
-  { family: "app", method: "GET", path: "/", serves: "the shell's index.html" },
-  { family: "app", method: "GET", path: "/_os/app/*", serves: "the shell's files" },
-  { family: "app", method: "ALL", path: "/", serves: "405 for any other method" },
-  { family: "app", method: "ALL", path: "/_os/app/*", serves: "405 for any other method" },
-  { family: "public", method: "ALL", path: "/_os/m/*", serves: "the public router: a file an approved page or email uses" },
-  { family: "public", method: "ALL", path: "/_os/f/*", serves: "the public router: a form post" },
-  { family: "public", method: "ALL", path: "/_os/u/*", serves: "the public router: the unsubscribe link and the one-click unsubscribe" },
-  { family: "public", method: "ALL", path: "/_os/c/*", serves: "the public router: a tracked link in an email" },
-  { family: "public", method: "ALL", path: "/_os/o/*", serves: "the public router: the open image in an HTML email" },
-  { family: "public", method: "ALL", path: "/_os/p/*", serves: "the public router: signed provider events" },
-  { family: "public", method: "ALL", path: "/_os/h/*", serves: "the public router: a call from outside to a plugin, and its bot-check token (Authorization kept for the key check)" },
-  { family: "public", method: "ALL", path: "/_os/s/*", serves: "the public router: a signed link to a file of an approved share item (issue #350)" },
+  { family: "app", method: "ALL", path: "/api", handler: "api", serves: "the kernel API (its own 404 for /api itself)" },
+  { family: "app", method: "ALL", path: "/api/*", handler: "api", serves: "the kernel API" },
+  { family: "app", method: "ALL", path: "/mcp", handler: "mcp", serves: "the MCP server" },
+  { family: "app", method: "ALL", path: "/.well-known/oauth-protected-resource", handler: "oauth", serves: "OAuth for MCP clients: the protected resource metadata (issue #406)" },
+  { family: "app", method: "ALL", path: "/.well-known/oauth-protected-resource/mcp", handler: "oauth", serves: "OAuth for MCP clients: the protected resource metadata of /mcp" },
+  { family: "app", method: "ALL", path: "/.well-known/oauth-authorization-server", handler: "oauth", serves: "OAuth for MCP clients: the authorization server metadata" },
+  { family: "app", method: "ALL", path: "/oauth/authorize", handler: "oauth", serves: "OAuth for MCP clients: the authorize endpoint (hands over to the shell's consent page)" },
+  { family: "app", method: "ALL", path: "/oauth/token", handler: "oauth", serves: "OAuth for MCP clients: the token endpoint (codes, refresh, revocation)" },
+  { family: "app", method: "ALL", path: "/oauth/register", handler: "oauth", serves: "OAuth for MCP clients: dynamic client registration" },
+  { family: "app", method: "GET", path: "/", handler: "shell", serves: "the shell's index.html" },
+  { family: "app", method: "GET", path: "/_os/app/*", handler: "shell", serves: "the shell's files" },
+  { family: "app", method: "ALL", path: "/", handler: "notAllowed", serves: "405 for any other method" },
+  { family: "app", method: "ALL", path: "/_os/app/*", handler: "notAllowed", serves: "405 for any other method" },
+  { family: "public", method: "ALL", path: "/_os/m/*", handler: "public", serves: "the public router: a file an approved page or email uses" },
+  { family: "public", method: "ALL", path: "/_os/f/*", handler: "public", serves: "the public router: a form post" },
+  { family: "public", method: "ALL", path: "/_os/u/*", handler: "public", serves: "the public router: the unsubscribe link and the one-click unsubscribe" },
+  { family: "public", method: "ALL", path: "/_os/c/*", handler: "public", serves: "the public router: a tracked link in an email" },
+  { family: "public", method: "ALL", path: "/_os/o/*", handler: "public", serves: "the public router: the open image in an HTML email" },
+  { family: "public", method: "ALL", path: "/_os/p/*", handler: "public", serves: "the public router: signed provider events" },
+  { family: "public", method: "ALL", path: "/_os/h/*", handler: "public", serves: "the public router: a call from outside to a plugin, and its bot-check token (Authorization kept for the key check)" },
+  { family: "public", method: "ALL", path: "/_os/s/*", handler: "public", serves: "the public router: a signed link to a file of an approved share item (issue #350)" },
 ];
 
 // Per host, what Hono registered must be exactly this (a test compares).
@@ -249,17 +252,19 @@ export function createDispatcher<E extends DispatchEnv>(options: DispatcherOptio
     const raw = new URL(c.req.url).pathname;
     return raw === "/" || SHELL_PATH.test(raw) ? new Response("Method not allowed.\n", { status: 405, headers: { ...PLAIN, allow: "GET, HEAD" } }) : notFound();
   };
-  // Each app route of the host map, by what it serves.
-  const appHandler = (r: HostRoute): ((c: C) => Response | Promise<Response>) => {
-    if (r.path === "/mcp") return (c) => kernel.mcp(c.req.raw, c.env, ctxOf(c));
-    if (r.path.startsWith("/oauth/") || r.path.startsWith("/.well-known/")) return (c) => kernel.oauth(c.req.raw, c.env, ctxOf(c));
-    if (r.path.startsWith("/api")) return toApi;
-    if (r.method === "ALL") return notAllowed;
-    return (c) => shell(c.req.raw, c.env, r.path === "/" ? SHELL_BASE : new URL(c.req.url).pathname);
+  // One function per handler key; the host map names which one answers each
+  // app route (issue #381). "public" rows are served by the public app below.
+  const appHandlers: Record<Exclude<HandlerKey, "public">, (c: C, r: HostRoute) => Response | Promise<Response>> = {
+    api: toApi,
+    mcp: (c) => kernel.mcp(c.req.raw, c.env, ctxOf(c)),
+    oauth: (c) => kernel.oauth(c.req.raw, c.env, ctxOf(c)),
+    notAllowed,
+    shell: (c, r) => shell(c.req.raw, c.env, r.path === "/" ? SHELL_BASE : new URL(c.req.url).pathname),
   };
   for (const r of ADMIN_HOST_ROUTES) {
-    if (r.method === "GET") admin.get(r.path, appHandler(r));
-    else admin.all(r.path, appHandler(r));
+    const run = (c: C) => appHandlers[r.handler as keyof typeof appHandlers](c, r);
+    if (r.method === "GET") admin.get(r.path, run);
+    else admin.all(r.path, run);
   }
   admin.notFound(() => notFound());
   admin.onError((err) => {
