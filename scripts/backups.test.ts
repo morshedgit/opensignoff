@@ -1806,6 +1806,66 @@ describe("backups", () => {
     assert.ok(((await dst.get("/test/backups/rows/contact_consents")).body.rows as { id: string }[]).some((r) => r.id === LATE_ID2), "the late withdrawal is back");
     const consent2 = (await D.get(`/contacts/${late.body.contact.id}/consent`, me)).body.consent.marketing.email;
     assert.deepEqual([consent2.valid, consent2.status], [false, "withdrawn"]);
+    const cursors = async () => ((await dst.get("/test/backups/rows/backup_runs")).body.rows as { id: string; kind: string; state: string; cursor: string; error: string | null }[]);
+    assert.deepEqual((await cursors()).filter((r) => /"late"/.test(r.cursor)).map((r) => r.id), [], "no run keeps the late withdrawals once a restore finished");
+    const lateRow = (id: string) => `INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES ('${id}', '${late.body.contact.id}', 'marketing', 'email', 'withdrawn', 'unsubscribed', 'core', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'late.person@example.com')`;
+    const reachRestore = async () => {
+      for (let i = 0; i < 500; i++) {
+        const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+        assert.ok(running, "a run is going");
+        if (running.kind === "restore") return running;
+        await drive(dst, { steps: 1 });
+      }
+      throw new Error("no restore started");
+    };
+
+    // More withdrawals during the safety backup than a restore keeps apart:
+    // refused before anything is removed, and not an unfinished restore.
+    const LATE_ID3 = "late-withdrawal-404-c";
+    assert.equal((await dst.post("/test/backups/late-max", { n: 0 })).status, 200);
+    try {
+      assert.equal((await dst.post("/test/backups/export-hook", { hooks: [{ table: "contact_consents", sql: [lateRow(LATE_ID3)] }] })).status, 200);
+      const capped = await D.post("/backups/restore", { backupId: base, key: dstKey, over: true }, me);
+      assert.equal(capped.status, 200, JSON.stringify(capped.body));
+      const cappedRun = await reachRestore();
+      await drive(dst);
+      const view = await runOf(D, me, cappedRun.id);
+      assert.equal(view.state, "failed", JSON.stringify(view));
+      assert.match(view.error, /withdrawals of consent were recorded here while the safety backup was being made.*so nothing was removed/);
+      assert.equal(view.safetyBackup, null, "not a restore to undo");
+    } finally {
+      await dst.post("/test/backups/late-max", { n: null });
+    }
+    assert.equal((await D.get(`/contacts/${late.body.contact.id}`, me)).status, 200, "nothing removed");
+    assert.ok(((await dst.get("/test/backups/rows/contact_consents")).body.rows as { id: string }[]).some((r) => r.id === LATE_ID3));
+    assert.ok(!(await cursors()).some((r) => /"late"/.test(r.cursor)), "the refused run keeps none of the rows");
+    const dryAfterCap = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: base, key: dstKey });
+    assert.equal(dryAfterCap.report.checks.find((c: { name: string }) => c.name === "pending").ok, true, "other restores are not held back");
+
+    // A failed restore over holds a late withdrawal in its cursor; the
+    // contact's deletion on request scrubs it there.
+    const LATE_ID4 = "late-withdrawal-404-d";
+    assert.equal((await dst.post("/test/backups/export-hook", { hooks: [{ table: "contact_consents", sql: [lateRow(LATE_ID4)] }] })).status, 200);
+    const held = await D.post("/backups/restore", { backupId: base, key: dstKey, over: true }, me);
+    assert.equal(held.status, 200, JSON.stringify(held.body));
+    const heldRun = await reachRestore();
+    assert.equal((await dst.post("/test/backups/step-passes", { n: 1 })).status, 200);
+    try {
+      await drive(dst, { steps: 1 });
+    } finally {
+      await dst.post("/test/backups/step-passes", { n: null });
+    }
+    const heldCursor = (await cursors()).find((r) => r.id === heldRun.id)!.cursor;
+    assert.ok(heldCursor.includes(LATE_ID4) && heldCursor.includes("late.person@example.com"), "the empty stage read the late withdrawal");
+    await dst.post("/test/backups/fail-next", { message: "the storage went away" });
+    await drive(dst, { steps: 1 });
+    await dst.post("/test/backups/fail-next", { message: null });
+    assert.equal((await runOf(D, me, heldRun.id)).state, "failed");
+    assert.equal((await D.post(`/contacts/${late.body.contact.id}/delete`, {}, me)).status, 200);
+    for (const r of await cursors()) {
+      assert.ok(!JSON.stringify(r).includes("late.person@example.com"), `run ${r.id} keeps the deleted person's address`);
+      assert.ok(!r.cursor.includes(late.body.contact.id), `run ${r.id} keeps the deleted person's id`);
+    }
   });
 });
 

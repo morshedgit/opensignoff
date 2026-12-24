@@ -288,16 +288,16 @@ export class ApprovalQueue extends DurableObject<KernelEnv> {
   }
   // Issue #404: a restore over the workspace withdraws the pending installs
   // and upgrades of every plugin but `keep` (the backup destinations it
-  // keeps as they are), as the plugins they name are removed. Returns the ids.
-  withdrawPendingInstalls(keep: string[], reason: string): string[] {
+  // keeps as they are), as the plugins they name are removed. Returns the ids
+  // withdrawn so with this reason since `since` (the restore's start), so a
+  // step tried again signals the ones an earlier try withdrew too.
+  withdrawPendingInstalls(keep: string[], reason: string, since: string): string[] {
     const list = keep.length ? keep : [""];
-    return this.ctx.storage.sql
-      .exec<{ id: string }>(
-        `UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE state = 'pending' AND scope IN ('kernel.install', 'kernel.upgrade') AND plugin NOT IN (${list.map(() => "?").join(", ")}) RETURNING id`,
-        new Date().toISOString(),
-        reason,
-        ...list,
-      )
+    const which = `scope IN ('kernel.install', 'kernel.upgrade') AND plugin NOT IN (${list.map(() => "?").join(", ")})`;
+    const sql = this.ctx.storage.sql;
+    sql.exec(`UPDATE approvals SET state = 'withdrawn', decided_at = ?, withdrawn_reason = ? WHERE state = 'pending' AND ${which}`, new Date().toISOString(), reason, ...list);
+    return sql
+      .exec<{ id: string }>(`SELECT id FROM approvals WHERE state = 'withdrawn' AND withdrawn_reason = ? AND decided_at >= ? AND ${which}`, reason, since, ...list)
       .toArray()
       .map((r) => r.id);
   }
