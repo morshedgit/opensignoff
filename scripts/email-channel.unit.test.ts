@@ -189,6 +189,26 @@ test("resolveChannel wraps the email channel in the suppression list: nothing re
   assert.equal(b.sent.length, 1);
 });
 
+// Issue #224: a stored address with a hidden character cannot be found on the
+// stop lists, so the channel refuses it rather than treating "not found" as
+// "not stopped".
+test("resolveChannel refuses an address that does not normalize, for every purpose, and sends nothing", async () => {
+  const env = Object.assign(await setup(), { VAULT_KEY: TEST_SECRETS.VAULT_KEY });
+  const b = fakeBinding();
+  const r0 = await resolveChannel({ ...env, EMAIL: b });
+  assert.ok(r0.ok);
+  await addSuppression(env, { channel: "email", address: "gone@example.com", reason: "hard_bounce", source: "generic" });
+  for (const to of ["gone\u200b@example.com", "gone\u0000@example.com", "gone\u202e@example.com", "not an address"]) {
+    for (const ref of [MARKETING, TRANSACTIONAL]) {
+      const r = await r0.channel.send(to, MESSAGE, ref);
+      assert.equal(r.ok, false, JSON.stringify(to));
+      assert.match((r as { reason: string }).reason, /not valid.*Nothing was sent\./);
+    }
+  }
+  assert.equal(b.sent.length, 0);
+  assert.equal((await r0.channel.send("fine@example.com", MESSAGE, TRANSACTIONAL)).ok, true);
+});
+
 // Issue #229 (docs/store.md section 6): an approved HTML version goes to the
 // binding as html next to the text, and both end with the kernel's footer.
 test("an HTML email: html and text together, each with the business footer and the unsubscribe line", async () => {

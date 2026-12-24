@@ -84,6 +84,16 @@ describe("suppression removals", () => {
   });
 });
 
+describe("searching the list", () => {
+  test("a search for something that is not an address is refused, not answered as \"not on the list\"", async () => {
+    for (const bad of ["not an address", "pat\u200b@example.com", ""]) {
+      const r = await A.get(`/suppressions?address=${encodeURIComponent(bad)}`, owner);
+      assert.equal(r.status, 400, JSON.stringify(bad) + JSON.stringify(r.body));
+    }
+    assert.deepEqual((await A.get("/suppressions?address=nobody%40example.com", owner)).body.suppressions, []);
+  });
+});
+
 describe("hidden characters in an email address (issue #224)", () => {
   test("a contact cannot be added with NUL, a bidi control or a zero-width character before the @", async () => {
     for (const hidden of ["\u0000", "​", "‍", "⁠", "﻿", "‮", "⁦", " "]) {

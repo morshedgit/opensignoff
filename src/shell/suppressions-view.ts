@@ -12,7 +12,7 @@
 // the reason and Remove are all on the screen without scrolling sideways.
 // Issue #224: a search by address reaches entries past the newest 500, and
 // the removals (who, when, never the address) are listed below the entries.
-import type { KernelClient, SuppressionInfo, SuppressionRemoval } from "./client.ts";
+import { KernelApiError, type KernelClient, type SuppressionInfo, type SuppressionRemoval } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { contactHref } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -67,6 +67,9 @@ export class SuppressionsView {
     try {
       list = await this.#o.client.listSuppressions(this.#search === "" ? undefined : this.#search);
     } catch (err) {
+      // A search the kernel refuses (not an email address) says so, and the
+      // box stays to try again.
+      if (this.#search !== "" && err instanceof KernelApiError && err.status === 400) return [this.#searchForm(), errorBox("That is not a valid email address.", errorMessages(err))];
       return [errorBox("Could not load the suppression list.", errorMessages(err))];
     }
     let removals: readonly SuppressionRemoval[] | Error;
@@ -84,14 +87,7 @@ export class SuppressionsView {
       h("p", { id: "suppressions-not-unsubscribes" }, "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again."),
       h("p", { class: "attention", id: "suppressions-no-consent" }, "Removing an entry gives no consent by itself: marketing goes to that person only if they agreed."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "suppressions-status" }, st.messages.join(" ")) : errorBox("Could not remove the entry.", st.messages)) : null,
-      hOn(
-        "form",
-        { class: "form", id: "form-suppression-search" },
-        { submit: (v) => this.find(v) },
-        h("div", { class: "field" }, h("label", { for: "f-suppression-address" }, "Find an address"), h("input", { id: "f-suppression-address", name: "address", value: this.#search, placeholder: "name@example.com", autocomplete: "off" })),
-        h("button", { type: "submit" }, "Search"),
-        this.#search === "" ? null : hOn("button", { type: "button", id: "suppression-search-clear" }, { click: () => this.find({ address: "" }) }, "Show the whole list"),
-      ),
+      this.#searchForm(),
       ...(list.length === 0
         ? [h("p", { class: "card empty", id: "suppressions-empty" }, this.#search === "" ? "No address is on the suppression list." : "That address is not on the suppression list.")]
         : list.map((e) => this.#entry(e))),
@@ -113,6 +109,17 @@ export class SuppressionsView {
               ),
             ),
     ];
+  }
+
+  #searchForm(): VNode {
+    return hOn(
+      "form",
+      { class: "form", id: "form-suppression-search" },
+      { submit: (v) => this.find(v) },
+      h("div", { class: "field" }, h("label", { for: "f-suppression-address" }, "Find an address"), h("input", { id: "f-suppression-address", name: "address", value: this.#search, placeholder: "name@example.com", autocomplete: "off" })),
+      h("button", { type: "submit" }, "Search"),
+      this.#search === "" ? null : hOn("button", { type: "button", id: "suppression-search-clear" }, { click: () => this.find({ address: "" }) }, "Show the whole list"),
+    );
   }
 
   #entry(e: SuppressionInfo): VNode {

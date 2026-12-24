@@ -707,6 +707,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (role !== "owner") return error(403, "auth.forbidden", "Owners only.");
       if (request.method === "GET" && path === "/api/suppressions") {
         const address = new URL(request.url).searchParams.get("address")?.trim().toLowerCase();
+        if (address !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return error(400, "input.invalid", "address must be a valid email address.");
         const list = suppressions.filter((s) => address === undefined || s.address === address).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 500);
         return json(200, {
           suppressions: list.map((s) => {

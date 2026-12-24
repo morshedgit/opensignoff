@@ -37,6 +37,7 @@ import {
   endSession,
   inviteUser,
   listUsers,
+  normalizeEmail,
   reissueInvite,
   sessionCookie,
   sessionUser,
@@ -1986,6 +1987,7 @@ route("GET", "/do-not-contact/removals", OWNER, async (c) => c.json({ removals: 
 route("GET", "/suppressions", OWNER, async (c) => {
   const address = c.req.query("address");
   if (address !== undefined && address.length > 320) return apiError(400, "input.invalid", "address must be at most 320 characters.");
+  if (address !== undefined && normalizeEmail(address) === null) return apiError(400, "input.invalid", "address must be a valid email address.");
   const list = await listSuppressions(c.env, address === undefined ? {} : { address });
   // Each with the kernel's sentence for its reason (issue #218), the one a
   // contact's page shows too.

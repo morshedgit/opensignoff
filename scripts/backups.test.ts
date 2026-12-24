@@ -1510,10 +1510,24 @@ describe("backups", () => {
     const consentNow = async () => (await D.get(`/contacts/${contactId}/consent`, me)).body.consent.marketing.email;
     assert.deepEqual([(await consentNow()).valid, (await consentNow()).status], [false, "withdrawn"]);
     const stops = async () => ({ dnc: (await dst.get("/test/backups/rows/do_not_contact")).body.rows, sup: (await dst.get("/test/backups/rows/suppressions")).body.rows });
+    const contactsNow = (await dst.get("/test/backups/rows/contacts")).body.rows.length;
+    // Issue #224: an Owner's removal of a suppression entry and of a
+    // do-not-contact address, made here after the backup, is a record the
+    // restore keeps with the entries it describes.
+    const [lifted] = (await D.get(`/suppressions?address=${encodeURIComponent("late.complaint@example.com")}`, me)).body.suppressions as { id: string }[];
+    assert.equal((await D.call("DELETE", `/suppressions/${lifted.id}`, { session: me })).status, 200);
+    const brief = await D.post("/contacts", { name: "Brief Person", email: "brief.person@example.com" }, me);
+    assert.equal((await D.post(`/contacts/${brief.body.contact.id}/delete`, {}, me)).status, 200);
+    assert.equal((await D.post("/do-not-contact/remove", { address: "brief.person@example.com" }, me)).status, 200);
+    const removalIds = async () => ({
+      sup: ((await D.get("/suppressions/removals", me)).body.removals as { id: string }[]).map((r) => r.id).sort(),
+      dnc: ((await D.get("/do-not-contact/removals", me)).body.removals as { id: string }[]).map((r) => r.id).sort(),
+    });
+    const removalsNow = await removalIds();
+    assert.ok(removalsNow.sup.length >= 1 && removalsNow.dnc.length >= 1, JSON.stringify(removalsNow));
     const before = await stops();
     assert.equal(before.dnc.length, 2);
     assert.equal(before.sup.length, 2);
-    const contactsNow = (await dst.get("/test/backups/rows/contacts")).body.rows.length;
 
     // The dry run says which restore and what it replaces and keeps.
     const dry = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: firstBackup, key: backupKey });
@@ -1584,6 +1598,10 @@ describe("backups", () => {
     assert.equal(done.report.safetyBackup, safety);
     assert.equal(done.report.keptHere["d1:users"], 1, "the Owner's own account stayed (issue #399)");
     assert.equal(done.report.keptHere["d1:do_not_contact"], 1, JSON.stringify(done.report.keptHere));
+    // The removals made after the backup are still listed (issue #224).
+    const removalsAfter = await removalIds();
+    for (const id of removalsNow.sup) assert.ok(removalsAfter.sup.includes(id), "a suppression removal is kept");
+    for (const id of removalsNow.dnc) assert.ok(removalsAfter.dnc.includes(id), "a do-not-contact removal is kept");
     assert.equal(done.report.keptHere["d1:suppressions"], 1, JSON.stringify(done.report.keptHere));
     // The withdrawal made here after the backup was put back: still
     // unsubscribed, not sendable; the backup's express consent is there too.

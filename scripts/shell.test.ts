@@ -2655,6 +2655,12 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     view = await page("#/contacts/suppressions");
     assert.equal(textContent(byId(view, "suppressions-empty")), "That address is not on the suppression list.");
 
+    // Not an address: the page says so, and the box stays.
+    await byId(view, "form-suppression-search").on.submit!({ address: "not an address" });
+    view = await page("#/contacts/suppressions");
+    assert.match(alert(view), /^That is not a valid email address\./);
+    assert.ok(has(view, "form-suppression-search") && !textContent(view).includes("not on the suppression list"));
+
     // A removal is listed with who, when and why, and no address.
     await byId(view, "form-suppression-search").on.submit!({ address: "p3@example.com" });
     await byId(await page("#/contacts/suppressions"), "suppression-remove-s-3").on.click!();
