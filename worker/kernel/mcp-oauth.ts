@@ -322,7 +322,8 @@ export async function endOAuthGrant(env: KernelEnv, request: Request, row: McpTo
 // meanwhile (its row exists before its key) is never taken for dead. A sweep
 // that races a restore can end grants the restore brings back: it fails safe,
 // the person signs in again.
-const SWEEP_MAX_REVOKES = 100;
+const SWEEP_MAX_REVOKES = 40;
+const SWEEP_READ_BATCH = 100; // KV's bulk get takes at most 100 keys
 export async function sweepOAuthGrants(env: KernelEnv): Promise<number> {
   const h = bareHost(env.APP_HOST);
   if (!env.OAUTH_KV || !h) return 0;
@@ -342,14 +343,22 @@ export async function sweepOAuthGrants(env: KernelEnv): Promise<number> {
   const db = await database(env);
   const live = new Set((await db.prepare("SELECT id FROM mcp_tokens WHERE client_id IS NOT NULL AND revoked_at IS NULL").all<{ id: string }>()).results.map((r) => r.id));
   let ended = 0;
-  for (const k of keys) {
-    if (ended >= SWEEP_MAX_REVOKES) break;
-    const grant = await env.OAUTH_KV.get<{ id?: string; metadata?: Partial<Props> | null }>(k.name, "json");
-    if (!grant || typeof grant.id !== "string") continue;
-    const rowId = grant.metadata?.grantId;
-    if (typeof rowId === "string" && live.has(rowId)) continue;
-    await oauth.revokeGrant(grant.id, k.userId);
-    ended++;
+  // Values are read in bulk (up to 100 keys per KV operation, issue #490) and
+  // only as far as the revoke cap needs, so a run costs about one list page
+  // per 1,000 keys, one read per 100 keys looked at, and a few operations per
+  // revoke.
+  for (let i = 0; i < keys.length && ended < SWEEP_MAX_REVOKES; i += SWEEP_READ_BATCH) {
+    const batch = keys.slice(i, i + SWEEP_READ_BATCH);
+    const grants = await env.OAUTH_KV.get<{ id?: string; metadata?: Partial<Props> | null }>(batch.map((k) => k.name), "json");
+    for (const k of batch) {
+      if (ended >= SWEEP_MAX_REVOKES) break;
+      const grant = grants.get(k.name);
+      if (!grant || typeof grant.id !== "string") continue;
+      const rowId = grant.metadata?.grantId;
+      if (typeof rowId === "string" && live.has(rowId)) continue;
+      await oauth.revokeGrant(grant.id, k.userId);
+      ended++;
+    }
   }
   return ended;
 }

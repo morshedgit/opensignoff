@@ -347,6 +347,22 @@ describe("ending a grant", () => {
     assert.equal((await rawMcp(`Bearer ${live.access}`)).status, 200);
     assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
   });
+
+  test("issue #490: a run reads a second bulk batch (100 keys skipped first), ends at most the cap of 40, and stays under 250 KV operations", async () => {
+    const live = await signIn(staff, "Sweep cap live");
+    await k.post("/test/oauth/sweep", {}); // dead grants of earlier tests first
+    assert.equal((await k.post("/test/oauth/seed-grants", { skipped: 110, dead: 130 })).status, 200);
+    const runs: { ended: number; kvOps: number }[] = [];
+    for (let i = 0; i < 6; i++) {
+      runs.push((await k.post("/test/oauth/sweep", {})).body);
+      if (runs[i].ended === 0) break;
+    }
+    // Batch 1 is all skipped (the seeded 110 sort first), the ended ones come from batch 2.
+    assert.deepEqual(runs.map((r) => r.ended), [40, 40, 40, 10, 0], JSON.stringify(runs));
+    for (const r of runs) assert.ok(r.kvOps <= 250, `KV operations ${r.kvOps}`);
+    assert.equal((await rawMcp(`Bearer ${live.access}`)).status, 200);
+    assert.equal((await token({ grant_type: "refresh_token", refresh_token: live.refresh, client_id: live.clientId })).status, 200);
+  });
 });
 
 describe("MCP tokens are unchanged", () => {
