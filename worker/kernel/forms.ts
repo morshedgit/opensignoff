@@ -581,6 +581,12 @@ export async function livePage(env: KernelEnv, path: string): Promise<LivePage |
   return r ? { path: r.path, plugin: r.plugin, title: r.title, document: r.document, form: JSON.parse(r.form), approvalId: r.approval_id, publishedAt: r.published_at } : null;
 }
 
+// The marker a framed form got from its parent page (the _os_s field): a
+// send id's shape (a UUID) or nothing.
+export function sendMarker(raw: string | null | undefined): string | null {
+  return raw && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? raw : null;
+}
+
 // Marketing email only: each link to the business site's own address gets
 // one query parameter naming the send (SEND_MARKER above), so a form post
 // from a visitor who came from the email says which send brought them. In
@@ -588,11 +594,6 @@ export async function livePage(env: KernelEnv, path: string): Promise<LivePage |
 // addresses. A link counts only when the origin is followed by /, ?, # or
 // its end, so https://example.com@other.example/ and another port are left
 // as written, and so is everything else (styles, images).
-// The marker a framed form got from its parent page (the _os_s field): a
-// send id's shape (a UUID) or nothing.
-export function sendMarker(raw: string | null | undefined): string | null {
-  return raw && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? raw : null;
-}
 export function markUrl(url: string, origin: string, sendId: string): string {
   if (url !== origin && !["/", "?", "#"].includes(url.charAt(origin.length)) || !url.startsWith(origin)) return url;
   const at = url.indexOf("#");
