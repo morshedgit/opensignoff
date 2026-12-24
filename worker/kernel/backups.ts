@@ -929,8 +929,10 @@ type Cursor = {
   late?: Record<string, { cols: string[]; rows: Cell[][] }>;
   lateMore?: string[];
   // Of those, the ones whose contact was not here (`<table>:<id>`), so the
-  // safety backup's pass does not count them again.
+  // safety backup's pass does not count them again. `lateDone`: they were
+  // put back (they stay in the cursor until the run finishes).
   lateWithout?: string[];
+  lateDone?: boolean;
   // Counts, and what failed (at most 20 lines), never the rows themselves.
   reapplied?: { withdrawals: number; withoutContact: number; deletions: number; failures: string[] };
   // The contacts of one page to delete again (at most PAGE_ROWS).
@@ -1474,6 +1476,9 @@ async function finish(w: Work, report: unknown): Promise<void> {
   delete w.cursor.undo;
   // Issue #425: so does the signing key.
   delete w.cursor.sign;
+  // Issue #404: the stop records read before the workspace was emptied,
+  // put back by now.
+  for (const k of ["late", "lateMore", "lateWithout", "lateDone"] as const) delete w.cursor[k];
   const db = await database(w.env);
   const r = await db
     .prepare("UPDATE backup_runs SET state = 'done', phase = 'done', cursor = ?, tallies = ?, parts = ?, report = ?, data_key = NULL, updated_at = ?, finished_at = ?, lease = NULL, lease_until = 0 WHERE id = ? AND state = 'running' AND lease = ?")
@@ -2456,7 +2461,7 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
     if (r.failures.length > lines) await save(w);
   };
   while (c.stage === "reapply" && stepGoesOn(w)) {
-    if (c.t === 0 && (c.late || c.lateMore)) {
+    if (c.t === 0 && !c.lateDone && (c.late || c.lateMore)) {
       // Issue #404: first the stop records made while the safety backup was
       // being made, which it may not hold.
       const statements: D1PreparedStatement[] = [];
@@ -2470,8 +2475,9 @@ async function reapplyStep(w: Work, m: BackupManifest): Promise<void> {
       }
       if (without.length) c.lateWithout = without;
       for (const table of c.lateMore ?? []) failed(`more than ${LATE_MAX} stop records (${table}) were made here while the safety backup was made; only the newest ${LATE_MAX} of them were put back unless the safety backup holds them`);
-      delete c.late;
-      delete c.lateMore;
+      // Kept until the restore finishes: a restore that fails after this
+      // still hands them to the next one (lateStops).
+      c.lateDone = true;
       await putAndCheck(statements, put);
     } else if (c.t === 0) {
       const dest = await placeDestination(env, undo.place);

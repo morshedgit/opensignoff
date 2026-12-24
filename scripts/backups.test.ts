@@ -1756,6 +1756,56 @@ describe("backups", () => {
       const approve = await dst.post(`/test/approvals/${id}/approve`, { userId: me.user.id });
       assert.equal(approve.status, 409, JSON.stringify(approve.body));
     }
+
+    // A restore over that fails after its empty stage read such a withdrawal
+    // hands it to the next restore: restoring its safety backup, which was
+    // made before the withdrawal was written, puts it back.
+    const LATE_ID2 = "late-withdrawal-404-b";
+    const hook2 = await dst.post("/test/backups/export-hook", {
+      hooks: [
+        {
+          table: "contact_consents",
+          sql: [`INSERT INTO contact_consents (id, contact_id, purpose, channel, basis, reason, source, recorded_by, given_at, created_at, address) VALUES ('${LATE_ID2}', '${late.body.contact.id}', 'marketing', 'email', 'withdrawn', 'unsubscribed', 'core', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'late.person@example.com')`],
+        },
+      ],
+    });
+    assert.equal(hook2.status, 200, JSON.stringify(hook2.body));
+    const failing = await D.post("/backups/restore", { backupId: base, key: dstKey, over: true }, me);
+    assert.equal(failing.status, 200, JSON.stringify(failing.body));
+    const safety2 = failing.body.safetyBackupId as string;
+    let failingRun: { id: string; kind: string; state: string } | undefined;
+    for (let i = 0; i < 500 && !failingRun; i++) {
+      const running = (await drive(dst, { steps: 0 })).runs.find((r) => r.state === "running");
+      assert.ok(running, "a run is going");
+      if (running.kind === "restore") failingRun = running;
+      else await drive(dst, { steps: 1 });
+    }
+    assert.ok(failingRun);
+    await drive(dst, { interruptEachPart: true, steps: 1 });
+    assert.equal((await runOf(D, me, failingRun.id)).stage, "load");
+    await dst.post("/test/backups/fail-next", { message: "the storage went away mid-load" });
+    await drive(dst, { steps: 1 });
+    await dst.post("/test/backups/fail-next", { message: null });
+    assert.equal((await runOf(D, me, failingRun.id)).state, "failed");
+    assert.ok(!((await dst.get("/test/backups/rows/contact_consents")).body.rows as { id: string }[]).some((r) => r.id === LATE_ID2), "emptied");
+    const archive2 = await openArchive(dst, "main", safety2, dstKey);
+    assert.equal(
+      archive2.plain.some((plain) => [...readRecords(plain)].some(({ header, body }) => header.s === "d1:contact_consents" && JSON.parse(Buffer.from(body).toString()).some((row: unknown[]) => row.includes(LATE_ID2)))),
+      false,
+      "only the failed run holds the late withdrawal",
+    );
+    const dryUndo = await startAndDrive(dst, D, me, "/backups/dry-run", { backupId: safety2, key: dstKey });
+    assert.equal(dryUndo.report.canRestore, true, JSON.stringify(dryUndo.report.checks));
+    const undo = await D.post("/backups/restore", { backupId: safety2, key: dstKey, over: true }, me);
+    assert.equal(undo.status, 200, JSON.stringify(undo.body));
+    await drive(dst);
+    const undone = (await drive(dst, { steps: 0 })).runs.find((r) => r.kind === "restore")!;
+    const undoReport = (await runOf(D, me, undone.id)).report;
+    assert.equal(undoReport.ok, true, JSON.stringify(undoReport.differences));
+    assert.ok(undoReport.reapplied.withdrawals >= 1, JSON.stringify(undoReport.reapplied));
+    assert.ok(((await dst.get("/test/backups/rows/contact_consents")).body.rows as { id: string }[]).some((r) => r.id === LATE_ID2), "the late withdrawal is back");
+    const consent2 = (await D.get(`/contacts/${late.body.contact.id}/consent`, me)).body.consent.marketing.email;
+    assert.deepEqual([consent2.valid, consent2.status], [false, "withdrawn"]);
   });
 });
 
