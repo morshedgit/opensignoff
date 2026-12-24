@@ -14,7 +14,7 @@
 // - what people typed comes back wrapped as untrusted text, in results and
 //   in refusals.
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
@@ -29,6 +29,7 @@ let owner: Session;
 let marketer: Session;
 let staff: Session;
 const clients: Record<string, Client> = {};
+const opened: Client[] = [];
 
 type ToolOut = { isError: boolean; value: any; text: string };
 async function call(as: string, name: string, args: Record<string, unknown> = {}): Promise<ToolOut> {
@@ -72,17 +73,24 @@ before(async () => {
   owner = await A.setup();
   marketer = await A.addUser(owner, "marketer", "marketer@example.com");
   staff = await A.addUser(owner, "staff", "staff@example.com");
+});
+
+// New tokens for each test: the tests run far faster than an AI client
+// works, and one token may make only MCP_WRITE_LIMIT_PER_MINUTE calls a
+// minute that change something (issue #223, scripts/mcp-write-limit.test.ts).
+beforeEach(async () => {
   for (const s of [owner, marketer, staff]) {
     const t = await A.post("/mcp/tokens", { userId: s.user.id, label: s.user.role }, owner);
     assert.equal(t.status, 201, JSON.stringify(t.body));
     const c = new Client({ name: "opensignoff-test", version: "1.0.0" });
     await c.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
     clients[s.user.role] = c;
+    opened.push(c);
   }
 });
 
 after(async () => {
-  for (const c of Object.values(clients)) await c.close().catch(() => {});
+  for (const c of opened) await c.close().catch(() => {});
   await k?.stop();
 });
 

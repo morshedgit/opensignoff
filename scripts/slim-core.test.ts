@@ -28,7 +28,7 @@
 // rejects), a client that cannot ask, a token without the switch, and the
 // install card.
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
 import { api, setBusiness, type Session } from "./kit.ts";
@@ -257,6 +257,13 @@ before(async () => {
   A = api(k);
   owner = await A.setup();
   await setBusiness(A, owner);
+});
+
+// A new token for each test: the steps of this file run back to back far
+// faster than an AI client works, and one token may make only
+// MCP_WRITE_LIMIT_PER_MINUTE calls a minute that change something (issue
+// #223, scripts/mcp-write-limit.test.ts).
+beforeEach(async () => {
   const t = await A.post("/mcp/tokens", { userId: owner.user.id, label: "ai", mayApprove: true }, owner);
   assert.equal(t.status, 201, JSON.stringify(t.body));
   ai = await connect(t.body.token, true);
