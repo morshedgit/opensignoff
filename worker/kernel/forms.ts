@@ -32,7 +32,7 @@ import { keyFor } from "./key-ring.ts";
 import { appendHistory, publicFormContact } from "./crm.ts";
 import { recordContactEvent } from "./contact-events.ts";
 import { emitEvent, releasingHeld, type Cause } from "./events.ts";
-import { errorMessage, plugins, testMode, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, siteOrigins, testMode, type KernelEnv } from "./env.ts";
 import { normalizeEmail, unb64 } from "./identity.ts";
 import type { LivePage } from "./pages.ts";
 import { database } from "./schema.ts";
@@ -49,7 +49,7 @@ export const FORM_SENT_EVENT = "form.sent";
 // a call without a key to a plugin (inbound.ts).
 export const TOKEN_FIELD = "_os_t";
 export const HONEYPOT_FIELD = "_os_hp";
-const KERNEL_NAMES = new Set([TOKEN_FIELD, HONEYPOT_FIELD, "_os_u", "_os_r"]);
+const KERNEL_NAMES = new Set([TOKEN_FIELD, HONEYPOT_FIELD, "_os_u", "_os_r", "_os_s"]);
 // The query parameter the kernel adds to links to the business site in the
 // marketing email it sends, naming the send (markHtml and markText below).
 export const SEND_MARKER = "os_s";
@@ -129,13 +129,17 @@ export async function verifyCallToken(env: Pick<KernelEnv, "VAULT_KEY">, plugin:
 // The token and the visit (the page address as requested and the referrer)
 // go into each form that posts to this page as hidden inputs, so the post
 // carries them: a page sends no referrer of its own (pageHeaders).
-export async function withTokens(env: Pick<KernelEnv, "VAULT_KEY">, path: string, document: string, visit: { url: string; referrer: string | null } = { url: "", referrer: null }, now = Date.now()): Promise<string> {
+export async function withTokens(env: Pick<KernelEnv, "VAULT_KEY" | "SITE_ORIGINS">, path: string, document: string, visit: { url: string; referrer: string | null } = { url: "", referrer: null }, now = Date.now()): Promise<string> {
   const action = `${FORM_PATH}${path}`;
   const re = /<form\b[^>]*>/gi;
   if (!document.includes(action)) return document;
   const token = await signToken(env, path, now);
-  const hidden = `<input type="hidden" name="_os_t" value="${token}"><input type="hidden" name="_os_u" value="${attr(cut(visit.url) ?? "")}"><input type="hidden" name="_os_r" value="${attr(cut(visit.referrer) ?? "")}">`;
-  return document.replace(re, (tag) => (tag.includes(`"${action}"`) || tag.includes(`'${action}'`) || tag.includes(`=${action}`) ? `${tag}${hidden}` : tag));
+  const hidden = `<input type="hidden" name="_os_t" value="${token}"><input type="hidden" name="_os_u" value="${attr(cut(visit.url) ?? "")}"><input type="hidden" name="_os_r" value="${attr(cut(visit.referrer) ?? "")}"><input type="hidden" name="_os_s" value="">`;
+  // Issue #380: the main site's origins, so a framed form takes the send
+  // marker (SEND_MARKER) only from a parent page on one of them.
+  const sites = siteOrigins(env).join(" ");
+  const withSites = (tag: string) => (sites ? tag.replace(/\s*\/?>$/, (end) => ` data-os-sites="${attr(sites)}"${end}`) : tag);
+  return document.replace(re, (tag) => (tag.includes(`"${action}"`) || tag.includes(`'${action}'`) || tag.includes(`=${action}`) ? `${withSites(tag)}${hidden}` : tag));
 }
 const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -451,7 +455,7 @@ export async function handleFormPost(request: Request, env: FormEnv, path: strin
     try {
       query = pageUrl ? new URL(pageUrl).searchParams : null;
     } catch {}
-    const context: VisitContext = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t).toISOString(), emailSend: cut(query?.get(SEND_MARKER)) };
+    const context: VisitContext = { url: pageUrl, referrer: cut(values.get("_os_r") || request.headers.get("referer")), path, at: new Date(t).toISOString(), emailSend: cut(sendMarker(values.get("_os_s")) ?? query?.get(SEND_MARKER)) };
     const consented = page.form.consentText !== null && answers.consent !== undefined && answers.consent !== "";
     // Issue #323: whether the contact's address is the one typed in this post.
     // A phone-only post, or one whose email is not the contact's (it matched
@@ -584,6 +588,11 @@ export async function livePage(env: KernelEnv, path: string): Promise<LivePage |
 // addresses. A link counts only when the origin is followed by /, ?, # or
 // its end, so https://example.com@other.example/ and another port are left
 // as written, and so is everything else (styles, images).
+// The marker a framed form got from its parent page (the _os_s field): a
+// send id's shape (a UUID) or nothing.
+export function sendMarker(raw: string | null | undefined): string | null {
+  return raw && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? raw : null;
+}
 export function markUrl(url: string, origin: string, sendId: string): string {
   if (url !== origin && !["/", "?", "#"].includes(url.charAt(origin.length)) || !url.startsWith(origin)) return url;
   const at = url.indexOf("#");
@@ -591,19 +600,22 @@ export function markUrl(url: string, origin: string, sendId: string): string {
   const sep = rest.includes("?") ? (rest.endsWith("?") || rest.endsWith("&") ? "" : "&") : "?";
   return `${rest}${sep}${SEND_MARKER}=${encodeURIComponent(sendId)}${hash}`;
 }
-export function markHtml(html: string, origin: string | null, sendId: string): string {
-  if (!origin) return html;
+// Issue #380: the origins are the public host's and the main site's
+// (SITE_ORIGINS), each matched exactly.
+const markWith = (url: string, origins: readonly string[], sendId: string) => origins.reduce((u, o) => (u === url ? markUrl(url, o, sendId) : u), url);
+export function markHtml(html: string, origins: readonly string[], sendId: string): string {
+  if (!origins.length) return html;
   return html.replace(/<a\b[^>]*>/gi, (tag) => tag.replace(/(\shref\s*=\s*)("([^"]*)"|'([^']*)')/i, (_m, pre: string, _q: string, d?: string, s1?: string) => {
     const v = d ?? s1 ?? "";
     const q = d !== undefined ? '"' : "'";
-    return `${pre}${q}${markUrl(v, origin, sendId)}${q}`;
+    return `${pre}${q}${markWith(v, origins, sendId)}${q}`;
   }));
 }
-export function markText(text: string, origin: string | null, sendId: string): string {
-  if (!origin) return text;
+export function markText(text: string, origins: readonly string[], sendId: string): string {
+  if (!origins.length) return text;
   return text.replace(/https?:\/\/[^\s<>"']+/g, (link) => {
     // Punctuation that ends a sentence is not part of the link.
     const tail = /[.,;:!?)\]]+$/.exec(link)?.[0] ?? "";
-    return markUrl(link.slice(0, link.length - tail.length), origin, sendId) + tail;
+    return markWith(link.slice(0, link.length - tail.length), origins, sendId) + tail;
   });
 }

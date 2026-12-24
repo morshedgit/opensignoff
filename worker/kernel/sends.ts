@@ -44,7 +44,7 @@ import { getOwnFields } from "./contact-fields.ts";
 import { searchContacts, SEARCH_MAX_IDS, SearchInputError } from "./contact-search.ts";
 import { trackedEmail } from "./engagement.ts";
 import * as crm from "./crm.ts";
-import { errorMessage, plugins, publicOrigin, publicUrl, type KernelEnv } from "./env.ts";
+import { errorMessage, plugins, publicOrigin, publicUrl, siteOrigins, type KernelEnv } from "./env.ts";
 import { LINEAGE_MAX, lineageRefusal, logOnce, mayReceiveNow, parseLineage, pluginLog, withPair, type Cause } from "./events.ts";
 import { imagesOf, type Kind } from "./kinds.ts";
 import { resolveChannel } from "./outbound.ts";
@@ -1369,6 +1369,7 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
   try {
     const marketing = s.purpose === "marketing";
     const origin = publicOrigin(env);
+    const marked = [...(origin ? [origin] : []), ...siteOrigins(env)];
     // The os_s marker first, so a tracked link redirects to the marked one.
     const settings = await sendingSettings(env);
     const body = await trackedEmail(env, {
@@ -1378,8 +1379,8 @@ async function sendOne(env: KernelEnv, s: SendRow): Promise<"next" | "day-full">
       transactional: settings.trackTransactional,
       clicks: holds.trackClicks && settings.trackClicks,
       opens: holds.trackOpens && settings.trackOpens,
-      html: marketing ? markHtml(s.html, origin, s.id) : s.html,
-      text: marketing ? markText(s.text, origin, s.id) : s.text,
+      html: marketing ? markHtml(s.html, marked, s.id) : s.html,
+      text: marketing ? markText(s.text, marked, s.id) : s.text,
     });
     res = await ch.channel.send(s.address, { contactId: contact.id, subject: s.subject, body: body.text }, { approvalId: s.approval_id, plugin: s.plugin, purpose: s.purpose, html: body.html, ...(holds.sender ? { sender: { address: holds.sender.address, name: holds.sender.name, replyTo: holds.sender.replyTo } } : {}) }, { keys });
   } catch (err) {
