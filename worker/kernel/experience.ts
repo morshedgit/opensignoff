@@ -118,10 +118,12 @@ const READ_SCOPES = new Set(SCOPES.filter((s) => s.effect === "read" && s.bindin
 const READ_HALVES: Record<string, readonly (readonly [binding: string, method: string])[]> = {
   // GATE.triggers (issue #344): the trigger catalogue, read-only.
   // GATE.checkPlaceholders (issue #463): a check that reads nothing else.
+  // GATE.sendStatus (issue #412): how one of its own sends stands.
   "gate.send": [
     ["GATE", "status"],
     ["GATE", "triggers"],
     ["GATE", "checkPlaceholders"],
+    ["GATE", "sendStatus"],
   ],
   "crm.fields.write": [["CRM", "getContactFields"]],
   "media.fields": [["MEDIA", "getFileFields"]],

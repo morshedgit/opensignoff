@@ -457,7 +457,8 @@
         "send",
         "status",
         "triggers",
-        "checkPlaceholders"
+        "checkPlaceholders",
+        "sendStatus"
       ],
       "implies": [],
       "effect": "send",

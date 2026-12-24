@@ -36,6 +36,12 @@
 // value of the HTML is filled by the place the kernel gives for it (its
 // `places`), never by a scan of its own. The render (hold on a missing
 // value, the HTML made from the text) stays here.
+// 1.6 (issue 412): a send the kernel answered "queued" (the workspace's
+// daily limit) settles later, and may not go after all: cancelled when its
+// approval ends, skipped when the address changed, failed. The plugin reads
+// how each queued send of its own ended (GATE.sendStatus) before it shows
+// People or its counts and before it sends the item to that person again, so
+// such an email is recorded as not delivered, never as waiting for ever.
 import type { Plugin, PluginContext, PluginEvent, StoredThing, JsonObject, ContactSearch, FrozenTrigger, EventValueType, PlaceholderPlace, PlaceholderReport } from "@opensignoff/contract/v0";
 
 type Scopes = "store.write" | "gate.send" | "crm.contacts.read" | "crm.fields.write" | "forms.read" | "events.subscribe";
@@ -284,6 +290,26 @@ function stateWords(state: string): string {
 
 // --- one delivery ------------------------------------------------------------
 type Row = { status: string; why: string; at: string };
+// How many queued rows one call reads back from the kernel, at most.
+const SETTLE_MAX = 50;
+// Issue 412: the queued rows (of one item, or of one item and person), each
+// set to how the kernel's send ended once it has. Only a row still on that
+// send and still queued changes, so an outcome a later delivery wrote is
+// never covered. A send the kernel no longer keeps is recorded as unknown.
+async function settle(ctx: Ctx, item?: string, contact?: string): Promise<void> {
+  const rows = ctx.sql
+    .exec<{ item: string; contact: string; send_id: string }>(
+      `SELECT item, contact, send_id FROM deliveries WHERE status = 'queued' AND send_id != ''${item ? " AND item = ?" : ""}${contact ? " AND contact = ?" : ""} ORDER BY at LIMIT ${SETTLE_MAX}`,
+      ...[item, contact].filter((x): x is string => typeof x === "string"),
+    )
+    .toArray();
+  for (const r of rows) {
+    const s = await ctx.env.GATE.sendStatus(r.send_id as string);
+    if (s && (s.status === "queued" || s.status === "sending")) continue;
+    const [status, why] = s ? [s.status, s.reason ?? ""] : ["unknown", "opensignoff no longer keeps a record of this email, so it may or may not have gone"];
+    ctx.sql.exec("UPDATE deliveries SET status = ?, why = ?, at = ? WHERE item = ? AND contact = ? AND send_id = ? AND status = 'queued'", status, why.slice(0, 300), s?.at ?? new Date().toISOString(), r.item, r.contact, r.send_id);
+  }
+}
 const rowOf = (ctx: Ctx, item: string, contact: string): Row | null =>
   (ctx.sql.exec<Row>("SELECT status, why, at FROM deliveries WHERE item = ? AND contact = ?", item, contact).toArray()[0] as Row | undefined) ?? null;
 // sendId: the kernel's id of the send, kept for a later read of how it ended.
@@ -326,6 +352,7 @@ async function deliver(ctx: Ctx, t: StoredThing, to: string, triggered: boolean,
     record(ctx, t.id, to, "held", why);
     return "held";
   }
+  await settle(ctx, t.id, to);
   const before = rowOf(ctx, t.id, to);
   record(ctx, t.id, to, "sending");
   try {
@@ -520,6 +547,7 @@ export default {
     },
     async messagePeople(input: { id: string }, ctx: Ctx): Promise<JsonObject> {
       const words: Record<string, string> = { sent: "Sent", queued: "Waiting", sending: "Sending", unknown: "Unknown", held: "Held", skipped: "Skipped", failed: "Failed", cancelled: "Cancelled", refused: "Refused" };
+      await settle(ctx, input.id);
       const rows: JsonObject[] = [];
       for (const r of ctx.sql.exec<{ contact: string; status: string; why: string; at: string }>("SELECT contact, status, why, at FROM deliveries WHERE item = ? ORDER BY at DESC LIMIT 200", input.id).toArray()) {
         const c = await ctx.env.CRM.getContact(r.contact as string);
@@ -528,8 +556,9 @@ export default {
       return { rows };
     },
     async stats(_input: Record<string, never>, ctx: Ctx) {
+      await settle(ctx);
       const n = (q: string) => (ctx.sql.exec<{ n: number }>(q).one().n as number) ?? 0;
-      return { sent: n("SELECT COUNT(*) AS n FROM deliveries WHERE status = 'sent'"), held: n("SELECT COUNT(*) AS n FROM deliveries WHERE status IN ('held', 'skipped', 'failed', 'refused')") };
+      return { sent: n("SELECT COUNT(*) AS n FROM deliveries WHERE status = 'sent'"), held: n("SELECT COUNT(*) AS n FROM deliveries WHERE status IN ('held', 'skipped', 'failed', 'refused', 'cancelled')") };
     },
     // The approval card's samples and each item's own screen.
     async samples(input: { id?: string }, ctx: Ctx) {

@@ -306,6 +306,8 @@ The id, email and phone are matched as whole values (issue #427, `scrub.ts`): an
 
 **`GATE.status(item)`**: the latest approval's `state`, `purpose`, `on`, `recipients`, `unsent` (approved for and not yet sent) and `sent`, or null.
 
+**`GATE.sendStatus(sendId)`** (issue #412, `sendStatusOf`): one row of `sends`, by its id and the calling plugin (`WHERE id = ? AND plugin = ?`): its `status`, its `reason` (for a queued one waiting on the daily limit, when it goes, as `GATE.send` says it) and, once settled, `at`. Another plugin's send and an id never made both answer null, so the read tells nothing about other plugins' sends; a row removed with its contact (section 20) answers null too. It is how a plugin learns how a `queued` send ended, whichever path settled it (delivery, an ended approval, a contact merge, a stale run); no event is raised when a send settles.
+
 **Ending an approval.** Saving or deleting the item ends its pending and active approvals (`changed`). An Owner or a Marketer withdraws an active one (Withdraw in the approval list, `POST /api/approvals/:id/withdraw`, MCP `withdraw_approval`): it becomes `withdrawn` and its queued emails are cancelled at once. Uninstalling the plugin withdraws all of its approvals and cancels its queued emails. So does an upgrade or rollback for the approvals of a kind it no longer declares, or no longer declares with approval, and for all of them when it no longer holds `gate.send` (`endUndeclaredApprovals`); delivery checks the same again. `get_approval` and the approval list show where an approval stands and how many emails went out under it.
 
 ## 22. Contact fields declared by plugins

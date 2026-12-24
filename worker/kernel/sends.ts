@@ -34,7 +34,7 @@ import { isWebAddress, type EventValueType } from "../../contract/v0/event-data.
 import { FOOTER_PLACEHOLDER, placeholderNames } from "../../contract/v0/placeholders.ts";
 import { cleanText, declaredList, httpsAddress, declOf, listChange, listItems, listRef, sameDecl, type FrozenList } from "./lists.ts";
 import { FORM_SENT_EVENT, markHtml, markText, typedAddress } from "./forms.ts";
-import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
+import type { ApprovalTicket, Contact, FrozenTrigger, ItemApprovalStatus, SendResult, SendStatus, ShareApprovalStatus, ShareLink } from "../../contract/v0/types.ts";
 import { effectiveScopes, SHARE_LINK_MINUTES, shareMinutesProblem, triggerAllows, triggerField, triggerText, type Manifest, type TriggerDecl } from "../../contract/v0/validate.ts";
 import { catalogueRow, freezeTrigger, TriggerInputError, triggerContact } from "./triggers.ts";
 import { approvalQueue, PENDING_LIMIT_ERROR, signalTicket, type Approval } from "./approvals.ts";
@@ -1092,6 +1092,20 @@ export async function sendUnder(env: KernelEnv, plugin: string, input: unknown, 
   const s = await db.prepare("SELECT status, reason, waiting_until FROM sends WHERE id = ?").bind(sendId).first<{ status: SendResult["status"]; reason: string | null; waiting_until: string | null }>();
   const reason = s?.reason ?? (s?.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);
   return { sendId, status: s?.status ?? "queued", ...(reason ? { reason } : {}) };
+}
+
+// Issue #412 (GATE.sendStatus): how one of the plugin's own sends stands
+// now, so a plugin whose send answered "queued" can learn how it ended. The
+// plugin is the stub's; another plugin's send and an id never made answer
+// the same null. Only the state, the kernel's reason and when it settled.
+export async function sendStatusOf(env: KernelEnv, plugin: string, sendId: unknown): Promise<SendStatus | null> {
+  if (typeof sendId !== "string" || sendId === "" || sendId.length > 100) bad("sendId must be the id GATE.send returned");
+  const db = await database(env);
+  const s = await db.prepare("SELECT status, reason, waiting_until, at FROM sends WHERE id = ? AND plugin = ?").bind(sendId, plugin).first<{ status: SendStatus["status"]; reason: string | null; waiting_until: string | null; at: string | null }>();
+  if (!s) return null;
+  const open = s.status === "queued" || s.status === "sending";
+  const reason = s.reason ?? (s.status === "queued" && s.waiting_until ? `The daily sending limit is reached; it goes from ${s.waiting_until}.` : null);
+  return { sendId: sendId as string, status: s.status, ...(reason ? { reason } : {}), ...(!open && s.at ? { at: s.at } : {}) };
 }
 
 // Issue #307: one email of a flow, at one step pass ("again#2"), to the
