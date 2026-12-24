@@ -175,7 +175,7 @@ async function refresh(env: KernelEnv, credential: string, decl: OAuth2Decl, s: 
     body = await tokenRequest(env, decl.tokenUrl, { ...s, clientAuth: decl.clientAuth }, { grant_type: "refresh_token", refresh_token: s.refreshToken });
   } catch (err) {
     if (!(err instanceof OAuthCallError)) throw err;
-    const again = err.code === "invalid_grant" ? `. The refresh token was revoked or has expired. Connect the key ${credential} again on the plugin's page: About this plugin, Keys it uses.` : "";
+    const again = err.code === "invalid_grant" ? `. The refresh token was revoked or has expired. Connect the key ${credential} again on the plugin's page, under Keys it uses.` : "";
     throw fail(`${err.message}${again}`);
   }
   const token = body.access_token;

@@ -353,4 +353,5 @@ export const MOUNT_WORDS: Record<ExperienceDecl["mount"], string> = {
   "thing.panel": "a panel on each item",
   "file.editor": "an editor for files (Open with)",
   "contact.editor": "an editor for contacts (Open with)",
+  page: "a page of its own in the menu",
 };

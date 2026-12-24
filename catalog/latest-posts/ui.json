@@ -21,26 +21,23 @@
               "placeholder": "https://example.com/feed.xml"
             }
           ]
-        },
+        }
+      ]
+    },
+    {
+      "id": "posts",
+      "title": "Blog posts",
+      "menu": {
+        "section": "Website",
+        "order": 30
+      },
+      "components": [
         {
-          "type": "DataTable",
-          "id": "posts-now",
-          "source": "previewPosts",
-          "pageSize": 10,
-          "columns": [
-            {
-              "field": "title",
-              "label": "Title"
-            },
-            {
-              "field": "url",
-              "label": "Link"
-            },
-            {
-              "field": "image",
-              "label": "Image"
-            }
-          ]
+          "type": "View",
+          "id": "posts-view",
+          "title": "From your blog",
+          "source": "postsView",
+          "height": 640
         }
       ]
     }

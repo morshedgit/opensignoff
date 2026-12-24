@@ -109,6 +109,7 @@ Checked 1–2 Dec 2026. These products change quickly.
 
 - TypeScript, Astro (shell), Cloudflare Workers, Hono, D1, Workflows, Dynamic Workers. Wrangler for local dev and deploy. No Vite plugin, no Vitest.
 - **Public repo.** Never commit names other than `morshedgit`, secrets, tokens, `.env` or `.dev.vars`. Commits are authored as `morshedgit <morshedgit@users.noreply.github.com>`.
+- **Principles and playbooks.** `docs/principles.md` has the ten rules plugins and screens follow; `docs/playbooks/` has how to build, review and change things. `node scripts/sandbox.ts <plugin folder> --shots <folder>` starts the test copy (made-up data, already signed in) and takes pictures.
 - **Keep the kernel slim.** If something can be a plugin, it is a plugin. Push back on adding features to the core.
 - The plugin contract is the product's main API. Change it deliberately and version it.
 - Look up current Cloudflare docs before using Dynamic Workers, Facets, Workflows or Agents SDK APIs; several are beta and signatures move.

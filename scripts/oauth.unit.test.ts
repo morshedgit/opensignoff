@@ -111,7 +111,7 @@ describe("OAuth 2.0 credentials", () => {
     const { env, decl } = await setup();
     fake(() => json({ error: "invalid_grant", error_description: "token r-1 for secret:1 is revoked" }, 400));
     await assert.rejects(oauth2AccessToken(env, "plug", "svc", decl), (e: Error) => {
-      assert.match(e.message, /answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired\. Connect the key svc again on the plugin's page: About this plugin, Keys it uses\.$/);
+      assert.match(e.message, /answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired\. Connect the key svc again on the plugin's page, under Keys it uses\.$/);
       for (const s of ["r-1", "secret:1", "is revoked"]) assert.ok(!e.message.includes(s), s);
       return true;
     });

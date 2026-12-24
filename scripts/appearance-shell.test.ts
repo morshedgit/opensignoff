@@ -233,7 +233,7 @@ describe("the install card and Settings, Appearance", () => {
     const page = await shell.render(parseHash("#/settings/appearance"));
     assert.equal(textContent(findAll(byId(page, "nav-area-settings"), (e) => e.attrs["aria-current"] === "page")[0]), "Appearance");
     const select = byId(page, "f-theme");
-    assert.equal(findAll(select, (e) => e.tag === "option" && e.attrs.selected !== undefined).map(textContent).join(), "Ocean (plugin: ocean)");
+    assert.equal(findAll(select, (e) => e.tag === "option" && e.attrs.selected !== undefined).map(textContent).join(), "Ocean");
     const form = byId(page, "form-theme");
     await (form as VElement & { on: { submit: (v: Record<string, string>) => Promise<void> } }).on.submit({ plugin: "" });
     assert.equal(changed, 1);
@@ -370,6 +370,16 @@ describe("the app's stylesheet", () => {
     assert.match(css, /\.col \{[^}]*background: var\(--canvas-bg, var\(--os-canvas\)\)/);
     assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, -0\.006em\); font-variant-numeric: var\(--os-numbers, normal\);/);
     assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 6px\)/);
+  });
+
+  test("the sign-off card says what a design kit and pages in the menu do", () => {
+    const manifest = { contractVersion: "0.7", name: "looks", displayName: "Looks", version: "1.0.0", description: "Parts.", author: { name: "morshedgit" }, scopes: [], kit: true, experiences: [{ id: "tour", title: "Tour", mount: "page", menu: { section: "Marketing" } }] };
+    const files = { "manifest.json": JSON.stringify(manifest), "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "facts", title: "Facts", menu: { section: "Contacts" }, components: [] }] }), "kit.css": ".kit-a{color:red}", "worker.ts": "export default {};", "experiences/tour.js": "" };
+    const card = textContent(bundleView(null, files));
+    assert.match(card, /Approving makes it the active design kit for everyone/);
+    assert.match(card, /Its pages in the menu.*Facts, under Contacts/);
+    assert.match(card, /Adds a page of its own to the menu, under Marketing: /);
+    assert.doesNotMatch(card, /always one press away/);
   });
 
   test("the rules the approval cards and every screen use point at the theme's values", () => {

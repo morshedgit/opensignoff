@@ -8,7 +8,7 @@
 // cards and list views, and the validator's warnings (fixed colours and
 // fonts in a View). Every value is a plugin's text, shown as text.
 import type { AppearanceInfo, KernelClient, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessages, Folds } from "./common.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 import { MODE_ATTR, OPTIONAL_COLORS, THEME_COLORS, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
@@ -58,6 +58,7 @@ const MODE_NAMES: Record<PersonMode, string> = { light: "Light", dark: "Dark", s
 export class AppearanceView {
   readonly #o: AppearanceOptions;
   #status: { kind: "ok" | "error"; messages: string[] } | undefined;
+  readonly #folds = new Folds();
 
   constructor(o: AppearanceOptions) {
     this.#o = o;
@@ -72,13 +73,25 @@ export class AppearanceView {
     }
     const status = this.#status;
     this.#status = undefined;
-    const slot = (name: "theme" | "layout", title: string, help: string, active: { plugin: string } | null, choices: AppearanceInfo["themes"]) =>
+    // Picking saves: there is nothing else to fill in.
+    const slot = (name: "theme" | "layout" | "kit", title: string, help: string, active: { plugin: string } | null, choices: AppearanceInfo["themes"]) =>
       hOn(
         "form",
-        { class: "form card", id: `form-${name}` },
+        { class: "form", id: `form-${name}` },
         { submit: (v) => this.#save(name, v) },
-        h("div", { class: "field" }, h("label", { for: `f-${name}` }, title), h("select", { id: `f-${name}`, name: "plugin", disabled: me.role !== "owner" }, h("option", { value: "", selected: !active }, "The app's own"), choices.map((p) => h("option", { value: p.name, selected: active?.plugin === p.name }, `${one(p.displayName)} (plugin: ${one(p.name)})`))), h("small", { class: "muted" }, help)),
-        me.role === "owner" ? h("button", { type: "submit", class: "primary", id: `save-${name}` }, `Use this ${name}`) : null,
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: `f-${name}` }, title),
+          hOn(
+            "select",
+            { id: `f-${name}`, name: "plugin", disabled: me.role !== "owner" },
+            { input: (plugin) => void this.#save(name, { plugin }) },
+            h("option", { value: "", selected: !active }, name === "kit" ? "None" : "The app's own"),
+            choices.map((p) => h("option", { value: p.name, selected: active?.plugin === p.name }, one(p.displayName))),
+          ),
+          h("small", { class: "muted" }, help),
+        ),
       );
     // Issue #277: light or dark, for this person in this browser; every role.
     const store = this.#o.mode;
@@ -87,28 +100,32 @@ export class AppearanceView {
     const modeForm = store
       ? hOn(
           "form",
-          { class: "form card", id: "form-mode" },
+          { class: "form", id: "form-mode" },
           { submit: (v) => this.#saveMode(store, v) },
           h(
             "div",
             { class: "field" },
             h("label", { for: "f-mode" }, "Light or dark"),
-            h("select", { id: "f-mode", name: "mode" }, h("option", { value: "", selected: !chosen }, `The ${a.theme ? "theme's" : "app's"} default (${MODE_NAMES[themeMode].toLowerCase()})`), PERSON_MODES.map((m) => h("option", { value: m, selected: chosen === m }, MODE_NAMES[m]))),
-            h("small", { class: "muted" }, "Your choice, remembered in this browser only."),
+            hOn("select", { id: "f-mode", name: "mode" }, { input: (mode) => this.#saveMode(store, { mode }) }, h("option", { value: "", selected: !chosen }, `The ${a.theme ? "theme's" : "app's"} default (${MODE_NAMES[themeMode].toLowerCase()})`), PERSON_MODES.map((m) => h("option", { value: m, selected: chosen === m }, MODE_NAMES[m]))),
+            h("small", { class: "muted" }, "For you, in this browser."),
           ),
-          h("button", { type: "submit", class: "primary", id: "save-mode" }, "Use in this browser"),
         )
       : null;
     return h(
       "section",
       { class: "account", id: "appearance" },
       h("h1", {}, "Appearance"),
-      h("p", { class: "muted" }, "Themes and layouts come from plugins. Installing one makes it the active one; choose another here. Approvals and every other screen follow the theme: it changes colours, fonts and sizes, never what is shown."),
       status ? (status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, status.messages.join(" ")) : errorBox("Could not save.", status.messages)) : null,
-      modeForm,
-      slot("theme", "Theme", a.themes.length ? "Colours, fonts, sizes and the logo." : "No installed plugin has a theme.", a.theme, a.themes),
-      slot("layout", "Layout", a.layouts.length ? "The order and icons of menu areas, the Home cards and how lists are shown." : "No installed plugin has a layout.", a.layout, a.layouts),
-      me.role !== "owner" ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
+      h(
+        "div",
+        { class: "card step" },
+        modeForm,
+        a.themes.length ? slot("theme", "Theme", "Colours, fonts and the logo, for everyone.", a.theme, a.themes) : null,
+        a.layouts.length ? slot("layout", "Layout", "The order of the menu, the cards on Home and how lists look, for everyone.", a.layout, a.layouts) : null,
+        me.role !== "owner" && (a.themes.length || a.layouts.length) ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
+      ),
+      a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
+      a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts plugins draw their cards and pages with.", a.kit ?? null, a.kits)) : null,
     );
   }
 
@@ -119,11 +136,11 @@ export class AppearanceView {
     (this.#o.redraw ?? this.#o.onChange)();
   }
 
-  async #save(slot: "theme" | "layout", v: FormValues): Promise<void> {
+  async #save(slot: "theme" | "layout" | "kit", v: FormValues): Promise<void> {
     const plugin = typeof v.plugin === "string" && v.plugin !== "" ? v.plugin : null;
     try {
       await this.#o.client.setAppearance(slot, plugin);
-      this.#status = { kind: "ok", messages: [plugin ? `The ${slot} of ${plugin} is in use.` : `The app's own ${slot} is in use.`] };
+      this.#status = { kind: "ok", messages: [plugin ? `The ${slot === "kit" ? "design kit" : slot} of ${plugin} is in use.` : slot === "kit" ? "No design kit is in use." : `The app's own ${slot} is in use.`] };
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };
     }
@@ -192,6 +209,15 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
       ),
     );
   }
+  if (m?.kit === true)
+    out.push(
+      h(
+        "section",
+        { class: "consent", id: "bundle-kit" },
+        h("h3", {}, "Design kit: how plugins draw their parts"),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} It styles the cards and previews of every plugin that uses its parts. It never reaches the app's own screens or the previews you approve here.`),
+      ),
+    );
   const l = m?.layout;
   if (l) {
     out.push(

@@ -1,0 +1,25 @@
+{
+ "transactional-email.message": [
+  {
+   "name": "Booking confirmed",
+   "trigger": {
+    "event": "crm.contact.tagged",
+    "filter": "booked"
+   },
+   "subject": "Your table is booked, {{first_name|there}}",
+   "text": "Hello {{first_name|there}},\n\nYour table is booked. Reply to this email to change it."
+  }
+ ],
+ "transactional-email.listMessage": [
+  {
+   "name": "New opening hours",
+   "audience": {
+    "tags": [
+     "booked"
+    ]
+   },
+   "subject": "We open at five from Monday",
+   "text": "Hello {{first_name|there}},\n\nFrom Monday the kitchen opens at five."
+  }
+ ]
+}

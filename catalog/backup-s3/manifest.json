@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "backup-s3",
   "displayName": "Backup to S3-compatible storage",
-  "version": "1.2.0",
-  "description": "Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase. The core signs each request; the plugin never sees your keys.",
+  "version": "1.3.0",
+  "description": "Keeps your backups in cloud storage you own, such as Backblaze or Amazon S3. Saves the workspace's encrypted backups in a bucket you own: Cloudflare R2 in another account, Backblaze B2, Amazon S3 or Filebase. The core signs each request; the plugin never sees your keys.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -71,6 +71,12 @@
         "additionalProperties": false,
         "properties": {}
       }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

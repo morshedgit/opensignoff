@@ -1,0 +1,18 @@
+{
+ "landing-pages.page": [
+  {
+   "name": "Tasting evening",
+   "path": "/tasting",
+   "title": "Tasting evening",
+   "hasForm": true,
+   "consentText": "Email me about events.",
+   "html": "<!doctype html><html><head><title>Tasting evening</title></head><body style=\"margin:0;background:#1f2a44;font-family:Georgia,serif\"><div style=\"max-width:640px;margin:auto;padding:64px 24px\"><p style=\"color:#e0b973\">Friday 14 March</p><h1 style=\"color:#fffaf0;font-size:44px\">Six glasses, four plates</h1><p style=\"color:#d5d9e6\">Save a seat at our tasting evening.</p><form method=\"post\" action=\"/_os/f/tasting\"><input type=\"email\" name=\"email\" required><label><input type=\"checkbox\" name=\"consent\"> Email me about events.</label><button>Save my seat</button></form></div></body></html>"
+  },
+  {
+   "name": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "path": "/long",
+   "title": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "html": "<!doctype html><html><head><title>Long</title></head><body><h1>A very long name that somebody will certainly type one day because nobody ever told them that names should be short</h1></body></html>"
+  }
+ ]
+}

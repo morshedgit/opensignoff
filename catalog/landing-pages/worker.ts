@@ -54,7 +54,7 @@ async function getPage(ctx: Ctx, id: string): Promise<StoredThing> {
   return p;
 }
 const emptyView = (title: string, body: string) => ({
-  html: `<style>body{margin:0}.e{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}.e h2{font-family:var(--os-font-heading);color:var(--os-text);font-size:var(--os-size-lg);margin:0 0 var(--os-space-xs)}</style><div class="e"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>`,
+  html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>`,
 });
 
 // --- page at a glance (list.card) -------------------------------------------
@@ -103,23 +103,14 @@ function glance(html: string, subject: string): Glance {
   if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled page";
   return g;
 }
-function glanceCard(g: Glance, lines: { label: string; value: string }[]): string {
-  const bg = g.bg || "var(--os-canvas)";
-  const fg = g.fg || "var(--os-text)";
-  const accent = g.accent || "var(--os-accent)";
-  const css = `<style>
-.m{background:${bg};color:${fg};border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}
-.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:${accent}}
-.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
-.p{margin:0;font-size:12px;line-height:1.4;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}
-.d dt{color:var(--os-muted)}
-.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-</style>`;
-  const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+// The card, in the design kit's parts. Only the email's own colours are set
+// here: they are a sample of the email, so no theme may change them.
+function glanceCard(g: Glance, status: { tone: "" | "good" | "wait" | "bad"; words: string } | null, lines: { label: string; value: string }[]): string {
+  const paint = g.bg || g.fg ? `<style>.paint{${g.bg ? `background:${g.bg};` : ""}${g.fg ? `color:${g.fg}` : ""}}${g.accent ? `.paint .kit-glance-top{color:${g.accent}}` : ""}</style>` : "";
   const kept = lines.filter((l) => l.value);
-  return css + `<div class="m">${g.kicker ? `<p class="k">${e(g.kicker)}</p>` : ""}<p class="h">${e(g.headline)}</p>${g.pre ? `<p class="p">${e(g.pre)}</p>` : ""}</div>` +
-    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${e(l.label)}</dt><dd>${e(l.value)}</dd>`).join("")}</dl>` : "");
+  return `${paint}<div class="kit-card"><div class="kit-glance paint">${g.kicker ? `<p class="kit-glance-top">${esc(g.kicker)}</p>` : ""}<p class="kit-glance-title">${esc(g.headline)}</p>${g.pre ? `<p class="kit-glance-text">${esc(g.pre)}</p>` : ""}</div>` +
+    (status ? `<p><span class="kit-status ${status.tone}">${esc(status.words)}</span></p>` : "") +
+    (kept.length ? `<dl class="kit-facts">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "") + "</div>";
 }
 // --- end page at a glance ---------------------------------------------------
 
@@ -128,6 +119,7 @@ export default {
     async pageCards(input: { ids: string[] }, ctx: Ctx) {
       const cards: Record<string, { html: string }> = {};
       const week = new Date(Date.now() - 7 * 86400e3).toISOString();
+      const tones: Record<string, "" | "good" | "wait" | "bad"> = { pending_approval: "wait", live: "good", rejected: "bad" };
       const words: Record<string, string> = { draft: "Draft", pending_approval: "Waiting for approval", live: "Live", rejected: "Not approved", taken_down: "Taken down" };
       for (const id of input.ids) {
         const p = await ctx.env.STORE.get(KIND, id);
@@ -135,16 +127,15 @@ export default {
         const path = str(p.data.path);
         const n = (ctx.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM posts WHERE path = ? AND at >= ?", path, week).one().n as number) ?? 0;
         const live = str(p.data.publishedPath);
-        cards[id] = { html: glanceCard(glance(str(p.data.html), str(p.data.title) || str(p.name)), [
+        cards[id] = { html: glanceCard(glance(str(p.data.html), str(p.data.title) || str(p.name)), { tone: tones[str(p.data.status)] ?? "", words: words[str(p.data.status)] ?? "Draft" }, [
           { label: "Address", value: live && live !== path ? `${live} (live; path changed to ${path})` : path },
-          { label: "Status", value: words[str(p.data.status)] ?? "Draft" },
           { label: "Sign-ups", value: plain(p.data.hasForm) === true ? `${n} this week` : "" },
         ]) };
       }
       return { cards };
     },
     async pagePreview(input: { id?: string }, ctx: Ctx) {
-      if (!input.id) return emptyView("Page preview", "Open any page under Marketing → Landing Pages to preview it.");
+      if (!input.id) return emptyView("Page preview", "Open any page under Website, Landing pages to preview it.");
       const p = await ctx.env.STORE.get(KIND, input.id);
       const html = p ? str(p.data.html) : "";
       if (!html) return emptyView("Nothing to preview yet", "Save the page with its HTML and it shows here.");
@@ -205,9 +196,7 @@ export default {
       return { message: removed ? `Took ${live} down.` : `${live} was not live any more.` };
     },
     async pageEmpty(_input: Record<string, never>, _ctx: Ctx) {
-      return {
-        html: `<style>body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No landing pages yet</h2><p>Create a page with its path and HTML document, enable a form if it collects sign-ups, and ask to publish when ready.</p></div>`,
-      };
+      return emptyView("No landing pages yet", "A page for one offer, with a form that adds people to your contacts. Ask your AI app to build one. It goes live when you approve it.");
     },
   },
   events: {

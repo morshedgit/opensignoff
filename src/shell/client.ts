@@ -30,7 +30,7 @@ export type PluginSummary = {
 // shell validates it again before rendering. `scopes` are the manifest's.
 // `worksWith` and `usedBy` (issue #349): the plugins it uses, and the
 // installed plugins that use it.
-export type PluginUi = PluginSummary & { readonly ui: unknown; readonly scopes?: readonly string[]; readonly worksWith?: readonly WorksWithEntry[]; readonly usedBy?: readonly UsedByEntry[] };
+export type PluginUi = PluginSummary & { readonly description?: string; readonly ui: unknown; readonly scopes?: readonly string[]; readonly worksWith?: readonly WorksWithEntry[]; readonly usedBy?: readonly UsedByEntry[] };
 
 // GET /api/plugins/:name/log (Owner): the plugin's run log, newest first.
 export type PluginLogLine = { readonly id: string; readonly at: string; readonly kind: string; readonly message: string; readonly data: unknown };
@@ -102,7 +102,7 @@ export type ApprovalPayload =
   // uninstalled plugin of the same name, and whether it restores it.
   // `worksWith` (issue #349): the plugins its manifest uses, read while the
   // ticket waits.
-  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; readonly worksWith?: readonly WorksWithEntry[]; readonly providedLists?: unknown }
+  | { readonly kind: "plugin_install"; readonly next: BundleFiles; readonly keptData?: KeptDataLabel; readonly catalog?: CatalogLabel; review?: PluginReviewLabel; readonly worksWith?: readonly WorksWithEntry[]; readonly providedLists?: unknown }
   // Kernel uninstall (issue #166). The live facts (pages, waiting sign-offs,
   // runs, keys) are present only while the ticket waits.
   | {
@@ -132,7 +132,7 @@ export type ApprovalPayload =
       readonly next: BundleFiles;
       readonly rollback?: RollbackLabel;
       readonly sendApprovals?: { readonly stay: number; readonly end: number };
-      readonly catalog?: CatalogLabel;
+      readonly catalog?: CatalogLabel; review?: PluginReviewLabel;
       readonly worksWith?: readonly WorksWithEntry[];
       readonly usesLosses?: readonly UsesLossEntry[];
       // Issue #436: the lists it provides, and the automation approvals the
@@ -474,6 +474,9 @@ export type SendingLimits = {
 // it replaces the workspace's own version of the plugin, `basedOn` the
 // catalog version that one was based on.
 export type CatalogLabel = { readonly version: string; readonly replacesOwn: boolean; readonly basedOn: string | null };
+// The review that came with a plugin an AI client asked for
+// (worker/kernel/plugin-review.ts). What it says is the reviewer's own words.
+export type PluginReviewLabel = { bundleHash: string; reviewer: string; sawPictures: boolean; summary: string; concerns: { principle: number; concern: string; reason: string }[] };
 export type RollbackLabel = { readonly restoredVersion: string; readonly fromVersion: string; readonly newerMigrations: readonly string[] };
 
 // The workspace user who asked for an ad-hoc sign-off, from the kernel's
@@ -625,7 +628,7 @@ export type WorkspaceUser = {
 // once and never stored by the shell.
 export type Invite = { readonly user: WorkspaceUser; readonly inviteToken: string; readonly expiresAt: string };
 // clientId: set for an AI app that signed in with OAuth (issue #406).
-export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean; readonly clientId: string | null };
+export type McpTokenInfo = { readonly id: string; readonly userId: string; readonly label: string; readonly createdBy: string; readonly createdAt: string; readonly lastUsedAt: string | null; readonly revokedAt: string | null; readonly mayApprove: boolean; readonly mayBuild?: boolean; readonly clientId: string | null };
 // What the OAuth consent page shows (issue #406). clientName is what the
 // app says it is called; clientDomain is set only for an app whose identity
 // was checked.
@@ -698,6 +701,8 @@ export type AppearanceInfo = {
   layout: { plugin: string; displayName: string; sections?: readonly { name: string; icon?: string }[]; home?: readonly string[] } | null;
   themes: readonly { name: string; displayName: string }[];
   layouts: readonly { name: string; displayName: string }[];
+  kit?: { plugin: string; displayName: string; version: string } | null;
+  kits?: readonly { name: string; displayName: string }[];
 };
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.
@@ -715,8 +720,9 @@ export type KindDetail = { readonly summary?: readonly string[]; readonly groups
 // A card is a tree: text, or [tag, attributes, children] (card-host.ts
 // builds it with createElement and checks it again).
 export type CardNode = string | readonly [string, readonly (readonly [string, string])[], readonly CardNode[]];
-export type CardContent = { readonly nodes: readonly CardNode[]; readonly css: string };
-export type CardsAnswer = { readonly build: string; readonly cards: Readonly<Record<string, CardContent>>; readonly refused: Readonly<Record<string, string>>; readonly error?: string };
+// `kit`: the active design kit's stylesheet, adopted before the card's own.
+export type CardContent = { readonly nodes: readonly CardNode[]; readonly css: string; readonly kit?: string };
+export type CardsAnswer = { readonly build: string; readonly kit?: string; readonly cards: Readonly<Record<string, CardContent>>; readonly refused: Readonly<Record<string, string>>; readonly error?: string };
 export type KindRelated = { readonly title: string; readonly source: string; readonly columns: readonly { readonly field: string; readonly label: string; readonly format?: Format }[]; readonly empty?: string };
 export type ThingInfo = { id: string; kind: string; owner: string; name: unknown; data: Record<string, unknown>; revision: number; updatedAt: string; updatedBy: string | null };
 // Issue #324: `approval`, an approvable item's latest approval (null when
@@ -771,8 +777,8 @@ export type ContactMounts = { readonly filters: { readonly tags: readonly string
 
 // Issue #296: an experience frame of an installed plugin (GET
 // /api/experiences). Titles and names are plugin text.
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
-export type ExperienceInfo = { readonly plugin: string; readonly displayName: string; readonly id: string; readonly title: string; readonly mount: ExperienceMount; readonly kind?: string };
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor" | "page";
+export type ExperienceInfo = { readonly plugin: string; readonly displayName: string; readonly id: string; readonly title: string; readonly mount: ExperienceMount; readonly kind?: string; readonly menu?: { readonly section: string; readonly order?: number } };
 
 export interface KernelClient {
   // The signed-in user. Rejects with status 401 when nobody is signed in.
@@ -792,7 +798,7 @@ export interface KernelClient {
   // Clears a disable. Old sessions and tokens stay ended.
   enableUser(userId: string): Promise<WorkspaceUser>;
   listMcpTokens(): Promise<McpTokenInfo[]>;
-  createMcpToken(userId: string, label: string, mayApprove?: boolean): Promise<{ token: string; info: McpTokenInfo }>;
+  createMcpToken(userId: string, label: string, mayApprove?: boolean, mayBuild?: boolean): Promise<{ token: string; info: McpTokenInfo }>;
   revokeMcpToken(id: string): Promise<void>;
   // Issue #406: OAuth sign-in for MCP clients.
   oauthConsent(handle: string): Promise<OAuthConsentInfo>;
@@ -800,6 +806,8 @@ export interface KernelClient {
   listMcpGrants(): Promise<McpTokenInfo[]>;
   revokeMcpGrant(id: string): Promise<void>;
   setMcpTokenMayApprove(id: string, mayApprove: boolean): Promise<McpTokenInfo>;
+  // Daily work only (false), or building plugins too.
+  setMcpTokenMayBuild(id: string, mayBuild: boolean): Promise<McpTokenInfo>;
   // Sign-in providers (issue #375). Each start resolves with the provider's
   // address for the browser to open.
   signinOptions(): Promise<SigninOptions>;
@@ -967,7 +975,7 @@ export interface KernelClient {
   // Issue #259: the active theme and layout; an Owner chooses them (null:
   // the app's own).
   getAppearance(): Promise<AppearanceInfo>;
-  setAppearance(slot: "theme" | "layout", plugin: string | null): Promise<void>;
+  setAppearance(slot: "theme" | "layout" | "kit", plugin: string | null): Promise<void>;
   // `shownDigest` is payloadDigest() of the payload the approver saw
   // (src/shell/digest.ts); the kernel refuses the decision if it differs.
   decide(approvalId: string, decision: Decision, comment?: string, shownDigest?: string): Promise<ShellApproval>;
@@ -1168,8 +1176,8 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async listMcpTokens() {
       return (await call<{ tokens: McpTokenInfo[] }>("GET", "/mcp/tokens")).tokens;
     },
-    async createMcpToken(userId, label, mayApprove = false) {
-      return call<{ token: string; info: McpTokenInfo }>("POST", "/mcp/tokens", { userId, label, mayApprove });
+    async createMcpToken(userId, label, mayApprove = false, mayBuild = true) {
+      return call<{ token: string; info: McpTokenInfo }>("POST", "/mcp/tokens", { userId, label, mayApprove, mayBuild });
     },
     async revokeMcpToken(id) {
       await call("POST", `/mcp/tokens/${seg(id)}/revoke`, {});
@@ -1185,6 +1193,9 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     },
     async revokeMcpGrant(id) {
       await call("POST", `/mcp/grants/${seg(id)}/revoke`, {});
+    },
+    async setMcpTokenMayBuild(id, mayBuild) {
+      return (await call<{ info: McpTokenInfo }>("POST", `/mcp/tokens/${seg(id)}/build-switch`, { mayBuild })).info;
     },
     async setMcpTokenMayApprove(id, mayApprove) {
       return (await call<{ info: McpTokenInfo }>("POST", `/mcp/tokens/${seg(id)}/approve-switch`, { mayApprove })).info;

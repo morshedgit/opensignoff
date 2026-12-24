@@ -4,7 +4,10 @@
     {
       "id": "import",
       "title": "Import",
-      "settings": true,
+      "menu": {
+        "section": "Media",
+        "order": 10
+      },
       "components": [
         {
           "type": "StatCard",

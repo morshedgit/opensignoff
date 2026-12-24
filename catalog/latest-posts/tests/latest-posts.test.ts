@@ -68,7 +68,7 @@ describe("latest-posts: the bundle", () => {
   test("previews in the sandbox, with nothing real touched", async () => {
     const p = await t.preview();
     assert.equal(p.plugin, "latest-posts");
-    assert.deepEqual(p.ui.map((x) => x.id), ["feed"]);
+    assert.deepEqual(p.ui.map((x) => x.id), ["feed", "posts"]);
   });
 
   test("its install card says its list can appear in other plugins' emails", async () => {

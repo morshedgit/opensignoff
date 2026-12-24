@@ -228,43 +228,27 @@ const count = (ctx: Ctx, sql: string, ...args: string[]) => (ctx.sql.exec<{ n: n
 const embedHtml = (slug: string, url: string | null) =>
   `<iframe src="${url ?? pathOf(slug)}" title="Form" loading="lazy" data-os-form style="width:100%;border:0"></iframe>\n<script>(function(){var O=${JSON.stringify(url ? new URL(url).origin : "")}||location.origin,d=document.documentElement;function t(){return d.classList.contains("dark")||d.getAttribute("data-theme")==="dark"?"dark":"light"}function m(){return{osFormTheme:t(),osFormSend:new URLSearchParams(location.search).get("os_s")||""}}function all(){return document.querySelectorAll("iframe[data-os-form]")}addEventListener("message",function(e){if(e.origin!==O||!e.data||!e.data.osForm)return;all().forEach(function(f){if(f.contentWindow===e.source&&e.data.height)f.style.height=e.data.height+"px"})});all().forEach(function(f){f.addEventListener("load",function(){f.contentWindow.postMessage(m(),O)})});new MutationObserver(function(){all().forEach(function(f){f.contentWindow&&f.contentWindow.postMessage(m(),O)})}).observe(d,{attributes:true,attributeFilter:["class","data-theme"]})})()</script>`;
 
-const PANEL_CSS = `<style>
-*{box-sizing:border-box}
-html,body{height:100%}
-body{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}
-.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:1100px;margin:0 auto;min-height:100%}
-.state{display:flex;flex-wrap:wrap;gap:4px var(--os-space-sm);align-items:baseline;border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}
-.state i{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--os-muted)}
-.state.ok i{background:var(--os-success)}.state.warn i{background:var(--os-warning)}.state.bad i{background:var(--os-danger)}
-.state.bad{border-color:var(--os-danger);background:var(--os-danger-soft)}.state.warn{border-color:var(--os-warning);background:var(--os-warning-soft)}
-.state b{font-weight:600}.state span{color:var(--os-muted)}
-.stage{flex:1;display:flex;flex-direction:column;border:1px solid var(--os-border);border-radius:var(--os-radius);background:var(--os-canvas);overflow:hidden;min-height:420px}
-.stage.empty{align-items:center;justify-content:center;color:var(--os-muted)}
-.bar{display:flex;align-items:center;gap:4px;padding:var(--os-space-xs) var(--os-space-sm);border-bottom:1px solid var(--os-border);background:var(--os-surface)}
-.bar .t{margin-right:auto;color:var(--os-muted);font-size:var(--os-size-xs)}
-.bar a{padding:3px 10px;border-radius:var(--os-radius-small);color:var(--os-muted);text-decoration:none;font-size:var(--os-size-xs);font-weight:600}
-.bar a:hover{color:var(--os-text);background:var(--os-fill)}
+// The preview's stage (light, dark and phone, side by side as tabs) is the
+// form's own: the design kit has no part that shows a page at three sizes.
+// Everything around it uses the kit.
+const STAGE_CSS = `<style>
+.stage{display:flex;flex-direction:column;border:1px solid var(--os-border);border-radius:var(--os-radius);background:var(--os-canvas);overflow:hidden;min-height:420px}
+.stage .bar{display:flex;align-items:center;justify-content:space-between;gap:var(--os-space-sm);padding:var(--os-space-xs) var(--os-space-sm);border-bottom:1px solid var(--os-border);background:var(--os-surface)}
 .pv{display:none;flex:1}.pv:target{display:flex}
 .stage:not(:has(.pv:target)) #light{display:flex}
-.stage:not(:has(.pv:target)) a[href="#light"],.stage:has(#dark:target) a[href="#dark"],.stage:has(#light:target) a[href="#light"],.stage:has(#phone:target) a[href="#phone"]{color:var(--os-on-accent);background:var(--os-accent)}
-.pv iframe{display:block;flex:1;width:100%;border:0;background:transparent}
+.stage:not(:has(.pv:target)) a[href="#light"],.stage:has(#dark:target) a[href="#dark"],.stage:has(#light:target) a[href="#light"],.stage:has(#phone:target) a[href="#phone"]{color:var(--os-text);background:var(--os-surface)}
+/* paint sample: the site a form sits on, light or dark, whatever the theme */
+.pv iframe{display:block;flex:1;width:100%;min-height:420px;border:0;background:#fff;color-scheme:light}#dark iframe{background:#161616}
 #phone{justify-content:center;padding:var(--os-space-sm)}#phone iframe{flex:none;width:390px;max-width:100%;border:1px solid var(--os-border);border-radius:var(--os-radius-small)}
-details{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}
-summary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600;list-style:none;display:flex;gap:8px;align-items:center}
-summary::-webkit-details-marker{display:none}
-summary:before{content:"\\203A";display:inline-block;width:10px;color:var(--os-muted);transition:transform .15s}
-details[open]>summary:before{transform:rotate(90deg)}
-.in{padding:0 var(--os-space-md) var(--os-space-md)}.in p{margin:0 0 var(--os-space-sm);color:var(--os-muted)}
-pre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small);padding:var(--os-space-sm);font-family:var(--os-font-mono);font-size:var(--os-size-xs);line-height:1.45;user-select:all;max-height:160px;overflow:auto}
 </style>`;
 const emptyView = (title: string, body: string) => ({
-  html: `<style>body{margin:0}.e{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}.e h2{font-family:var(--os-font-heading);color:var(--os-text);font-size:var(--os-size-lg);margin:0 0 var(--os-space-xs)}</style><div class="e"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>`,
+  html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>`,
 });
 
 export default {
   actions: {
     async formPreview(input: { id?: string }, ctx: Ctx) {
-      if (!input.id) return emptyView("Form preview", "Open a form under Marketing, Forms to see it here.");
+      if (!input.id) return emptyView("Form preview", "Open a form under Website, Forms to see it here.");
       const f = await ctx.env.STORE.get(KIND, input.id);
       if (!f) return emptyView("Nothing to preview", "This form was deleted.");
       const s = getState(ctx, f.id);
@@ -277,28 +261,28 @@ export default {
       const status = str(f.data.status) || "Draft";
 
       // Where it stands, in one line.
-      const line = (cls: string, title: string, body: string) => `<div class="state ${cls}"><i></i><b>${esc(title)}</b><span>${body}</span></div>`;
+      const line = (cls: string, title: string, body: string) => `<div><p><span class="kit-status ${cls}">${esc(title)}</span></p><p class="kit-quiet">${body}</p></div>`;
       let state: string;
-      if (bad.length) state = `<div class="state bad"><i></i><b>Not ready to go live</b><span>${bad.map(esc).join(" ")}</span></div>`;
-      else if (changedSinceLive(f, s)) state = line("warn", "Live, with changes not yet approved", "The site still shows the approved version. Ask to put it live again.");
+      if (bad.length) state = line("bad", "Not ready to go live", bad.map(esc).join(" "));
+      else if (changedSinceLive(f, s)) state = line("wait", "Live, with changes not yet approved", "The site still shows the approved version. Ask to put it live again.");
       else if (status === "Live") {
         const week = count(ctx, "SELECT COUNT(*) AS n FROM posts WHERE path = ? AND at >= ?", pathOf(slug), new Date(Date.now() - 7 * 86400e3).toISOString());
-        state = line("ok", "Live", `${esc(url)} on your site · ${week} ${week === 1 ? "sign-up" : "sign-ups"} this week`);
-      } else if (status === "Waiting for approval") state = line("warn", "Waiting for approval", s.liveHash ? "The site keeps the version approved before until then." : `Then it goes live at ${esc(url)} on your site.`);
+        state = line("good", "Live", `${esc(url)} on your site, ${week} ${week === 1 ? "sign-up" : "sign-ups"} this week`);
+      } else if (status === "Waiting for approval") state = line("wait", "Waiting for approval", s.liveHash ? "The site keeps the version approved before until then." : `Then it goes live at ${esc(url)} on your site.`);
       else if (status === "Not approved") state = line("bad", "Not approved", "Change it and ask to put it live again.");
       else state = line("", status === "Taken down" ? "Taken down" : "Not live yet", `Ask to put it live; it goes live at ${esc(url)} on your site once approved.`);
 
       // The form as visitors see it.
       const frame = (theme: string) => `<iframe sandbox srcdoc="${esc(pageHtml(f, false, theme))}" title="Form preview, ${theme}"></iframe>`;
       const stage = html
-        ? `<div class="stage"><div class="bar"><span class="t">Sending is off in this preview.</span><a href="#light">Light</a><a href="#dark">Dark</a><a href="#phone">Phone</a></div><div class="pv" id="light">${frame("light")}</div><div class="pv" id="dark">${frame("dark")}</div><div class="pv" id="phone">${frame("light")}</div></div>`
-        : `<div class="stage empty">This form has no content yet. Ask Claude to write it.</div>`;
+        ? `<div class="stage"><div class="bar"><span class="kit-quiet">A preview: nothing is sent.</span><nav class="kit-tabs"><a href="#light">Light</a><a href="#dark">Dark</a><a href="#phone">Phone</a></nav></div><div class="pv" id="light">${frame("light")}</div><div class="pv" id="dark">${frame("dark")}</div><div class="pv" id="phone">${frame("light")}</div></div>`
+        : `<div class="kit-empty"><h2>Nothing in this form yet</h2><p>Ask your AI app to write it.</p></div>`;
 
       const embed = SLUG.test(slug)
-        ? `<details><summary>Add it to your website</summary><div class="in"><p>Paste this where the form should appear, on any page of your site. Other sites, emails and posts can link to ${esc(url)}.</p><pre>${esc(embedHtml(slug, ctx.publicUrl(pathOf(slug))))}</pre></div></details>`
+        ? `<details class="kit-more"><summary>Add it to your website</summary><div class="kit-in"><p>Paste this where the form should appear, on any page of your site. Other sites, emails and posts can link to ${esc(url)}.</p><pre class="kit-text">${esc(embedHtml(slug, ctx.publicUrl(pathOf(slug))))}</pre></div></details>`
         : "";
 
-      return { html: `${PANEL_CSS}<div class="wrap">${state}${stage}${embed}</div>` };
+      return { html: `${STAGE_CSS}<div class="kit-page">${state}${stage}${embed}</div>` };
     },
 
     async formCards(input: { ids: string[] }, ctx: Ctx) {
@@ -315,16 +299,14 @@ export default {
         const ready = problems(f).length === 0;
         const changed = changedSinceLive(f, s);
         const label = changed ? "Live, changed since approval" : !ready && status === "Draft" ? "Not ready" : status;
-        const dot = status === "Live" ? (changed ? "var(--os-warning)" : "var(--os-success)") : status === "Not approved" || !ready ? "var(--os-danger)" : status === "Waiting for approval" ? "var(--os-warning)" : "var(--os-muted)";
+        const tone = status === "Live" ? (changed ? "wait" : "good") : status === "Not approved" || !ready ? "bad" : status === "Waiting for approval" ? "wait" : "";
         const lines = [
           ["Address", slug ? pathOf(slug) : "not set"],
           ["Asks", qs.length ? qs.slice(0, 4).map((x) => x.label || x.name).join(", ") + (qs.length > 4 ? ` and ${qs.length - 4} more` : "") : "nothing yet"],
           ["Sign-ups", status === "Live" || n ? `${n} this week` : ""],
         ].filter((l) => l[1]);
         cards[id] = {
-          html: `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>` +
-            `<p class="h">${esc(str(f.name) || "Untitled form")}</p><p class="s"><i></i>${esc(label)}</p>` +
-            `<dl class="d">${lines.map((l) => `<dt>${esc(l[0])}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl>`,
+          html: `<div class="kit-card"><p class="kit-title small">${esc(str(f.name) || "Untitled form")}</p><p><span class="kit-status ${tone}">${esc(label)}</span></p><dl class="kit-facts">${lines.map((l) => `<dt>${esc(l[0])}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl></div>`,
         };
       }
       return { cards };
@@ -366,9 +348,7 @@ export default {
     },
 
     async formEmpty(_input: Record<string, never>, _ctx: Ctx) {
-      return {
-        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No forms yet</h2><p>Ask Claude for a form: say what it is for and what it should ask. You see it here as visitors will, ask to put it live, then paste its snippet on any page of your site.</p></div>`,
-      };
+      return emptyView("No forms yet", "Tell your AI app what the form is for and what to ask. You see it here, put it live, then paste it on your website.");
     },
   },
   events: {

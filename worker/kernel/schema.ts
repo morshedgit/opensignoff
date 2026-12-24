@@ -1177,6 +1177,26 @@ export const KERNEL_MIGRATIONS: { name: string; statements: string[] }[] = [
       `CREATE INDEX suppression_removals_at ON suppression_removals (removed_at)`,
     ],
   },
+  {
+    // A design kit is a third slot of appearance, whose CHECK named two: the
+    // table is made again without one (appearance.ts knows the slots).
+    // mcp_tokens.may_build: whether an AI app's connection may add and change
+    // plugins, or is for daily work only. What was connected before keeps
+    // what it could do.
+    name: "0065_design_kit",
+    statements: [
+      `CREATE TABLE appearance_next (
+        slot TEXT PRIMARY KEY,
+        plugin TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL
+      )`,
+      `INSERT INTO appearance_next SELECT slot, plugin, set_by, set_at FROM appearance`,
+      `DROP TABLE appearance`,
+      `ALTER TABLE appearance_next RENAME TO appearance`,
+      `ALTER TABLE mcp_tokens ADD COLUMN may_build INTEGER NOT NULL DEFAULT 1`,
+    ],
+  },
 ];
 
 // Issue #294: the steps before 0043_schema were folded into it. Their names

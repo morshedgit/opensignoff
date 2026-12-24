@@ -14,7 +14,7 @@
 // default; other sender identities are listed, and an Owner asks to add one
 // (an Owner approves it in the inbox), optionally only for named users.
 import type { EmailSettings, KernelClient, SenderIdentity, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessages, Folds } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
@@ -38,11 +38,11 @@ function emailChannelLine(s: EmailSettings): VNode {
     return h(
       "p",
       { class: "notice error", id: "email-channel" },
-      "Email channel: not connected, so no email can be sent yet. It is connected when this opensignoff has Cloudflare Email Service turned on (whoever deployed it does that, see docs/deploy.md).",
+      "Email is not connected, so nothing can be sent yet. Whoever set up this app turns on Cloudflare Email Service (docs/deploy.md says how).",
     );
   }
-  if (carrier === "test-email") return h("p", { class: "notice", id: "email-channel" }, "Email channel: a test channel. Emails are recorded for tests and none is really sent.");
-  return h("p", { class: "notice ok", id: "email-channel" }, "Email channel: connected. Emails go out through Cloudflare Email Service, which sends only from a domain that is set up for it in Cloudflare.");
+  if (carrier === "test-email") return h("p", { class: "notice", id: "email-channel" }, "Test mode: emails are recorded and none is really sent.");
+  return h("p", { class: "muted", id: "email-channel" }, "Email is connected. Use an address on a domain that is set up for it in Cloudflare.");
 }
 
 function status(s: Pick<Status, "kind" | "messages"> | undefined, title: string): VNode | null {
@@ -53,6 +53,7 @@ function status(s: Pick<Status, "kind" | "messages"> | undefined, title: string)
 export class BusinessView {
   readonly #o: BusinessOptions;
   #identityStatus: Status | undefined;
+  readonly #folds = new Folds();
   #senderStatus: SenderStatus | undefined;
   #identitiesStatus: SenderStatus | undefined;
 
@@ -66,6 +67,7 @@ export class BusinessView {
       this.#identityStatus = undefined;
       this.#senderStatus = undefined;
       this.#identitiesStatus = undefined;
+      this.#folds.clear();
     }
   }
 
@@ -78,18 +80,18 @@ export class BusinessView {
     try {
       identity = await this.#o.client.getBusinessIdentity();
     } catch (err) {
-      return h("section", { class: "account" }, h("h1", {}, "Business name and address"), errorBox("Could not load the business name and address.", errorMessages(err)));
+      return h("section", { class: "account" }, h("h1", {}, "Business"), errorBox("Could not load the business name and address.", errorMessages(err)));
     }
     const intro = h(
       "p",
       { class: "muted" },
-      "Every email opensignoff sends carries this name and a mailing or web address in its footer, so people know who is writing (anti-spam laws such as CASL require it). No email is sent until both are set.",
+      "Shown at the end of every email you send, as anti-spam laws ask. No email goes out without them.",
     );
     if (me.role !== "owner") {
       return h(
         "section",
         { class: "account" },
-        h("h1", {}, "Business name and address"),
+        h("h1", {}, "Business"),
         intro,
         identity
           ? h("dl", { class: "meta", id: "business-identity" }, h("dt", {}, "Name"), h("dd", {}, reveal(identity.name)), h("dt", {}, "Address"), h("dd", {}, reveal(identity.address)))
@@ -102,7 +104,7 @@ export class BusinessView {
     return h(
       "section",
       { class: "account" },
-      h("h1", {}, "Business name and address"),
+      h("h1", {}, "Business"),
       intro,
       status(this.#identityStatus, "Could not save."),
       hOn(
@@ -115,7 +117,7 @@ export class BusinessView {
           { class: "field" },
           h("label", { for: "f-business-address" }, "Mailing or web address"),
           h("input", { id: "f-business-address", name: "address", required: true, value: keep?.address ?? identity?.address ?? "" }),
-          h("small", { class: "muted" }, "One line, for example a street address or your website."),
+          h("small", { class: "muted" }, "A street address or your website."),
         ),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
@@ -142,7 +144,7 @@ export class BusinessView {
       "section",
       { class: "senders", id: "senders" },
       head,
-      h("p", { class: "muted" }, "An approvable item can be sent from one of these instead of the email sender above. Adding one needs an Owner's approval in the inbox, because it is who your business appears to be. opensignoff cannot ask Cloudflare Email Service which domains it may send from, so the domain is as you declare it; an email from a domain it cannot use is refused."),
+      h("p", { class: "muted" }, "Another address a campaign may come from, such as sales@ or news@."),
       others.length
         ? h(
             "ul",
@@ -157,7 +159,11 @@ export class BusinessView {
               ),
             ),
           )
-        : h("p", { id: "senders-list" }, "None yet."),
+        : null,
+      this.#folds.node(
+        "sender-add",
+        "Add another sender",
+        [
       status(this.#identitiesStatus, "Could not ask to add the sender."),
       hOn(
         "form",
@@ -169,10 +175,14 @@ export class BusinessView {
         h(
           "fieldset",
           { class: "field" },
-          h("legend", {}, "Only for these people (optional; none ticked: everyone)"),
+          h("legend", {}, "Who may use it (none ticked: everyone)"),
           users.filter((u) => !u.disabled).map((u) => h("label", { class: "check" }, h("input", { type: "checkbox", name: `u:${u.id}` }), reveal(u.email, { newlines: false }))),
         ),
-        h("button", { type: "submit", class: "primary" }, "Ask to add it"),
+        h("p", { class: "muted small" }, "An Owner approves it first. Its domain has to be set up in Cloudflare."),
+        h("button", { type: "submit", class: "primary" }, "Ask for approval"),
+      ),
+        ],
+        { button: true },
       ),
     );
   }
@@ -202,7 +212,7 @@ export class BusinessView {
       return h("section", { class: "email-sender", id: "email-sender" }, head, errorBox("Could not load the email sender.", errorMessages(err)));
     }
     const sender = settings.sender;
-    const intro = h("p", { class: "muted" }, "Every email opensignoff sends goes out from this address, and no email is sent until it is set. The footer of every email also carries the business name and address above.");
+    const intro = h("p", { class: "muted" }, "The address your emails come from.");
     if (me.role !== "owner") {
       return h(
         "section",
@@ -232,7 +242,7 @@ export class BusinessView {
       head,
       intro,
       emailChannelLine(settings),
-      sender ? null : h("p", { class: "attention", id: "email-sender-missing" }, "No sender address is set yet."),
+      sender ? null : h("p", { class: "attention", id: "email-sender-missing" }, "Not set yet, so no email is sent."),
       status(this.#senderStatus, "Could not save the email sender."),
       hOn(
         "form",
@@ -242,22 +252,20 @@ export class BusinessView {
           "div",
           { class: "field" },
           h("label", { for: "f-sender-address" }, "From address"),
-          h("input", { id: "f-sender-address", name: "fromAddress", type: "email", required: true, value: keep?.fromAddress ?? sender?.fromAddress ?? "", autocomplete: "off" }),
-          h("small", { class: "muted" }, "A plain address, for example hello@example.com."),
+          h("input", { id: "f-sender-address", name: "fromAddress", type: "email", required: true, placeholder: "hello@example.com", value: keep?.fromAddress ?? sender?.fromAddress ?? "", autocomplete: "off" }),
         ),
         h(
           "div",
           { class: "field" },
           h("label", { for: "f-sender-name" }, "From name (optional)"),
           h("input", { id: "f-sender-name", name: "fromName", type: "text", value: keep?.fromName ?? sender?.fromName ?? "", autocomplete: "off" }),
-          h("small", { class: "muted" }, "The name people see next to the address, for example your business name. At most 100 characters."),
+          h("small", { class: "muted" }, "What people see beside the address."),
         ),
         h(
           "div",
           { class: "field" },
           h("label", { for: "f-sender-reply" }, "Replies go to (optional)"),
           h("input", { id: "f-sender-reply", name: "replyTo", type: "email", value: keep?.replyTo ?? sender?.replyTo ?? "", autocomplete: "off" }),
-          h("small", { class: "muted" }, "Leave empty and replies go to the from address."),
         ),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),

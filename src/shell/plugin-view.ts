@@ -7,7 +7,7 @@
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
 import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
-import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, statNote, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, statNote, timeNode, firstSentence } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
@@ -133,26 +133,76 @@ export class PluginView {
   async render(pageId?: string, me?: Pick<WorkspaceUser, "role">): Promise<VNode> {
     const { plugin } = this.#opts;
     const checked = checkUi(plugin.ui);
-    // Issue #349: the plugins it works with and the installed plugins that
-    // use it, under its name.
+    const owner = me?.role === "owner";
+    // What it does and whether it works; the rest is folded below.
+    const { node: keys, missing } = owner ? await this.#keys() : { node: null, missing: false };
+    const state = owner ? await this.#state(missing) : null;
     const header = [
-      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), h("small", { class: "muted" }, `${plugin.name} ${plugin.version}`)),
-      relationsLine("plugin-relations", plugin.worksWith, plugin.usedBy),
+      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), state),
+      plugin.description ? h("p", { class: "muted", id: "plugin-description" }, firstSentence(plugin.description)) : null,
     ];
     const about = await this.#about(me);
     if (!checked.ok) {
-      return h("section", { class: "plugin" }, header, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
+      return h("section", { class: "plugin" }, header, keys, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
     }
-    // Issue #287: a plugin's pages manage the plugin itself and are tabs on
-    // its own screen; none is placed in the menu.
-    const page = checked.pages.find((p) => p.id === pageId) ?? checked.pages[0];
-    if (!page) return h("section", { class: "plugin" }, header, about, h("p", { class: "muted" }, "This plugin has no pages."));
-    const tabs = h(
-      "nav",
-      { class: "tabs", "aria-label": "Plugin pages" },
-      checked.pages.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
-    );
-    return h("section", { class: "plugin" }, header, about, tabs, h("h2", {}, page.title), await this.#renderComponents(page));
+    // Issue #287: these pages manage the plugin itself and are tabs on its own
+    // screen. A page with a menu shows content: it is only in the menu.
+    const own = checked.pages.filter((p) => !p.menu);
+    const page = own.find((p) => p.id === pageId) ?? own[0];
+    if (!page) return h("section", { class: "plugin" }, header, await this.#places(checked.pages), keys ?? h("p", { class: "muted" }, "This plugin has nothing to set up."), about);
+    // One page needs no tab to itself.
+    const tabs =
+      own.length > 1
+        ? h(
+            "nav",
+            { class: "tabs", "aria-label": "Plugin pages" },
+            own.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
+          )
+        : null;
+    return h("section", { class: "plugin" }, header, tabs, own.length > 1 ? h("h2", {}, page.title) : null, await this.#renderComponents(page), keys, about);
+  }
+
+  // Where in the menu its things are.
+  async #places(pages: readonly CheckedPage[]): Promise<VNode | null> {
+    const { plugin, client } = this.#opts;
+    const kinds = await Promise.resolve()
+      .then(() => client.listKinds())
+      .then((all) => all.filter((k) => k.owner === plugin.name && k.menu))
+      .catch(() => []);
+    const links = [...kinds.map((k) => ({ href: `#/store/${encodeURIComponent(k.name)}`, label: k.plural })), ...pages.filter((p) => p.menu).map((p) => ({ href: `#/page/${plugin.name}/${encodeURIComponent(p.id)}`, label: p.title }))];
+    return links.length ? h("p", { class: "buttons", id: "plugin-places" }, links.map((l) => h("a", { class: "button", href: l.href }, `Open ${reveal(l.label, { newlines: false })}`))) : null;
+  }
+
+  // Working, failing, missing a key or an update waiting.
+  async #state(missing: boolean): Promise<VNode | null> {
+    const p = await Promise.resolve()
+      .then(() => this.#opts.client.listPlugins())
+      .then((all) => all.find((x) => x.name === this.#opts.plugin.name))
+      .catch(() => undefined);
+    if (!p) return null;
+    const [cls, words] = p.failing ? ["state-rejected", "Something is failing"] : p.updateWaiting ? ["state-pending", "Update waiting for you"] : missing ? ["state-pending", "Needs a key"] : ["state-approved", "Working"];
+    return h("span", { class: `badge ${cls}`, id: "plugin-state" }, words);
+  }
+
+  // The keys it uses, and whether one is not connected yet.
+  async #keys(): Promise<{ node: VNode | null; missing: boolean }> {
+    const { plugin, client } = this.#opts;
+    if (!client.getCredentials) return { node: null, missing: false };
+    try {
+      const creds = await client.getCredentials(plugin.name);
+      return { node: this.#keysSection(creds), missing: creds.some((c) => !c.connected) };
+    } catch (err) {
+      return { node: errorBox("Could not load its keys.", errorMessages(err)), missing: false };
+    }
+  }
+
+  // A whole page in the menu: its title and components, as any screen of the
+  // app, and whose it is, so it cannot pass for one of the app's own. Null when
+  // the plugin has no such page.
+  async renderMenuPage(pageId: string): Promise<VNode | null> {
+    const checked = checkUi(this.#opts.plugin.ui);
+    const page = checked.ok ? checked.pages.find((p) => p.id === pageId && p.menu) : undefined;
+    return page ? h("section", { class: "plugin", id: "plugin-page" }, h("header", { class: "page-head" }, h("h1", {}, page.title)), h("p", { class: "muted small", id: "plugin-page-from" }, `From the plugin ${this.#opts.plugin.displayName} (${this.#opts.plugin.name})`), await this.#renderComponents(page)) : null;
   }
 
   // A page with `settings: true` as an entry under Settings (issue #287): its
@@ -184,22 +234,14 @@ export class PluginView {
     const scopes = consentLines(plugin.scopes ?? []);
     let log: VNode | null = null;
     let inbound: VNode | null = null;
-    if (owner && this.#aboutOpen && client.getInbound) {
+    if (this.#aboutOpen && client.getInbound) {
       try {
         inbound = this.#inboundSection(await client.getInbound(plugin.name));
       } catch (err) {
         inbound = errorBox("Could not load the calls from outside.", errorMessages(err));
       }
     }
-    let keys: VNode | null = null;
-    if (owner && this.#aboutOpen && client.getCredentials) {
-      try {
-        keys = this.#keysSection(await client.getCredentials(plugin.name));
-      } catch (err) {
-        keys = errorBox("Could not load its keys.", errorMessages(err));
-      }
-    }
-    if (owner && this.#aboutOpen) {
+    if (this.#aboutOpen) {
       try {
         const lines = (await client.getPluginLog(plugin.name)).slice(0, ABOUT_LOG_LINES);
         log = lines.length
@@ -214,19 +256,27 @@ export class PluginView {
       { class: "plugin-about", id: "plugin-about", open: this.#aboutOpen },
       {
         toggle: (o) => {
-          const load = o && !this.#aboutOpen && owner;
+          const load = o && !this.#aboutOpen;
           this.#aboutOpen = o;
-          if (load) this.#opts.onChange();
+          if (!load) return;
+          // Only this part is drawn again: the whole page would empty a key
+          // being typed above.
+          const fill = this.#opts.fill;
+          if (fill) void this.#about(me).then((n) => n && fill(n));
+          else this.#opts.onChange();
         },
       },
-      h("summary", {}, `About this plugin: ${scopes.length === 1 ? "1 permission" : `${scopes.length} permissions`}, its log and uninstall`),
+      h("summary", {}, "Permissions, log and uninstall"),
       h("h3", {}, "What it may do"),
       scopes.length ? h("ul", { id: "plugin-permissions" }, scopes.map((s) => scopeItem(s, undefined))) : h("p", { class: "muted", id: "plugin-permissions" }, "It holds no permissions."),
-      keys,
       inbound,
       h("h3", {}, "Log"),
-      h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines of what the kernel did for it. AI clients read the whole log with get_plugin_log.`),
+      h("p", { class: "muted" }, `The newest ${ABOUT_LOG_LINES} lines. Your AI app can read the rest.`),
       log,
+      h("h3", {}, "Details for your developer"),
+      h("p", { class: "muted small", id: "plugin-version" }, h("code", {}, plugin.name), ` version ${plugin.version}`),
+      // Issue #349: the plugins it works with and those that use it.
+      relationsLine("plugin-relations", plugin.worksWith, plugin.usedBy),
       h("h3", {}, "Uninstall"),
       this.#uninstallStatus ? (this.#uninstallStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#uninstallStatus.messages.join(" ")) : errorBox("That did not work.", this.#uninstallStatus.messages)) : null,
       this.#uninstallControl(),
@@ -255,9 +305,9 @@ export class PluginView {
     };
     return h(
       "section",
-      { id: "plugin-keys" },
-      h("h3", {}, "Keys it uses"),
-      h("p", {}, "Kept encrypted. The plugin never sees them; opensignoff adds them to its requests to the websites listed."),
+      { id: "plugin-keys", class: "card step" },
+      h("h2", {}, "Keys it uses"),
+      h("p", { class: "muted" }, "Kept locked away. The plugin never sees them."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "keys-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
       creds.map((c) =>
         hOn(
@@ -267,7 +317,7 @@ export class PluginView {
           h("h4", {}, h("code", {}, c.name), " ", h("small", { class: "muted", id: `key-state-${c.name}` }, c.connected ? `connected ${c.updatedAt ? formatValue(c.updatedAt, "datetime", this.#opts.format) : ""}` : "not connected")),
           h("p", { class: "muted small" }, reveal(c.description, { newlines: false }), c.hosts.length > FOLD_HOSTS_OVER ? " Sent to these websites:" : ` Sent to ${c.hosts.join(", ")}.`),
           c.hosts.length > FOLD_HOSTS_OVER ? hostList(c.hosts) : null,
-          c.oauth2 ? h("p", { class: "muted small" }, "An OAuth 2.0 client: opensignoff gets short-lived access tokens with it from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), ".") : null,
+          c.oauth2 ? h("p", { class: "muted small" }, "For your developer: an OAuth 2.0 client, with tokens from ", h("code", {}, reveal(c.oauth2.tokenUrl, { newlines: false })), ".") : null,
           c.fields.map((f) => field(c.name, f)),
           h("button", { type: "submit", id: `key-connect-${c.name}` }, c.connected ? "Replace" : "Connect"),
         ),
@@ -772,6 +822,11 @@ export function pageHref(plugin: string, page: string): string {
 }
 
 // A plugin's settings page under Settings (issue #287).
+// A page a plugin put in the menu.
+export function menuPageHref(plugin: string, page: string): string {
+  return `#/page/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`;
+}
+
 export function settingsPageHref(plugin: string, page: string): string {
   return `#/settings/plugin/${encodeURIComponent(plugin)}/${encodeURIComponent(page)}`;
 }

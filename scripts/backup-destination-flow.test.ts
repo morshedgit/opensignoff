@@ -24,6 +24,9 @@ const HOST = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com";
 const BUCKET = "site-backups";
 const PLACE = `${HOST}/${BUCKET}/workspace`;
 const EXAMPLE = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/my-backups/backups";
+// The plugin by the name people know it by.
+const SHOWN = "Backup to S3-compatible storage";
+const byTagIn = (n: VNode, tag: string) => findAll(n, (e) => e.tag === tag)[0];
 
 // The fake bucket: keeps what is put, lists it, reads it back (with a byte
 // range) and deletes it. Any other bucket does not exist.
@@ -126,26 +129,23 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     // 1. Installed from the catalog with one sign-off.
     await t.installFromCatalog();
 
-    // 2. The key, on the plugin's page: About this plugin, Keys it uses.
+    // 2. The key, on the plugin's page, under Keys it uses.
     let p = await page("#/plugins/backup-s3");
-    (byId(p, "plugin-about").on.toggle as (open: boolean) => void)(true);
-    p = await page("#/plugins/backup-s3");
+    assert.equal(textContent(byId(p, "plugin-state")), "Needs a key");
     await byId(p, "form-key-backup-s3-storage").on.submit!({ accessKeyId: "AKIDEXAMPLE0000000000", secretAccessKey: "made-up-secret-for-a-fake-bucket", region: "auto", service: "s3" }, {});
     p = await page("#/plugins/backup-s3");
     assert.match(textContent(byId(p, "keys-status")), /The key storage is connected/);
+    assert.equal(textContent(byId(p, "plugin-state")), "Working");
 
-    // A backup key, then Back up now before any place: what to do first, in
-    // plain words, next to the button, not a failure.
+    // A backup key, before any place: turning it on and Back up now wait for
+    // one, and the kernel says what to do first.
     let b = await page("#/settings/backups");
     await byId(b, "form-backup-key").on.submit!({}, {});
     b = await page("#/settings/backups");
-    assert.match(textContent(byId(b, "backup-now-needs")), /needs a place approved first/);
-    await byId(b, "form-backup-now").on.submit!({}, {});
-    b = await page("#/settings/backups");
-    const first = textContent(byId(b, "backup-status-now"));
-    assert.match(first, /^Choose where to keep backups and approve it first/);
-    assert.doesNotMatch(textContent(b), /That did not work/);
-
+    assert.ok(!has(b, "form-backup-now"));
+    assert.equal(byTagIn(byId(b, "form-backup-on"), "button").attrs.disabled, "");
+    const early = await t.A.post("/backups/run", {}, t.owner);
+    assert.match(early.body.error.message, /^Choose where to keep backups and approve it first/);
 
     // The form offers the plugin and asks for its place in its own words
     // (manifest backup.placeLabel and placeExample), with no made-up folder.
@@ -155,7 +155,6 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     assert.equal(field.attrs.value, "");
     assert.equal(field.attrs.placeholder, EXAMPLE);
     assert.match(textContent(byId(b, "backup-destination")), /Address, bucket and folder/);
-    assert.equal(textContent(byId(b, "f-backup-target-hint")), `The place this plugin keeps backups, such as ${EXAMPLE}.`);
     assert.doesNotMatch(textContent(byId(b, "backup-destination")), /\bFolder\b/);
 
     // 3a. A place the plugin cannot reach: refused by the connection check,
@@ -183,7 +182,7 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     let id = await ask(PLACE);
     b = await page("#/settings/backups");
     assert.match(textContent(byId(b, "backup-status-destination")), /^Asked\. It waits in Approvals/);
-    assert.equal(textContent(byId(b, "backup-destination-now")), `Plugin backup-s3, at ${PLACE}. Waiting for an Owner's sign-off: open it in Approvals.`);
+    assert.equal(textContent(byId(b, "backup-destination-now")), `Plugin ${SHOWN}, at ${PLACE}. Waiting for an Owner's sign-off: open it in Approvals.`);
     const link = String(byId(b, "backup-destination-open").attrs.href);
     assert.deepEqual(parseHash(link), { kind: "approvals", filter: "pending" }, "the link opens the inbox, not a missing page");
 
@@ -208,18 +207,21 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     };
     await decide(id, "reject");
     b = await page("#/settings/backups");
-    assert.equal(textContent(byId(b, "backup-destination-ended")), `The place asked for, plugin backup-s3, at ${PLACE}, was rejected; ask again.`);
-    assert.equal(textContent(byId(b, "backup-destination-now")), "None yet. Backups need a place approved by an Owner.");
-    await byId(b, "form-backup-now").on.submit!({}, {});
-    b = await page("#/settings/backups");
-    assert.equal(textContent(byId(b, "backup-status-now")), `The place asked for (plugin backup-s3, at ${PLACE}) was rejected; ask again. Choose where to keep backups and approve it first.`);
+    assert.equal(textContent(byId(b, "backup-destination-ended")), `The place asked for, plugin ${SHOWN}, at ${PLACE}, was rejected; ask again.`);
+    assert.equal(textContent(byId(b, "backup-destination-now")), "A plugin keeps them for you, such as your Google Drive.");
+    assert.equal((await t.A.post("/backups/run", {}, t.owner)).body.error.message, `The place asked for (plugin backup-s3, at ${PLACE}) was rejected; ask again. Choose where to keep backups and approve it first.`);
 
     // 5. Asked again and approved in the inbox.
     id = await ask(PLACE);
     await decide(id, "approve");
     b = await page("#/settings/backups");
-    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(PLACE)}, approved .*\\.$`));
-    assert.ok(!has(b, "backup-now-needs"));
+    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin ${SHOWN}, at ${esc(PLACE)}, approved .*\\.$`));
+    // Step three: every night, in the browser's own time zone.
+    await byId(b, "form-backup-on").on.submit!({}, {});
+    const on = (await t.A.get("/backups", t.owner)).body.schedule;
+    assert.deepEqual([on.enabled, on.frequency, on.timeZone], [true, "daily", Intl.DateTimeFormat().resolvedOptions().timeZone]);
+    b = await page("#/settings/backups");
+    assert.ok(!has(b, "form-backup-on") && has(b, "backup-last-good"));
     assert.ok(!has(b, "backup-destination-ended"));
 
     // 6. Back up now: it starts, runs, and lands in the bucket.
@@ -245,7 +247,7 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     })();
     const shell = new Shell(ownerClient(), () => {});
     let b = await shell.render(parseHash("#/settings/backups"));
-    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(PLACE)}, approved .*\\. Waiting for an Owner's sign-off to switch to plugin backup-s3, at ${esc(OTHER)}: open it in Approvals\\.$`));
+    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin ${SHOWN}, at ${esc(PLACE)}, approved .*\\. Waiting for an Owner's sign-off to switch to plugin ${SHOWN}, at ${esc(OTHER)}: open it in Approvals\\.$`));
     assert.equal(byId(b, "f-backup-target").attrs.value, OTHER, "the form shows the place asked for");
 
     // A backup now still goes to the approved place.
@@ -270,7 +272,7 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
     const moved = await run();
     assert.ok(objects.has(`second/${moved}/manifest.json`), JSON.stringify([...objects.keys()]));
     b = await shell.render(parseHash("#/settings/backups"));
-    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin backup-s3, at ${esc(OTHER)}, approved [^.]*\\.$`));
+    assert.match(textContent(byId(b, "backup-destination-now")), new RegExp(`^Backing up to plugin ${SHOWN}, at ${esc(OTHER)}, approved [^.]*\\.$`));
   });
 
   test("a new place approved while a backup runs: the run stops, its parts go from its own place, and nothing lands at the new one", async () => {

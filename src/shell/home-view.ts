@@ -24,6 +24,14 @@ const CARD_TIMEOUT_MS = 5000;
 const FAILURES_SHOWN = 5;
 const WAITING_SHOWN = 5;
 
+// Home's two views: what needs you today, and the work that runs.
+export const homeTabs = (on: "today" | "activity"): VNode =>
+  h(
+    "nav",
+    { class: "tabs", id: "home-tabs", "aria-label": "Home" },
+    ([["today", "Today", "#/"], ["activity", "Activity", "#/activity"]] as const).map(([id, label, href]) => h("a", { href, class: id === on ? "tab active" : "tab", "aria-current": id === on ? "page" : null }, label)),
+  );
+
 export class HomeView {
   readonly #o: HomeViewOptions;
 
@@ -33,7 +41,7 @@ export class HomeView {
 
   async render(_me: WorkspaceUser, cards: readonly HomeCardDef[]): Promise<VNode> {
     const [waiting, sends, failures, plugin] = await Promise.all([this.#waiting(), this.#sends(), this.#failures(), Promise.all(cards.map((c) => this.#pluginCard(c)))]);
-    return h("section", { class: "home" }, h("h1", {}, "Home"), h("div", { class: "card-grid" }, waiting, sends, failures, plugin));
+    return h("section", { class: "home" }, h("h1", {}, "Home"), homeTabs("today"), h("div", { class: "card-grid" }, waiting, sends, failures, plugin));
   }
 
   async #waiting(): Promise<VNode> {

@@ -1,9 +1,9 @@
 {
   "contractVersion": "0.7",
   "name": "site-hooks",
-  "displayName": "Site hooks",
-  "version": "1.10.0",
-  "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
+  "displayName": "Connected forms",
+  "version": "1.11.0",
+  "description": "Turns people who fill in the forms already on your website into contacts. Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -93,12 +93,12 @@
     "kinds": [
       {
         "name": "hook",
-        "title": "Site hook",
-        "plural": "Site hooks",
+        "title": "Connected form",
+        "plural": "Connected forms",
         "description": "One place your website sends to, such as a contact form or a download request: what it saves, the consent wording, tags and the event it emits.",
         "menu": {
-          "section": "Marketing",
-          "order": 58
+          "section": "Website",
+          "order": 21
         },
         "list": {
           "view": "cards",
@@ -214,7 +214,7 @@
               "With a key, from your site's server",
               "Without a key, from the browser"
             ],
-            "description": "With a key: another server sends the key an Owner made under Plugins, Site hooks, Calls from outside. Your site's own Worker, through the Hooks binding, needs no key either way. Without a key: a visitor's browser calls it from a website an Owner listed there."
+            "description": "With a key: another server sends the key an Owner made under Plugins, Connected forms, Calls from outside. Your site's own Worker, through the Hooks binding, needs no key either way. Without a key: a visitor's browser calls it from a website an Owner listed there."
           },
           {
             "name": "origins",
@@ -462,6 +462,12 @@
         "additionalProperties": false,
         "properties": {}
       }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

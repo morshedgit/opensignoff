@@ -79,7 +79,7 @@ export function cardHost(content: CardContent, open: () => void, doc: Doc): Elem
   const Sheet = (globalThis as { CSSStyleSheet?: new () => CSSStyleSheet }).CSSStyleSheet;
   if (Sheet) {
     const sheets: CSSStyleSheet[] = [];
-    for (const text of [CARD_BASE_CSS, content.css]) {
+    for (const text of [CARD_BASE_CSS, content.kit, content.css]) {
       if (!text) continue;
       const s = new Sheet();
       // replaceSync ignores @import; the kernel refused it anyway.

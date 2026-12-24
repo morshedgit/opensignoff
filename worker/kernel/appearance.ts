@@ -1,7 +1,7 @@
 // The app's look and layout from plugins (issue #259, docs/kernel.md
 // section 25). A plugin may declare a theme (design values) and a layout
 // (the order and icons of menu sections, the Home cards, how kinds' lists
-// are shown). One theme and one layout are active at a time, and the Owner
+// are shown), or a design kit (kit.css, for what plugins draw). One theme and one layout are active at a time, and the Owner
 // chooses them: installing a plugin that declares one makes it the active
 // one (an Owner approved that install), and Settings, Appearance switches
 // between the installed ones or back to the app's own.
@@ -13,22 +13,28 @@
 // declares one leaves its slot empty.
 export { kindWithLayout } from "../../contract/v0/theme.ts";
 import { COLOR_VAR, googleFontsHref, OPTIONAL_COLORS, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
-import type { BundleError, Manifest } from "../../contract/v0/validate.ts";
-import type { KernelEnv } from "./env.ts";
+import { KIT_FILE, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
+import { plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { getFile, RASTER_TYPES } from "./media.ts";
+import { sanitizeCss } from "./card-sanitizer.ts";
 
-export type Slot = "theme" | "layout";
+export type Slot = "theme" | "layout" | "kit";
+export const SLOTS: readonly Slot[] = ["theme", "layout", "kit"];
 export type Appearance = {
   theme: { plugin: string; displayName: string; version: string; theme: ThemeDecl } | null;
   layout: { plugin: string; displayName: string; layout: LayoutDecl } | null;
+  // The design kit: a stylesheet for what plugins draw. Which plugin, never
+  // what is in it.
+  kit: { plugin: string; displayName: string; version: string } | null;
   // The installed plugins that declare one, for the Owner's choice.
   themes: { name: string; displayName: string }[];
   layouts: { name: string; displayName: string }[];
+  kits: { name: string; displayName: string }[];
 };
 
-const declares = (m: Manifest, slot: Slot) => (slot === "theme" ? m.theme !== undefined : m.layout !== undefined);
+const declares = (m: Manifest, slot: Slot) => m[slot] !== undefined;
 
 export async function readAppearance(env: KernelEnv): Promise<Appearance> {
   const db = await database(env);
@@ -36,15 +42,18 @@ export async function readAppearance(env: KernelEnv): Promise<Appearance> {
   const chosen = new Map(rows.results.map((r) => [r.slot, r.plugin]));
   // A theme is checked again before its values are written into CSS, so only
   // values of their type ever reach a stylesheet.
-  const pick = (slot: Slot) => installed.find((p) => p.name === chosen.get(slot) && declares(p.manifest, slot) && (slot === "layout" || themeProblems(p.manifest.theme!).length === 0));
+  const pick = (slot: Slot) => installed.find((p) => p.name === chosen.get(slot) && declares(p.manifest, slot) && (slot !== "theme" || themeProblems(p.manifest.theme!).length === 0));
   const t = pick("theme");
   const l = pick("layout");
+  const k = pick("kit");
   const list = (slot: Slot) => installed.filter((p) => declares(p.manifest, slot)).map((p) => ({ name: p.name, displayName: p.displayName }));
   return {
     theme: t ? { plugin: t.name, displayName: t.displayName, version: t.manifest.version, theme: t.manifest.theme! } : null,
     layout: l ? { plugin: l.name, displayName: l.displayName, layout: l.manifest.layout! } : null,
+    kit: k ? { plugin: k.name, displayName: k.displayName, version: k.manifest.version } : null,
     themes: list("theme"),
     layouts: list("layout"),
+    kits: list("kit"),
   };
 }
 
@@ -68,7 +77,7 @@ export async function chooseAppearance(env: KernelEnv, slot: Slot, plugin: strin
 // A first install of a plugin that declares a theme or a layout makes it the
 // active one: the Owner approved it for that.
 export async function activateOnInstall(env: KernelEnv, manifest: Manifest): Promise<void> {
-  for (const slot of ["theme", "layout"] as const) if (declares(manifest, slot)) await chooseAppearance(env, slot, manifest.name, "install");
+  for (const slot of SLOTS) if (declares(manifest, slot)) await chooseAppearance(env, slot, manifest.name, "install");
 }
 
 // A theme's logo must be a picture the workspace has: an existing file of a
@@ -117,8 +126,33 @@ export function appStylesheet(theme: ThemeDecl | null): string {
 // The variables for a plugin View's frame, put in its head (api.ts): only
 // custom properties, never a rule on the View's own elements, so a View
 // that does not use them looks as it did.
-export function frameStyle(theme: ThemeDecl | null): string {
-  return `<style>${themeCss(theme)}</style>`;
+// The design kit's rules follow the variables, so a View's own come last.
+export function frameStyle(theme: ThemeDecl | null, kit = ""): string {
+  return `<style>${themeCss(theme)}</style>${kit ? `<style>${kit}</style>` : ""}`;
+}
+
+// The active kit's stylesheet, "" without one. It passed kitErrors when its
+// install was asked for; it is checked again as it is read, so only CSS a
+// card may hold ever leaves here. Kept by its text.
+const kitCache = new Map<string, string>();
+export async function kitCss(env: KernelEnv, a: Appearance): Promise<string> {
+  if (!a.kit) return "";
+  const css = await plugins(env, a.kit.plugin).kitCss();
+  if (typeof css !== "string") return "";
+  const known = kitCache.get(css);
+  if (known !== undefined) return known;
+  const ok = sanitizeCss(css);
+  if (kitCache.size > 8) kitCache.clear();
+  kitCache.set(css, ok.ok ? ok.css : "");
+  return ok.ok ? ok.css : "";
+}
+
+// Why a kit's stylesheet is refused, when its install or update is asked for.
+export function kitErrors(files: Record<string, string>): BundleError[] {
+  const css = files[KIT_FILE];
+  if (css === undefined) return [];
+  const r = sanitizeCss(css);
+  return r.ok ? [] : r.problems.map((p) => ({ code: p.code, file: KIT_FILE, path: p.where, message: p.message }));
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

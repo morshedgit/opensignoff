@@ -288,8 +288,8 @@ describe("backup-google-drive", () => {
   test("installs from the catalog; its key is connected as an OAuth 2.0 client and never given back", async () => {
     await t.installFromCatalog();
     const before = await view();
-    assert.match(before, /Nothing uploaded yet/);
-    assert.match(before, /<details id="drive-setup"><summary>How to set it up<\/summary>/);
+    assert.match(before, /Nothing backed up yet/);
+    assert.match(before, /<details class="kit-more" id="drive-setup"><summary>How to set it up<\/summary>/);
     // Not a plain secret, and every part is required.
     const plain = await t.A.post(`/plugins/${NAME}/credentials/google`, { secret: "x" }, t.owner);
     assert.equal(plain.status, 400, JSON.stringify(plain.body));
@@ -348,10 +348,10 @@ describe("backup-google-drive", () => {
     assert.match(g.tokenForms[0], /grant_type=refresh_token/);
 
     const screen = await view();
-    assert.match(screen, new RegExp(`Saves your encrypted backups to the folder <em>${FOLDER_NAME}</em> in Google Drive`));
+    assert.match(screen, new RegExp(`Saves your encrypted backups to the folder <b>${FOLDER_NAME}</b> in Google Drive`));
     // The whole backup's size (its file alone is 6 MB), not its manifest's.
-    assert.match(screen, /Last upload [^<]*: a backup of [6-9]\.\d MB\./);
-    assert.match(screen, /<details id="drive-technical"><summary>Technical details<\/summary>/);
+    assert.match(screen, /Last backup [^<]*<\/span> <span class="kit-quiet">[6-9]\.\d MB/);
+    assert.match(screen, /<details class="kit-more" id="drive-technical"><summary>Details for your developer<\/summary>/);
   });
 
   test("an access token is refreshed before it expires, and once again when Google refuses it", async () => {
@@ -450,7 +450,7 @@ describe("backup-google-drive", () => {
     assert.equal((await connect(t.A, t.owner, "refresh-token-revoked")).status, 200);
     const failed = await run(t.A, t.k, t.owner, "/backups/run", {});
     assert.equal(failed.state, "failed", JSON.stringify(failed));
-    assert.match(failed.error, /could not get an access token: the token address answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired\. Connect the key google again on the plugin's page: About this plugin, Keys it uses\.$/);
+    assert.match(failed.error, /could not get an access token: the token address answered 400 \(invalid_grant\)\. The refresh token was revoked or has expired\. Connect the key google again on the plugin's page, under Keys it uses\.$/);
     const notes = (await t.A.get("/notifications", t.owner)).body.notifications as { title: string }[];
     assert.ok(notes.some((n) => n.title === "A backup did not finish" && JSON.stringify(n).includes("Keys it uses. See Settings, Backups.")), JSON.stringify(notes));
     // The fake's error text quotes the refresh token: it is never passed on.

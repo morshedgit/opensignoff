@@ -4,7 +4,7 @@
 // today; only an Owner changes them (the kernel enforces both), and an Owner
 // sees every change, newest first, with raises marked.
 import type { KernelClient, SendingLimits, SendingSettingName, SendingSwitchName, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessages, Folds } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
@@ -15,36 +15,20 @@ export type SendingOptions = {
   format?: FormatOptions;
 };
 
-const FIELDS: readonly { name: SendingSettingName; label: string; help: string; min: number }[] = [
-  { name: "dailyMessages", label: "Messages per day", min: 1, help: "Messages to contacts sent in one day (UTC), over every plugin. An approved message over it is not lost: it waits and goes out the next day." },
-  { name: "pendingPerPlugin", label: "Waiting send requests per plugin", min: 1, help: "Messages and web requests one plugin may have waiting for sign-off. Over it the plugin's new requests are refused, and Owners get one notice a day." },
-  { name: "sendRecipients", label: "Recipients per email send", min: 1, help: "The most contacts one email sign-off may go to." },
-  // Issue #322.
-  {
-    name: "perPersonDaily",
-    label: "Emails to one person per day",
-    min: 0,
-    help: "The most emails one person is sent in 24 hours, over every plugin and automation; 20 by default, 0 is off. A backstop against automations that set each other off: an email over it is not sent, and the plugin's log says so.",
-  },
+// `more`: folded, as the defaults suit nearly everyone.
+const FIELDS: readonly { name: SendingSettingName; label: string; help: string; min: number; more?: true }[] = [
+  { name: "dailyMessages", label: "Messages per day", min: 1, help: "The rest wait and go out the next day." },
+  // Issue #322: a backstop against automations that set each other off.
+  { name: "perPersonDaily", label: "Emails to one person per day", min: 0, help: "Over it, an email is not sent. 0 turns this off.", more: true },
+  { name: "sendRecipients", label: "Recipients per email send", min: 1, help: "The most people one approval may cover.", more: true },
+  { name: "pendingPerPlugin", label: "Waiting send requests per plugin", min: 1, help: "Over it, the plugin has to wait for you to decide some.", more: true },
 ];
 
-// Issue #309.
-const TRACK_LABEL = "Track link clicks";
-const TRACK_HELP =
-  "Links in marketing email go through a short redirect on your site that records the click (the unsubscribe link never does), so automations can tell who clicked. Clicks are the reliable sign of interest; opens are not. Each send card says whether its links are tracked; turning this off stops it at once.";
-// Issue #335.
-const OPENS_LABEL = "Track opens";
-const OPENS_HELP =
-  "HTML marketing email carries a tiny image from your site that records when the email is opened (the plain-text part has none). A rough signal: some mail apps load images ahead of time, so everything looks opened, and others block images. Each send card says whether its opens are tracked; turning this off stops it at once.";
-// Issue #336.
-const TRANSACTIONAL_LABEL = "Track clicks and opens on transactional email";
-const TRANSACTIONAL_HELP =
-  "Transactional email (thank-yous, downloads, receipts) gets the same link tracking and open image as marketing email, under the two settings above. Off by default: tracking it goes beyond what a person agreed to for marketing, so it is your choice. Each send card for transactional email says whether it is tracked; turning this off stops it at once.";
-// The on/off settings, in screen order.
-const SWITCHES: readonly { name: SendingSwitchName; id: string; label: string; help: string }[] = [
-  { name: "trackClicks", id: "track-clicks", label: TRACK_LABEL, help: TRACK_HELP },
-  { name: "trackOpens", id: "track-opens", label: OPENS_LABEL, help: OPENS_HELP },
-  { name: "trackTransactional", id: "track-transactional", label: TRANSACTIONAL_LABEL, help: TRANSACTIONAL_HELP },
+// The on/off settings (issues #309, #335 and #336), in screen order.
+const SWITCHES: readonly { name: SendingSwitchName; id: string; label: string; help: string; more?: true }[] = [
+  { name: "trackClicks", id: "track-clicks", label: "Track link clicks", help: "The best sign that someone is interested. The unsubscribe link is never tracked." },
+  { name: "trackOpens", id: "track-opens", label: "Track opens", help: "A rough sign: some mail apps open every email, others hide it." },
+  { name: "trackTransactional", id: "track-transactional", label: "Track clicks and opens on transactional email", help: "People agreed to be tracked for marketing, not for this, so it is off unless you choose it.", more: true },
 ];
 const SWITCH_LABEL = new Map<string, string>(SWITCHES.map((s) => [s.name, s.label]));
 
@@ -53,13 +37,16 @@ type Status = { kind: "ok" | "error"; messages: string[]; keep?: FormValues };
 export class SendingView {
   readonly #o: SendingOptions;
   #status: Status | undefined;
+  readonly #folds = new Folds();
 
   constructor(o: SendingOptions) {
     this.#o = o;
   }
 
   leave(route: string): void {
-    if (route !== "sending") this.#status = undefined;
+    if (route === "sending") return;
+    this.#status = undefined;
+    this.#folds.clear();
   }
 
   async render(me: WorkspaceUser): Promise<VNode> {
@@ -70,7 +57,7 @@ export class SendingView {
       return h("section", { class: "account" }, h("h1", {}, "Sending limits"), errorBox("Could not load the sending limits.", errorMessages(err)));
     }
     const n = (v: number) => v.toLocaleString("en-US");
-    const intro = h("p", { class: "muted", id: "sent-today" }, `Messages sent today (UTC): ${n(limits.sentToday)} of ${n(limits.settings.dailyMessages)}.`);
+    const intro = h("p", { class: "muted", id: "sent-today" }, `Sent today: ${n(limits.sentToday)} of ${n(limits.settings.dailyMessages)}. The day starts at midnight UTC.`);
     if (me.role !== "owner") {
       return h(
         "section",
@@ -82,6 +69,10 @@ export class SendingView {
       );
     }
     const keep = this.#status?.keep;
+    const number = (f: (typeof FIELDS)[number]) =>
+      h("div", { class: "field" }, h("label", { for: `f-${f.name}` }, f.label), h("input", { id: `f-${f.name}`, name: f.name, type: "number", min: String(f.min), step: "1", required: true, value: String(keep?.[f.name] ?? limits.settings[f.name]) }), h("small", { class: "muted" }, f.help));
+    const onOff = (x: (typeof SWITCHES)[number]) =>
+      h("div", { class: "field check" }, h("input", { id: `f-${x.name}`, name: x.name, type: "checkbox", checked: keep ? keep[x.name] === true : limits.settings[x.name] }), h("label", { for: `f-${x.name}` }, x.label), h("small", { class: "muted" }, x.help));
     return h(
       "section",
       { class: "account" },
@@ -92,28 +83,12 @@ export class SendingView {
         "form",
         { class: "form card", id: "form-sending" },
         { submit: (v) => this.save(v) },
-        FIELDS.map((f) =>
-          h(
-            "div",
-            { class: "field" },
-            h("label", { for: `f-${f.name}` }, f.label),
-            h("input", { id: `f-${f.name}`, name: f.name, type: "number", min: String(f.min), step: "1", required: true, value: String(keep?.[f.name] ?? limits.settings[f.name]) }),
-            h("small", { class: "muted" }, f.help),
-          ),
-        ),
-        SWITCHES.map((s) =>
-          h(
-            "div",
-            { class: "field check" },
-            h("input", { id: `f-${s.name}`, name: s.name, type: "checkbox", checked: keep ? keep[s.name] === true : limits.settings[s.name] }),
-            h("label", { for: `f-${s.name}` }, s.label),
-            h("small", { class: "muted" }, s.help),
-          ),
-        ),
-        h("p", { class: "muted" }, "Every change is recorded with who made it."),
+        FIELDS.filter((f) => !f.more).map(number),
+        SWITCHES.filter((x) => !x.more).map(onOff),
+        this.#folds.node("sending-more", "More limits", [FIELDS.filter((f) => f.more).map(number), SWITCHES.filter((x) => x.more).map(onOff)], { open: this.#status?.kind === "error" }),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
-      this.#changes(limits),
+      this.#folds.node("sending-history", "Who changed what", this.#changes(limits)),
     );
   }
 
@@ -123,7 +98,6 @@ export class SendingView {
     return h(
       "section",
       { id: "sending-changes" },
-      h("h2", {}, "Changes"),
       rows.length
         ? h(
             "ul",
@@ -142,7 +116,7 @@ export class SendingView {
               ),
             ),
           )
-        : h("p", { class: "muted" }, "No changes yet; the defaults apply."),
+        : h("p", { class: "muted" }, "Nobody has changed anything yet."),
     );
   }
 

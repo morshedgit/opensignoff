@@ -56,7 +56,7 @@ const heard = async (): Promise<{ type: string; payload: any }[]> =>
     const p = e.payload && e.payload.kind === "untrusted_data" ? e.payload.value : e.payload;
     return { type: e.type, payload: p };
   });
-const panelOf = (html: string, title: string) => html.slice(html.indexOf(`<summary>${title}</summary>`)).split("</details>")[0];
+const panelOf = (html: string, title: string) => html.slice(html.indexOf(`>${title}</h3>`)).split("<h3")[0];
 const runs = async () => (await t.log()).filter((l) => l.kind === "inbound.call").length;
 
 // Another plugin that listens for site-hooks.received and crm.contact.tagged,
@@ -389,7 +389,7 @@ describe("site-hooks: an off hook", () => {
 describe("site-hooks: the screens", () => {
   test("a hook's screen shows its full address on the public host, the example call from there and the Hooks binding snippet (issue #374)", async () => {
     const html = (await t.act("hookView", { id: ids.download })).html as string;
-    assert.match(panelOf(html, "Endpoint address"), /<pre>https:\/\/example\.com\/_os\/h\/site-hooks\/download-request<\/pre>/);
+    assert.match(panelOf(html, "Endpoint address"), /<pre class="kit-text">https:\/\/example\.com\/_os\/h\/site-hooks\/download-request<\/pre>/);
     assert.doesNotMatch(panelOf(html, "Endpoint address"), /go\.example\.com|Replace/, "no placeholder when the workspace has a public address");
     assert.match(panelOf(html, "Example call"), /curl -X POST https:\/\/example\.com\/_os\/h\/site-hooks\/download-request/);
     const binding = panelOf(html, "Example call");
@@ -401,7 +401,6 @@ describe("site-hooks: the screens", () => {
   test("a hook's screen opens on plain words and the last 7 days, with every technical detail folded", async () => {
     const v = await t.act("hookView", { id: ids.download });
     const html: string = v.html;
-    assert.match(html, /<h2>Download request<\/h2>/);
     assert.match(html, /Saves the person as a contact, records their consent to marketing email when they type their email and tick the box and tags them <em>download<\/em>, <em>guides<\/em>\./);
     assert.match(html, /Automations in the Automations plugin can start each time someone sends <em>Download request<\/em>\. Or start them when the tag <em>download<\/em> or <em>guides<\/em> is added, only the first time\./);
     assert.match(panelOf(html, "Event for automations"), /emailTyped is false and the kernel sends no email because of it/);
@@ -419,11 +418,11 @@ describe("site-hooks: the screens", () => {
     assert.doesNotMatch(html, /opensignoff\/worker|callInboundFromSiteWorker|inboundFormToken/);
     assert.doesNotMatch(html, /listening for/);
     assert.doesNotMatch(html, /consentChannel|consentPurpose/);
-    assert.match(html, /class="state live"><i><\/i>Live/);
-    assert.match(html, /Last 7 days/);
-    const folds = [...html.matchAll(/<details([^>]*)><summary>([^<]+)<\/summary>/g)];
-    assert.deepEqual(folds.map((f) => f[2]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Answer to the call", "Example call"]);
-    for (const f of folds) assert.doesNotMatch(f[1], /open/, f[2]);
+    assert.match(html, /class="kit-status good">Live/);
+    assert.match(html, /times? sent this week/);
+    // One fold holds every technical part, closed.
+    assert.deepEqual([...html.matchAll(/<details([^>]*)><summary>([^<]+)<\/summary>/g)].map((f) => [f[1].includes("open"), f[2]]), [[false, "Details for your developer"]]);
+    assert.deepEqual([...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map((f) => f[1]), ["Endpoint address", "Field mapping", "Keys and allowed websites", "Event for automations", "Answer to the call", "Example call"]);
     const panel = (title: string) => panelOf(html, title);
     assert.match(panel("Field mapping"), /Consent wording/);
     assert.doesNotMatch(panel("Keys and allowed websites"), /Consent wording/);
@@ -432,7 +431,7 @@ describe("site-hooks: the screens", () => {
     for (const word of ["/_os/h/", "your_email", "Bearer", "Send me the monthly newsletter", "site-hooks.received", "emailTyped"]) assert.ok(!top.includes(word), word);
     assert.ok(html.includes("/_os/h/site-hooks/download-request"));
     const empty = await t.act("hookView", {});
-    assert.match(empty.html, /Open a hook/);
+    assert.match(empty.html, /Open one under Website, Connected forms/);
   });
 
   test("the cards show name, status, last call and calls this week, and the kernel shows every one", async () => {
@@ -441,15 +440,15 @@ describe("site-hooks: the screens", () => {
     assert.deepEqual(r.body.refused ?? {}, {});
     assert.deepEqual(Object.keys(r.body.cards).sort(), [ids.download, ids.signup, ids.off].sort());
     const raw = await t.act("hookCards", { ids: [ids.download, ids.off] });
-    assert.match(raw.cards[ids.download].html, /Live<\/p>.*Last call<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>This week<\/dt><dd>\d+ calls<\/dd>/);
-    assert.match(raw.cards[ids.off].html, /Off<\/p>.*<dd>never<\/dd>.*<dd>0 calls<\/dd>/);
+    assert.match(raw.cards[ids.download].html, /Live<\/span>.*Last sent<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>This week<\/dt><dd>\d+ times<\/dd>/);
+    assert.match(raw.cards[ids.off].html, /Off<\/span>.*<dd>never<\/dd>.*<dd>0 times<\/dd>/);
   });
 
   test("the Home card counts calls and new contacts this week", async () => {
     const s = await t.act("hookStats", {});
     assert.ok(s.calls >= 8, JSON.stringify(s));
     assert.ok(s.newContacts >= 6, JSON.stringify(s));
-    assert.equal(s.week, `${s.calls} calls, ${s.newContacts} new contacts`);
+    assert.equal(s.week, `${s.calls} sent, ${s.newContacts} new contacts`);
   });
 
   test("negative: the inbound action cannot be run from the app", async () => {
@@ -461,7 +460,7 @@ describe("site-hooks: the screens", () => {
   test("negative: two live hooks with the same trigger name are not ready, so one automation never starts for both", async () => {
     const dup = await saveHook("Second download", { status: "Live", slug: "second-download", trigger: "download request" });
     const v = await t.act("hookView", { id: ids.download });
-    assert.match(v.html, /Not ready to take calls: The hook Second download has the same trigger name/);
+    assert.match(v.html, /Not ready: The hook Second download has the same trigger name/);
     const r = await keyed("/download-request", { your_email: "twice@example.com" });
     assert.equal(r.status, 409);
     assert.deepEqual(r.json, { error: "hook_not_ready" });
@@ -516,7 +515,7 @@ describe("site-hooks: values passed on with the event", () => {
   test("negative: a hook called from the browser cannot pass values on, so it is not ready", async () => {
     const id = await saveHook("Browser link", { status: "Live", slug: "browser-link", access: "Without a key, from the browser", origins: SITE, linkField: "download_url" });
     const v = await t.act("hookView", { id });
-    assert.match(v.html, /Not ready to take calls: Values passed on with the event need calls with a key/);
+    assert.match(v.html, /Not ready: Values passed on with the event need calls with a key/);
     const r = await browser("/browser-link", { email: "browserlink@example.com", download_url: "https://example.com/x" });
     assert.equal(r.status, 409, r.text);
     assert.deepEqual(r.json, { error: "hook_not_ready" });
@@ -605,7 +604,7 @@ describe("site-hooks: answer with a message, a page or a file", () => {
     assert.deepEqual(before.json, { error: "download_not_approved" });
     assert.equal((await contactByEmail("early@example.com")).length, 0);
     let v = await t.act("hookView", { id });
-    assert.match(v.html, /class="warn" id="download-state">The file needs approval/);
+    assert.match(v.html, /class="kit-note wait" id="download-state">The file needs approval/);
     assert.match(v.html, /gives them a download link to <em>the chosen file<\/em> that works for 15 minutes/);
 
     // Staff cannot ask; an Owner asks; the card shows the file.

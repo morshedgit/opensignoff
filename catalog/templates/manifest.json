@@ -1,9 +1,9 @@
 {
   "contractVersion": "0.7",
   "name": "templates",
-  "displayName": "Email Templates",
-  "version": "4.8.0",
-  "description": "Reusable emails with merge fields ({{first_name|there}}) and one email footer you edit. Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
+  "displayName": "Email templates",
+  "version": "4.9.0",
+  "description": "Emails you write once and use again. Reusable emails with merge fields ({{first_name|there}}) and one email footer you edit. Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -272,6 +272,12 @@
         "additionalProperties": false,
         "properties": {}
       }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

@@ -232,15 +232,6 @@ export default {
       return { removed: list.length - kept.length, notFound };
     },
     async segmentCards(input: { ids: string[] }, ctx: Ctx) {
-      const css = `<style>
-.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px;min-height:112px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px}
-.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}
-.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em}
-.p{margin:0;font-size:12px;color:var(--os-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}
-.d dt{color:var(--os-muted)}
-.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-</style>`;
       const cards: Record<string, { html: string }> = {};
       for (const id of input.ids) {
         const seg = await ctx.env.STORE.get(KIND, id);
@@ -249,23 +240,21 @@ export default {
         const listed = strList(seg.data.contactIds).length;
         const tags = str(seg.data.tags);
         const ev = str(seg.data.eventKind);
-        const rules = [tags ? `Tagged ${tags}` : "", ev ? `${plain(seg.data.eventAbsent) === true ? "Has not " : ""}${eventWords(ev)}` : ""].filter(Boolean).join(" · ");
+        const rules = [tags ? `Tagged ${tags}` : "", ev ? `${plain(seg.data.eventAbsent) === true ? "Has not " : ""}${eventWords(ev)}` : ""].filter(Boolean).join(", ");
         const lines = [
           { label: "Members", value: `${count} ${count === 1 ? "person" : "people"}` },
           { label: "Rules", value: rules || "Listed contacts only" },
           { label: "Listed", value: listed ? `${listed} by email` : "" },
         ].filter((l) => l.value);
         cards[id] = {
-          html: css +
-            `<div class="m"><p class="k">Segment</p><p class="h">${esc(str(seg.name) || "Segment")}</p>${str(seg.data.description) ? `<p class="p">${esc(str(seg.data.description))}</p>` : ""}</div>` +
-            `<dl class="d">${lines.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>`,
+          html: `<div class="kit-card"><p class="kit-title small">${esc(str(seg.name) || "Segment")}</p>${str(seg.data.description) ? `<p class="kit-quiet">${esc(str(seg.data.description))}</p>` : ""}<dl class="kit-facts">${lines.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl></div>`,
         };
       }
       return { cards };
     },
     async segmentEmpty(_input: Record<string, never>, _ctx: Ctx) {
       return {
-        html: `<style>body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No segments yet</h2><p>Group contacts by email list, tags or recent activity — then pick a segment in any campaign.</p></div>`,
+        html: `<div class="kit-page"><div class="kit-empty"><h2>No segments yet</h2><p>A group of contacts you email together: by tag, by what they did, or picked by hand.</p></div></div>`,
       };
     },
   },

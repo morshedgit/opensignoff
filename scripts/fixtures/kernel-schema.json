@@ -81,7 +81,7 @@
    }
   ],
   "foreignKeys": [],
-  "sql": "CREATE TABLE appearance(slot TEXT PRIMARY KEY CHECK(slot IN('theme','layout')),plugin TEXT NOT NULL,set_by TEXT NOT NULL,set_at TEXT NOT NULL)"
+  "sql": "CREATE TABLE \"appearance\"(slot TEXT PRIMARY KEY,plugin TEXT NOT NULL,set_by TEXT NOT NULL,set_at TEXT NOT NULL)"
  },
  "approval_files": {
   "columns": [
@@ -1385,7 +1385,8 @@
    ["last_used_at", "TEXT", 0, null, 0, 0],
    ["revoked_at", "TEXT", 0, null, 0, 0],
    ["may_approve", "INTEGER", 1, "0", 0, 0],
-   ["client_id", "TEXT", 0, null, 0, 0]
+   ["client_id", "TEXT", 0, null, 0, 0],
+   ["may_build", "INTEGER", 1, "1", 0, 0]
   ],
   "indexes": [
    {
@@ -1422,7 +1423,7 @@
   "foreignKeys": [
    ["users", "user_id", "id"]
   ],
-  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0,client_id TEXT)"
+  "sql": "CREATE TABLE mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,may_approve INTEGER NOT NULL DEFAULT 0,client_id TEXT,may_build INTEGER NOT NULL DEFAULT 1)"
  },
  "media_settings": {
   "columns": [

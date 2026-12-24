@@ -1,9 +1,9 @@
 {
   "contractVersion": "0.7",
   "name": "landing-pages",
-  "displayName": "Landing Pages",
-  "version": "4.7.0",
-  "description": "Pages for your public site, with forms that add people to your contacts. A page goes live when you approve it; automations on its form live in the Automations plugin.",
+  "displayName": "Landing pages",
+  "version": "4.8.0",
+  "description": "Web pages for one offer, with a form that adds people to your contacts. Pages for your public site, with forms that add people to your contacts. A page goes live when you approve it; automations on its form live in the Automations plugin.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -39,12 +39,12 @@
     "kinds": [
       {
         "name": "page",
-        "title": "Page",
-        "plural": "Pages",
+        "title": "Landing page",
+        "plural": "Landing pages",
         "description": "A page for the public site: its path, title and whole HTML document, and the form settings if it has a form.",
         "menu": {
-          "section": "Marketing",
-          "order": 50
+          "section": "Website",
+          "order": 10
         },
         "list": {
           "view": "cards",
@@ -326,6 +326,12 @@
         "additionalProperties": false,
         "properties": {}
       }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

@@ -55,24 +55,9 @@ function merge(s: string, v: Record<string, string>, html: boolean): string {
   });
 }
 
-// The frame's chrome follows the app theme (light and dark) through --os-*.
-const CHROME = `<style>
-.osx,.osx *{box-sizing:border-box}
-.osx{font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;color:var(--os-text);background:var(--os-surface);border-bottom:1px solid var(--os-border);padding:var(--os-space-sm) var(--os-space-md)}
-.osx-name{font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:600;margin:0}
-.osx-muted{color:var(--os-muted)}
-.osx-subj{margin:var(--os-space-xs) 0 var(--os-space-sm);word-break:break-word}
-.osx-tabs{display:flex;flex-wrap:wrap;gap:var(--os-space-xs)}
-.osx-tabs a{display:inline-block;padding:var(--os-space-xs) var(--os-space-sm);border-radius:var(--os-radius);border:1px solid var(--os-border);background:var(--os-bg);color:var(--os-accent);text-decoration:none;font-weight:600}
-.osx-plain{display:none;margin:0;padding:var(--os-space-md);background:var(--os-bg);color:var(--os-text);font-family:var(--os-font-mono);font-size:var(--os-size-sm);white-space:pre-wrap;word-break:break-word}
-.osx-plain:target{display:block}
-.osx-plain:target~.osx-mail{display:none}
-.osx-empty{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}
-.osx-empty h2{font-family:var(--os-font-heading);color:var(--os-text);margin:0 0 var(--os-space-xs);font-size:var(--os-size-lg)}
-</style>`;
 
 function message(title: string, body: string): { html: string } {
-  return { html: `${CHROME}<div class="osx-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` };
+  return { html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>` };
 }
 
 // A made-up reader for the preview. Other merge fields show their fallback.
@@ -86,7 +71,7 @@ function render(t: StoredThing): { html: string } {
   const text = merge(str(t.data.text), SAMPLE, false);
   const name = str(t.name) || "Untitled";
   if (!html) return message(name, "This template has no HTML yet. Add it and save, and the email shows here.");
-  const bar = `${CHROME}<div class="osx"><p class="osx-name">${esc(name)}</p><p class="osx-subj"><span class="osx-muted">Subject:</span> ${esc(subject)}<br><span class="osx-muted">Shown for a sample reader, Ann Lee.</span></p><nav class="osx-tabs"><a href="#osx-mail">Email</a><a href="#osx-plain">Plain text</a></nav></div><pre id="osx-plain" class="osx-plain">${esc(text || "(no plain text yet)")}</pre><div id="osx-mail" class="osx-mail">`;
+  const bar = `<div class="kit-head"><p>${esc(subject)}<br><span class="kit-quiet">As a sample reader, Ann Lee, gets it</span></p><nav class="kit-tabs"><a href="#mail">Email</a><a href="#plain">Plain text</a></nav></div><pre id="plain" class="kit-text kit-other">${esc(text || "(no plain text yet)")}</pre><div id="mail" class="kit-main">`;
   const open = html.match(/<body[^>]*>/i);
   let out = open && open.index !== undefined ? html.slice(0, open.index + open[0].length) + bar + html.slice(open.index + open[0].length) : bar + html;
   out = /<\/body>/i.test(out) ? out.replace(/<\/body>/i, "</div></body>") : out + "</div>";
@@ -214,23 +199,16 @@ function glance(html: string, subject: string): Glance {
   if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled email";
   return g;
 }
-function glanceCard(g: Glance, lines: { label: string; value: string }[]): string {
-  const bg = g.bg || "var(--os-canvas)";
-  const fg = g.fg || "var(--os-text)";
-  const accent = g.accent || "var(--os-accent)";
-  const css = `<style>
-.m{background:${bg};color:${fg};border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}
-.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:${accent}}
-.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
-.p{margin:0;font-size:12px;line-height:1.4;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}
-.d dt{color:var(--os-muted)}
-.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-</style>`;
-  const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+// The card, in the design kit's parts. Only the email's own colours are set
+// here: they are a sample of the email, so no theme may change them.
+function glanceCard(g: Glance, status: { tone: "" | "good" | "wait" | "bad"; words: string } | null, lines: { label: string; value: string }[]): string {
+  // An email that sets a text colour and no background is read on white.
+  if (!g.bg && (g.fg || g.accent)) g = { ...g, bg: "#fff", fg: g.fg || "#1a1a1a" };
+  const paint = g.bg || g.fg ? `<style>.paint{${g.bg ? `background:${g.bg};` : ""}${g.fg ? `color:${g.fg}` : ""}}${g.accent ? `.paint .kit-glance-top{color:${g.accent}}` : ""}</style>` : "";
   const kept = lines.filter((l) => l.value);
-  return css + `<div class="m">${g.kicker ? `<p class="k">${e(g.kicker)}</p>` : ""}<p class="h">${e(g.headline)}</p>${g.pre ? `<p class="p">${e(g.pre)}</p>` : ""}</div>` +
-    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${e(l.label)}</dt><dd>${e(l.value)}</dd>`).join("")}</dl>` : "");
+  return `${paint}<div class="kit-card"><div class="kit-glance paint">${g.kicker ? `<p class="kit-glance-top">${esc(g.kicker)}</p>` : ""}<p class="kit-glance-title">${esc(g.headline)}</p>${g.pre ? `<p class="kit-glance-text">${esc(g.pre)}</p>` : ""}</div>` +
+    (status ? `<p><span class="kit-status ${status.tone}">${esc(status.words)}</span></p>` : "") +
+    (kept.length ? `<dl class="kit-facts">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "") + "</div>";
 }
 // --- end email at a glance --------------------------------------------------
 
@@ -242,7 +220,7 @@ export default {
         const t = await ctx.env.STORE.get(KIND, id);
         if (!t) continue;
         const subject = str(t.data.subject);
-        cards[id] = { html: glanceCard(glance(str(t.data.html), subject), [{ label: "Subject", value: subject }]) };
+        cards[id] = { html: glanceCard(glance(str(t.data.html), subject), null, [{ label: "Subject", value: subject }]) };
       }
       return { cards };
     },
@@ -251,9 +229,9 @@ export default {
       return { total: list.things.length };
     },
     async templatePreview(input: { id?: string }, ctx: Ctx) {
-      if (!input.id) return message("Template preview", "Open any template under Marketing → Email Templates to preview it.");
+      if (!input.id) return message("Template preview", "Open any template under Marketing, Templates to preview it.");
       const t = await ctx.env.STORE.get(KIND, input.id);
-      if (!t) return message("Template not found", "Open a template under Marketing → Email Templates to preview it.");
+      if (!t) return message("Template not found", "Open a template under Marketing, Templates to preview it.");
       return render(t);
     },
     async duplicateTemplate(input: { id: string }, ctx: Ctx) {
@@ -318,9 +296,7 @@ export default {
       return { name: str(t.name), subject: str(t.data.subject), html: str(t.data.html), text: str(t.data.text) };
     },
     async templateEmpty(_input: Record<string, never>, _ctx: Ctx) {
-      return {
-        html: `<style>body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No email templates yet</h2><p>Create a reusable HTML and plain-text email with merge fields like {{first_name|there}}, then copy it into any campaign or automation.</p></div>`,
-      };
+      return message("No templates yet", "Write an email once and use it in any campaign or automation. Ask your AI app to design one, or start here.");
     },
   },
 } satisfies Plugin<Scopes>;

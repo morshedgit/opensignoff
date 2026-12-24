@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "latest-posts",
   "displayName": "Latest Posts",
-  "version": "1.0.0",
-  "description": "The newest posts of your website's feed (RSS, Atom or JSON Feed), as a list automation emails can show: each post's title, link and image, read when each email goes.",
+  "version": "1.1.0",
+  "description": "Shows your blog's newest posts, and lets your emails include them. The newest posts of your website's feed (RSS, Atom or JSON Feed), as a list automation emails can show: each post's title, link and image, read when each email goes.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -22,9 +22,18 @@
       "name": "posts",
       "title": "Latest posts",
       "fields": [
-        { "name": "title", "type": "text" },
-        { "name": "url", "type": "url" },
-        { "name": "image", "type": "image" }
+        {
+          "name": "title",
+          "type": "text"
+        },
+        {
+          "name": "url",
+          "type": "url"
+        },
+        {
+          "name": "image",
+          "type": "image"
+        }
       ],
       "max": 10,
       "action": "posts"
@@ -87,6 +96,23 @@
           }
         }
       }
+    },
+    {
+      "name": "postsView",
+      "kind": "query",
+      "title": "Blog posts",
+      "description": "The newest posts of the feed, as the Blog posts page shows them.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

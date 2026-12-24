@@ -1,0 +1,92 @@
+/* The design kit: ready-made parts for what a plugin draws (cards in a list
+   and Views). Write plain HTML with these class names; the active theme
+   colours them. README.md shows each part. */
+
+/* --- page: a whole View. It fills the frame and paints it; everything the
+       View shows goes inside. Above something else, such as an email, use
+       kit-above instead. --- */
+.kit-page, .kit-above { box-sizing: border-box; display: flex; flex-direction: column; gap: var(--os-space-sm); padding: var(--os-space-md); background: var(--os-surface); color: var(--os-text); font-family: var(--os-font); font-size: var(--os-size-base); line-height: 1.55; text-align: left; }
+.kit-page { position: absolute; top: 0; right: 0; left: 0; min-height: 100vh; }
+.kit-above { border-bottom: 1px solid var(--os-border); }
+.kit-above p { max-width: 76ch; margin: 0; }
+.kit-page p { max-width: 76ch; margin: 0; }
+
+/* --- words --- */
+.kit-title { margin: 0; color: var(--os-text); font-family: var(--os-font-heading); font-size: var(--os-size-lg); font-weight: 650; line-height: 1.25; letter-spacing: var(--os-tracking-heading); overflow-wrap: anywhere; }
+.kit-title.small { font-size: var(--os-size-base); }
+.kit-quiet { color: var(--os-muted); font-size: var(--os-size-sm); }
+.kit-code { font-family: var(--os-font-mono); font-size: var(--os-size-sm); overflow-wrap: anywhere; }
+.kit-link { color: var(--os-accent); font-weight: 600; text-decoration: none; }
+.kit-link:hover { text-decoration: underline; }
+
+/* --- status: a dot and a word --- */
+.kit-status { display: inline-block; padding-left: 15px; background: radial-gradient(circle at 4px .7em, var(--os-muted) 4px, transparent 4.6px) no-repeat; color: var(--os-text); font-size: var(--os-size-sm); font-weight: 600; line-height: 1.4; }
+.kit-status.good { background-image: radial-gradient(circle at 4px .7em, var(--os-success) 4px, transparent 4.6px); }
+.kit-status.wait { background-image: radial-gradient(circle at 4px .7em, var(--os-warning) 4px, transparent 4.6px); }
+.kit-status.bad { background-image: radial-gradient(circle at 4px .7em, var(--os-danger) 4px, transparent 4.6px); }
+
+/* --- note: one thing the person should know --- */
+.kit-note { box-sizing: border-box; padding: var(--os-space-sm) var(--os-space-md); border-radius: calc(var(--os-radius) * .55); background: var(--os-fill); color: var(--os-text); font-size: var(--os-size-sm); line-height: 1.5; }
+.kit-note.good { background: var(--os-success-soft); }
+.kit-note.wait { background: var(--os-warning-soft); }
+.kit-note.bad { background: var(--os-danger-soft); }
+.kit-note p { margin: 0; }
+.kit-note p + p { margin-top: 2px; }
+
+/* --- facts: a name and its value, in rows --- */
+.kit-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px var(--os-space-md); margin: 0; padding: 0; color: var(--os-text); font-size: var(--os-size-sm); line-height: 1.5; }
+.kit-facts dt { color: var(--os-muted); }
+.kit-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* --- numbers: a few figures side by side --- */
+.kit-numbers { display: flex; flex-wrap: wrap; gap: var(--os-space-sm) var(--os-space-xl); margin: 0; padding: 0; }
+.kit-numbers div { display: flex; flex-direction: column-reverse; }
+.kit-numbers dt { color: var(--os-muted); font-size: var(--os-size-sm); }
+.kit-numbers dd { margin: 0; font-family: var(--os-font-heading); font-size: var(--os-size-xl); font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* --- list: lines of the same thing --- */
+.kit-list { margin: 0; padding: 0; list-style: none; font-size: var(--os-size-sm); }
+.kit-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--os-space-md); padding: 9px 0; border-bottom: 1px solid var(--os-border); }
+.kit-list li:last-child { border-bottom: 0; }
+.kit-list b { font-weight: 600; }
+
+/* --- steps: what to do, in order --- */
+.kit-steps { display: grid; gap: 6px; margin: 0; padding-left: 22px; font-size: var(--os-size-sm); line-height: 1.55; }
+
+/* --- more: details out of the way until they are asked for --- */
+.kit-more { border-top: 1px solid var(--os-border); font-size: var(--os-size-sm); }
+.kit-more summary { padding: 10px 0; color: var(--os-muted); font-weight: 600; }
+.kit-more summary:hover { color: var(--os-text); }
+.kit-more .kit-in { display: grid; gap: var(--os-space-sm); padding-bottom: var(--os-space-md); }
+
+/* --- text: a block of plain text or code --- */
+.kit-text { box-sizing: border-box; margin: 0; padding: var(--os-space-md); border-radius: calc(var(--os-radius) * .55); background: var(--os-fill); color: var(--os-text); font-family: var(--os-font-mono); font-size: var(--os-size-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* --- head: what stands above an email or a page shown as people get it --- */
+.kit-head { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--os-space-xs) var(--os-space-md); padding: var(--os-space-sm) var(--os-space-md); border-bottom: 1px solid var(--os-border); background: var(--os-surface); color: var(--os-text); font-family: var(--os-font); font-size: var(--os-size-sm); line-height: 1.5; text-align: left; }
+.kit-head p { margin: 0; }
+.kit-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: calc(var(--os-radius) * .55); background: var(--os-fill); }
+.kit-tabs a { padding: 3px 12px; border-radius: calc(var(--os-radius) * .55); color: var(--os-muted); font-family: var(--os-font); font-size: var(--os-size-sm); font-weight: 600; text-decoration: none; }
+.kit-tabs a:hover { color: var(--os-text); }
+/* A frame runs no script, so a tab is a link: <a href="#plain"> shows the
+   .kit-other with that id in place of the .kit-main after it. */
+.kit-other { display: none; }
+.kit-other:target { display: block; }
+.kit-other:target ~ .kit-main { display: none; }
+
+/* --- empty: nothing here yet, and what to do first --- */
+.kit-empty { box-sizing: border-box; padding: var(--os-space-xl) var(--os-space-md); color: var(--os-text); font-family: var(--os-font); text-align: center; }
+.kit-empty h2 { margin: 0 0 var(--os-space-xs); font-family: var(--os-font-heading); font-size: var(--os-size-lg); font-weight: 650; }
+.kit-empty p { max-width: 440px; margin: 0 auto; color: var(--os-muted); font-size: var(--os-size-base); line-height: 1.55; text-wrap: balance; }
+
+/* --- card: one item in a list. A picture or a glance on top, then its
+       name, its status and a line or two of facts. --- */
+.kit-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--os-text); font-family: var(--os-font); }
+.kit-card p { margin: 0; }
+.kit-card .kit-facts { gap: 2px var(--os-space-sm); }
+.kit-card .kit-facts dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kit-glance { box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; min-height: 128px; margin-bottom: 6px; padding: var(--os-space-md); border-radius: calc(var(--os-radius) * .55); background: var(--os-fill); overflow: hidden; }
+.kit-glance p { margin: 0; }
+.kit-glance-top { font-size: var(--os-size-xs); font-weight: 600; }
+.kit-glance-title { display: -webkit-box; overflow: hidden; font-family: var(--os-font-heading); font-size: var(--os-size-xl); font-weight: 700; line-height: 1.15; letter-spacing: var(--os-tracking-heading); overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.kit-glance-text { display: -webkit-box; overflow: hidden; font-size: var(--os-size-xs); line-height: 1.4; opacity: .8; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

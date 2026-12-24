@@ -244,13 +244,14 @@ describe("menu sections and lists (issue #245)", () => {
     assert.deepEqual(label(`Market${String.fromCodePoint(0xfe0f)}ing`), ["manifest.menu /store/kinds/0/menu/section"]);
     // The app's own section names are refused in any case (issue #259
     // review): a plugin area called "Approvals" could pass for the kernel's.
-    for (const n of ["settings", "Home", "CONTACTS", "Approvals", "activity", "Plugins"]) assert.deepEqual(label(n), ["manifest.menu /store/kinds/0/menu/section"], n);
+    for (const n of ["settings", "Home", "Approvals", "activity", "Plugins"]) assert.deepEqual(label(n), ["manifest.menu /store/kinds/0/menu/section"], n);
     assert.deepEqual(label("Settings and tools"), []);
     assert.deepEqual(label("x".repeat(41)), ["schema.maxLength /store/kinds/0/menu/section"]);
     assert.deepEqual(label(""), ["schema.minLength /store/kinds/0/menu/section"]);
     assert.deepEqual(label("x".repeat(40)), []);
-    // A ui.json page has no menu at all (issue #287): only kinds go in sections.
-    assert.deepEqual(codes(mailing({ page: { menu: { section: "Marketing", order: 2 } } })), ["ui.page-menu /pages/0/menu"]);
+    // Contacts and Media take plugins' entries; a page may have a menu too.
+    for (const n of ["Contacts", "Media"]) assert.deepEqual(label(n), [], n);
+    assert.deepEqual(codes(mailing({ page: { menu: { section: "Marketing", order: 2 } } })), []);
   });
 
   test("GET /api/kinds gives each kind's menu and list, with each action's title and roles; a kind without them has neither", async () => {

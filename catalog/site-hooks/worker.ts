@@ -414,7 +414,7 @@ function answerWords(h: Hook, file: string): string {
   if (h.download) parts.push(`gives them a download link to <em>${esc(file || "the chosen file")}</em> that works for ${lifetime(h.minutes)}, and passes the link and ${h.downloadTitle ? `the title <em>${esc(h.downloadTitle)}</em>` : "the file's name"} on with the event`);
   if (!parts.length) return "Then your site answers the visitor as it always has.";
   const last = parts.pop()!;
-  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`;
+  return `Then it answers the visitor at once: it ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`.replace(/([.!?])<\/em>\.$/, "$1</em>");
 }
 // Where the file answer stands, in plain words; "" when there is none.
 async function downloadState(h: Hook, ctx: Ctx): Promise<{ file: string; words: string; ok: boolean; links: number }> {
@@ -443,7 +443,7 @@ function callers(h: Hook): string {
   const browsers = h.publicCalls
     ? h.origins.length
       ? "visitors' browsers, without a key, only on the websites listed for this hook"
-      : "visitors' browsers, without a key, only on the websites an Owner listed for Site hooks"
+      : "visitors' browsers, without a key, only on the websites an Owner listed for Connected forms"
     : null;
   return (
     "Who can send to it: your site's own Worker, through a binding in the same Cloudflare account, with no key; another server, with a key an Owner makes" +
@@ -502,35 +502,9 @@ function bindingCall(h: Hook): string {
   return `// In the site Worker's wrangler.jsonc:\n// "services": [{ "binding": "HOOKS", "service": "<opensignoff Worker>", "entrypoint": "Hooks" }]\n// <opensignoff Worker>: the name this workspace was deployed as, "opensignoff"\n// unless deploy.local.json names another instance. Another name binds another workspace.\n\nconst r = await env.HOOKS.call("site-hooks", "/${h.slug || "your-address"}", ${JSON.stringify(sample)}, { idempotencyKey: "post-1", request });\n// request: the visitor's request your Worker is answering, so each visitor has their own limit.\n// r.status 200, r.body {"ok":true,"receiptId":"rcpt_...","contactId":"...","consent":"recorded"}`;
 }
 
-const VIEW_CSS = `<style>
-*{box-sizing:border-box}
-body{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}
-.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}
-h2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}
-.does{margin:0;font-size:var(--os-size-base)}
-.does em{font-style:normal;font-weight:600}
-.state{display:inline-flex;align-items:center;gap:6px;font-weight:600}
-.state i{width:8px;height:8px;border-radius:50%;background:var(--os-muted)}
-.state.live i{background:var(--os-success)}
-.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}
-.week{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--os-space-sm)}
-.week div{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius);padding:var(--os-space-sm) var(--os-space-md)}
-.week b{display:block;font-size:var(--os-size-xl);font-family:var(--os-font-heading)}
-.week span{color:var(--os-muted);font-size:var(--os-size-xs)}
-.muted{color:var(--os-muted);margin:0}
-details{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}
-summary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}
-.in{padding:0 var(--os-space-md) var(--os-space-md)}
-.in p{margin:0 0 var(--os-space-xs);color:var(--os-muted)}
-dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}
-dt{color:var(--os-muted)}dd{margin:0}
-code,pre{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}
-pre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--os-canvas);border:1px solid var(--os-border);border-radius:var(--os-radius-small, 4px);padding:var(--os-space-sm)}
-</style>`;
-
-const fold = (title: string, inner: string) => `<details><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;
-const pairs = (rows: [string, string][]) => `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
-const emptyView = (title: string, body: string) => ({ html: `${VIEW_CSS}<div class="wrap"><h2>${esc(title)}</h2><p class="muted">${esc(body)}</p></div>` });
+const fold = (title: string, inner: string) => `<h3 class="kit-title small">${esc(title)}</h3>${inner}`;
+const pairs = (rows: [string, string][]) => `<dl class="kit-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
+const emptyView = (title: string, body: string) => ({ html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>` });
 
 export default {
   actions: {
@@ -553,7 +527,7 @@ export default {
     },
 
     async hookView(input: { id?: string }, ctx: Ctx) {
-      if (!input.id) return emptyView("Site hooks", "Open a hook under Marketing, Site hooks to see what it does.");
+      if (!input.id) return emptyView("Connected forms", "Open one under Website, Connected forms to see what it does.");
       const t = await ctx.env.STORE.get(KIND, input.id);
       if (!t) return emptyView("Nothing to show", "This hook was deleted.");
       const h = hookOf(t);
@@ -565,23 +539,18 @@ export default {
       const dl = await downloadState(h, ctx);
 
       const head =
-        `<h2>${esc(h.name)}</h2>` +
-        (h.purpose ? `<p class="muted">${esc(h.purpose)}</p>` : "") +
-        `<p class="does">${sentence(h)}</p>` +
-        `<p class="does" id="answer">${answerWords(h, dl.file)}</p>` +
-        (dl.words ? `<p class="${dl.ok ? "muted" : "warn"}" id="download-state">${esc(dl.words)}</p>` : "") +
-        `<p class="muted" id="callers">${esc(callers(h))}</p>` +
-        `<p class="muted">${automations(h)}</p>` +
-        `<p><span class="state${h.live ? " live" : ""}"><i></i>${h.live ? "Live" : "Off"}</span> <span class="muted">· last call ${esc(when(w.last))}</span></p>` +
-        (bad.length ? `<p class="warn">Not ready to take calls: ${bad.map(esc).join(" ")}</p>` : "");
-      const week =
-        `<p class="muted">Last 7 days</p><div class="week">` +
-        `<div><b>${w.calls}</b><span>${w.calls === 1 ? "call" : "calls"}</span></div>` +
-        `<div><b>${w.newContacts}</b><span>new ${w.newContacts === 1 ? "contact" : "contacts"}</span></div>` +
-        `<div><b>${w.consents}</b><span>${w.consents === 1 ? "consent" : "consents"}</span></div></div>`;
+        `<p><span class="kit-status${h.live ? " good" : ""}">${h.live ? "Live" : "Off"}</span> <span class="kit-quiet">Last sent ${esc(when(w.last))}</span></p>` +
+        (bad.length ? `<p class="kit-note bad">Not ready: ${bad.map(esc).join(" ")}</p>` : "") +
+        (h.purpose ? `<p>${esc(h.purpose)}</p>` : "") +
+        `<p>${sentence(h)}</p>` +
+        `<p id="answer">${answerWords(h, dl.file)}</p>` +
+        (dl.words ? `<p class="kit-note${dl.ok ? "" : " wait"}" id="download-state">${esc(dl.words)}</p>` : "");
+      const figure = (n: number, one: string, many: string) => `<div><dt>${n === 1 ? one : many} this week</dt><dd>${n}</dd></div>`;
+      const week = `<dl class="kit-numbers">${figure(w.calls, "time sent", "times sent")}${figure(w.newContacts, "new contact", "new contacts")}${figure(w.consents, "opt-in", "opt-ins")}</dl>`;
 
+      // One fold for whoever builds the website; nobody else needs it.
       const technical = [
-        fold("Endpoint address", `<p>The hook's full address on your public host.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre>${esc(address)}</pre>`),
+        fold("Endpoint address", `<p>The hook's full address on your public host.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre class="kit-text">${esc(address)}</pre>`),
         fold(
           "Field mapping",
           `<p>What your site sends under each name. Everything else is kept on the contact's timeline as their answers.</p>` +
@@ -599,7 +568,7 @@ export default {
           pairs([
             ["Site Worker", "Your site's own Worker in the same Cloudflare account calls through a service binding to opensignoff's <code>Hooks</code> entrypoint (see Example call). No key: only a Worker in the account can declare the binding, and nothing a request sends can take this path. It gets the receipt, as a call with a key does."],
             ["Calls", esc(h.publicCalls ? "With a key, or without one from the browser" : "With a key only, from another server")],
-            ["Keys", "Made and revoked by an Owner under Plugins, Site hooks, Calls from outside. Each key is shown once."],
+            ["Keys", "Made and revoked by an Owner under Plugins, Connected forms, Calls from outside. Each key is shown once."],
             ["Websites", h.publicCalls ? (h.origins.length ? h.origins.map((o) => `<code>${esc(o)}</code>`).join(", ") : "Any website an Owner listed under Calls from outside") : "None: calls without a key are refused"],
             ...(h.publicCalls
               ? ([["Bot check", "Before the hook runs, opensignoff checks every call from a browser as it checks its own forms: a one-time token it gave the page (<code>_os_t</code>), sent at least 3 seconds and at most 2 hours after, and the hidden field <code>_os_hp</code> left empty. The token is for this hook's address only. Example call shows both ways to get one."]] as [string, string][])
@@ -639,12 +608,12 @@ export default {
         ),
         fold(
           "Example call",
-          `<p>For a site developer.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre>${esc(exampleCall(h, origin ?? PLACEHOLDER_ORIGIN))}</pre>` +
-            `<p>From your site's own Worker in the same Cloudflare account, through a service binding: no key, and the same answer as a call with a key.</p><pre>${esc(bindingCall(h))}</pre>`,
+          `<p>For a site developer.${origin ? "" : ` Replace ${PLACEHOLDER_ORIGIN} with this workspace's public address once it has one.`}</p><pre class="kit-text">${esc(exampleCall(h, origin ?? PLACEHOLDER_ORIGIN))}</pre>` +
+            `<p>From your site's own Worker in the same Cloudflare account, through a service binding: no key, and the same answer as a call with a key.</p><pre class="kit-text">${esc(bindingCall(h))}</pre>`,
         ),
       ].join("");
 
-      return { html: `${VIEW_CSS}<div class="wrap">${head}${week}${technical}</div>` };
+      return { html: `<div class="kit-page">${head}${week}<details class="kit-more" id="developer"><summary>Details for your developer</summary><div class="kit-in"><p class="kit-quiet" id="callers">${esc(callers(h))}</p><p class="kit-quiet">${automations(h)}</p>${technical}</div></details></div>` };
     },
 
     async hookCards(input: { ids: string[] }, ctx: Ctx) {
@@ -654,12 +623,8 @@ export default {
         if (!t) continue;
         const h = hookOf(t);
         const w = weekOf(ctx, h.id);
-        const dot = h.live ? "var(--os-success)" : "var(--os-muted)";
         cards[id] = {
-          html:
-            `<style>.h{margin:0 0 4px;font-family:var(--os-font-heading);font-size:var(--os-size-base);font-weight:700;color:var(--os-text)}.s{display:flex;align-items:center;gap:6px;margin:0 0 var(--os-space-sm);font-size:var(--os-size-xs);color:var(--os-muted)}.s i{width:8px;height:8px;border-radius:50%;background:${dot}}.d{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:var(--os-size-xs)}.d dt{color:var(--os-muted)}.d dd{margin:0;color:var(--os-text)}</style>` +
-            `<p class="h">${esc(h.name)}</p><p class="s"><i></i>${h.live ? "Live" : "Off"}</p>` +
-            `<dl class="d"><dt>Last call</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "call", "calls"))}</dd></dl>`,
+          html: `<div class="kit-card"><p class="kit-title small">${esc(h.name)}</p><p><span class="kit-status${h.live ? " good" : ""}">${h.live ? "Live" : "Off"}</span></p><dl class="kit-facts"><dt>Last sent</dt><dd>${esc(when(w.last))}</dd><dt>This week</dt><dd>${esc(plural(w.calls, "time", "times"))}</dd></dl></div>`,
         };
       }
       return { cards };
@@ -667,13 +632,11 @@ export default {
 
     async hookStats(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
       const w = weekOf(ctx);
-      return { week: `${plural(w.calls, "call", "calls")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };
+      return { week: `${plural(w.calls, "sent", "sent")}, ${plural(w.newContacts, "new contact", "new contacts")}`, calls: w.calls, newContacts: w.newContacts };
     },
 
     async hookEmpty(_input: Record<string, never>, _ctx: Ctx) {
-      return {
-        html: `<style>body{margin:0;font-family:var(--os-font);color:var(--os-text);background:transparent}.box{padding:var(--os-space-xl) var(--os-space-lg);text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}h2{margin:0 0 var(--os-space-xs);font-family:var(--os-font-heading);font-size:var(--os-size-lg)}p{margin:0 auto;max-width:460px;font-size:var(--os-size-sm);line-height:1.5;color:var(--os-muted)}</style><div class="box"><h2>No site hooks yet</h2><p>Ask Claude for a hook: say which form on your website it is for, what the form sends and whether it has a consent box. When opensignoff is installed in your site, its own code needs no key; another server needs a key an Owner makes under Plugins, Site hooks, Calls from outside.</p></div>`,
-      };
+      return emptyView("No connected forms yet", "Already have a form on your website? Connect it here, and whoever fills it in becomes a contact. Your AI app can set it up with your developer.");
     },
   },
   events: {

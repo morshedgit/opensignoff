@@ -377,7 +377,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
   const users: User[] = [{ id: "user_owner", email: FAKE_OWNER.email, name: "Owner", role: opts.role ?? "owner", createdAt: iso(), active: true, disabled: false }];
   const invites = new Map<string, string>();
   const wasActive = new Set<string>();
-  const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; mayApprove: boolean }[] = [];
+  const tokens: { id: string; userId: string; label: string; createdBy: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; mayApprove: boolean; mayBuild: boolean }[] = [];
   let signedIn = opts.signedIn !== false;
   const invite = (u: User) => {
     for (const [code, userId] of invites) if (userId === u.id) invites.delete(code);
@@ -452,7 +452,7 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       const u = users.find((x) => x.id === body.userId && x.active);
       if (!u) return error(404, "user.unknown", "No active user with this id.");
       if (typeof body.label !== "string" || !body.label.trim()) return error(400, "input.invalid", "A label of 1 to 80 characters is required.");
-      const info = { id: id("tok"), userId: u.id, label: body.label.trim(), createdBy: users[0].id, createdAt: iso(), lastUsedAt: null, revokedAt: null, mayApprove: body.mayApprove === true };
+      const info = { id: id("tok"), userId: u.id, label: body.label.trim(), createdBy: users[0].id, createdAt: iso(), lastUsedAt: null, revokedAt: null, mayApprove: body.mayApprove === true, mayBuild: body.mayBuild !== false };
       tokens.push(info);
       return json(201, { token: `osmcp_fake_${id("secret")}`, info });
     }
@@ -461,6 +461,13 @@ export async function createFakeKernel(opts: { seed?: boolean; now?: () => Date;
       if (!t) return error(404, "token.unknown", "No active token with this id.");
       t.revokedAt = iso();
       return json(200, { ok: true });
+    }
+    if (request.method === "POST" && (match = path.match(/^\/api\/mcp\/tokens\/([^/]+)\/build-switch$/))) {
+      const t = tokens.find((x) => x.id === decodeURIComponent(match![1]) && !x.revokedAt);
+      if (!t) return error(404, "token.unknown", "No active token with this id.");
+      if (typeof body.mayBuild !== "boolean") return error(400, "input.invalid", "mayBuild must be true or false.");
+      t.mayBuild = body.mayBuild;
+      return json(200, { info: t });
     }
     if (request.method === "POST" && (match = path.match(/^\/api\/mcp\/tokens\/([^/]+)\/approve-switch$/))) {
       const t = tokens.find((x) => x.id === decodeURIComponent(match![1]) && !x.revokedAt);

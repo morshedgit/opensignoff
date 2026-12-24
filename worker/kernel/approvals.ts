@@ -837,6 +837,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         next: req.bundle,
         // Issue #343: from the catalog (kernel-written, install.ts).
         ...(req.catalog ? { catalog: req.catalog } : {}),
+        // The review that came with it (plugin-review.ts).
+        ...(req.review ? { review: req.review } : {}),
         ...(a.state === "pending" ? await keptDataView(env, a.plugin, req.keptData as KeptChoice | undefined, req.bundle as Bundle) : req.keptData ? { keptData: { choice: req.keptData } } : {}),
         // Issue #349: the plugins it works with, and whether each is
         // installed, read now (so the digest changes if that does).
@@ -859,6 +861,8 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
         // Issue #343: from the catalog, and whether it replaces the
         // workspace's own version (kernel-written, install.ts).
         ...(req.catalog ? { catalog: req.catalog } : {}),
+        // The review that came with it (plugin-review.ts).
+        ...(req.review ? { review: req.review } : {}),
         // Issue #244: the plugin's active send approvals, read now (so the
         // digest changes if they do): how many stay active under the new
         // code, and how many it ends.

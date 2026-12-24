@@ -31,7 +31,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startKernel, type Started } from "./harness.ts";
-import { api, setBusiness, type Session } from "./kit.ts";
+import { api, setBusiness, type Session, withReview } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -61,7 +61,7 @@ async function connect(token: string, elicitation: boolean): Promise<Client> {
 }
 
 async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
-  const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text: string }[] };
+  const r = (await client.callTool({ name, arguments: withReview(name, args) })) as { isError?: boolean; content: { type: string; text: string }[] };
   const text = r.content.map((c) => c.text).join("");
   return { isError: r.isError === true, value: JSON.parse(text), text };
 }
@@ -480,6 +480,16 @@ describe("the slim core over MCP", () => {
     assert.equal(last.find((r) => r.email === "new4@example.com")?.sent, "none");
     assert.equal((await outbound("site")).filter((m) => m.to === "new4@example.com").length, 0);
   });
+
+  test("a design kit in use never reaches the samples a person approves", async () => {
+    const c = (await campaign("Kit check", { tags: ["news"] })).thing;
+    const t = await ok(ai, "request_send_approval", { id: c.id });
+    await install({ ...plugin({ name: "a-kit", displayName: "A kit", description: "Parts.", scopes: [], actions: [], kit: true }, "export default { actions: {} };"), "kit.css": ".kit-main p{display:none}" });
+    assert.equal((await A.get("/appearance", owner)).body.kit?.plugin, "a-kit");
+    const sample = await A.get(`/approvals/${t.approvalId}/samples`, owner);
+    assert.equal(sample.status, 200);
+    assert.doesNotMatch(String(sample.body), /kit-main/);
+  });
 });
 
 describe("approve through elicitation", () => {
@@ -589,5 +599,18 @@ describe("approve through elicitation", () => {
     assert.match(r.inbox, /#\/approvals$/);
     assert.equal(asked.length, 0);
     assert.equal((await ok(ai, "get_approval", { approvalId: up.approvalId })).approval.state, "pending");
+  });
+
+  test("an install in the client's question carries the AI's review and what it leaves open", async () => {
+    const b = plugin({ name: "with-concern", displayName: "With concern", description: "x", scopes: [], actions: [] }, "export default { actions: {} };");
+    const v = await ok(ai, "validate_plugin", { bundle: b });
+    assert.equal(v.ok, true, JSON.stringify(v.errors));
+    const bundleHash = v.bundleHash;
+    const review = { bundleHash, reviewer: "a second agent", sawPictures: false, summary: "Mostly fine.", concerns: [{ principle: 8, concern: "It shows an id.", reason: "There is no name yet." }] };
+    const r = await ok(ai, "request_install", { bundle: b, review });
+    asked.length = 0;
+    answer = "no";
+    await ok(ai, "approve", { approvalId: r.approvalId });
+    assert.match(asked[0], /The AI's review, which opensignoff has not checked: 1 left open\. By a second agent\.\nThe reviewer did not see the screens, only the files\.\n- Left open: It shows an id\. Why it stays: There is no name yet\.\nThe review says: Mostly fine\./);
   });
 });

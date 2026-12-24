@@ -211,7 +211,7 @@ export class ContactView {
         { class: "contacts", id: "contact" },
         h("h1", {}, "Contact deleted"),
         h("div", { class: "notice ok", role: "status", id: "contact-status" }, this.#deleted.join(" ")),
-        h("p", {}, h("a", { class: "button", href: "#/contacts/deletions", id: "contact-deleted-log" }, "Open Deletions on request")),
+        h("p", {}, h("a", { class: "button", href: "#/contacts/suppressed", id: "contact-deleted-log" }, "Open Suppressed")),
       );
     }
     let contact: ContactSummary;
@@ -372,7 +372,7 @@ export class ContactView {
 
     // What it means for a send.
     const line = listed
-      ? `This ${w.address} belonged to a contact who was deleted on request, so ${lower(w.none)} to it while it is on the do-not-contact list. An Owner can take it off that list on the Do-not-contact tab of Contacts; that gives no consent by itself.`
+      ? `This ${w.address} belonged to a contact who was deleted on request, so ${lower(w.none)} to it while it is on the do-not-contact list. An Owner can take it off that list under Contacts, Suppressed; that gives no consent by itself.`
       : s.valid
         ? noAddress !== null
           ? // Consent is on record (a plugin's, or one from before the
@@ -611,7 +611,7 @@ export class ContactView {
       this.#status = undefined;
       this.#deleted = [
         "The contact was deleted.",
-        told === 0 ? "No plugin could hold their data." : `${told} plugin${told === 1 ? " was" : "s were"} asked to delete what ${told === 1 ? "it keeps" : "they keep"}; Deletions on request shows who confirmed.`,
+        told === 0 ? "No plugin could hold their data." : `${told} plugin${told === 1 ? " was" : "s were"} asked to delete what ${told === 1 ? "it keeps" : "they keep"}; Suppressed shows who confirmed.`,
         ...(d.warning ? [d.warning] : []),
       ];
     } catch (err) {

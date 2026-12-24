@@ -1,4 +1,5 @@
 // Shared test helpers: probe plugin bundles and a signed-in API client.
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { RESERVED_NAMES, type Bundle } from "../contract/v0/validate.ts";
 import { readPluginBundle } from "./plugin-bundle.ts";
@@ -282,4 +283,13 @@ export default {
   m.crons = [{ name: "tick", schedule: "* * * * *", description: "Every minute." }];
   b["manifest.json"] = JSON.stringify(m);
   return b;
+}
+
+// The review an AI client sends with a bundle it asks for
+// (worker/kernel/plugin-review.ts), added to a call that has none.
+export function withReview(tool: string, args: Record<string, unknown>): Record<string, unknown> {
+  if ((tool !== "request_install" && tool !== "request_upgrade") || !args.bundle || "review" in args) return args;
+  const files = args.bundle as Record<string, string>;
+  const bundleHash = createHash("sha256").update(JSON.stringify(Object.keys(files).sort().map((k) => [k, files[k]]))).digest("hex");
+  return { ...args, review: { bundleHash, reviewer: "a second agent", sawPictures: true, summary: "Reads well at both widths.", concerns: [] } };
 }

@@ -11,7 +11,7 @@
           "id": "drive-view",
           "title": "Google Drive",
           "source": "driveView",
-          "height": 640
+          "height": 300
         }
       ]
     }

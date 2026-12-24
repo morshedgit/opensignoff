@@ -118,23 +118,23 @@ export const PRESETS: readonly Preset[] = [
       emailsVerifiedField: "verified",
     },
     trustEmails: true,
-    note: "In GitHub: Settings, Developer settings, OAuth Apps, New OAuth App. Paste the callback address below as the Authorization callback URL, then copy the client ID and a new client secret here.",
+    note: "In GitHub, open Settings, Developer settings, OAuth Apps, and choose New OAuth App. Paste the address below as its callback URL.",
   },
   {
     id: "google",
     label: "Google",
     config: { kind: "oidc", issuer: "https://accounts.google.com" },
     trustEmails: true,
-    note: "In Google Cloud: APIs and Services, Credentials, Create credentials, OAuth client ID, type Web application. Add the callback address below as an Authorized redirect URI, then copy the client ID and secret here.",
+    note: "In Google Cloud, open APIs and Services, Credentials, and create an OAuth client ID for a web application. Add the address below as a redirect URI.",
   },
   {
     id: "microsoft",
     label: "Microsoft",
     config: { kind: "oidc", issuer: "https://login.microsoftonline.com/TENANT-ID/v2.0" },
     trustEmails: false,
-    note: "In Microsoft Entra: App registrations, New registration, platform Web. Add the callback address below as a Redirect URI and make a client secret. Replace TENANT-ID in the issuer with your Directory (tenant) ID. Microsoft does not say whether an email is confirmed, so its emails are not trusted: people accept their invite with Microsoft, or link it once from their Profile.",
+    note: "In Microsoft Entra, open App registrations, add a new one for the web, and make a client secret. Add the address below as a redirect URI. Microsoft does not say whether an email is confirmed, so people link their account first.",
   },
-  { id: "oidc", label: "Another OpenID Connect provider", config: { kind: "oidc", issuer: "" }, trustEmails: false, custom: true, note: "Any provider that supports OpenID Connect discovery." },
+  { id: "oidc", label: "Another OpenID Connect provider", config: { kind: "oidc", issuer: "" }, trustEmails: false, custom: true, note: "Add a new web app at your provider, such as Okta or Auth0, that uses OpenID Connect." },
   { id: "oauth2", label: "Another OAuth 2.0 provider", config: { kind: "oauth2" }, trustEmails: false, custom: true, note: "A provider without OpenID Connect: give its addresses and the fields of its answers." },
 ];
 

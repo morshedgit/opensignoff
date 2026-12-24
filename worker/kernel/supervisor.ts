@@ -8,7 +8,7 @@ import { PLUGIN_LIMITS } from "./plugin-limits.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { bindingsFor, effectiveScopes, experienceFile, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { bindingsFor, effectiveScopes, experienceFile, KIT_FILE, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { CallWindow, channelRefusal, EXPERIENCE_OPS, fileSaveRefusal, readOnlyBindings, type ChannelCall } from "./experience.ts";
 import { contactInputOf, saveContactByUser } from "./contact-save.ts";
 import { AddressKept, ContactUnknown } from "./crm.ts";
@@ -992,6 +992,14 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     if (!loaded || !decl) return null;
     const code = (JSON.parse(this.#row()!.bundle) as Bundle)[experienceFile(id)];
     return typeof code === "string" ? { name: loaded.manifest.name, displayName: loaded.page.displayName, decl, code } : null;
+  }
+
+  // A design kit's stylesheet, or null.
+  kitCss(): string | null {
+    const loaded = this.#current();
+    if (!loaded || loaded.manifest.kit !== true) return null;
+    const css = (JSON.parse(this.#row()!.bundle) as Bundle)[KIT_FILE];
+    return typeof css === "string" ? css : null;
   }
 
   // Issue #296: one call from an experience frame, as the signed-in person.

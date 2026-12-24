@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "dark-look",
   "displayName": "Dark look",
-  "version": "1.0.1",
-  "description": "A dark theme: near-black and zinc greys, a cyan accent, ink buttons, Geist type, compact rows and tabular figures; a Marketing menu area and a Home screen of marketing numbers.",
+  "version": "1.1.0",
+  "description": "A dark theme for the whole app. A dark theme: near-black and zinc greys, a cyan accent, ink buttons, Geist type, compact rows and tabular figures; a Marketing menu area and a Home screen of marketing numbers.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -86,6 +86,10 @@
       {
         "name": "Marketing",
         "icon": "mega"
+      },
+      {
+        "name": "Website",
+        "icon": "layers"
       }
     ],
     "home": [

@@ -47,10 +47,9 @@ import { schemaRefusal } from "./schema.ts";
 export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 
 export const SERVER_INSTRUCTIONS = [
-  "opensignoff is a small-business platform that extends itself with plugins. You write plugins and run work through these tools; a person signs off on everything that installs, sends, publishes or spends.",
-  "Start with get_contract before writing a plugin. Then validate_plugin, preview_plugin (a throwaway sandbox with no real data and no sends), and request_install, which only puts the plugin in the approval inbox.",
-  "The core keeps contacts, approvals and a store whose kinds plugins declare. Everything else (templates, segments, campaigns, automations, pages, forms) is a plugin you write. What it sends is an item of a kind it declares with approval (a one-time email, a campaign, an automation): a person approves the item once, then the plugin sends it to each person it covers. A page goes out when a person approves it.",
-  "Only the approve tool decides, and only when an Owner turned on approving for this token. It asks your user in your client, but the kernel cannot tell who answers: anything holding a token with approving on can approve what its user's role may decide. Without the switch, or when your client cannot ask, your user decides in the inbox at the link request tools return.",
+  "opensignoff runs a small business: contacts, campaigns, pages and files, made of plugins. A person signs off on everything that installs, sends, publishes or spends.",
+  "First call get_playbook with the work at hand. daily-work: use what is installed. build-a-plugin: add something the app can't do, or change a plugin. review-a-plugin: check one that another agent built. Only daily-work is offered when this connection may not build.",
+  "Only the approve tool decides, and only when an Owner turned on approving for this token. Otherwise give your user the link to Approvals.",
   UNTRUSTED_NOTE,
 ].join("\n\n");
 
@@ -60,14 +59,16 @@ function toolResult(value: unknown, isError = false) {
   return { content: [{ type: "text" as const, text: json(value) }], ...(isError ? { isError: true } : {}) };
 }
 
-export function toolsFor(role: Role): McpTool[] {
-  return MCP_TOOLS.filter((t) => t.access.includes(role));
+// A connection for daily work only is not shown the tools marked `build`.
+export function toolsFor(role: Role, mayBuild = true): McpTool[] {
+  return MCP_TOOLS.filter((t) => t.access.includes(role) && (mayBuild || !t.build));
 }
 
 export async function callTool(name: string, args: unknown, ctx: ToolContext, sdk?: { ctx: ServerContext; caps: unknown; codec: RequestStateCodec<ApproveState> | null }) {
   const tool = MCP_TOOLS.find((t) => t.name === name);
   if (!tool) return toolResult({ error: { code: "tool.unknown", message: `No tool named ${JSON.stringify(name)}.` } }, true);
   if (!tool.access.includes(ctx.user.role)) return toolResult({ error: { code: "auth.forbidden", message: "Your role does not allow this tool." } }, true);
+  if (tool.build && !ctx.mayBuild) return toolResult({ error: { code: "auth.daily-only", message: "This connection is for daily work. An Owner can let it build plugins on the AI apps page in Settings." } }, true);
   const input = args ?? {};
   const issues = validateSchema(tool.inputSchema as JsonSchema, input);
   if (issues.length > 0) return toolResult({ error: { code: "input.invalid", message: "The arguments do not match the tool's input schema.", issues: issues.map((e) => ({ path: e.path, message: e.message })) } }, true);
@@ -97,7 +98,7 @@ const descriptionOf = (t: McpTool) => `${t.description}${t.effect === "ticket" ?
 function buildServer(ctx: ToolContext, codec: RequestStateCodec<ApproveState> | null): Server {
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS, ...(codec ? { requestState: { verify: codec.verify } } : {}) });
   server.setRequestHandler("tools/list", async () => ({
-    tools: toolsFor(ctx.user.role).map((t) => ({
+    tools: toolsFor(ctx.user.role, ctx.mayBuild).map((t) => ({
       name: t.name,
       description: descriptionOf(t),
       inputSchema: t.inputSchema as never,
@@ -134,7 +135,7 @@ export async function serveMcp(env: KernelEnv, request: Request): Promise<Respon
   const found = token === null ? null : token.startsWith(TOKEN_PREFIX) ? await mcpTokenUser(env, token) : await oauthTokenUser(env, request, token);
   if (!found) return refuse(401, "A valid opensignoff MCP token is required (Authorization: Bearer <token>), or sign in with OAuth.", { "www-authenticate": mcpChallenge(env, request) });
   // Links into the app (the inbox, a preview) name the app host (issue #374).
-  const ctx: ToolContext = { env, user: found.user, origin: appOrigin(env, request) ?? url.origin, mayApprove: found.mayApprove, tokenId: found.tokenId };
+  const ctx: ToolContext = { env, user: found.user, origin: appOrigin(env, request) ?? url.origin, mayApprove: found.mayApprove, mayBuild: found.mayBuild, tokenId: found.tokenId };
   const codec = await approveCodec(env, found.user.id);
   const handler = createMcpHandler(() => buildServer(ctx, codec), { onerror: (err) => console.error(`mcp: ${err.message}`) });
   const res = await handler.fetch(request);

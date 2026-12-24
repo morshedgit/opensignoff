@@ -1068,7 +1068,7 @@ export interface InboundAnswer {
 
 // file.editor and contact.editor (added since 0.7, issue #297): "Open with"
 // on one file or contact; the frame may also write to it (below).
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor" | "page";
 
 // Where the frame is. `kind` for kind.view and thing.panel; `id` for a
 // panel or an editor: the file's, contact's or thing's id.

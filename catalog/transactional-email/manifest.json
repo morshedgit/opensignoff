@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "transactional-email",
   "displayName": "Transactional Email",
-  "version": "1.6.0",
-  "description": "Email each person their own message (a link, a code or details from their contact or the event) each time a trigger fires, or once to a list you choose, after one approval. Transactional: no marketing consent, so no promotions.",
+  "version": "1.7.0",
+  "description": "Emails about one person's own booking, order or account. Email each person their own message (a link, a code or details from their contact or the event) each time a trigger fires, or once to a list you choose, after one approval.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -57,18 +57,22 @@
       "events": [
         "site-hooks.received"
       ]
+    },
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ],
   "store": {
     "kinds": [
       {
         "name": "message",
-        "title": "Triggered email",
-        "plural": "Triggered emails",
+        "title": "Transactional email",
+        "plural": "Transactional emails",
         "description": "A transactional email that goes to a person when something happens to them: a tag is added, they send a form, another plugin reports them. It goes each time it fires for them, filled in with their own details. No marketing consent is needed, so it must not carry promotions.",
         "menu": {
-          "section": "Operations",
-          "order": 20
+          "section": "Marketing",
+          "order": 30
         },
         "stats": [
           "stat-sent",
@@ -108,8 +112,7 @@
         "detail": {
           "view": "samples",
           "summary": [
-            "subject",
-            "trigger"
+            "subject"
           ],
           "groups": [
             {
@@ -209,12 +212,12 @@
       },
       {
         "name": "listMessage",
-        "title": "Email to a list",
-        "plural": "Emails to a list",
+        "title": "Service announcement",
+        "plural": "Service announcements",
         "description": "A transactional email to people you choose, each filled in with their own details, once per person. No marketing consent is needed, so it must not carry promotions.",
         "menu": {
-          "section": "Operations",
-          "order": 21
+          "section": "Marketing",
+          "order": 31
         },
         "stats": [
           "stat-sent",
@@ -245,7 +248,9 @@
         "detail": {
           "view": "samples",
           "summary": [
-            "subject",
+            "subject"
+          ],
+          "code": [
             "audience"
           ],
           "groups": [

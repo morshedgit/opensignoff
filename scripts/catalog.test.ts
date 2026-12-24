@@ -27,7 +27,7 @@ import { catalogBundle, catalogTestKernel, type CatalogTestKernel } from "./cata
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const catalog = readCatalog();
-const NAMES = ["automations", "backup-google-drive", "backup-s3", "campaigns", "dark-look", "forms", "landing-pages", "latest-posts", "media-library", "segments", "site-hooks", "templates", "transactional-email"];
+const NAMES = ["automations", "backup-google-drive", "backup-s3", "campaigns", "dark-look", "design-kit", "forms", "landing-pages", "latest-posts", "media-library", "segments", "site-hooks", "templates", "transactional-email"];
 
 describe("the catalog folder", () => {
   test("holds the catalog's plugins, one folder each, named as their manifest", () => {
@@ -56,7 +56,7 @@ describe("the catalog folder", () => {
       for (const page of ui.pages as { components: unknown[] }[]) assert.ok(page.components.length > 0, c.name);
     }
     const pageless = catalog.filter((c) => JSON.parse(c.bundle["ui.json"]).pages.length === 0).map((c) => c.name);
-    assert.deepEqual(pageless, ["automations", "campaigns", "dark-look", "forms", "landing-pages", "segments", "site-hooks", "templates", "transactional-email"]);
+    assert.deepEqual(pageless, ["automations", "campaigns", "dark-look", "design-kit", "forms", "landing-pages", "segments", "site-hooks", "templates", "transactional-email"]);
   });
 
   test("every plugin has its own tests and a README with what it does, its permissions and what it sends or publishes", () => {
@@ -196,8 +196,8 @@ describe("the catalog on a kernel", () => {
     assert.deepEqual(r.value.catalog, { plugin: "templates", mode: "install" });
     const card = (await t.approvals()).find((a) => a.approvalId === r.value.approvalId);
     assert.equal(card.payload.kind, "plugin_install");
-    assert.match(await titleOf(r.value.approvalId), /^Install Email Templates 4\.8\.0 from the catalog$/);
-    assert.deepEqual(card.payload.catalog, { version: "4.8.0", replacesOwn: false, basedOn: null });
+    assert.match(await titleOf(r.value.approvalId), /^Install Email templates 4\.9\.0 from the catalog$/);
+    assert.deepEqual(card.payload.catalog, { version: "4.9.0", replacesOwn: false, basedOn: null });
     // Nothing is installed until a yes; a second request waits for the first.
     assert.equal((await entry("templates")).state, "available");
     assert.equal((await entry("templates")).waiting, true);
@@ -210,7 +210,7 @@ describe("the catalog on a kernel", () => {
     await t.decide(r.value.approvalId, "approve");
     const e = await entry("templates");
     assert.equal(e.state, "catalog");
-    assert.equal(e.installedVersion, "4.8.0");
+    assert.equal(e.installedVersion, "4.9.0");
     // Staff over MCP: no offer, and request_install is an Owner's.
     const s = await t.mcp(t.staff);
     const sl = await t.tool(s, "list_catalog");
@@ -224,7 +224,7 @@ describe("the catalog on a kernel", () => {
     const campaigns = await entry("campaigns");
     assert.deepEqual(
       campaigns.uses.map((u: { plugin: string; installed: boolean; required: boolean; catalog: boolean }) => [u.plugin, u.installed, u.required, u.catalog]),
-      [["templates", true, true, true], ["segments", false, true, true]],
+      [["templates", true, true, true], ["segments", false, true, true], ["design-kit", false, true, true]],
     );
     const templates = await entry("templates");
     assert.deepEqual(
@@ -290,28 +290,28 @@ describe("the catalog on a kernel", () => {
     assert.equal(r.body.mode, "upgrade");
     const card = (await t.approvals()).find((a) => a.approvalId === r.body.ticket.approvalId);
     assert.equal(card.payload.kind, "plugin_upgrade");
-    assert.match(await titleOf(r.body.ticket.approvalId), /^Switch segments 4\.2\.0 to the catalog version 4\.4\.0, replacing this workspace's own version$/);
-    assert.deepEqual(card.payload.catalog, { version: "4.4.0", replacesOwn: true, basedOn: null });
+    assert.match(await titleOf(r.body.ticket.approvalId), /^Switch segments 4\.2\.0 to the catalog version 4\.5\.0, replacing this workspace's own version$/);
+    assert.deepEqual(card.payload.catalog, { version: "4.5.0", replacesOwn: true, basedOn: null });
     assert.ok(card.payload.installed["manifest.json"].includes("Changed in this workspace."), "the card diffs against the own version");
     assert.equal((await t.decide(r.body.ticket.approvalId, "approve")).status, 200);
 
     e = await entry("segments");
     assert.equal(e.state, "catalog");
-    assert.equal(e.installedVersion, "4.4.0");
+    assert.equal(e.installedVersion, "4.5.0");
     const kept = await t.A.get(`/store/segments.segment/${thingId}`, t.owner);
     assert.equal(kept.status, 200, JSON.stringify(kept.body));
     assert.match(JSON.stringify(kept.body), /made before the switch/);
   });
 
-  test("changed in the workspace after that: your own version, based on catalog 4.4.0; a version not lower than the catalog's is refused with the reason", async () => {
-    const up = await t.k.post("/test/plugins/segments/upgrade", { bundle: changed("segments", "4.4.1") });
+  test("changed in the workspace after that: your own version, based on catalog 4.5.0; a version not lower than the catalog's is refused with the reason", async () => {
+    const up = await t.k.post("/test/plugins/segments/upgrade", { bundle: changed("segments", "4.5.1") });
     assert.equal(up.status, 202, JSON.stringify(up.body));
     await t.decide(up.body.ticket.approvalId, "approve");
     const e = await entry("segments");
     assert.equal(e.state, "own");
-    assert.equal(e.basedOn, "4.4.0");
+    assert.equal(e.basedOn, "4.5.0");
     assert.equal(e.offer, null);
-    assert.match(e.blocked, /The installed version 4\.4\.1 is not lower than the catalog's 4\.4\.0/);
+    assert.match(e.blocked, /The installed version 4\.5\.1 is not lower than the catalog's 4\.5\.0/);
     const r = await t.A.post("/catalog/segments/request", {}, t.owner);
     assert.equal(r.status, 409);
     assert.match(r.body.error.message, /not lower than the catalog's/);

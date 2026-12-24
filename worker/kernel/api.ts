@@ -21,7 +21,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
-import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kindWithLayout, readAppearance, themeSample } from "./appearance.ts";
+import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
@@ -99,7 +99,7 @@ import {
 import { parseSigV4Credential } from "./sigv4.ts";
 import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
-import { createMcpToken, listMcpGrants, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove } from "./mcp-tokens.ts";
+import { createMcpToken, listMcpGrants, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove, setMcpTokenMayBuild } from "./mcp-tokens.ts";
 import { ConsentError, consentFacts, decideConsent, endOAuthGrant } from "./mcp-oauth.ts";
 import { EmailSettingsError, getEmailSender, setEmailSender } from "./email-channel.ts";
 import { DECLARED_TEXT, listSenders, requestSender, SenderInputError, sendersFor } from "./senders.ts";
@@ -488,6 +488,7 @@ route("GET", "/plugins/:name/ui", ANY_ROLE, async (c) => {
   return c.json({
     name: page.name,
     displayName: page.displayName,
+    description: (self?.manifest as { description?: string } | undefined)?.description ?? "",
     version: page.version,
     // The manifest's scopes are an Owner's to see, as over MCP.
     ...(c.get("user").role === "owner" ? { scopes: page.scopes } : {}),
@@ -686,7 +687,7 @@ function sealedFrame(document: string, csp: string): Response {
 // run as the signed-in user with `input`, its { html } shown as the plugin
 // wrote it in a sealed frame.
 const VIEW_MAX_BYTES = 200 * 1024;
-async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false): Promise<Response> {
+async function viewFrame(c: C, pluginName: string, viewId: string, input: Record<string, unknown>, readOnly = false, approval = false): Promise<Response> {
   const inst = await pluginPage(pluginName, c.env);
   if (!inst) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   // A View may sit in a Section (issue #260) or in the components list (issue #467).
@@ -708,12 +709,14 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
       : "<p>This view could not be shown.</p>";
   // Issue #259: the active theme's --os-* variables (the app's own values
   // when none is active), so a View that uses them follows the theme.
-  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  const look = await readAppearance(c.env);
+  const theme = look.theme?.theme ?? null;
+  const kit = approval ? undefined : await kitCss(c.env, look);
   // Light or dark as the person chose in this browser (issue #280): the app
   // adds ?mode= to the frame's address; only the three known words count.
   const mode = c.req.query("mode");
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
-  return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme)}</head><body>${body}</body></html>`, viewFrameCsp(appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, publicOrigin(c.env)));
+  return sealedFrame(`<!DOCTYPE html>${root}<head><meta charset="utf-8">${frameStyle(theme, kit)}</head><body>${body}</body></html>`, viewFrameCsp(appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, publicOrigin(c.env)));
 }
 
 // A View that is one of the plugin's display slots (a kind's list.empty or
@@ -737,7 +740,7 @@ route("GET", "/experiences", ANY_ROLE, async (c) => {
   const list = await installedPlugins(c.env);
   return c.json({
     experiences: list.flatMap((p) =>
-      (p.manifest.experiences ?? []).map((e) => ({ plugin: p.name, displayName: p.displayName, id: e.id, title: e.title, mount: e.mount, ...(e.kind ? { kind: experienceKind(p.name, e.kind) } : {}) })),
+      (p.manifest.experiences ?? []).map((e) => ({ plugin: p.name, displayName: p.displayName, id: e.id, title: e.title, mount: e.mount, ...(e.menu ? { menu: e.menu } : {}), ...(e.kind ? { kind: experienceKind(p.name, e.kind) } : {}) })),
     ),
   });
 });
@@ -750,10 +753,12 @@ route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
   const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
   if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
-  const theme = (await readAppearance(c.env)).theme?.theme ?? null;
+  const look = await readAppearance(c.env);
+  const theme = look.theme?.theme ?? null;
+  const kit = await kitCss(c.env, look);
   const mode = c.req.query("mode");
   const root = mode === "light" || mode === "dark" || mode === "system" ? `<html ${MODE_ATTR}="${mode}">` : "<html>";
-  const res = await experienceResponse({ origin: appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, code: x.code, style: frameStyle(theme), root });
+  const res = await experienceResponse({ origin: appOrigin(c.env, c.req.raw) ?? new URL(c.req.url).origin, code: x.code, style: frameStyle(theme, kit), root });
   return res ?? apiError(409, "experience.script-break", "This experience's code cannot be shown.");
 });
 
@@ -868,8 +873,10 @@ route("GET", "/appearance", ANY_ROLE, async (c) => {
   return c.json({
     theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...(a.theme.theme.logo ? { logo: a.theme.theme.logo } : {}), ...(a.theme.theme.mode ? { mode: a.theme.theme.mode } : {}) } : null,
     layout: a.layout ? { plugin: a.layout.plugin, displayName: a.layout.displayName, ...a.layout.layout } : null,
+    kit: a.kit,
     themes: a.themes,
     layouts: a.layouts,
+    kits: a.kits,
   });
 });
 
@@ -877,9 +884,9 @@ route("POST", "/appearance", OWNER, async (c) => {
   const body = c.get("body");
   const slot = body.slot;
   const plugin = body.plugin;
-  if ((slot !== "theme" && slot !== "layout") || (plugin !== null && (typeof plugin !== "string" || !PLUGIN_NAME.test(plugin)))) return apiError(400, "input.invalid", 'Send { slot: "theme" | "layout", plugin: <an installed plugin> | null }.');
+  if (!SLOTS.includes(slot as Slot) || (plugin !== null && (typeof plugin !== "string" || !PLUGIN_NAME.test(plugin)))) return apiError(400, "input.invalid", 'Send { slot: "theme" | "layout" | "kit", plugin: <an installed plugin> | null }.');
   try {
-    await chooseAppearance(c.env, slot, plugin as string | null, c.get("user").id);
+    await chooseAppearance(c.env, slot as Slot, plugin as string | null, c.get("user").id);
   } catch (err) {
     if (err instanceof AppearanceError) return apiError(404, "plugin.unknown", err.message);
     throw err;
@@ -1366,8 +1373,9 @@ route("GET", "/approvals/:id/samples", ANY_ROLE, async (c) => {
   if (!a || a.scope !== SEND_SCOPE || !mayRead(c.get("user"), a) || !req?.samples) return apiError(404, "approval.unknown", "No such approval.");
   // Read-only stubs: it cannot send, ask, emit, write to the store or the
   // contacts, or reach the network. It can still write its own plugin
-  // database through ctx.sql.
-  return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true);
+  // database through ctx.sql. No design kit: its rules are another plugin's,
+  // and could hide part of what is signed off.
+  return viewFrame(c, a.plugin, req.samples, { id: req.item.id }, true, true);
 });
 
 // Issue #307: one email of a flow, its HTML exactly as the ticket froze it
@@ -1640,7 +1648,7 @@ route("POST", "/kinds/:kind/cards", ANY_ROLE, async (c) => {
     if (checked.ok) cards[id] = { nodes: checked.nodes, css: checked.css };
     else refused[id] = checked.problems.slice(0, 3).map((p) => `${p.where}: ${p.message}`).join(" ");
   }
-  return c.json({ build: kind.build, cards, refused });
+  return c.json({ build: kind.build, kit: await kitCss(c.env, await readAppearance(c.env)), cards, refused });
 });
 
 route("GET", "/store/:kind", ANY_ROLE, async (c) => {
@@ -2120,6 +2128,12 @@ route("POST", "/mcp/grants/:id/revoke", ANY_ROLE, async (c) => {
 // holding the token may decide approvals its user's role may decide.
 route("POST", "/mcp/tokens/:id/approve-switch", OWNER, async (c) => {
   const r = await setMcpTokenMayApprove(c.env, c.req.param("id")!, c.get("body"));
+  return r.ok ? c.json({ info: r.info }) : apiError(r.status, r.code, r.message);
+});
+
+// Daily work only, or building too: { mayBuild: boolean }.
+route("POST", "/mcp/tokens/:id/build-switch", OWNER, async (c) => {
+  const r = await setMcpTokenMayBuild(c.env, c.req.param("id")!, c.get("body"));
   return r.ok ? c.json({ info: r.info }) : apiError(r.status, r.code, r.message);
 });
 

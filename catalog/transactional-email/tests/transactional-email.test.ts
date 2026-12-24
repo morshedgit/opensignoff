@@ -525,7 +525,7 @@ describe("transactional-email: values from the event, through a website hook", (
     });
     await approveItem("askMessage", pages);
     const sam = `sam${n}@example.com`;
-    const link = `https://example.com/redesign/sam-${n}`;
+    const link = `https://example.com/orders/${n}`;
     const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path: "/link-ready", body: { email: sam, name: "Sam Example", download_url: link, order: "example.net/login x" } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.status, 200, JSON.stringify(r.body));

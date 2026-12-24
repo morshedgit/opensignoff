@@ -191,7 +191,7 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
 
   test("the Owner creates an MCP token, sees it once, and a real MCP client can use it", async () => {
     let page = await owner.open("#/tokens");
-    assert.match(textContent(page), /No tokens yet/);
+    assert.match(textContent(page), /No app is connected yet/);
     const select = byId(page, "f-new-token-userId");
     // Defaults to the signed-in Owner; the Staff user can be chosen too.
     assert.equal(findAll(select, (e) => e.tag === "option").length, 2);
@@ -202,7 +202,7 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     mcpToken = textContent(byId(page, "new-token"));
     assert.match(mcpToken, /^osmcp_/);
     assert.match(textContent(byId(page, "shown-token")), /https:\/\/workspace\.example\.test\/mcp/);
-    assert.match(textContent(byId(page, "tokens")), /Claude.*Olu Owner.*Never.*Active/);
+    assert.match(textContent(byId(page, "tokens")), /Claude.*Olu Owner.*never used/);
 
     const client = new Client({ name: "opensignoff-first-run-test", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${mcpToken}` } } }));
@@ -217,7 +217,7 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     page = await owner.open("#/tokens");
     assert.ok(!hasId(page, "shown-token"));
     assert.doesNotMatch(everything(page), /osmcp_/);
-    assert.doesNotMatch(textContent(byId(page, "tokens")), /Never/, "last used is recorded");
+    assert.doesNotMatch(textContent(byId(page, "tokens")), /never used/, "last used is recorded");
   });
 
   test("revoking asks once more, then the token is refused at /mcp", async () => {
@@ -233,8 +233,8 @@ describe("first run through the shell, against the real kernel (issue #29)", () 
     page = await owner.current();
     await byId(page, `revoke-now-${tokenId}`).on.click!();
     page = await owner.current();
-    assert.match(textContent(page), /Token "Claude" is revoked/);
-    assert.match(textContent(byId(page, `token-${tokenId}`)), /Revoked/);
+    assert.match(textContent(page), /"Claude" is disconnected/);
+    assert.match(textContent(byId(page, `token-${tokenId}`)), /disconnected/);
     const r = await k.request("POST", "/mcp", { headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${mcpToken}` }, body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } });
     assert.equal(r.status, 401);
   });

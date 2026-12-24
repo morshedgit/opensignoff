@@ -1298,8 +1298,8 @@ describe("content frames, and the Business and Sending settings", () => {
     const open = () => shell.render(parseHash("#/settings/business"));
     const value = (v: VNode, name: string) => findAll(v, (e) => e.tag === "input" && e.attrs.name === name)[0].attrs.value;
     let view = await open();
-    assert.match(textContent(byId(view, "email-channel")), /^Email channel: not connected, so no email can be sent yet\./);
-    assert.match(textContent(byId(view, "email-sender-missing")), /No sender address is set yet\./);
+    assert.match(textContent(byId(view, "email-channel")), /^Email is not connected, so nothing can be sent yet\./);
+    assert.match(textContent(byId(view, "email-sender-missing")), /Not set yet, so no email is sent\./);
 
     // Without a from address nothing is asked of the kernel, and what was typed is kept.
     await byId(view, "form-email-sender").on.submit!({ fromAddress: "  ", fromName: "Example Studio", replyTo: "" });
@@ -1330,9 +1330,9 @@ describe("content frames, and the Business and Sending settings", () => {
 
     // What carries email, in plain words.
     kernel.emailCarrier = "cloudflare-email";
-    assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: connected\. Emails go out through Cloudflare Email Service/);
+    assert.match(textContent(byId(await open(), "email-channel")), /^Email is connected\./);
     kernel.emailCarrier = "test-email";
-    assert.match(textContent(byId(await open(), "email-channel")), /^Email channel: a test channel\./);
+    assert.match(textContent(byId(await open(), "email-channel")), /^Test mode: emails are recorded and none is really sent\./);
 
     // Another role reads the sender and the channel, with no form.
     const m = await pageSetup("marketer");
@@ -1343,7 +1343,7 @@ describe("content frames, and the Business and Sending settings", () => {
     mv = await m.shell.render(parseHash("#/settings/business"));
     assert.equal(findAll(mv, (e) => e.tag === "form").length, 0);
     assert.equal(textContent(byId(mv, "email-sender-values")), "From addresshello@example.comFrom name(none)Replies go to(the from address)");
-    assert.match(textContent(byId(mv, "email-channel")), /^Email channel: connected\./);
+    assert.match(textContent(byId(mv, "email-channel")), /^Email is connected\./);
     assert.match(textContent(byId(mv, "email-sender")), /Only an Owner can change these\./);
   });
 
@@ -1351,8 +1351,9 @@ describe("content frames, and the Business and Sending settings", () => {
   test("the sending limits screen saves for an Owner and lists the changes; other roles read the limits only", async () => {
     const { kernel, shell } = await pageSetup();
     let view = await shell.render(parseHash("#/settings/sending"));
-    assert.match(textContent(byId(view, "sent-today")), /Messages sent today \(UTC\): 12 of 1,000\./);
-    assert.match(textContent(byId(view, "sending-changes")), /No changes yet; the defaults apply\./);
+    assert.match(textContent(byId(view, "sent-today")), /Sent today: 12 of 1,000\./);
+    assert.match(textContent(byId(view, "sending-changes")), /Nobody has changed anything yet\./);
+    assert.equal(byId(view, "sending-more").attrs.open, undefined, "the rest is folded");
     await byId(view, "form-sending").on.submit!({ dailyMessages: "0", pendingPerPlugin: "50", sendRecipients: "2000" });
     view = await shell.render(parseHash("#/settings/sending"));
     assert.match(textContent(view), /Messages per day must be a whole number of at least 1\./);
@@ -1400,7 +1401,7 @@ describe("content frames, and the Business and Sending settings", () => {
       const m = await pageSetup(role);
       const mv = await m.shell.render(parseHash("#/settings/sending"));
       assert.equal(findAll(mv, (e) => e.tag === "form" && e.attrs.id === "form-sending").length, 0, role);
-      assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Waiting send requests per plugin.*50.*Recipients per email send.*2,000/s);
+      assert.match(textContent(byId(mv, "sending-limits")), /Messages per day.*1,000.*Recipients per email send.*2,000.*Waiting send requests per plugin.*50/s);
       assert.equal(textContent(byId(mv, "limit-perPersonDaily")), "20", role);
       assert.equal(textContent(byId(mv, "track-opens")), "On", role);
       assert.equal(textContent(byId(mv, "track-transactional")), "Off", role);
@@ -1466,80 +1467,47 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
   const alert = (n: VNode) => textContent(findAll(n, (e) => e.attrs.role === "alert")[0] ?? h("p", {}, "(no error is shown)"));
   const buttons = (n: VNode) => byTag(n, "button").map(textContent);
   const refused = (code: string) => (err: unknown) => err instanceof KernelApiError && err.status === 403 && err.code === code;
-  // The Contacts screen's tabs as [address, label], and the address of the open one.
-  const tabs = (n: VNode) => byTag(byId(n, "contacts-tabs"), "a").map((a) => [a.attrs.href, textContent(a)]);
-  const openTab = (n: VNode) => byTag(byId(n, "contacts-tabs"), "a").filter((a) => a.attrs["aria-current"] === "page" && a.attrs.class === "tab active").map((a) => a.attrs.href);
-  const OWNER_TABS = [
-    ["#/contacts", "People"],
-    ["#/contacts/deletions", "Deletions on request"],
-    ["#/contacts/do-not-contact", "Do-not-contact"],
-    ["#/contacts/suppressions", "Suppression list"],
-  ];
-
-  test("the routes: each tab of Contacts and a contact's page by its id, all under Contacts in the menu", async () => {
+  test("the routes: Contacts, Suppressed (its old addresses too) and a contact's page by its id, all under Contacts in the menu", async () => {
     const uuid = "0b7d6f1e-1c2a-4f3b-9d4e-5a6b7c8d9e0f";
     assert.deepEqual(parseHash(`#/contacts/${uuid}`), { kind: "contact", id: uuid });
     assert.deepEqual(parseHash("#/contacts/demo-contact-1"), { kind: "contact", id: "demo-contact-1" });
     assert.deepEqual(parseHash("#/contacts"), { kind: "contacts", tab: "people" });
-    for (const tab of ["deletions", "do-not-contact", "suppressions"]) assert.deepEqual(parseHash(`#/contacts/${tab}`), { kind: "contacts", tab });
+    for (const old of ["suppressed", "deletions", "do-not-contact", "suppressions"]) assert.deepEqual(parseHash(`#/contacts/${old}`), { kind: "contacts", tab: "suppressed" });
     // People is "#/contacts" itself: the word is read as a contact's id.
     assert.deepEqual(parseHash("#/contacts/people"), { kind: "contact", id: "people" });
     for (const hash of ["#/contacts/a_b", "#/contacts/a/b", "#/contacts/suppressions/x", "#/contacts/deletions/x", `#/contacts/${"a".repeat(65)}`]) assert.equal(parseHash(hash).kind, "not-found", hash);
     const { kernel, page } = await as();
     kernel.contacts.push(pat());
     for (const hash of ["#/contacts", "#/contacts/c-1", "#/contacts/deletions", "#/contacts/do-not-contact", "#/contacts/suppressions"]) {
+      const at = hash.split("/").length === 3 && hash !== "#/contacts/c-1" ? "#/contacts/suppressed" : "#/contacts";
       const view = await page(hash);
-      assert.equal(findAll(byId(view, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), "#/contacts", hash);
+      assert.equal(findAll(byId(view, "sidebar"), (e) => e.attrs["aria-current"] === "page").map((a) => a.attrs.href).join(), at, hash);
       // Issue #280: the top bar's breadcrumb starts at Contacts.
       assert.equal(textContent(byTag(byId(view, "crumbs"), "li")[0]), "Contacts", hash);
     }
   });
 
-  test("the tabs: an Owner gets four, each with its own address and the open one marked; a Marketer and Staff get People", async () => {
+  test("Suppressed is one screen with its own entry: an Owner sees all three parts; a Marketer and Staff read who can, and the kernel is not asked", async () => {
     const { kernel, page } = await as("owner");
     kernel.contacts.push(pat());
-    for (const [hash, part] of [
-      ["#/contacts", "contacts-people"],
-      ["#/contacts/deletions", "contacts-deletions"],
-      ["#/contacts/do-not-contact", "contacts-do-not-contact"],
-      ["#/contacts/suppressions", "suppressions"],
-    ]) {
-      const view = await page(hash);
-      assert.equal(textContent(byTag(byId(view, "contacts"), "h1")[0]), "Contacts", hash);
-      assert.deepEqual(tabs(view), OWNER_TABS, hash);
-      assert.deepEqual(openTab(view), [hash], hash);
-      // Only the open tab's part is on the page.
-      assert.deepEqual(["contacts-people", "contacts-deletions", "contacts-do-not-contact", "suppressions"].filter((id) => has(view, id)), [part], hash);
-      assert.ok(!has(view, "suppressions-link"), "the tab replaces the button");
-    }
-    // People holds the list; the other tabs do not ask for it.
     assert.ok(has(await page("#/contacts"), "contacts-table"));
     kernel.requests.length = 0;
-    for (const hash of ["#/contacts/deletions", "#/contacts/do-not-contact", "#/contacts/suppressions"]) assert.ok(!has(await page(hash), "contacts-table"), hash);
-    assert.ok(!kernel.requests.some((r) => r.includes("/api/contacts")), JSON.stringify(kernel.requests));
-
+    const view = await page("#/contacts/suppressed");
+    assert.equal(textContent(byTag(byId(view, "contacts"), "h1")[0]), "Suppressed");
+    assert.ok(["contacts-do-not-contact", "suppressions", "contacts-deletions"].every((id) => has(view, id)));
+    assert.ok(!has(view, "contacts-table") && !kernel.requests.some((r) => r.includes("/api/contacts")), JSON.stringify(kernel.requests));
     for (const role of ["marketer", "staff"] as const) {
       const other = await as(role);
       other.kernel.contacts.push(pat());
       other.kernel.suppressions.push(complaint());
       const people = await other.page("#/contacts");
-      assert.deepEqual(tabs(people), [["#/contacts", "People"]], role);
-      assert.deepEqual(openTab(people), ["#/contacts"], role);
       assert.ok(has(people, "contact-c-1"), role);
-      // At an Owner's tab: who can, nothing of the list, and the kernel is not asked.
+      assert.ok(!findAll(byId(people, "sidebar"), (e) => e.attrs.href === "#/contacts/suppressed").length, role);
       other.kernel.requests.length = 0;
-      for (const [hash, part, says] of [
-        ["#/contacts/deletions", "contacts-deletions", "Only an Owner can delete a contact on request and see the deletions."],
-        ["#/contacts/do-not-contact", "contacts-do-not-contact", "Only an Owner can check the do-not-contact list. A contact's own page says whether its address is on the list."],
-        ["#/contacts/suppressions", "suppressions", "Only an Owner can see the suppression list, because it holds addresses. A contact's own page says whether its address is on the list."],
-      ]) {
-        const view = await other.page(hash);
-        assert.equal(textContent(byId(view, part)), says, `${role} ${hash}`);
-        assert.deepEqual(tabs(view), [["#/contacts", "People"]], `${role} ${hash}`);
-        assert.deepEqual(openTab(view), [], `${role} ${hash}`);
-        assert.equal(byTag(byId(view, "contacts"), "form").length + byTag(byId(view, "contacts"), "button").length, 0, `${role} ${hash}`);
-        assert.ok(!textContent(view).includes("pat@example.com"), `${role} ${hash}`);
-      }
+      const theirs = await other.page("#/contacts/suppressed");
+      assert.match(textContent(byId(theirs, "contacts")), /Only an Owner can see this list, because it holds addresses\. A contact's own page says whether its address is on it\.$/, role);
+      assert.equal(byTag(byId(theirs, "contacts"), "form").length + byTag(byId(theirs, "contacts"), "button").length, 0, role);
+      assert.ok(!textContent(theirs).includes("pat@example.com"), role);
       assert.ok(!other.kernel.requests.some((r) => /\/api\/(contact-deletions|do-not-contact|suppressions|contacts)/.test(r)), JSON.stringify(other.kernel.requests));
     }
   });
@@ -1886,7 +1854,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     // Nothing was deleted yet: the tab says where a deletion is made.
     let log = await page("#/contacts/deletions");
     const empty = byId(log, "contact-deletions-empty");
-    assert.equal(textContent(empty), "No contact has been deletedWhen a person asks you to delete what you hold about them, open them under People and choose Delete on request. Plugins are told and must confirm.Go to People");
+    assert.equal(textContent(empty), "No contact has been deletedWhen a person asks you to delete what you hold about them, open their contact and choose Delete on request. Plugins are told and must confirm.Go to Contacts");
     assert.deepEqual(byTag(empty, "a").map((a) => [a.attrs.href, a.attrs.class]), [["#/contacts", "button"]]);
     assert.ok(!has(log, "contact-deletions-table"));
 
@@ -1918,8 +1886,8 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.ok(kernel.doNotContact.has("pat@example.com"));
     // The same address now says what happened, with nothing about the person, and leads to the log.
     view = await open();
-    assert.equal(textContent(byId(view, "contact")), "Contact deletedThe contact was deleted. 2 plugins were asked to delete what they keep; Deletions on request shows who confirmed.Open Deletions on request");
-    assert.equal(byId(view, "contact-deleted-log").attrs.href, "#/contacts/deletions");
+    assert.equal(textContent(byId(view, "contact")), "Contact deletedThe contact was deleted. 2 plugins were asked to delete what they keep; Suppressed shows who confirmed.Open Suppressed");
+    assert.equal(byId(view, "contact-deleted-log").attrs.href, "#/contacts/suppressed");
     assert.ok(!has(view, "contact-delete-card") && !has(view, "contact-details"));
     log = await page("#/contacts/deletions");
     assert.ok(!has(log, "contact-deletions-empty"));
@@ -1927,7 +1895,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     assert.match(d, /2 history entries, 1 consent records, 1 waiting sign-offs withdrawn/);
     assert.match(d, /keeper confirmed/);
     assert.match(d, /event-checkin did not confirm: it was not told/);
-    assert.match(textContent(byId(log, "contacts-deletions")), /^When a person asks you to delete what you hold about them, open them under People and choose Delete on request\. No personal detail is kept here\./);
+    assert.match(textContent(byId(log, "contacts-deletions")), /^When a person asks you to delete what you hold about them, open their contact and choose Delete on request\. No personal detail is kept here\./);
     assert.ok(!textContent(log).includes("pat@example.com") && !textContent(log).includes("Pat Example"));
     // Opened again later, the address has no contact.
     assert.equal(alert(await open()), "Could not load the contact.No such contact.");
@@ -1965,10 +1933,9 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     const open = () => page("#/contacts/do-not-contact");
     let view = await open();
     const card = byId(view, "do-not-contact");
-    assert.equal(textContent(card), "Do-not-contact listHolds only fingerprints, so type an address to see whether it is on the list.Email addressCheck");
+    assert.equal(textContent(card), "Check an addressWe keep only a fingerprint of people deleted on request, so type an address to see whether it is blocked.Email addressCheck");
     assert.equal(byId(card, "f-dnc-address").attrs.placeholder, "name@example.com");
     assert.equal(textContent(byId(view, "dnc-about")), "An address goes on this list when its contact is deleted on request, and never gets marketing while it is listed. Removing it does not give consent: the person has to opt in again.");
-    assert.match(textContent(view), /RemovalsNo address has been removed from the list\./);
     assert.equal(findAll(view, (e) => e.attrs.id === "dnc-remove").length, 0, "nothing to remove before an address is checked");
 
     await byId(view, "form-dnc-check").on.submit!({ address: "fine@example.com" });
@@ -2026,8 +1993,6 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       const { kernel, sent, page } = await as(role);
       let view = await page("#/contacts");
       assert.ok(!has(view, "form-contact-add"), "the form is closed until it is asked for");
-      // The other tabs hold what only an Owner may see.
-      assert.deepEqual(tabs(view), role === "owner" ? OWNER_TABS : [["#/contacts", "People"]], role);
       await byId(view, "contact-add").on.click!();
       view = await page("#/contacts");
       assert.match(textContent(byId(view, "form-contact-add")), /A contact needs an email or a phone\. Adding one sends nothing and records no consent: you record what the person said on the contact's page\. If a contact with this email or phone is already here, nothing is added or changed, and you are shown that contact\./);
@@ -2152,7 +2117,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
 
     view = await page("#/contacts/c-2");
     const listed = byId(view, "consent-email");
-    assert.match(textContent(listed), /^EmailOn the do-not-contact listThis email address belonged to a contact who was deleted on request, so no marketing email goes to it while it is on the do-not-contact list\. An Owner can take it off that list on the Do-not-contact tab of Contacts; that gives no consent by itself\./);
+    assert.match(textContent(listed), /^EmailOn the do-not-contact listThis email address belonged to a contact who was deleted on request, so no marketing email goes to it while it is on the do-not-contact list\. An Owner can take it off that list under Contacts, Suppressed; that gives no consent by itself\./);
     assert.deepEqual(buttons(listed), [], "nothing is recorded for an address on the do-not-contact list");
     // No email address: nothing to agree to yet; a stop can still be recorded.
     view = await page("#/contacts/c-3");
@@ -2598,9 +2563,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     const cards = (n: VNode) => findAll(n, (e) => e.attrs.class === "card" && (e.attrs.id ?? "").startsWith("suppression-"));
     let view = await open();
     // What the list holds, and what it does not: an unsubscribe by the link is a stop on the contact.
-    assert.equal(textContent(byId(view, "suppressions-holds")), "The addresses a provider reported: a permanent bounce or a spam complaint. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all.");
-    assert.equal(textContent(byId(view, "suppressions-not-unsubscribes")), "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again.");
-    assert.equal(textContent(byId(view, "suppressions-no-consent")), "Removing an entry gives no consent by itself: marketing goes to that person only if they agreed.");
+    assert.equal(textContent(byId(view, "suppressions-holds")), "After a permanent bounce an address gets nothing at all. Someone who unsubscribed is not listed here: their contact shows it.");
     assert.equal(byTag(byId(view, "suppressions"), "table").length, 0, "blocks, not a table: nothing scrolls sideways on a phone");
     assert.deepEqual(cards(view).map((c) => c.attrs.id), ["suppression-s-1", "suppression-s-2", "suppression-s-3"], "the newest first");
     const first = byId(view, "suppression-s-1");
@@ -2631,7 +2594,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
     await byId(asked, "suppression-remove-now-s-1").on.click!();
     view = await open();
     assert.equal(alert(view), "Could not remove the entry.No such entry on the suppression list.");
-    assert.equal(textContent(byId(view, "suppressions-empty")), "No address is on the suppression list.");
+    assert.equal(textContent(byId(view, "suppressions-empty")), "No address has bounced or complained.");
   });
 
   test("the suppression tab searches by address and lists the removals, never an address (issue #224)", async () => {
@@ -2679,7 +2642,7 @@ describe("contacts in the app: the tabs, add, a contact's page, consent, deletio
       const { kernel, client, page } = await as(role);
       kernel.suppressions.push(complaint());
       const view = await page("#/contacts/suppressions");
-      assert.match(textContent(byId(view, "suppressions")), /Only an Owner can see the suppression list, because it holds addresses\./);
+      assert.match(textContent(byId(view, "contacts")), /Only an Owner can see this list, because it holds addresses\./);
       assert.ok(!textContent(view).includes("pat@example.com"));
       assert.ok(!kernel.requests.some((r) => r.includes("/api/suppressions")), "the list is not asked for");
       await assert.rejects(client.listSuppressions(), refused("auth.forbidden"));
@@ -2849,12 +2812,12 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.equal(byId(view, "catalog-list").tag, "ul");
     assert.match(textContent(byId(view, "catalog-greeter")), /Greeter.*greeter.*version 1\.1\.0/);
     assert.match(textContent(byId(view, "catalog-scopes-greeter")), /Keep its own things in your store.*Email your contacts \(with your approval\) \(each use waits for your sign-off\)/);
-    assert.equal(textContent(byId(view, "catalog-state-greeter")), "Not installed");
+    assert.equal(findAll(view, (e) => e.attrs.id === "catalog-state-greeter").length, 0, "Install says it");
     assert.equal(textContent(byId(view, "catalog-request-greeter")), "Install");
     assert.equal(textContent(byId(view, "catalog-state-tidy")), "Update available");
     assert.equal(textContent(byId(view, "catalog-request-tidy")), "Update to 1.1.0");
-    assert.equal(textContent(byId(view, "catalog-state-tally")), "Your own version, based on catalog 1.0.0");
-    assert.match(textContent(byId(view, "catalog-detail-tally")), /no longer follows the catalog.*replaces this workspace's own changes/);
+    assert.equal(textContent(byId(view, "catalog-state-tally")), "Your own version");
+    assert.match(textContent(byId(view, "catalog-detail-tally")), /based on catalog 1\.0\.0.*no longer follows the catalog.*replaces this workspace's own changes/);
     assert.equal(textContent(byId(view, "catalog-request-tally")), "Switch to the catalog version");
     // The request makes a ticket; the screen says it waits for sign-off.
     const home = (shell as unknown as { "#plugins"?: unknown }) && null;
@@ -2866,12 +2829,12 @@ describe("uninstall and kept data (issue #166)", () => {
     view = await shell.render(parseHash("#/catalog"));
     assert.match(textContent(view), /The install of greeter waits for sign-off in the approval inbox/);
     // Issue #444: the waiting row links to its own ticket, not the inbox.
-    const waitLink = byTag(byId(view, "catalog-greeter"), "a").find((a) => /Waiting for sign-off/.test(textContent(a)));
+    const waitLink = byTag(byId(view, "catalog-greeter"), "a").find((a) => /Waiting for your approval/.test(textContent(a)));
     assert.equal(waitLink?.attrs.href, "#/approvals/t/appr_catalog_greeter");
     // Not an Owner: the list without any request button.
     const staffKernel = await createFakeKernel({ seed: false, role: "staff" });
     const sv = await new Shell(httpClient("http://kernel.test/api", staffKernel.fetch), () => {}).render(parseHash("#/catalog"));
-    assert.equal(textContent(byId(sv, "catalog-state-tally")), "Your own version, based on catalog 1.0.0");
+    assert.equal(textContent(byId(sv, "catalog-state-tally")), "Your own version");
     assert.equal(findAll(sv, (e) => (e.attrs.id ?? "").startsWith("catalog-request-")).length, 0);
     // The menu links Installed to the catalog; the screen has no tabs.
     const installed = await shell.render(parseHash("#/plugins"));
@@ -2962,10 +2925,8 @@ describe("uninstall and kept data (issue #166)", () => {
     const shell = new Shell(client, () => {});
     const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
     let view = await shell.render(parseHash("#/plugins/drive"));
-    assert.equal(byId(view, "plugin-keys"), undefined, "loaded only once the panel is open");
-    byId(view, "plugin-about").on.toggle!(true);
-    view = await shell.render(parseHash("#/plugins/drive"));
-    assert.match(textContent(byId(view, "form-key-drive-google")), /An OAuth 2\.0 client[\s\S]*https:\/\/oauth2\.googleapis\.com\/token/);
+    assert.ok(byId(view, "plugin-keys"), "a key is something to set up, so it is not folded");
+    assert.match(textContent(byId(view, "form-key-drive-google")), /an OAuth 2\.0 client[\s\S]*https:\/\/oauth2\.googleapis\.com\/token/);
     assert.equal(textContent(byId(view, "key-state-google")), "not connected");
     assert.ok(byId(view, "f-key-google-refreshToken"));
     assert.equal(byId(view, "f-key-google-secret"), undefined);
@@ -3012,7 +2973,7 @@ describe("uninstall and kept data (issue #166)", () => {
     assert.equal(img.attrs.src, "/api/plugins/iconic/icon?v=1.0.0");
     assert.equal(img.attrs.class, "plugin-icon tile");
     assert.equal(findAll(view, (e) => e.tag === "svg").length, 0);
-    assert.match(textContent(iconic), /^Iconic tool1\.0\.0$/);
+    assert.match(textContent(iconic), /^Iconic tool$/);
     const res = await kernel.fetch(new Request(`http://kernel.test${img.attrs.src}`));
     assert.equal(res.headers.get("content-type"), "image/svg+xml");
     assert.equal(await res.text(), ICON_SVG);
@@ -3122,12 +3083,12 @@ describe("sidebar and Home (issue #154)", () => {
     const owner = await new Shell(clientFor("owner"), () => {}).render(parseHash("#/"));
     const bar = byId(owner, "sidebar");
     assert.deepEqual(links(bar).filter((l) => l !== "#/"), [
-      "#/contacts", "#/media", "#/approvals", "#/activity", "#/store/event-checkin.session",
+      "#/approvals", "#/contacts", "#/contacts/suppressed", "#/media", "#/store/event-checkin.session",
       "#/plugins", "#/catalog",
       "#/settings/business", "#/settings/sending", "#/settings/appearance", "#/team", "#/settings/signin", "#/tokens", "#/settings/backups",
       "#/profile",
     ]);
-    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Contacts", "Media", "Approvals", "Activity"]);
+    assert.deepEqual(findAll(bar, (e) => e.attrs.class === "lab").map(textContent), ["Home", "Approvals", "Media"]);
     // Issue #454: Plugins and Settings are areas, their pages entries in them.
     assert.deepEqual(["plugins", "settings"].map((k) => textContent(byId(bar, `area-${k}`))), ["Plugins", "Settings"]);
     const ownerTeam = byId(await new Shell(clientFor("owner"), () => {}).render(parseHash("#/team")), "sidebar");
@@ -3189,9 +3150,10 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(byId(page, "backup-destination-now")), /<b>backups<\/b>/, "the folder name is text");
     // Include files: on by default, said plainly, and sent with the schedule.
     assert.ok("checked" in byId(page, "f-backup-files").attrs, "on by default");
-    assert.match(textContent(byId(page, "backup-schedule")), /Include filesFiles \(images, PDFs\) take the most space\. Turn this off to back up only your data\./);
-    await byId(page, "form-backup-schedule").on.submit!({ enabled: true, includeFiles: false, frequency: "weekly", day: "1", time: "03:00", timeZone: "UTC", keepDaily: "7", keepWeekly: "4", keepMonthly: "12", keepYearly: "3" });
+    assert.match(textContent(byId(page, "backup-schedule")), /Every Monday at 03:00 \(UTC\).*Include filesImages and PDFs\. They take the most space\./);
+    await byId(page, "form-backup-schedule").on.submit!({ enabled: true, includeFiles: false, frequency: "weekly", weekday: "2", monthday: "9", time: "03:00", timeZone: "UTC", keepDaily: "7", keepWeekly: "4", keepMonthly: "12", keepYearly: "3" });
     assert.equal(saved.at(-1)?.includeFiles, false);
+    assert.equal(saved.at(-1)?.day, 2, "the day of the week, as it goes weekly");
     page = await shell.render(parseHash("#/settings/backups"));
     // The key comes back once and is shown on this visit.
     const made = byId(page, "form-backup-key").on.submit!({});
@@ -3267,7 +3229,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(textContent(refused), "The restore over this workspace did not start, and nothing was removed: the dry run <b>aged</b>. Run a dry run of the backup again, then restore it.");
     assert.equal(findAll(refused, (e) => e.tag === "b").length, 0, "the reason is text, never markup");
     assert.doesNotMatch(JSON.stringify(page), /BACKUP_BUCKET|R2 bucket/, "plain words, no binding names");
-    assert.match(textContent(page), /Whoever deploys opensignoff can add its own backup storage/);
+    assert.match(textContent(page), /Nothing can keep backups yet\. Install a backup plugin from the Catalog/);
     await byId(page, "form-backup-stop-r1").on.submit!({});
     assert.deepEqual(stopped, ["r1"]);
     page = await shell.render(parseHash("#/settings/backups"));
@@ -3589,7 +3551,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(group.attrs["aria-label"], "Plugin settings");
     assert.deepEqual(links(group), ["#/settings/plugin/audiences/setup"]);
     const groupLabel = (li: VElement) => textContent(findAll(li, (e) => e.attrs.class === "navlabel")[0]);
-    assert.deepEqual(byTag(area, "li").map((li) => (li.attrs.class === "group" ? `[${groupLabel(li)}]` : label(li))), ["Business", "Sending limits", "Appearance", "Team", "Sign-in", "MCP tokens", "Backups", "[Plugin settings]", "Audiences"]);
+    assert.deepEqual(byTag(area, "li").map((li) => (li.attrs.class === "group" ? `[${groupLabel(li)}]` : label(li))), ["Business", "Sending limits", "Appearance", "Team", "Sign-in", "AI apps", "Backups", "[Plugin settings]", "Audiences"]);
     const mine = findAll(area, (e) => e.attrs["aria-current"] === "page")[0];
     assert.match(textContent(mine), /Audiences$/);
     assert.equal(mine.attrs.title, "From the plugin Audiences (audiences)");
@@ -3744,7 +3706,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.match(textContent(byId(home, "home-card-event-checkin-booked")), /<i>Booked<\/i> today7/);
     const screen = await new PluginView({ client: {} as never, plugin: { name: "event-checkin", displayName: "Studio", version: "1", ui: listed }, onChange() {}, format: FORMAT }).render(undefined, { role: "staff" });
     assert.doesNotMatch(textContent(screen), /Booked/);
-    assert.match(textContent(screen), /This plugin has no pages\./);
+    assert.match(textContent(screen), /This plugin has nothing to set up\./);
   });
 
   test("a card whose result has a note shows it under the figure, as text with hidden characters shown (issue #433)", async () => {
@@ -4000,9 +3962,9 @@ describe("shell plumbing", () => {
     assert.match(token, /^osmcp_/);
     // Issue #221: a date in a table is one `time` element, which the
     // stylesheet keeps on a single line; a token never used has no date.
-    const row = findAll(byId(page, "tokens"), (e) => e.tag === "tr" && (e.attrs.id ?? "").startsWith("token-"))[0];
+    const row = findAll(byId(page, "tokens"), (e) => e.tag === "li" && (e.attrs.id ?? "").startsWith("token-"))[0];
     assert.equal(byTag(row, "time").length, 1);
-    assert.match(textContent(row), /Never.*Active/);
+    assert.match(textContent(row), /never used/);
     await shell.render(parseHash("#/"));
     assert.ok(!JSON.stringify(await shell.render(parseHash("#/tokens"))).includes(token));
 
@@ -4023,13 +3985,16 @@ describe("shell plumbing", () => {
     await byId(page, "form-new-token").on.submit!({ userId: "user_owner", label: "Plain" });
     await byId(await shell.render(parseHash("#/tokens")), "form-new-token").on.submit!({ userId: "user_owner", label: "Trusted", mayApprove: true });
     page = await shell.render(parseHash("#/tokens"));
-    const rows = findAll(byId(page, "tokens"), (e) => e.tag === "tr" && (e.attrs.id ?? "").startsWith("token-"));
-    assert.match(textContent(rows[0]), /Plain.*Active\s*No Turn on/);
-    assert.match(textContent(rows[1]), /Trusted.*Active\s*Yes Turn off/);
+    const rows = findAll(byId(page, "tokens"), (e) => e.tag === "li" && (e.attrs.id ?? "").startsWith("token-"));
+    assert.match(textContent(rows[0]), /Plain.*Daily work, and building plugins\..*Let it approve for me/);
+    assert.match(textContent(rows[1]), /Trusted.*It may approve for you\..*Stop it approving/);
     const id = rows[0].attrs.id!.slice("token-".length);
+    await byId(page, `build-switch-${id}`).on.click!();
+    page = await shell.render(parseHash("#/tokens"));
+    assert.match(textContent(byId(page, `token-${id}`)), /Daily work only\..*Allow building/);
     await byId(page, `approve-switch-${id}`).on.click!();
     page = await shell.render(parseHash("#/tokens"));
-    assert.match(textContent(byId(page, `token-${id}`)), /Yes Turn off/);
+    assert.match(textContent(byId(page, `token-${id}`)), /It may approve for you\..*Stop it approving/);
   });
 
   // Issue #214.
@@ -4483,11 +4448,11 @@ describe("activity: every tap answers at once, background work has a status (iss
     assert.match(textContent(await shell.render(parseHash("#/activity"))), /Nothing is running/);
   });
 
-  test("Activity is in the menu for every role, and a shell whose client cannot read it still renders", async () => {
+  test("Activity is Home's second tab for every role, and a shell whose client cannot read it still renders", async () => {
     for (const role of ["owner", "marketer", "staff"] as const) {
       const kernel = await createFakeKernel({ seed: false, role });
-      const bar = byId(await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT).render(parseHash("#/")), "sidebar");
-      assert.ok(findAll(bar, (e) => e.tag === "a").some((a) => a.attrs.href === "#/activity"), role);
+      const tabs = byId(await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT).render(parseHash("#/")), "home-tabs");
+      assert.ok(findAll(tabs, (e) => e.tag === "a").some((a) => a.attrs.href === "#/activity"), role);
     }
     const base = httpClient("http://kernel.test/api", (await createFakeKernel({ seed: false })).fetch);
     const broken: KernelClient = { ...base, activitySummary: async () => Promise.reject(new Error("down")) };
@@ -5345,7 +5310,7 @@ describe("the Plugins and Settings areas", () => {
       entries: byTag(list, "li").map((li) => (li.attrs.class === "group" ? `[${textContent(findAll(li, (e) => e.attrs.class === "navlabel")[0])}]` : `${textContent(findAll(li, (e) => e.attrs.class === "lab")[0] ?? li)} ${byTag(li, "a")[0].attrs.href}`)),
     };
   };
-  const SETTINGS_OWNER = ["Business #/settings/business", "Sending limits #/settings/sending", "Appearance #/settings/appearance", "Team #/team", "Sign-in #/settings/signin", "MCP tokens #/tokens", "Backups #/settings/backups"];
+  const SETTINGS_OWNER = ["Business #/settings/business", "Sending limits #/settings/sending", "Appearance #/settings/appearance", "Team #/team", "Sign-in #/settings/signin", "AI apps #/tokens", "Backups #/settings/backups"];
   const PLUGIN_SETTINGS = ["[Plugin settings]", "Audiences #/settings/plugin/audiences/setup"];
   const PLUGINS = ["Installed #/plugins", "Catalog #/catalog"];
 
@@ -5365,7 +5330,7 @@ describe("the Plugins and Settings areas", () => {
     assert.deepEqual(byTag(own.button, "span").map((e) => e.attrs.class), ["ic ic-sliders", "lab navlabel", "ic ic-chev"]);
     assert.equal(byTag(area(owner, "plugins")!.button, "span")[0].attrs.class, "ic ic-puzzle");
     const ids = findAll(byId(owner, "sidebar"), (e) => /^nav-section-/.test(e.attrs.id ?? "")).map((e) => e.attrs.id);
-    assert.deepEqual(ids, ["nav-section-0", "nav-section-plugins", "nav-section-settings"]);
+    assert.deepEqual(ids, ["nav-section-contacts", "nav-section-0", "nav-section-plugins", "nav-section-settings"]);
     // The phone's slide-in menu is the same #sidebar.
     assert.equal(byId(owner, "menu-button").attrs["aria-controls"], "sidebar");
   });
@@ -5394,7 +5359,7 @@ describe("the Plugins and Settings areas", () => {
       ["#/settings/appearance", ["Settings", "Appearance"]],
       ["#/team", ["Settings", "Team"]],
       ["#/settings/signin", ["Settings", "Sign-in"]],
-      ["#/tokens", ["Settings", "MCP tokens"]],
+      ["#/tokens", ["Settings", "AI apps"]],
       ["#/settings/backups", ["Settings", "Backups"]],
       ["#/settings/plugin/audiences/setup", ["Settings", "Audiences"]],
       ["#/plugins", ["Plugins", "Installed"]],

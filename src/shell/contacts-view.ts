@@ -1,20 +1,18 @@
 // The Contacts screen (issues #163, #189, #218 and #221; docs/shell.md
 // section 3c, docs/kernel.md sections 19 and 20).
 //
-// One heading over a row of tabs. Each tab has its own address, so Back
-// works and a link can point to it:
+// Two screens, each with its own entry in the menu:
 //
-//   #/contacts                  People: the list, a search, Add a contact
-//   #/contacts/deletions        Deletions on request: what was deleted, and
-//                               which plugins confirmed
-//   #/contacts/do-not-contact   Do-not-contact: check an address, remove it
-//   #/contacts/suppressions     Suppression list (suppressions-view.ts)
+//   #/contacts              Everyone: the list, a search, Add a contact
+//   #/contacts/suppressed   Who gets no marketing: check an address, the
+//                           addresses that bounced or complained
+//                           (suppressions-view.ts), and what was deleted on
+//                           request
 //
-// Every role gets People. Each name opens the contact's own page
+// Every role gets the first. Each name opens the contact's own page
 // (contact-view.ts), where a contact is corrected, what the person said about
 // marketing is recorded, and an Owner deletes the contact on request. The
-// other three tabs are an Owner's, like the kernel routes behind them:
-// another role is not shown them, and at their addresses reads who can.
+// second is an Owner's, like the kernel routes behind it.
 // Names are plugin or visitor text: shown as text, hidden characters as
 // markers.
 //
@@ -65,32 +63,12 @@ export const SEARCH_PAUSE_MS = 250;
 // handed in, so that file can keep using this one's helpers.
 export type ContactsPart = { body(): Promise<Child>; reset(): void };
 
-export type ContactsTab = "people" | "deletions" | "do-not-contact" | "suppressions";
-type Tab = { readonly id: ContactsTab; readonly href: string; readonly label: string; readonly owner: boolean };
-const TABS: readonly Tab[] = [
-  { id: "people", href: "#/contacts", label: "People", owner: false },
-  { id: "deletions", href: "#/contacts/deletions", label: "Deletions on request", owner: true },
-  { id: "do-not-contact", href: "#/contacts/do-not-contact", label: "Do-not-contact", owner: true },
-  { id: "suppressions", href: "#/contacts/suppressions", label: "Suppression list", owner: true },
-];
-// The id of each tab's part of the page.
-const BODY: Record<ContactsTab, string> = { people: "contacts-people", deletions: "contacts-deletions", "do-not-contact": "contacts-do-not-contact", suppressions: "suppressions" };
-// What another role reads at an Owner's tab.
-const OWNER_ONLY: Record<Exclude<ContactsTab, "people">, string> = {
-  deletions: "Only an Owner can delete a contact on request and see the deletions.",
-  "do-not-contact": "Only an Owner can check the do-not-contact list. A contact's own page says whether its address is on the list.",
-  suppressions: "Only an Owner can see the suppression list, because it holds addresses. A contact's own page says whether its address is on the list.",
-};
+export type ContactsTab = "people" | "suppressed";
 
-// The tab that the word after "#/contacts/" names, or null (routes.ts).
-// People is "#/contacts" itself.
+// The screen that the word after "#/contacts/" names, or null (routes.ts).
+// The three it was made of keep their old addresses.
 export function contactsTab(word: string): ContactsTab | null {
-  return TABS.find((t) => t.id !== "people" && t.id === word)?.id ?? null;
-}
-
-// The tabs a role is shown, as Settings shows its pages (nav.ts settingsEntries).
-export function contactsTabs(me: WorkspaceUser): readonly Tab[] {
-  return TABS.filter((t) => !t.owner || me.role === "owner");
+  return ["suppressed", "deletions", "do-not-contact", "suppressions"].includes(word) ? "suppressed" : null;
 }
 
 // The answer to the last add. "found": nothing was added, because a contact
@@ -249,8 +227,9 @@ export class ContactsView {
     }
     const owner = me.role === "owner";
     this.#me = me;
-    const body: Child = tab === "people" ? await this.#people() : !owner ? h("p", { class: "muted" }, OWNER_ONLY[tab]) : tab === "deletions" ? await this.#deletions() : tab === "do-not-contact" ? await this.#doNotContact() : await this.#suppressions.body();
-    const st = tab === "people" ? this.#status : undefined;
+    if (tab === "suppressed") return this.#suppressed(owner);
+    const body: Child = await this.#people();
+    const st = this.#status;
     return h(
       "section",
       { class: "contacts", id: "contacts" },
@@ -262,12 +241,26 @@ export class ContactsView {
           : // "found" is not a success: a plain notice, without the "ok" mark.
             h("div", { class: st.kind === "ok" ? "notice ok" : "notice", role: "status", id: "contacts-status" }, st.messages.join(" "), st.open ? [" ", h("a", { href: contactHref(st.open), id: st.kind === "ok" ? "contact-added-open" : "contact-found-open" }, "Open the contact")] : null)
         : null,
-      h(
-        "nav",
-        { class: "tabs", id: "contacts-tabs", "aria-label": "Contacts" },
-        contactsTabs(me).map((t) => h("a", { href: t.href, class: t.id === tab ? "tab active" : "tab", "aria-current": t.id === tab ? "page" : null }, t.label)),
-      ),
-      h("div", { id: BODY[tab] }, body),
+      h("div", { id: "contacts-people" }, body),
+    );
+  }
+
+  // Everyone the business must not email: addresses that bounced or complained,
+  // and people deleted on request, with a box to check one address. An
+  // Owner's, like the kernel routes behind it.
+  async #suppressed(owner: boolean): Promise<VNode> {
+    const head = [h("h1", {}, "Suppressed"), h("p", { class: "muted" }, "People who get no marketing from you, whatever a plugin tries to send.")];
+    if (!owner) return h("section", { class: "contacts", id: "contacts" }, head, h("p", { class: "muted" }, "Only an Owner can see this list, because it holds addresses. A contact's own page says whether its address is on it."));
+    const [check, bounced, deleted] = await Promise.all([this.#doNotContact(), this.#suppressions.body(), this.#deletions()]);
+    return h(
+      "section",
+      { class: "contacts", id: "contacts" },
+      head,
+      h("div", { id: "contacts-do-not-contact" }, check),
+      h("h2", {}, "Bounced or marked as spam"),
+      h("div", { id: "suppressions" }, bounced),
+      h("h2", {}, "Deleted on request"),
+      h("div", { id: "contacts-deletions" }, deleted),
     );
   }
 
@@ -438,9 +431,9 @@ export class ContactsView {
     } catch (err) {
       return errorBox("Could not load the deletions.", errorMessages(err));
     }
-    const how = "When a person asks you to delete what you hold about them, open them under People and choose Delete on request.";
+    const how = "When a person asks you to delete what you hold about them, open their contact and choose Delete on request.";
     if (list.length === 0) {
-      return h("div", { class: "card empty", id: "contact-deletions-empty" }, h("h2", {}, "No contact has been deleted"), h("p", { class: "muted" }, `${how} Plugins are told and must confirm.`), h("a", { class: "button", href: "#/contacts" }, "Go to People"));
+      return h("div", { class: "card empty", id: "contact-deletions-empty" }, h("h2", {}, "No contact has been deleted"), h("p", { class: "muted" }, `${how} Plugins are told and must confirm.`), h("a", { class: "button", href: "#/contacts" }, "Go to Contacts"));
     }
     return [
       h("p", { class: "muted" }, `${how} No personal detail is kept here. A plugin confirms by handling the deletion without an error; a plugin that did not confirm may still keep data about that person, so check it.`),
@@ -491,8 +484,8 @@ export class ContactsView {
       h(
         "div",
         { class: "card", id: "do-not-contact" },
-        h("h2", {}, "Do-not-contact list"),
-        h("p", { class: "muted" }, "Holds only fingerprints, so type an address to see whether it is on the list."),
+        h("h2", {}, "Check an address"),
+        h("p", { class: "muted" }, "We keep only a fingerprint of people deleted on request, so type an address to see whether it is blocked."),
         this.#dncStatus ? (this.#dncStatus.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#dncStatus.messages.join(" ")) : errorBox("Could not check the list.", this.#dncStatus.messages)) : null,
         hOn(
           "form",
@@ -521,11 +514,11 @@ export class ContactsView {
             ),
       ),
       h("p", { class: "muted small", id: "dnc-about" }, "An address goes on this list when its contact is deleted on request, and never gets marketing while it is listed. Removing it does not give consent: the person has to opt in again."),
-      h("h2", {}, "Removals"),
+      removals instanceof Error || removals.length ? h("h3", {}, "Taken off the list") : null,
       removals instanceof Error
         ? errorBox("Could not load the removals.", errorMessages(removals))
         : removals.length === 0
-          ? h("p", { class: "muted" }, "No address has been removed from the list.")
+          ? null
           : h(
               "table",
               { class: "table", id: "dnc-removals-table" },

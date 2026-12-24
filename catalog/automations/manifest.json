@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "automations",
   "displayName": "Automations",
-  "version": "2.9.0",
-  "description": "Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
+  "version": "2.10.0",
+  "description": "Emails that send themselves when something happens, like a new sign-up. Automations that open straight on their flowchart: what starts them, the emails they send, the waits and checks between, with links to the pages, templates and segments they use.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -169,12 +169,12 @@
       },
       {
         "name": "notice",
-        "title": "Tell the team",
-        "plural": "Team notices",
+        "title": "Team notification",
+        "plural": "Team notifications",
         "description": "An email to your own team (fixed addresses and roles) each time an event happens, such as a website form or hook call. An Owner approves who is told and the email; opensignoff sends it.",
         "menu": {
           "section": "Marketing",
-          "order": 25
+          "order": 60
         },
         "approval": {
           "purpose": "internal",
@@ -402,6 +402,10 @@
       "kinds": [
         "campaigns.campaign"
       ]
+    },
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }
