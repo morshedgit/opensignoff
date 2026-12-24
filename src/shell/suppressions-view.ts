@@ -10,11 +10,13 @@
 // confirm step first. Removing an entry gives no consent by itself, and the
 // tab says so. The entries are blocks, not a table: on a phone the address,
 // the reason and Remove are all on the screen without scrolling sideways.
-import type { KernelClient, SuppressionInfo } from "./client.ts";
+// Issue #224: a search by address reaches entries past the newest 500, and
+// the removals (who, when, never the address) are listed below the entries.
+import type { KernelClient, SuppressionInfo, SuppressionRemoval } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { contactHref } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
-import { h, hOn, type Child, type VNode } from "./vdom.ts";
+import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
 export type SuppressionsOptions = {
@@ -25,7 +27,8 @@ export type SuppressionsOptions = {
 
 type Status = { kind: "ok" | "error"; messages: string[] };
 
-// The kernel lists at most this many, the newest first.
+// The kernel lists at most this many, the newest first; a search by address
+// reaches the rest (issue #224).
 const LIST_MAX = 500;
 const REASON: Record<string, string> = { hard_bounce: "Bounced", complaint: "Marked as spam" };
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
@@ -33,6 +36,8 @@ const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
 export class SuppressionsView {
   readonly #o: SuppressionsOptions;
   #confirm: string | null = null;
+  // The address searched for ("" for the whole list).
+  #search = "";
   #status: Status | undefined;
 
   constructor(o: SuppressionsOptions) {
@@ -43,7 +48,16 @@ export class SuppressionsView {
   // (contacts-view.ts).
   reset(): void {
     this.#confirm = null;
+    this.#search = "";
     this.#status = undefined;
+  }
+
+  // The search by address (Enter or Search). An empty box shows the list.
+  async find(values: FormValues): Promise<void> {
+    this.#search = typeof values.address === "string" ? values.address.trim() : "";
+    this.#confirm = null;
+    this.#status = undefined;
+    this.#o.onChange();
   }
 
   // What the tab holds, for an Owner: the Contacts screen draws the heading
@@ -51,11 +65,18 @@ export class SuppressionsView {
   async body(): Promise<Child> {
     let list: readonly SuppressionInfo[];
     try {
-      list = await this.#o.client.listSuppressions();
+      list = await this.#o.client.listSuppressions(this.#search === "" ? undefined : this.#search);
     } catch (err) {
       return [errorBox("Could not load the suppression list.", errorMessages(err))];
     }
+    let removals: readonly SuppressionRemoval[] | Error;
+    try {
+      removals = await this.#o.client.listSuppressionRemovals();
+    } catch (err) {
+      removals = err instanceof Error ? err : new Error(String(err));
+    }
     const st = this.#status;
+    const fmt = (iso: string) => formatValue(iso, "datetime", this.#o.format);
     return [
       h("p", { id: "suppressions-holds" }, "The addresses a provider reported: a permanent bounce or a spam complaint. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all."),
       // The unsubscribe link writes a stop on the contact and nothing here
@@ -63,8 +84,34 @@ export class SuppressionsView {
       h("p", { id: "suppressions-not-unsubscribes" }, "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again."),
       h("p", { class: "attention", id: "suppressions-no-consent" }, "Removing an entry gives no consent by itself: marketing goes to that person only if they agreed."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "suppressions-status" }, st.messages.join(" ")) : errorBox("Could not remove the entry.", st.messages)) : null,
-      ...(list.length === 0 ? [h("p", { class: "card empty", id: "suppressions-empty" }, "No address is on the suppression list.")] : list.map((e) => this.#entry(e))),
-      ...(list.length >= LIST_MAX ? [h("p", { class: "muted small" }, `Only the newest ${LIST_MAX} entries are shown.`)] : []),
+      hOn(
+        "form",
+        { class: "form", id: "form-suppression-search" },
+        { submit: (v) => this.find(v) },
+        h("div", { class: "field" }, h("label", { for: "f-suppression-address" }, "Find an address"), h("input", { id: "f-suppression-address", name: "address", value: this.#search, placeholder: "name@example.com", autocomplete: "off" })),
+        h("button", { type: "submit" }, "Search"),
+        this.#search === "" ? null : hOn("button", { type: "button", id: "suppression-search-clear" }, { click: () => this.find({ address: "" }) }, "Show the whole list"),
+      ),
+      ...(list.length === 0
+        ? [h("p", { class: "card empty", id: "suppressions-empty" }, this.#search === "" ? "No address is on the suppression list." : "That address is not on the suppression list.")]
+        : list.map((e) => this.#entry(e))),
+      ...(this.#search === "" && list.length >= LIST_MAX ? [h("p", { class: "muted small", id: "suppressions-capped" }, `Only the newest ${LIST_MAX} entries are shown. Search for an address to find any other.`)] : []),
+      h("h2", {}, "Removals"),
+      removals instanceof Error
+        ? errorBox("Could not load the removals.", errorMessages(removals))
+        : removals.length === 0
+          ? h("p", { class: "muted", id: "suppression-removals-empty" }, "No entry has been removed from the list.")
+          : h(
+              "ul",
+              { class: "list", id: "suppression-removals" },
+              removals.map((r) =>
+                h(
+                  "li",
+                  { id: `suppression-removal-${r.id}` },
+                  `Removed ${fmt(r.removedAt)} by ${one(r.removedByName ?? r.removedBy)}. It was listed as ${(REASON[r.reason] ?? one(r.reason)).toLowerCase()} since ${fmt(r.listedAt)}.`,
+                ),
+              ),
+            ),
     ];
   }
 

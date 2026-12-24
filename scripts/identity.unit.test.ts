@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { b64, beginAttempt, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_EMAIL_AND_IP, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
+import { b64, beginAttempt, normalizeEmail, checkLogin, createSession, disableUser, enableUser, hashPassword, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_EMAIL_AND_IP, LOGIN_MAX_PER_IP, PBKDF2_ITERATIONS, PURGE_BATCH, purgeExpired, sessionUser, type User } from "../worker/kernel/identity.ts";
 import { database, KERNEL_MIGRATIONS, migrate, SchemaAheadError, SchemaBehindError, schemaRefusal, SCHEMA_AHEAD_TEXT, SCHEMA_BEHIND_TEXT } from "../worker/kernel/schema.ts";
 import { sha256 } from "../worker/kernel/env.ts";
 import { createMcpToken, mcpTokenUser, TOKEN_PREFIX } from "../worker/kernel/mcp-tokens.ts";
@@ -411,5 +411,15 @@ describe("purgeExpired is bounded per run (issue #35)", () => {
     assert.equal((db.raw.prepare("SELECT COUNT(*) AS n FROM sessions").get() as { n: number }).n, 1, "the live session stays");
     assert.equal((db.raw.prepare("SELECT COUNT(*) AS n FROM login_attempts").get() as { n: number }).n, 1, "the fresh attempt stays");
     assert.equal(PURGE_BATCH, 1000);
+  });
+});
+
+describe("normalizeEmail (issue #224)", () => {
+  test("refuses NUL, bidi controls, zero-width and other invisible characters, anywhere in the address", () => {
+    assert.equal(normalizeEmail(" Pat@Example.com "), "pat@example.com");
+    for (const c of ["\u0000", "\u0007", "\u007f", "​", "‌", "‍", "⁠", "﻿", "‎", "‮", "⁦", "⁩", " ", " ", "­"]) {
+      assert.equal(normalizeEmail(`pa${c}t@example.com`), null, JSON.stringify(c));
+      assert.equal(normalizeEmail(`pat@exa${c}mple.com`), null, JSON.stringify(c));
+    }
   });
 });

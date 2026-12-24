@@ -97,6 +97,7 @@ export const BACKED_UP_TABLES: readonly string[] = [
   "contact_deletion_plugins",
   "do_not_contact",
   "do_not_contact_removals",
+  "suppression_removals",
   "plugins",
   "kept_plugin_data",
   "plugin_log",

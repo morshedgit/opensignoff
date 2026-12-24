@@ -20,8 +20,8 @@
 //
 // Entries come only from a provider event (below) in this version. The
 // Owner sees the list and removes entries (api.ts); a removal is recorded
-// (who, when), and a later event for the same address and reason puts it
-// back.
+// for good (who, when; suppression_removals), and a later event for the same
+// address and reason puts the entry back.
 //
 // Provider events. POST /_os/p/<provider> on the public router. The one
 // provider is `generic` (Cloudflare Email Service, #156, keeps its own
@@ -185,12 +185,34 @@ export async function listSuppressions(env: KernelEnv, o: { address?: string } =
   return rows.map((r) => ({ id: r.id, channel: r.channel, address: r.address, reason: r.reason, source: r.source, createdAt: r.created_at, contact: r.contact_id ? { id: r.contact_id, name: r.contact_name } : null }));
 }
 
-// Owner only (api.ts). Recorded, not deleted. False when there is no such
-// entry in force.
+// Owner only (api.ts). The entry stays, marked removed, and the removal is
+// kept for good in suppression_removals (who, when, the reason and the
+// fingerprint, never the address), the way the do-not-contact list keeps its
+// own. One batch, so there is never a removal without its record. False when
+// there is no such entry in force.
 export async function removeSuppression(env: KernelEnv, id: string, userId: string): Promise<boolean> {
   const db = await database(env);
-  const r = await db.prepare("UPDATE suppressions SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL").bind(new Date().toISOString(), userId, id).run();
+  const at = new Date().toISOString();
+  const [, r] = await db.batch([
+    db
+      .prepare("INSERT INTO suppression_removals (id, fingerprint, channel, reason, listed_at, removed_by, removed_at) SELECT ?, fingerprint, channel, reason, created_at, ?, ? FROM suppressions WHERE id = ? AND removed_at IS NULL")
+      .bind(crypto.randomUUID(), userId, at, id),
+    db.prepare("UPDATE suppressions SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL").bind(at, userId, id),
+  ]);
   return r.meta.changes > 0;
+}
+
+export type SuppressionRemoval = { id: string; channel: Channel; reason: SuppressionReason; listedAt: string; removedBy: string; removedByName: string | null; removedAt: string };
+
+// Newest first, at most 50. No address, no fingerprint.
+export async function listSuppressionRemovals(env: Pick<KernelEnv, "DB">): Promise<SuppressionRemoval[]> {
+  const db = await database(env);
+  const rows = (
+    await db
+      .prepare("SELECT r.id, r.channel, r.reason, r.listed_at, r.removed_by, r.removed_at, u.name AS user_name FROM suppression_removals r LEFT JOIN users u ON u.id = r.removed_by ORDER BY r.removed_at DESC, r.id DESC LIMIT 50")
+      .all<{ id: string; channel: Channel; reason: SuppressionReason; listed_at: string; removed_by: string; removed_at: string; user_name: string | null }>()
+  ).results;
+  return rows.map((r) => ({ id: r.id, channel: r.channel, reason: r.reason, listedAt: r.listed_at, removedBy: r.removed_by, removedByName: r.user_name, removedAt: r.removed_at }));
 }
 
 // ---------------------------------------------------------------------------

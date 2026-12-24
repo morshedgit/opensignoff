@@ -430,6 +430,9 @@ export type SuppressionInfo = {
   readonly contact: { readonly id: string; readonly name: string | null } | null;
 };
 
+// An Owner's removal of a suppression entry (issue #224): never the address.
+export type SuppressionRemoval = { readonly id: string; readonly channel: "email"; readonly reason: SuppressionReason; readonly listedAt: string; readonly removedBy: string; readonly removedByName: string | null; readonly removedAt: string };
+
 // The do-not-contact list (issue #189): the Owner types an address, the kernel
 // says whether it is listed. Never a list of addresses.
 export type DoNotContactEntry = { readonly channel: "email"; readonly listed: boolean; readonly addedAt: string | null };
@@ -916,7 +919,11 @@ export interface KernelClient {
   getContactConsent(contactId: string): Promise<ContactConsent>;
   recordConsent(contactId: string, channel: "email", basis: "express" | "withdrawn"): Promise<void>;
   // The suppression list, Owner only. Removing an entry gives no consent.
-  listSuppressions(): Promise<readonly SuppressionInfo[]>;
+  // With `address`, only that address's entries (the kernel lists at most
+  // 500 without it). Removals are kept for good: who and when, never the
+  // address (issue #224).
+  listSuppressions(address?: string): Promise<readonly SuppressionInfo[]>;
+  listSuppressionRemovals(): Promise<readonly SuppressionRemoval[]>;
   removeSuppression(id: string): Promise<void>;
   deleteContact(contactId: string): Promise<ContactDeletionInfo>;
   listContactDeletions(): Promise<readonly ContactDeletionInfo[]>;
@@ -1324,8 +1331,12 @@ export function httpClient(base: string, fetchImpl: FetchLike = (input, init) =>
     async recordConsent(contactId, channel, basis) {
       await call("POST", `/contacts/${seg(contactId)}/consent`, { channel, basis });
     },
-    async listSuppressions() {
-      return (await call<{ suppressions: SuppressionInfo[] }>("GET", "/suppressions")).suppressions;
+    async listSuppressions(address) {
+      const q = address === undefined || address === "" ? "" : `?${new URLSearchParams({ address }).toString()}`;
+      return (await call<{ suppressions: SuppressionInfo[] }>("GET", `/suppressions${q}`)).suppressions;
+    },
+    async listSuppressionRemovals() {
+      return (await call<{ removals: SuppressionRemoval[] }>("GET", "/suppressions/removals")).removals;
     },
     async removeSuppression(id) {
       // Every request that changes something carries a JSON object.

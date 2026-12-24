@@ -65,7 +65,7 @@ import { listNotifications, markRead } from "./team.ts";
 import { activitySummary, getActivity, listActivity } from "./activity.ts";
 import { consentFor, ConsentInputError, ConsentRefused, noAddressFor, recordByUser, standingStop } from "./consent.ts";
 import { addContactByUser, saveContactByUser } from "./contact-save.ts";
-import { deleteProviderSecret, isProvider, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
+import { deleteProviderSecret, isProvider, listSuppressionRemovals, listSuppressions, PROVIDER_PATH, providerStatus, removeSuppression, rotateProviderSecret, suppressedText, suppressionsFor } from "./suppression.ts";
 import { publicOrigin } from "./public-site.ts";
 import { limitChanges, SendingInputError, sendingSettings, sentToday, setSendingSettings } from "./send-limits.ts";
 import { failingPlugins, isLogCursor, LOG_ATTENTION_KINDS, pluginLog, readPluginLog } from "./events.ts";
@@ -1991,6 +1991,8 @@ route("GET", "/suppressions", OWNER, async (c) => {
   // contact's page shows too.
   return c.json({ suppressions: list.map((s) => ({ ...s, text: suppressedText(s.reason, s.channel) })) });
 });
+
+route("GET", "/suppressions/removals", OWNER, async (c) => c.json({ removals: await listSuppressionRemovals(c.env) }));
 
 route("DELETE", "/suppressions/:id", OWNER, async (c) => {
   const done = await removeSuppression(c.env, c.req.param("id")!, c.get("user").id);

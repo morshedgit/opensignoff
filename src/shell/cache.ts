@@ -67,6 +67,7 @@ const PASS: ReadonlySet<string> = new Set([
   "getContact",
   "getContactConsent",
   "listSuppressions",
+  "listSuppressionRemovals",
   "listContactDeletions",
   "checkDoNotContact",
   "listDoNotContactRemovals",
