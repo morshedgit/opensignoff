@@ -525,6 +525,41 @@ describe("site-hooks: values passed on with the event", () => {
   });
 });
 
+// Issue #388 (1.10): the unmapped answers ride on the event, cut.
+describe("site-hooks: answers on the event", () => {
+  test("an unmapped field shows in event.answers, still on the timeline; an oversize value is cut and non-scalars are left off", async () => {
+    const big: Record<string, unknown> = { email: "answers@example.com", message: "Hello there", long: "x".repeat(5000), flag: true, count: 3, nested: { a: 1 }, list: [1] };
+    for (let i = 0; i < 43; i++) big[`k${String(i).padStart(2, "0")}`] = `v${i}`;
+    const r = await keyed("/link-ready", big);
+    assert.equal(r.status, 200, r.text);
+    const got = await t.until("the event with answers", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.json.contactId));
+    const a = got.payload.answers;
+    assert.equal(a.message, "Hello there");
+    assert.equal(a.flag, true);
+    assert.equal(a.count, 3);
+    assert.equal(a.long.length, 1000);
+    assert.equal(a.nested, undefined);
+    assert.equal(a.list, undefined);
+    // The kernel already refuses a body of more than 50 names, so the
+    // plugin's own cap of 50 keys is a second line; the 47 unmapped scalars
+    // here all arrive.
+    assert.ok(Object.keys(a).length <= 50);
+    assert.equal(Object.keys(a).length, 47);
+    assert.equal(a.k42, "v42");
+    const entry = (await t.contact(r.json.contactId)).history.find((h: { kind: string }) => h.kind === "site-hooks.received");
+    const kept = entry.data && entry.data.kind === "untrusted_data" ? entry.data.value : entry.data;
+    assert.equal(kept.answers.long.length, 5000, "the timeline keeps the whole value");
+    assert.deepEqual(kept.answers.nested, { a: 1 });
+  });
+
+  test("a call with no unmapped field carries no answers", async () => {
+    const r = await keyed("/link-ready", { email: "noanswers@example.com" });
+    assert.equal(r.status, 200, r.text);
+    const got = await t.until("the event", async () => (await heard()).find((e) => e.type === "site-hooks.received" && e.payload.contactId === r.json.contactId));
+    assert.equal(got.payload.answers, undefined);
+  });
+});
+
 // Issue #350 (1.1): the answer to the visitor.
 describe("site-hooks: answer with a message, a page or a file", () => {
   const PDF = Buffer.from("%PDF-1.4\n%guide\n");

@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "site-hooks",
   "displayName": "Site hooks",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Your website's own forms keep working and also send opensignoff what it needs: the person is saved as a contact, ticked consent is recorded, tags are added and automations start. A hook can answer at once with a message, a page or an approved file.",
   "author": {
     "name": "opensignoff catalog",
@@ -25,7 +25,7 @@
     "emits": [
       {
         "type": "site-hooks.received",
-        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): the kernel emails no one because of it. data: values the site passed on.",
+        "description": "A hook saved a person sent by your website. hook is the hook name, trigger the name set on it, emailTyped false (a phone only): no email. data: values passed on. answers: other values sent.",
         "payloadSchema": {
           "type": "object",
           "required": [
@@ -49,6 +49,24 @@
             },
             "receipt": {
               "type": "string"
+            },
+            "answers": {
+              "type": "object",
+              "maxProperties": 50,
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
             }
           }
         },

@@ -21,6 +21,8 @@
 //   only with the core's one-time token and an empty honeypot; the kernel
 //   checks both and takes them out first. Only the screen and the README
 //   change: they say what the site's form must carry.
+// - 1.10 (issue #388): the unmapped answers also go on the event, as answers,
+//   capped: at most 50 scalar values, each text cut to 1,000 characters.
 // - 1.9 (issue #462): a hook with a file makes the visitor's download link
 //   before it emits its event, for as long as its approval says (the
 //   hook's linkMinutes, frozen at the ask as approval.shareMinutes, issue
@@ -111,6 +113,13 @@ const PASS: { name: PassName; field: string; words: string; url: boolean }[] = [
   { name: "details", field: "detailsField", words: "Details", url: false },
 ];
 const TEXT_MAX = 1000;
+// 1.10: the answers carried on the event (the timeline keeps them all). Each
+// text is cut to the kernel's per-value cut for notices (VALUE_MAX, 1,000
+// characters), and at most this many keys go, so one large post does not
+// bloat every subscriber's delivery. Keep both in step with the manifest's
+// payloadSchema for answers.
+const EVENT_ANSWERS_MAX_KEYS = 50;
+const EVENT_ANSWER_VALUE_MAX = 1000;
 const URL_MAX = 2000;
 // Hidden or control characters other than line breaks and tabs: the
 // characters the kernel refuses in a text value.
@@ -357,6 +366,13 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
   const mapped = new Set([h.map.email, h.map.name, h.map.phone, h.map.consent]);
   const answers: JsonObject = {};
   for (const [k, v] of Object.entries(b)) if (!mapped.has(k)) answers[k] = v;
+  // The same answers for the event, scalars only and cut (1.10).
+  const eventAnswers: JsonObject = {};
+  for (const [k, v] of Object.entries(answers)) {
+    if (Object.keys(eventAnswers).length >= EVENT_ANSWERS_MAX_KEYS) break;
+    if (typeof v === "string") eventAnswers[k] = v.slice(0, EVENT_ANSWER_VALUE_MAX);
+    else if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) eventAnswers[k] = v;
+  }
   const id = newId();
   await ctx.env.CRM.appendHistory(contactId, { kind: EVENT, summary: `Sent from the website through the hook ${h.name}`, data: { hook: h.name, receipt: id, answers } });
 
@@ -374,7 +390,7 @@ async function receive(req: InboundRequest, ctx: Ctx): Promise<InboundAnswer> {
     }
   }
 
-  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id, ...(Object.keys(data).length ? { data } : {}) });
+  const ev = await ctx.env.EVENTS.emit(EVENT, { contactId, hook: h.name, trigger: h.trigger, emailTyped, receipt: id, ...(Object.keys(eventAnswers).length ? { answers: eventAnswers } : {}), ...(Object.keys(data).length ? { data } : {}) });
   ctx.sql.exec("INSERT INTO calls (id, hook_id, at, keyed, contact_id, new_contact, consent, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, h.id, new Date().toISOString(), keyed ? 1 : 0, contactId, created ? 1 : 0, consent, ev.eventId);
 
   // What the visitor gets back. A call without a key learns nothing about

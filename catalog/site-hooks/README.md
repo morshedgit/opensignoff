@@ -55,6 +55,9 @@ A hook can pass values your site sends for the person on with its event, for an 
 - Only a hook called with a key, or from your site's Worker, passes values on: from a browser anyone could put their own link or words in an email sent because of the event. A hook that takes calls without a key and names values to pass on is not ready to take calls until one of the two changes.
 - The values also stay on the contact's timeline with the rest of the answers.
 
+## The other answers on the event (1.10)
+Whatever else the site sends, besides the email, name, phone and consent fields, also goes on the event as `answers`, so a notice to the team can show `{{event.answers.message}}` without anyone opening the CRM. The kernel marks such a notice as holding visitor text. To keep one large post from bloating every delivery, the event carries at most 50 answers (the first 50, in the order sent), each text cut to 1,000 characters (the kernel's per-value cut for notices), and only text, numbers and yes/no values; lists and nested objects are left off the event. The contact's timeline keeps every answer in full. A call with no other answers carries no `answers`. Whoever subscribes needs the event's read scope `crm.contacts.read`, which already covers the timeline.
+
 ## Contacts already there (1.7)
 
 A call without the hook's key (from a browser) never changes a contact that is already there beyond its tags: it does not fill an empty name or phone, since anyone can make such a call with someone else's address. A call with the key fills an empty name or phone, never a stored one.
