@@ -788,7 +788,7 @@ async function senderNote(env: KernelEnv, a: Approval, sender: FrozenSender | nu
   if (a.state !== "pending") return {};
   const thing = await getThing(env, item.id);
   if (!thing) return {};
-  const why = await senderProblem(env, sender ?? null, thing);
+  const why = await senderProblem(env, sender ?? null, thing, true);
   return why ? { senderChanged: why } : {};
 }
 
