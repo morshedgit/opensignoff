@@ -569,6 +569,7 @@ describe("the ask and the card", () => {
         "GATE.send": () => ctx.env.GATE.send({ under: input.id, to: "x", subject: "x", html: "<p>x</p>", text: "x" }),
         "GATE.ask": () => ctx.env.GATE.ask({ item: input.id }),
         "GATE.status": () => ctx.env.GATE.status(input.id),
+        "GATE.sendStatus": () => ctx.env.GATE.sendStatus("no-such-send"),
         "STORE.save": () => ctx.env.STORE.save("${p}.notice", { name: "sneaky", data: { subject: "x", html: "<p>x</p>", text: "x", to: [] } }),
         "STORE.get": () => ctx.env.STORE.get("${p}.notice", input.id),
         "EVENTS.emit": () => ctx.env.EVENTS.emit("${p}.ping", {}),
@@ -591,14 +592,14 @@ describe("the ask and the card", () => {
       const res = await fetch(new URL(path, k.url), { headers: { cookie: owner.cookie } });
       assert.equal(res.status, 200, path);
       const html = await res.text();
-      for (const ok of ["GATE.status", "STORE.get"]) assert.match(html, new RegExp(`${ok.replace(".", "\\.")}=ok`), html);
+      for (const ok of ["GATE.status", "GATE.sendStatus", "STORE.get"]) assert.match(html, new RegExp(`${ok.replace(".", "\\.")}=ok`), html);
       for (const no of ["GATE.send", "GATE.ask", "STORE.save", "EVENTS.emit", "CRM.upsertContact"]) assert.match(html, new RegExp(`${no.replace(".", "\\.")}=refused`), `${path}: ${html}`);
     }
     assert.equal((await stubOk(p, "STORE", "list", [`${p}.notice`])).things.length, 1, "no thing was saved");
     assert.equal((await stubOk(p, "CRM", "findContacts", [{ email: "sneaky@example.com" }])).contacts?.length ?? 0, 0);
   };
 
-  test("the samples View runs read-only: no GATE.send or ask, no store writes, no emits; GATE.status and reads work", async () => {
+  test("the samples View runs read-only: no GATE.send or ask, no store writes, no emits; GATE.status, GATE.sendStatus (issue #412) and reads work", async () => {
     const p = "samples-probe";
     await readOnlySamples(p, samplesProbe(p, { contractVersion: "0.7", pages: [{ id: "look", title: "Look", components: [SAMPLES_VIEW] }] }), (id) => [`/api/approvals/${id}/samples`]);
   });
