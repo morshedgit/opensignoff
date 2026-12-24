@@ -234,6 +234,37 @@ describe("sender identities", () => {
     assert.equal((await stubOk("GATE", "send", [mail(later)])).status, "sent", "back as it was approved");
   });
 
+  // Issue #219: the sender changes after the ticket is made and before it is approved.
+  test("a sender that changes while the ticket waits is said on the card, and the send does not go out under the old approval", async () => {
+    const item = await itemBy(marketer, "Sender changes while waiting");
+    const t = await stubOk("GATE", "ask", [{ item }]);
+    const before = await card(t.approvalId);
+    assert.equal(before.payload.senderChanged, undefined, "nothing to say while the sender holds");
+    assert.deepEqual(approvalProblems(before), []);
+    assert.equal((await A.post("/settings/email", { fromAddress: "moved@example.com" }, owner)).status, 200);
+    try {
+      const now = await card(t.approvalId);
+      assert.match(now.payload.senderChanged, /no longer a sender identity as it was approved/);
+      assert.equal(now.payload.sender.address, DEFAULT, "the card still shows the sender it was asked with");
+      assert.notEqual(await payloadDigest(now.payload), await payloadDigest(before.payload));
+      assert.ok(approvalProblems(now).some((p) => /no longer holds/.test(p)), "the shell does not offer Approve");
+      const old = await A.post(`/approvals/${t.approvalId}/decision`, { decision: "approve", shownDigest: await payloadDigest(before.payload) }, owner);
+      assert.equal(old.status, 409, "approving the view the sender change replaced is refused");
+      // Even approved on the new view, it is withdrawn and nothing goes out.
+      await decide(t.approvalId);
+      const ended = await card(t.approvalId);
+      assert.equal(ended.standing.state, "withdrawn");
+      assert.match(ended.failure.reason, /no longer a sender identity as it was approved/);
+      assert.match(ended.standing.reason, /Nothing was sent/);
+      const r = await stub("GATE", "send", [mail(item)]);
+      assert.equal(r.ok, false);
+      assert.equal((await outbound(t.approvalId)).length, 0);
+    } finally {
+      assert.equal((await A.post("/settings/email", { fromAddress: DEFAULT, fromName: "Example Studio" }, owner)).status, 200);
+    }
+    assert.equal((await stub("GATE", "send", [mail(item)])).ok, false, "putting the sender back does not revive the old approval");
+  });
+
   test("list_senders over MCP gives the identities the caller may use", async () => {
     const t = await A.post("/mcp/tokens", { userId: sara.user.id, label: "senders" }, owner);
     assert.equal(t.status, 201, JSON.stringify(t.body));

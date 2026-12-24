@@ -24,7 +24,8 @@ import { livePage, performPublish, PUBLISH_SCOPE, type PublishTicket } from "./p
 import { database } from "./schema.ts";
 import { matchers, namesContact, prefilterTerms, scrubStored, scrubText, type Needles } from "./scrub.ts";
 import { endListApprovals, endUndeclaredApprovals, listApprovalsEndedBy, INTERNAL_SCOPE, isItemScope, performItemApproval, SEND_SCOPE, sendApprovalsAfter, SHARE_SCOPE, standingOf, type InternalTicket, type ItemTicket, type ShareTicket } from "./sends.ts";
-import { performSenderAdd, SENDER_SCOPE, senderPayload, type SenderRequest } from "./senders.ts";
+import { performSenderAdd, SENDER_SCOPE, senderPayload, senderProblem, type FrozenSender, type SenderRequest } from "./senders.ts";
+import { getThing } from "./store.ts";
 import { destinationPayload, performDestination, reviewDestination } from "./backups.ts";
 import { DAY_MS } from "./time.ts";
 import { migrateDurable, rebuildTable, tableColumns } from "./durable-schema.ts";
@@ -778,6 +779,19 @@ function nextManifest(bundle: unknown): Manifest | null {
   }
 }
 
+// Issue #219: while an email approval waits, the sender it froze may stop
+// holding (the default in Settings changed, or the identity or its users
+// did). The card then says so in the kernel's words and, being part of the
+// payload, its digest changes, so an approval of the old view is refused.
+// Nothing is added while the sender still holds.
+async function senderNote(env: KernelEnv, a: Approval, sender: FrozenSender | null | undefined, item: { id: string }): Promise<{ senderChanged?: string }> {
+  if (a.state !== "pending") return {};
+  const thing = await getThing(env, item.id);
+  if (!thing) return {};
+  const why = await senderProblem(env, sender ?? null, thing);
+  return why ? { senderChanged: why } : {};
+}
+
 export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<string, unknown>> {
   const req = a.request as Record<string, unknown>;
   switch (a.scope) {
@@ -787,7 +801,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // payload). The digest covers all of it.
     case SEND_SCOPE: {
       const r = req as unknown as ItemTicket;
-      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, files: r.files ?? [], flow: r.flow ?? null, ...(r.listsPreview ? { listsPreview: r.listsPreview } : {}), trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
+      return { kind: "email_item", item: r.item, purpose: r.purpose, on: r.on, fields: r.fields, samples: r.samples !== null, recipients: r.recipients, leftOut: r.leftOut, missing: r.missing, search: r.search, sample: r.sample, business: r.business, sender: r.sender ?? null, ...(await senderNote(env, a, r.sender, r.item)), files: r.files ?? [], flow: r.flow ?? null, ...(r.listsPreview ? { listsPreview: r.listsPreview } : {}), trackClicks: r.trackClicks, trackOpens: r.trackOpens, trackTransactional: r.trackTransactional === true };
     }
     // Issue #350: an item that hands out links to files: the item, the
     // fields its kind lists, and each file at the version the ask froze.
@@ -801,7 +815,7 @@ export async function shellPayload(env: KernelEnv, a: Approval): Promise<Record<
     // trigger and the daily limit. The digest covers all of it.
     case INTERNAL_SCOPE: {
       const r = req as unknown as InternalTicket;
-      return { kind: "internal_item", item: r.item, purpose: "internal", on: r.on, fields: r.fields, team: r.team, members: r.members, template: r.template, perDay: r.perDay, business: r.business, sender: r.sender ?? null };
+      return { kind: "internal_item", item: r.item, purpose: "internal", on: r.on, fields: r.fields, team: r.team, members: r.members, template: r.template, perDay: r.perDay, business: r.business, sender: r.sender ?? null, ...(await senderNote(env, a, r.sender, r.item)) };
     }
     // Issue #258: a sender identity to add, and how its domain was checked.
     case SENDER_SCOPE:

@@ -783,6 +783,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (typeof p.trackTransactional !== "boolean") out.push("Whether tracking on transactional email was on is not known.");
       const sn = p.sender as unknown;
       if (sn !== undefined && sn !== null && (!isObj(sn) || !isStr(sn.address) || !strOrNull(sn.name) || !strOrNull(sn.replyTo))) out.push("Who the email is sent from is not known.");
+      if (p.senderChanged !== undefined) out.push("The sender this was asked with no longer holds. Ask again.");
       if (p.on === null && !isCount(p.missing)) out.push("How many in the audience were skipped is not known.");
       if (p.on === null && (!isCount(p.recipients) || (p.recipients as number) < 1 || !isCount(p.leftOut) || !Array.isArray(p.sample) || !p.sample.every((s) => isObj(s) && isStr(s.contactId) && strOrNull(s.name) && isStr(s.email)))) {
         out.push("Who gets the email is not known.");
@@ -832,6 +833,7 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       const t = p.template as unknown;
       if (!isObj(t) || templateProblem(t.subject, t.text)) out.push("The email is not in a known shape.");
       if (!isCount(p.perDay)) out.push("The daily limit is not known.");
+      if (p.senderChanged !== undefined) out.push("The sender this was asked with no longer holds. Ask again.");
       const b = p.business as unknown;
       if (!isObj(b) || !isStr(b.name) || !isStr(b.address)) out.push("The business name and address in the footer are not known.");
       return out;
@@ -1230,6 +1232,11 @@ export type Fold = (id: string, line: Child, ...content: Child[]) => VNode;
 const statelessFold: Fold = (id, line, ...content) => h("details", { class: "panel", id }, h("summary", {}, line), h("div", { class: "panel-body" }, content));
 
 // Who an email goes from, as one line: "Name <address>" or the address.
+// Issue #219: the kernel's words when the sender this ticket froze no longer
+// holds. It is part of the card, so approving the old view is refused.
+const senderChangedNote = (approvalId: string, p: Record<string, unknown>): VNode | null =>
+  typeof p.senderChanged === "string" ? h("div", { class: "notice", id: `sender-changed-${approvalId}` }, h("p", {}, h("strong", {}, "The sender changed since this was asked: "), reveal(p.senderChanged), " Approving this does not send under it.")) : null;
+
 function senderLine(s: Record<string, unknown>): string {
   return s.name === null || s.name === undefined ? one(s.address) : `${one(s.name)} <${one(s.address)}>`;
 }
@@ -1584,6 +1591,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
               ". Every email under this approval goes from this address. Its domain is declared by the Owner; opensignoff cannot check it with the email channel.",
             ]
           : "No sender address is set; the channel in use sends without one.",
+        senderChangedNote(approvalId, p),
       ),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
       h("dt", {}, "Links"),
@@ -1730,7 +1738,7 @@ export function internalItemParts(approvalId: string, p: InternalItemPayload, fo
         ),
       ),
       h("dt", {}, "From"),
-      h("dd", { id: `sender-${approvalId}` }, isObj(p.sender) ? [senderLine(p.sender), p.sender.default ? " (the default sender in Settings)" : ""] : "No sender address is set; the channel in use sends without one."),
+      h("dd", { id: `sender-${approvalId}` }, [isObj(p.sender) ? [senderLine(p.sender), p.sender.default ? " (the default sender in Settings)" : ""] : "No sender address is set; the channel in use sends without one.", senderChangedNote(approvalId, p)]),
       isObj(p.sender) && p.sender.replyTo !== null && p.sender.replyTo !== undefined ? [h("dt", {}, "Reply-To"), h("dd", { id: `reply-to-${approvalId}` }, one(p.sender.replyTo))] : null,
       h("dt", {}, "At most"),
       h("dd", { id: `per-day-${approvalId}` }, `${count(p.perDay, "notice")} a day (UTC) for this item; what is over it is not sent.`),
