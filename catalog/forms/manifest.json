@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "forms",
   "displayName": "Forms",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Forms for your website. Each form shows as visitors will see it, in light, dark and on a phone, with where it stands and the snippet to add it to any page of your site. It goes live once an Owner approves it.",
   "author": {
     "name": "opensignoff catalog",

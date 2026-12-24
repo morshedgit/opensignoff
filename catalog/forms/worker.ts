@@ -157,6 +157,7 @@ addEventListener("message",function(e){if(e.source!==parent||!e.data)return;if(e
 if(window.ResizeObserver)new ResizeObserver(function(){tell()}).observe(document.body);
 addEventListener("load",function(){tell()});tell();
 var form=document.querySelector('form[action^="/_os/f/"]');if(!form)return;
+addEventListener("message",function(e){var v=e.data&&e.data.osFormSend,f=form.querySelector('input[name="_os_s"]');if(e.source!==parent||!f||typeof v!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)||(form.getAttribute("data-os-sites")||"").split(" ").indexOf(e.origin)<0)return;f.value=v});
 var done=document.querySelector("[data-os-thanks]"),err=document.querySelector("[data-os-error]");
 form.addEventListener("submit",function(ev){
 if(!window.fetch||!window.FormData||!window.URLSearchParams)return;
@@ -222,9 +223,10 @@ const count = (ctx: Ctx, sql: string, ...args: string[]) => (ctx.sql.exec<{ n: n
 // the main site, so the frame's address is the full one (ctx.publicUrl) and
 // the messages go to and come from the public host's origin only. The page
 // in the frame sends only its height (any parent may read it) and takes
-// only a theme name from its parent.
+// a theme name and (issue #380) the os_s send marker from its parent, the
+// marker only from a main-site origin the kernel names (data-os-sites).
 const embedHtml = (slug: string, url: string | null) =>
-  `<iframe src="${url ?? pathOf(slug)}" title="Form" loading="lazy" data-os-form style="width:100%;border:0"></iframe>\n<script>(function(){var O=${JSON.stringify(url ? new URL(url).origin : "")}||location.origin,d=document.documentElement;function t(){return d.classList.contains("dark")||d.getAttribute("data-theme")==="dark"?"dark":"light"}function all(){return document.querySelectorAll("iframe[data-os-form]")}addEventListener("message",function(e){if(e.origin!==O||!e.data||!e.data.osForm)return;all().forEach(function(f){if(f.contentWindow===e.source&&e.data.height)f.style.height=e.data.height+"px"})});all().forEach(function(f){f.addEventListener("load",function(){f.contentWindow.postMessage({osFormTheme:t()},O)})});new MutationObserver(function(){all().forEach(function(f){f.contentWindow&&f.contentWindow.postMessage({osFormTheme:t()},O)})}).observe(d,{attributes:true,attributeFilter:["class","data-theme"]})})()</script>`;
+  `<iframe src="${url ?? pathOf(slug)}" title="Form" loading="lazy" data-os-form style="width:100%;border:0"></iframe>\n<script>(function(){var O=${JSON.stringify(url ? new URL(url).origin : "")}||location.origin,d=document.documentElement;function t(){return d.classList.contains("dark")||d.getAttribute("data-theme")==="dark"?"dark":"light"}function m(){return{osFormTheme:t(),osFormSend:new URLSearchParams(location.search).get("os_s")||""}}function all(){return document.querySelectorAll("iframe[data-os-form]")}addEventListener("message",function(e){if(e.origin!==O||!e.data||!e.data.osForm)return;all().forEach(function(f){if(f.contentWindow===e.source&&e.data.height)f.style.height=e.data.height+"px"})});all().forEach(function(f){f.addEventListener("load",function(){f.contentWindow.postMessage(m(),O)})});new MutationObserver(function(){all().forEach(function(f){f.contentWindow&&f.contentWindow.postMessage(m(),O)})}).observe(d,{attributes:true,attributeFilter:["class","data-theme"]})})()</script>`;
 
 const PANEL_CSS = `<style>
 *{box-sizing:border-box}
