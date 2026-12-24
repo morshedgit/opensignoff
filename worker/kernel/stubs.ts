@@ -21,7 +21,7 @@
 // workflows.ts, assets.ts, sends.ts, pages.ts, things.ts. FakeCore
 // (test-only) only logs calls.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { PlaceholderReport, TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, WorkflowStatus } from "../../contract/v0/types.ts";
+import type { PlaceholderReport, TriggerCatalogueEntry, ShareApprovalStatus, ShareLink, ActivityFinish, ActivityProgress, ActivityStart, ApprovalRequest, ApprovalState, ApprovalStatus, ApprovalTicket, ConsentRecordInput, ConsentWithdrawInput, ContactFieldValue, ContactInput, ContactQuery, ContactSearch, FileFieldValue, HistoryInput, ItemApprovalStatus, JsonObject, SendResult, SendStatus, WorkflowStatus } from "../../contract/v0/types.ts";
 import { approvalQueue, isKernelScope, toStatus } from "./approvals.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { errorMessage } from "./env.ts";
@@ -40,7 +40,7 @@ import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
 import { gatewayFetch, gatewayTransfer, prepareRequest, type GatewayRequest, type HttpConfig, type TransferRequest } from "./gateway.ts";
-import { askItem, itemStatus, queueSend, sendUnder, shareLinkFor } from "./sends.ts";
+import { askItem, itemStatus, queueSend, sendStatusOf, sendUnder, shareLinkFor } from "./sends.ts";
 import { triggerCatalogue } from "./triggers.ts";
 import { checkPlaceholders, placeholderCheckOf } from "../../contract/v0/placeholders.ts";
 import { eventMayCarryVisitorText } from "../../contract/v0/internal.ts";
@@ -405,6 +405,12 @@ export class GateStub extends WorkerEntrypoint<KernelEnv, StubProps> {
       row = (m ? await triggerCatalogue(this.env, m) : []).find((r) => r.event === req.event) ?? null;
     }
     return checkPlaceholders(req, row, req.event ? eventMayCarryVisitorText(req.event) : false);
+  }
+  // Issue #412: how one of this plugin's own sends stands now. The plugin
+  // is the stub's, never the input's. Read-only.
+  async sendStatus(sendId: unknown): Promise<SendStatus | null> {
+    await admit(this.env, this.ctx.props, "GATE", "sendStatus");
+    return sendStatusOf(this.env, this.ctx.props.plugin, sendId);
   }
   async publish(request: unknown): Promise<ApprovalTicket> {
     await admit(this.env, this.ctx.props, "GATE", "publish");

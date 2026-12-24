@@ -285,6 +285,48 @@ describe("transactional-email: an email to a list the kernel queued, then ended"
   });
 });
 
+// Issue #412: a triggered send the kernel queued at the daily limit and
+// later cancelled is read back (GATE.sendStatus) as not delivered, and a
+// later trigger sends it. Before 1.6 the row stayed "Waiting" for ever.
+describe("transactional-email: a triggered email the kernel queued, then cancelled", () => {
+  test("People shows it cancelled with the kernel's reason, the held count takes it, and a later trigger sends it", async () => {
+    const QTAG = `queued-${n}`;
+    const kit = await person("kit");
+    const item = await save("transactional-email.message", "Queued link", { trigger: { event: "crm.contact.tagged", filter: QTAG }, subject: "Your link", text: "Your link: {{link}}" });
+    const approvalId = await approveItem("askMessage", item);
+    // One email goes first, so today's count is at least one whichever tests ran before.
+    const kip = await person("kip", { link: true });
+    await t.saveContact({ email: kip, tags: [QTAG] });
+    await t.until("Kip's email", async () => (await mailTo(kip)).length === 1);
+    const sentToday = (await t.A.get("/settings/sending", t.owner)).body.sentToday as number;
+    assert.equal((await t.A.post("/settings/sending", { dailyMessages: sentToday }, t.owner)).status, 200);
+    try {
+      await t.saveContact({ email: kit, tags: [QTAG] });
+      await rowFor(item, kit, "Waiting");
+    } finally {
+      assert.equal((await t.A.post("/settings/sending", { dailyMessages: 1000 }, t.owner)).status, 200);
+    }
+    const heldBefore = (await t.act<{ sent: number; held: number }>("stats", {})).held;
+    // Withdrawing the approval cancels the queued email in the kernel.
+    assert.equal((await t.A.post(`/approvals/${approvalId}/withdraw`, {}, t.owner)).status, 200);
+    assert.deepEqual(((await t.k.get(`/test/sends/${approvalId}`)).body.sends as { status: string; contact_id: string }[]).filter((x) => x.contact_id === ids.kit).map((x) => x.status), ["cancelled"]);
+    const row = (await people(item)).find((r) => r.email === kit);
+    assert.equal(row?.result, "Cancelled", "the plugin reads how its queued send ended");
+    assert.ok(row!.why.length > 0, "with the kernel's reason");
+    assert.equal((await t.act<{ sent: number; held: number }>("stats", {})).held, heldBefore + 1, "counted as not sent");
+    assert.deepEqual(await mailTo(kit), []);
+    // Approved again, the next time the trigger fires for Kit the email goes.
+    await approveItem("askMessage", item);
+    const c = await t.mcp();
+    const off = await t.tool(c, "save_contact", { email: kit, removeTags: [QTAG] });
+    assert.equal(off.isError, false, JSON.stringify(off.value));
+    await t.saveContact({ email: kit, tags: [QTAG] });
+    const [m] = await t.until("Kit's email", async () => { const x = await mailTo(kit); return x.length ? x : null; });
+    assert.ok(m.text.includes(LINK("kit")), m.text);
+    await rowFor(item, kit, "Sent");
+  });
+});
+
 describe("transactional-email: a form sent on a page", () => {
   test("a post on the trigger's page sends the person their email; a post on another page does not", async () => {
     const PAGE = `/sign-up-${n}`;

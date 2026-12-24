@@ -90,7 +90,7 @@ describe("valid bundle", () => {
     assert.deepEqual(bindingsFor(scopes), {
       CRM: ["appendHistory", "findContacts", "getContact", "searchContacts", "upsertContact"],
       EVENTS: ["emit"],
-      GATE: ["ask", "checkPlaceholders", "send", "status", "triggers"],
+      GATE: ["ask", "checkPlaceholders", "send", "sendStatus", "status", "triggers"],
       STORE: ["delete", "get", "list", "save"],
       WORKFLOWS: ["cancel", "get", "start"],
     });

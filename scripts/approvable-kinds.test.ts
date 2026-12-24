@@ -457,6 +457,61 @@ describe("once per contact counts only what went (PR #253 review)", () => {
   });
 });
 
+// Issue #412: a send that answered "queued" settles later; the plugin that
+// made it reads how it ended, and no other plugin can.
+describe("GATE.sendStatus: how a plugin's own send ended", () => {
+  test("a queued send reads queued with when it goes, then cancelled with the kernel's reason once the item changes; a sent one reads sent", async () => {
+    const p = "status-own";
+    const other = "status-other";
+    await install(plugin(p, ["gate.send"]));
+    await install(plugin(other, ["gate.send"]));
+    const ids = [(await stubOk(p, "CRM", "upsertContact", [{ email: `${p}-a@example.com` }])).contact.id, (await stubOk(p, "CRM", "upsertContact", [{ email: `${p}-b@example.com` }])).contact.id];
+    const t = await askMail(caller(p), p, thanks(ids));
+    await approve(t.approvalId);
+    const sentToday = (await A.get("/settings/sending", owner)).body.sentToday as number;
+    assert.equal((await A.post("/settings/sending", { dailyMessages: sentToday + 1 }, owner)).status, 200);
+    let first: Record<string, { status: string; sendId: string }>;
+    try {
+      first = await sendMail(caller(p), t.item, thanks(ids));
+    } finally {
+      assert.equal((await A.post("/settings/sending", { dailyMessages: 1000 }, owner)).status, 200);
+    }
+    const sent = Object.values(first).find((x) => x.status === "sent")!;
+    const queued = Object.values(first).find((x) => x.status === "queued")!;
+    assert.ok(sent && queued, JSON.stringify(first));
+    const waiting = await stubOk(p, "GATE", "sendStatus", [queued.sendId]);
+    assert.equal(waiting.sendId, queued.sendId);
+    assert.equal(waiting.status, "queued");
+    assert.match(waiting.reason, /daily sending limit/);
+    assert.equal(waiting.at, undefined, "not settled yet");
+    const went = await stubOk(p, "GATE", "sendStatus", [sent.sendId]);
+    assert.equal(went.status, "sent");
+    assert.equal(typeof went.at, "string");
+    assert.deepEqual(Object.keys(went).sort(), ["at", "sendId", "status"], "never the address or the contact");
+    // The edit ends the approval and the kernel cancels the queued email.
+    await stubOk(p, "STORE", "save", [`${p}.notice`, { id: t.item, name: "Hello, edited", data: { subject: "Hello", html: "<p>Hello</p>", text: "Hello", to: ids } }]);
+    const ended = await stubOk(p, "GATE", "sendStatus", [queued.sendId]);
+    assert.equal(ended.status, "cancelled");
+    assert.equal(typeof ended.reason, "string");
+    assert.equal(typeof ended.at, "string");
+    // Negative: another plugin, even one holding gate.send, reads nothing of it,
+    // the same answer as for an id never made.
+    assert.equal(await stubOk(other, "GATE", "sendStatus", [queued.sendId]), null);
+    assert.equal(await stubOk(other, "GATE", "sendStatus", [sent.sendId]), null);
+    assert.equal(await stubOk(p, "GATE", "sendStatus", [crypto.randomUUID()]), null);
+    const badId = await stub(p, "GATE", "sendStatus", [42]);
+    assert.equal(badId.ok, false);
+    assert.match(badId.error!, /sendId must be/);
+  });
+
+  test("negative: a plugin without gate.send has no sendStatus", async () => {
+    const p = "status-none";
+    await install(plugin(p, []));
+    const r = await stub(p, "GATE", "sendStatus", [crypto.randomUUID()]);
+    assert.equal(r.ok, false);
+  });
+});
+
 describe("what a send is refused under", () => {
   test("plugin B cannot send under plugin A's item", async () => {
     const a = "owner-a";

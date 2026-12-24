@@ -416,6 +416,21 @@ export interface SendResult {
   readonly reason?: string;
 }
 
+// Added since 0.7 (issue #412): how one of this plugin's own sends stands
+// now (GATE.sendStatus). A send that answered "queued" settles later, as
+// "sent", or as "skipped", "cancelled" or "failed" when the kernel did not
+// send it after all (the approval ended, the address changed, the channel
+// failed), or "unknown"; "sending" while it is being handed to the channel.
+// Only "queued" and "sending" can still change. `reason`: the kernel's words
+// for a send it did not send, or when a queued one goes. `at`: when it
+// settled, absent while it has not. Never the address or the contact.
+export interface SendStatus {
+  readonly sendId: string;
+  readonly status: SendResult["status"] | "sending";
+  readonly reason?: string;
+  readonly at?: Timestamp;
+}
+
 // Issue #276: an item's trigger, frozen when approval is asked. For
 // form.sent the filter is "*" (a post on any live page) or the paths it
 // names, each with the plugin that had the page live then; a post matches
@@ -552,6 +567,11 @@ export interface GateSend {
   // each event value sits in its html. Read-only; the plugin still fills its
   // own values, and nothing is sent or asked.
   checkPlaceholders(request: PlaceholderCheck): Promise<PlaceholderReport>;
+  // Added since 0.7 (issue #412): how a send this plugin made stands now,
+  // by the sendId GATE.send returned (or an email.* event carried). Null for
+  // an id that is not one of this plugin's sends, another plugin's included,
+  // or a send no longer kept (its contact was deleted). Read-only.
+  sendStatus(sendId: string): Promise<SendStatus | null>;
 }
 
 // Added since 0.7 (issue #350): an item of a kind with approval.share. The
