@@ -6,7 +6,8 @@
 //   to try again;
 // - calls that only read are not counted, and still work over the limit;
 // - another token of the same user is not affected;
-// - the Owners are told once, however many calls are refused.
+// - the Owners are told once, however many calls are refused;
+// - an Owner's credential is not limited (issue #508); a Marketer's is.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,10 +21,11 @@ const TITLE = "An MCP client reached its write limit";
 let k: Started;
 let A: ReturnType<typeof api>;
 let owner: Session;
+let marketer: Session;
 const clients: Client[] = [];
 
-async function client(label: string): Promise<Client> {
-  const t = await A.post("/mcp/tokens", { userId: owner.user.id, label }, owner);
+async function client(label: string, who: Session = marketer): Promise<Client> {
+  const t = await A.post("/mcp/tokens", { userId: who.user.id, label }, owner);
   assert.equal(t.status, 201, JSON.stringify(t.body));
   const c = new Client({ name: "opensignoff-test", version: "1.0.0" });
   await c.connect(new StreamableHTTPClientTransport(new URL("/mcp", k.url), { requestInit: { headers: { authorization: `Bearer ${t.body.token}` } } }));
@@ -44,6 +46,7 @@ before(async () => {
   k = await startKernel();
   A = api(k);
   owner = await A.setup();
+  marketer = await A.addUser(owner, "marketer", "marketer@example.com");
 });
 
 after(async () => {
@@ -98,5 +101,19 @@ describe("the MCP write limit", () => {
     const told = await notices();
     assert.equal(told.length, 1, JSON.stringify(told));
     assert.match(told[0].body, /looping client/);
+  });
+
+  test("an Owner's credential is not limited; the same run refuses a Marketer's", async () => {
+    const o = await client("owner client", owner);
+    const m = await client("marketer client");
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 30_000) await sleep(left + 250);
+    for (let i = 0; i < LIMIT + 10; i++) {
+      const r = await save(o);
+      assert.equal(r.isError, false, `owner write ${i + 1}: ${JSON.stringify(r.value)}`);
+    }
+    for (let i = 0; i < LIMIT; i++) assert.equal((await save(m)).isError, false);
+    const over = await save(m);
+    assert.equal(over.value.error?.code, "rate.limited", JSON.stringify(over.value));
   });
 });

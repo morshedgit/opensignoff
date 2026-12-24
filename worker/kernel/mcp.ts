@@ -74,7 +74,9 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext, sd
   try {
     // Issue #223: a call that is not read-only counts against the
     // credential's write limit first (mcp-limit.ts); over it, a refusal.
-    if (!isReadOnly(tool)) await countWrite(ctx);
+    // Issue #508: an Owner is not limited (ctx.user.role is the current role,
+    // so a demoted Owner is limited from the next call).
+    if (!isReadOnly(tool) && ctx.user.role !== "owner") await countWrite(ctx);
     if (tool.effect === "decide") {
       const out = sdk ? await approveTool(input as { approvalId: string }, ctx, await elicitationOf(sdk.ctx, sdk.caps, sdk.codec)) : await tool.handler(input as Record<string, unknown>, ctx);
       // An elicitation goes to the client as the SDK built it.
